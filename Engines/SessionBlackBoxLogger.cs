@@ -98,8 +98,11 @@ namespace ExpertNormCAD.Engines
                 m["Текст_исключения"] = ex.Message;
                 if (!string.IsNullOrWhiteSpace(ex.StackTrace))
                 {
-                    var topLines = ex.StackTrace.Split('\n').Take(4).Select(l => l.Trim());
-                    m["Стек"] = string.Join(" -> ", topLines);
+                    // Keep the complete stack trace for diagnostics; flatten line breaks for the single-line log format.
+                    m["Полный_стек"] = ex.ToString()
+                        .Replace("\r", " ")
+                        .Replace("\n", " | ")
+                        .Trim();
                 }
             }
             AddEntry(BlackBoxSeverity.Error, module, message, null, m);
