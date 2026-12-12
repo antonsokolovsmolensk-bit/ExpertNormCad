@@ -2659,7 +2659,7 @@ namespace ExpertNormCAD
                 {
                     string status = githubCheck.StatusMessage;
                     if (!string.IsNullOrWhiteSpace(localCheck.StatusMessage))
-                        status += "\\n\\nЛокальный источник: " + localCheck.StatusMessage;
+                        status += "\n\nЛокальный источник: " + localCheck.StatusMessage;
                     MessageBox.Show(status, "Обновление ExpertNormCAD",
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
