@@ -479,8 +479,11 @@ namespace ExpertNormCAD.Engines
                 List<Point2D> result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
                 if (isBuilding && nearPickets.Count >= 2)
                 {
+                    // Передаём в посадку открытый список вершин без повторной последней точки:
+                    // замыкание выполнит сам SnapRasterContourToBuildingPickets.
+                    var openRing = result.Take(result.Count - 1).ToList();
                     var (snapped, _, snappedCount) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
-                        result,
+                        openRing,
                         nearPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
                         corridorM,
                         snapRadiusM);
