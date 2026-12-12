@@ -1,0 +1,32 @@
+name: Windows build
+
+on:
+  push:
+    branches:
+      - feature/robust-satellite-vectorization
+  pull_request:
+    branches:
+      - main
+      - feature/robust-satellite-vectorization
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore ExpertNormCAD.csproj
+
+      - name: Build
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
