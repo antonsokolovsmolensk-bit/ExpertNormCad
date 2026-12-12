@@ -466,14 +466,23 @@ namespace ExpertNormCAD.Engines
         }
         public static SKBitmap? GetSatelliteTile(int z, int x, int y, Action onTileLoaded)
         {
-            string providerFolder = Path.Combine(TileCacheFolder, CurrentProvider.ToString());
+            // Фиксируем источник на весь цикл загрузки. Если пользователь переключит слой,
+            // уже начатый запрос не должен положить тайл другого провайдера в текущий кэш.
+            var provider = CurrentProvider;
+            var baseProvider = BaseProvider(provider);
+            string providerFolder = Path.Combine(TileCacheFolder, provider.ToString());
             Directory.CreateDirectory(providerFolder);
-            string key = $"{CurrentProvider}{z}{x}_{y}";
+            string key = $"{provider}{z}{x}_{y}";
             if (BitmapCache.TryGetValue(key, out var cached) && cached != null) return cached;
-            string localPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
-            if (File.Exists(localPath))
+
+            // Новые тайлы сохраняются как PNG (именно в PNG они кодируются ниже).
+            // Старый .jpg-кэш оставляем читаемым для совместимости.
+            string localPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
+            string legacyPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
+            string cachedPath = File.Exists(localPath) ? localPath : legacyPath;
+            if (File.Exists(cachedPath))
             {
-                var bmp = SKBitmap.Decode(localPath);
+                var bmp = SKBitmap.Decode(cachedPath);
                 if (bmp != null)
                 {
                     BitmapCache[key] = bmp;
@@ -487,14 +496,13 @@ namespace ExpertNormCAD.Engines
                 {
                     try
                     {
-                        var baseProvider = BaseProvider(CurrentProvider);
-                        byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(CurrentProvider, z, x, y), baseProvider);
+                        byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y), baseProvider);
                         var bmp = bytes != null ? SKBitmap.Decode(bytes) : null;
 
-                        if (bmp != null && IsHybridProvider(CurrentProvider))
+                        if (bmp != null && IsHybridProvider(provider))
                         {
                             // Гибрид: спутник + подписи поверх одним тайлом
-                            var labelBytes = await FetchTileBytesAsync(BuildTileUrl(CurrentProvider, z, x, y, true), baseProvider);
+                            var labelBytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y, true), baseProvider);
                             var labels = labelBytes != null ? SKBitmap.Decode(labelBytes) : null;
                             if (labels != null)
                             {
