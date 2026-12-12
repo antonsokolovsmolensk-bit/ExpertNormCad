@@ -21,6 +21,7 @@ namespace ExpertNormCAD.Engines
         public string Notes { get; set; } = string.Empty;
         public string PackageFileName { get; set; } = "ExpertNormCAD_Update.zip";
         public string PackageDownloadUrl { get; set; } = string.Empty;
+        public string ReleasePageUrl { get; set; } = string.Empty;
     }
 
     /// <summary>
@@ -149,7 +150,8 @@ namespace ExpertNormCAD.Engines
                     ReleaseDate = releaseDate,
                     Notes = string.IsNullOrWhiteSpace(notes) ? "Исправления и улучшения ExpertNormCAD." : notes,
                     PackageFileName = packageName,
-                    PackageDownloadUrl = downloadUrl
+                    PackageDownloadUrl = downloadUrl,
+                    ReleasePageUrl = root.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty
                 };
 
                 Version current = GetCurrentAppVersion();
