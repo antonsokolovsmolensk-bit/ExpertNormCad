@@ -1,0 +1,169 @@
+﻿<Window x:Class="ExpertNormCAD.CameralToolPaletteWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Цифровая Карта — Пульт инструментов"
+        Width="780" Height="156" MinWidth="560" MinHeight="148"
+        WindowStyle="ToolWindow" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
+        Background="#0F172A" Foreground="#F8FAFC" KeyDown="PaletteWindow_KeyDown">
+    <Window.Resources>
+        <Style x:Key="PalMenuStyle" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="FontSize" Value="11.5"/>
+        </Style>
+        <Style x:Key="PalSqBtnStyle" TargetType="Button">
+            <Setter Property="Width" Value="58"/>
+            <Setter Property="Height" Value="48"/>
+            <Setter Property="Margin" Value="2"/>
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="2"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style x:Key="PalTabStyle" TargetType="Button">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Padding" Value="9,0"/>
+            <Setter Property="Margin" Value="0,0,3,0"/>
+            <Setter Property="Background" Value="#172033"/>
+            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="6,3">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Menu Grid.Row="0" Background="Transparent" Foreground="#F8FAFC" Margin="0,0,0,3">
+            <MenuItem Header="Проект" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Новый проект" Tag="MenuNewProject" Click="MenuAction_Click"/>
+                <MenuItem Header="Бумага (формат листа ГОСТ)" Tag="MenuPaper" Click="MenuAction_Click"/>
+                <MenuItem Header="Загрузить проект..." Tag="MenuLoadProject" Click="MenuAction_Click"/>
+                <MenuItem Header="Сохранить проект..." Tag="MenuSaveProject" Click="MenuAction_Click"/>
+                <Separator/>
+                <MenuItem Header="Экспорт DXF (слои ГОСТ AutoCAD)..." Tag="MenuExportDxf" Click="MenuAction_Click"/>
+                <MenuItem Header="Экспорт MIF/MID (MapInfo ГОСТ)..." Tag="MenuExportMif" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Карта" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Открыть карту / DXF..." Tag="MenuOpenMap" Click="MenuAction_Click"/>
+                <MenuItem Header="Новый лист / Фрагмент" Tag="MenuNewSheet" Click="MenuAction_Click"/>
+                <MenuItem Header="Паспорт и местность (МСК-25)" Tag="MenuPassport" Click="MenuAction_Click"/>
+                <MenuItem Header="Информация и статистика слоёв" Tag="MenuStats" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Растр" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Открыть растр / ортофото БПЛА..." Tag="MenuOpenRaster" Click="MenuAction_Click"/>
+                <MenuItem Header="Привязка по опорным точкам" Tag="MenuAlignRaster" Click="MenuAction_Click"/>
+                <MenuItem Header="Построить 3D-модель / ЦМР (Фотограмметрия)" Tag="MenuPhotogrammetry" Click="MenuAction_Click"/>
+                <MenuItem Header="Приписать высоты Z объектам карты" Tag="MenuAssignZ" Click="MenuAction_Click"/>
+                <Separator/>
+                <MenuItem Header="Выезды GoPro / Insta360 (список)..." Tag="MenuGroundSessions" Click="MenuAction_Click"/>
+                <MenuItem Header="Сшить панорамы 360° выезда..." Tag="LoadGoPro" Click="MenuAction_Click"/>
+                <MenuItem Header="Орто-план GoPro (COLMAP МСК-25)..." Tag="MenuGoProOrtho" Click="MenuAction_Click"/>
+                <Separator/>
+                <MenuItem Header="Автообработка поля (пикеты → линии)" Tag="MenuAutoField" Click="MenuAction_Click"/>
+                <MenuItem Header="Перенести всё в главный проект (для DXF/MIF)" Tag="MenuApplyToMain" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Рельеф" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Построить горизонтали по пикетам" Tag="MenuBuildContours" Click="MenuAction_Click"/>
+                <MenuItem Header="Отмывка рельефа (Alt+C)" Tag="MenuHillshade" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Выборка" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Следующий объект (Ctrl+Q)" Tag="SelNext" Click="MenuAction_Click"/>
+                <MenuItem Header="Предыдущий объект (Ctrl+W)" Tag="SelPrev" Click="MenuAction_Click"/>
+                <MenuItem Header="Очистить выборку (Ctrl+R)" Tag="SelClear" Click="MenuAction_Click"/>
+                <Separator/>
+                <MenuItem Header="Окно выборки и пакетных операций (F9)..." Tag="OpenSelectionWin" Click="MenuAction_Click"/>
+                <MenuItem Header="Фильтр и пакетный ОТК (DBF)..." Tag="OpenFilterWin" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Разное" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Перекодировать по таблице ГОСТ" Tag="BatchRecode" Click="MenuAction_Click"/>
+                <MenuItem Header="Доводка до рамки / Сводка листов" Tag="EdgeMatch" Click="MenuAction_Click"/>
+                <MenuItem Header="Построить покрытие (контроль полигонов)" Tag="BuildCoverage" Click="MenuAction_Click"/>
+                <MenuItem Header="Загрузить треки / панорамы GoPro..." Tag="LoadGoPro" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Задачи" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Предэкспертизный аудит СП / ГОСТ" Tag="RunAudit" Click="MenuAction_Click"/>
+                <MenuItem Header="Распознать люки и опоры на ортофото" Tag="RunVision" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Окна" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Легенда условных знаков (F6)" Tag="OpenLegend" Click="MenuAction_Click"/>
+                <MenuItem Header="Слои карты ГОСТ (F7)" Tag="OpenLayers" Click="MenuAction_Click"/>
+                <MenuItem Header="Выборка (F9)" Tag="OpenSelectionWin" Click="MenuAction_Click"/>
+                <MenuItem Header="Инспектор метрики и семантики (F5)" Tag="OpenInspector" Click="MenuAction_Click"/>
+                <MenuItem Header="Опорные точки ГГС / реперы (Ctrl+Y)" Tag="OpenControlPts" Click="MenuAction_Click"/>
+                <MenuItem Header="Протокол замечаний ОТК" Tag="OpenProtocol" Click="MenuAction_Click"/>
+            </MenuItem>
+            <MenuItem Header="Настройка" Style="{StaticResource PalMenuStyle}">
+                <MenuItem Header="Опции редактора и вида (F8)..." Tag="OpenOptionsF8" Click="MenuAction_Click"/>
+                <MenuItem Header="Инструменты (своя вкладка пульта)..." Tag="OpenCustomTabs" Click="MenuAction_Click"/>
+                <MenuItem Header="Горячие клавиши (свободные)..." Tag="OpenHotkeys" Click="MenuAction_Click"/>
+            </MenuItem>
+        </Menu>
+
+        <DockPanel Grid.Row="1" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,4,0">
+                <Button Width="32" Height="23" Margin="0,0,0,2" Padding="0" Content="↩" ToolTip="Отменить (Ctrl+Z)" Tag="Undo" Click="ToolBtn_Click"/>
+                <Button Width="32" Height="23" Padding="0" Content="↪" ToolTip="Повторить (Ctrl+Y)" Tag="Redo" Click="ToolBtn_Click"/>
+            </StackPanel>
+
+            <UniformGrid DockPanel.Dock="Left" Rows="2" Columns="2" Width="68" Margin="0,0,5,0">
+                <Button x:Name="BtnShapeClick" Margin="1" Padding="0" Content="↖" Tag="Select" ToolTip="Выбор объекта; при рисовании — ввод по точкам (метод тыка)" Click="ToolBtn_Click"/>
+                <Button x:Name="BtnShapeFreehand" Margin="1" Padding="0" Content="〰" Tag="SplineCurve" ToolTip="Рисовать карандашом (зажать ЛКМ и вести)" Click="ToolBtn_Click"/>
+                <Button x:Name="BtnShapeRect" Margin="1" Padding="0" Content="▭" Tag="OrthoRect" ToolTip="Рисовать прямоугольником (2 угла)" Click="ToolBtn_Click"/>
+                <Button x:Name="BtnShapeCircle" Margin="1" Padding="0" Content="◯" Tag="CircleDraw" ToolTip="Рисовать окружностью (центр и радиус)" Click="ToolBtn_Click"/>
+            </UniformGrid>
+
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="IcTools">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource PalSqBtnStyle}" Tag="{Binding ToolId}" ToolTip="{Binding Tooltip}"
+                                    Background="{Binding BgHex}" BorderBrush="{Binding BorderHex}" Click="ToolBtn_Click">
+                                <Grid Width="52" Height="42">
+                                    <TextBlock Text="{Binding IconGlyph}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Top"/>
+                                    <TextBlock Text="{Binding ShortLabel}" FontSize="10" Foreground="#F8FAFC" HorizontalAlignment="Center" VerticalAlignment="Bottom"/>
+                                    <TextBlock Text="{Binding HotkeyBadge}" FontSize="8.5" Foreground="#38BDF8" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                                </Grid>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+
+        <!-- Строка 3: Нижние вкладки пакетов пульта -->
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+            <StackPanel Orientation="Horizontal">
+                <Button Style="{StaticResource PalTabStyle}" Tag="Object" Content="Объект" Click="SwitchTab_Click"/>
+                <Button Style="{StaticResource PalTabStyle}" Tag="Relief" Content="Рельеф" Click="SwitchTab_Click"/>
+                <ItemsControl x:Name="IcUserTabs">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource PalTabStyle}" Tag="{Binding TabId}" Content="{Binding Title}" Foreground="#38BDF8" Click="SwitchCustomTab_Click"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Style="{StaticResource PalTabStyle}" Tag="CreatePkg" Content="Создать" Click="SwitchTab_Click"/>
+                <Button Style="{StaticResource PalTabStyle}" Tag="Points" Content="Точки" Click="SwitchTab_Click"/>
+                <Button Style="{StaticResource PalTabStyle}" Tag="MiscPkg" Content="Разное" Click="SwitchTab_Click"/>
+                <Button Style="{StaticResource PalTabStyle}" Tag="SelectPkg" Content="Выборка" Click="SwitchTab_Click"/>
+                <Button Style="{StaticResource PalTabStyle}" Tag="RasterPkg" Content="Растр" Click="SwitchTab_Click"/>
+                <Button Style="{StaticResource PalTabStyle}" Content="+" ToolTip="Создать свою вкладку инструментов" Foreground="#22C55E" Click="AddCustomTab_Click"/>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

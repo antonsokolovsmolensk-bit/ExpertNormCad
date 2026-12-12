@@ -1,0 +1,848 @@
+﻿using ExpertNormCAD.Core;
+using SkiaSharp;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
+
+namespace ExpertNormCAD.Engines
+{
+    public enum SatelliteProvider
+    {
+        GoogleSatellite,
+        GoogleHybrid,
+        YandexSatellite,
+        YandexHybrid,
+        ArcGisSatellite,
+        BingSatellite,
+        OpenStreetMap
+    }
+
+    public sealed class Msk25VladivostokPrinVlvsParams
+    {
+        // Параметры 7-параметрического перехода СК-42 (Красовский 1940) -> WGS-84 (ГОСТ 32453-2017)
+        public double Dx { get; set; } = 23.57;
+        public double Dy { get; set; } = -140.95;
+        public double Dz { get; set; } = -79.80;
+        public double RxSec { get; set; } = 0.0;
+        public double RySec { get; set; } = 0.35;
+        public double RzSec { get; set; } = 0.79;
+        public double Ppm { get; set; } = 0.22;
+
+        // Проекция Гаусса-Крюгера МСК-25 (1 зона, осевой меридиан 130°43')
+        public double CentralMeridianDeg { get; set; } = 130.0 + 43.0 / 60.0;
+        public double FalseNorthing { get; set; } = -4416586.44;
+        public double FalseEasting { get; set; } = 1300000.0;
+        public double ScaleFactor { get; set; } = 1.0;
+
+        // 2D-калибровка плана PRIN-VLVS с геодезического контроллера
+        public double OriginN { get; set; } = 367554.5361990324;
+        public double OriginE { get; set; } = 1404793.978545456;
+        public double DeltaN { get; set; } = 3.023600967659149;
+        public double DeltaE { get; set; } = -0.040385456057265;
+        public double RotationSec { get; set; } = -1.0359970063;
+        public double PlanScale { get; set; } = 0.999999211401631;
+
+        // Ручная подгонка конкретного спутникового тайла (только если пользователь сам подвинул подложку)
+        public double UserShiftE { get; set; } = 0.0;
+        public double UserShiftN { get; set; } = 0.0;
+        public double FieldMediaShiftE { get; set; } = 0.0;
+        public double FieldMediaShiftN { get; set; } = 0.0;
+        public Dictionary<string, double[]> ProviderShifts { get; set; } = new();
+    }
+
+    public sealed class MskVladivostokParams
+    {
+        public string ProfileName { get; set; } = "МСК Владивосток (2D Хельмерт)";
+        public double SemiMajorAxisA { get; set; } = 6378245.0;
+        public double InvFlattening { get; set; } = 298.3;
+        public double CentralMeridianDeg { get; set; } = 130.0 + 43.0 / 60.0;
+        public double ScaleFactor { get; set; } = 1.0;
+        public double FalseEasting { get; set; } = 1300000.0;
+        public double FalseNorthing { get; set; } = -4416586.44;
+        public double DxNorth { get; set; } = -295814.380077543;
+        public double DyEast { get; set; } = -1373942.92135787;
+        public double RotationSec { get; set; } = 52.0 * 60.0 + 38.87812;
+        public double PlanScaleK { get; set; } = 0.999865498611512;
+        public double HeightConstA { get; set; } = 26.8036678800253;
+    }
+
+    public static class GeoAndRasterEngine
+    {
+        private static readonly ConcurrentDictionary<string, SKBitmap?> BitmapCache = new();
+        private static readonly ConcurrentDictionary<string, double> RasterScaleCache = new();
+        private static readonly ConcurrentDictionary<string, bool> PendingTiles = new();
+        private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
+
+        public static SatelliteProvider CurrentProvider { get; set; } = SatelliteProvider.BingSatellite;
+
+        /// <summary>Единый флаг видимости спутниковой подложки: главное окно и камеральная обработка.</summary>
+        public static bool IsSatelliteEnabled { get; set; } = true;
+        public static Msk25VladivostokPrinVlvsParams MskParams { get; set; } = LoadOrCreateMskParams();
+        public static MskVladivostokParams MskVladik { get; set; } = new();
+        public static string LastSatelliteStatus { get; private set; } = "Ожидание...";
+
+        private static readonly string AppDataFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "ExpertNormCAD");
+
+        private static readonly string TileCacheFolder = Path.Combine(AppDataFolder, "SatelliteCache");
+        private static readonly string MskConfigPath = Path.Combine(AppDataFolder, "prin_vlvs_msk25.json");
+
+        static GeoAndRasterEngine()
+        {
+            Http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36");
+            Directory.CreateDirectory(TileCacheFolder);
+        }
+
+        // Эллипсоиды: Красовский 1940 (СК-42) и WGS-84
+        private const double KrasovskyA = 6378245.0;
+        private const double KrasovskyF = 1.0 / 298.3;
+        private const double Wgs84A = 6378137.0;
+        private const double Wgs84F = 1.0 / 298.257223563;
+
+        /// <summary>Геодезические координаты (град.) → прямоугольные XYZ (м).</summary>
+        private static (double X, double Y, double Z) GeodeticToCartesian(
+            double latDeg, double lonDeg, double h, double a, double f)
+        {
+            double lat = latDeg * Math.PI / 180.0;
+            double lon = lonDeg * Math.PI / 180.0;
+            double e2 = 2.0 * f - f * f;
+            double sinLat = Math.Sin(lat);
+            double n = a / Math.Sqrt(1.0 - e2 * sinLat * sinLat);
+
+            double x = (n + h) * Math.Cos(lat) * Math.Cos(lon);
+            double y = (n + h) * Math.Cos(lat) * Math.Sin(lon);
+            double z = (n * (1.0 - e2) + h) * sinLat;
+            return (x, y, z);
+        }
+
+        /// <summary>Прямоугольные XYZ (м) → геодезические координаты (град.).</summary>
+        private static (double LatDeg, double LonDeg, double H) CartesianToGeodetic(
+            double x, double y, double z, double a, double f)
+        {
+            double e2 = 2.0 * f - f * f;
+            double lon = Math.Atan2(y, x);
+            double p = Math.Sqrt(x * x + y * y);
+            double lat = Math.Atan2(z, p * (1.0 - e2));
+
+            for (int i = 0; i < 8; i++)
+            {
+                double sinLat = Math.Sin(lat);
+                double n = a / Math.Sqrt(1.0 - e2 * sinLat * sinLat);
+                double h = p / Math.Cos(lat) - n;
+                lat = Math.Atan2(z, p * (1.0 - e2 * n / (n + h)));
+            }
+
+            double sinFinal = Math.Sin(lat);
+            double nFinal = a / Math.Sqrt(1.0 - e2 * sinFinal * sinFinal);
+            double hFinal = p / Math.Cos(lat) - nFinal;
+
+            return (lat * 180.0 / Math.PI, lon * 180.0 / Math.PI, hFinal);
+        }
+
+        /// <summary>Прямая проекция Гаусса-Крюгера: (широта, долгота) → (X север, Y восток).</summary>
+        private static (double X, double Y) ForwardGaussKruger(
+            double latDeg, double lonDeg, double a, double f, double centralMeridianDeg, double scaleFactor)
+        {
+            double lat = latDeg * Math.PI / 180.0;
+            double dLon = (lonDeg - centralMeridianDeg) * Math.PI / 180.0;
+
+            double e2 = 2.0 * f - f * f;
+            double ep2 = e2 / (1.0 - e2);
+            double sinLat = Math.Sin(lat), cosLat = Math.Cos(lat), tanLat = Math.Tan(lat);
+
+            double n = a / Math.Sqrt(1.0 - e2 * sinLat * sinLat);
+            double t = tanLat * tanLat;
+            double c = ep2 * cosLat * cosLat;
+            double bigA = dLon * cosLat;
+
+            double m = a * (
+                (1.0 - e2 / 4.0 - 3.0 * e2 * e2 / 64.0 - 5.0 * Math.Pow(e2, 3) / 256.0) * lat
+                - (3.0 * e2 / 8.0 + 3.0 * e2 * e2 / 32.0 + 45.0 * Math.Pow(e2, 3) / 1024.0) * Math.Sin(2.0 * lat)
+                + (15.0 * e2 * e2 / 256.0 + 45.0 * Math.Pow(e2, 3) / 1024.0) * Math.Sin(4.0 * lat)
+                - (35.0 * Math.Pow(e2, 3) / 3072.0) * Math.Sin(6.0 * lat));
+
+            double x = scaleFactor * (m + n * tanLat * (
+                bigA * bigA / 2.0
+                + (5.0 - t + 9.0 * c + 4.0 * c * c) * Math.Pow(bigA, 4) / 24.0
+                + (61.0 - 58.0 * t + t * t + 600.0 * c - 330.0 * ep2) * Math.Pow(bigA, 6) / 720.0));
+
+            double y = scaleFactor * n * (
+                bigA
+                + (1.0 - t + c) * Math.Pow(bigA, 3) / 6.0
+                + (5.0 - 18.0 * t + t * t + 72.0 * c - 58.0 * ep2) * Math.Pow(bigA, 5) / 120.0);
+
+            return (x, y);
+        }
+
+        /// <summary>Обратная проекция Гаусса-Крюгера: (X север, Y восток) → (широта, долгота).</summary>
+        private static (double LatDeg, double LonDeg) InverseGaussKruger(
+            double x, double y, double a, double f, double centralMeridianDeg, double scaleFactor)
+        {
+            double e2 = 2.0 * f - f * f;
+            double ep2 = e2 / (1.0 - e2);
+            double xScaled = x / scaleFactor;
+
+            double m = xScaled / (a * (1.0 - e2 / 4.0 - 3.0 * e2 * e2 / 64.0 - 5.0 * Math.Pow(e2, 3) / 256.0));
+            double e1 = (1.0 - Math.Sqrt(1.0 - e2)) / (1.0 + Math.Sqrt(1.0 - e2));
+
+            double phi1 = m
+                + (3.0 * e1 / 2.0 - 27.0 * Math.Pow(e1, 3) / 32.0) * Math.Sin(2.0 * m)
+                + (21.0 * e1 * e1 / 16.0 - 55.0 * Math.Pow(e1, 4) / 32.0) * Math.Sin(4.0 * m)
+                + (151.0 * Math.Pow(e1, 3) / 96.0) * Math.Sin(6.0 * m)
+                + (1097.0 * Math.Pow(e1, 4) / 512.0) * Math.Sin(8.0 * m);
+
+            double sinPhi1 = Math.Sin(phi1), cosPhi1 = Math.Cos(phi1), tanPhi1 = Math.Tan(phi1);
+            double c1 = ep2 * cosPhi1 * cosPhi1;
+            double t1 = tanPhi1 * tanPhi1;
+            double n1 = a / Math.Sqrt(1.0 - e2 * sinPhi1 * sinPhi1);
+            double r1 = a * (1.0 - e2) / Math.Pow(1.0 - e2 * sinPhi1 * sinPhi1, 1.5);
+            double d = y / (n1 * scaleFactor);
+
+            double lat = phi1 - (n1 * tanPhi1 / r1) * (
+                d * d / 2.0
+                - (5.0 + 3.0 * t1 + 10.0 * c1 - 4.0 * c1 * c1 - 9.0 * ep2) * Math.Pow(d, 4) / 24.0
+                + (61.0 + 90.0 * t1 + 298.0 * c1 + 45.0 * t1 * t1 - 252.0 * ep2 - 3.0 * c1 * c1) * Math.Pow(d, 6) / 720.0);
+
+            double lon = (d
+                - (1.0 + 2.0 * t1 + c1) * Math.Pow(d, 3) / 6.0
+                + (5.0 - 2.0 * c1 + 28.0 * t1 - 3.0 * c1 * c1 + 8.0 * ep2 + 24.0 * t1 * t1) * Math.Pow(d, 5) / 120.0) / cosPhi1;
+
+            return (lat * 180.0 / Math.PI, centralMeridianDeg + lon * 180.0 / Math.PI);
+        }
+
+        public static Msk25VladivostokPrinVlvsParams LoadOrCreateMskParams()
+        {
+            // Всегда используем эталонные геодезические параметры контроллера PRIN-VLVS
+            var cfg = new Msk25VladivostokPrinVlvsParams();
+            SaveMskParams(cfg);
+            return cfg;
+        }
+
+        public static void SaveMskParams(Msk25VladivostokPrinVlvsParams cfg)
+        {
+            try
+            {
+                Directory.CreateDirectory(AppDataFolder);
+                File.WriteAllText(MskConfigPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static (double ShiftE, double ShiftN) GetCurrentProviderShift()
+        {
+            string key = BaseProvider(CurrentProvider).ToString();
+            if (MskParams.ProviderShifts != null && MskParams.ProviderShifts.TryGetValue(key, out var arr) && arr.Length >= 2)
+                return (arr.ElementAt(0), arr.ElementAt(1));
+            return (0.0, 0.0);
+        }
+
+        public static void AddCurrentProviderShift(double deltaE, double deltaN, bool persistToProfile = false)
+        {
+            string key = BaseProvider(CurrentProvider).ToString();
+            MskParams.ProviderShifts ??= new();
+            var cur = GetCurrentProviderShift();
+            MskParams.ProviderShifts[key] = new[] { cur.ShiftE + deltaE, cur.ShiftN + deltaN };
+
+            // В файл пишем ТОЛЬКО по явному запросу пользователя
+            if (persistToProfile)
+                SaveMskParams(MskParams);
+        }
+
+        /// <summary>Обнуляет все ручные сдвиги (профиль, съёмка, провайдеры).</summary>
+        public static void ResetAllManualShifts(bool persistToProfile = true)
+        {
+            MskParams.UserShiftE = 0.0;
+            MskParams.UserShiftN = 0.0;
+            MskParams.FieldMediaShiftE = 0.0;
+            MskParams.FieldMediaShiftN = 0.0;
+
+            if (MskParams.ProviderShifts != null)
+            {
+                foreach (var k in MskParams.ProviderShifts.Keys.ToList())
+                    MskParams.ProviderShifts[k] = new[] { 0.0, 0.0 };
+            }
+
+            if (persistToProfile)
+                SaveMskParams(MskParams);
+        }
+
+        public static void ResetCurrentProviderShift()
+        {
+            string key = BaseProvider(CurrentProvider).ToString();
+            MskParams.ProviderShifts ??= new();
+            MskParams.ProviderShifts[key] = new[] { 0.0, 0.0 };
+            SaveMskParams(MskParams);
+        }
+
+        public static OrthophotoLayer? LoadOrthophotoWithWorldFile(string imagePath)
+        {
+            if (!File.Exists(imagePath)) return null;
+
+            string dir = Path.GetDirectoryName(imagePath) ?? string.Empty;
+            string baseName = Path.GetFileNameWithoutExtension(imagePath).Trim();
+            string ext = Path.GetExtension(imagePath).ToLowerInvariant();
+
+            string[] candidateWorldExts = ext switch
+            {
+                ".tif" or ".tiff" => new[] { ".tfw", ".tifw", ".wld" },
+                ".jpg" or ".jpeg" => new[] { ".jgw", ".jpgw", ".wld" },
+                ".png" => new[] { ".pgw", ".pngw", ".wld" },
+                _ => new[] { ".wld" }
+            };
+
+            string? worldFile = candidateWorldExts
+                .SelectMany(w => new[] { Path.Combine(dir, baseName + w), Path.Combine(dir, Path.GetFileNameWithoutExtension(imagePath) + w) })
+                .FirstOrDefault(File.Exists);
+
+            var layer = new OrthophotoLayer
+            {
+                FilePath = imagePath,
+                Name = Path.GetFileName(imagePath),
+                PixelSizeX = 0.1,
+                PixelSizeY = -0.1,
+                TopLeftX = 0,
+                TopLeftY = 0
+            };
+
+            bool hasGeo = false;
+
+            if (!string.IsNullOrEmpty(worldFile))
+            {
+                var lines = File.ReadAllLines(worldFile)
+                    .Where(l => !string.IsNullOrWhiteSpace(l))
+                    .Select(l => double.TryParse(l.Trim().Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) ? v : 0)
+                    .ToList();
+
+                if (lines.Count >= 6)
+                {
+                    layer.PixelSizeX = lines.ElementAt(0);
+                    layer.PixelSizeY = lines.ElementAt(3);
+                    layer.TopLeftX = lines.ElementAt(4);
+                    layer.TopLeftY = lines.ElementAt(5);
+                    hasGeo = true;
+                }
+            }
+
+            if (!hasGeo && (ext == ".tif" || ext == ".tiff"))
+            {
+                TryReadGeoTiffTags(imagePath, layer);
+            }
+
+            GetOrDecodeBitmap(imagePath, out double scaleFactor);
+            if (scaleFactor > 1.0)
+            {
+                layer.PixelSizeX *= scaleFactor;
+                layer.PixelSizeY *= scaleFactor;
+            }
+
+            return layer;
+        }
+
+        private static void TryReadGeoTiffTags(string tiffPath, OrthophotoLayer layer)
+        {
+            try
+            {
+                using var fs = new FileStream(tiffPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var br = new BinaryReader(fs);
+                byte b0 = br.ReadByte();
+                byte b1 = br.ReadByte();
+                bool littleEndian = b0 == 'I' && b1 == 'I';
+                if (!littleEndian && !(b0 == 'M' && b1 == 'M')) return;
+
+                ushort magic = ReadUInt16(br, littleEndian);
+                if (magic != 42) return;
+
+                uint ifdOffset = ReadUInt32(br, littleEndian);
+                fs.Seek(ifdOffset, SeekOrigin.Begin);
+                ushort entryCount = ReadUInt16(br, littleEndian);
+
+                double[]? pixelScale = null;
+                double[]? tiePoints = null;
+
+                for (int i = 0; i < entryCount; i++)
+                {
+                    ushort tag = ReadUInt16(br, littleEndian);
+                    ushort type = ReadUInt16(br, littleEndian);
+                    uint count = ReadUInt32(br, littleEndian);
+                    uint valueOrOffset = ReadUInt32(br, littleEndian);
+                    if ((tag == 33550 || tag == 33922) && type == 12 && count >= 3)
+                    {
+                        long saved = fs.Position;
+                        fs.Seek(valueOrOffset, SeekOrigin.Begin);
+                        var vals = new double[count];
+                        for (int k = 0; k < count; k++) vals[k] = ReadDouble(br, littleEndian);
+                        if (tag == 33550) pixelScale = vals;
+                        else tiePoints = vals;
+                        fs.Seek(saved, SeekOrigin.Begin);
+                    }
+                }
+                if (pixelScale != null && pixelScale.Length >= 2 && pixelScale.ElementAt(0) > 0)
+                {
+                    layer.PixelSizeX = pixelScale.ElementAt(0);
+                    layer.PixelSizeY = -Math.Abs(pixelScale.ElementAt(1));
+                }
+                if (tiePoints != null && tiePoints.Length >= 5)
+                {
+                    layer.TopLeftX = tiePoints.ElementAt(3) - tiePoints.ElementAt(0) * layer.PixelSizeX;
+                    layer.TopLeftY = tiePoints.ElementAt(4) - tiePoints.ElementAt(1) * layer.PixelSizeY;
+                }
+            }
+            catch { }
+        }
+        private static ushort ReadUInt16(BinaryReader br, bool le)
+        {
+            var b = br.ReadBytes(2);
+            if (!le) Array.Reverse(b);
+            return BitConverter.ToUInt16(b, 0);
+        }
+        private static uint ReadUInt32(BinaryReader br, bool le)
+        {
+            var b = br.ReadBytes(4);
+            if (!le) Array.Reverse(b);
+            return BitConverter.ToUInt32(b, 0);
+        }
+        private static double ReadDouble(BinaryReader br, bool le)
+        {
+            var b = br.ReadBytes(8);
+            if (!le) Array.Reverse(b);
+            return BitConverter.ToDouble(b, 0);
+        }
+        public static SKBitmap? GetOrDecodeBitmap(string path, out double downscaleRatio)
+        {
+            downscaleRatio = RasterScaleCache.TryGetValue(path, out double r) ? r : 1.0;
+            if (BitmapCache.TryGetValue(path, out var existing)) return existing;
+            try
+            {
+                SKBitmap? bmp;
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                if (ext == ".tif" || ext == ".tiff")
+                {
+                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    var decoder = BitmapDecoder.Create(fs, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                    var frame = decoder.Frames.First();
+                    int origW = frame.PixelWidth;
+                    int origH = frame.PixelHeight;
+                    const int maxPreviewSide = 3500;
+                    double ratio = 1.0;
+                    if (origW > maxPreviewSide || origH > maxPreviewSide)
+                        ratio = Math.Max((double)origW / maxPreviewSide, (double)origH / maxPreviewSide);
+                    var bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.UriSource = new Uri(path);
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    if (ratio > 1.0)
+                        bi.DecodePixelWidth = (int)Math.Round(origW / ratio);
+                    bi.EndInit();
+                    bi.Freeze();
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bi));
+                    using var ms = new MemoryStream();
+                    encoder.Save(ms);
+                    ms.Position = 0;
+                    bmp = SKBitmap.Decode(ms);
+                    downscaleRatio = ratio;
+                }
+                else
+                {
+                    bmp = SKBitmap.Decode(path);
+                }
+                RasterScaleCache[path] = downscaleRatio;
+                BitmapCache[path] = bmp;
+                return bmp;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+        public static SKBitmap? GetSatelliteTile(int z, int x, int y, Action onTileLoaded)
+        {
+            string providerFolder = Path.Combine(TileCacheFolder, CurrentProvider.ToString());
+            Directory.CreateDirectory(providerFolder);
+            string key = $"{CurrentProvider}{z}{x}_{y}";
+            if (BitmapCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            string localPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
+            if (File.Exists(localPath))
+            {
+                var bmp = SKBitmap.Decode(localPath);
+                if (bmp != null)
+                {
+                    BitmapCache[key] = bmp;
+                    LastSatelliteStatus = "Из кэша";
+                    return bmp;
+                }
+            }
+            if (PendingTiles.TryAdd(key, true))
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var baseProvider = BaseProvider(CurrentProvider);
+                        byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(CurrentProvider, z, x, y), baseProvider);
+                        var bmp = bytes != null ? SKBitmap.Decode(bytes) : null;
+
+                        if (bmp != null && IsHybridProvider(CurrentProvider))
+                        {
+                            // Гибрид: спутник + подписи поверх одним тайлом
+                            var labelBytes = await FetchTileBytesAsync(BuildTileUrl(CurrentProvider, z, x, y, true), baseProvider);
+                            var labels = labelBytes != null ? SKBitmap.Decode(labelBytes) : null;
+                            if (labels != null)
+                            {
+                                var merged = new SKBitmap(bmp.Width, bmp.Height);
+                                using (var canvas = new SKCanvas(merged))
+                                {
+                                    canvas.DrawBitmap(bmp, 0, 0);
+                                    canvas.DrawBitmap(labels, new SKRect(0, 0, bmp.Width, bmp.Height));
+                                }
+                                bmp.Dispose();
+                                labels.Dispose();
+                                bmp = merged;
+                            }
+                        }
+
+                        if (bmp != null)
+                        {
+                            using (var img = SKImage.FromBitmap(bmp))
+                            using (var data = img.Encode(SKEncodedImageFormat.Png, 92))
+                            using (var fs = File.Create(localPath))
+                                data.SaveTo(fs);
+
+                            BitmapCache[key] = bmp;
+                            LastSatelliteStatus = $"ОК (z={z})";
+                            onTileLoaded();
+                        }
+                        else
+                        {
+                            LastSatelliteStatus = $"нет тайла (z={z})";
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        LastSatelliteStatus = ex.Message;
+                    }
+                    finally
+                    {
+                        PendingTiles.TryRemove(key, out _);
+                    }
+                });
+            }
+            return null;
+        }
+        /// <summary>Гибридные режимы: подложка + слой подписей сверху.</summary>
+        private static bool IsHybridProvider(SatelliteProvider p) =>
+            p == SatelliteProvider.YandexHybrid || p == SatelliteProvider.GoogleHybrid;
+
+        private static SatelliteProvider BaseProvider(SatelliteProvider p) => p switch
+        {
+            SatelliteProvider.YandexHybrid => SatelliteProvider.YandexSatellite,
+            SatelliteProvider.GoogleHybrid => SatelliteProvider.GoogleSatellite,
+            _ => p
+        };
+
+        private static string BuildTileUrl(SatelliteProvider provider, int z, int x, int y, bool labelsLayer = false)
+        {
+            int serverIdx = Math.Abs(x + y) % 4;
+            provider = BaseProvider(provider);
+
+            return provider switch
+            {
+                // У Яндекса публичный слой подписей недоступен: запрос l=skl возвращает ту же
+                // картинку, что и спутник. Поэтому подписи для гибрида берём со слоя ArcGIS.
+                SatelliteProvider.YandexSatellite => labelsLayer
+                    ? $"https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
+                    : $"https://core-sat.maps.yandex.net/tiles?l=sat&v=3.1024&x={x}&y={y}&z={z}&scale=1&lang=ru_RU",
+
+                SatelliteProvider.GoogleSatellite => labelsLayer
+                    ? $"https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
+                    : $"https://mt{serverIdx}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+
+                SatelliteProvider.BingSatellite =>
+                    $"https://ecn.t{serverIdx}.tiles.virtualearth.net/tiles/a{TileXYToQuadKey(x, y, z)}.jpeg?g=1",
+
+                SatelliteProvider.OpenStreetMap =>
+                    $"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+
+                _ =>
+                    $"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+            };
+        }
+
+        /// <summary>Скачивание тайла без разбора — нужно и для подложки, и для слоя подписей.</summary>
+        private static async Task<byte[]?> FetchTileBytesAsync(string url, SatelliteProvider provider)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/*;q=0.8");
+                req.Headers.TryAddWithoutValidation("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8");
+                req.Headers.TryAddWithoutValidation("Referer", provider == SatelliteProvider.YandexSatellite
+                    ? "https://yandex.ru/maps/"
+                    : (provider == SatelliteProvider.GoogleSatellite ? "https://www.google.com/maps/" : "https://www.bing.com/maps/"));
+                req.Headers.TryAddWithoutValidation("User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36");
+
+                using var resp = await Http.SendAsync(req);
+                if (!resp.IsSuccessStatusCode) return null;
+                var bytes = await resp.Content.ReadAsByteArrayAsync();
+                return bytes.Length > 250 ? bytes : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string TileXYToQuadKey(int tileX, int tileY, int levelOfDetail)
+        {
+            var quadKey = new StringBuilder();
+            for (int i = levelOfDetail; i > 0; i--)
+            {
+                char digit = '0';
+                int mask = 1 << (i - 1);
+                if ((tileX & mask) != 0) digit++;
+                if ((tileY & mask) != 0) digit += (char)2;
+                quadKey.Append(digit);
+            }
+            return quadKey.ToString();
+        }
+        public static (double Lat, double Lon) MskVladivostokToWgs84(double xOrE, double yOrN)
+        {
+            var p = MskVladik;
+            double locN = xOrE > yOrN ? xOrE : yOrN;
+            double locE = xOrE > yOrN ? yOrN : xOrE;
+            double rotRad = -(p.RotationSec / 206264.806247);
+            double dN = (locN - p.DxNorth) / p.PlanScaleK;
+            double dE = (locE - p.DyEast) / p.PlanScaleK;
+            double projN = dN * Math.Cos(rotRad) - dE * Math.Sin(rotRad);
+            double projE = dN * Math.Sin(rotRad) + dE * Math.Cos(rotRad);
+            double easting = (projE - p.FalseEasting) / p.ScaleFactor;
+            double northing = (projN - p.FalseNorthing) / p.ScaleFactor;
+            double a = p.SemiMajorAxisA;
+            double f = 1.0 / p.InvFlattening;
+            double e2 = 2 * f - f * f;
+            double ePrime2 = e2 / (1.0 - e2);
+            double mu = northing / (a * (1.0 - e2 / 4.0 - 3.0 * e2 * e2 / 64.0 - 5.0 * e2 * e2 * e2 / 256.0));
+            double e1 = (1.0 - Math.Sqrt(1.0 - e2)) / (1.0 + Math.Sqrt(1.0 - e2));
+            double phi1 = mu
+            + (3.0 * e1 / 2.0 - 27.0 * Math.Pow(e1, 3) / 32.0) * Math.Sin(2.0 * mu)
+            + (21.0 * e1 * e1 / 16.0 - 55.0 * Math.Pow(e1, 4) / 32.0) * Math.Sin(4.0 * mu)
+            + (151.0 * Math.Pow(e1, 3) / 96.0) * Math.Sin(6.0 * mu);
+            double sinPhi1 = Math.Sin(phi1);
+            double cosPhi1 = Math.Cos(phi1);
+            double tanPhi1 = Math.Tan(phi1);
+            double n1 = a / Math.Sqrt(1.0 - e2 * sinPhi1 * sinPhi1);
+            double t1 = tanPhi1 * tanPhi1;
+            double c1 = ePrime2 * cosPhi1 * cosPhi1;
+            double r1 = a * (1.0 - e2) / Math.Pow(1.0 - e2 * sinPhi1 * sinPhi1, 1.5);
+            double d = easting / n1;
+            double latRad = phi1 - (n1 * tanPhi1 / r1) * (
+            d * d / 2.0
+            - (5.0 + 3.0 * t1 + 10.0 * c1 - 4.0 * c1 * c1 - 9.0 * ePrime2) * Math.Pow(d, 4) / 24.0
+            + (61.0 + 90.0 * t1 + 298.0 * c1 + 45.0 * t1 * t1 - 252.0 * ePrime2 - 3.0 * c1 * c1) * Math.Pow(d, 6) / 720.0);
+            double lonRad = (p.CentralMeridianDeg * Math.PI / 180.0) + (
+            d
+            - (1.0 + 2.0 * t1 + c1) * Math.Pow(d, 3) / 6.0
+            + (5.0 - 2.0 * c1 + 28.0 * t1 - 3.0 * c1 * c1 + 8.0 * ePrime2 + 24.0 * t1 * t1) * Math.Pow(d, 5) / 120.0) / cosPhi1;
+            return (latRad * 180.0 / Math.PI, lonRad * 180.0 / Math.PI);
+        }
+        public static (double CadX, double CadY) MskVladivostokToMsk25(double xOrE, double yOrN)
+        {
+            var (lat, lon) = MskVladivostokToWgs84(xOrE, yOrN);
+            return Wgs84ToMsk25(lat, lon);
+        }
+        public static (double Lat, double Lon) Msk25ToWgs84(double eastCad, double northCad)
+        {
+            var p = MskParams;
+            var tileShift = GetCurrentProviderShift();
+            eastCad -= (p.UserShiftE + tileShift.ShiftE);
+            northCad -= (p.UserShiftN + tileShift.ShiftN);
+
+            // 1. Обратная 2D-калибровка плана PRIN-VLVS -> плоские координаты Гаусса-Крюгера (СК-42)
+            double dE = (eastCad - p.OriginE - p.DeltaE) / p.PlanScale;
+            double dN = (northCad - p.OriginN - p.DeltaN) / p.PlanScale;
+            double rotRad = -(p.RotationSec / 206264.806247);
+            double projE = p.OriginE + dE * Math.Cos(rotRad) - dN * Math.Sin(rotRad);
+            double projN = p.OriginN + dE * Math.Sin(rotRad) + dN * Math.Cos(rotRad);
+
+            // 2. Обратная проекция Гаусса-Крюгера на эллипсоиде Красовского 1940
+            double xGk = projN - p.FalseNorthing;
+            double yGk = projE - p.FalseEasting;
+            var (bKras, lKras) = InverseGaussKruger(xGk, yGk, KrasovskyA, KrasovskyF, p.CentralMeridianDeg, p.ScaleFactor);
+
+            // 3. Переход СК-42 (Красовский 1940) -> WGS-84 по ГОСТ 32453-2017
+            var (xK, yK, zK) = GeodeticToCartesian(bKras, lKras, 0.0, KrasovskyA, KrasovskyF);
+            double rx = p.RxSec / 206264.806247;
+            double ry = p.RySec / 206264.806247;
+            double rz = p.RzSec / 206264.806247;
+            double m = 1.0 + p.Ppm * 1e-6;
+
+            double xW = p.Dx + m * (xK + rz * yK - ry * zK);
+            double yW = p.Dy + m * (-rz * xK + yK + rx * zK);
+            double zW = p.Dz + m * (ry * xK - rx * yK + zK);
+
+            var (bWgs, lWgs, _) = CartesianToGeodetic(xW, yW, zW, Wgs84A, Wgs84F);
+            return (bWgs, lWgs);
+        }
+
+        public static (double CadX, double CadY) Wgs84ToMsk25(double latDeg, double lonDeg)
+        {
+            var p = MskParams;
+
+            // 1. Обратный переход WGS-84 -> СК-42 (Красовский 1940) по ГОСТ 32453-2017
+            var (xW, yW, zW) = GeodeticToCartesian(latDeg, lonDeg, 0.0, Wgs84A, Wgs84F);
+            double rx = p.RxSec / 206264.806247;
+            double ry = p.RySec / 206264.806247;
+            double rz = p.RzSec / 206264.806247;
+            double invM = 1.0 / (1.0 + p.Ppm * 1e-6);
+
+            double dx = (xW - p.Dx) * invM;
+            double dy = (yW - p.Dy) * invM;
+            double dz = (zW - p.Dz) * invM;
+
+            double xK = dx - rz * dy + ry * dz;
+            double yK = rz * dx + dy - rx * dz;
+            double zK = -ry * dx + rx * dy + dz;
+
+            var (bKras, lKras, _) = CartesianToGeodetic(xK, yK, zK, KrasovskyA, KrasovskyF);
+
+            // 2. Прямая проекция Гаусса-Крюгера на эллипсоиде Красовского 1940
+            var (xGk, yGk) = ForwardGaussKruger(bKras, lKras, KrasovskyA, KrasovskyF, p.CentralMeridianDeg, p.ScaleFactor);
+            double projN = xGk + p.FalseNorthing;
+            double projE = yGk + p.FalseEasting;
+
+            // 3. Прямая 2D-калибровка плана PRIN-VLVS -> МСК-25 (1 зона)
+            double dE = projE - p.OriginE;
+            double dN = projN - p.OriginN;
+            double rotRad = p.RotationSec / 206264.806247;
+            double eastCad = p.OriginE + p.PlanScale * (dE * Math.Cos(rotRad) - dN * Math.Sin(rotRad)) + p.DeltaE;
+            double northCad = p.OriginN + p.PlanScale * (dE * Math.Sin(rotRad) + dN * Math.Cos(rotRad)) + p.DeltaN;
+
+            return (eastCad + p.UserShiftE, northCad + p.UserShiftN);
+        }
+
+        public static (double TileX, double TileY) LatLonToTile(double lat, double lon, int zoom)
+        {
+            double n = Math.Pow(2.0, zoom);
+            double x = (lon + 180.0) / 360.0 * n;
+            if (BaseProvider(CurrentProvider) == SatelliteProvider.YandexSatellite)
+            {
+                const double e = 0.0818191908426;
+                double latRad = lat * Math.PI / 180.0;
+                double esin = e * Math.Sin(latRad);
+                double mercY = Math.Log(Math.Tan(Math.PI / 4.0 + latRad / 2.0) * Math.Pow((1.0 - esin) / (1.0 + esin), e / 2.0));
+                double yYandex = (1.0 - mercY / Math.PI) / 2.0 * n;
+                return (x, yYandex);
+            }
+            double latR = lat * Math.PI / 180.0;
+            double y = (1.0 - Math.Log(Math.Tan(latR) + 1.0 / Math.Cos(latR)) / Math.PI) / 2.0 * n;
+            return (x, y);
+        }
+        public static (double Lat, double Lon) TileToLatLon(double tileX, double tileY, int zoom)
+        {
+            double n = Math.Pow(2.0, zoom);
+            double lon = tileX / n * 360.0 - 180.0;
+            if (BaseProvider(CurrentProvider) == SatelliteProvider.YandexSatellite)
+            {
+                const double e = 0.0818191908426;
+                double mercY = Math.PI * (1.0 - 2.0 * tileY / n);
+                double phi = Math.PI / 2.0 - 2.0 * Math.Atan(Math.Exp(-mercY));
+                for (int i = 0; i < 6; i++)
+                {
+                    double esin = e * Math.Sin(phi);
+                    phi = Math.PI / 2.0 - 2.0 * Math.Atan(Math.Exp(-mercY) * Math.Pow((1.0 - esin) / (1.0 + esin), e / 2.0));
+                }
+                return (phi * 180.0 / Math.PI, lon);
+            }
+            double latRad = Math.Atan(Math.Sinh(Math.PI * (1.0 - 2.0 * tileY / n)));
+            return (latRad * 180.0 / Math.PI, lon);
+        }
+        public static (double ProjX, double ProjY) ProjectPoint3D(
+        double x, double y, double zMeters,
+        double centerX, double centerY,
+        double yawDeg, double pitchDeg, double zScale)
+        {
+            double dx = x - centerX;
+            double dy = y - centerY;
+            double dz = zMeters * zScale;
+            double yaw = yawDeg * Math.PI / 180.0;
+            double pitch = pitchDeg * Math.PI / 180.0;
+            double rx = dx * Math.Cos(yaw) - dy * Math.Sin(yaw);
+            double ry = dx * Math.Sin(yaw) + dy * Math.Cos(yaw);
+            double screenX = centerX + rx;
+            double screenY = centerY + ry * Math.Cos(pitch) + dz * Math.Sin(pitch);
+            return (screenX, screenY);
+        }
+    
+public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnumerable<OrthophotoLayer>? orthophotos)
+        {
+            // 1. Сначала проверяем загруженные ортофотопланы
+            if (orthophotos != null)
+            {
+                foreach (var ortho in orthophotos)
+                {
+                    if (!ortho.IsVisible || ortho.PixelSizeX == 0 || ortho.PixelSizeY == 0) continue;
+                    var bmp = GetOrDecodeBitmap(ortho.FilePath, out _);
+                    if (bmp == null) continue;
+
+                    int px = (int)((cadX - ortho.TopLeftX) / ortho.PixelSizeX);
+                    int py = (int)((cadY - ortho.TopLeftY) / ortho.PixelSizeY);
+                    if (px >= 0 && px < bmp.Width && py >= 0 && py < bmp.Height)
+                        return bmp.GetPixel(px, py);
+                }
+            }
+
+            // 2. Если ортофото нет — берём пиксель из спутниковых тайлов с учётом сдвига провайдера
+            var (shiftE, shiftN) = GetCurrentProviderShift();
+            var (lat, lon) = Msk25ToWgs84(cadX - shiftE, cadY - shiftN);
+            if (double.IsNaN(lat) || lat < -85 || lat > 85) return null;
+
+            string providerFolder = Path.Combine(TileCacheFolder, CurrentProvider.ToString());
+            if (!Directory.Exists(providerFolder)) return null;
+
+            // Ищем наиболее детальный доступный тайл в памяти или на диске (от z=19 до z=14)
+            for (int z = 19; z >= 14; z--)
+            {
+                var (txF, tyF) = LatLonToTile(lat, lon, z);
+                int tx = (int)Math.Floor(txF);
+                int ty = (int)Math.Floor(tyF);
+
+                string key = $"{CurrentProvider}{z}{tx}_{ty}";
+                SKBitmap? tileBmp = null;
+
+                if (BitmapCache.TryGetValue(key, out var cached) && cached != null)
+                {
+                    tileBmp = cached;
+                }
+                else
+                {
+                    string localPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.jpg");
+                    if (File.Exists(localPath))
+                    {
+                        tileBmp = SKBitmap.Decode(localPath);
+                        if (tileBmp != null) BitmapCache[key] = tileBmp;
+                    }
+                }
+
+                if (tileBmp != null)
+                {
+                    int px = Math.Clamp((int)((txF - tx) * tileBmp.Width), 0, tileBmp.Width - 1);
+                    int py = Math.Clamp((int)((tyF - ty) * tileBmp.Height), 0, tileBmp.Height - 1);
+                    return tileBmp.GetPixel(px, py);
+                }
+            }
+
+            return null;
+        }
+
+    }
+}

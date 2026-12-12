@@ -1,0 +1,620 @@
+﻿using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
+using SkiaSharp;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace ExpertNormCAD
+{
+    public partial class CameralProcessingWindow
+    {
+        private bool _isBrushStitchMode;
+        private bool _isPencilDrawingActive;
+        private readonly List<(double X, double Y)> _guideTrajectoryWorld = new();
+        private (double X, double Y)? _pencilCursorWorld;
+
+        private bool _isVisionBoxSelectMode;
+        private (double X, double Y)? _visionBoxCorner1;
+        private int _pencilStepFilter = 1; // 1 = Бордюры, 2 = Дороги/Плитка, 3 = Дома/Гаражи, 4 = Заборы/Сети
+        private Button? _btnPencilStepMode;
+
+        private void InitBrushStitchTool()
+        {
+            if (BtnNewCameralMap?.Parent is not Panel topPanel) return;
+
+            int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
+            int insertPos = Math.Max(0, idx);
+
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamBrushStitch"))
+            {
+                var btnBrush = new Button
+                {
+                    Name = "BtnCamBrushStitch",
+                    Content = "✏ Карандаш",
+                    Background = new SolidColorBrush(Color.FromRgb(16, 185, 129)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 2, 0),
+                    ToolTip = "1 клик ЛКМ — вести линию строго по ходу руки → ПКМ — построить линию и сразу выключить карандаш"
+                };
+                btnBrush.Click += BtnCamBrushStitch_Click;
+                topPanel.Children.Insert(insertPos++, btnBrush);
+
+                _btnPencilStepMode = new Button
+                {
+                    Name = "BtnCamPencilStep",
+                    Content = "Шаг 1: Бордюры ▾",
+                    Background = new SolidColorBrush(Color.FromRgb(5, 150, 105)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Переключение слоя для карандаша: 1. Бордюры → 2. Дороги/Тротуары → 3. Дома/Павильоны → 4. Заборы/Сети"
+                };
+                _btnPencilStepMode.Click += (_, _) =>
+                {
+                    _pencilStepFilter = _pencilStepFilter >= 4 ? 1 : _pencilStepFilter + 1;
+                    _btnPencilStepMode.Content = _pencilStepFilter switch
+                    {
+                        1 => "Шаг 1: Бордюры ▾",
+                        2 => "Шаг 2: Дороги ▾",
+                        3 => "Шаг 3: Дома ▾",
+                        _ => "Шаг 4: Заборы/Сети ▾"
+                    };
+                };
+                topPanel.Children.Insert(insertPos++, _btnPencilStepMode);
+            }
+
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamVisionUnderlay"))
+            {
+                var btnVision = new Button
+                {
+                    Name = "BtnCamVisionUnderlay",
+                    Content = "🛰 Оцифровка космоса (рамка)",
+                    Background = new SolidColorBrush(Color.FromRgb(14, 116, 144)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Выделите рамкой дом или перекрёсток: загрузит чистый космос до 21 зума (без подписей) и посадит контур на пикеты"
+                };
+                btnVision.Click += BtnCamVisionUnderlay_Click;
+                topPanel.Children.Insert(insertPos++, btnVision);
+
+                var btnAcceptVision = new Button
+                {
+                    Name = "BtnCamAcceptVision",
+                    Content = "✔ Принять",
+                    Background = new SolidColorBrush(Color.FromRgb(21, 128, 61)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(5, 4, 5, 4),
+                    Margin = new Thickness(0, 0, 3, 0)
+                };
+                btnAcceptVision.Click += BtnCamAcceptVision_Click;
+                topPanel.Children.Insert(insertPos++, btnAcceptVision);
+
+                var btnClearVision = new Button
+                {
+                    Name = "BtnCamClearVision",
+                    Content = "✖ Убрать",
+                    Background = new SolidColorBrush(Color.FromRgb(153, 27, 27)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(5, 4, 5, 4),
+                    Margin = new Thickness(0, 0, 4, 0)
+                };
+                btnClearVision.Click += BtnCamClearVision_Click;
+                topPanel.Children.Insert(insertPos++, btnClearVision);
+
+                var btnPlay = new Button
+                {
+                    Name = "BtnCamVisionPlay",
+                    Content = "▶ Плей: расставить по точкам",
+                    Background = new SolidColorBrush(Color.FromRgb(22, 101, 52)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Второй шаг: посадить оцифрованные с космоса контуры на ваши полевые пикеты (по правилам М 1:500)"
+                };
+                btnPlay.Click += BtnCamVisionPlay_Click;
+                topPanel.Children.Insert(insertPos, btnPlay);
+            }
+        }
+
+        private void BtnCamBrushStitch_Click(object sender, RoutedEventArgs e)
+        {
+            _isVisionBoxSelectMode = false;
+            _visionBoxCorner1 = null;
+            _isBrushStitchMode = !_isBrushStitchMode;
+            _isPencilDrawingActive = false;
+            _guideTrajectoryWorld.Clear();
+            _pencilCursorWorld = null;
+
+            if (_isBrushStitchMode)
+            {
+                if (CameralVisionEngine.SurveyPoints.Count == 0)
+                    CameralVisionEngine.ExtractPointsFromProject(_project);
+
+                SetProminentTrackHint(
+                    $"КАРАНДАШ ({_btnPencilStepMode?.Content}): кликните [ЛКМ] 1 раз и ведите линию (зум колёсиком, сдвиг стрелками/Пробел+ЛКМ) → [ПКМ] построить и выключить карандаш.",
+                    true);
+            }
+            else
+            {
+                SetProminentTrackHint("Карандаш выключен.", false);
+            }
+
+            CameralCanvas?.InvalidateVisual();
+        }
+        private bool HandleBrushStitchMouseDown(double wx, double wy, MouseButton button)
+        {
+            if (_isVisionBoxSelectMode)
+            {
+                if (button == MouseButton.Right)
+                {
+                    _isVisionBoxSelectMode = false;
+                    _visionBoxCorner1 = null;
+                    SetProminentTrackHint("Выбор рамки космоса отменён.", false);
+                    CameralCanvas?.InvalidateVisual();
+                    return true;
+                }
+
+                if (button == MouseButton.Left)
+                {
+                    if (!_visionBoxCorner1.HasValue)
+                    {
+                        _visionBoxCorner1 = (wx, wy);
+                        _pencilCursorWorld = (wx, wy);
+                        SetProminentTrackHint("РАМКА КОСМОСА: ведите мышь и кликните [ЛКМ] второй угол прямоугольника.", true);
+                        CameralCanvas?.InvalidateVisual();
+                        return true;
+                    }
+
+                    var c1 = _visionBoxCorner1.Value;
+                    var c2 = (X: wx, Y: wy);
+                    _visionBoxCorner1 = null;
+                    _isVisionBoxSelectMode = false;
+                    _pencilCursorWorld = null;
+
+                    double minE = Math.Min(c1.X, c2.X), maxE = Math.Max(c1.X, c2.X);
+                    double minN = Math.Min(c1.Y, c2.Y), maxN = Math.Max(c1.Y, c2.Y);
+
+                    if ((maxE - minE) < 1.5 || (maxN - minN) < 1.5)
+                    {
+                        SetProminentTrackHint("Рамка слишком маленькая — выделите участок побольше.", false);
+                        CameralCanvas?.InvalidateVisual();
+                        return true;
+                    }
+
+                    if (CameralVisionEngine.SurveyPoints.Count == 0)
+                        CameralVisionEngine.ExtractPointsFromProject(_project);
+
+                    // Резервный чистый снимок холста с временным скрытием всех векторных слоёв и пикетов
+                    SKBitmap? fallbackClean = CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
+
+                    var res = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                        minE, minN, maxE, maxN,
+                        _project,
+                        CameralVisionEngine.SurveyPoints,
+                        (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
+                        fallbackClean);
+
+                    fallbackClean?.Dispose();
+                    _sceneCacheDirty = true;
+                    CameralCanvas?.InvalidateVisual();
+                    SetProminentTrackHint($"👁 {res.Summary} Нажмите [✔ Принять] или [✖ Убрать].", false);
+                    return true;
+                }
+            }
+
+            if (!_isBrushStitchMode) return false;
+
+            if (button == MouseButton.Middle || (button == MouseButton.Left && Keyboard.IsKeyDown(Key.Space)))
+                return false;
+
+            if (button == MouseButton.Left)
+            {
+                if (!_isPencilDrawingActive)
+                {
+                    _isPencilDrawingActive = true;
+                    _guideTrajectoryWorld.Clear();
+                    _guideTrajectoryWorld.Add((wx, wy));
+                }
+                else
+                {
+                    var last = _guideTrajectoryWorld[^1];
+                    if (Math.Sqrt((wx - last.X) * (wx - last.X) + (wy - last.Y) * (wy - last.Y)) > 0.25)
+                        _guideTrajectoryWorld.Add((wx, wy));
+                }
+
+                _pencilCursorWorld = (wx, wy);
+                CameralCanvas?.InvalidateVisual();
+                return true;
+            }
+
+            if (button == MouseButton.Right)
+            {
+                bool wasDrawing = _isPencilDrawingActive;
+                _isPencilDrawingActive = false;
+                _isBrushStitchMode = false;
+                _pencilCursorWorld = null;
+
+                if (wasDrawing)
+                    FinalizeGuideTrajectoryObject();
+                else
+                {
+                    _guideTrajectoryWorld.Clear();
+                    SetProminentTrackHint("Карандаш выключен.", false);
+                    CameralCanvas?.InvalidateVisual();
+                }
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool HandleBrushStitchMouseMove(double wx, double wy)
+        {
+            if (_isVisionBoxSelectMode && _visionBoxCorner1.HasValue)
+            {
+                _pencilCursorWorld = (wx, wy);
+                CameralCanvas?.InvalidateVisual();
+                return true;
+            }
+
+            if (!_isBrushStitchMode || !_isPencilDrawingActive) return false;
+            if (_isPanning || Mouse.MiddleButton == MouseButtonState.Pressed || Keyboard.IsKeyDown(Key.Space))
+                return false;
+
+            _pencilCursorWorld = (wx, wy);
+            if (_guideTrajectoryWorld.Count > 0)
+            {
+                var last = _guideTrajectoryWorld[^1];
+                if (Math.Sqrt((wx - last.X) * (wx - last.X) + (wy - last.Y) * (wy - last.Y)) >= 1.0)
+                    _guideTrajectoryWorld.Add((wx, wy));
+            }
+
+            CameralCanvas?.InvalidateVisual();
+            return true;
+        }
+
+        private bool HandleBrushStitchMouseUp(MouseButton button) => false;
+
+        private bool HandleBrushStitchKeyDown(Key key)
+        {
+            if (!_isBrushStitchMode && !_isVisionBoxSelectMode) return false;
+
+            if (key == Key.Back && _isPencilDrawingActive && _guideTrajectoryWorld.Count > 0)
+            {
+                _guideTrajectoryWorld.RemoveAt(_guideTrajectoryWorld.Count - 1);
+                if (_guideTrajectoryWorld.Count == 0) _isPencilDrawingActive = false;
+                CameralCanvas?.InvalidateVisual();
+                return true;
+            }
+
+            if (key == Key.Enter && _isPencilDrawingActive)
+            {
+                _isPencilDrawingActive = false;
+                _isBrushStitchMode = false;
+                _pencilCursorWorld = null;
+                FinalizeGuideTrajectoryObject();
+                return true;
+            }
+
+            return false;
+        }
+
+        private void FinalizeGuideTrajectoryObject()
+        {
+            var guide = _guideTrajectoryWorld.ToList();
+            _guideTrajectoryWorld.Clear();
+            CameralCanvas?.InvalidateVisual();
+
+            if (guide.Count < 2)
+            {
+                SetProminentTrackHint("Эскизная траектория слишком короткая. Карандаш выключен.", false);
+                return;
+            }
+
+            var guide2D = guide.Select(p => new Point2D(p.X, p.Y)).ToList();
+
+            // Жёсткий фильтр по выбранному шагу (1. Бордюры -> 2. Дороги -> 3. Дома -> 4. Заборы/Сети),
+            // чтобы пикеты тротуара и соседних слоёв не прилипали к бордюру
+            bool MatchesStepFilter(FieldCodeInterpretation info) => _pencilStepFilter switch
+            {
+                1 => info.NormalizedCode == "БР",
+                2 => info.Behavior == FieldFeatureBehavior.CoverageSurface || info.NormalizedCode is "ДОР_МАГ" or "ДОР_КВ" or "ДОР_ГР" or "ПЛИТА",
+                3 => info.Behavior == FieldFeatureBehavior.ClosedPolygonFeature || info.NormalizedCode is "ДОМ" or "ГАРАЖ" or "ПАВИЛЬОН" or "ТП",
+                _ => info.NormalizedCode is "ЗАБ" or "ВОРОТА" or "МЕТ_ОТБ" or "ПЛАСТ_ОТБ" or "БЕТ_БЛОК" or "ПОД_СТ" or "31200010" or "ПОДОШ" or "ЛЕСТН" || info.IsEngineeringNetwork
+            };
+
+            var layerSurveyPts = CameralVisionEngine.SurveyPoints
+                .Select(pt => (Pt: pt, Info: FieldCodeDictionaryEngine.ClassifyCode(pt.RawCode)))
+                .Where(x => MatchesStepFilter(x.Info))
+                .ToList();
+
+            if (layerSurveyPts.Count < 2)
+            {
+                SetProminentTrackHint($"Нет пикетов для выбранного слоя («{_btnPencilStepMode?.Content}»). Карандаш выключен.", false);
+                return;
+            }
+
+            // Если в одном шаге несколько подтипов (например, ЗАБ и ПОД_СТ) — берём преобладающий вдоль эскиза руки
+            var dominantInfo = layerSurveyPts
+                .Where(x => SmartGeometryEngine.DistanceToPolyline(new Point2D(x.Pt.X, x.Pt.Y), guide2D) <= 5.0)
+                .GroupBy(x => x.Info.NormalizedCode)
+                .OrderByDescending(g => g.Count())
+                .FirstOrDefault()?.First().Info
+                ?? layerSurveyPts[0].Info;
+
+            var targetSurvey = layerSurveyPts
+                .Where(x => x.Info.NormalizedCode == dominantInfo.NormalizedCode)
+                .Select(x => x.Pt)
+                .ToList();
+
+            var target2D = targetSurvey.Select(p => new Point2D(p.X, p.Y)).ToList();
+            bool needCornerArc = _pencilStepFilter is 1 or 2; // Дуга на перекрёстках для бордюров и дорог
+
+            var cleanCoords = SmartGeometryEngine.BuildCleanLineFromRoughHandSketch(
+                guide2D, target2D, corridorRadiusM: 4.8, smoothCornerArc: needCornerArc);
+
+            // Предел длины ребра по базе правил М 1:500 (бордюр 8 м, забор 6 м, прочее 15 м)
+            double maxEdge = DigitalMapRules.MaxEdgeForCode(dominantInfo.NormalizedCode);
+            cleanCoords = SmartGeometryEngine.BanSpikesKeepArc(cleanCoords, 75.0, 2.5, maxEdgeM: maxEdge);
+
+            if (cleanCoords.Count < 2)
+            {
+                SetProminentTrackHint($"Вдоль эскиза найдено недостаточно точек «{dominantInfo.LayerName}». Карандаш выключен.", false);
+                return;
+            }
+
+            PushCameralUndoState($"Карандаш (по эскизу): {dominantInfo.LayerName}");
+
+            var ent = new CadPolylineEntity
+            {
+                LayerName = dominantInfo.LayerName,
+                NetworkType = dominantInfo.NetworkType,
+                Material = dominantInfo.NormalizedCode,
+                BlockName = "USER_STITCHED",
+                FieldSemantics = dominantInfo.ExtractedSemantics,
+                WorkStatus = EngineeringWorkStatus.Existing,
+                IsEngineeringNetwork = dominantInfo.IsEngineeringNetwork,
+                IsUserEdited = true
+            };
+
+            foreach (var p in cleanCoords)
+            {
+                var nearZ = targetSurvey
+                    .OrderBy(sp => (sp.X - p.X) * (sp.X - p.X) + (sp.Y - p.Y) * (sp.Y - p.Y))
+                    .First().Z;
+
+                ent.Points.Add((p.X, p.Y));
+                ent.PointZ.Add(nearZ);
+            }
+
+            _project.CadEntities.Add(ent);
+            _project.RebuildLayerStatesFromEntities();
+            _sceneCacheDirty = true;
+            _onProjectUpdated?.Invoke();
+            CameralCanvas?.InvalidateVisual();
+
+            SetProminentTrackHint($"✔ Построено по эскизу руки: «{dominantInfo.LayerName}» ({ent.Points.Count} вершин). Карандаш выключен.", false);
+        }
+
+        private void BtnCamVisionUnderlay_Click(object sender, RoutedEventArgs e)
+        {
+            _isBrushStitchMode = false;
+            _isPencilDrawingActive = false;
+            _isVisionBoxSelectMode = !_isVisionBoxSelectMode;
+            _visionBoxCorner1 = null;
+            _pencilCursorWorld = null;
+
+            SetProminentTrackHint(_isVisionBoxSelectMode
+                ? "РАМКА КОСМОСА Z21: кликните [ЛКМ] 1-й угол прямоугольника вокруг объекта → [ЛКМ] 2-й угол | [ПКМ / Esc] отмена"
+                : "Выбор рамки космоса отменён.", _isVisionBoxSelectMode);
+
+            CameralCanvas?.InvalidateVisual();
+        }
+
+        private void BtnCamVisionPlay_Click(object sender, RoutedEventArgs e)
+        {
+            if (CameralVisionEngine.SurveyPoints.Count == 0)
+                CameralVisionEngine.ExtractPointsFromProject(_project);
+
+            PushCameralUndoState("Плей: расстановка по пикетам");
+
+            int made = UnderlayVisionGuideEngine.ApplyRasterContoursToSurveyPoints(_project, CameralVisionEngine.SurveyPoints);
+
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+
+            SetProminentTrackHint(made > 0
+                ? $"✔ Плей: расставлено по вашим пикетам контуров: {made}."
+                : "Нечего расставлять: сначала нажмите [🛰 Оцифровка космоса (рамка)] и выделите участок.",
+                false);
+        }
+
+        private void BtnCamAcceptVision_Click(object sender, RoutedEventArgs e)
+        {
+            PushCameralUndoState("Принятие контуров космоса");
+            int count = UnderlayVisionGuideEngine.AcceptAllGuides(_project, CameralVisionEngine.SurveyPoints);
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+            SetProminentTrackHint($"✔ Принято контуров с космоса в рабочие слои: {count}.", false);
+        }
+
+        private void BtnCamClearVision_Click(object sender, RoutedEventArgs e)
+        {
+            int removed = UnderlayVisionGuideEngine.ClearGuides(_project);
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            SetProminentTrackHint($"✖ Временные контуры и маркеры '?' удалены ({removed} шт.).", false);
+        }
+
+        private SKBitmap? CaptureCleanUnderlayWithoutVectors(double minE, double minN, double maxE, double maxN)
+        {
+            if (CameralCanvas == null || CameralCanvas.ActualWidth < 32 || CameralCanvas.ActualHeight < 32)
+                return null;
+
+            var savedVis = _project.CadEntities.Select(e => e.IsVisible).ToList();
+
+            try
+            {
+                // На мгновение прячем все векторные слои и подписи пикетов, чтобы на снимке был только чистый растр подложки
+                foreach (var e in _project.CadEntities) e.IsVisible = false;
+
+                var s1 = WorldToScreen(minE, maxN);
+                var s2 = WorldToScreen(maxE, minN);
+                int rx = Math.Max(0, (int)Math.Min(s1.SX, s2.SX));
+                int ry = Math.Max(0, (int)Math.Min(s1.SY, s2.SY));
+                int rw = Math.Min((int)CameralCanvas.ActualWidth - rx, (int)Math.Abs(s2.SX - s1.SX));
+                int rh = Math.Min((int)CameralCanvas.ActualHeight - ry, (int)Math.Abs(s2.SY - s1.SY));
+                if (rw < 24 || rh < 24) return null;
+
+                var dpi = VisualTreeHelper.GetDpi(CameralCanvas);
+                int fullW = (int)(CameralCanvas.ActualWidth * dpi.DpiScaleX);
+                int fullH = (int)(CameralCanvas.ActualHeight * dpi.DpiScaleY);
+                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(fullW, fullH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+                rtb.Render(CameralCanvas);
+
+                var cropRect = new Int32Rect(
+                    (int)(rx * dpi.DpiScaleX),
+                    (int)(ry * dpi.DpiScaleY),
+                    Math.Max(24, (int)(rw * dpi.DpiScaleX)),
+                    Math.Max(24, (int)(rh * dpi.DpiScaleY)));
+
+                var cropped = new System.Windows.Media.Imaging.CroppedBitmap(rtb, cropRect);
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(cropped));
+                using var ms = new System.IO.MemoryStream();
+                enc.Save(ms);
+                return SKBitmap.Decode(ms.ToArray());
+            }
+            finally
+            {
+                for (int i = 0; i < _project.CadEntities.Count && i < savedVis.Count; i++)
+                    _project.CadEntities[i].IsVisible = savedVis[i];
+            }
+        }
+
+        private void DrawBrushStitchLassoOverlay(SKCanvas canvas)
+        {
+            // 1. Видимая рамка выделения космоса (при выборе 2-го угла)
+            if (_isVisionBoxSelectMode && _visionBoxCorner1.HasValue)
+            {
+                var cur = _pencilCursorWorld ?? (_cursorWorld.X, _cursorWorld.Y);
+                var pA = WorldToScreen(_visionBoxCorner1.Value.X, _visionBoxCorner1.Value.Y);
+                var pB = WorldToScreen(cur.X, cur.Y);
+
+                float left = Math.Min(pA.SX, pB.SX), top = Math.Min(pA.SY, pB.SY);
+                float width = Math.Abs(pB.SX - pA.SX), height = Math.Abs(pB.SY - pA.SY);
+
+                using var fillPaint = new SKPaint { Color = new SKColor(14, 165, 233, 45), Style = SKPaintStyle.Fill };
+                using var borderPaint = new SKPaint
+                {
+                    Color = new SKColor(14, 165, 233, 240),
+                    StrokeWidth = 2.5f,
+                    Style = SKPaintStyle.Stroke,
+                    PathEffect = SKPathEffect.CreateDash(new[] { 8f, 4f }, 0f),
+                    IsAntialias = true
+                };
+
+                canvas.DrawRect(left, top, width, height, fillPaint);
+                canvas.DrawRect(left, top, width, height, borderPaint);
+            }
+
+            // 2. Оранжевые маркеры '?' в местах, где контур ушёл под деревья или требует проверки
+            foreach (var q in _project.CadEntities.Where(e => e.IsVisible && e.Material == "NEEDS_REVIEW_Q" && e.Points.Count > 0))
+            {
+                var sq = WorldToScreen(q.Points[0].X, q.Points[0].Y);
+                using var bg = new SKPaint { Color = new SKColor(245, 158, 11, 230), Style = SKPaintStyle.Fill, IsAntialias = true };
+                using var ring = new SKPaint { Color = SKColors.White, StrokeWidth = 2f, Style = SKPaintStyle.Stroke, IsAntialias = true };
+                using var txt = new SKPaint { Color = SKColors.Black, IsAntialias = true };
+                using var qFont = new SKFont(SKTypeface.Default, 15f) { Embolden = true };
+
+                canvas.DrawCircle(sq.SX, sq.SY, 11f, bg);
+                canvas.DrawCircle(sq.SX, sq.SY, 11f, ring);
+                canvas.DrawText("?", sq.SX - 4.5f, sq.SY + 5.5f, SKTextAlign.Left, qFont, txt);
+            }
+
+            // 3. Временная линия карандаша (пока не нажата ПКМ)
+            if (!_isBrushStitchMode || !_isPencilDrawingActive || _guideTrajectoryWorld.Count == 0) return;
+
+            using var path = new SKPath();
+            var s0 = WorldToScreen(_guideTrajectoryWorld[0].X, _guideTrajectoryWorld[0].Y);
+            path.MoveTo(s0.SX, s0.SY);
+
+            for (int i = 1; i < _guideTrajectoryWorld.Count; i++)
+            {
+                var si = WorldToScreen(_guideTrajectoryWorld[i].X, _guideTrajectoryWorld[i].Y);
+                path.LineTo(si.SX, si.SY);
+            }
+
+            if (_pencilCursorWorld.HasValue)
+            {
+                var sc = WorldToScreen(_pencilCursorWorld.Value.X, _pencilCursorWorld.Value.Y);
+                path.LineTo(sc.SX, sc.SY);
+            }
+
+            using var guidePaint = new SKPaint
+            {
+                Color = new SKColor(52, 211, 153, 235),
+                StrokeWidth = 2.5f,
+                Style = SKPaintStyle.Stroke,
+                PathEffect = SKPathEffect.CreateDash(new[] { 8f, 5f }, 0f),
+                IsAntialias = true
+            };
+            canvas.DrawPath(path, guidePaint);
+        }
+        private static List<FieldSurveyPoint> BuildPerimeterRingInsideLasso(List<FieldSurveyPoint> pts)
+        {
+            var start = pts.OrderBy(p => p.Y).ThenBy(p => p.X).First();
+            var hull = new List<FieldSurveyPoint> { start };
+            var visited = new HashSet<FieldSurveyPoint> { start };
+            var cur = start;
+            double prevAngle = Math.PI;
+
+            for (int step = 0; step < pts.Count * 2; step++)
+            {
+                var nearest = pts
+                    .Where(p => p != cur && (!visited.Contains(p) || (p == start && hull.Count >= 3)))
+                    .OrderBy(p => Math.Sqrt((p.X - cur.X) * (p.X - cur.X) + (p.Y - cur.Y) * (p.Y - cur.Y)))
+                    .Take(6)
+                    .ToList();
+
+                if (nearest.Count == 0) break;
+
+                FieldSurveyPoint? bestNext = null;
+                double bestTurn = double.MaxValue;
+
+                foreach (var cand in nearest)
+                {
+                    double ang = Math.Atan2(cand.Y - cur.Y, cand.X - cur.X);
+                    double backAng = (prevAngle + Math.PI) % (2.0 * Math.PI);
+                    double turn = (backAng - ang + 4.0 * Math.PI) % (2.0 * Math.PI);
+                    if (turn < 1e-4) turn = 2.0 * Math.PI;
+                    if (turn < bestTurn) { bestTurn = turn; bestNext = cand; }
+                }
+
+                if (bestNext == null || bestNext == start) break;
+
+                prevAngle = Math.Atan2(bestNext.Y - cur.Y, bestNext.X - cur.X);
+                cur = bestNext;
+                hull.Add(cur);
+                visited.Add(cur);
+            }
+
+            return hull;
+        }
+    }
+}

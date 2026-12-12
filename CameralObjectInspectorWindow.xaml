@@ -1,0 +1,63 @@
+﻿<Window x:Class="ExpertNormCAD.CameralObjectInspectorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Инспектор метрики и семантики ГИС (F5)"
+        Width="490" Height="460" WindowStyle="ToolWindow" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
+        Background="#0F172A" Foreground="#F8FAFC">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+            <StackPanel>
+                <TextBlock x:Name="TxtObjHeader" Text="Объект не выбран" FontWeight="SemiBold" FontSize="12.5" Foreground="#38BDF8"/>
+                <TextBlock x:Name="TxtObjMetrics" Text="Метрика: —" FontSize="11.5" Foreground="#CBD5E1" Margin="0,3,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <DataGrid x:Name="DgSemantics" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
+                  Background="#1E293B" Foreground="#F8FAFC" RowBackground="#1E293B" AlternatingRowBackground="#172033"
+                  BorderBrush="#475569" GridLinesVisibility="All" HeadersVisibility="Column">
+            <DataGrid.ColumnHeaderStyle>
+                <Style TargetType="DataGridColumnHeader">
+                    <Setter Property="Background" Value="#0F172A"/>
+                    <Setter Property="Foreground" Value="#38BDF8"/>
+                    <Setter Property="Padding" Value="6,4"/>
+                    <Setter Property="BorderBrush" Value="#334155"/>
+                </Style>
+            </DataGrid.ColumnHeaderStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Код" Binding="{Binding SemCode}" Width="65"/>
+                <DataGridTextColumn Header="Характеристика (ГИС)" Binding="{Binding SemName}" Width="185"/>
+                <DataGridTextColumn Header="Значение" Binding="{Binding SemValue}" Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DockPanel Grid.Row="2" Margin="0,8,0,8">
+            <ComboBox x:Name="CmbPresetSem" DockPanel.Dock="Left" Width="195" Height="26" Margin="0,0,6,0"
+                      Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" SelectedIndex="0">
+                <ComboBoxItem Tag="9|Собственное название" Content="9 · Собственное название"/>
+                <ComboBoxItem Tag="401|Абсолютная высота (Z)" Content="401 · Высота объекта (Z)"/>
+                <ComboBoxItem Tag="1|Материал конструкции" Content="1 · Материал"/>
+                <ComboBoxItem Tag="2|Диаметр / Этажность" Content="2 · Диаметр / Этажность"/>
+                <ComboBoxItem Tag="3|Назначение / Давление" Content="3 · Назначение / Давление"/>
+                <ComboBoxItem Tag="15|Примечание / Номер" Content="15 · Примечание / Номер"/>
+            </ComboBox>
+            <TextBox x:Name="TbNewSemVal" Height="26" Padding="5,3" Margin="0,0,6,0"
+                     Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" ToolTip="Введите значение характеристики"/>
+            <Button DockPanel.Dock="Right" Content="+ Добавить" Height="26" Click="AddSemanticRow_Click"/>
+        </DockPanel>
+
+        <DockPanel Grid.Row="3">
+            <Button DockPanel.Dock="Left" Content="🗑 Удалить строку" Height="28" Click="RemoveSemanticRow_Click"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Аа Подписать на карту" Height="28" Margin="0,0,6,0" Click="SignSelectedSemantic_Click"/>
+                <Button Content="Сохранить в объект" Height="28" Background="#1D4ED8" BorderBrush="#38BDF8" FontWeight="SemiBold" Click="SaveSemantics_Click"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

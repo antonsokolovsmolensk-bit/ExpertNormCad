@@ -1,0 +1,98 @@
+﻿using ExpertNormCAD.Core;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+
+namespace ExpertNormCAD.Core
+{
+    public sealed class AppSettingsModel
+    {
+        public string Language { get; set; } = "RU";
+        public string PhotogrammetryExePath { get; set; } = @"C:\Tools\COLMAP\COLMAP.bat";
+        public string AdminTabletsRootFolder { get; set; } = string.Empty;
+        public string FieldMediaRootFolder { get; set; } = string.Empty;
+        public string ServerProjectsFolder { get; set; } = string.Empty;
+
+        /// <summary>Адрес корпоративного сервера Seafile (доступен через VPN Pritunl).</summary>
+        public string ServerUrl { get; set; } = "https://file.interkarto.ru";
+        public string ServerLogin { get; set; } = string.Empty;
+        // Оформление
+        public string AppearanceTheme { get; set; } = "Dark";
+        public string BackgroundImagePath { get; set; } = string.Empty;
+        public string BackgroundImageAlignment { get; set; } = "Center";
+        public double BackgroundImageOpacity { get; set; } = 0.35;
+        public string CustomSatelliteUrlTemplate { get; set; } = string.Empty;
+        public string UpdatesFolder { get; set; } = string.Empty;
+        public string SatelliteApiKey { get; set; } = string.Empty;
+        public string CompanyName { get; set; } = "ООО «Проектно-изыскательская компания»";
+        public string CompanyRequisites { get; set; } = "ИНН / КПП, ОГРН, г. Владивосток";
+        public string SignerPosition { get; set; } = "Главный инженер проекта";
+        public string SignerName { get; set; } = "А. Соколов";
+        public double RateDrillingPerMeterRub { get; set; } = 4800.0;
+        public double RateGeodesyPerHaRub { get; set; } = 35000.0;
+        public double RateApprovalPerOrgRub { get; set; } = 15000.0;
+        public int TerrainStep3DMeters { get; set; } = 12;
+        public List<string> RecentProjects { get; set; } = new();
+
+        /// <summary>Запомненный выбор объектов для папок комплектов: путь папки → выбранные файлы.</summary>
+        public Dictionary<string, List<string>> ObjectSelectionByFolder { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Запомненное название объекта для папки комплекта: путь → человекочитаемое наименование.</summary>
+        public Dictionary<string, string> ObjectTitleByFolder { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static class AppSettingsManager
+    {
+        private static readonly string SettingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_settings.json");
+        public static AppSettingsModel Current { get; private set; } = Load();
+
+        public static AppSettingsModel Load()
+        {
+            try
+            {
+                if (File.Exists(SettingsPath))
+                {
+                    var loaded = JsonSerializer.Deserialize<AppSettingsModel>(File.ReadAllText(SettingsPath));
+                    if (loaded != null) return loaded;
+                }
+            }
+            catch { }
+            return new AppSettingsModel();
+        }
+
+        public static void Save()
+        {
+            try
+            {
+                var opts = new JsonSerializerOptions { WriteIndented = true };
+                File.WriteAllText(SettingsPath, JsonSerializer.Serialize(Current, opts));
+            }
+            catch { }
+        }
+
+        public static void SaveProjectToFile(string filePath, UnifiedProjectModel project)
+        {
+            var opts = new JsonSerializerOptions { WriteIndented = false, IncludeFields = true };
+            File.WriteAllText(filePath, JsonSerializer.Serialize(project, opts));
+            if (!Current.RecentProjects.Contains(filePath))
+            {
+                Current.RecentProjects.Insert(0, filePath);
+                if (Current.RecentProjects.Count > 15) Current.RecentProjects.RemoveAt(Current.RecentProjects.Count - 1);
+                Save();
+            }
+        }
+
+        public static UnifiedProjectModel? LoadProjectFromFile(string filePath)
+        {
+            if (!File.Exists(filePath)) return null;
+            var opts = new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                IncludeFields = true,
+                PreferredObjectCreationHandling = System.Text.Json.Serialization.JsonObjectCreationHandling.Populate
+            };
+            return JsonSerializer.Deserialize<UnifiedProjectModel>(File.ReadAllText(filePath), opts);
+        }
+    }
+}

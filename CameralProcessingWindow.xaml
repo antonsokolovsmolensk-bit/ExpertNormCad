@@ -1,0 +1,373 @@
+﻿<Window x:Class="ExpertNormCAD.CameralProcessingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:skia="clr-namespace:SkiaSharp.Views.WPF;assembly=SkiaSharp.Views.WPF"
+        xmlns:eng="clr-namespace:ExpertNormCAD.Engines"
+        Title="Камеральная обработка (Топография М 1:500 + Машинное зрение + CAD)"
+        Width="1420" Height="880" WindowStartupLocation="CenterScreen" WindowState="Maximized"
+        Background="#12151B" Foreground="White">
+
+    <Window.Resources>
+        <ItemsPanelTemplate x:Key="HotPalettePanel">
+            <StackPanel Orientation="Horizontal"/>
+        </ItemsPanelTemplate>
+
+        <Style TargetType="ComboBox">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+        </Style>
+
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="Padding" Value="6,4"/>
+        </Style>
+
+        <Style TargetType="ContextMenu">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#38BDF8"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="3"/>
+        </Style>
+
+        <Style TargetType="MenuItem">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Style.Triggers>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter Property="Background" Value="#1E293B"/>
+                    <Setter Property="Foreground" Value="#38BDF8"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <DataTemplate x:Key="HotPaletteItemTemplate">
+            <Button Content="{Binding DisplayLabel}" Tag="{Binding}" Margin="0,0,5,0" Padding="8,3"
+                    Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569"
+                    Click="BtnHotObjItem_Click"/>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="58"/>
+            <RowDefinition Height="22"/>
+        </Grid.RowDefinitions>
+
+        <!-- Верхняя вкладочная панель инструментов (5 вкладок) -->
+        <Border Grid.Row="0" Background="#1A1F29" BorderBrush="#2D3748" BorderThickness="0,0,0,1" Padding="6,4">
+            <StackPanel>
+                <!-- Верхний служебный ряд -->
+                <DockPanel Margin="0,0,0,3">
+                    <TextBlock Text="КАМЕРАЛЬНАЯ ОБРАБОТКА М 1:500" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center" DockPanel.Dock="Left" Margin="0,0,6,0"/>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnNewCameralMap" Content="🆕 Новая карта" Click="BtnNewCameralMap_Click" Background="#0369A1" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2" Margin="0,0,4,0" ToolTip="Создать чистый лист карты в МСК-25"/>
+                    <ToggleButton x:Name="TglDigitizeWorkspace" Content="🗺 Цифровая карта"
+                                  Height="23" FontSize="11" Padding="6,0" Margin="0,0,4,0"
+                                  Background="#1E293B" Foreground="#38BDF8" BorderBrush="#38BDF8"
+                                  FontWeight="SemiBold"
+                                  ToolTip="Открыть / закрыть плавающие окна Пульта инструментов и Легенды условных знаков ГОСТ"
+                                  Checked="TglDigitizeWorkspace_Changed" Unchecked="TglDigitizeWorkspace_Changed"/>
+                    <Button x:Name="BtnExportGostDirect" Content="📤 Экспорт DWG"
+                                Height="23" FontSize="11" Padding="6,0" Margin="0,0,4,0"
+                                Background="#1E293B" Foreground="#38BDF8" BorderBrush="#38BDF8"
+                                ToolTip="Сохранить карту в AutoCAD (DWG / DXF) или MapInfo (MIF/MID) со слоями ГОСТ"
+                                Click="BtnExportGostDirect_Click"/>
+                    <Button x:Name="BtnApplyToMain" Content="💾 Передать в окно 1" Click="BtnApplyToMain_Click" Background="#D97706" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Ряд инструментов оцифровки: WrapPanel переносит кнопки, ничего не обрезается -->
+                <WrapPanel x:Name="TopToolsPanel" Margin="0,0,0,3"/>
+
+                <!-- Лента вкладок во всю длину окна -->
+                <TabControl Background="Transparent" BorderThickness="0">
+                    <TabItem Header="1. Объект">
+                        <WrapPanel Margin="2,4,2,2">
+                            <Button x:Name="BtnToolSelect" Content="↖ Выбор" Click="BtnToolSelect_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolPolyline" Content="╱ Полилиния (new)" Click="BtnToolPolyline_Click" Background="#2563EB" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolPolygon" Content="⬠ Полигон (+fill)" Click="BtnToolPolygon_Click" Background="#2563EB" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolRect90" Content="▭ Дом 90°" Click="BtnToolRect90_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolPoint" Content="📍 Точечный знак" Click="BtnToolPoint_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolSnap" Content="🧲 Стыковать разрыв (JOIN)" Click="BtnToolSnap_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolReverse" Content="⇄ Разворот бровки" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolRecode" Content="🏷 Перекодировать" Click="BtnToolRecode_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolDelete" Content="🗑 Удалить" Click="BtnToolDelete_Click" Background="#7F1D1D" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                        </WrapPanel>
+                    </TabItem>
+
+                    <TabItem Header="2. Точки и Метрика">
+                        <WrapPanel Margin="2,4,2,2">
+                            <Button x:Name="BtnPtsDelRadius" Content="⭕ .del (удалить в радиусе)" Click="BtnPtsDelRadius_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnPtsDotRadius" Content="🎯 .dot (согласовать в радиусе)" Click="BtnPtsDotRadius_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnPtsCommonJoin" Content="➕ Общая точка (+join)" Click="BtnPtsCommonJoin_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnPtsDeformSegment" Content="📐 Двигать участок (-mov)" Click="BtnPtsDeformSegment_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnPtsCleanLoops" Content="🧹 Удалить петли и дубли" Click="BtnPtsCleanLoops_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                        </WrapPanel>
+                    </TabItem>
+
+                    <TabItem Header="3. Рельеф и Сети">
+                        <WrapPanel Margin="2,4,2,2">
+                            <Button x:Name="BtnCreatePoles" Content="⚡ Опоры ЛЭП (по углам и шагу)" Click="BtnCreatePoles_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnCreateCulverts" Content="🌉 Трубы/мосты на пересечении" Click="BtnCreateCulverts_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnContourSign" Content="↕ Разворот бергштриха" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,8,0"/>
+                            <CheckBox x:Name="ChkShowPoints" Content="Пикеты и коды" IsChecked="True" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        </WrapPanel>
+                    </TabItem>
+
+                    <TabItem Header="4. Контроль и Выборка">
+                        <WrapPanel Margin="2,4,2,2">
+                            <Button Content="🔍 Парный контроль (узлы / разрывы)" Click="BtnRunPairAudit_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button Content="✖ Снять подсветку" Click="BtnClearAuditMarkers_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button Content="⚙ Настройки (F8)" Click="BtnEditorSettingsF8_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button Content="🗺 Экспорт MIF/MID (ГОСТ)" Click="BtnExportMifMid_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                        </WrapPanel>
+                    </TabItem>
+
+                    <TabItem Header="5. Фото и GoPro">
+                        <WrapPanel Orientation="Horizontal" Margin="2,4,2,2">
+                            <Button x:Name="BtnStitchVision" Content="✨ Сшить точки + Зрение" Click="BtnStitchVision_Click" Background="#059669" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnAutoField" Content="🚀 Автообработка поля" Click="BtnAutoField_Click" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnGroundSessions" Content="🎥 Выезды GoPro" Click="BtnGroundSessions_Click" Background="#0F766E" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnGoProOrtho" Content="🗺 Орто-план (МСК-25)" Click="BtnGoProOrtho_Click" Background="#065F46" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnGoProOrthoColmap" Content="📐 Орто (COLMAP)" Click="BtnGoProOrthoColmap_Click" Background="#1D4ED8" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnStitchPanoramas" Content="🧵 Панорамы / Сжатие" Click="BtnStitchPanoramas_Click" Background="#B45309" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnConvert360Tool" Content="🌐 Insta360 → GoPro" Click="BtnConvert360Tool_Click" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnGroundReconstruct" Content="▶ Считать GoPro" Click="BtnGroundReconstruct_Click" Background="#0E7490" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnMediaMoveDropdown" Content="🧭 Треки и перенос ▾" Click="BtnMediaMoveDropdown_Click" Background="#6D28D9" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,6,2">
+                                <Button.ContextMenu>
+                                    <ContextMenu x:Name="CtxMediaMoveMenu">
+                                        <MenuItem Header="🧲 Двигать одну точку съёмки" Click="BtnCamMovePoint_Click"/>
+                                        <MenuItem Header="🧲 Сдвинуть весь трек выезда" Click="BtnCamMoveBatch_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="🧭 Нарисовать трек + авторазнос фото" Click="BtnDrawTrackAndVerify_Click"/>
+                                        <MenuItem Header="📍 Перенос группы снимков по 2 точкам" Click="BtnCamGroupMoveToPoint_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="🧹 Убрать треки с карты" Click="BtnCamClearTracks_Click"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+                            <CheckBox x:Name="ChkShowPhotoMesh" Content="Фото 360°/БПЛА" IsChecked="True" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                            <!-- Скрытые кнопки: на них ссылаются методы вставки новых кнопок и панель -->
+                            <Button x:Name="BtnCamMovePoint" Content="🧲 Двигать точку" Click="BtnCamMovePoint_Click" Visibility="Collapsed"/>
+                            <Button x:Name="BtnCamMoveBatch" Content="🧲 Весь трек" Click="BtnCamMoveBatch_Click" Visibility="Collapsed"/>
+                            <Button x:Name="BtnCamClearTracks" Content="🧹 Убрать треки" Click="BtnCamClearTracks_Click" Visibility="Collapsed"/>
+                        </WrapPanel>
+                    </TabItem>
+                </TabControl>
+            </StackPanel>
+        </Border>
+
+        <!-- Пульт активного пакета инструментов и пользовательские вкладки -->
+        <Border Grid.Row="1" Visibility="Collapsed" Background="#0B1120" BorderBrush="#1E293B" BorderThickness="0,1,0,1" Padding="6,3">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="3" Padding="8,2" Margin="6,0,0,0">
+                        <TextBlock x:Name="TxtActiveObjBadge" Text="Активный знак: 41100010 · Здание жилое каменное (90°)"
+                                   FontSize="11.5" Foreground="#38BDF8" FontWeight="SemiBold"/>
+                    </Border>
+                    <ItemsControl x:Name="IcCustomUserTabs" Margin="6,0,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Content="{Binding Title}" Tag="{Binding TabId}" Margin="0,0,4,0" Height="24"
+                                        Padding="10,0" FontSize="11.5" Background="#172033" Foreground="#38BDF8"
+                                        BorderBrush="#334155" Click="SwitchCustomTab_Click"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="IcActivePackageTools">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Width="54" Height="46" Margin="2" Tag="{Binding ToolId}"
+                                        ToolTip="{Binding Tooltip}" Background="{Binding BgHex}"
+                                        BorderBrush="{Binding BorderHex}" BorderThickness="1" Cursor="Hand"
+                                        Click="PackageToolButton_Click">
+                                    <Grid Width="48" Height="42">
+                                        <TextBlock Text="{Binding IconGlyph}" FontSize="15" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,1,0,0"/>
+                                        <TextBlock Text="{Binding ShortLabel}" FontSize="10" Foreground="#CBD5E1"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,1"/>
+                                        <Border Background="#0B1120" CornerRadius="2" Padding="2,0"
+                                                HorizontalAlignment="Right" VerticalAlignment="Top">
+                                            <TextBlock Text="{Binding HotkeyBadge}" FontSize="8.5" Foreground="#38BDF8"/>
+                                        </Border>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- Основная рабочая область -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LeftCameralSidebarCol" Width="320" MinWidth="220" MaxWidth="620"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#161A22" BorderBrush="#2D3748" BorderThickness="0,0,1,0" Padding="8">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Top" Visibility="Collapsed">
+                        <WrapPanel>
+                            <RadioButton Content="1:500" Tag="Scale500" GroupName="CamScale" IsChecked="True" Checked="ScaleTab_Changed"/>
+                            <RadioButton Content="1:1000" Tag="Scale1000" GroupName="CamScale" Checked="ScaleTab_Changed"/>
+                            <RadioButton Content="1:2000" Tag="Scale2000" GroupName="CamScale" Checked="ScaleTab_Changed"/>
+                            <RadioButton Content="1:50000" Tag="Scale50000" GroupName="CamScale" Checked="ScaleTab_Changed"/>
+                            <RadioButton Content="Общий" Tag="Common" GroupName="CamScale" Checked="ScaleTab_Changed"/>
+                        </WrapPanel>
+                        <TextBox x:Name="TxtObjSearch" TextChanged="TxtObjSearch_TextChanged"/>
+                        <TreeView x:Name="TreeObjClassifier" SelectedItemChanged="TreeObjClassifier_SelectedItemChanged"/>
+                        <ListBox x:Name="LstCodePresets" SelectionChanged="LstCodePresets_SelectionChanged"/>
+                    </StackPanel>
+
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <TextBlock Text="БЛОКИ ФОТОГРАММЕТРИИ (ДЕНЬ / НОЧЬ)" FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24" Margin="0,0,0,4"/>
+                        <WrapPanel>
+                            <Button x:Name="BtnRunOneBlock" Content="▶ 1 блок" Click="BtnRunOneBlock_Click" Background="#2563EB" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
+                            <Button x:Name="BtnRunNightQueue" Content="🌙 В ночь" Click="BtnRunNightQueue_Click" Background="#4F46E5" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
+                            <Button x:Name="BtnStopBlocks" Content="⏹ Стоп" Click="BtnStopBlocks_Click" Background="#991B1B" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
+                            <ComboBox x:Name="CmbPhotoSourceFilter" Width="135" Margin="0,0,4,3" SelectionChanged="CmbPhotoSourceFilter_SelectionChanged">
+                                <ComboBoxItem Content="Всё (БПЛА + GoPro)" Tag="ALL" IsSelected="True"/>
+                                <ComboBoxItem Content="Только БПЛА" Tag="DRONE"/>
+                                <ComboBoxItem Content="Только GoPro" Tag="GOPRO"/>
+                            </ComboBox>
+                            <Button x:Name="BtnSnapPhotoToDxf" Content="🎯 По DXF" Click="BtnSnapPhotoToDxf_Click" Background="#059669" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,0"/>
+                                <Button x:Name="BtnResetGpsShift" Content="↺ Сброс" Click="BtnResetGpsShift_Click" Background="#78350F" Foreground="White" FontSize="11" Padding="6,3"/>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <ListBox x:Name="LstPhotoBlocks" Background="#1E2430" Foreground="White" BorderBrush="#334155">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="1">
+                                    <CheckBox IsChecked="{Binding IsQueuedForNight}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" FontSize="11" Foreground="White"/>
+                                        <TextBlock Text="{Binding StatusText}" FontSize="10" Foreground="#34D399"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="#1E293B" Cursor="SizeWE" ToolTip="Потяните влево/вправо для изменения ширины панели"/>
+
+            <Border x:Name="BdStepHint" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Margin="10" Background="#CC0F172A" BorderBrush="#334155" BorderThickness="1"
+                    CornerRadius="4" Padding="10,5" IsHitTestVisible="False">
+                <TextBlock x:Name="TxtStepHint" Text="Режим: Выбор (Esc). Нажмите «new» для рисования выбранным кодом ГОСТ."
+                           FontSize="12" Foreground="#E2E8F0"/>
+            </Border>
+            <skia:SKElement x:Name="CameralCanvas" Grid.Column="2"
+                            PaintSurface="CameralCanvas_PaintSurface"
+                            MouseDown="CameralCanvas_MouseDown"
+                            MouseMove="CameralCanvas_MouseMove"
+                            MouseUp="CameralCanvas_MouseUp"
+                            MouseWheel="CameralCanvas_MouseWheel"/>
+        </Grid>
+
+        <!-- Нижняя Легенда OBJ (отдельная строка) -->
+        <Border Grid.Row="3" Visibility="Collapsed" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="6,3">
+            <DockPanel x:Name="BdBottomLegendOverall">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <ComboBox x:Name="CmbLegendScale" Width="96" Height="24" SelectedIndex="0" SelectionChanged="CmbLegendScale_SelectionChanged">
+                        <ComboBoxItem Tag="Scale500" Content="М 1:500"/>
+                        <ComboBoxItem Tag="Scale1000" Content="М 1:1000"/>
+                        <ComboBoxItem Tag="Scale2000" Content="М 1:2000"/>
+                        <ComboBoxItem Tag="Scale50000" Content="М 1:50000"/>
+                        <ComboBoxItem Tag="Common" Content="Общий"/>
+                    </ComboBox>
+                    <Button x:Name="BtnLegendBack" Content="◀ Разделы" Height="24" Padding="8,0" Margin="4,0,0,0"
+                            Background="#1E293B" Foreground="#38BDF8" BorderBrush="#334155" Click="BtnLegendBack_Click"/>
+                    <TextBox x:Name="TxtLegendSearch" Width="130" Height="24" Margin="4,0,0,0" Padding="6,2"
+                             Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155"
+                             ToolTip="Поиск по коду или названию знака" TextChanged="TxtLegendSearch_TextChanged"/>
+                </StackPanel>
+
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="SpLegendItemsHost" Orientation="Horizontal"/>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- Скрытые прежние панели (имена сохранены для совместимости кода) -->
+        <Border x:Name="BdOldBottomPanel" Grid.Row="3" Visibility="Collapsed" Background="#161A22" BorderBrush="#2D3748" BorderThickness="0,1,0,0" Padding="8,4">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="340"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                    <DockPanel x:Name="BdBottomLegend" Margin="0,0,0,4">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <TextBlock Text="ГОРЯЧИЕ КОДЫ OBJ (накапливаются автоматически, выбор 1–9)" FontSize="10" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,3"/>
+                    <ItemsControl x:Name="IcHotObjPalette" Height="30"
+                                  ItemsPanel="{StaticResource HotPalettePanel}"
+                                  ItemTemplate="{StaticResource HotPaletteItemTemplate}"/>
+
+                    <WrapPanel Margin="0,5,0,0">
+                        <TextBlock Text="Радиус, м:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <Button Content="&lt;" Width="22" Click="BtnRadiusDown_Click" Background="#1E293B" Foreground="White"/>
+                        <TextBlock x:Name="TxtCursorRadius" Text="3.5" Foreground="#38BDF8" FontWeight="Bold" VerticalAlignment="Center" Margin="4,0,6,0"/>
+                        <Button Content="&gt;" Width="22" Click="BtnRadiusUp_Click" Background="#1E293B" Foreground="White"/>
+
+                        <TextBlock Text="Семантика:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="14,0,4,0"/>
+                        <TextBox x:Name="TxtEntityAttribute" Width="210" Height="22" Background="#1E2430" Foreground="White" BorderBrush="#334155"/>
+                        <Button Content="Применить" Margin="4,0,0,0" Padding="8,2" Click="BtnApplyAttribute_Click" Background="#15803D" Foreground="White"/>
+                    </WrapPanel>
+                </StackPanel>
+
+                <DockPanel Grid.Column="1">
+                    <TextBlock DockPanel.Dock="Top" Text="ПРОТОКОЛ ТОПОЛОГИЧЕСКОГО КОНТРОЛЯ" FontSize="10" FontWeight="Bold" Foreground="#FBBF24" Margin="0,0,0,2"/>
+                    <ListBox x:Name="LstTopologyIssues" Background="#1E2430" Foreground="#FCA5A5" BorderBrush="#334155"
+                             FontSize="11" SelectionChanged="LstTopologyIssues_SelectionChanged"/>
+                </DockPanel>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="4" Background="#0F131A" Padding="10,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="260"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="240"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TxtCoordsStatus" Grid.Column="0" Text="Круг захвата (.dot/.del): 3.5 м"
+                           Foreground="#FBBF24" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="TxtCameralStatus" Grid.Column="1" Text="Готово к камеральной обработке."
+                           Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="TxtCameralCoords" Grid.Column="2" Text="МСК-25: 0.00; 0.00"
+                           Foreground="#38BDF8" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

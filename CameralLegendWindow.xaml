@@ -1,0 +1,90 @@
+﻿<Window x:Class="ExpertNormCAD.CameralLegendWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Легенда условных знаков ГОСТ (F6)"
+        Width="740" Height="168" MinWidth="360" MinHeight="135"
+        WindowStyle="ToolWindow" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
+        Background="#0F172A" Foreground="#F8FAFC">
+    <Window.Resources>
+        <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569"
+                                          HorizontalContentAlignment="Left" Padding="6,2">
+                                <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  VerticalAlignment="Center"/>
+                            </ToggleButton>
+                            <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True">
+                                <Border Background="#0F172A" BorderBrush="#475569" BorderThickness="1">
+                                    <ScrollViewer MaxHeight="220"><StackPanel IsItemsHost="True"/></ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="6,5">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="0,0,0,4">
+            <ComboBox x:Name="CmbScale" DockPanel.Dock="Left" Width="122" Height="24" SelectedIndex="0"
+                      ToolTip="Выбор масштаба условных знаков ГОСТ" SelectionChanged="CmbScale_SelectionChanged">
+                <ComboBoxItem Tag="Scale10000" Content="10k.obj (1:10000)"/>
+                <ComboBoxItem Tag="Scale5000" Content="5k.obj (1:5000)"/>
+                <ComboBoxItem Tag="Scale2000" Content="2k.obj (1:2000)"/>
+                <ComboBoxItem Tag="Scale1000" Content="1k.obj (1:1000)"/>
+                <ComboBoxItem Tag="Scale500" Content="500.obj (1:500)"/>
+                <ComboBoxItem Tag="Scale50000" Content="05k.obj (1:50000)"/>
+                <ComboBoxItem Tag="Common" Content="Общий ГОСТ"/>
+            </ComboBox>
+
+            <ToggleButton x:Name="TglProjectDesign" DockPanel.Dock="Left" Height="24" Padding="8,0" Margin="6,0,0,0"
+                          Content="📐 Сущ. съёмка"
+                          ToolTip="Переключить режим: Существующая ситуация (ГОСТ) / Проектные решения (слой _Проект)"
+                          Checked="TglProjectDesign_Changed" Unchecked="TglProjectDesign_Changed"/>
+
+            <TextBox x:Name="TxtSearch" DockPanel.Dock="Right" Width="140" Height="24" Padding="5,2"
+                     Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569"
+                     ToolTip="Поиск знака по коду или наименованию" TextChanged="TxtSearch_TextChanged"/>
+
+            <TextBlock x:Name="TxtSectionHeader" Text="РАЗДЕЛЫ ГОСТ" FontSize="11.5" FontWeight="SemiBold"
+                       Foreground="#38BDF8" VerticalAlignment="Center" Margin="8,0,8,0" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <WrapPanel x:Name="WpLegendGrid" Orientation="Horizontal"/>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" BorderBrush="#334155" BorderThickness="0,1,0,0" Margin="0,3,0,3" Padding="0,3,0,0">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="Рабочие:" FontSize="10.5" Foreground="#94A3B8"
+                           VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="Знаки, которыми вы уже рисовали на карте"/>
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="SpHotWorksetRow" Orientation="Horizontal"/>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <DockPanel Grid.Row="3">
+            <Button x:Name="BtnBack" DockPanel.Dock="Left" Width="38" Height="22" Padding="0"
+                    Content="◀" FontSize="11" ToolTip="Назад ко всем разделам классификатора ГОСТ" Click="BtnBack_Click"/>
+            <TextBlock x:Name="TxtSelectedInfo" VerticalAlignment="Center" Margin="8,0,0,0"
+                       FontSize="11" Foreground="#CBD5E1" Text="Наведите на квадратик раздела или знака для описания"/>
+        </DockPanel>
+    </Grid>
+</Window>

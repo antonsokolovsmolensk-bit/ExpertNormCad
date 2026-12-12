@@ -1,0 +1,124 @@
+﻿using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace ExpertNormCAD.Engines
+{
+    public static class GostMiniIconBuilder
+    {
+        public static Canvas BuildIcon(ObjClassifierItem item, Brush stroke, Brush fill)
+        {
+            var c = new Canvas { Width = 28, Height = 28 };
+            string code = item.Code ?? "";
+
+            void Line(double x1, double y1, double x2, double y2, double w = 1.4, bool dash = false)
+            {
+                var l = new Line { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = stroke, StrokeThickness = w };
+                if (dash) l.StrokeDashArray = new DoubleCollection { 2.5, 1.5 };
+                c.Children.Add(l);
+            }
+            void Circle(double cx, double cy, double r, bool filled = false, double w = 1.4)
+            {
+                var e = new Ellipse { Width = r * 2, Height = r * 2, Stroke = stroke, StrokeThickness = w, Fill = filled ? stroke : fill };
+                Canvas.SetLeft(e, cx - r); Canvas.SetTop(e, cy - r);
+                c.Children.Add(e);
+            }
+            void Label(string txt, double x, double y, double sz = 8.5)
+            {
+                var tb = new TextBlock { Text = txt, Foreground = stroke, FontSize = sz, FontWeight = FontWeights.Bold };
+                Canvas.SetLeft(tb, x); Canvas.SetTop(tb, y);
+                c.Children.Add(tb);
+            }
+
+            if (code.StartsWith("111"))
+            {
+                c.Children.Add(new Polygon { Points = new PointCollection { new(14, 4), new(24, 22), new(4, 22) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 });
+                Circle(14, 16, 1.6, true);
+            }
+            else if (code.StartsWith("112"))
+            {
+                var r = new Rectangle { Width = 14, Height = 14, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(r, 7); Canvas.SetTop(r, 7); c.Children.Add(r);
+                Circle(14, 14, 1.6, true);
+            }
+            else if (code.StartsWith("211"))
+            {
+                Circle(8, 18, 2.0, true);
+                Label("12.4", 10, 6, 8.0);
+            }
+            else if (code.StartsWith("311"))
+            {
+                var pl = new Polyline { Points = new PointCollection { new(2, 20), new(10, 11), new(19, 16), new(26, 7) }, Stroke = stroke, StrokeThickness = code == "31100010" ? 2.4 : 1.3 };
+                if (item.IsDashed) pl.StrokeDashArray = new DoubleCollection { 3, 2 };
+                c.Children.Add(pl);
+            }
+            else if (code.StartsWith("312"))
+            {
+                Line(3, 10, 25, 10, 1.8);
+                for (double x = 6; x <= 22; x += 4)
+                    Line(x, 10, x, (x % 8 == 0) ? 18 : 14, 1.2);
+            }
+            else if (code.StartsWith("813"))
+            {
+                Line(6, 11, 22, 11, 1.7);
+                Line(6, 17, 22, 17, 1.7);
+                Line(6, 11, 2, 7, 1.4); Line(6, 17, 2, 21, 1.4);
+                Line(22, 11, 26, 7, 1.4); Line(22, 17, 26, 21, 1.4);
+                if (code == "81300020") { Line(10, 11, 10, 17, 1.1); Line(14, 11, 14, 17, 1.1); Line(18, 11, 18, 17, 1.1); }
+            }
+            else if (code.StartsWith("811"))
+            {
+                Line(2, 14, 26, 14, 1.8);
+                for (double x = 5; x <= 23; x += 4.5) Line(x, 10, x, 18, 1.2);
+            }
+            else if (code == "71400010")
+            {
+                Circle(14, 14, 7, false, 1.6);
+                Circle(14, 14, 2.5, false, 1.2);
+            }
+            else if (code == "71400020")
+            {
+                Circle(14, 14, 5, false, 1.6);
+                Line(5, 14, 23, 14, 1.4);
+                Line(14, 6, 14, 22, 1.2);
+            }
+            else if (code.StartsWith("711") || code.StartsWith("712"))
+            {
+                string letter = code switch { "71100010" => "В", "71100020" => "К", "71100030" => "КЛ", "71100040" => "Т", "71100050" => "Г", "71200010" => "Э", _ => "С" };
+                Line(2, 14, 9, 14, 1.6, true);
+                Line(19, 14, 26, 14, 1.6, true);
+                Label(letter, 10, 7, 9.0);
+            }
+            else if (code.StartsWith("611"))
+            {
+                Line(4, 10, 16, 10, 1.3); Line(11, 15, 24, 15, 1.3); Line(5, 20, 18, 20, 1.3);
+            }
+            else if (code.StartsWith("911"))
+            {
+                Circle(14, 11, 6, false, 1.5);
+                Line(14, 17, 14, 24, 1.5);
+                Line(14, 24, 20, 24, 1.2);
+            }
+            else if (code.StartsWith("921"))
+            {
+                Line(2, 15, 26, 15, 1.5);
+                for (double x = 5; x <= 23; x += 6) Line(x, 11, x, 15, 1.3);
+            }
+            else if (item.GeomKind == ObjGeometryKind.Polygon || item.GeomKind == ObjGeometryKind.Rect90)
+            {
+                var r = new Rectangle { Width = 20, Height = 14, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                if (item.IsDashed) r.StrokeDashArray = new DoubleCollection { 2.5, 1.5 };
+                Canvas.SetLeft(r, 4); Canvas.SetTop(r, 7); c.Children.Add(r);
+            }
+            else
+            {
+                var pl = new Polyline { Points = new PointCollection { new(3, 20), new(11, 8), new(18, 18), new(25, 7) }, Stroke = stroke, StrokeThickness = Math.Max(1.5, item.LineWidth) };
+                if (item.IsDashed) pl.StrokeDashArray = new DoubleCollection { 3, 1.5 };
+                c.Children.Add(pl);
+            }
+            return c;
+        }
+    }
+}

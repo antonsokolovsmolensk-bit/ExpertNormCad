@@ -1,0 +1,383 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace ExpertNormCAD.Core
+{
+    public enum IssueSeverity
+    {
+        Info,
+        Warning,
+        Critical
+    }
+
+    public enum IssueCategory
+    {
+        LoadsAndGeology,
+        HydraulicsAndStormDrain,
+        NetworkRoutingAndGost,
+        BalanceHoldersAndTu,
+        ContractAndTender,
+        EstimatesAndVolumes,
+        NormativesAndText
+    }
+
+    public enum EngineeringWorkStatus
+    {
+        Existing,
+        Projected,
+        Dismantled
+    }
+
+    public sealed class SenderCompanyHeader
+    {
+        public string CompanyName { get; set; } = "ООО «Проектно-изыскательская компания»";
+        public string RequisitesLine { get; set; } = "ИНН / КПП, ОГРН, г. Владивосток, тел., e-mail";
+        public string SignerPosition { get; set; } = "Главный инженер проекта";
+        public string SignerFullName { get; set; } = "А. Соколов";
+        public bool IsExtractedFromDocs { get; set; }
+    }
+
+    public sealed class CadLayerState
+    {
+        public string LayerName { get; set; } = string.Empty;
+        public string NetworkType { get; set; } = string.Empty;
+        public EngineeringWorkStatus WorkStatus { get; set; } = EngineeringWorkStatus.Existing;
+        public bool IsVisible { get; set; } = true;
+        public int EntityCount { get; set; }
+
+        public string StatusDisplayName => WorkStatus switch
+        {
+            EngineeringWorkStatus.Projected => "Проектируемые",
+            EngineeringWorkStatus.Dismantled => "Демонтируемые",
+            _ => "Существующие"
+        };
+
+        public static EngineeringWorkStatus DetectStatusFromLayerName(string layerName)
+        {
+            if (string.IsNullOrWhiteSpace(layerName)) return EngineeringWorkStatus.Existing;
+            string l = layerName.ToLowerInvariant();
+            if (l.Contains("демонт") || l.Contains("дем_") || l.Contains("снос") || l.Contains("вынос") || l.Contains("ликвид"))
+                return EngineeringWorkStatus.Dismantled;
+            if (l.StartsWith("пр_") || l.StartsWith("пр ") || l.Contains("_пр") || l.StartsWith("апр_") ||
+                l.Contains("проект") || l.Contains("нов_") || l.Contains("proposed") || l.Contains("new"))
+                return EngineeringWorkStatus.Projected;
+            return EngineeringWorkStatus.Existing;
+        }
+    }
+    public sealed class UnifiedProjectModel
+    {
+        public string ProjectName { get; set; } = "Новый проект";
+        public string ServerSyncFolder { get; set; } = string.Empty;
+        public string Region { get; set; } = "г. Владивосток / Приморский край";
+        public double FrostDepthMeters { get; set; } = 1.65;
+        public double RainIntensityQ20 { get; set; } = 115.0;
+        public double SeismicIntensityPoints { get; set; } = 7.0;
+        public double SnowLoadKPa { get; set; } = 1.8;
+        public double WindPressureKPa { get; set; } = 0.73;
+
+        public bool ShowSatelliteMap { get; set; } = true; // спутник включён по умолчанию: флаг не сохранялся в проект и гас после перезапуска
+        public bool Is3DViewMode { get; set; } = false;
+        public double VerticalExaggeration3D { get; set; } = 3.0;
+
+        public List<(double X, double Y)> ProjectBoundaryPolygon { get; } = new();
+        public double BoundaryBufferMeters { get; set; } = 5.0;
+
+        public SenderCompanyHeader SenderHeader { get; set; } = new();
+        public List<CadLayerState> LayerStates { get; } = new();
+        public List<string> LoadedFolderPaths { get; } = new();
+        public List<Engines.ProjectRevisionEntry> RevisionLog { get; } = new();
+        public List<LoadedSourceFile> SourceFiles { get; } = new();
+        public List<OrthophotoLayer> Orthophotos { get; } = new();
+        public List<SoilLayerRecord> SoilLayers { get; } = new();
+        public List<BoreholeRecord> Boreholes { get; } = new();
+        public List<StructuralLoadRecord> StructuralLoads { get; } = new();
+        public List<CadPolylineEntity> CadEntities { get; } = new();
+        /// <summary>Надписи чертежа (TEXT/MTEXT/ATTRIB): отметки, подписи, пикеты.</summary>
+        public List<CadTextLabel> TextLabels { get; } = new();
+        public List<EstimatePositionRecord> EstimateItems { get; } = new();
+        public List<PirEstimateItem> PirEstimateItems { get; } = new();
+        public List<ProjectTaskAssignment> TaskAssignments { get; } = new();
+        public List<ReportDocumentSection> ReportSections { get; } = new();
+        public List<BalanceHolderRequirement> BalanceHolders { get; } = new();
+        public List<ContractRiskItem> ContractRisks { get; } = new();
+        public List<AuditIssueAndImprovement> AuditResults { get; } = new();
+
+        public bool IsPointInsideProjectBoundary(double x, double y, double extraBuffer = 0.0)
+        {
+            if (ProjectBoundaryPolygon.Count < 3) return true;
+            double minX = ProjectBoundaryPolygon.Min(p => p.X) - BoundaryBufferMeters - extraBuffer;
+            double maxX = ProjectBoundaryPolygon.Max(p => p.X) + BoundaryBufferMeters + extraBuffer;
+            double minY = ProjectBoundaryPolygon.Min(p => p.Y) - BoundaryBufferMeters - extraBuffer;
+            double maxY = ProjectBoundaryPolygon.Max(p => p.Y) + BoundaryBufferMeters + extraBuffer;
+            if (x < minX || x > maxX || y < minY || y > maxY) return false;
+
+            bool inside = false;
+            for (int i = 0, j = ProjectBoundaryPolygon.Count - 1; i < ProjectBoundaryPolygon.Count; j = i++)
+            {
+                double xi = ProjectBoundaryPolygon[i].X, yi = ProjectBoundaryPolygon[i].Y;
+                double xj = ProjectBoundaryPolygon[j].X, yj = ProjectBoundaryPolygon[j].Y;
+                if (((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi))
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        public void RemoveSourceFileCompletely(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return;
+            SourceFiles.RemoveAll(f => f.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            CadEntities.RemoveAll(e => e.SourceFileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            TextLabels.RemoveAll(t => t.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            SoilLayers.RemoveAll(s => s.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            StructuralLoads.RemoveAll(l => l.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            EstimateItems.RemoveAll(e => e.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            ReportSections.RemoveAll(r => r.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            BalanceHolders.RemoveAll(b => b.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            ContractRisks.RemoveAll(c => c.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            AuditResults.RemoveAll(a => a.SourceFileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            RebuildLayerStatesFromEntities();
+        }
+
+        /// <summary>
+        /// Вспомогательные слои (ППР / ОТС / ТБЭ / вспомогательные сооружения) загружаются в проект,
+        /// но по умолчанию скрыты, чтобы не накладываться на основную схему объекта.
+        /// </summary>
+        public static bool IsAuxiliaryLayerName(string? layerName)
+        {
+            if (string.IsNullOrWhiteSpace(layerName)) return false;
+            if (layerName.Contains("вспомогат", StringComparison.OrdinalIgnoreCase)) return true;
+            return Regex.IsMatch(layerName, @"(?<![А-ЯЁA-Z0-9])(?:ППР|ОТС|ТБЭ)(?![А-ЯЁA-Z0-9])", RegexOptions.IgnoreCase);
+        }
+
+        public void RebuildLayerStatesFromEntities()
+        {
+            // Без ToDictionary: повторяющиеся имена слоёв (в т. ч. различающиеся регистром)
+            // больше не приводят к ArgumentException «An item with the same key has already been added».
+            lock (LayerStates)
+            {
+                var prevVisibility = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                foreach (var layer in LayerStates)
+                {
+                    if (!string.IsNullOrEmpty(layer.LayerName))
+                        prevVisibility[layer.LayerName] = layer.IsVisible;
+                }
+
+                LayerStates.Clear();
+                foreach (var grp in CadEntities
+                    .Where(e => !string.IsNullOrEmpty(e.LayerName))
+                    .GroupBy(e => e.LayerName, StringComparer.OrdinalIgnoreCase))
+                {
+                    var first = grp.First();
+                    LayerStates.Add(new CadLayerState
+                    {
+                        LayerName = grp.Key,
+                        NetworkType = first.NetworkType,
+                        WorkStatus = first.WorkStatus,
+                        EntityCount = grp.Count(),
+                        IsVisible = prevVisibility.TryGetValue(grp.Key, out bool vis)
+                            ? vis
+                            : !IsAuxiliaryLayerName(grp.Key)
+                    });
+                }
+            }
+        }
+    }
+    public sealed class OrthophotoLayer
+    {
+        public string FilePath { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public double PixelSizeX { get; set; } = 0.1;
+        public double PixelSizeY { get; set; } = -0.1;
+        public double TopLeftX { get; set; }
+        public double TopLeftY { get; set; }
+        public bool IsVisible { get; set; } = true;
+    }
+
+    public sealed class LoadedSourceFile
+    {
+        public string FilePath { get; set; } = string.Empty;
+        public string FileName { get; set; } = string.Empty;
+        public string FormatType { get; set; } = string.Empty;
+        public string DetectedDiscipline { get; set; } = string.Empty;
+        public DateTime LoadedAt { get; set; } = DateTime.Now;
+        public string Summary { get; set; } = string.Empty;
+        public bool IsIncluded { get; set; } = true;
+        public long FileSizeBytes { get; set; }
+        public DateTime LastWriteTimeUtc { get; set; }
+    }
+
+    public sealed class SoilLayerRecord
+    {
+        public string IgeCode { get; set; } = string.Empty;
+        public string SoilName { get; set; } = string.Empty;
+        public double DeformationModulusMPa { get; set; }
+        public double DensityKnM3 { get; set; }
+        public double CohesionKPa { get; set; }
+        public double FrictionAngleDeg { get; set; }
+        public string SourceFile { get; set; } = string.Empty;
+    }
+
+    public sealed class BoreholeRecord
+    {
+        public string BoreholeId { get; set; } = string.Empty;
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double MouthZ { get; set; }
+        public double DepthMeters { get; set; } = 10.0;
+        public double GroundwaterDepthM { get; set; }
+        public bool IsIncludedInEstimate { get; set; } = true;
+    }
+
+    public sealed class StructuralLoadRecord
+    {
+        public string LoadId { get; set; } = string.Empty;
+        public string LoadClass { get; set; } = "НК-100 / А14";
+        public string StationPicket { get; set; } = string.Empty;
+        public double VerticalForceKn { get; set; }
+        public double MomentXKnM { get; set; }
+        public double MomentYKnM { get; set; }
+        public double PressureOnSoilKPa { get; set; }
+        public string SourceSoftware { get; set; } = string.Empty;
+        public string SourceFile { get; set; } = string.Empty;
+    }
+
+    public sealed class CadPolylineEntity
+    {
+        /// <summary>Видимость конкретного объекта (переключается галочкой файла-источника).</summary>
+        public bool IsVisible { get; set; } = true;
+
+        public string Material { get; set; } = string.Empty;
+        public string HandleId { get; set; } = string.Empty;
+        public string LayerName { get; set; } = string.Empty;
+        public string SourceFileName { get; set; } = string.Empty;
+        public string NetworkType { get; set; } = "Прочие объекты / Контуры";
+
+        /// <summary>Семантика объекта в формате ГИС: «код=значение;…».</summary>
+        public string BlockName { get; set; } = string.Empty;
+        /// <summary>Полевая семантика объекта (число кабелей КЛ, номер ТП, ОВТ/ОНТ и т.п.).</summary>
+        public string FieldSemantics { get; set; } = string.Empty;
+        public EngineeringWorkStatus WorkStatus { get; set; } = EngineeringWorkStatus.Existing;
+        public string BalanceHolder { get; set; } = "Не определён";
+        public double DiameterMm { get; set; }
+        public double SlopePermille { get; set; }
+        public double InvertDepthM { get; set; }
+        public bool IsProposedOptimization { get; set; }
+        public bool IsEngineeringNetwork { get; set; }
+        public bool IsUserEdited { get; set; }
+        /// <summary>Ширина коридора, если линия получена из контура (0 — обычная ось).</summary>
+        public double CorridorWidthM { get; set; }
+        public List<(double X, double Y)> Points { get; } = new();
+        public List<double> PointZ { get; } = new();
+    }
+
+    /// <summary>Текстовая надпись чертежа: отметка высоты, подпись, пикет, марка.</summary>
+    public sealed class CadTextLabel
+    {
+        public bool IsVisible { get; set; } = true;
+
+        public string Text { get; set; } = string.Empty;
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Z { get; set; }
+        public double Height { get; set; }
+        public double RotationDeg { get; set; }
+        public string LayerName { get; set; } = string.Empty;
+        public string SourceFile { get; set; } = string.Empty;
+    }
+
+    public sealed class EstimatePositionRecord
+    {
+        public string Code { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string Unit { get; set; } = string.Empty;
+        public double Quantity { get; set; }
+        public double UnitPrice { get; set; }
+        public double TotalCost { get; set; }
+        public string SourceFile { get; set; } = string.Empty;
+    }
+
+    public sealed class PirEstimateItem
+    {
+        public string SectionCode { get; set; } = string.Empty;
+        public string WorkName { get; set; } = string.Empty;
+        public string Unit { get; set; } = "шт.";
+        public double NormativeQuantity { get; set; }
+        public double EditableQuantity { get; set; }
+        public double UnitRateRub { get; set; }
+        public double RegionalCoeff { get; set; } = 1.0;
+        public bool IsIncluded { get; set; } = true;
+        public double TotalRub => IsIncluded ? Math.Round(EditableQuantity * UnitRateRub * RegionalCoeff, 2) : 0.0;
+    }
+
+    public sealed class ProjectTaskAssignment
+    {
+        public string SectionCode { get; set; } = string.Empty;
+        public string TaskTitle { get; set; } = string.Empty;
+        public string AssigneeName { get; set; } = string.Empty;
+        public string AssigneeEmail { get; set; } = string.Empty;
+        public string Status { get; set; } = "Ожидает исходных данных";
+        public string MissingDataNote { get; set; } = string.Empty;
+    }
+
+    public sealed class ReportDocumentSection
+    {
+        public string SourceFile { get; set; } = string.Empty;
+        public int PageOrSectionNumber { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string RawText { get; set; } = string.Empty;
+    }
+
+    public sealed class BalanceHolderRequirement
+    {
+        public string OrganizationName { get; set; } = string.Empty;
+        public string FacilityName { get; set; } = string.Empty;
+        public string DocumentNumberAndDate { get; set; } = string.Empty;
+        public string IncomingRefNumberAndDate { get; set; } = "На № ______ от __.__.202_ г.";
+        public string ValidUntil { get; set; } = string.Empty;
+        public string RequestedMethod { get; set; } = "Кабельная канализация / Грунт";
+        public string RequirementSummary { get; set; } = string.Empty;
+        public double EstimatedLengthM { get; set; } = 100.0;
+        public double CalculatedCostRub { get; set; }
+        public bool IsAccepted { get; set; }
+        public string SourceFile { get; set; } = string.Empty;
+    }
+
+    public sealed class ContractRiskItem
+    {
+        public string ClauseTitle { get; set; } = string.Empty;
+        public string RiskDescription { get; set; } = string.Empty;
+        public string ProposedAction { get; set; } = string.Empty;
+        public string SourceFile { get; set; } = string.Empty;
+    }
+
+    public sealed class AuditIssueAndImprovement
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+        public IssueSeverity Severity { get; set; }
+        public IssueCategory Category { get; set; }
+        public string BalanceHolderTag { get; set; } = "Общие";
+        public string Location { get; set; } = string.Empty;
+        public string NormativeReference { get; set; } = string.Empty;
+        public string ProblemDescription { get; set; } = string.Empty;
+        public string WasValue { get; set; } = string.Empty;
+        public string ProposedImprovement { get; set; } = string.Empty;
+        public string SourceFileName { get; set; } = string.Empty;
+        public int SourcePageNumber { get; set; }
+        public string DocumentExcerpt { get; set; } = string.Empty;
+        public string ActionButtonTitle { get; set; } = "Принять решение";
+        public string ActionCode { get; set; } = "ACCEPT_TEXT";
+        public bool HasCoordinates { get; set; }
+        public double TargetX { get; set; }
+        public double TargetY { get; set; }
+        public bool IsApplied { get; set; }
+        public bool IsIgnored { get; set; }
+
+        public bool CanApplyGraphically
+        {
+            get => ActionCode == "DRAW_ROUTE_90";
+            set => ActionCode = value ? "DRAW_ROUTE_90" : "ACCEPT_TEXT";
+        }
+    }
+}

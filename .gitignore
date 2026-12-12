@@ -1,0 +1,42 @@
+# build output
+bin/
+obj/
+*.user
+*.suo
+*.pdb
+*.cache
+
+# logs
+SessionLogs/
+BlackBox/
+blackbox_*.log
+ExpertNormCAD_FullLog_*.md
+
+# parse/media caches
+*Cache*/
+*_cache/
+MediaIndex/
+*Index*/
+
+# survey and customer data
+*.JPG
+*.jpg
+*.JPEG
+*.jpeg
+*.MP4
+*.mp4
+*.INSV
+*.insv
+*.LRV
+*.lrv
+*.DNG
+*.dng
+
+# local version archives
+*.zip
+road_fix/
+staging/
+
+# local file backups
+*.bak*
+

@@ -1,0 +1,1073 @@
+﻿<Window x:Class="ExpertNormCAD.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:skia="clr-namespace:SkiaSharp.Views.WPF;assembly=SkiaSharp.Views.WPF"
+        Title="ExpertNormCAD v2.0 — Аудит сетей, Дороги и мосты, ЖБК и Сметы ПИР"
+        Width="1500" Height="900" MinWidth="1024" MinHeight="680"
+        WindowState="Maximized"
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="MainWindow_PreviewKeyDown"
+        Foreground="#F3F4F6">
+    <Window.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#0B1220" Offset="0"/>
+            <GradientStop Color="#111C31" Offset="0.45"/>
+            <GradientStop Color="#080C14" Offset="1"/>
+        </LinearGradientBrush>
+    </Window.Background>
+
+    <Window.Resources>
+        <Style x:Key="ModernButton" TargetType="Button">
+            <Setter Property="Background" Value="#232730"/>
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="BorderBrush" Value="#374151"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="9" Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Border Background="#1AFFFFFF" CornerRadius="9" VerticalAlignment="Top" Height="1" Margin="3,1,3,0"/>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#2E3440"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="#60A5FA"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#1D4ED8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryButton" BasedOn="{StaticResource ModernButton}" TargetType="Button">
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#1D4ED8" Offset="0"/>
+                        <GradientStop Color="#3B82F6" Offset="1"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="BorderBrush" Value="#3B82F6"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <Style x:Key="AccentGreenButton" BasedOn="{StaticResource ModernButton}" TargetType="Button">
+            <Setter Property="Background" Value="#059669"/>
+            <Setter Property="BorderBrush" Value="#10B981"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <Style x:Key="ModuleTabRadio" TargetType="RadioButton">
+            <Setter Property="Background" Value="#1F242D"/>
+            <Setter Property="Foreground" Value="#9CA3AF"/>
+            <Setter Property="BorderBrush" Value="#374151"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="brd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="brd" Property="Background" Value="#2563EB"/>
+                                <Setter TargetName="brd" Property="BorderBrush" Value="#60A5FA"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="BorderBrush" Value="#475569"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Background="#1E293B" Foreground="#F3F4F6" BorderBrush="#475569"
+                                          HorizontalContentAlignment="Left" Padding="6,3">
+                                <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  VerticalAlignment="Center"/>
+                            </ToggleButton>
+                            <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+                                <Border Background="#0F172A" BorderBrush="#38BDF8" BorderThickness="1" MinWidth="{TemplateBinding ActualWidth}">
+                                    <ScrollViewer MaxHeight="240"><StackPanel IsItemsHost="True"/></ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Style.Triggers>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter Property="Background" Value="#1D4ED8"/>
+                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="tabBrd" Background="#16324F" BorderBrush="#2A5A85" BorderThickness="1"
+                                CornerRadius="12" Padding="14,5" Margin="0,4,4,4">
+                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="tabBrd" Property="Background">
+                                    <Setter.Value>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#1B6FA8" Offset="0"/>
+                                            <GradientStop Color="#22D3EE" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter TargetName="tabBrd" Property="BorderBrush" Value="#67E8F9"/>
+                                <Setter Property="Foreground" Value="#04222F"/>
+                                <Setter Property="FontWeight" Value="Bold"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="tabBrd" Property="BorderBrush" Value="#67E8F9"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>        <Style TargetType="DataGridColumnHeader">
+
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Foreground" Value="#93C5FD"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Padding" Value="6,5"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition x:Name="TopHeaderRow" Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" BorderBrush="#22D3EE" BorderThickness="0,0,0,2" Padding="10,0">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#0C1B2E" Offset="0"/>
+                        <GradientStop Color="#122C48" Offset="0.5"/>
+                        <GradientStop Color="#0C1B2E" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Viewbox Grid.ColumnSpan="3" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Center"
+                         Width="430" Height="46" IsHitTestVisible="False" Opacity="0.35" Margin="0,0,90,0">
+                    <Canvas Width="430" Height="46">
+                        <!-- небо/дали -->
+                        <Path Stroke="#7DD3FC" StrokeThickness="1.4" Data="M0,34 L60,20 L120,30 L190,12 L260,28 L330,18 L400,30 L430,26"/>
+                        <!-- вода -->
+                        <Path Stroke="#38BDF8" StrokeThickness="1.2" Opacity="0.7" Data="M0,42 C60,38 120,45 180,41 C240,37 300,44 360,40 L430,42"/>
+                        <!-- мостовое полотно -->
+                        <Path Stroke="#E0F2FE" StrokeThickness="2.2" Data="M40,30 L390,30"/>
+                        <!-- опоры -->
+                        <Path Stroke="#E0F2FE" StrokeThickness="2" Data="M95,30 L95,42 M160,30 L160,42 M225,30 L225,42 M290,30 L290,42 M345,30 L345,42"/>
+                        <!-- дорога с разметкой -->
+                        <Path Stroke="#FDE68A" StrokeThickness="1.6" Data="M0,46 L22,30 M406,30 L430,46"/>
+                    </Canvas>
+                </Viewbox>                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#2563EB" CornerRadius="4" Padding="7,3" Margin="0,0,8,0">
+                        <TextBlock Text="ENC" Foreground="White" FontWeight="Bold" FontSize="12"/>
+                    </Border>
+                    <TextBlock Text="Направление:" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="CmbWorkModule" Width="150" SelectionChanged="CmbWorkModule_SelectionChanged" VerticalAlignment="Center">
+                        <ComboBoxItem Content="1. Аудит и сети" Tag="Audit" IsSelected="True"/>
+                        <ComboBoxItem Content="2. Дороги и мосты" Tag="Roads"/>
+                        <ComboBoxItem Content="3. ЖБК и нагрузки" Tag="Concrete"/>
+                        <ComboBoxItem Content="4. Объект по ТЗ (ПИР)" Tag="Pir"/>
+                        <ComboBoxItem Content="5. Администрирование и сервер" Tag="Admin"/>
+                        <ComboBoxItem Content="6. Камеральная обработка" Tag="Cameral"/>
+                    </ComboBox>
+                </StackPanel>
+
+                <!-- Блок быстрого выбора сохранённого объекта (.encproj) -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,4,0">
+                    <ComboBox x:Name="CmbActiveProject" Width="115" ToolTip="Сохранённые проекты (.encproj)" SelectionChanged="CmbActiveProject_SelectionChanged" Margin="0,0,3,0"/>
+                    <Button x:Name="BtnQuickSaveProject" Content="💾" Padding="5,3" Margin="0,0,2,0" Background="#252B36" Foreground="White" ToolTip="Сохранить проект" Click="BtnQuickSaveProject_Click"/>
+                    <Button x:Name="BtnQuickLoadProject" Content="📂" Padding="5,3" Background="#252B36" Foreground="White" ToolTip="Открыть проект" Click="BtnQuickLoadProject_Click"/>
+                </StackPanel>
+
+                <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <Button x:Name="BtnOpenObjectsRegistry" Content="🏢 Объекты" Background="#2563EB" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Реестр объектов и сервер" Click="BtnOpenObjectsRegistry_Click"/>
+                    <Button x:Name="BtnOpenFolder" Content="+ Папка" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFolder_Click"/>
+                    <Button x:Name="BtnLoadAdminTablets" Content="+ Планшеты" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" ToolTip="Дежурные планшеты Администрации" Click="BtnLoadAdminTablets_Click"/>
+                                        <Button x:Name="BtnForceFullRescan" Content="🔄 Индекс" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
+                            ToolTip="Полный поиск и индексация по всем дискам и архивам (полёты БПЛА, GoPro, дежурные планшеты)"
+                            Click="BtnForceFullRescan_Click"/>
+                    <ToggleButton x:Name="TglTabletGrid" Content="⊞ Сетка" Padding="6,4" Margin="0,2,4,2"
+                                  Background="#252B36" Foreground="White"
+                                  ToolTip="Показать / скрыть разграфку (сетку рамок и номеров листов планшетов МСК-25) на карте"
+                                  Checked="TglTabletGrid_Changed" Unchecked="TglTabletGrid_Changed"/>
+                    <Button x:Name="BtnOpenFiles" Content="+ Файлы" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFiles_Click"/>
+                    <Button x:Name="BtnWorkflowNavigator" Content="🧭" Background="#0F766E" Foreground="White" FontWeight="Bold" Padding="3,2" Margin="0,2,4,2" Click="BtnWorkflowNavigator_Click"
+                            ToolTip="Навигатор по этапам работы (пошаговый маршрут проекта)" Width="22" Height="22"/>
+                    <Button x:Name="BtnRunAudit" Content="Аудит" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" Click="BtnRunAudit_Click"/>
+                    <Button x:Name="BtnObjectWizard" Content="🧾 По ТЗ" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разобрать ТЗ и посчитать смету ПИР" Click="BtnObjectWizard_Click"/>
+                    <Button x:Name="BtnNormLibrary" Content="📚 Нормативы" Background="#0E7490" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Справочник СП и ГОСТ + пакет ПД" Click="BtnNormLibrary_Click"/>
+                    <Button x:Name="BtnExportWord" Content="🚦 Отчёт (DOCX / XLSX)" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сводный отчёт со Светофором в Word и Excel + окно исправлений" Click="BtnExportDocx_Click"/>
+                    <Button x:Name="BtnProjectBlocks" Content="🗂 Блоки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разделить загруженные схемы на 7 логических блоков" Click="BtnProjectBlocks_Click"/>
+                    <Button x:Name="BtnRevisionLog" Content="📋 Правки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Журнал правок и ведомость изменений (ГОСТ Р 21.101)" Click="BtnRevisionLog_Click"/>
+                    <Button x:Name="BtnAppearance" Content="🎨" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="6,4" Margin="0,2,4,2" ToolTip="Оформление" Click="BtnAppearance_Click"/>
+                    <Button x:Name="BtnAppSettings" Content="⚙️" Background="#252B36" Foreground="White" Padding="6,4" Margin="0,2,0,2" ToolTip="Настройки" Click="BtnAppSettings_Click"/>
+                </WrapPanel>
+
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LeftPanelCol" Width="265"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="RightPanelCol" Width="320"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#16191E" BorderBrush="#262A33" BorderThickness="0,0,1,0" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBlock Text="РЕГИОН И КЛИМАТ (АВТОПЕРЕСЧЁТ)" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,5"/>
+                        <ComboBox x:Name="CmbRegionPreset" IsEditable="True" Text="г. Владивосток / Приморский край"
+                                  Margin="0,0,0,6" SelectionChanged="CmbRegionPreset_SelectionChanged">
+                            <ComboBoxItem Content="г. Владивосток / Приморский край" Tag="1.65|115|7|1.8|0.73" IsSelected="True"/>
+                            <ComboBoxItem Content="г. Хабаровск / Хабаровский край" Tag="2.45|95|6|1.5|0.48"/>
+                            <ComboBoxItem Content="г. Южно-Сахалинск / Сахалин" Tag="1.90|110|8|3.2|0.85"/>
+                            <ComboBoxItem Content="г. Москва / Центральный ФО" Tag="1.35|80|5|1.5|0.30"/>
+                        </ComboBox>
+                        <TextBox x:Name="TxtRegion" Text="г. Владивосток (PRIN-VLVS МСК-25)" Visibility="Collapsed"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="5"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="5"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Промерз., м:" FontSize="10" Foreground="#9CA3AF"/>
+                                <TextBox x:Name="TxtFrostDepth" Text="1.65" Background="#20242C" Foreground="White" BorderBrush="#374151" Padding="4,3"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Дождь q20:" FontSize="10" Foreground="#9CA3AF"/>
+                                <TextBox x:Name="TxtRainQ20" Text="115" Background="#20242C" Foreground="White" BorderBrush="#374151" Padding="4,3"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <TextBlock Text="Сейсмика:" FontSize="10" Foreground="#9CA3AF"/>
+                                <TextBox x:Name="TxtSeismic" Text="7" Background="#20242C" Foreground="White" BorderBrush="#374151" Padding="4,3"/>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <DockPanel DockPanel.Dock="Top" Margin="0,2,0,6">
+                        <TextBlock Text="ИСТОЧНИКИ ПРОЕКТА" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                        <Button x:Name="BtnWatchServerFolder" Content="🔄 Сервер" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10"
+                                DockPanel.Dock="Right" ToolTip="Подключить папку объекта на сервере (автослежение)" Click="BtnWatchServerFolder_Click"/>
+                    </DockPanel>
+
+
+                    <StackPanel x:Name="MediaSessionsPanel" DockPanel.Dock="Bottom" Margin="0,6,0,0" Visibility="Collapsed">
+                        <DockPanel Margin="0,0,0,3">
+                            <TextBlock Text="📷 СЪЁМКИ GOPRO / БПЛА" FontSize="10" FontWeight="Bold" Foreground="#34D399" DockPanel.Dock="Left"/>
+                            <Button Content="Скрыть исходники" Padding="5,1" FontSize="9.5" DockPanel.Dock="Right"
+                                    Style="{StaticResource ModernButton}"
+                                    ToolTip="Автоматически снять галочки с исходных папок, если рядом есть перекодированные GoPro_360_Export"
+                                    Click="BtnHideRawMediaFolders_Click"/>
+                        </DockPanel>
+                        <ListBox x:Name="LstMediaFolders" MaxHeight="125" Background="#1C2026" BorderBrush="#2B303B" Foreground="#E5E7EB"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding IsEnabled, Mode=TwoWay}" Foreground="#E5E7EB" FontSize="10.5"
+                                              Checked="MediaFolderCheck_Changed" Unchecked="MediaFolderCheck_Changed"
+                                              ToolTip="{Binding FolderPath}">
+                                        <TextBlock Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis"/>
+                                    </CheckBox>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                    <ListBox x:Name="LstSources" Background="#1C2026" BorderBrush="#2B303B" Foreground="#E5E7EB"
+                             VirtualizingPanel.IsVirtualizing="False"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#232832" CornerRadius="5" Padding="6" Margin="0,0,0,5">
+                                    <DockPanel>
+                                        <Button Content="✕" Tag="{Binding}" DockPanel.Dock="Right" VerticalAlignment="Top"
+                                                Background="Transparent" BorderThickness="0" Foreground="#F87171" FontWeight="Bold"
+                                                Cursor="Hand" ToolTip="Удалить файл из проекта" Click="BtnRemoveSourceFile_Click"/>
+                                        <CheckBox IsChecked="{Binding IsIncluded, Mode=TwoWay}" DockPanel.Dock="Left" VerticalAlignment="Top"
+                                                  Margin="0,2,6,0" Checked="SourceFileCheck_Changed" Unchecked="SourceFileCheck_Changed"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="11" Foreground="#93C5FD" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding DetectedDiscipline}" FontSize="10" Foreground="#34D399"/>
+                                            <TextBlock Text="{Binding Summary}" FontSize="10" Foreground="#9CA3AF" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Background="#141923" BorderBrush="#38BDF8" BorderThickness="0,1,0,0" Padding="4,5,4,2" Margin="0,6,0,0">
+                        <StackPanel>
+                            <TextBlock Text="🗂 БЛОКИ СХЕМЫ (ФИЛЬТР)" FontWeight="Bold" Foreground="#38BDF8" FontSize="10.5" Margin="0,0,0,4"/>
+                            <UniformGrid Columns="7">
+                        <Button Content="🗺" Tag="TABLETS" Style="{StaticResource ModernButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Показать на карте ТОЛЬКО дежурные планшеты топоосновы (скрыть остальные слои)" Click="BtnDockedBlockSelect_Click"/>
+                        <Button Content="👁" Tag="ALL" Style="{StaticResource PrimaryButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Показать все слои схемы" Click="BtnDockedBlockSelect_Click"/>
+                        <Button Content="🗺" Tag="GENPLAN" Style="{StaticResource ModernButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Блок 1: Генплан и территория" Click="BtnDockedBlockSelect_Click"/>
+                        <Button Content="🌉" Tag="BRIDGE" Style="{StaticResource ModernButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Блок 2: Мостовые сооружения и опоры" Click="BtnDockedBlockSelect_Click"/>
+                        <Button Content="🛣" Tag="ROAD" Style="{StaticResource ModernButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Блок 3: Автомобильные дороги и трасса" Click="BtnDockedBlockSelect_Click"/>
+                        <Button Content="💧" Tag="HYDRO" Style="{StaticResource ModernButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Блок 4: Ливневая канализация и гидрография" Click="BtnDockedBlockSelect_Click"/>
+                        <Button Content="🔌" Tag="NETS" Style="{StaticResource ModernButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Блок 5: Инженерные сети и коммуникации" Click="BtnDockedBlockSelect_Click"/>
+                        <Button Content="🚧" Tag="DEMO" Style="{StaticResource ModernButton}" Padding="0,4" Margin="1" FontSize="12" ToolTip="Блок 6: Демонтируемые конструкции" Click="BtnDockedBlockSelect_Click"/>
+                    </UniformGrid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+            </Border>
+            <TabControl x:Name="MainTabs" Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="0" SelectionChanged="MainTabs_SelectionChanged">
+                <TabControl.ItemContainerStyle>
+                    <Style TargetType="TabItem">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                    </Style>
+                </TabControl.ItemContainerStyle>
+
+                <TabItem x:Name="TabMapMain" Header="Схема (2D / 3D / Редактор)">
+                    <Grid Background="#0F1115">
+                        <skia:SKElement x:Name="CadCanvas"
+                                        PaintSurface="CadCanvas_PaintSurface"
+                                        MouseWheel="CadCanvas_MouseWheel"
+                                        MouseDown="CadCanvas_MouseDown"
+                                        MouseMove="CadCanvas_MouseMove"
+                                        MouseUp="CadCanvas_MouseUp"/>
+
+                        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8">
+                            <Border Background="#E6181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="8" Padding="5,4">
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button x:Name="BtnToggleLayers" Content="Слои" Style="{StaticResource PrimaryButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggleLayers_Click"/>
+                                    <Button x:Name="BtnSetBoundary" Content="✂ Граница" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Выделить замкнутый контур объекта или обвести границу (обрезать лишнее)" Click="BtnSetBoundary_Click"/>
+                                    <CheckBox x:Name="ChkShowAdminTablets" Content="Планшеты" IsChecked="False" Foreground="#FBBF24"
+                                              FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="2,0,5,0"
+                                              Checked="ChkShowAdminTablets_Changed" Unchecked="ChkShowAdminTablets_Changed"/>
+                                    <Button x:Name="BtnToggle3D" Content="3D: ВЫКЛ" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggle3D_Click"/>
+                                    <Button x:Name="BtnMoveMediaPoint" Content="🧲 Двигать точку" Click="BtnMoveMediaPoint_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: захватить точку съёмки и перетащить/кликнуть на место по чертежу"/>
+                                    <Button x:Name="BtnMoveMediaBatch" Content="🧲 Весь трек" Click="BtnMoveMediaBatch_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: сдвинуть весь массив съёмок объекта по 2 точкам"/>
+                                    <Button x:Name="BtnCalibrateSatellite" Content="Привязать" Style="{StaticResource ModernButton}" Padding="6,4" FontSize="11" Margin="0,0,2,0" Click="BtnCalibrateSatellite_Click"/>
+                                    <Button x:Name="BtnResetSatelliteShift" Content="↺" Style="{StaticResource ModernButton}" Padding="5,4" Margin="0,0,4,0" ToolTip="Сбросить сдвиг спутника" Click="BtnResetSatelliteShift_Click"/>
+                                    <CheckBox x:Name="ChkSatelliteBoundaryOnly" Content="По границе" IsChecked="True" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" Checked="LayerCheckBox_Changed" Unchecked="LayerCheckBox_Changed"/>
+                                    <ComboBox x:Name="CmbSatelliteProvider" Width="112" Margin="0,0,4,0" VerticalContentAlignment="Center" SelectionChanged="CmbSatelliteProvider_SelectionChanged">
+                                        <ComboBoxItem Content="Яндекс Гибрид" Tag="YandexHybrid" IsSelected="True"/>
+                                        <ComboBoxItem Content="— не показывать —" Tag="None"/>
+                                <ComboBoxItem Content="Яндекс Спутник" Tag="YandexSatellite"/>
+                                        <ComboBoxItem Content="Google Гибрид" Tag="GoogleHybrid"/>
+                                        <ComboBoxItem Content="Google Спутник" Tag="GoogleSatellite"/>
+                                        <ComboBoxItem Content="Bing Спутник" Tag="BingSatellite"/>
+                                        <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
+                                        <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
+                                    </ComboBox>
+                                    <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
+                                    <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
+                                    <Button x:Name="BtnCrossSection" Content="📏 Разрез" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Провести поперечник по 2 точкам и посмотреть реальный разрез земли и труб" Click="BtnCrossSection_Click"/>
+                                    <Button x:Name="BtnDrawFragment3D" Content="🖍️ Фрагмент 3D" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Обвести карандашом произвольный участок в 2D для 3D-детализации из фото" Click="BtnDrawFragment3D_Click"/>
+                                    <Button x:Name="BtnBuildPhoto3D" Content="📷 Фото-3D" Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Построить/загрузить 3D-модель из фото GoPro/БПЛА" Click="BtnBuildPhoto3D_Click"/>
+                                    <Button Content="Весь план" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnFitView_Click"/>
+                                    <Button x:Name="BtnFullScreenMap" Content="⛶" Style="{StaticResource AccentGreenButton}" Padding="7,4" ToolTip="На весь экран" Click="BtnFullScreenMap_Click"/>
+                                </WrapPanel>
+                            </Border>
+
+                            <!-- Компактная панель CAD-редактирования прямо на схеме -->
+                            <Border Background="#E6181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="8" Padding="5,3" Margin="0,4,0,0" HorizontalAlignment="Left">
+                                <WrapPanel Orientation="Horizontal">
+                                    <TextBlock Text="Редактор: " Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="2,0,4,0"/>
+                                    <Button x:Name="BtnDrawPolyline" Content="✏️ Полилиния" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnDrawPolyline_Click"/>
+                                    <Button x:Name="BtnCorridorMain" Content="🛣 Коридор" Style="{StaticResource AccentGreenButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" ToolTip="Коридор по границе: выделите существующий контур или обведите его полилинией — ось построится автоматически" Click="BtnCorridorFromBoundary_Click"/>
+                                    <CheckBox x:Name="ChkShowTextLabels" Content="Надписи" IsChecked="True" Foreground="#CBD5E1" FontSize="11"
+                                              VerticalAlignment="Center" Margin="2,0,4,0" ToolTip="Показывать надписи из DXF: отметки высоты, подписи, пикеты"
+                                              Checked="ChkShowTextLabels_Changed" Unchecked="ChkShowTextLabels_Changed"/>
+                                <Button x:Name="BtnBoxSelect" Content="⬚ Рамка" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnBoxSelect_Click" ToolTip="Выбор рамкой: слева-направо — только внутри, справа-налево — всё, что попало и пересекает"/>
+                                <Button x:Name="BtnLassoSelect" Content="🖊️ Лассо" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnLassoSelect_Click" ToolTip="Выбор карандашом: слева-направо — внутри контура, справа-налево — пересекающие"/>
+                                    <Button x:Name="BtnToggleNodeEdit" Content="🧲 Узлы" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnToggleNodeEdit_Click"/>
+                                    <Button x:Name="BtnSnapExtend" Content="🧲 Дотянуть" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnSnapExtendEndpoint_Click"/>
+                                    <Button x:Name="BtnTrimEntity" Content="✂️ Обрезать" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnTrimEntity_Click"/>
+                                    <Button x:Name="BtnUndo" Content="↶" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="12" Margin="0,0,2,0" Click="BtnUndo_Click" ToolTip="Отменить действие (Ctrl+Z)"/>
+                                <Button x:Name="BtnRedo" Content="↷" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="12" Margin="0,0,6,0" Click="BtnRedo_Click" ToolTip="Вернуть действие (Ctrl+Y)"/>
+                                <Button x:Name="BtnDeleteSelected" Content="🗑️ Удалить" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Foreground="#FCA5A5" Click="BtnDeleteSelected_Click"/>
+                                </WrapPanel>
+                            </Border>
+
+                            <Border x:Name="Toolbar3D" Background="#E61E293B" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="6,4" Margin="0,4,0,0" Visibility="Collapsed">
+                                <WrapPanel Orientation="Horizontal">
+                                    <TextBlock Text="3D: " Foreground="#93C5FD" FontWeight="Bold" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <Button Content="Сверху" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DTop_Click"/>
+                                    <Button Content="ЮЗ" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DIsoSW_Click"/>
+                                    <Button Content="ЮВ" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DIsoSE_Click"/>
+                                    <Button Content="Всё" Tag="All" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DViewMode_Click" ToolTip="Полная 3D-модель: рельеф + ортофото + сети + здания"/>
+                                    <Button Content="ЦММ" Tag="Surface" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DViewMode_Click" ToolTip="Только рельеф и ортофотоплан"/>
+                                    <Button Content="План" Tag="Plan" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DViewMode_Click" ToolTip="Только чертёж DXF/DWG без рельефа"/>
+                                    <Button Content="Разрез" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DSide_Click"/>
+                                    <Button Content="Z ×1" Tag="1" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DZScale_Click"/>
+                                    <Button Content="Z ×4" Tag="4" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DZScale_Click"/>
+                                    <Button Content="Z ×10" Tag="10" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DZScale_Click"/>
+                                    <ComboBox x:Name="Cmb3DPalette" Width="112" Height="22" FontSize="11" Margin="0,0,5,0" SelectionChanged="Cmb3DPalette_SelectionChanged">
+                                        <ComboBoxItem Content="Инженерный макет" Tag="Maket" IsSelected="True"/>
+                                        <ComboBoxItem Content="Строгий CAD" Tag="Cad"/>
+                                        <ComboBoxItem Content="Космос (Текстура)" Tag="Satellite"/>
+                                    </ComboBox>
+                                    <TextBlock Text="Грунт:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <Slider x:Name="Slider3DGroundAlpha" Minimum="30" Maximum="255" Value="215" Width="55" VerticalAlignment="Center" Margin="0,0,5,0" ToolTip="Прозрачность земли (Рентген сетей)" ValueChanged="Slider3DGroundAlpha_ValueChanged"/>
+                                    <TextBlock Text="Стены:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <Slider x:Name="Slider3DOpacity" Minimum="60" Maximum="255" Value="245" Width="55" VerticalAlignment="Center" Margin="0,0,5,0" ValueChanged="Slider3DOpacity_ValueChanged"/>
+                                </WrapPanel>
+                            </Border>
+
+
+                        </StackPanel>
+
+                        <!-- Умная панель слоёв (категории + статусы Сущ/Проект/Демонт + поиск + удаление) -->
+                        <Border x:Name="LayersPanel" Background="#F2181B20" BorderBrush="#60A5FA" BorderThickness="1"
+                                CornerRadius="8" Padding="10" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Margin="8,76,0,0" Width="340" MaxHeight="480" Visibility="Collapsed">
+                            <DockPanel>
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                    <TextBlock Text="СЛОИ (КАТЕГОРИИ И СТАТУСЫ)" FontWeight="Bold" Foreground="#93C5FD" FontSize="12" DockPanel.Dock="Left"/>
+                                    <Button Content="✕" Style="{StaticResource ModernButton}" Padding="6,2" DockPanel.Dock="Right" Click="BtnToggleLayers_Click"/>
+                                </DockPanel>
+
+                                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                    <Button Content="Все" Tag="ALL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Сети" Tag="NET" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Здания" Tag="BLD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Дороги" Tag="ROAD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Рельеф" Tag="REL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Скрыть ЗПР/Границы" Tag="NO_ZPR" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                </WrapPanel>
+
+                                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                    <Button Content="🟢 Существующие" Tag="Existing" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10" Margin="0,0,3,0" Click="BtnLayerStatusToggle_Click"/>
+                                    <Button Content="🔵 Проектируемые" Tag="Projected" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10" Margin="0,0,3,0" Click="BtnLayerStatusToggle_Click"/>
+                                    <Button Content="🔴 Демонтируемые" Tag="Dismantled" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10" Click="BtnLayerStatusToggle_Click"/>
+                                </WrapPanel>
+
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                    <Button Content="🗑️ Удалить скрытые" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="10" Foreground="#FCA5A5"
+                                            DockPanel.Dock="Right" Margin="4,0,0,0" Click="BtnPurgeHiddenLayers_Click"/>
+                                    <TextBox x:Name="TxtLayerSearch" Background="#20242C" Foreground="White" BorderBrush="#374151" Padding="5,3" FontSize="11"
+                                             TextChanged="TxtLayerSearch_TextChanged"/>
+                                </DockPanel>
+
+                                <ListBox x:Name="LstLayers" Background="#1C2026" BorderBrush="#2B303B" Foreground="White">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding IsVisible, Mode=TwoWay}" Foreground="#E5E7EB" FontSize="11"
+                                                      Checked="LayerCheckBox_Changed" Unchecked="LayerCheckBox_Changed">
+                                                <TextBlock>
+                                                    <Run Text="{Binding LayerName}" FontWeight="SemiBold"/>
+                                                    <Run Text=" [" Foreground="#9CA3AF"/>
+                                                   <Run Text="{Binding StatusDisplayName, Mode=OneWay}" Foreground="#34D399"/>
+                                                    <Run Text=" | " Foreground="#9CA3AF"/>
+                                                    <Run Text="{Binding NetworkType}" Foreground="#60A5FA"/>
+                                                    <Run Text="]" Foreground="#9CA3AF"/>
+                                                </TextBlock>
+                                            </CheckBox>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </DockPanel>
+                        </Border>
+                        <Border Background="#CC181B20" CornerRadius="6" Padding="7,4" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8">
+                            <WrapPanel Orientation="Horizontal">
+                                <TextBlock Text="■ ЛЭП  " Foreground="#EF4444" FontSize="10"/>
+                                <TextBlock Text="■ Тепло  " Foreground="#FF7A00" FontSize="10" FontWeight="Bold"/>
+                                <TextBlock Text="■ Связь  " Foreground="#22C55E" FontSize="10"/>
+                                <TextBlock Text="■ К2  " Foreground="#06B6D4" FontSize="10"/>
+                                <TextBlock Text="■ К1  " Foreground="#D97706" FontSize="10"/>
+                                <TextBlock Text="■ В1  " Foreground="#3B82F6" FontSize="10"/>
+                                <TextBlock Text="■ Граница  " Foreground="#D946EF" FontSize="10"/>
+                                <TextBlock Text="■ 90°" Foreground="#34D399" FontSize="10" FontWeight="Bold"/>
+                            </WrapPanel>
+                        </Border>
+
+                        <Border Background="#DD181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="6"
+                                Padding="8,4" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,8,34">
+                            <TextBlock x:Name="TxtCursorCoords" Text="Курсор: наведите мышь на план (МСК-25 / WGS-84)"
+                                       Foreground="#93C5FD" FontSize="11" FontFamily="Consolas"/>
+                        </Border>
+
+                        <!-- Плашка свойств и редактирования выбранного элемента на чертеже -->
+                        <Border x:Name="CrossSectionPanel" Background="#F5181B20" BorderBrush="#60A5FA" BorderThickness="1"
+                                CornerRadius="8" Padding="8" HorizontalAlignment="Stretch" VerticalAlignment="Bottom"
+                                Height="240" MinHeight="150" MaxHeight="720" Margin="8,0,8,34" Visibility="Collapsed">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Top" Height="6" Background="#374151" CornerRadius="3" Margin="0,0,0,4"
+                                        Cursor="SizeNS" ToolTip="Потяните вверх или вниз, чтобы изменить высоту окна разреза"
+                                        MouseLeftButtonDown="CrossSectionResizeGrip_MouseDown"
+                                        MouseMove="CrossSectionResizeGrip_MouseMove"
+                                        MouseLeftButtonUp="CrossSectionResizeGrip_MouseUp"/>
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                    <TextBlock x:Name="TxtCrossSectionTitle" Text="ПОПЕРЕЧНИК (РАЗРЕЗ ПО ЛИНИИ)" FontWeight="Bold" Foreground="#93C5FD" FontSize="12" DockPanel.Dock="Left"/>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button x:Name="BtnExpandCrossSection" Content="⛶" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,4,0" ToolTip="Развернуть/свернуть разрез" Click="BtnExpandCrossSection_Click"/>
+                                        <Button Content="✕ Закрыть" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Click="BtnCloseCrossSection_Click"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <skia:SKElement x:Name="CrossSectionCanvas" PaintSurface="CrossSectionCanvas_PaintSurface"/>
+                            </DockPanel>
+                        </Border>
+
+
+                        <Border x:Name="SelectionInfoBanner" Background="#F01E293B" BorderBrush="#60A5FA" BorderThickness="1"
+                                CornerRadius="8" Padding="12,8" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Margin="8" Visibility="Collapsed" MaxWidth="460">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock x:Name="TxtSelectedTitle" Text="Объект не выбран" FontWeight="Bold" Foreground="#93C5FD" FontSize="13" DockPanel.Dock="Left"/>
+                                    <Button Content="✕" Style="{StaticResource ModernButton}" Padding="5,1" FontSize="11" DockPanel.Dock="Right" Click="BtnCloseBanner_Click"/>
+                                </DockPanel>
+                                <TextBlock x:Name="TxtSelectedDetails" Text="" Foreground="#E5E7EB" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button x:Name="BtnCopyFromTablet" Content="📋 Взять с планшета" Style="{StaticResource PrimaryButton}" Padding="7,4" FontSize="11" Margin="0,0,4,4" Click="BtnCopyFromTablet_Click"/>
+                                    <Button x:Name="BtnEditPipeProps" Content="✏️ Задать Ø / глубину" Style="{StaticResource ModernButton}" Padding="7,4" FontSize="11" Margin="0,0,4,4" Click="BtnEditPipeProps_Click"/>
+                                    <Button x:Name="BtnLetterForSelected" Content="Письмо (.docx)" Style="{StaticResource AccentGreenButton}" Padding="7,4" FontSize="11" Margin="0,0,0,4" Click="BtnLetterForSelected_Click"/>
+                                    <Button x:Name="BtnHideSelectedLayer" Content="👁‍🗨 Скрыть слой" Style="{StaticResource ModernButton}" Padding="7,4" FontSize="11" Margin="0,0,4,4" Click="BtnHideSelectedLayer_Click"/>
+                                    <Button x:Name="BtnSelectSimilarEntities" Content="🧲 Похожие / Мусор" Style="{StaticResource ModernButton}" Padding="7,4" FontSize="11" Margin="0,0,4,4" Click="BtnSelectSimilarEntities_Click"/>
+                                    <Button x:Name="BtnDeleteSelectedLayer" Content="🗑 Удалить слой" Style="{StaticResource ModernButton}" Padding="7,4" FontSize="11" Foreground="#FCA5A5" Margin="0,0,4,4" Click="BtnDeleteSelectedLayer_Click"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="BusyOverlay" Background="#CC0F1115" Visibility="Collapsed">
+                            <Border Background="#1E293B" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="12" Padding="24,18" HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="360">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock x:Name="TxtBusySpinner" Text="◐" FontSize="34" Foreground="#38BDF8" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                    <ProgressBar x:Name="OverlayProgressBar" Width="280" Height="16" IsIndeterminate="True" Foreground="#10B981" Background="#0F172A" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="TxtOverlayTitle" Text="Выполняется обработка..." FontSize="14" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtOverlayDetail" Text="Пожалуйста, подождите..." FontSize="12" Foreground="#93C5FD" HorizontalAlignment="Center" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="TxtBusyElapsed" Text="" FontSize="11" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                    <Button x:Name="BtnCancelBusyOperation" Content="⏹ Остановить и сохранить" Click="BtnCancelBusyOperation_Click" Margin="0,12,0,0" Padding="12,5" Background="#B91C1C" Foreground="White" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="TabTerrain" Header="Рельеф и ЦММ (Р1)">
+                    <Grid Margin="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Button Content="🏔 Построить ЦММ" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnBuildTerrain_Click" ToolTip="Облако точек с Z → фильтр выбросов → TIN Делоне → горизонтали 0,5/1/5 м → сетка отметок"/>
+                            <Button Content="📐 Горизонтали в DXF" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportDxf_Click" ToolTip="Выгрузить построенные горизонтали полилиниями с высотой отметки"/>
+                            <Button Content="📊 Сетка отметок в Excel" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportGrid_Click" ToolTip="Регулярная сетка отметок (DEM) в Excel"/>
+                            <Button Content="🗺 Уклоны и сток в Excel" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainExportSlopes_Click" ToolTip="Карта уклонов и азимутов стока по ЦММ"/>
+                            <Button Content="📋 Ведомость горизонталей" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainExportRegister_Click" ToolTip="Ведомость изолиний с длинами в Excel"/>
+                            <Button Content="🔍 Диагностика данных" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainDiagnostics_Click" ToolTip="Проверить, что импортировано с отметками: слои, Z, точки, готовность к ЦММ"/>
+                        </WrapPanel>
+                        <TextBox x:Name="TxtTerrainSummary" Grid.Row="1" Background="#1C2026" Foreground="#F3F4F6" BorderBrush="#374151"
+                                 Padding="12" FontSize="12" FontFamily="Consolas" TextWrapping="Wrap" IsReadOnly="True" AcceptsReturn="True"
+                                 VerticalScrollBarVisibility="Auto"
+                                 Text="Р1 «Рельеф и ЦММ»: постройте поверхность по точкам и полилиниям с отметками. Горизонтали добавляются на план слоями ЦММ_*, ниже — отчёт, уклоны и сток. Проверка: SampleZ возвращает отметку в любой точке площади."/>
+                        <TextBlock Grid.Row="2" Margin="0,8,0,0" Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap"
+                                   Text="Нормативная основа: СП 47.13330 (инженерные изыскания, точность съёмки), ГОСТ 21.101 (оформление горизонталей). Отметки читаются из Z объектов и из надписей TEXT/MTEXT («125,40», «125,4 м»), выбросы «скалы» отсекаются робастным фильтром по медиане и MAD (3σ), подземные сети и кровли в ЦММ не включаются."/>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="TabRoadsBridges" Header="Дороги и мосты (СП / Гидрология)">
+                    <DockPanel Margin="10">
+                        <Border DockPanel.Dock="Right" Width="190" Background="#16191E" BorderBrush="#262A33"
+                                BorderThickness="1,0,0,0" Padding="8" Margin="8,0,0,0">
+                            <StackPanel>
+                                <TextBlock Text="ДЕЙСТВИЯ" FontSize="11" FontWeight="Bold" Foreground="#34D399" Margin="0,0,0,8"/>
+                                <Button Content="🗺 Схема" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnShowMap_Click"/>
+                                <Button Content="🏗 Проектный вид" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnProjectView_Click"/>
+                                <Button Content="🛣 Мастер трассы" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnRouteMaster_Click"/>
+                                <Button Content="✅ Применить вариант" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnApplySelectedVariant_Click"/>
+                                <Button Content="✏️ Редактор трассы/профиля" Style="{StaticResource PrimaryButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRoadEditor_Click"/>
+                                <Button Content="🔀 Перекладка сетей" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRelocationWindow_Click"/>
+                                <Button Content="📦 Экспорт DXF / DWG / PDF" Style="{StaticResource AccentGreenButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportGostCad_Click"/>
+                                <Button Content="📤 Экспорт проекта (DXF/PDF)" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportProjectRoad_Click"/>
+                                <Button Content="📐 Коридор по границе" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnCorridorFromBoundary_Click"/>
+                                <Button Content="📄 Проектные документы" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnDesignDocs_Click"/>
+                                <Button Content="💰 Смета СМР" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnSmrEstimate_Click"/>
+                                <Button Content="📊 Ведомости Excel" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportCalcReports_Click"/>
+                                <Button Content="🔎 Аудит" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExpertiseAudit_Click"/>
+                            </StackPanel>
+                        </Border>
+                        <Grid Margin="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="220"/>
+                            <RowDefinition Height="140"/>
+                        </Grid.RowDefinitions>
+                        <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <MenuItem Header="🛣 Трасса ▾" Foreground="White" Background="#1E3A5F" FontWeight="Bold" Padding="9,4"
+                                          ToolTip="Все действия по трассе в одном меню">
+                                    <MenuItem Header="Трасса автодороги" Foreground="#111827" Padding="10,5" Click="BtnDesignRoadTrace_Click"/>
+                                    <MenuItem Header="Коридор по границе (ось из контура)" Foreground="#111827" Padding="10,5" Click="BtnCorridorFromBoundary_Click"/>
+                                    <MenuItem Header="Оптимизировать трассу" Foreground="#111827" Padding="10,5" Click="BtnOptimizeRoute_Click"/>
+                                    <Separator/>
+                                    <MenuItem Header="Мастер трассы (варианты)" Foreground="#111827" Padding="10,5" Click="BtnRouteMaster_Click"/>
+                                    <MenuItem Header="✅ Применить выбранный вариант" Foreground="#111827" Padding="10,5" Click="BtnApplySelectedVariant_Click"/>
+                                </MenuItem>
+                            </Menu>
+                            <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <MenuItem Header="🌉 Мосты ▾" Foreground="White" Background="#1E3A5F" FontWeight="Bold" Padding="9,4"
+                                          ToolTip="Все действия по мостам в одном меню">
+                                    <MenuItem Header="Опоры моста и русло" Foreground="#111827" Padding="10,5" Click="BtnDesignBridgePiers_Click"/>
+                                    <MenuItem Header="Мастер моста (створ или коридор)" Foreground="#111827" Padding="10,5" Click="BtnBridgeMaster_Click"/>
+                                    <MenuItem Header="Расчёт моста СП 35" Foreground="#111827" Padding="10,5" Click="BtnBridgeCalc_Click"/>
+                                    <Separator/>
+                                    <MenuItem Header="Документы по мосту (DXF/Excel)" Foreground="#111827" Padding="10,5" Click="BtnDesignDocs_Click"/>
+                                </MenuItem>
+                            </Menu>
+                            <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <MenuItem Header="💧 Сети и ливнёвка ▾" Foreground="White" Background="#1E3A5F" FontWeight="Bold" Padding="9,4"
+                                          ToolTip="Ливневая канализация и перекладка сетей">
+                                    <MenuItem Header="Ливнёвка и перекладка сетей" Foreground="#111827" Padding="10,5" Click="BtnDesignRoadUtilities_Click"/>
+                                </MenuItem>
+                            </Menu>
+                            <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <MenuItem Header="📐 Расчёты ▾" Foreground="White" Background="#1E3A5F" FontWeight="Bold" Padding="9,4"
+                                          ToolTip="Расчёты оснований и конструкций">
+                                    <MenuItem Header="Основание и свая" Foreground="#111827" Padding="10,5" Click="BtnFoundationCalc_Click"/>
+                                </MenuItem>
+                            </Menu>
+                            <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <MenuItem Header="📄 Документы и сметы ▾" Foreground="White" Background="#1E3A5F" FontWeight="Bold" Padding="9,4"
+                                          ToolTip="Ведомости, проектные документы, сметы и аудит">
+                                    <MenuItem Header="Ведомости Excel" Foreground="#111827" Padding="10,5" Click="BtnExportCalcReports_Click"/>
+                                    <MenuItem Header="Проектные документы" Foreground="#111827" Padding="10,5" Click="BtnDesignDocs_Click"/>
+                                    <Separator/>
+                                    <MenuItem Header="Аудит экспертизы" Foreground="#111827" Padding="10,5" Click="BtnExpertiseAudit_Click"/>
+                                    <MenuItem Header="Смета СМР" Foreground="#111827" Padding="10,5" Click="BtnSmrEstimate_Click"/>
+                                    <MenuItem Header="Каркас тома ПД" Foreground="#111827" Padding="10,5" Click="BtnDossier_Click"/>
+                                </MenuItem>
+                            </Menu>
+                        </WrapPanel>
+                        <skia:SKElement x:Name="RoadsDesignCanvas" Grid.Row="1" Margin="0,0,0,6" PaintSurface="RoadsDesignCanvas_PaintSurface"
+                                        MouseWheel="RoadsDesignCanvas_MouseWheel"
+                                        MouseLeftButtonDown="RoadsDesignCanvas_MouseDown"
+                                        MouseLeftButtonUp="RoadsDesignCanvas_MouseUp"
+                                        MouseMove="RoadsDesignCanvas_MouseMove"/>
+                        <skia:SKElement x:Name="RoadProfileCanvas" Grid.Row="2" Margin="0,0,0,6" PaintSurface="RoadProfileCanvas_PaintSurface"/>
+                        <TextBox x:Name="TxtRoadBridgeSummary" Grid.Row="3" Background="#1C2026" Foreground="#F3F4F6" BorderBrush="#374151"
+                                 Padding="12" FontSize="12" TextWrapping="Wrap" IsReadOnly="True"
+                                 Text="Модуль 2 «Дороги и мосты» (СП 34.13330 / СП 42.13330):&#10;1. Обведите границу коридора или ось трассы, затем нажмите «🛣 Мастер трассы» — программа построит варианты с вписанными круговыми кривыми строго внутри границы и расчётом земляных работ (выемка / отсыпка).&#10;2. Для точной ручной правки трассы в плане и проектной линии по высоте откройте «✏️ Редактор трассы/профиля».&#10;3. Схема переустройства коммуникаций вынесена в отдельное окно «🔀 Перекладка сетей», а готовый комплект чертежей (DXF/DWG и PDF-альбом по ГОСТ) формируется кнопкой «📦 Экспорт DXF / DWG / PDF»."/>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+
+                <TabItem x:Name="TabNetworks" Header="Сети (канализация / вода / кабель)">
+                    <Grid Margin="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Button Content="🧭 Мастер сети (варианты)" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnNetworkMaster_Click"
+                                    ToolTip="По выбранной линии A→Б: варианты в коридоре и за его пределами с учётом рельефа, сетей и перекладки"/>
+                            <Button Content="✅ Применить лучший" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnNetworkApplyBest_Click"
+                                    ToolTip="Оставить на плане только рекомендованный вариант"/>
+                            <Button Content="📁 Документы сети" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnNetworkDocs_Click"
+                                    ToolTip="DXF со всеми вариантами и ведомость сравнения в Excel"/>
+                            <Button Content="🧹 Убрать варианты" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnNetworkClearVariants_Click"
+                                    ToolTip="Удалить с плана вспомогательные варианты"/>
+                        </WrapPanel>
+
+                        <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                            <TextBlock Text="Тип:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <ComboBox x:Name="CmbNetKind" Width="130" Margin="0,0,10,0" SelectedIndex="0" SelectionChanged="CmbNetKind_SelectionChanged">
+                                <ComboBoxItem Content="Канализация"/>
+                                <ComboBoxItem Content="Водопровод"/>
+                                <ComboBoxItem Content="Теплосеть"/>
+                                <ComboBoxItem Content="Электроснабжение"/>
+                                <ComboBoxItem Content="Газопровод"/>
+                                <ComboBoxItem Content="Связь"/>
+                            </ComboBox>
+
+                            <TextBlock Text="Материал:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <ComboBox x:Name="CmbNetMaterial" Width="150" Margin="0,0,10,0" SelectedIndex="0" ToolTip="Авто — подбирается материал по типу сети">
+                                <ComboBoxItem Content="Авто"/>
+                                <ComboBoxItem Content="Пластик"/>
+                                <ComboBoxItem Content="Сталь"/>
+                                <ComboBoxItem Content="Чугун"/>
+                                <ComboBoxItem Content="Железобетон"/>
+                                <ComboBoxItem Content="Полиэтилен"/>
+                                <ComboBoxItem Content="Сталь ППУ"/>
+                                <ComboBoxItem Content="Кабель в трубе"/>
+                            </ComboBox>
+
+                            <TextBlock Text="Ø, мм:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox x:Name="TxtNetDiameter" Width="60" Text="200" Margin="0,0,10,0"/>
+
+                            <TextBlock Text="Заглубление, м:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox x:Name="TxtNetDepth" Width="50" Text="1,2" Margin="0,0,10,0"/>
+
+                            <TextBlock Text="Коридор, м:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox x:Name="TxtNetCorridor" Width="50" Text="40" Margin="0,0,10,0"/>
+
+                            <TextBlock Text="Колодец через, м:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox x:Name="TxtNetWellSpacing" Width="50" Text="50" Margin="0,0,10,0"/>
+
+                            <TextBlock Text="Расход, л/с:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox x:Name="TxtNetFlow" Width="60" Text="12" Margin="0,0,10,0" ToolTip="Расчётный расход для гидравлики; 0 — принять по нормативу водоотведения"/>
+
+                            <TextBlock Text="Предел самотёка, м:" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <TextBox x:Name="TxtNetMaxDepth" Width="50" Text="6" ToolTip="Глубина, после которой предлагается КНС"/>
+                        </WrapPanel>
+
+                        <TextBox x:Name="TxtNetworkSummary" Grid.Row="2" Background="#1C2026" Foreground="#F3F4F6" BorderBrush="#374151"
+                                 Padding="12" FontSize="12" TextWrapping="Wrap" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                                 Text="Модуль «Сети»: выберите или нарисуйте линию A→Б (например, канализация 7 км), затем «🧭 Мастер сети». Программа переберёт варианты в коридоре и за его границей, учтёт рельеф, пересечения с существующими сетями и стоимость перекладки, проверит уклоны и заглубление по нормативам."/>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="TabStructures" Header="ЖБК и Нагрузки (ЛИРА / СП 63)">
+                    <Grid Margin="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="8"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <WrapPanel Grid.Row="0" Margin="0,0,0,6">
+                            <Button x:Name="BtnReverseCalc" Content="🧮 Обратный расчёт (СП 24 / СП 63 / ЛИРА-САПР)" Click="BtnRunReverseCalc_Click" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="10,5" Margin="0,0,6,0"/>
+                            <Button x:Name="BtnExportLiraMain" Content="💾 Выгрузить .txt для ЛИРА-САПР" Click="BtnExportLira_Click" Background="#0D9488" Foreground="White" FontWeight="SemiBold" Padding="10,5" Margin="0,0,6,0"/>
+                            <Button x:Name="BtnOpenUnifiedSoilCalc" Content="🏗 Конструкции ↔ Грунт" Click="BtnOpenUnifiedSoilCalc_Click" Background="#B45309" Foreground="White" FontWeight="Bold" Padding="10,5" Margin="0,0,6,0"/>
+                            <Button x:Name="BtnOpenRcCalc" Content="🧱 Расчёт ЖБК (19 видов по СП 63)" Click="BtnOpenRcCalcWindow_Click" Padding="10,5" Margin="0,0,8,0" Background="#4F46E5" Foreground="White" FontWeight="SemiBold"/>
+                            <Button x:Name="BtnOpenDigitalTwin" Content="🌐 3D-двойник объекта" Click="BtnOpenDigitalTwin_Click" Padding="10,5" Background="#0F766E" Foreground="White" FontWeight="Bold"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="GridSoil" Grid.Row="1" AutoGenerateColumns="True"/>
+                        <DataGrid x:Name="GridLoads" Grid.Row="3" AutoGenerateColumns="True"/>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="TabTenderPir" Header="🧾 Смета ПИР / ТЗ / Задачи">
+                    <Grid Margin="10" Background="#14181F">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="1.15*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="1.0*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <Button Content="🧾 Загрузить ТЗ" Click="BtnObjectWizard_Click" Padding="10,5" Margin="0,0,6,0" Background="#2563EB" Foreground="White" FontWeight="SemiBold"/>
+                                <Button Content="🛢 Скважины ИГИ" Click="BtnEditBoreholes_Click" Padding="10,5" Margin="0,0,6,0" Background="#0D9488" Foreground="White" FontWeight="SemiBold"/>
+                                <Button x:Name="BtnCalcTenderPir" Content="🧮 Пересчитать ПИР" Click="BtnCalcTenderPir_Click" Padding="10,5" Background="#059669" Foreground="White" FontWeight="Bold"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtPirTotalSummary"
+                                       Text="Смета ПИР не сформирована. Нажмите «🧾 Загрузить ТЗ»."
+                                       Foreground="#34D399"
+                                       FontSize="13.5"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <DataGrid x:Name="GridPirEstimate"
+                                  Grid.Row="1"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="True"
+                                  Background="#1E2430"
+                                  Foreground="White"
+                                  RowBackground="#1E2430"
+                                  AlternatingRowBackground="#252C3B"
+                                  GridLinesVisibility="Horizontal"
+                                  HeadersVisibility="Column"
+                                  CellEditEnding="GridPirEstimate_CellEditEnding">
+                            <DataGrid.Columns>
+                                <DataGridCheckBoxColumn Header="Вкл" Binding="{Binding IsIncluded, UpdateSourceTrigger=PropertyChanged}" Width="48"/>
+                                <DataGridTextColumn Header="Раздел" Binding="{Binding SectionCode}" Width="140"/>
+                                <DataGridTextColumn Header="Наименование работ ПИР" Binding="{Binding WorkName}" Width="320"/>
+                                <DataGridTextColumn Header="Ед." Binding="{Binding Unit}" Width="60"/>
+                                <DataGridTextColumn Header="Норма" Binding="{Binding NormativeQuantity}" Width="75" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="Кол-во" Binding="{Binding EditableQuantity, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
+                                <DataGridTextColumn Header="Ставка, ₽" Binding="{Binding UnitRateRub, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                                <DataGridTextColumn Header="Коэф." Binding="{Binding RegionalCoeff, UpdateSourceTrigger=PropertyChanged}" Width="65"/>
+                                <DataGridTextColumn Header="Итого, ₽" Binding="{Binding TotalRub, Mode=OneWay, StringFormat={}{0:N0}}" Width="120" IsReadOnly="True"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <TextBlock Grid.Row="2"
+                                   Text="МАТРИЦА ЗАДАЧ И ОТВЕТСТВЕННЫХ ИСПОЛНИТЕЛЕЙ (выделите строку для отправки)"
+                                   Foreground="#93C5FD"
+                                   FontWeight="Bold"
+                                   Margin="0,10,0,6"/>
+
+                        <DataGrid x:Name="GridProjectTasks"
+                                  Grid.Row="3"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="True"
+                                  SelectionMode="Single"
+                                  Background="#1E2430"
+                                  Foreground="White"
+                                  RowBackground="#1E2430"
+                                  AlternatingRowBackground="#252C3B"
+                                  GridLinesVisibility="Horizontal"
+                                  HeadersVisibility="Column">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Раздел / Направление" Binding="{Binding SectionCode}" Width="170"/>
+                                <DataGridTextColumn Header="Задача" Binding="{Binding TaskTitle}" Width="300"/>
+                                <DataGridTextColumn Header="Ответственный / Субподрядчик" Binding="{Binding AssigneeName}" Width="210"/>
+                                <DataGridTextColumn Header="Телефон / E-mail" Binding="{Binding AssigneeEmail}" Width="160"/>
+                                <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="140"/>
+                                <DataGridTextColumn Header="Примечание / Срок" Binding="{Binding MissingDataNote}" Width="200"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <WrapPanel Grid.Row="4" Margin="0,8,0,0">
+                            <Button Content="💬 Отправить в MAX" Tag="MAX" Click="SendSelectedTask_Click" Padding="12,6" Margin="0,0,8,0" Background="#2563EB" Foreground="White" FontWeight="SemiBold"/>
+                            <Button Content="📱 Отправить в WhatsApp" Tag="WA" Click="SendSelectedTask_Click" Padding="12,6" Margin="0,0,8,0" Background="#059669" Foreground="White" FontWeight="SemiBold"/>
+                            <Button Content="✉️ Отправить по E-mail" Tag="MAIL" Click="SendSelectedTask_Click" Padding="12,6" Margin="0,0,8,0" Background="#0284C7" Foreground="White" FontWeight="SemiBold"/>
+                            <Button Content="📄 Письмо на бланке (.docx)" Tag="DOCX" Click="SendSelectedTask_Click" Padding="12,6" Background="#4F46E5" Foreground="White" FontWeight="SemiBold"/>
+                            <Button x:Name="BtnPresentation" Content="🎬 Презентация (.pptx)" Click="BtnPresentation_Click" Padding="12,6" Margin="8,0,0,0" Background="#DB2777" Foreground="White" FontWeight="SemiBold"/>
+                        </WrapPanel>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="TabEstimatesAndContracts" Header="📊 Сметы и Договоры">
+                    <Grid Margin="10" Background="#14181F">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="1.1*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="0.9*"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Text="ВЕДОМОСТИ ОБЪЁМОВ И ЗАГРУЖЕННЫЕ СМЕТЫ (Excel / ВОР)"
+                                   Foreground="#93C5FD"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,6"/>
+
+                        <DataGrid x:Name="GridEstimates"
+                                  Grid.Row="1"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  Background="#1E2430"
+                                  Foreground="White"
+                                  RowBackground="#1E2430"
+                                  AlternatingRowBackground="#252C3B"
+                                  GridLinesVisibility="Horizontal"
+                                  HeadersVisibility="Column">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Шифр / Код" Binding="{Binding Code}" Width="120"/>
+                                <DataGridTextColumn Header="Наименование работ / затрат" Binding="{Binding Name}" Width="360"/>
+                                <DataGridTextColumn Header="Ед." Binding="{Binding Unit}" Width="70"/>
+                                <DataGridTextColumn Header="Кол-во" Binding="{Binding Quantity}" Width="90"/>
+                                <DataGridTextColumn Header="Цена, ₽" Binding="{Binding UnitPrice, StringFormat={}{0:N2}}" Width="110"/>
+                                <DataGridTextColumn Header="Всего, ₽" Binding="{Binding TotalCost, StringFormat={}{0:N2}}" Width="130"/>
+                                <DataGridTextColumn Header="Источник" Binding="{Binding SourceFile}" Width="180" IsReadOnly="True"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <TextBlock Grid.Row="2"
+                                   Text="РИСКИ КОНТРАКТОВ, ТЗ И ТЕХНИЧЕСКИХ УСЛОВИЙ"
+                                   Foreground="#FCA5A5"
+                                   FontWeight="Bold"
+                                   Margin="0,10,0,6"/>
+
+                        <DataGrid x:Name="GridContracts"
+                                  Grid.Row="3"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  Background="#1E2430"
+                                  Foreground="White"
+                                  RowBackground="#1E2430"
+                                  AlternatingRowBackground="#252C3B"
+                                  GridLinesVisibility="Horizontal"
+                                  HeadersVisibility="Column">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Пункт / Документ" Binding="{Binding ClauseTitle}" Width="240"/>
+                                <DataGridTextColumn Header="Описание риска / несоответствия" Binding="{Binding RiskDescription}" Width="420"/>
+                                <DataGridTextColumn Header="Рекомендуемое действие" Binding="{Binding ProposedAction}" Width="340"/>
+                                <DataGridTextColumn Header="Файл" Binding="{Binding SourceFile}" Width="160" IsReadOnly="True"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </TabItem>
+                <TabItem Header="ТУ и Нормативы">
+                    <Grid Margin="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="8"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <DataGrid x:Name="GridBalanceHolders" Grid.Row="0" AutoGenerateColumns="True"/>
+                        <DataGrid x:Name="GridNormatives" Grid.Row="2" AutoGenerateColumns="True"/>
+                    </Grid>
+                </TabItem>
+
+                <TabItem x:Name="TabDocumentViewer" Header="Просмотр документа">
+                    <DockPanel Margin="12">
+                        <TextBlock x:Name="TxtDocViewerHeader" DockPanel.Dock="Top" Text="Выберите любую текстовую ошибку справа, чтобы увидеть страницу документа."
+                                   FontSize="13" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,8"/>
+                        <TextBox x:Name="TxtDocViewerBody" Background="#1C2026" Foreground="#F3F4F6" BorderBrush="#374151"
+                                 FontSize="13" Padding="12" TextWrapping="Wrap" IsReadOnly="True" VerticalScrollBarVisibility="Auto"/>
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
+
+            <!-- Правая панель рекомендаций с пагинацией и массовым исключением -->
+            <Border x:Name="AuditSidePanel" Grid.Column="2" Background="#16191E" BorderBrush="#262A33" BorderThickness="1,0,0,0" Padding="10">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <TextBlock x:Name="TxtAuditHeader" Text="РЕКОМЕНДАЦИИ (0)" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,4"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="TxtAuditSearch"
+                                     Grid.Column="0"
+                                     Padding="6,3"
+                                     Margin="0,0,6,0"
+                                     Background="#1E293B"
+                                     Foreground="White"
+                                     BorderBrush="#475569"
+                                     ToolTip="Поиск по слою, СП/ГОСТ, владельцу или описанию замечания"
+                                     TextChanged="TxtAuditSearch_TextChanged"/>
+                            <CheckBox x:Name="ChkOnlyCriticalAudit"
+                                      Grid.Column="1"
+                                      Content="🔴 Критичные"
+                                      VerticalAlignment="Center"
+                                      Foreground="#FCA5A5"
+                                      FontWeight="SemiBold"
+                                      Checked="ChkOnlyCriticalAudit_Changed"
+                                      Unchecked="ChkOnlyCriticalAudit_Changed"/>
+                        </Grid>
+                    </StackPanel>
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Button Content="Все" Tag="Все" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                        <Button Content="Газ" Tag="Газ" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                        <Button Content="Связь" Tag="Связь" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                        <Button Content="Вода" Tag="Вода" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                        <Button Content="Тепло" Tag="Теплоснабжение" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                        <Button Content="Канализ." Tag="Канализация" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                        <Button Content="Энерг." Tag="Энергетика" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                        <Button Content="Нормы" Tag="Нормативы" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,3" Click="BtnFilterHolder_Click"/>
+                    </WrapPanel>
+
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                        <Button x:Name="BtnPrevAuditPage" Content="◀ Назад" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="11" DockPanel.Dock="Left" Click="BtnPrevAuditPage_Click"/>
+                        <Button x:Name="BtnNextAuditPage" Content="След. 150 ▶" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="11" DockPanel.Dock="Right" Click="BtnNextAuditPage_Click"/>
+                        <TextBlock x:Name="TxtAuditPageInfo" Text="Стр. 1" Foreground="#9CA3AF" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <ListBox x:Name="LstAudit" Background="#1C2026" BorderBrush="#2B303B" Foreground="#F3F4F6"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectionChanged="LstAudit_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#222731" BorderBrush="#374151" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,6">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <TextBlock Text="{Binding NormativeReference}" FontSize="11" FontWeight="Bold" Foreground="#60A5FA" DockPanel.Dock="Left" TextWrapping="Wrap" MaxWidth="240"/>
+                                            <TextBlock Text="{Binding BalanceHolderTag}" FontSize="10" Foreground="#FBBF24" DockPanel.Dock="Right"/>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding Location}" FontSize="11" Foreground="#9CA3AF" Margin="0,2,0,4" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding ProblemDescription}" FontSize="12" Foreground="#FCA5A5" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                        <Border Background="#172A24" CornerRadius="4" Padding="6" Margin="0,0,0,6">
+                                            <TextBlock Text="{Binding ProposedImprovement}" FontSize="11" Foreground="#6EE7B7" TextWrapping="Wrap"/>
+                                        </Border>
+                                        <WrapPanel Orientation="Horizontal">
+                                            <Button Content="{Binding ActionButtonTitle}" Tag="{Binding}" Style="{StaticResource PrimaryButton}"
+                                                    Padding="7,3" FontSize="11" Margin="0,0,5,0" Click="BtnCardAction_Click"/>
+                                            <Button Content="✕ Исключить аналогичные" Tag="{Binding}" Style="{StaticResource ModernButton}"
+                                                    Padding="6,3" FontSize="11" Foreground="#9CA3AF" Click="BtnIgnoreSimilar_Click"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2" Background="#1D4ED8" Padding="14,5" MinHeight="48">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0">
+                    <TextBlock x:Name="TxtStatus" Text="ExpertNormCAD v2.0 готов. Ключ: Владивосток МСК25 PRIN-VLVS."
+                               Foreground="White" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="TxtLicenseStatus" Text="" Foreground="#DBEAFE" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                </DockPanel>
+                <TextBlock x:Name="TxtNextStep" Grid.Row="1" Margin="0,3,0,0"
+                           Foreground="#DBEAFE" FontSize="11" TextTrimming="CharacterEllipsis"
+                           Text="Следующий шаг: загрузите DXF на вкладке «Схема» или откройте «Рельеф и ЦММ»."
+                           ToolTip="Подсказка обновляется после каждого действия"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

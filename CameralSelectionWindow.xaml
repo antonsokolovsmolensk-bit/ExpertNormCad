@@ -1,0 +1,56 @@
+﻿<Window x:Class="ExpertNormCAD.CameralSelectionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Выборка и пакетные операции ГИС (F9)"
+        Width="440" Height="410" WindowStyle="ToolWindow" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
+        Background="#0F172A" Foreground="#F8FAFC">
+    <StackPanel Margin="10">
+        <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+            <DockPanel>
+                <TextBlock x:Name="TxtSelCounter" DockPanel.Dock="Left" VerticalAlignment="Center"
+                           Text="Выбрано объектов: 0 (Текущий: 0)" FontWeight="SemiBold" Foreground="#38BDF8"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="◀ Пред." Height="26" Margin="0,0,4,0" Click="PrevObj_Click"/>
+                    <Button Content="След. ▶" Height="26" Margin="0,0,4,0" Click="NextObj_Click"/>
+                    <Button Content="Очистить" Height="26" Click="ClearSel_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+            <StackPanel>
+                <TextBlock Text="Присвоить семантику (характеристику) всей выборке:" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <ComboBox x:Name="CmbBatchSemCode" Height="26" Margin="0,0,0,6" SelectedIndex="0"
+                          Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#475569">
+                    <ComboBoxItem Tag="9" Content="9 · Собственное название (река, улица, объект)"/>
+                    <ComboBoxItem Tag="401" Content="401 · Высота / отметка Z (м)"/>
+                    <ComboBoxItem Tag="1" Content="1 · Материал (КЖ, Д, сталь, ПЭ)"/>
+                    <ComboBoxItem Tag="2" Content="2 · Этажность / Диаметр (мм)"/>
+                    <ComboBoxItem Tag="3" Content="3 · Назначение / Давление"/>
+                    <ComboBoxItem Tag="15" Content="15 · Примечание / Номер"/>
+                </ComboBox>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Присвоить всем" Height="28" Background="#1D4ED8" BorderBrush="#38BDF8"
+                            FontWeight="SemiBold" Click="ApplyBatchSemantic_Click"/>
+                    <TextBox x:Name="TbBatchSemValue" Height="28" Padding="6,4" Margin="0,0,6,0"
+                             Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#475569"
+                             ToolTip="Например: Днепр, или 45.5, или 5"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="8">
+            <StackPanel>
+                <TextBlock Text="Пакетные операции над выделенными объектами:" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <UniformGrid Columns="2" Rows="3">
+                    <Button Content="🏷 Перекодировать в знак" Height="28" Margin="2" Click="BatchRecode_Click"/>
+                    <Button Content="〰 Сгладить (flat)" Height="28" Margin="2" Click="BatchSmooth_Click"/>
+                    <Button Content="⑂ Фильтровать (.cls)" Height="28" Margin="2" Click="BatchFilter_Click"/>
+                    <Button Content="⇄ Развернуть (swap)" Height="28" Margin="2" Click="BatchSwap_Click"/>
+                    <Button Content="🛡 Фильтр / ОТК..." Height="28" Margin="2" Click="OpenFilter_Click"/>
+                    <Button Content="🗑 Удалить выборку" Height="28" Margin="2" Foreground="#FCA5A5" Click="BatchDelete_Click"/>
+                </UniformGrid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</Window>
