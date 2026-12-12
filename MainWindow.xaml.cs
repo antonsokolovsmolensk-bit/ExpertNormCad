@@ -2641,10 +2641,26 @@ namespace ExpertNormCAD
                 AppSettingsManager.Current.UpdatesFolder = folder;
                 AppSettingsManager.Save();
 
-                var check = AppUpdaterEngine.CheckForUpdates(folder);
+                // Сначала проверяем официальный GitHub Release, затем — прежнюю локальную/сетевую папку.
+                var githubCheck = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
+                var localCheck = AppUpdaterEngine.CheckForUpdates(folder);
+                var check = githubCheck;
+
+                if (localCheck.HasUpdate && localCheck.Manifest != null &&
+                    (!githubCheck.HasUpdate || githubCheck.Manifest == null ||
+                     (Version.TryParse(localCheck.Manifest.Version, out var localVersion) &&
+                      Version.TryParse(githubCheck.Manifest.Version, out var githubVersion) &&
+                      localVersion > githubVersion)))
+                {
+                    check = localCheck;
+                }
+
                 if (!check.HasUpdate || check.Manifest == null)
                 {
-                    MessageBox.Show(check.StatusMessage, "Обновление ExpertNormCAD",
+                    string status = githubCheck.StatusMessage;
+                    if (!string.IsNullOrWhiteSpace(localCheck.StatusMessage))
+                        status += "\\n\\nЛокальный источник: " + localCheck.StatusMessage;
+                    MessageBox.Show(status, "Обновление ExpertNormCAD",
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
