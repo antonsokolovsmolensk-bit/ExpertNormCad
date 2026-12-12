@@ -2594,7 +2594,7 @@ namespace ExpertNormCAD
             // === Обновление программы и очистка кэша ===
             sp.Children.Add(new TextBlock
             {
-                Text = @"Папка обновлений программы (локальная, сетевая \\Server\... или облако):",
+                Text = @"Дополнительная папка обновлений (GitHub Releases проверяется автоматически):",
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 10, 0, 4)
             });
