@@ -2667,15 +2667,23 @@ namespace ExpertNormCAD
 
                 var ask = MessageBox.Show(
                     $"{check.StatusMessage}\nДата: {check.Manifest.ReleaseDate}\n\n" +
-                    $"Изменения:\n{check.Manifest.Notes}\n\nУстановить обновление и перезапустить программу?",
+                    $"Изменения:\n{check.Manifest.Notes}\n\n" +
+                    "Да — скачать и установить автоматически. Нет — открыть страницу исправлений на GitHub. Отмена — закрыть.",
                     "Доступно обновление ExpertNormCAD",
-                    MessageBoxButton.YesNo,
+                    MessageBoxButton.YesNoCancel,
                     MessageBoxImage.Question);
 
                 if (ask == MessageBoxResult.Yes)
                 {
                     var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(folder, check.Manifest);
                     if (!inst.Ok) MessageBox.Show(inst.Message, "Ошибка обновления");
+                }
+                else if (ask == MessageBoxResult.No && !string.IsNullOrWhiteSpace(check.Manifest.ReleasePageUrl))
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(check.Manifest.ReleasePageUrl)
+                    {
+                        UseShellExecute = true
+                    });
                 }
             };
 
