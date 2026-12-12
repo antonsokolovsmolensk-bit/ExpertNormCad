@@ -1,8 +1,11 @@
-﻿using ExpertNormCAD.Core;
+using ExpertNormCAD.Core;
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -17,14 +20,32 @@ namespace ExpertNormCAD.Engines
         public string ReleaseDate { get; set; } = string.Empty;
         public string Notes { get; set; } = string.Empty;
         public string PackageFileName { get; set; } = "ExpertNormCAD_Update.zip";
+        public string PackageDownloadUrl { get; set; } = string.Empty;
     }
 
     /// <summary>
-    /// Проверка и установка обновлений из папки version.json (локальная, сетевая или облако).
-    /// Базы данных, индексы и настройки не затрагиваются: обновляется только папка программы.
+    /// Обновления из локальной/сетевой папки и официальных GitHub Releases.
+    /// Обновляется только опубликованный пакет приложения; данные пользователя не входят в пакет.
     /// </summary>
     public static class AppUpdaterEngine
     {
+        private const string GitHubOwner = "antonsokolovsmolensk-bit";
+        private const string GitHubRepository = "ExpertNormCad";
+        private const string GitHubLatestReleaseApi =
+            "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases/latest";
+        private const string GitHubReleaseAssetPrefix =
+            "https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/";
+
+        private static readonly HttpClient Http = CreateHttpClient();
+
+        private static HttpClient CreateHttpClient()
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ExpertNormCAD-Updater/1.0");
+            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            return client;
+        }
+
         public static Version GetCurrentAppVersion()
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
@@ -78,13 +99,103 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+        public static async Task<(bool HasUpdate, AppUpdateManifest? Manifest, string StatusMessage)> CheckForGitHubUpdatesAsync()
+        {
+            try
+            {
+                using var response = await Http.GetAsync(GitHubLatestReleaseApi);
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                    return (false, null, "На GitHub пока нет опубликованного стабильного релиза ExpertNormCAD.");
+
+                response.EnsureSuccessStatusCode();
+                await using var stream = await response.Content.ReadAsStreamAsync();
+                using var doc = await JsonDocument.ParseAsync(stream);
+                var root = doc.RootElement;
+
+                string tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+                string versionText = tag.TrimStart('v', 'V');
+                if (!Version.TryParse(versionText, out var remoteVersion))
+                    return (false, null, $"GitHub вернул некорректный номер версии: {tag}");
+
+                string packageName = "ExpertNormCAD_Update.zip";
+                string downloadUrl = string.Empty;
+                if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var asset in assets.EnumerateArray())
+                    {
+                        string name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                        if (!string.Equals(name, packageName, StringComparison.OrdinalIgnoreCase)) continue;
+                        downloadUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
+                            ? urlEl.GetString() ?? string.Empty
+                            : string.Empty;
+                        break;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(downloadUrl) ||
+                    !Uri.TryCreate(downloadUrl, UriKind.Absolute, out var assetUri) ||
+                    assetUri.Scheme != Uri.UriSchemeHttps ||
+                    !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                    !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false, null, $"В релизе {tag} не найден безопасный пакет {packageName}.");
+                }
+
+                string notes = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
+                string releaseDate = root.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                var manifest = new AppUpdateManifest
+                {
+                    Version = remoteVersion.ToString(),
+                    ReleaseDate = releaseDate,
+                    Notes = string.IsNullOrWhiteSpace(notes) ? "Исправления и улучшения ExpertNormCAD." : notes,
+                    PackageFileName = packageName,
+                    PackageDownloadUrl = downloadUrl
+                };
+
+                Version current = GetCurrentAppVersion();
+                if (remoteVersion > current)
+                    return (true, manifest, $"На GitHub доступна версия {remoteVersion} (установлена {current}).");
+
+                return (false, manifest, $"На GitHub опубликована версия {remoteVersion}; установлена актуальная версия {current}.");
+            }
+            catch (Exception ex)
+            {
+                return (false, null, $"Не удалось проверить GitHub Releases: {ex.Message}");
+            }
+        }
+
         public static async Task<(bool Ok, string Message)> InstallUpdateAndRestartAsync(
             string updatesFolder,
             AppUpdateManifest manifest)
         {
-            string zipPath = Path.Combine(updatesFolder, manifest.PackageFileName);
-            if (!File.Exists(zipPath))
-                return (false, $"Архив обновления не найден:\n{zipPath}");
+            string zipPath;
+            bool downloadedFromGitHub = !string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl);
+
+            if (downloadedFromGitHub)
+            {
+                if (!Uri.TryCreate(manifest.PackageDownloadUrl, UriKind.Absolute, out var assetUri) ||
+                    assetUri.Scheme != Uri.UriSchemeHttps ||
+                    !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                    !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                    return (false, "Ссылка на пакет обновления не прошла проверку безопасности.");
+
+                string downloadFolder = !string.IsNullOrWhiteSpace(updatesFolder)
+                    ? updatesFolder
+                    : Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Updates");
+                Directory.CreateDirectory(downloadFolder);
+                zipPath = Path.Combine(downloadFolder, Path.GetFileName(manifest.PackageFileName));
+
+                using var response = await Http.GetAsync(assetUri, HttpCompletionOption.ResponseHeadersRead);
+                response.EnsureSuccessStatusCode();
+                await using (var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    await response.Content.CopyToAsync(output);
+            }
+            else
+            {
+                zipPath = Path.Combine(updatesFolder, Path.GetFileName(manifest.PackageFileName));
+                if (!File.Exists(zipPath))
+                    return (false, $"Архив обновления не найден:\n{zipPath}");
+            }
 
             string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
             string exePath = Process.GetCurrentProcess().MainModule?.FileName
@@ -93,7 +204,15 @@ namespace ExpertNormCAD.Engines
             string stagingDir = Path.Combine(Path.GetTempPath(), $"ExpertNormCAD_Stage_{Guid.NewGuid():N}");
             Directory.CreateDirectory(stagingDir);
 
-            await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, stagingDir, overwriteFiles: true));
+            try
+            {
+                await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, stagingDir, overwriteFiles: true));
+            }
+            catch (Exception ex)
+            {
+                try { Directory.Delete(stagingDir, true); } catch { }
+                return (false, $"Не удалось распаковать пакет обновления: {ex.Message}");
+            }
 
             string batPath = Path.Combine(Path.GetTempPath(), $"apply_enc_update_{Guid.NewGuid():N}.bat");
             int pid = Environment.ProcessId;
