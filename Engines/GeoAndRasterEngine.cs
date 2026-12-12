@@ -588,26 +588,50 @@ namespace ExpertNormCAD.Engines
         /// <summary>Скачивание тайла без разбора — нужно и для подложки, и для слоя подписей.</summary>
         private static async Task<byte[]?> FetchTileBytesAsync(string url, SatelliteProvider provider)
         {
-            try
+            // Сетевые сбои отдельных тайлов не должны превращаться в постоянные пустые
+            // квадраты мозаики. Повторяем временные ошибки до трёх раз.
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/*;q=0.8");
-                req.Headers.TryAddWithoutValidation("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8");
-                req.Headers.TryAddWithoutValidation("Referer", provider == SatelliteProvider.YandexSatellite
-                    ? "https://yandex.ru/maps/"
-                    : (provider == SatelliteProvider.GoogleSatellite ? "https://www.google.com/maps/" : "https://www.bing.com/maps/"));
-                req.Headers.TryAddWithoutValidation("User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36");
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/*;q=0.8");
+                    req.Headers.TryAddWithoutValidation("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8");
+                    req.Headers.TryAddWithoutValidation("Referer", provider == SatelliteProvider.YandexSatellite
+                        ? "https://yandex.ru/maps/"
+                        : (provider == SatelliteProvider.GoogleSatellite ? "https://www.google.com/maps/" : "https://www.bing.com/maps/"));
+                    req.Headers.TryAddWithoutValidation("User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36");
 
-                using var resp = await Http.SendAsync(req);
-                if (!resp.IsSuccessStatusCode) return null;
-                var bytes = await resp.Content.ReadAsByteArrayAsync();
-                return bytes.Length > 250 ? bytes : null;
+                    using var resp = await Http.SendAsync(req);
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        var bytes = await resp.Content.ReadAsByteArrayAsync();
+                        if (bytes.Length > 250)
+                        {
+                            using var decoded = SKBitmap.Decode(bytes);
+                            if (decoded != null && decoded.Width > 0 && decoded.Height > 0)
+                                return bytes;
+                        }
+                    }
+                    else if ((int)resp.StatusCode < 500 &&
+                             resp.StatusCode != System.Net.HttpStatusCode.RequestTimeout &&
+                             resp.StatusCode != System.Net.HttpStatusCode.TooManyRequests)
+                    {
+                        // 4xx (кроме 408/429) обычно означает отсутствие такого тайла/доступа.
+                        return null;
+                    }
+                }
+                catch
+                {
+                    // Повторяем временные сетевые ошибки и ошибки неполного ответа.
+                }
+
+                if (attempt < 2)
+                    await Task.Delay(attempt == 0 ? 250 : 700);
             }
-            catch
-            {
-                return null;
-            }
+
+            return null;
         }
 
         private static string TileXYToQuadKey(int tileX, int tileY, int levelOfDetail)
