@@ -647,8 +647,8 @@ namespace ExpertNormCAD.Engines
         }
 
                 /// <summary>
-        /// Оцифровка КРЫШ в выделенной рамке: сегментация снимка (k-means по Lab), берутся только
-        /// крупные плотные пятна крыш (1..6), форма реальная (углы любые), вершины сажаются на пикеты.
+        /// Первичная векторизация текущего открытого растра в рамке.
+        /// Возвращает временные контуры для проверки; классификация и посадка на OTXF выполняются отдельно.
         /// </summary>
         public static UnderlayAnalysisResult ExtractRoofsInsideMskBox(
             SKBitmap rasterBox,
@@ -809,8 +809,9 @@ namespace ExpertNormCAD.Engines
             if (added > 0) project.RebuildLayerStatesFromEntities();
 
             string summary =
-                $"Векторизация открытого растра: кандидатов {added}; кластеров Lab/K-means {clusterCount}; " +
-                $"контуров просмотрено {contoursSeen}; фоновых сегментов рамки пропущено {skippedFrameBackground}.";
+                $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
+                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
+                $"фоновых сегментов рамки пропущено {skippedFrameBackground}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
