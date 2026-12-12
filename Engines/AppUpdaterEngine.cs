@@ -214,27 +214,49 @@ namespace ExpertNormCAD.Engines
             try
             {
                 await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, stagingDir, overwriteFiles: true));
+
+                // Не запускаем замену файлов, если архив не содержит исполняемый файл
+                // в корне пакета: это защищает установленную копию от неверного ZIP.
+                if (!File.Exists(Path.Combine(stagingDir, "ExpertNormCAD.exe")))
+                    throw new InvalidDataException("В архиве отсутствует ExpertNormCAD.exe в корне пакета.");
             }
             catch (Exception ex)
             {
                 try { Directory.Delete(stagingDir, true); } catch { }
-                return (false, $"Не удалось распаковать пакет обновления: {ex.Message}");
+                return (false, $"Пакет обновления повреждён или имеет неверную структуру: {ex.Message}");
             }
 
             string batPath = Path.Combine(Path.GetTempPath(), $"apply_enc_update_{Guid.NewGuid():N}.bat");
+            string backupDir = Path.Combine(Path.GetTempPath(), $"ExpertNormCAD_Backup_{Guid.NewGuid():N}");
+            string logPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Update.log");
             int pid = Environment.ProcessId;
 
             var sb = new StringBuilder();
             sb.AppendLine("@echo off");
             sb.AppendLine("chcp 65001 > nul");
+            sb.AppendLine($"set \"LOG={logPath}\"");
+            sb.AppendLine("echo ExpertNormCAD update started > %LOG%");
             sb.AppendLine(":waitloop");
             sb.AppendLine($"tasklist /FI \"PID eq {pid}\" 2>NUL | find /I /N \"{pid}\">NUL");
             sb.AppendLine("if \"%ERRORLEVEL%\"==\"0\" (");
             sb.AppendLine("  timeout /t 1 /nobreak > nul");
             sb.AppendLine("  goto waitloop");
             sb.AppendLine(")");
-            sb.AppendLine($"xcopy /E /Y /I /Q \"{stagingDir}\\*\" \"{appDir}\\\" > nul");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /E /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{stagingDir}\" \"{appDir}\" /E /R:5 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto copyfailed");
+            sb.AppendLine($"if not exist \"{exePath}\" goto copyfailed");
+            sb.AppendLine("echo Update completed successfully >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
+            sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            sb.AppendLine("exit /b 0");
+            sb.AppendLine(":copyfailed");
+            sb.AppendLine("echo Update failed. Restoring previous application files... >> %LOG%");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
+            sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
             sb.AppendLine("del \"%~f0\"");
 
@@ -247,7 +269,7 @@ namespace ExpertNormCAD.Engines
             });
 
             Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
-            return (true, "Обновление запущено, программа перезапускается...");
+            return (true, "Пакет проверен. Программа закроется, обновит файлы и запустится снова.");
         }
     }
 }
