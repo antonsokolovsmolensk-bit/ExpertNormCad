@@ -314,7 +314,8 @@ namespace ExpertNormCAD.Engines
 
 
         /// <summary>
-        /// Оцифровка крыш прямо с космоса: качает тайлы по рамке МСК-25 и передаёт растр в ExtractRoofsInsideMskBox.
+        /// Совместимый вход для кнопки камеральной векторизации: обрабатывает текущий открытый растр.
+        /// Источник и геометрия изображения задаются вызывающим окном, а не движком распознавания.
         /// </summary>
         public static UnderlayAnalysisResult ExtractRoofsFromSatelliteZoom(
             double minE,
@@ -343,7 +344,7 @@ namespace ExpertNormCAD.Engines
             return res with { UsedZoom = 0, Summary = summary };
         }
 
-                /// <summary>
+        /// <summary>
         /// Первичная векторизация текущего открытого растра в рамке.
         /// Возвращает временные контуры для проверки; классификация и посадка на OTXF выполняются отдельно.
         /// </summary>
