@@ -102,7 +102,8 @@ namespace ExpertNormCAD.Engines
         {
             try
             {
-                using var response = await Http.GetAsync(GitHubLatestReleaseApi);
+                using var checkTimeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var response = await Http.GetAsync(GitHubLatestReleaseApi, checkTimeout.Token);
                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                     return (false, null, "На GitHub пока нет опубликованного стабильного релиза ExpertNormCAD.");
 
