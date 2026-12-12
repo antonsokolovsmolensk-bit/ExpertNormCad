@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -33,7 +34,9 @@ namespace ExpertNormCAD.Engines
             string work = Path.Combine(outputDirectory, "diagnostics_" + stamp);
             Directory.CreateDirectory(work);
 
-            File.Copy(reportPath, Path.Combine(work, "session.md"), true);
+            string report = File.ReadAllText(reportPath, Encoding.UTF8);
+            report = RedactSecrets(report);
+            File.WriteAllText(Path.Combine(work, "session.md"), report, new UTF8Encoding(false));
 
             var manifest = new
             {
@@ -43,7 +46,6 @@ namespace ExpertNormCAD.Engines
                 operatingSystem = Environment.OSVersion.ToString(),
                 processArchitecture = Environment.Is64BitProcess ? "x64" : "x86",
                 framework = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
-                machine = Environment.MachineName,
                 projectSummary,
                 includesProjectSnapshot = !string.IsNullOrWhiteSpace(projectSnapshotJson),
                 attachmentCount = attachments?.Count(File.Exists) ?? 0
@@ -52,8 +54,7 @@ namespace ExpertNormCAD.Engines
                 JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
             // Only list runtime files. Do not copy binaries, settings, credentials or user documents.
-            var runtimeFiles = Directory.EnumerateFiles(AppDomain.CurrentDomain.BaseDirectory, "*", SearchOption.AllDirectories)
-                .Where(p => !p.Contains(Path.DirectorySeparatorChar + "SessionLogs" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            var runtimeFiles = Directory.EnumerateFiles(AppDomain.CurrentDomain.BaseDirectory, "*", SearchOption.TopDirectoryOnly)
                 .Select(p => new FileInfo(p))
                 .Where(f => new[] { ".exe", ".dll", ".json", ".config", ".cs", ".xaml", ".csproj" }
                     .Contains(f.Extension, StringComparer.OrdinalIgnoreCase))
@@ -80,6 +81,15 @@ namespace ExpertNormCAD.Engines
             ZipFile.CreateFromDirectory(work, zipPath, CompressionLevel.Optimal, false);
             Directory.Delete(work, true);
             return zipPath;
+        }
+
+        private static string RedactSecrets(string text)
+        {
+            text = Regex.Replace(text, @"(?i)(token|password|passwd|secret|api[_-]?key|authorization)(\\s*[:=]\\s*)([^,\\s|]+)", "$1$2[REDACTED]");
+            text = Regex.Replace(text, @"gh[pousr]_[A-Za-z0-9_]{20,}", "[REDACTED_GITHUB_TOKEN]");
+            text = Regex.Replace(text, @"github_pat_[A-Za-z0-9_]{20,}", "[REDACTED_GITHUB_TOKEN]");
+            text = Regex.Replace(text, @"(?i)bearer\\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]");
+            return text;
         }
 
         public static async Task<string> UploadAsync(string zipPath, string token, CancellationToken cancellationToken = default)
