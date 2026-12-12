@@ -1,0 +1,242 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace ExpertNormCAD.Engines
+{
+    /// <summary>
+    /// Creates user-approved diagnostic packages and uploads them only to the private diagnostics repository.
+    /// The GitHub token is protected with Windows DPAPI and is never written to app_settings.json.
+    /// </summary>
+    public static class DiagnosticsUploaderEngine
+    {
+        private const string Repository = "antonsokolovsmolensk-bit/ExpertNormCAD-Diagnostics";
+        private const string ApiRoot = "https://api.github.com/repos/" + Repository + "/contents/";
+        private static readonly string TokenPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ExpertNormCAD", "github-diagnostics-token.bin");
+
+        private static readonly HttpClient Http = CreateClient();
+
+        private static HttpClient CreateClient()
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ExpertNormCAD-Diagnostics/1.0");
+            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            return client;
+        }
+
+        public static bool HasSavedToken => File.Exists(TokenPath);
+
+        public static void SaveToken(string token)
+        {
+            if (string.IsNullOrWhiteSpace(token))
+                throw new ArgumentException("GitHub token is empty.", nameof(token));
+
+            byte[] plain = Encoding.UTF8.GetBytes(token.Trim());
+            byte[] encrypted = DpapiProtect(plain);
+            string? dir = Path.GetDirectoryName(TokenPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(TokenPath, encrypted);
+            Array.Clear(plain, 0, plain.Length);
+        }
+
+        public static string? ReadToken()
+        {
+            if (!File.Exists(TokenPath)) return null;
+            byte[] encrypted = File.ReadAllBytes(TokenPath);
+            byte[] plain = DpapiUnprotect(encrypted);
+            try { return Encoding.UTF8.GetString(plain); }
+            finally { Array.Clear(plain, 0, plain.Length); }
+        }
+
+        public static string CreatePackage(string[] selectedFiles)
+        {
+            string workDir = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Diagnostics_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(workDir);
+            try
+            {
+                string report = SessionBlackBoxLogger.ExportMarkdownForAI(workDir, null, fullDump: true);
+                string safeReport = SanitizeText(File.ReadAllText(report, Encoding.UTF8));
+                File.WriteAllText(Path.Combine(workDir, "session-report.md"), safeReport, new UTF8Encoding(true));
+                if (File.Exists(report)) File.Delete(report);
+
+                string logsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs");
+                if (Directory.Exists(logsDir))
+                {
+                    string targetLogs = Path.Combine(workDir, "SessionLogs");
+                    Directory.CreateDirectory(targetLogs);
+                    foreach (string file in Directory.GetFiles(logsDir, "*.log").TakeLast(12))
+                    {
+                        string content = SanitizeText(File.ReadAllText(file, Encoding.UTF8));
+                        File.WriteAllText(Path.Combine(targetLogs, Path.GetFileName(file)), content, new UTF8Encoding(true));
+                    }
+                    string crash = Path.Combine(logsDir, "crash_startup.txt");
+                    if (File.Exists(crash))
+                        File.WriteAllText(Path.Combine(workDir, "crash_startup.txt"),
+                            SanitizeText(File.ReadAllText(crash, Encoding.UTF8)), new UTF8Encoding(true));
+                }
+
+                var metadata = new
+                {
+                    created_local = DateTimeOffset.Now.ToString("O"),
+                    app_version = typeof(DiagnosticsUploaderEngine).Assembly.GetName().Version?.ToString() ?? "unknown",
+                    os = Environment.OSVersion.ToString(),
+                    framework = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
+                    process_architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(),
+                    selected_export_count = selectedFiles?.Length ?? 0,
+                    note = "Selected exports are user-provided. Review the package before upload."
+                };
+                File.WriteAllText(Path.Combine(workDir, "environment.json"),
+                    JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+
+                // Inventory only: file names and sizes, never source code or project contents.
+                var inventory = new StringBuilder();
+                inventory.AppendLine("# Структура каталога приложения (только имена и размеры)");
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                foreach (string file in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories)
+                    .Where(f => !f.Contains(Path.DirectorySeparatorChar + "SessionLogs" + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase))
+                    .Take(2500))
+                {
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        inventory.Append("- ").Append(Path.GetRelativePath(baseDir, file))
+                            .Append(" (").Append(info.Length).AppendLine(" bytes)");
+                    }
+                    catch { }
+                }
+                File.WriteAllText(Path.Combine(workDir, "application-file-inventory.md"), inventory.ToString(), Encoding.UTF8);
+
+                if (selectedFiles != null && selectedFiles.Length > 0)
+                {
+                    string exports = Path.Combine(workDir, "selected_exports");
+                    Directory.CreateDirectory(exports);
+                    int index = 0;
+                    foreach (string file in selectedFiles.Where(File.Exists))
+                    {
+                        index++;
+                        string safeName = Path.GetFileName(file);
+                        string target = Path.Combine(exports, $"{index:D2}_{safeName}");
+                        File.Copy(file, target, true);
+                    }
+                }
+
+                string zipPath = Path.Combine(Path.GetTempPath(),
+                    $"ExpertNormCAD_Diagnostics_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.zip");
+                ZipFile.CreateFromDirectory(workDir, zipPath, CompressionLevel.Optimal, false);
+                var zipInfo = new FileInfo(zipPath);
+                if (zipInfo.Length > 24 * 1024 * 1024)
+                {
+                    File.Delete(zipPath);
+                    throw new InvalidOperationException("Пакет больше 24 МБ. Уберите часть крупных экспортов и повторите выгрузку.");
+                }
+                return zipPath;
+            }
+            finally
+            {
+                try { Directory.Delete(workDir, true); } catch { }
+            }
+        }
+
+        public static async Task<string> UploadAsync(string zipPath, string token)
+        {
+            if (!File.Exists(zipPath)) throw new FileNotFoundException("Диагностический архив не найден.", zipPath);
+            if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Не настроен GitHub token.");
+
+            string runId = DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            string path = "uploads/" + runId + "/ExpertNormCAD_Diagnostics.zip";
+            string encodedPath = string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
+            byte[] bytes = await File.ReadAllBytesAsync(zipPath);
+            string base64 = Convert.ToBase64String(bytes);
+
+            using var request = new HttpRequestMessage(HttpMethod.Put, ApiRoot + encodedPath);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+            request.Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                message = "Upload ExpertNormCAD diagnostics " + runId,
+                content = base64,
+                branch = "main"
+            }), Encoding.UTF8, "application/json");
+
+            using var response = await Http.SendAsync(request);
+            string body = await response.Content.ReadAsStringAsync();
+            if (!response.IsSuccessStatusCode)
+            {
+                string detail = body.Length > 1200 ? body.Substring(0, 1200) : body;
+                throw new InvalidOperationException($"GitHub вернул {(int)response.StatusCode} ({response.ReasonPhrase}). {detail}");
+            }
+            using var doc = JsonDocument.Parse(body);
+            string htmlUrl = doc.RootElement.TryGetProperty("content", out var content) &&
+                             content.TryGetProperty("html_url", out var url)
+                ? url.GetString() ?? "https://github.com/" + Repository
+                : "https://github.com/" + Repository;
+            return htmlUrl;
+        }
+
+        private static string SanitizeText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            text = Regex.Replace(text, @"(?i)(authorization\s*[:=]\s*(?:bearer|token)\s+)[^\s,;]+", "$1[REDACTED]");
+            text = Regex.Replace(text, @"(?i)(password|passwd|secret|api[_-]?key|access[_-]?token)(\s*[:=]\s*)[^\s,;]+", "$1$2[REDACTED]");
+            text = Regex.Replace(text, @"gh[pousr]_[A-Za-z0-9_]{20,}", "[REDACTED_GITHUB_TOKEN]");
+            return text;
+        }
+
+        private static byte[] DpapiProtect(byte[] input) => DpapiTransform(input, protect: true);
+        private static byte[] DpapiUnprotect(byte[] input) => DpapiTransform(input, protect: false);
+
+        private static byte[] DpapiTransform(byte[] input, bool protect)
+        {
+            DataBlob inputBlob = default;
+            DataBlob outputBlob = default;
+            IntPtr inputPtr = IntPtr.Zero;
+            try
+            {
+                inputPtr = Marshal.AllocHGlobal(input.Length);
+                Marshal.Copy(input, 0, inputPtr, input.Length);
+                inputBlob.cbData = input.Length;
+                inputBlob.pbData = inputPtr;
+                bool ok = protect
+                    ? CryptProtectData(ref inputBlob, "ExpertNormCAD GitHub diagnostics", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x1, out outputBlob)
+                    : CryptUnprotectData(ref inputBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x1, out outputBlob);
+                if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                byte[] result = new byte[outputBlob.cbData];
+                Marshal.Copy(outputBlob.pbData, result, 0, outputBlob.cbData);
+                return result;
+            }
+            finally
+            {
+                if (inputPtr != IntPtr.Zero) Marshal.FreeHGlobal(inputPtr);
+                if (outputBlob.pbData != IntPtr.Zero) LocalFree(outputBlob.pbData);
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DataBlob { public int cbData; public IntPtr pbData; }
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CryptProtectData(ref DataBlob pDataIn, string szDataDescr,
+            IntPtr pOptionalEntropy, IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, out DataBlob pDataOut);
+
+        [DllImport("crypt32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CryptUnprotectData(ref DataBlob pDataIn, IntPtr ppszDataDescr,
+            IntPtr pOptionalEntropy, IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, out DataBlob pDataOut);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr hMem);
+    }
+}
