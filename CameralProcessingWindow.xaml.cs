@@ -1134,15 +1134,11 @@ namespace ExpertNormCAD
                             Math.Max(s1.SX, s2.SX) + seamOverlapPx,
                             Math.Max(s1.SY, s2.SY) + seamOverlapPx);
 
-                        if (bmp != null)
+                        // Сначала подстилаем четверть родительского тайла. Это важно не
+                        // только для отсутствующего тайла, но и для прозрачных/неполных краёв
+                        // декодированного изображения: через них не будет просвечивать чёрный фон.
+                        if (zoom > 10)
                         {
-                            canvas.DrawBitmap(bmp, dst);
-                        }
-                        else if (zoom > 10)
-                        {
-                            // Пока детальный тайл загружается или если провайдер его не
-                            // отдал, показываем соответствующую четверть родительского тайла.
-                            // Это убирает чёрные/пустые прямоугольники на месте тайла.
                             var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
                                 () => Dispatcher.BeginInvoke(() => InvalidateSceneCache()));
                             if (parent != null)
@@ -1157,6 +1153,12 @@ namespace ExpertNormCAD
                                 canvas.DrawBitmap(parent, src, dst);
                             }
                         }
+
+                        // Детальный тайл рисуем поверх родительского. Если он ещё загружается,
+                        // остаётся виден родительский фрагмент; если в нём есть прозрачные края,
+                        // они также заполнены подложкой предыдущего уровня.
+                        if (bmp != null)
+                            canvas.DrawBitmap(bmp, dst);
                     }
                 }
             }
