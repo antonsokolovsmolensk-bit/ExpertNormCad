@@ -468,48 +468,73 @@ namespace ExpertNormCAD
             if (CameralCanvas == null || CameralCanvas.ActualWidth < 32 || CameralCanvas.ActualHeight < 32)
                 return null;
 
-            var savedVis = _project.CadEntities.Select(e => e.IsVisible).ToList();
+            // Захватываем только реально отображаемые растровые слои, не скриншот всей сцены:
+            // спутниковую подложку текущего провайдера, включённую текстуру и видимые ортофото.
+            // CAD-объекты, пикеты, подписи, маркеры и интерактивные оверлеи сюда не попадают.
+            var dpi = VisualTreeHelper.GetDpi(CameralCanvas);
+            int fullW = Math.Max(1, (int)Math.Ceiling(CameralCanvas.ActualWidth * dpi.DpiScaleX));
+            int fullH = Math.Max(1, (int)Math.Ceiling(CameralCanvas.ActualHeight * dpi.DpiScaleY));
 
-            try
+            var screenA = WorldToScreen(minE, maxN);
+            var screenB = WorldToScreen(maxE, minN);
+
+            int left = Math.Clamp((int)Math.Floor(Math.Min(screenA.SX, screenB.SX)), 0, fullW);
+            int top = Math.Clamp((int)Math.Floor(Math.Min(screenA.SY, screenB.SY)), 0, fullH);
+            int right = Math.Clamp((int)Math.Ceiling(Math.Max(screenA.SX, screenB.SX)), 0, fullW);
+            int bottom = Math.Clamp((int)Math.Ceiling(Math.Max(screenA.SY, screenB.SY)), 0, fullH);
+            int cropW = right - left;
+            int cropH = bottom - top;
+
+            if (cropW < 24 || cropH < 24)
+                return null;
+
+            using var fullSurface = SKSurface.Create(new SKImageInfo(fullW, fullH));
+            if (fullSurface == null) return null;
+
+            var canvas = fullSurface.Canvas;
+            canvas.Clear(new SKColor(14, 17, 23));
+
+            // 1. Спутник — ровно тот источник/провайдер, который сейчас включён в карте.
+            DrawCameralSatelliteTiles(canvas, fullW, fullH);
+
+            // 2. Та же высокодетальная текстура, которая отображается поверх спутника.
+            if (ChkShowPhotoMesh?.IsChecked == true && PhotogrammetryEngine.HighResTerrainTexture != null)
             {
-                // На мгновение прячем все векторные слои и подписи пикетов, чтобы на снимке был только чистый растр подложки
-                foreach (var e in _project.CadEntities) e.IsVisible = false;
-
-                var s1 = WorldToScreen(minE, maxN);
-                var s2 = WorldToScreen(maxE, minN);
-                int rx = Math.Max(0, (int)Math.Min(s1.SX, s2.SX));
-                int ry = Math.Max(0, (int)Math.Min(s1.SY, s2.SY));
-                int rw = Math.Min((int)CameralCanvas.ActualWidth - rx, (int)Math.Abs(s2.SX - s1.SX));
-                int rh = Math.Min((int)CameralCanvas.ActualHeight - ry, (int)Math.Abs(s2.SY - s1.SY));
-                if (rw < 24 || rh < 24) return null;
-
-                var dpi = VisualTreeHelper.GetDpi(CameralCanvas);
-                int fullW = (int)(CameralCanvas.ActualWidth * dpi.DpiScaleX);
-                int fullH = (int)(CameralCanvas.ActualHeight * dpi.DpiScaleY);
-                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(fullW, fullH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-                rtb.Render(CameralCanvas);
-
-                var cropRect = new Int32Rect(
-                    (int)(rx * dpi.DpiScaleX),
-                    (int)(ry * dpi.DpiScaleY),
-                    Math.Max(24, (int)(rw * dpi.DpiScaleX)),
-                    Math.Max(24, (int)(rh * dpi.DpiScaleY)));
-
-                var cropped = new System.Windows.Media.Imaging.CroppedBitmap(rtb, cropRect);
-                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(cropped));
-                using var ms = new System.IO.MemoryStream();
-                enc.Save(ms);
-                return SKBitmap.Decode(ms.ToArray());
+                var bounds = PhotogrammetryEngine.TerrainTextureBounds;
+                var tl = WorldToScreen(bounds.MinE, bounds.MaxN);
+                var br = WorldToScreen(bounds.MaxE, bounds.MinN);
+                canvas.DrawBitmap(PhotogrammetryEngine.HighResTerrainTexture,
+                    new SKRect(tl.SX, tl.SY, br.SX, br.SY));
             }
-            finally
+
+            // 3. Геопривязанные ортофотопланы — в том же порядке и с теми же границами,
+            // что и в основном рендере камерального окна.
+            foreach (var ortho in _project.Orthophotos.Where(o => o.IsVisible))
             {
-                for (int i = 0; i < _project.CadEntities.Count && i < savedVis.Count; i++)
-                    _project.CadEntities[i].IsVisible = savedVis[i];
+                var bitmap = GeoAndRasterEngine.GetOrDecodeBitmap(ortho.FilePath, out _);
+                if (bitmap == null) continue;
+
+                var tl = WorldToScreen(ortho.TopLeftX, ortho.TopLeftY);
+                var br = WorldToScreen(
+                    ortho.TopLeftX + bitmap.Width * Math.Abs(ortho.PixelSizeX),
+                    ortho.TopLeftY - bitmap.Height * Math.Abs(ortho.PixelSizeY));
+
+                canvas.DrawBitmap(bitmap, new SKRect(tl.SX, tl.SY, br.SX, br.SY));
             }
+
+            using var fullImage = fullSurface.Snapshot();
+            using var cropSurface = SKSurface.Create(new SKImageInfo(cropW, cropH));
+            if (cropSurface == null) return null;
+
+            cropSurface.Canvas.Clear(SKColors.Transparent);
+            cropSurface.Canvas.DrawImage(fullImage, -left, -top);
+
+            using var cropImage = cropSurface.Snapshot();
+            using var encoded = cropImage.Encode(SKEncodedImageFormat.Png, 100);
+            return encoded == null ? null : SKBitmap.Decode(encoded.ToArray());
         }
 
-        private void DrawBrushStitchLassoOverlay(SKCanvas canvas)
+                private void DrawBrushStitchLassoOverlay(SKCanvas canvas)
         {
             // 1. Видимая рамка выделения космоса (при выборе 2-го угла)
             if (_isVisionBoxSelectMode && _visionBoxCorner1.HasValue)
