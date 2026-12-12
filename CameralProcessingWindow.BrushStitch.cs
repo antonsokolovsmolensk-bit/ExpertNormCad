@@ -200,7 +200,7 @@ namespace ExpertNormCAD
                     // Резервный чистый снимок холста с временным скрытием всех векторных слоёв и пикетов
                     SKBitmap? fallbackClean = CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
 
-                    var res = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                    var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
                         minE, minN, maxE, maxN,
                         _project,
                         CameralVisionEngine.SurveyPoints,
