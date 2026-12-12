@@ -30,8 +30,6 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public static class AppUpdaterEngine
     {
-        private const string GitHubOwner = "antonsokolovsmolensk-bit";
-        private const string GitHubRepository = "ExpertNormCad";
         private const string GitHubLatestReleaseApi =
             "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases/latest";
         private const string GitHubReleaseAssetPrefix =
@@ -181,16 +179,22 @@ namespace ExpertNormCAD.Engines
                     !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
                     return (false, "Ссылка на пакет обновления не прошла проверку безопасности.");
 
-                string downloadFolder = !string.IsNullOrWhiteSpace(updatesFolder)
-                    ? updatesFolder
-                    : Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Updates");
+                string downloadFolder = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Updates");
                 Directory.CreateDirectory(downloadFolder);
                 zipPath = Path.Combine(downloadFolder, Path.GetFileName(manifest.PackageFileName));
 
-                using var response = await Http.GetAsync(assetUri, HttpCompletionOption.ResponseHeadersRead);
-                response.EnsureSuccessStatusCode();
-                await using (var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                try
+                {
+                    using var response = await Http.GetAsync(assetUri, HttpCompletionOption.ResponseHeadersRead);
+                    response.EnsureSuccessStatusCode();
+                    await using var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
                     await response.Content.CopyToAsync(output);
+                }
+                catch (Exception ex)
+                {
+                    try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
+                    return (false, $"Не удалось скачать пакет с GitHub: {ex.Message}");
+                }
             }
             else
             {
