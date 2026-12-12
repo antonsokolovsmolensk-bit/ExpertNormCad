@@ -509,35 +509,24 @@ namespace ExpertNormCAD.Engines
 
         
 
-                public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
+                        public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
         {
-            project.CadEntities.RemoveAll(e => e.Material == "NEEDS_REVIEW_Q");
+            // «Принять» фиксирует просмотренную геометрию, но не переносит её в рабочие CAD-слои.
+            // Посадка на полевые точки выполняется только отдельной командой «Плей».
+            var guides = project.CadEntities
+                .Where(e => string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
+                            string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
+                .ToList();
 
-            var guides = project.CadEntities.Where(e => string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal)).ToList();
-            int accepted = 0;
-
-            foreach (var g in guides)
+            foreach (var guide in guides)
             {
-                var info = FieldCodeDictionaryEngine.ClassifyCode(g.Material);
-                g.LayerName = info.LayerName;
-                g.NetworkType = info.NetworkType;
-                g.BlockName = "USER_STITCHED";
-                g.IsUserEdited = true;
-                g.IsEngineeringNetwork = info.IsEngineeringNetwork;
-                g.PointZ.Clear();
-
-                foreach (var pt in g.Points)
-                {
-                    var nearest = surveyPoints.OrderBy(sp => (sp.X - pt.X) * (sp.X - pt.X) + (sp.Y - pt.Y) * (sp.Y - pt.Y)).FirstOrDefault();
-                    double dist = nearest != null ? Math.Sqrt((nearest.X - pt.X) * (nearest.X - pt.X) + (nearest.Y - pt.Y) * (nearest.Y - pt.Y)) : double.MaxValue;
-                    g.PointZ.Add(nearest != null && dist <= 5.0 ? nearest.Z : 0.0);
-                }
-
-                accepted++;
+                guide.BlockName = "RASTER_ACCEPTED";
+                guide.IsUserEdited = true;
+                guide.FieldSemantics = (guide.FieldSemantics ?? string.Empty) + "|ACCEPTED_FOR_OTXF";
             }
 
-            if (accepted > 0) project.RebuildLayerStatesFromEntities();
-            return accepted;
+            if (guides.Count > 0) project.RebuildLayerStatesFromEntities();
+            return guides.Count;
         }
 
         public static int ClearGuides(UnifiedProjectModel project)
