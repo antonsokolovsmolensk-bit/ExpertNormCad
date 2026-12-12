@@ -151,6 +151,7 @@ namespace ExpertNormCAD.Engines
                 string code = "СИТУАЦИЯ";
                 string layer = "Ситуация_Прочее";
                 bool isBuilding = false;
+                List<FieldSurveyPoint> matchingPickets = new();
 
                 if (nearPickets.Count > 0)
                 {
@@ -163,23 +164,25 @@ namespace ExpertNormCAD.Engines
                     code = dominant.NormalizedCode;
                     layer = dominant.LayerName;
                     isBuilding = dominant.Behavior == FieldFeatureBehavior.ClosedPolygonFeature;
+                    matchingPickets = nearPickets
+                        .Where(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode).NormalizedCode == code)
+                        .ToList();
                 }
 
-                // Если подходящих пикетов нет, сохраняем исходный контур, а не отбрасываем его.
-                // При наличии строительных пикетов пробуем посадку; при неудаче оставляем растр-геометрию.
+                // Геометрия не отбрасывается без пикетов. Если подходящие OTXF-точки есть,
+                // пытаемся посадить на них вершины для любого типа контура, не только здания.
                 List<Point2D> result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
-                if (isBuilding && nearPickets.Count >= 2)
+                if (matchingPickets.Count > 0 && result.Count >= 4)
                 {
-                    // Передаём в посадку открытый список вершин без повторной последней точки:
-                    // замыкание выполнит сам SnapRasterContourToBuildingPickets.
+                    // Передаём открытый список вершин без повторной последней точки.
                     var openRing = result.Take(result.Count - 1).ToList();
                     var (snapped, _, snappedCount) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
                         openRing,
-                        nearPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
+                        matchingPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
                         corridorM,
                         snapRadiusM);
 
-                    if (snapped.Count >= 4 && snappedCount >= 2)
+                    if (snapped.Count >= 4 && snappedCount > 0)
                         result = snapped;
                 }
 
