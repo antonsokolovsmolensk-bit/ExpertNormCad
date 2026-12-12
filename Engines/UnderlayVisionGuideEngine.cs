@@ -725,7 +725,6 @@ namespace ExpertNormCAD.Engines
 
             int added = 0;
             int contoursSeen = 0;
-            int skippedFrameBackground = 0;
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
@@ -747,14 +746,6 @@ namespace ExpertNormCAD.Engines
                 {
                     contoursSeen++;
                     if (contour.Length < 3) continue;
-
-                    var bounds = Cv2.BoundingRect(contour);
-                    // Отсекаем только сегмент-фон, занявший почти всю рамку целиком.
-                    if (bounds.Width >= imgW - 2 && bounds.Height >= imgH - 2)
-                    {
-                        skippedFrameBackground++;
-                        continue;
-                    }
 
                     // Небольшое упрощение в пикселях. Нет минимальной площади в м²,
                     // ограничения количества объектов или обязательной привязки к пикетам.
