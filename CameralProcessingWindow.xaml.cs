@@ -1116,7 +1116,6 @@ namespace ExpertNormCAD
                     {
                         var bmp = GeoAndRasterEngine.GetSatelliteTile(zoom, tx, ty,
                             () => Dispatcher.BeginInvoke(() => InvalidateSceneCache()));
-                        if (bmp == null) continue;
 
                         var nw = GeoAndRasterEngine.TileToLatLon(tx, ty, zoom);
                         var se = GeoAndRasterEngine.TileToLatLon(tx + 1, ty + 1, zoom);
@@ -1126,15 +1125,38 @@ namespace ExpertNormCAD
                         var s1 = WorldToScreen(cadNw.CadX + shiftE, cadNw.CadY + shiftN);
                         var s2 = WorldToScreen(cadSe.CadX + shiftE, cadSe.CadY + shiftN);
 
-                        // Небольшое перекрытие соседних тайлов в экранных координатах
-                        // закрывает субпиксельные щели при независимом преобразовании углов
-                        // тайлов в МСК-25. Геометрия/координаты тайлов при этом не меняются.
-                        const float seamOverlapPx = 0.75f;
-                        canvas.DrawBitmap(bmp, new SKRect(
+                        // Перекрытие закрывает субпиксельные щели после преобразования
+                        // каждого тайла из WebMercator в МСК-25.
+                        const float seamOverlapPx = 2.0f;
+                        var dst = new SKRect(
                             Math.Min(s1.SX, s2.SX) - seamOverlapPx,
                             Math.Min(s1.SY, s2.SY) - seamOverlapPx,
                             Math.Max(s1.SX, s2.SX) + seamOverlapPx,
-                            Math.Max(s1.SY, s2.SY) + seamOverlapPx));
+                            Math.Max(s1.SY, s2.SY) + seamOverlapPx);
+
+                        if (bmp != null)
+                        {
+                            canvas.DrawBitmap(bmp, dst);
+                        }
+                        else if (zoom > 10)
+                        {
+                            // Пока детальный тайл загружается или если провайдер его не
+                            // отдал, показываем соответствующую четверть родительского тайла.
+                            // Это убирает чёрные/пустые прямоугольники на месте тайла.
+                            var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                                () => Dispatcher.BeginInvoke(() => InvalidateSceneCache()));
+                            if (parent != null)
+                            {
+                                int halfW = Math.Max(1, parent.Width / 2);
+                                int halfH = Math.Max(1, parent.Height / 2);
+                                int sx = (tx & 1) * halfW;
+                                int sy = (ty & 1) * halfH;
+                                var src = new SKRect(sx, sy,
+                                    Math.Min(parent.Width, sx + halfW),
+                                    Math.Min(parent.Height, sy + halfH));
+                                canvas.DrawBitmap(parent, src, dst);
+                            }
+                        }
                     }
                 }
             }
