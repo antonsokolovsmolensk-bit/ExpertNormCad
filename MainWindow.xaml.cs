@@ -84,7 +84,43 @@ namespace ExpertNormCAD
         private SatelliteProvider _cachedTextureProvider;
 
        
-                public MainWindow()
+                private async Task CheckForGitHubUpdatesOnStartupAsync()
+        {
+            try
+            {
+                // Даём окну полностью открыться, чтобы запрос обновления не задерживал запуск.
+                await Task.Delay(1800);
+                var check = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
+                if (!check.HasUpdate || check.Manifest == null) return;
+
+                string notes = string.IsNullOrWhiteSpace(check.Manifest.Notes)
+                    ? "Исправления и улучшения программы."
+                    : check.Manifest.Notes;
+                if (notes.Length > 1200) notes = notes.Substring(0, 1200) + "…";
+
+                var answer = MessageBox.Show(
+                    $"Доступно обновление ExpertNormCAD {check.Manifest.Version}.\\n\\n{notes}\\n\\n" +
+                    "Скачать и установить обновление сейчас? Программа автоматически закроется и запустится снова.",
+                    "Обновление ExpertNormCAD",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (answer != MessageBoxResult.Yes) return;
+
+                var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
+                    AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest);
+                if (!installed.Ok)
+                    MessageBox.Show(installed.Message, "Не удалось установить обновление",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                // Недоступность GitHub не должна мешать обычной работе программы.
+                System.Diagnostics.Debug.WriteLine($"Проверка обновлений: {ex.Message}");
+            }
+        }
+
+        public MainWindow()
         {
             InitializeComponent();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
@@ -107,6 +143,10 @@ namespace ExpertNormCAD
                     UiSpotlightHighlighter.Highlight(BtnOpenFolder, "Шаг 1: Нажмите «+ Папка» для загрузки комплекта документов", TxtNextStep);
                     Dispatcher.BeginInvoke(new Action(OpenWorkflowNavigator), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 }
+
+                // Автоматически проверяем официальный GitHub Release при запуске.
+                // Пользователь больше не должен вручную выбирать папку обновлений.
+                _ = CheckForGitHubUpdatesOnStartupAsync();
             };
         }
 
