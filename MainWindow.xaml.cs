@@ -2687,6 +2687,18 @@ namespace ExpertNormCAD
                 }
             };
 
+            var btnDiagnosticsUpload = new Button
+            {
+                Content = "📤 Отправить диагностику",
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.Bold,
+                ToolTip = "Собрать MD-журналы, ошибки и выбранные экспорты и отправить в приватный GitHub-репозиторий"
+            };
+            btnDiagnosticsUpload.Click += async (_, _) => await UploadDiagnosticsFromSettingsAsync();
+
             var btnClearCache = new Button
             {
                 Content = "🧹 Сбросить кэш чертежей и PDF",
@@ -2708,6 +2720,7 @@ namespace ExpertNormCAD
             };
 
             actionBtnsRow.Children.Add(btnCheckUpdate);
+            actionBtnsRow.Children.Add(btnDiagnosticsUpload);
             actionBtnsRow.Children.Add(btnClearCache);
             sp.Children.Add(actionBtnsRow);
 
