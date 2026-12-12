@@ -688,8 +688,8 @@ namespace ExpertNormCAD.Engines
 
             int sampleMaxSide = 768;
             double scale = Math.Min(1.0, sampleMaxSide / (double)Math.Max(imgW, imgH));
-            int sampleW = Math.Max(24, (int)Math.Round(imgW * scale));
-            int sampleH = Math.Max(24, (int)Math.Round(imgH * scale));
+            int sampleW = Math.Max(1, (int)Math.Round(imgW * scale));
+            int sampleH = Math.Max(1, (int)Math.Round(imgH * scale));
 
             using var labSmall8 = new Mat();
             Cv2.Resize(matLab, labSmall8, new OpenCvSharp.Size(sampleW, sampleH),
@@ -712,7 +712,10 @@ namespace ExpertNormCAD.Engines
                 flags: KMeansFlags.PpCenters,
                 centers: centers);
 
-            using var labelsSmall = labels.Reshape(1, sampleH);
+            using var labelsSmallInt = labels.Reshape(1, sampleH);
+            using var labelsSmall = new Mat();
+            // OpenCV Resize не поддерживает CV_32S; номера кластеров 0..5 безопасно помещаются в byte.
+            labelsSmallInt.ConvertTo(labelsSmall, MatType.CV_8UC1);
             using var labelsFull = new Mat();
             Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
                 interpolation: InterpolationFlags.Nearest);
