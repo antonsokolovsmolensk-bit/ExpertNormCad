@@ -9320,7 +9320,17 @@ namespace ExpertNormCAD
                     var cadSe = GeoAndRasterEngine.Wgs84ToMsk25(se.Lat, se.Lon);
                     var s1 = WorldToScreen(cadNw.CadX + shiftE, cadNw.CadY + shiftN, 0);
                     var s2 = WorldToScreen(cadSe.CadX + shiftE, cadSe.CadY + shiftN, 0);
-                    canvas.DrawBitmap(bmp, new SKRect(Math.Min(s1.SX, s2.SX), Math.Min(s1.SY, s2.SY), Math.Max(s1.SX, s2.SX), Math.Max(s1.SY, s2.SY)));
+                    // Соседние тайлы могут оставить тонкую щель из-за дробного
+                    // преобразования координат и растеризации отдельных прямоугольников.
+                    // Перекрываем каждый тайл на 0.75 экранного пикселя: это закрывает
+                    // только технический шов отрисовки, не меняя исходные пиксели снимка.
+                    const double seamOverlapPx = 0.75;
+                    var tileRect = new SKRect(
+                        (float)(Math.Min(s1.SX, s2.SX) - seamOverlapPx),
+                        (float)(Math.Min(s1.SY, s2.SY) - seamOverlapPx),
+                        (float)(Math.Max(s1.SX, s2.SX) + seamOverlapPx),
+                        (float)(Math.Max(s1.SY, s2.SY) + seamOverlapPx));
+                    canvas.DrawBitmap(bmp, tileRect);
                     drawn++;
                 }
             }
