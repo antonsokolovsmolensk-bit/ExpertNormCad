@@ -150,7 +150,7 @@ namespace ExpertNormCAD.Engines
 
                 string code = "СИТУАЦИЯ";
                 string layer = "Ситуация_Прочее";
-                bool isBuilding = false;
+                string networkType = "Ситуация";
                 List<FieldSurveyPoint> matchingPickets = new();
 
                 if (nearPickets.Count > 0)
@@ -163,7 +163,7 @@ namespace ExpertNormCAD.Engines
 
                     code = dominant.NormalizedCode;
                     layer = dominant.LayerName;
-                    isBuilding = dominant.Behavior == FieldFeatureBehavior.ClosedPolygonFeature;
+                    networkType = dominant.NetworkType;
                     matchingPickets = nearPickets
                         .Where(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode).NormalizedCode == code)
                         .ToList();
@@ -202,7 +202,7 @@ namespace ExpertNormCAD.Engines
                 var entity = new CadPolylineEntity
                 {
                     LayerName = layer,
-                    NetworkType = isBuilding ? "Здания и сооружения" : "Ситуация",
+                    NetworkType = networkType,
                     Material = code,
                     BlockName = "USER_STITCHED",
                     FieldSemantics = $"PLAY|OPEN_RASTER->OTXF|PTS={nearPickets.Count}",
