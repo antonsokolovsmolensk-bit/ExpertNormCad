@@ -30,6 +30,13 @@ jobs:
             throw "ExpertNormCAD.exe was not found in the publish directory."
           }
           Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_Update.zip" -CompressionLevel Optimal
+          $manifest = @{
+            Version = $version
+            ReleaseDate = (Get-Date -Format "yyyy-MM-dd")
+            Notes = "Обновление ExpertNormCAD: исправления камерального интерфейса, векторизации растра и механизма обновлений."
+            PackageFileName = "ExpertNormCAD_Update.zip"
+          }
+          $manifest | ConvertTo-Json -Depth 3 | Set-Content -Path "version.json" -Encoding utf8
 
       - name: Create GitHub Release with update package
         uses: softprops/action-gh-release@v2
@@ -37,5 +44,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ExpertNormCAD ${{ github.ref_name }}
           generate_release_notes: true
-          files: ExpertNormCAD_Update.zip
+          files: |
+            ExpertNormCAD_Update.zip
+            version.json
           fail_on_unmatched_files: true
