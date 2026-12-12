@@ -1126,9 +1126,15 @@ namespace ExpertNormCAD
                         var s1 = WorldToScreen(cadNw.CadX + shiftE, cadNw.CadY + shiftN);
                         var s2 = WorldToScreen(cadSe.CadX + shiftE, cadSe.CadY + shiftN);
 
+                        // Небольшое перекрытие соседних тайлов в экранных координатах
+                        // закрывает субпиксельные щели при независимом преобразовании углов
+                        // тайлов в МСК-25. Геометрия/координаты тайлов при этом не меняются.
+                        const float seamOverlapPx = 0.75f;
                         canvas.DrawBitmap(bmp, new SKRect(
-                            Math.Min(s1.SX, s2.SX), Math.Min(s1.SY, s2.SY),
-                            Math.Max(s1.SX, s2.SX), Math.Max(s1.SY, s2.SY)));
+                            Math.Min(s1.SX, s2.SX) - seamOverlapPx,
+                            Math.Min(s1.SY, s2.SY) - seamOverlapPx,
+                            Math.Max(s1.SX, s2.SX) + seamOverlapPx,
+                            Math.Max(s1.SY, s2.SY) + seamOverlapPx));
                     }
                 }
             }
