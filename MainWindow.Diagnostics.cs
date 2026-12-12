@@ -17,6 +17,15 @@ namespace ExpertNormCAD
             string? token = null;
             try { token = DiagnosticsUploaderEngine.ReadToken(); } catch { }
 
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                var choice = MessageBox.Show(this,
+                    "Найден сохранённый GitHub token.\n\nДа — использовать его.\nНет — заменить новым.\nОтмена — выйти.",
+                    "Авторизация диагностики", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Cancel) return;
+                if (choice == MessageBoxResult.No) token = null;
+            }
+
             if (string.IsNullOrWhiteSpace(token))
             {
                 MessageBox.Show(this,
@@ -67,7 +76,7 @@ namespace ExpertNormCAD
             var picker = new OpenFileDialog
             {
                 Title = "Выберите файлы результата для прикрепления (можно отменить)",
-                Filter = "Файлы проекта и экспорта|*.dxf;*.dwg;*.encproj;*.otxf;*.md;*.csv;*.xlsx;*.pdf|Все файлы|*.*",
+                Filter = "Файлы проекта, экспорта и исходники|*.dxf;*.dwg;*.encproj;*.otxf;*.md;*.csv;*.xlsx;*.pdf;*.cs;*.xaml;*.json;*.txt|Все файлы|*.*",
                 Multiselect = true,
                 CheckFileExists = true
             };
