@@ -84,7 +84,7 @@ namespace ExpertNormCAD
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(6, 4, 6, 4),
                     Margin = new Thickness(0, 0, 3, 0),
-                    ToolTip = "Выделите рамкой дом или перекрёсток: загрузит чистый космос до 21 зума (без подписей) и посадит контур на пикеты"
+                    ToolTip = "Выделите рамкой область текущей открытой подложки: получить предварительные контуры без подмены источника. Затем проверьте и примите их."
                 };
                 btnVision.Click += BtnCamVisionUnderlay_Click;
                 topPanel.Children.Insert(insertPos++, btnVision);
@@ -124,7 +124,7 @@ namespace ExpertNormCAD
                     FontWeight = FontWeights.Bold,
                     Padding = new Thickness(6, 4, 6, 4),
                     Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Второй шаг: посадить оцифрованные с космоса контуры на ваши полевые пикеты (по правилам М 1:500)"
+                    ToolTip = "Второй шаг: перенести принятые контуры в рабочие слои и привязать их к полевым точкам OTXF, если они есть."
                 };
                 btnPlay.Click += BtnCamVisionPlay_Click;
                 topPanel.Children.Insert(insertPos, btnPlay);
@@ -441,7 +441,7 @@ namespace ExpertNormCAD
 
             SetProminentTrackHint(made > 0
                 ? $"✔ Плей: расставлено по вашим пикетам контуров: {made}."
-                : "Нечего расставлять: сначала нажмите [🛰 Оцифровка космоса (рамка)] и выделите участок.",
+                : "Нечего расставлять: сначала выполните оцифровку рамкой и нажмите [✔ Принять].",
                 false);
         }
 
@@ -452,7 +452,7 @@ namespace ExpertNormCAD
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
-            SetProminentTrackHint($"✔ Принято контуров с космоса в рабочие слои: {count}.", false);
+            SetProminentTrackHint($"✔ Принято предварительных контуров: {count}. Теперь нажмите [▶ Плей], чтобы отдельно выполнить посадку на полевые точки OTXF.", false);
         }
 
         private void BtnCamClearVision_Click(object sender, RoutedEventArgs e)
