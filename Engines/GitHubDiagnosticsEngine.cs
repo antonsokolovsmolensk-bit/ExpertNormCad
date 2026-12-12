@@ -85,10 +85,10 @@ namespace ExpertNormCAD.Engines
 
         private static string RedactSecrets(string text)
         {
-            text = Regex.Replace(text, @"(?i)(token|password|passwd|secret|api[_-]?key|authorization)(\\s*[:=]\\s*)([^,\\s|]+)", "$1$2[REDACTED]");
+            text = Regex.Replace(text, @"(?i)(token|password|passwd|secret|api[_-]?key|authorization)(\s*[:=]\s*)([^,\s|]+)", "$1$2[REDACTED]");
             text = Regex.Replace(text, @"gh[pousr]_[A-Za-z0-9_]{20,}", "[REDACTED_GITHUB_TOKEN]");
             text = Regex.Replace(text, @"github_pat_[A-Za-z0-9_]{20,}", "[REDACTED_GITHUB_TOKEN]");
-            text = Regex.Replace(text, @"(?i)bearer\\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]");
+            text = Regex.Replace(text, @"(?i)bearer\s+[A-Za-z0-9._~+/-]+=*", "Bearer [REDACTED]");
             return text;
         }
 
