@@ -25,10 +25,12 @@ namespace ExpertNormCAD
 
         private void InitBrushStitchTool()
         {
-            if (BtnNewCameralMap?.Parent is not Panel topPanel) return;
+            // Инструменты карандаша и космооцифровки размещаем в отдельной строке,
+            // а не в служебном ряду «Новая карта / Экспорт / Передать в окно 1».
+            if (TopToolsPanel == null) return;
 
-            int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
-            int insertPos = Math.Max(0, idx);
+            Panel topPanel = TopToolsPanel;
+            int insertPos = 0;
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamBrushStitch"))
             {
