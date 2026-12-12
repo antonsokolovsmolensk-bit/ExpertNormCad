@@ -12,6 +12,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -2509,6 +2510,136 @@ namespace ExpertNormCAD
             catch (Exception ex)
             {
                 MessageBox.Show($"Ошибка при выгрузке лога:\n{ex.Message}", "Выгрузка лога");
+            }
+        }
+
+
+        private async Task UploadDiagnosticsToPrivateGitHubAsync()
+        {
+            try
+            {
+                var state = new Dictionary<string, string>
+                {
+                    ["Проект"] = _project.ProjectName ?? "Без имени",
+                    ["Файлов_источников"] = _project.SourceFiles.Count.ToString(),
+                    ["Объектов_CAD"] = _project.CadEntities.Count.ToString(),
+                    ["Слоёв_CAD"] = _project.LayerStates.Count.ToString(),
+                    ["Ортофото"] = _project.Orthophotos.Count.ToString(),
+                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
+                    ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
+                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
+                };
+
+                var includeProject = MessageBox.Show(
+                    "Включить полный снимок текущего проекта (геометрию CAD, координаты и данные объектов)?\n\n" +
+                    "ДА — включить проект для полноценного разбора.\nНЕТ — отправить только журнал и техническую сводку.\nОТМЕНА — ничего не отправлять.",
+                    "Состав диагностики — данные проекта",
+                    MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+                if (includeProject == MessageBoxResult.Cancel) return;
+
+                var attachments = new List<string>();
+                if (MessageBox.Show(
+                    "Добавить готовые файлы результата (например DXF, CSV, MD или JSON)?\n" +
+                    "Если нажать «Да», откроется выбор файлов. Ничего не добавится без вашего выбора.",
+                    "Дополнительные результаты", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                {
+                    var picker = new OpenFileDialog
+                    {
+                        Title = "Выберите результаты для диагностики",
+                        Filter = "Результаты CAD и данные|*.dxf;*.dwg;*.csv;*.md;*.json;*.xml|Все файлы|*.*",
+                        Multiselect = true,
+                        CheckFileExists = true
+                    };
+                    if (picker.ShowDialog(this) == true) attachments.AddRange(picker.FileNames);
+                }
+
+                string outDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ExpertNormCAD", "Diagnostics");
+                Directory.CreateDirectory(outDir);
+                string reportPath = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
+                string? snapshot = includeProject == MessageBoxResult.Yes
+                    ? JsonSerializer.Serialize(_project, new JsonSerializerOptions { IncludeFields = true, WriteIndented = false })
+                    : null;
+
+                string zipPath = GitHubDiagnosticsEngine.CreatePackage(reportPath, outDir, snapshot, attachments, state);
+                long sizeMb = new FileInfo(zipPath).Length / (1024 * 1024);
+                string packageContents =
+                    "Архив: " + Path.GetFileName(zipPath) + $" ({sizeMb} МБ)\n\n" +
+                    "Внутри:\n• session.md — полный журнал программы в Markdown\n" +
+                    "• manifest.json — версия, ОС и сводка проекта\n" +
+                    "• runtime-structure.txt — структура и размеры файлов приложения\n" +
+                    (snapshot != null ? "• project-snapshot.json — полный проект, включая координаты\n" : "") +
+                    (attachments.Count > 0 ? $"• user-exports — выбранные файлы результата ({attachments.Count})\n" : "") +
+                    "\nПакет будет отправлен только в приватный репозиторий " + GitHubDiagnosticsEngine.Repository +
+                    ". Лог и выбранные файлы могут содержать рабочие координаты и персональные/проектные сведения.";
+                if (MessageBox.Show(packageContents + "\n\nПродолжить к авторизации и отправке?",
+                    "Проверка пакета перед отправкой", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    TxtStatus.Text = "Диагностика собрана локально, отправка отменена: " + zipPath;
+                    return;
+                }
+
+                var tokenWindow = new Window
+                {
+                    Title = "GitHub — авторизация для отправки диагностики",
+                    Width = 590,
+                    SizeToContent = SizeToContent.Height,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Owner = this,
+                    ResizeMode = ResizeMode.NoResize,
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                    Foreground = System.Windows.Media.Brushes.White
+                };
+                var panel = new StackPanel { Margin = new Thickness(18) };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "Вставьте Fine-grained Personal Access Token GitHub. Разрешение требуется только для приватного репозитория ExpertNormCAD-Diagnostics: Contents → Read and write. Токен используется только в этой отправке и не сохраняется программой.",
+                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
+                });
+                var tokenBox = new PasswordBox { Padding = new Thickness(8), MinWidth = 530, Margin = new Thickness(0, 0, 0, 12) };
+                panel.Children.Add(tokenBox);
+                var tokenHelp = new TextBlock
+                {
+                    Text = "Создать токен: GitHub → Settings → Developer settings → Fine-grained tokens. Выберите только этот приватный репозиторий и Contents: Read and write.",
+                    TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                    Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 14)
+                };
+                tokenHelp.MouseLeftButtonUp += (_, _) =>
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/settings/personal-access-tokens/new") { UseShellExecute = true });
+                panel.Children.Add(tokenHelp);
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                var cancel = new Button { Content = "Отмена", Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(0, 0, 8, 0) };
+                cancel.Click += (_, _) => tokenWindow.DialogResult = false;
+                var send = new Button { Content = "Отправить", Padding = new Thickness(16, 7, 16, 7), IsDefault = true, Background = System.Windows.Media.Brushes.SteelBlue, Foreground = System.Windows.Media.Brushes.White };
+                send.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(tokenBox.Password)) tokenWindow.DialogResult = true; };
+                buttons.Children.Add(cancel);
+                buttons.Children.Add(send);
+                panel.Children.Add(buttons);
+                tokenWindow.Content = panel;
+
+                if (tokenWindow.ShowDialog() != true)
+                {
+                    TxtStatus.Text = "Отправка диагностики отменена. Архив сохранён: " + zipPath;
+                    return;
+                }
+
+                string token = tokenBox.Password;
+                tokenBox.Clear();
+                tokenWindow.Close();
+                TxtStatus.Text = "Отправка диагностического архива в приватный GitHub…";
+                string url = await GitHubDiagnosticsEngine.UploadAsync(zipPath, token);
+                token = string.Empty;
+                TxtStatus.Text = "Диагностика отправлена в приватный репозиторий GitHub.";
+                MessageBox.Show("Диагностический пакет успешно загружен.\n\n" + url +
+                    "\n\nЛокальная копия: " + zipPath,
+                    "Отправка диагностики завершена", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.LogError("GitHub Diagnostics", "Не удалось отправить диагностический пакет", ex);
+                MessageBox.Show("Не удалось отправить диагностику. Локальный архив, если он был создан, остаётся на компьютере.\n\n" + ex.Message,
+                    "Ошибка отправки диагностики", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -6475,7 +6606,13 @@ namespace ExpertNormCAD
                 string mdFile = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(mdFile) { UseShellExecute = true });
             };
+
             searchRow.Children.Add(btnExportDiag);
+
+            var btnUploadDiagnostics = MakeTopBtn("☁️ Отправить диагностику", System.Windows.Media.Brushes.DarkSlateBlue,
+                "Собрать MD-журнал, сведения о сборке и выбранные результаты; перед отправкой показать состав пакета");
+            btnUploadDiagnostics.Click += async (_, _) => await UploadDiagnosticsToPrivateGitHubAsync();
+            searchRow.Children.Add(btnUploadDiagnostics);
 
             var btnLoadNorms = MakeTopBtn("📥 Загрузить Norms", new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(120, 53, 15)), "Проиндексировать локальные PDF/TXT/MD из папки Norms");
             btnLoadNorms.Click += (_, _) =>
