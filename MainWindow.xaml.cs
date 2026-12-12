@@ -2675,6 +2675,39 @@ namespace ExpertNormCAD
             cmbLang.Items.Add(new ComboBoxItem { Content = "Беларуская (BY)", Tag = "BY", IsSelected = cfg.Language == "BY" });
             sp.Children.Add(cmbLang);
 
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Внешний вид и диагностика",
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 12, 0, 4)
+            });
+
+            var btnAppearanceInSettings = new Button
+            {
+                Content = "🎨 Настроить оформление главного окна",
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnAppearanceInSettings.Click += (_, _) => BtnAppearance_Click(this, new RoutedEventArgs());
+            sp.Children.Add(btnAppearanceInSettings);
+
+            var btnUploadDiagnosticsInSettings = new Button
+            {
+                Content = "☁️ Отправить диагностику в GitHub",
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                ToolTip = "Собрать MD-журнал и выбранные диагностические данные; состав пакета будет показан перед отправкой"
+            };
+            btnUploadDiagnosticsInSettings.Click += async (_, _) => await UploadDiagnosticsToPrivateGitHubAsync();
+            sp.Children.Add(btnUploadDiagnosticsInSettings);
+
             var tbPhoto3D = AddField("Путь к движку 3D-реконструкции (COLMAP.bat или Meshroom_batch.exe):", cfg.PhotogrammetryExePath);
             var tbSatUrl = AddField("Свой шаблон URL спутника ({z}, {x}, {y}, {quadkey}):", cfg.CustomSatelliteUrlTemplate);
             var tbSatKey = AddField("API-ключ / Токен спутникового провайдера:", cfg.SatelliteApiKey);
@@ -6609,10 +6642,6 @@ namespace ExpertNormCAD
 
             searchRow.Children.Add(btnExportDiag);
 
-            var btnUploadDiagnostics = MakeTopBtn("☁️ Отправить диагностику", System.Windows.Media.Brushes.DarkSlateBlue,
-                "Собрать MD-журнал, сведения о сборке и выбранные результаты; перед отправкой показать состав пакета");
-            btnUploadDiagnostics.Click += async (_, _) => await UploadDiagnosticsToPrivateGitHubAsync();
-            searchRow.Children.Add(btnUploadDiagnostics);
 
             var btnLoadNorms = MakeTopBtn("📥 Загрузить Norms", new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(120, 53, 15)), "Проиндексировать локальные PDF/TXT/MD из папки Norms");
             btnLoadNorms.Click += (_, _) =>
