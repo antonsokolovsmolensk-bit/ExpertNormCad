@@ -441,16 +441,18 @@ namespace ExpertNormCAD.Engines
             double corridorM = 2.5,
             double snapRadiusM = 2.0)
         {
+            // В работу идут только те контуры, которые пользователь явно принял.
             var contours = project.CadEntities
-                .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) && e.Points.Count >= 3)
+                .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                            string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) &&
+                            e.Points.Count >= 4)
                 .ToList();
 
             int made = 0;
 
-            foreach (var c in contours)
+            foreach (var contour in contours)
             {
-                var poly2D = c.Points.Select(p => new Point2D(p.X, p.Y)).ToList();
-
+                var poly2D = contour.Points.Select(p => new Point2D(p.X, p.Y)).ToList();
                 var nearPickets = surveyPoints
                     .Where(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), poly2D) <= corridorM)
                     .ToList();
@@ -461,388 +463,91 @@ namespace ExpertNormCAD.Engines
 
                 if (nearPickets.Count > 0)
                 {
-                    var dom = nearPickets
+                    var dominant = nearPickets
                         .Select(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode))
-                        .GroupBy(i => i.NormalizedCode)
-                        .OrderByDescending(g => g.Count())
+                        .GroupBy(info => info.NormalizedCode)
+                        .OrderByDescending(group => group.Count())
                         .First().First();
 
-                    code = dom.NormalizedCode;
-                    layer = dom.LayerName;
-                    isBuilding = dom.Behavior == FieldFeatureBehavior.ClosedPolygonFeature;
+                    code = dominant.NormalizedCode;
+                    layer = dominant.LayerName;
+                    isBuilding = dominant.Behavior == FieldFeatureBehavior.ClosedPolygonFeature;
                 }
 
-                var result = new List<Point2D>();
-
-                if (isBuilding)
+                // Если подходящих пикетов нет, сохраняем исходный контур, а не отбрасываем его.
+                // При наличии строительных пикетов пробуем посадку; при неудаче оставляем растр-геометрию.
+                List<Point2D> result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
+                if (isBuilding && nearPickets.Count >= 2)
                 {
-                    var (poly, _, snapped) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
-                        poly2D,
+                    var (snapped, _, snappedCount) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
+                        result,
                         nearPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
                         corridorM,
                         snapRadiusM);
 
-                    if (poly.Count < 3 || snapped < 2) continue;
-                    result = poly;
+                    if (snapped.Count >= 4 && snappedCount >= 2)
+                        result = snapped;
                 }
-                else
+
+                try
                 {
-                    var ring = SmartGeometryEngine.EnsureClosed(poly2D);
-                    ring = SmartGeometryEngine.UntangleSimplePolygon(ring);
-                    ring = SmartGeometryEngine.TraceMeasuredArcsAlongPoints(ring, 0.08);
-                    result = SmartGeometryEngine.BanSpikesKeepArc(ring, 75.0, 2.5, maxEdgeM: 15.0);
-
-                    if (result.Count < 2) continue;
+                    result = SmartGeometryEngine.UntangleSimplePolygon(result).ToList();
+                }
+                catch
+                {
+                    // Не теряем исходный принятый контур из-за неудачной попытки исправления топологии.
+                    result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
                 }
 
-                var ent = new CadPolylineEntity
+                if (result.Count < 4)
+                    result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
+
+                var entity = new CadPolylineEntity
                 {
                     LayerName = layer,
                     NetworkType = isBuilding ? "Здания и сооружения" : "Ситуация",
                     Material = code,
                     BlockName = "USER_STITCHED",
-                    FieldSemantics = $"PLAY|RASTER->PICKETS|PTS={nearPickets.Count}",
+                    FieldSemantics = $"PLAY|OPEN_RASTER->OTXF|PTS={nearPickets.Count}",
                     WorkStatus = EngineeringWorkStatus.Existing,
                     IsUserEdited = true
                 };
 
-                foreach (var p in result)
+                foreach (var point in result)
                 {
-                    double z = nearPickets.Count > 0
-                        ? nearPickets.OrderBy(sp => (sp.X - p.X) * (sp.X - p.X) + (sp.Y - p.Y) * (sp.Y - p.Y)).First().Z
-                        : 0.0;
+                    var nearest = nearPickets
+                        .OrderBy(sp => (sp.X - point.X) * (sp.X - point.X) + (sp.Y - point.Y) * (sp.Y - point.Y))
+                        .FirstOrDefault();
 
-                    ent.Points.Add((p.X, p.Y));
-                    ent.PointZ.Add(z);
+                    double z = 0.0;
+                    if (nearest != null)
+                    {
+                        double distance = Math.Sqrt(
+                            (nearest.X - point.X) * (nearest.X - point.X) +
+                            (nearest.Y - point.Y) * (nearest.Y - point.Y));
+                        if (distance <= snapRadiusM) z = nearest.Z;
+                    }
+
+                    entity.Points.Add((point.X, point.Y));
+                    entity.PointZ.Add(z);
                 }
 
-                project.CadEntities.Add(ent);
-                project.CadEntities.Remove(c);
+                project.CadEntities.Add(entity);
+                project.CadEntities.Remove(contour);
                 made++;
             }
 
             if (made > 0)
             {
                 project.RebuildLayerStatesFromEntities();
-                SessionBlackBoxLogger.Log("Машинное зрение", $"«Плей»: расставлено по пикетам {made} контуров.");
+                SessionBlackBoxLogger.Log("Машинное зрение",
+                    $"«Плей»: перенесено в рабочие слои {made} принятых контуров; без подходящих пикетов сохранено {contours.Count(c => !surveyPoints.Any(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), c.Points.Select(p => new Point2D(p.X, p.Y)).ToList()) <= corridorM))}.");
             }
 
             return made;
         }
 
-
-        private static double ContourDistanceM((double WX, double WY) a, (double WX, double WY) b) =>
-            Math.Sqrt((a.WX - b.WX) * (a.WX - b.WX) + (a.WY - b.WY) * (a.WY - b.WY));
-
-        private static double ContourPerimeterM(List<(double WX, double WY)> pts)
-        {
-            double sum = 0.0;
-            for (int i = 0; i < pts.Count - 1; i++) sum += ContourDistanceM(pts[i], pts[i + 1]);
-            if (pts.Count >= 3) sum += ContourDistanceM(pts[^1], pts[0]);
-            return sum;
-        }
-
-        private static double ContourAreaM2(List<(double WX, double WY)> pts)
-        {
-            if (pts.Count < 3) return 0.0;
-            double s = 0.0;
-            for (int i = 0; i < pts.Count; i++)
-            {
-                var a = pts[i];
-                var b = pts[(i + 1) % pts.Count];
-                s += a.WX * b.WY - b.WX * a.WY;
-            }
-            return s * 0.5;
-        }
-
-        private static bool ContourIsStraightWithinM(List<(double WX, double WY)> pts, double toleranceM)
-        {
-            if (pts.Count < 3) return true;
-            var a = pts[0];
-            var b = pts[^1];
-            double dx = b.WX - a.WX, dy = b.WY - a.WY;
-            double len = Math.Sqrt(dx * dx + dy * dy);
-            if (len < 1e-6) return false;
-
-            foreach (var p in pts)
-            {
-                double cross = Math.Abs(dx * (p.WY - a.WY) - dy * (p.WX - a.WX)) / len;
-                if (cross > toleranceM) return false;
-            }
-            return true;
-        }
-
-        private static bool ContourHasSelfIntersection(List<(double WX, double WY)> pts)
-        {
-            int n = pts.Count;
-            if (n < 4) return false;
-
-            for (int i = 0; i < n - 1; i++)
-            {
-                for (int j = i + 2; j < n - 1; j++)
-                {
-                    if (i == 0 && j == n - 2) continue;
-                    if (SegmentsCrossM(pts[i], pts[i + 1], pts[j], pts[j + 1])) return true;
-                }
-            }
-            return false;
-        }
-
-        private static bool SegmentsCrossM((double WX, double WY) a, (double WX, double WY) b,
-                                           (double WX, double WY) c, (double WX, double WY) d)
-        {
-            static double Cross((double WX, double WY) p, (double WX, double WY) q, (double WX, double WY) r) =>
-                (q.WX - p.WX) * (r.WY - p.WY) - (q.WY - p.WY) * (r.WX - p.WX);
-
-            double c1 = Cross(a, b, c), c2 = Cross(a, b, d);
-            double c3 = Cross(c, d, a), c4 = Cross(c, d, b);
-            return c1 * c2 < -1e-7 && c3 * c4 < -1e-7;
-        }
-
-
-        /// <summary>
-        /// Оцифровка крыш прямо с космоса: качает тайлы по рамке МСК-25 и передаёт растр в ExtractRoofsInsideMskBox.
-        /// </summary>
-        public static UnderlayAnalysisResult ExtractRoofsFromSatelliteZoom(
-            double minE,
-            double minN,
-            double maxE,
-            double maxN,
-            UnifiedProjectModel project,
-            IReadOnlyList<FieldSurveyPoint> surveyPoints,
-            Func<double, double, (double Lat, double Lon)> mskToWgs84,
-            SKBitmap? fallbackCleanCanvasBitmap = null,
-            int maxRoofs = int.MaxValue)
-        {
-            // Векторизуем только тот растр, который уже открыт и показан в камеральном окне.
-            // Никаких скрытых запросов к Google/ESRI/Yandex и смешивания тайлов.
-            if (fallbackCleanCanvasBitmap == null)
-                return new UnderlayAnalysisResult(0, 0, 0, 0,
-                    "Не удалось получить изображение текущей открытой подложки в выделенной рамке.");
-
-            using var raster = fallbackCleanCanvasBitmap.Copy();
-            var res = ExtractRoofsInsideMskBox(
-                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
-
-            const string src = "текущая открытая подложка";
-            string summary = $"{res.Summary} ({src}).";
-            SessionBlackBoxLogger.Log("Машинное зрение", summary);
-            return res with { UsedZoom = 0, Summary = summary };
-        }
-
-                /// <summary>
-        /// Оцифровка КРЫШ в выделенной рамке: сегментация снимка (k-means по Lab), берутся только
-        /// крупные плотные пятна крыш (1..6), форма реальная (углы любые), вершины сажаются на пикеты.
-        /// </summary>
-        public static UnderlayAnalysisResult ExtractRoofsInsideMskBox(
-            SKBitmap rasterBox,
-            double minE,
-            double minN,
-            double maxE,
-            double maxN,
-            UnifiedProjectModel project,
-            IReadOnlyList<FieldSurveyPoint> surveyPoints,
-            int maxRoofs = int.MaxValue)
-        {
-            ClearGuides(project);
-
-            if (rasterBox == null || rasterBox.Width < 24 || rasterBox.Height < 24)
-                return new UnderlayAnalysisResult(0, 0, 0, 0, "Рамка слишком мала для оцифровки.");
-
-            _ = maxRoofs; // Сохранён для совместимости со старыми вызовами; лимита объектов больше нет.
-
-            double spanE = Math.Max(0.001, maxE - minE);
-            double spanN = Math.Max(0.001, maxN - minN);
-            int imgW = rasterBox.Width;
-            int imgH = rasterBox.Height;
-
-            // Пиксельные координаты относятся к центрам пикселей, а не к их внешним границам.
-            (double WX, double WY) PixelToMsk(double px, double py) =>
-                (minE + ((px + 0.5) / imgW) * spanE,
-                 maxN - ((py + 0.5) / imgH) * spanN);
-
-            using var matBgr = ConvertSkBitmapToMat(rasterBox);
-            if (matBgr.Empty())
-                return new UnderlayAnalysisResult(0, 0, 0, 0, "Не удалось декодировать фрагмент открытой подложки.");
-
-            // Цветовая сегментация Lab + K-means. Обучаем центры на уменьшенной копии,
-            // затем масштабируем карту меток обратно без сглаживания границ.
-            using var matLab = new Mat();
-            Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
-
-            int sampleMaxSide = 768;
-            double scale = Math.Min(1.0, sampleMaxSide / (double)Math.Max(imgW, imgH));
-            int sampleW = Math.Max(24, (int)Math.Round(imgW * scale));
-            int sampleH = Math.Max(24, (int)Math.Round(imgH * scale));
-
-            using var labSmall8 = new Mat();
-            Cv2.Resize(matLab, labSmall8, new OpenCvSharp.Size(sampleW, sampleH),
-                interpolation: InterpolationFlags.Area);
-
-            using var labSmall32 = new Mat();
-            labSmall8.ConvertTo(labSmall32, MatType.CV_32FC3);
-
-            using var sampleRows = labSmall32.Reshape(1, sampleW * sampleH);
-            using var labels = new Mat();
-            using var centers = new Mat();
-
-            const int clusterCount = 6;
-            Cv2.Kmeans(
-                sampleRows,
-                clusterCount,
-                labels,
-                TermCriteria.Both(40, 0.25),
-                attempts: 3,
-                flags: KMeansFlags.PpCenters,
-                centers: centers);
-
-            using var labelsSmall = labels.Reshape(1, sampleH);
-            using var labelsFull = new Mat();
-            Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
-                interpolation: InterpolationFlags.Nearest);
-
-            using var kernel = Cv2.GetStructuringElement(
-                MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
-
-            int added = 0;
-            int contoursSeen = 0;
-            int skippedFrameBackground = 0;
-
-            for (int clusterId = 0; clusterId < clusterCount; clusterId++)
-            {
-                using var mask = new Mat();
-                Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
-
-                // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
-                // чтобы не уничтожать навесы, гаражи и другие малые объекты.
-                Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
-
-                Cv2.FindContours(
-                    mask,
-                    out OpenCvSharp.Point[][] contours,
-                    out _,
-                    RetrievalModes.External,
-                    ContourApproximationModes.ApproxSimple);
-
-                foreach (var contour in contours)
-                {
-                    contoursSeen++;
-                    if (contour.Length < 3) continue;
-
-                    var bounds = Cv2.BoundingRect(contour);
-                    // Отсекаем только сегмент-фон, занявший почти всю рамку целиком.
-                    if (bounds.Width >= imgW - 2 && bounds.Height >= imgH - 2)
-                    {
-                        skippedFrameBackground++;
-                        continue;
-                    }
-
-                    // Небольшое упрощение в пикселях. Нет минимальной площади в м²,
-                    // ограничения количества объектов или обязательной привязки к пикетам.
-                    var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
-                    if (approx.Length < 3) approx = contour;
-
-                    var poly = new List<Point2D>(approx.Length + 1);
-                    foreach (var pixel in approx)
-                    {
-                        var world = PixelToMsk(pixel.X, pixel.Y);
-                        var point = new Point2D(world.WX, world.WY);
-                        if (poly.Count == 0 ||
-                            Math.Sqrt(Math.Pow(point.X - poly[^1].X, 2) + Math.Pow(point.Y - poly[^1].Y, 2)) > 0.001)
-                            poly.Add(point);
-                    }
-
-                    if (poly.Count < 3) continue;
-
-                    try
-                    {
-                        poly = SmartGeometryEngine.UntangleSimplePolygon(
-                            SmartGeometryEngine.EnsureClosed(poly)).ToList();
-                    }
-                    catch
-                    {
-                        poly = SmartGeometryEngine.EnsureClosed(poly).ToList();
-                    }
-
-                    if (poly.Count < 4) continue;
-
-                    // Все результаты остаются временными кандидатами для визуальной проверки.
-                    // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
-                    var ent = new CadPolylineEntity
-                    {
-                        LayerName = GuideLayerName,
-                        NetworkType = "Кандидаты с растра",
-                        Material = "RASTER_RAW_CONTOUR",
-                        BlockName = GuideBlockTag,
-                        FieldSemantics = $"RASTER|KMEANS_LAB|CLUSTER={clusterId}",
-                        WorkStatus = EngineeringWorkStatus.Existing,
-                        IsVisible = true
-                    };
-
-                    foreach (var point in poly)
-                    {
-                        ent.Points.Add((point.X, point.Y));
-                        ent.PointZ.Add(0.0);
-                    }
-
-                    project.CadEntities.Add(ent);
-                    added++;
-                }
-            }
-
-            if (added > 0) project.RebuildLayerStatesFromEntities();
-
-            string summary =
-                $"Векторизация открытого растра: кандидатов {added}; кластеров Lab/K-means {clusterCount}; " +
-                $"контуров просмотрено {contoursSeen}; фоновых сегментов рамки пропущено {skippedFrameBackground}.";
-            SessionBlackBoxLogger.Log("Машинное зрение", summary);
-            return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
-        }
-
-        
-
-                public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
-        {
-            project.CadEntities.RemoveAll(e => e.Material == "NEEDS_REVIEW_Q");
-
-            var guides = project.CadEntities.Where(e => string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal)).ToList();
-            int accepted = 0;
-
-            foreach (var g in guides)
-            {
-                var info = FieldCodeDictionaryEngine.ClassifyCode(g.Material);
-                g.LayerName = info.LayerName;
-                g.NetworkType = info.NetworkType;
-                g.BlockName = "USER_STITCHED";
-                g.IsUserEdited = true;
-                g.IsEngineeringNetwork = info.IsEngineeringNetwork;
-                g.PointZ.Clear();
-
-                foreach (var pt in g.Points)
-                {
-                    var nearest = surveyPoints.OrderBy(sp => (sp.X - pt.X) * (sp.X - pt.X) + (sp.Y - pt.Y) * (sp.Y - pt.Y)).FirstOrDefault();
-                    double dist = nearest != null ? Math.Sqrt((nearest.X - pt.X) * (nearest.X - pt.X) + (nearest.Y - pt.Y) * (nearest.Y - pt.Y)) : double.MaxValue;
-                    g.PointZ.Add(nearest != null && dist <= 5.0 ? nearest.Z : 0.0);
-                }
-
-                accepted++;
-            }
-
-            if (accepted > 0) project.RebuildLayerStatesFromEntities();
-            return accepted;
-        }
-
-        public static int ClearGuides(UnifiedProjectModel project)
-        {
-            int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase));
-
-            if (removed > 0) project.RebuildLayerStatesFromEntities();
-            return removed;
-        }
-
-        private static List<FieldSurveyPoint> FindNearbySurveyPoints(List<(double X, double Y)> poly, IReadOnlyList<FieldSurveyPoint> pts, double maxDist)
+                private static List<FieldSurveyPoint> FindNearbySurveyPoints(List<(double X, double Y)> poly, IReadOnlyList<FieldSurveyPoint> pts, double maxDist)
         {
             var res = new List<FieldSurveyPoint>();
             var poly2D = poly.Select(p => new Point2D(p.X, p.Y)).ToList();
