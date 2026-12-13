@@ -44,6 +44,23 @@ namespace ExpertNormCAD
                 SpHotWorksetRow.Children.Add(BuildSymbolSquare(hot));
         }
 
+        public void NavigateToSection(string section, string? subGroup = null)
+        {
+            if (string.IsNullOrWhiteSpace(section)) return;
+            var items = CameralClassifierEngineV2.QueryScale(_scaleTag).ToList();
+            if (!items.Any(x => string.Equals(x.Section, section, StringComparison.OrdinalIgnoreCase))) return;
+
+            _sectionFilter = section;
+            _subGroupFilter = !string.IsNullOrWhiteSpace(subGroup) &&
+                items.Any(x => string.Equals(x.Section, section, StringComparison.OrdinalIgnoreCase) &&
+                               string.Equals(x.SubGroup, subGroup, StringComparison.OrdinalIgnoreCase))
+                ? subGroup
+                : null;
+
+            if (TxtSearch != null) TxtSearch.Text = "";
+            RebuildGrid();
+        }
+
         private void RebuildGrid()
         {
             if (WpLegendGrid == null) return;
