@@ -933,7 +933,7 @@ namespace ExpertNormCAD.Engines
                         double len = Math.Max(1.0, Length(a));
                         double offsetB1 = Math.Abs(ux * (b.Y1 - a.Y1) - uy * (b.X1 - a.X1)) / len;
                         double offsetB2 = Math.Abs(ux * (b.Y2 - a.Y1) - uy * (b.X2 - a.X1)) / len;
-                        if (Math.Min(offsetB1, offsetB2) > maxOffsetPx) continue;
+                        if (Math.Max(offsetB1, offsetB2) > maxOffsetPx) continue;
 
                         double startX = join.E.AStart ? a.X2 : a.X1;
                         double startY = join.E.AStart ? a.Y2 : a.Y1;
