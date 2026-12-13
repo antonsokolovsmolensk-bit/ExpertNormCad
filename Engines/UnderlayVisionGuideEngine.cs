@@ -576,6 +576,8 @@ namespace ExpertNormCAD.Engines
             using var expandedGeometryPriority = new Mat();
             Cv2.Dilate(globalGeometryPriority, expandedGeometryPriority, kernel);
 
+            var topologyEngine = new NetTopologySatelliteEngine();
+
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
                 using var clusterMask = new Mat();
@@ -641,6 +643,7 @@ namespace ExpertNormCAD.Engines
 
                     // Все результаты остаются временными кандидатами для визуальной проверки.
                     // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
+                    var topologyReport = topologyEngine.ValidateRing(poly.Select(p => (p.X, p.Y)));
                     var ent = new CadPolylineEntity
                     {
                         LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_COLOR_{clusterId + 1}",
@@ -649,7 +652,7 @@ namespace ExpertNormCAD.Engines
                             : $"Этап 2 — остаточные цвета / группа {clusterId + 1}",
                         Material = "RASTER_RAW_CONTOUR",
                         BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_COLOR_{clusterId + 1}",
-                        FieldSemantics = $"RASTER|KMEANS_LAB|STAGE={(int)stage}|COLOR_GROUP={clusterId + 1}|CLUSTER={clusterId}",
+                        FieldSemantics = $"RASTER|KMEANS_LAB|STAGE={(int)stage}|COLOR_GROUP={clusterId + 1}|CLUSTER={clusterId}|NTS_VALID={topologyReport.IsValid}|NTS_AREA={topologyReport.Area:F3}|NTS_MESSAGE={topologyReport.Message}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -662,6 +665,33 @@ namespace ExpertNormCAD.Engines
 
                     project.CadEntities.Add(ent);
                     added++;
+
+                    // NTS может предложить альтернативу только при невалидной топологии.
+                    // Кандидат хранится отдельно и не заменяет исходный контур автоматически.
+                    if (!topologyReport.IsValid)
+                    {
+                        var repair = topologyEngine.TryCreateRepairCandidate(poly.Select(p => (p.X, p.Y)));
+                        if (repair.Success && repair.Coordinates.Count >= 4)
+                        {
+                            var repairEntity = new CadPolylineEntity
+                            {
+                                LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_TOPOLOGY_REPAIR",
+                                NetworkType = "Кандидат исправления топологии — проверить",
+                                Material = "RASTER_TOPOLOGY_REPAIR_CANDIDATE",
+                                BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_TOPOLOGY_REPAIR",
+                                FieldSemantics = $"RASTER|NTS_BUFFER0_REPAIR|SOURCE_CLUSTER={clusterId}|SOURCE=RAW_CONTOUR|REVIEW_REQUIRED=1",
+                                WorkStatus = EngineeringWorkStatus.Existing,
+                                IsVisible = true
+                            };
+                            foreach (var point in repair.Coordinates)
+                            {
+                                repairEntity.Points.Add((point.X, point.Y));
+                                repairEntity.PointZ.Add(0.0);
+                            }
+                            project.CadEntities.Add(repairEntity);
+                            added++;
+                        }
+                    }
 
                     // Геометрическая гипотеза: если контур близок к прямоугольнику,
                     // сохраняем отдельный альтернативный кандидат для визуальной проверки.
