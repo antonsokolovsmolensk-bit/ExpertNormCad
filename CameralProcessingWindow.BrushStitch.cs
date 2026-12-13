@@ -90,7 +90,7 @@ namespace ExpertNormCAD
                 var btnVision = new Button
                 {
                     Name = "BtnCamVisionUnderlay",
-                    Content = "🛰 Оцифровка космоса (рамка)",
+                    Content = "① Этап 1 — растительность",
                     Background = new SolidColorBrush(Color.FromRgb(14, 116, 144)),
                     Foreground = Brushes.White,
                     FontWeight = FontWeights.SemiBold,
