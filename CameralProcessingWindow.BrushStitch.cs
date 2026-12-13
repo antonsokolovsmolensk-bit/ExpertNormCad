@@ -20,6 +20,8 @@ namespace ExpertNormCAD
 
         private bool _isVisionBoxSelectMode;
         private (double X, double Y)? _visionBoxCorner1;
+        private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
+        private SKBitmap? _lastVisionRaster;
         private int _pencilStepFilter = 1; // 1 = Бордюры, 2 = Дороги/Плитка, 3 = Дома/Гаражи, 4 = Заборы/Сети
         private Button? _btnPencilStepMode;
 
@@ -88,6 +90,20 @@ namespace ExpertNormCAD
                 };
                 btnVision.Click += BtnCamVisionUnderlay_Click;
                 topPanel.Children.Insert(insertPos++, btnVision);
+
+                var btnResidual = new Button
+                {
+                    Name = "BtnCamVisionResidual",
+                    Content = "② Остаточные цвета",
+                    Background = new SolidColorBrush(Color.FromRgb(91, 65, 145)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Второй проход по тому же сохранённому фрагменту: зелёная маска первого этапа исключается, обрабатываются оставшиеся цвета. Первый слой сохраняется."
+                };
+                btnResidual.Click += BtnCamVisionResidual_Click;
+                topPanel.Children.Insert(insertPos++, btnResidual);
 
                 var btnAcceptVision = new Button
                 {
@@ -196,18 +212,25 @@ namespace ExpertNormCAD
                         return true;
                     }
 
+                    _lastVisionBoxBounds = (minE, minN, maxE, maxN);
+
                     if (CameralVisionEngine.SurveyPoints.Count == 0)
                         CameralVisionEngine.ExtractPointsFromProject(_project);
 
-                    // Резервный чистый снимок холста с временным скрытием всех векторных слоёв и пикетов
+                    // Один и тот же снимок используется обоими проходами: второй этап не
+                    // получает изменившийся после подгрузки тайлов фон и ту же рамку.
                     SKBitmap? fallbackClean = CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = fallbackClean?.Copy();
 
+                    PushCameralUndoState("Векторизация — этап 1: растительность");
                     var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
                         minE, minN, maxE, maxN,
                         _project,
                         CameralVisionEngine.SurveyPoints,
                         (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
-                        fallbackClean);
+                        fallbackClean,
+                        stage: UnderlayVisionGuideEngine.VectorizationStage.Vegetation);
 
                     fallbackClean?.Dispose();
                     _sceneCacheDirty = true;
@@ -426,6 +449,44 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
         }
 
+        private void BtnCamVisionResidual_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_lastVisionBoxBounds.HasValue)
+            {
+                SetProminentTrackHint("Сначала выполните этап 1: выберите рамку и получите зелёный слой.", false);
+                return;
+            }
+
+            var bounds = _lastVisionBoxBounds.Value;
+            if (CameralVisionEngine.SurveyPoints.Count == 0)
+                CameralVisionEngine.ExtractPointsFromProject(_project);
+
+            // Используем неизменённый снимок первого прохода. Если он недоступен,
+            // повторно захватываем ту же рамку из текущей чистой подложки.
+            SKBitmap? residualSource = _lastVisionRaster?.Copy()
+                ?? CaptureCleanUnderlayWithoutVectors(bounds.MinE, bounds.MinN, bounds.MaxE, bounds.MaxN);
+            if (residualSource == null)
+            {
+                SetProminentTrackHint("Не удалось восстановить исходный снимок первого этапа. Повторите этап 1.", false);
+                return;
+            }
+
+            PushCameralUndoState("Векторизация — этап 2: остаточные цвета");
+            var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
+                bounds.MinE, bounds.MinN, bounds.MaxE, bounds.MaxN,
+                _project,
+                CameralVisionEngine.SurveyPoints,
+                (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
+                residualSource,
+                stage: UnderlayVisionGuideEngine.VectorizationStage.ResidualColors);
+
+            residualSource.Dispose();
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+            SetProminentTrackHint($"② {res.Summary} Первый этап сохранён отдельным слоем.", false);
+        }
+
         private void BtnCamVisionPlay_Click(object sender, RoutedEventArgs e)
         {
             if (CameralVisionEngine.SurveyPoints.Count == 0)
@@ -458,6 +519,9 @@ namespace ExpertNormCAD
         private void BtnCamClearVision_Click(object sender, RoutedEventArgs e)
         {
             int removed = UnderlayVisionGuideEngine.ClearGuides(_project);
+            _lastVisionRaster?.Dispose();
+            _lastVisionRaster = null;
+            _lastVisionBoxBounds = null;
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             SetProminentTrackHint($"✖ Временные контуры и маркеры '?' удалены ({removed} шт.).", false);
