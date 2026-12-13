@@ -35,4 +35,15 @@
     <Folder Include="Parsers\" />
   </ItemGroup>
 
+
+  <ItemGroup>
+    <Content Include="Models\edge_detection_dexined_2024sep.onnx" Condition="Exists('Models\edge_detection_dexined_2024sep.onnx')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="Models\DexiNed-LICENSE.txt" Condition="Exists('Models\DexiNed-LICENSE.txt')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
 </Project>
