@@ -90,13 +90,13 @@ namespace ExpertNormCAD
                 var btnVision = new Button
                 {
                     Name = "BtnCamVisionUnderlay",
-                    Content = "① Этап 1 — растительность",
+                    Content = "① Цветовые группы: зелень",
                     Background = new SolidColorBrush(Color.FromRgb(14, 116, 144)),
                     Foreground = Brushes.White,
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(6, 4, 6, 4),
                     Margin = new Thickness(0, 0, 3, 0),
-                    ToolTip = "Выделите рамкой область текущей открытой подложки: получить предварительные контуры без подмены источника. Затем проверьте и примите их."
+                    ToolTip = "Первый цветовой проход: зелёная группа сегментируется на отдельные цветовые кластеры/слои. Затем выполните остаточные цвета; сравнивайте слои отдельно."
                 };
                 btnVision.Click += BtnCamVisionUnderlay_Click;
                 topPanel.Children.Insert(insertPos++, btnVision);
@@ -110,7 +110,7 @@ namespace ExpertNormCAD
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(6, 4, 6, 4),
                     Margin = new Thickness(0, 0, 3, 0),
-                    ToolTip = "Второй проход по тому же сохранённому фрагменту: зелёная маска первого этапа исключается, обрабатываются оставшиеся цвета. Первый слой сохраняется."
+                    ToolTip = "Второй цветовой проход по тому же фрагменту: зелёная группа исключается, каждый оставшийся цветовой кластер сохраняется в собственном слое. Первый проход не затрагивается."
                 };
                 btnResidual.Click += BtnCamVisionResidual_Click;
                 topPanel.Children.Insert(insertPos++, btnResidual);
@@ -463,7 +463,7 @@ namespace ExpertNormCAD
         {
             if (!_lastVisionBoxBounds.HasValue)
             {
-                SetProminentTrackHint("Сначала выполните этап 1: выберите рамку и получите зелёный слой.", false);
+                SetProminentTrackHint("Сначала выполните этап 1: выберите рамку и получите цветовые слои растительности.", false);
                 return;
             }
 
