@@ -45,7 +45,7 @@ namespace ExpertNormCAD.Engines
                 .Where(s => s.Color.Alpha > 0)
                 .ToList();
 
-            int built = 0, sidewalk = 0, pixelRejected = 0, geometryRejected = 0;
+            int built = 0, sidewalk = 0, roadCorridors = 0, pixelRejected = 0, geometryRejected = 0;
             var curbLines = new List<CadPolylineEntity>();
 
             // First build curb alignments: they define road/sidewalk boundaries and must not jump across carriageways.
@@ -128,12 +128,18 @@ namespace ExpertNormCAD.Engines
                     project.CadEntities.Add(polygon);
                     sidewalk++;
                 }
+                if (TryBuildCorridorCandidate(curbLines[i], curbLines[j], 2.0, 25.0,
+                    "Дороги_Асфальт_Кандидаты", "Автомобильная дорога", "ROAD_BETWEEN_CURBS", "ROAD_CORRIDOR", out var road))
+                {
+                    project.CadEntities.Add(road);
+                    roadCorridors++;
+                }
             }
 
             project.RebuildLayerStatesFromEntities();
             string summary =
                 $"Городская пиксельная автосборка: опорных точек {seeds.Count}; линий-кандидатов {built}; " +
-                $"полос тротуара-кандидатов {sidewalk}; отклонено связей по пикселям {pixelRejected}, " +
+                $"полос тротуара-кандидатов {sidewalk}; дорожных коридоров между бордюрами {roadCorridors}; отклонено связей по пикселям {pixelRejected}, " +
                 $"по геометрии {geometryRejected}. Исходные точки и ручные объекты не изменялись.";
             return new BuildReport(seeds.Count, built, sidewalk, pixelRejected, geometryRejected, summary);
         }
@@ -318,26 +324,34 @@ namespace ExpertNormCAD.Engines
 
         private static bool TryBuildSidewalkCandidate(CadPolylineEntity a, CadPolylineEntity b, out CadPolylineEntity polygon)
         {
+            return TryBuildCorridorCandidate(a, b, 0.6, 2.0, "Дороги_Тротуары_Кандидаты",
+                "Тротуар", "SIDEWALK_CANDIDATE", "BETWEEN_CURBS", out polygon);
+        }
+
+        private static bool TryBuildCorridorCandidate(CadPolylineEntity a, CadPolylineEntity b,
+            double minWidth, double maxWidth, string layer, string network, string material, string role,
+            out CadPolylineEntity polygon)
+        {
             polygon = new CadPolylineEntity();
             if (a.Points.Count < 2 || b.Points.Count < 2) return false;
             var a0 = a.Points[0]; var a1 = a.Points[^1];
             var b0 = b.Points[0]; var b1 = b.Points[^1];
             double la = Math.Sqrt(Math.Pow(a1.X - a0.X, 2) + Math.Pow(a1.Y - a0.Y, 2));
             double lb = Math.Sqrt(Math.Pow(b1.X - b0.X, 2) + Math.Pow(b1.Y - b0.Y, 2));
-            if (la < 2 || lb < 2) return false;
+            if (la < 2 || lb < 2 || Math.Min(la, lb) / Math.Max(la, lb) < 0.35) return false;
             double parallel = Math.Abs((a1.X-a0.X)*(b1.X-b0.X)+(a1.Y-a0.Y)*(b1.Y-b0.Y))/(la*lb);
             if (parallel < 0.94) return false;
             double d0 = PointSegmentDistance(b0.X,b0.Y,a0.X,a0.Y,a1.X,a1.Y);
             double d1 = PointSegmentDistance(b1.X,b1.Y,a0.X,a0.Y,a1.X,a1.Y);
             double width = (d0+d1)*0.5;
-            if (width < 0.6 || width > 2.0 || Math.Abs(d0-d1) > 0.8) return false;
+            if (width < minWidth || width > maxWidth || Math.Abs(d0-d1) > Math.Max(0.8, width*0.25)) return false;
             polygon = new CadPolylineEntity
             {
-                LayerName = "Дороги_Тротуары_Кандидаты",
-                NetworkType = "Тротуар",
-                Material = "SIDEWALK_CANDIDATE",
+                LayerName = layer,
+                NetworkType = network,
+                Material = material,
                 BlockName = OutputBlockName,
-                FieldSemantics = $"CITY_TOPOLOGY|BETWEEN_CURBS|WIDTH_M={width:F2}|REVIEW=1",
+                FieldSemantics = $"CITY_TOPOLOGY|{role}|WIDTH_M={width:F2}|REVIEW=1",
                 WorkStatus = EngineeringWorkStatus.Existing,
                 IsUserEdited = false
             };
