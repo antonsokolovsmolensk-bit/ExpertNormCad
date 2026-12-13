@@ -519,6 +519,12 @@ namespace ExpertNormCAD.Engines
                 geometryPriorityByCluster.Add(ownPriority);
             }
 
+            // Небольшой ореол вокруг сильной геометрии убирает цветовую бахрому
+            // на границах соседних кластеров. Размер ореола ограничен одним пикселем,
+            // чтобы не съедать самостоятельные близко расположенные объекты.
+            using var expandedGeometryPriority = new Mat();
+            Cv2.Dilate(globalGeometryPriority, expandedGeometryPriority, kernel);
+
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
                 using var clusterMask = new Mat();
@@ -531,7 +537,7 @@ namespace ExpertNormCAD.Engines
                 using var ownPriorityInverse = new Mat();
                 Cv2.BitwiseNot(geometryPriorityByCluster[clusterId], ownPriorityInverse);
                 using var competingPriority = new Mat();
-                Cv2.BitwiseAnd(globalGeometryPriority, ownPriorityInverse, competingPriority);
+                Cv2.BitwiseAnd(expandedGeometryPriority, ownPriorityInverse, competingPriority);
                 using var competingInverse = new Mat();
                 Cv2.BitwiseNot(competingPriority, competingInverse);
                 Cv2.BitwiseAnd(mask, competingInverse, mask);
