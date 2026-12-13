@@ -86,13 +86,13 @@
                 </WrapPanel>
                 <WrapPanel VerticalAlignment="Center">
                     <TextBlock Text="WGS84 bbox: запад" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <TextBox x:Name="CopernicusMinLonBox" Width="85" Text="37.0" Margin="0,0,8,5"/>
+                    <TextBox x:Name="CopernicusMinLonBox" Width="85" Text="" Margin="0,0,8,5"/>
                     <TextBlock Text="юг" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <TextBox x:Name="CopernicusMinLatBox" Width="85" Text="55.0" Margin="0,0,8,5"/>
+                    <TextBox x:Name="CopernicusMinLatBox" Width="85" Text="" Margin="0,0,8,5"/>
                     <TextBlock Text="восток" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <TextBox x:Name="CopernicusMaxLonBox" Width="85" Text="37.1" Margin="0,0,8,5"/>
+                    <TextBox x:Name="CopernicusMaxLonBox" Width="85" Text="" Margin="0,0,8,5"/>
                     <TextBlock Text="север" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <TextBox x:Name="CopernicusMaxLatBox" Width="85" Text="55.1" Margin="0,0,8,5"/>
+                    <TextBox x:Name="CopernicusMaxLatBox" Width="85" Text="" Margin="0,0,8,5"/>
                     <TextBlock Text="Пиксели" VerticalAlignment="Center" Margin="0,0,5,0"/>
                     <TextBox x:Name="CopernicusWidthBox" Width="65" Text="512" Margin="0,0,4,5"/>
                     <TextBlock Text="×" VerticalAlignment="Center"/>
