@@ -27,6 +27,57 @@ namespace ExpertNormCAD.Engines
         /// and snaps only to points carrying the winning code. Ambiguous or non-area codes
         /// are rejected so a line/point code cannot accidentally become a filled polygon.
         /// </summary>
+        private static bool IsValidSimpleRing(IReadOnlyList<Point2D> ring)
+        {
+            if (ring == null || ring.Count < 4) return false;
+            if (SmartGeometryEngine.Distance(ring[0], ring[^1]) > 1e-6) return false;
+
+            int edgeCount = ring.Count - 1;
+            double twiceArea = 0;
+            for (int i = 0; i < edgeCount; i++)
+            {
+                var a = ring[i];
+                var b = ring[i + 1];
+                if (!double.IsFinite(a.X) || !double.IsFinite(a.Y) ||
+                    !double.IsFinite(b.X) || !double.IsFinite(b.Y))
+                    return false;
+                twiceArea += a.X * b.Y - b.X * a.Y;
+            }
+            if (!double.IsFinite(twiceArea) || Math.Abs(twiceArea) <= 1e-8) return false;
+
+            const double epsilon = 1e-9;
+            static double Cross(Point2D a, Point2D b, Point2D c) =>
+                (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+            static bool OnSegment(Point2D a, Point2D b, Point2D p, double eps) =>
+                p.X >= Math.Min(a.X, b.X) - eps && p.X <= Math.Max(a.X, b.X) + eps &&
+                p.Y >= Math.Min(a.Y, b.Y) - eps && p.Y <= Math.Max(a.Y, b.Y) + eps;
+
+            static bool Intersects(Point2D a, Point2D b, Point2D c, Point2D d, double eps)
+            {
+                double abC = Cross(a, b, c), abD = Cross(a, b, d);
+                double cdA = Cross(c, d, a), cdB = Cross(c, d, b);
+                if (((abC > eps && abD < -eps) || (abC < -eps && abD > eps)) &&
+                    ((cdA > eps && cdB < -eps) || (cdA < -eps && cdB > eps)))
+                    return true;
+                return (Math.Abs(abC) <= eps && OnSegment(a, b, c, eps)) ||
+                       (Math.Abs(abD) <= eps && OnSegment(a, b, d, eps)) ||
+                       (Math.Abs(cdA) <= eps && OnSegment(c, d, a, eps)) ||
+                       (Math.Abs(cdB) <= eps && OnSegment(c, d, b, eps));
+            }
+
+            for (int i = 0; i < edgeCount; i++)
+            {
+                for (int j = i + 1; j < edgeCount; j++)
+                {
+                    // Consecutive edges, including the closing pair, share an allowed endpoint.
+                    if (j == i + 1 || (i == 0 && j == edgeCount - 1)) continue;
+                    if (Intersects(ring[i], ring[i + 1], ring[j], ring[j + 1], epsilon))
+                        return false;
+                }
+            }
+            return true;
+        }
+
         public static bool TryBind(
             IReadOnlyList<Point2D> rasterContour,
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
@@ -138,11 +189,13 @@ namespace ExpertNormCAD.Engines
             }
             catch
             {
-                // Keep the accepted raster geometry if topology repair cannot be completed.
-                coordinates = SmartGeometryEngine.EnsureClosed(snappedResult.Poly);
+                // An unrepairable polygon must remain a review candidate, not become CAD geometry.
+                return false;
             }
 
-            if (coordinates.Count < 4) return false;
+            // UntangleSimplePolygon has a bounded iteration guard. Verify its output rather
+            // than assuming that reaching the return statement means every crossing was fixed.
+            if (!IsValidSimpleRing(coordinates)) return false;
 
             var zValues = new List<double>(coordinates.Count);
             foreach (var vertex in coordinates)
