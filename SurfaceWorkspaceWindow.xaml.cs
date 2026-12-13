@@ -162,6 +162,94 @@ namespace ExpertNormCAD
             }
         }
 
+        private async void DownloadCopernicus_Click(object sender, RoutedEventArgs e)
+        {
+            string clientId = CopernicusClientIdBox.Text.Trim();
+            string clientSecret = CopernicusClientSecretBox.Password;
+            if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
+            {
+                MessageBox.Show("Введите OAuth Client ID и Client Secret вашего Copernicus Data Space аккаунта. Секрет не отправляйте в чат.",
+                    "Copernicus — авторизация", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                double minLon = ReadNumber(CopernicusMinLonBox.Text, "Западная долгота");
+                double minLat = ReadNumber(CopernicusMinLatBox.Text, "Южная широта");
+                double maxLon = ReadNumber(CopernicusMaxLonBox.Text, "Восточная долгота");
+                double maxLat = ReadNumber(CopernicusMaxLatBox.Text, "Северная широта");
+                if (!int.TryParse(CopernicusWidthBox.Text, out int width) ||
+                    !int.TryParse(CopernicusHeightBox.Text, out int height))
+                    throw new ArgumentException("Размер пиксельной сетки должен быть целым числом.");
+
+                var instance = CopernicusResolutionBox.SelectedIndex == 1
+                    ? CopernicusDemInstance.Glo30 : CopernicusDemInstance.Glo90;
+                var request = new CopernicusDemRequest(minLon, minLat, maxLon, maxLat,
+                    width, height, instance);
+                request.Validate();
+
+                var dlg = new SaveFileDialog
+                {
+                    Title = "Сохранить высотную сетку Copernicus",
+                    Filter = "GeoTIFF (*.tif)|*.tif",
+                    FileName = instance == CopernicusDemInstance.Glo30
+                        ? "Copernicus_GLO30.tif" : "Copernicus_GLO90.tif",
+                    AddExtension = true,
+                    DefaultExt = ".tif"
+                };
+                if (dlg.ShowDialog(this) != true) return;
+
+                DownloadCopernicusButtonState(false);
+                ProgressText.Text = "Copernicus: подключение к Data Space…";
+                var progress = new Progress<string>(message => ProgressText.Text = message);
+                try
+                {
+                    var client = new CopernicusDemClient();
+                    var result = await client.DownloadGeoTiffAsync(clientId, clientSecret,
+                        request, dlg.FileName, progress);
+                    ExternalDemInfo.Text =
+                        $"Copernicus {result.DemInstance}: {Path.GetFileName(result.GeoTiffPath)}; " +
+                        $"{result.Width}×{result.Height}; WGS84 bbox " +
+                        $"{result.MinLongitude:F6},{result.MinLatitude:F6} — " +
+                        $"{result.MaxLongitude:F6},{result.MaxLatitude:F6}; " +
+                        $"{result.VerticalDatum}. Метаданные: {Path.GetFileName(result.MetadataPath)}. " +
+                        "Это отдельный DSM-источник; он не смешивался с полевыми точками и DTM.";
+                    ProgressText.Text = "Copernicus: загрузка завершена. GeoTIFF сохранён; для включения в 3D нужна геопривязка и преобразование CRS проекта.";
+                }
+                finally
+                {
+                    CopernicusClientSecretBox.Clear();
+                    DownloadCopernicusButtonState(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                CopernicusClientSecretBox.Clear();
+                DownloadCopernicusButtonState(true);
+                ProgressText.Text = "Copernicus: загрузка не выполнена — " + ex.Message;
+                MessageBox.Show(ex.Message, "Ошибка Copernicus DEM", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void DownloadCopernicusButtonState(bool enabled)
+        {
+            foreach (var button in FindVisualChildren<System.Windows.Controls.Button>(this))
+                if (button.Content?.ToString()?.Contains("Загрузить GeoTIFF", StringComparison.Ordinal) == true)
+                    button.IsEnabled = enabled;
+        }
+
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+        {
+            int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+                if (child is T typed) yield return typed;
+                foreach (var nested in FindVisualChildren<T>(child)) yield return nested;
+            }
+        }
+
         private void ImportDem_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog
