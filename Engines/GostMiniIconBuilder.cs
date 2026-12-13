@@ -100,7 +100,7 @@ namespace ExpertNormCAD.Engines
                 Line(3, 11, 25, 11, 2.0); Line(3, 18, 25, 18, 2.0);
                 if (code == "ЛИВН_ДНО") Circle(14, 14, 2.3, true, 1.0);
             }
-            else if (code == "БЕТОН_БЛОК")
+            else if (code == "БЕТ_БЛОК")
             {
                 var block = new Rectangle { Width = 18, Height = 11, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
                 Canvas.SetLeft(block, 5); Canvas.SetTop(block, 9); c.Children.Add(block);
