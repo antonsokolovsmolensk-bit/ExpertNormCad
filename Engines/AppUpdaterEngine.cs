@@ -87,7 +87,7 @@ namespace ExpertNormCAD.Engines
                     return (false, null, "Некорректный формат версии в файле version.json.");
 
                 var localVer = GetCurrentAppVersion();
-                if (remoteVer > localVer)
+                if (CompareReleaseVersions(remoteVer, localVer) > 0)
                 {
                     return (true, manifest,
                         $"Доступна новая версия {manifest.Version} (текущая: {localVer.Major}.{localVer.Minor}.{localVer.Build}).");
@@ -162,7 +162,7 @@ namespace ExpertNormCAD.Engines
                 };
 
                 Version current = GetCurrentAppVersion();
-                if (remoteVersion > current)
+                if (CompareReleaseVersions(remoteVersion, current) > 0)
                     return (true, manifest, $"На GitHub доступна версия {remoteVersion} (установлена {current}).");
 
                 return (false, manifest, $"На GitHub опубликована версия {remoteVersion}; установлена актуальная версия {current}.");
@@ -210,6 +210,8 @@ namespace ExpertNormCAD.Engines
                     if (IsTrustedReleaseUrl(manifest.DeltaDownloadUrl) &&
                         IsTrustedReleaseUrl(manifest.DeltaManifestDownloadUrl))
                     {
+                      try
+                      {
                         string deltaManifestPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.json");
                         using var manifestResponse = await Http.GetAsync(manifest.DeltaManifestDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
                         manifestResponse.EnsureSuccessStatusCode();
@@ -256,6 +258,13 @@ namespace ExpertNormCAD.Engines
                             }
                             isDelta = true;
                         }
+                      }
+                      catch
+                      {
+                          // Повреждённая или недоступная delta не блокирует обновление: ниже скачается полный пакет.
+                          isDelta = false;
+                          filesToDelete.Clear();
+                      }
                     }
 
                     if (!isDelta)
