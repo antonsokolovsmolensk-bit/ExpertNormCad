@@ -412,7 +412,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <CheckBox x:Name="ChkShowAdminTablets" Content="Планшеты" IsChecked="False" Foreground="#FBBF24"
                                               FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="2,0,5,0"
                                               Checked="ChkShowAdminTablets_Changed" Unchecked="ChkShowAdminTablets_Changed"/>
-                                    <Button x:Name="BtnToggle3D" Content="3D: ВЫКЛ" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggle3D_Click"/>
+                                    <Button x:Name="BtnToggle3D" Content="3D: ВЫКЛ" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggle3D_Click" ToolTip="Включить объёмный вид. Для корректной высоты сначала постройте ЦММ или загрузите высотную поверхность."/>
                                     <Button x:Name="BtnMoveMediaPoint" Content="🧲 Двигать точку" Click="BtnMoveMediaPoint_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: захватить точку съёмки и перетащить/кликнуть на место по чертежу"/>
                                     <Button x:Name="BtnMoveMediaBatch" Content="🧲 Весь трек" Click="BtnMoveMediaBatch_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: сдвинуть весь массив съёмок объекта по 2 точкам"/>
                                     <Button x:Name="BtnCalibrateSatellite" Content="Привязать" Style="{StaticResource ModernButton}" Padding="6,4" FontSize="11" Margin="0,0,2,0" Click="BtnCalibrateSatellite_Click"/>
@@ -428,7 +428,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
                                     </ComboBox>
-                                    <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
+                                    <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click" ToolTip="Загрузить геопривязанное ортофото. Снимок даёт текстуру и контуры, но сам по себе не содержит достоверных высот."/>
                                     <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
                                     <Button x:Name="BtnCrossSection" Content="📏 Разрез" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Провести поперечник по 2 точкам и посмотреть реальный разрез земли и труб" Click="BtnCrossSection_Click"/>
                                     <Button x:Name="BtnDrawFragment3D" Content="🖍️ Фрагмент 3D" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Обвести карандашом произвольный участок в 2D для 3D-детализации из фото" Click="BtnDrawFragment3D_Click"/>
@@ -638,7 +638,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <WrapPanel Grid.Row="0" Margin="0,0,0,8">
-                            <Button Content="🏔 Построить ЦММ" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnBuildTerrain_Click" ToolTip="Облако точек с Z → фильтр выбросов → TIN Делоне → горизонтали 0,5/1/5 м → сетка отметок"/>
+                            <Button Content="🏔 Построить ЦММ" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnBuildTerrain_Click" ToolTip="Построить текущую ЦММ по точкам с высотами Z: проверка выбросов, TIN Делоне, горизонтали и сетка отметок. Перед запуском проверьте систему координат и единицы высот."/>
                             <Button Content="📐 Горизонтали в DXF" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportDxf_Click" ToolTip="Выгрузить построенные горизонтали полилиниями с высотой отметки"/>
                             <Button Content="📊 Сетка отметок в Excel" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportGrid_Click" ToolTip="Регулярная сетка отметок (DEM) в Excel"/>
                             <Button Content="🗺 Уклоны и сток в Excel" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainExportSlopes_Click" ToolTip="Карта уклонов и азимутов стока по ЦММ"/>
