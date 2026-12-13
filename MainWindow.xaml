@@ -684,6 +684,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <Button Content="🗺 Уклоны и сток в Excel" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainExportSlopes_Click" ToolTip="Карта уклонов и азимутов стока по ЦММ"/>
                             <Button Content="📋 Ведомость горизонталей" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainExportRegister_Click" ToolTip="Ведомость изолиний с длинами в Excel"/>
                             <Button Content="🔍 Диагностика данных" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainDiagnostics_Click" ToolTip="Проверить, что импортировано с отметками: слои, Z, точки, готовность к ЦММ"/>
+                            <Button Content="🔗 Сверка 2D ↔ 3D" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnRunSurfaceProjectAudit_Click" ToolTip="Проверить согласованность CAD-геометрии, входных отметок, DTM и DSM; исходные данные не изменяются"/>
                         </WrapPanel>
                         <TextBox x:Name="TxtTerrainSummary" Grid.Row="1" Background="#1C2026" Foreground="#F3F4F6" BorderBrush="#374151"
                                  Padding="12" FontSize="12" FontFamily="Consolas" TextWrapping="Wrap" IsReadOnly="True" AcceptsReturn="True"
