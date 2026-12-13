@@ -76,6 +76,29 @@ namespace ExpertNormCAD
         private CameralObjectInspectorWindow? _floatingInspector;
         private CameralSelectionWindow? _floatingSelection;
 
+        private void OpenLegendGroup_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not MenuItem menuItem || menuItem.Tag is not string target) return;
+            var parts = target.Split('|', 2);
+            if (parts.Length == 0 || string.IsNullOrWhiteSpace(parts[0])) return;
+
+            if (_floatingLegend == null || !_floatingLegend.IsLoaded)
+            {
+                _floatingLegend = new CameralLegendWindow { Owner = this };
+                var workArea = SystemParameters.WorkArea;
+                _floatingLegend.Left = Math.Max(workArea.Left, Math.Min(this.Left + 24, workArea.Right - 980));
+                _floatingLegend.Top = Math.Max(workArea.Top, Math.Min(this.Top + 40, workArea.Bottom - 560));
+                _floatingLegend.SymbolChosen += OnFloatingSymbolChosen;
+                _floatingLegend.Show();
+            }
+            else
+            {
+                _floatingLegend.Activate();
+            }
+
+            _floatingLegend.NavigateToSection(parts[0], parts.Length > 1 ? parts[1] : null);
+        }
+
         public void OpenFloatingWorkspaceWindows()
         {
             if (_floatingPalette == null || !_floatingPalette.IsLoaded)
