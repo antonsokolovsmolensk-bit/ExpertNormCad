@@ -532,6 +532,46 @@ namespace ExpertNormCAD.Engines
 
                     project.CadEntities.Add(ent);
                     added++;
+
+                    // Геометрическая гипотеза: если контур близок к прямоугольнику,
+                    // сохраняем отдельный альтернативный кандидат для визуальной проверки.
+                    // Исходный контур остаётся нетронутым; тип объекта не назначается.
+                    if (contour.Length >= 4)
+                    {
+                        var rotated = Cv2.MinAreaRect(contour.Select(p => new Point2f(p.X, p.Y)).ToArray());
+                        double rectArea = Math.Max(1.0, rotated.Size.Width * rotated.Size.Height);
+                        double rectangularity = Math.Abs(Cv2.ContourArea(contour)) / rectArea;
+                        double aspect = Math.Max(rotated.Size.Width, rotated.Size.Height) /
+                                        Math.Max(1.0, Math.Min(rotated.Size.Width, rotated.Size.Height));
+
+                        if (rectangularity >= 0.88 && aspect <= 12.0 &&
+                            rotated.Size.Width >= 4 && rotated.Size.Height >= 4)
+                        {
+                            var shape = new CadPolylineEntity
+                            {
+                                LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_SHAPES",
+                                NetworkType = "Кандидат геометрической фигуры — прямоугольник (проверить)",
+                                Material = "RASTER_SHAPE_CANDIDATE",
+                                BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_SHAPE_RECT",
+                                FieldSemantics = $"RASTER|SHAPE_CANDIDATE|RECT|RECTANGULARITY={rectangularity:F3}|SOURCE_CLUSTER={clusterId}",
+                                WorkStatus = EngineeringWorkStatus.Existing,
+                                IsVisible = true
+                            };
+                            foreach (var corner in rotated.Points())
+                            {
+                                var world = PixelToMsk(corner.X, corner.Y);
+                                shape.Points.Add((world.WX, world.WY));
+                                shape.PointZ.Add(0.0);
+                            }
+                            if (shape.Points.Count >= 4)
+                            {
+                                shape.Points.Add(shape.Points[0]);
+                                shape.PointZ.Add(0.0);
+                                project.CadEntities.Add(shape);
+                                added++;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -554,7 +594,8 @@ namespace ExpertNormCAD.Engines
             // Посадка на полевые точки выполняется только отдельной командой «Плей».
             var guides = project.CadEntities
                 .Where(e => (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                             e.BlockName.StartsWith(GuideBlockTag + "_STAGE_", StringComparison.Ordinal)) &&
+                             (e.BlockName.StartsWith(GuideBlockTag + "_STAGE_", StringComparison.Ordinal) &&
+                              !e.BlockName.Contains("_SHAPE_", StringComparison.Ordinal))) &&
                             string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
                 .ToList();
 
@@ -573,8 +614,8 @@ namespace ExpertNormCAD.Engines
         {
             string suffix = $"_STAGE_{(int)stage}";
             int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, GuideBlockTag + suffix, StringComparison.Ordinal) ||
-                string.Equals(e.LayerName, GuideLayerName + suffix, StringComparison.OrdinalIgnoreCase));
+                e.BlockName.StartsWith(GuideBlockTag + suffix, StringComparison.Ordinal) ||
+                e.LayerName.StartsWith(GuideLayerName + suffix, StringComparison.OrdinalIgnoreCase));
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
         }
