@@ -588,8 +588,7 @@ namespace ExpertNormCAD.Engines
                         {
                             using (var img = SKImage.FromBitmap(bmp))
                             using (var data = img.Encode(SKEncodedImageFormat.Png, 92))
-                            using (var fs = File.Create(localPath))
-                                data.SaveTo(fs);
+                                await tileStore.SaveTileAsync(provider, z, x, y, data.ToArray());
 
                             BitmapCache[key] = bmp;
                             LastSatelliteStatus = $"ОК (z={z})";
@@ -699,9 +698,7 @@ namespace ExpertNormCAD.Engines
 
                                         using var image = SKImage.FromBitmap(output);
                                         using var data = image.Encode(SKEncodedImageFormat.Png, 92);
-                                        string tempPath = path + ".tmp";
-                                        using (var fs = File.Create(tempPath)) data.SaveTo(fs);
-                                        File.Move(tempPath, path, true);
+                                        await tileStore.SaveTileAsync(provider, zoom, tx, ty, data.ToArray(), cancellationToken);
                                         ok = true;
                                     }
                                     finally { merged?.Dispose(); }
