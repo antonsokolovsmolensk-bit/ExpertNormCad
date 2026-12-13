@@ -44,7 +44,7 @@ namespace ExpertNormCAD.Engines
 
             using var raster = cached.Bitmap;
             var result = ExtractRoofsInsideMskBox(
-                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
+                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue, snapToSurveyRadiusM);
             string summary = $"{result.Summary} Источник: {cached.Summary}";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return result with { UsedZoom = cached.UsedZoom, Summary = summary };
@@ -72,15 +72,25 @@ namespace ExpertNormCAD.Engines
             List<(double X, double Y)> contour,
             List<FieldSurveyPoint> surveyPts,
             bool isClosedBuilding,
-            double maxSnapDist)
+            double maxSnapDist,
+            out int matchedAnchors)
         {
             var res = contour.ToList();
-            if (surveyPts.Count == 0 || res.Count < 2) return res;
+            matchedAnchors = 0;
+            if (res.Count < 2 || !double.IsFinite(maxSnapDist) || maxSnapDist <= 0) return res;
+
+            surveyPts = surveyPts.Where(p => p != null && !p.IsOutlier &&
+                double.IsFinite(p.X) && double.IsFinite(p.Y)).ToList();
+            if (surveyPts.Count == 0) return res;
+            bool isClosed = res.Count > 2 &&
+                Math.Abs(res[0].X - res[^1].X) <= 1e-6 &&
+                Math.Abs(res[0].Y - res[^1].Y) <= 1e-6;
+            int vertexCount = isClosed ? res.Count - 1 : res.Count;
 
             var anchors = new List<(int VertexIdx, Point2D Src, Point2D Dst)>();
             var usedPts = new HashSet<FieldSurveyPoint>();
 
-            for (int i = 0; i < res.Count; i++)
+            for (int i = 0; i < vertexCount; i++)
             {
                 var v = new Point2D(res[i].X, res[i].Y);
                 var best = surveyPts
@@ -121,6 +131,8 @@ namespace ExpertNormCAD.Engines
 
             foreach (var anc in anchors)
                 res[anc.VertexIdx] = (anc.Dst.X, anc.Dst.Y);
+            matchedAnchors = anchors.Count;
+            if (isClosed && res.Count > 1) res[^1] = res[0];
 
             return res;
         }
@@ -350,7 +362,8 @@ namespace ExpertNormCAD.Engines
             double maxN,
             UnifiedProjectModel project,
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
-            int maxRoofs = int.MaxValue)
+            int maxRoofs = int.MaxValue,
+            double snapToSurveyRadiusM = 4.0)
         {
             ClearGuides(project);
 
@@ -465,6 +478,7 @@ namespace ExpertNormCAD.Engines
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
             int added = 0;
+            int matchedSurveyPoints = 0;
             int contoursSeen = 0;
             int smallContoursRetained = 0;
             double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
@@ -534,6 +548,16 @@ namespace ExpertNormCAD.Engines
 
                     if (poly.Count < 4) continue;
 
+                    // Pixel-derived contour vertices are anchored to nearby non-outlier
+                    // field survey points. The measured coordinates remain authoritative;
+                    // only contour vertices within the configured snap radius are adjusted.
+                    var fitted = FitContourToSurveyPoints(
+                        poly.Select(p => (p.X, p.Y)).ToList(),
+                        surveyPoints.ToList(), isClosedBuilding: false,
+                        maxSnapDist: snapToSurveyRadiusM, out int matchedOnContour);
+                    matchedSurveyPoints += matchedOnContour;
+                    poly = fitted.Select(p => new Point2D(p.X, p.Y)).ToList();
+
                     // Все результаты остаются временными кандидатами для визуальной проверки.
                     // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
                     var ent = new CadPolylineEntity
@@ -563,10 +587,11 @@ namespace ExpertNormCAD.Engines
 
             string summary =
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
+                $"кандидатов {added}; привязано вершин к полевым точкам {matchedSurveyPoints}; " +
+                $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
                 $"фрагментов менее 0,25 м² сохранено {smallContoursRetained}; прозрачных пикселей мозаики исключено {transparentPixels}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
-            return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
+            return new UnderlayAnalysisResult(added, matchedSurveyPoints, 0, 0, summary);
         }
 
         
