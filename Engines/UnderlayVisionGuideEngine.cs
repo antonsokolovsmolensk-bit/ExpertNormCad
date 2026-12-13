@@ -158,7 +158,7 @@ namespace ExpertNormCAD.Engines
                     NetworkType = binding.Type.NetworkType,
                     Material = binding.Type.NormalizedCode,
                     BlockName = "USER_STITCHED",
-                    FieldSemantics = $"PLAY|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|PTS={binding.NearbyPointCount}|SNAPPED={binding.SnappedVertices}",
+                    FieldSemantics = $"PLAY|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|FIELD={binding.Type.ExtractedSemantics}|PTS={binding.NearbyPointCount}|SNAPPED={binding.SnappedVertices}",
                     WorkStatus = EngineeringWorkStatus.Existing,
                     IsEngineeringNetwork = binding.Type.IsEngineeringNetwork,
                     IsUserEdited = true
