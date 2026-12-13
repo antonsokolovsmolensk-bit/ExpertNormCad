@@ -1036,8 +1036,8 @@ namespace ExpertNormCAD
             if (BtnToggleNodeEdit != null) BtnToggleNodeEdit.Content = "🧲 Узлы: ВКЛ";
             TxtStatus.Text =
                 $"Для ручной проверки отмечено контуров: {marked}. " +
-                "Используйте «Узлы» для правки вершин, «Обрезку» для отсечения ошибочных фрагментов, " +
-                "«Полилинию» для ручной дорисовки. Новая геометрия остаётся в 2D и не запускает CMM.";
+                "Используйте «Узлы» для правки вершин, «Обрезку» для снятия крайнего сегмента, " +
+                "«Ручной 2D-контур» для дорисовки закрытых помехами участков. Новая геометрия остаётся в 2D и не запускает CMM.";
             CadCanvas?.InvalidateVisual();
         }
 
@@ -10141,7 +10141,14 @@ namespace ExpertNormCAD
                 if (!_project.Is3DViewMode && _toolMode == CanvasToolMode.TrimEntity)
                 {
                     SelectEntityAtScreenPoint((float)pos.X, (float)pos.Y);
-                    if (_selectedEntity != null && _selectedEntity.Points.Count > 2) { _selectedEntity.Points.RemoveAt(_selectedEntity.Points.Count - 1); ShowEntityBanner(_selectedEntity); CadCanvas.InvalidateVisual(); }
+                    if (_selectedEntity != null && _selectedEntity.Points.Count > 2)
+                    {
+                        PushUndo("Обрезка крайнего сегмента");
+                        _selectedEntity.Points.RemoveAt(_selectedEntity.Points.Count - 1);
+                        _selectedEntity.IsUserEdited = true;
+                        ShowEntityBanner(_selectedEntity);
+                        CadCanvas.InvalidateVisual();
+                    }
                     _toolMode = CanvasToolMode.None; return;
                 }
                 if (_calibrateStep == 1) { _calibPoint1 = (wx, wy); _calibrateStep = 2; BtnCalibrateSatellite.Content = "2) Клик на DWG..."; return; }
