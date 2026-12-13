@@ -8999,6 +8999,15 @@ namespace ExpertNormCAD
             return t.Contains("рельеф") || l.Contains("рельеф") || l.Contains("горизонт") || l.Contains("отметк") || l.Contains("пикет") || l.Contains("поверхн") || l.Contains("relief") || l.Contains("contour");
         }
 
+        private static bool HasUsableEntityElevation(CadPolylineEntity ent, int idx)
+        {
+            if (idx < 0 || idx >= ent.PointZ.Count) return false;
+            double z = ent.PointZ[idx];
+            if (!double.IsFinite(z) || z >= 800.0) return false;
+            if (z > 0.5) return true; // backward compatibility for older imported projects
+            return z >= 0.0 && idx < ent.PointZIsExplicit.Count && ent.PointZIsExplicit[idx];
+        }
+
         private void ComputeBaseElevationZ()
         {
             if (_terrainResult?.Surface != null)
@@ -9012,7 +9021,7 @@ namespace ExpertNormCAD
             {
                 if (!IsTerrainOrReliefLayer(ent)) continue;
                 for (int i = 0; i < ent.Points.Count && i < ent.PointZ.Count; i++)
-                    if (ent.PointZ[i] > 0.5 && ent.PointZ[i] < 800.0) rawPoints.Add((ent.Points[i].X, ent.Points[i].Y, ent.PointZ[i]));
+                    if (HasUsableEntityElevation(ent, i)) rawPoints.Add((ent.Points[i].X, ent.Points[i].Y, ent.PointZ[i]));
             }
             if (rawPoints.Count == 0) { _baseElevationZ = 0.0; return; }
             var sortedZ = rawPoints.Select(p => p.Z).OrderBy(z => z).ToList();
@@ -9059,17 +9068,17 @@ namespace ExpertNormCAD
         private double GetVertexGroundZ(CadPolylineEntity ent, int idx)
         {
             if (idx < 0 || idx >= ent.Points.Count) return 0.0;
-            if (IsTerrainOrReliefLayer(ent) && idx < ent.PointZ.Count && ent.PointZ[idx] > 0.5 && ent.PointZ[idx] < 800.0)
+            if (IsTerrainOrReliefLayer(ent) && HasUsableEntityElevation(ent, idx))
                 return ent.PointZ[idx] - _baseElevationZ;
 
             if (ent.IsEngineeringNetwork && ent.PointZ.Count == ent.Points.Count)
             {
                 double zStart = ent.PointZ.First();
                 double zEnd = ent.PointZ.Last();
-                bool hasStart = zStart > 0.5 && zStart < 800.0;
-                bool hasEnd = zEnd > 0.5 && zEnd < 800.0;
+                bool hasStart = HasUsableEntityElevation(ent, 0);
+                bool hasEnd = HasUsableEntityElevation(ent, ent.PointZ.Count - 1);
                 double terrainAtPt = SampleTerrainGridZ(ent.Points[idx].X, ent.Points[idx].Y);
-                if (ent.PointZ[idx] > 0.5 && ent.PointZ[idx] < 800.0 && Math.Abs(ent.PointZ[idx] - terrainAtPt) < 12.0)
+                if (HasUsableEntityElevation(ent, idx) && Math.Abs(ent.PointZ[idx] - terrainAtPt) < 12.0)
                     return ent.PointZ[idx] - _baseElevationZ;
 
                 if (hasStart && hasEnd && ent.Points.Count > 2)
