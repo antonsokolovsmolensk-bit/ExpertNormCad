@@ -276,6 +276,13 @@ namespace ExpertNormCAD
             _project = project;
             _onProjectUpdated = onProjectUpdated;
 
+            // Сохраняем выбранный в главном окне источник спутника, не переключаем провайдера при открытии камеральки.
+            var providerItem = CmbCamSatelliteProvider.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag?.ToString(),
+                    GeoAndRasterEngine.CurrentProvider.ToString(), StringComparison.OrdinalIgnoreCase));
+            if (providerItem != null)
+                CmbCamSatelliteProvider.SelectedItem = providerItem;
+
             LstCodePresets.ItemsSource = CameralVisionEngine.StandardPresets;
             _activePreset = CameralVisionEngine.StandardPresets.First(p => p.Code == "БР");
             LstCodePresets.SelectedItem = _activePreset;

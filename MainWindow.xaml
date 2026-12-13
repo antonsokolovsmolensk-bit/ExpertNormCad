@@ -420,8 +420,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <Button x:Name="BtnCalibrateSatellite" Content="Привязать" Style="{StaticResource ModernButton}" Padding="6,4" FontSize="11" Margin="0,0,2,0" Click="BtnCalibrateSatellite_Click"/>
                                     <Button x:Name="BtnResetSatelliteShift" Content="↺" Style="{StaticResource ModernButton}" Padding="5,4" Margin="0,0,4,0" ToolTip="Сбросить сдвиг спутника" Click="BtnResetSatelliteShift_Click"/>
                                     <CheckBox x:Name="ChkSatelliteBoundaryOnly" Content="По границе" IsChecked="True" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" Checked="LayerCheckBox_Changed" Unchecked="LayerCheckBox_Changed"/>
-                                    <ComboBox x:Name="CmbSatelliteProvider" Width="112" Margin="0,0,4,0" VerticalContentAlignment="Center" SelectionChanged="CmbSatelliteProvider_SelectionChanged">
-                                        <ComboBoxItem Content="Яндекс Гибрид" Tag="YandexHybrid" IsSelected="True" Visibility="Collapsed"/>
+                                    <ComboBox x:Name="CmbSatelliteProvider" Width="112" Margin="0,0,4,0" VerticalContentAlignment="Center" SelectionChanged="CmbSatelliteProvider_SelectionChanged" Visibility="Collapsed">
+                                        <ComboBoxItem Content="Яндекс Гибрид" Tag="YandexHybrid" IsSelected="True"/>
                                         <ComboBoxItem Content="— не показывать —" Tag="None"/>
                                 <ComboBoxItem Content="Яндекс Спутник" Tag="YandexSatellite"/>
                                         <ComboBoxItem Content="Google Гибрид" Tag="GoogleHybrid"/>
@@ -430,9 +430,9 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
                                     </ComboBox>
-                                    <ComboBox x:Name="CmbSatelliteDownloadZoom" Width="58" Margin="0,0,3,0"
+                                    <ComboBox x:Name="CmbSatelliteDownloadZoom" Width="58" Margin="0,0,3,0" Visibility="Collapsed"
                                               ToolTip="Уровень детализации для полной загрузки области">
-                                        <ComboBoxItem Content="Z17" Tag="17" Visibility="Collapsed"/>
+                                        <ComboBoxItem Content="Z17" Tag="17"/>
                                         <ComboBoxItem Content="Z20" Tag="20"/>
                                         <ComboBoxItem Content="Z21" Tag="21" IsSelected="True"/>
                                     </ComboBox>
