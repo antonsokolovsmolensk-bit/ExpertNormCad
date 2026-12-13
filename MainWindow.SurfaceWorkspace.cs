@@ -35,9 +35,9 @@ namespace ExpertNormCAD
                     }),
                 result =>
                 {
-                    _surfaceDsmRaster = result.Dsm;
-                    _surfaceDtmRaster = result.Dtm;
-                    if (_surfaceDtmRaster != null)
+                    if (result.Dsm != null) _surfaceDsmRaster = result.Dsm;
+                    if (result.Dtm != null) _surfaceDtmRaster = result.Dtm;
+                    if (result.Dtm != null)
                     {
                         _terrainGrid.Clear();
                         ComputeBaseElevationZ();
@@ -51,7 +51,9 @@ namespace ExpertNormCAD
                     {
                         TxtStatus.Text =
                             $"DSM построена ({_surfaceDsmRaster?.Columns ?? 0}×{_surfaceDsmRaster?.Rows ?? 0}), " +
-                            "но DTM не подключена: назначьте проверенные точки Ground и перестройте поверхность.";
+                            (_surfaceDtmRaster == null
+                                ? "но DTM пока не построена: назначьте проверенные точки Ground и перестройте поверхность."
+                                : "новая DTM не построена; ранее подключённая DTM сохранена в 3D-сцене.");
                     }
                 })
             { Owner = this };
