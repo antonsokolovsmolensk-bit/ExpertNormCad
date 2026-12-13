@@ -85,6 +85,7 @@
                             ToolTip="Запросить Copernicus DEM через официальный Sentinel Hub Process API. Учётные данные не сохраняются."/>
                 </WrapPanel>
                 <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="Запас, м" VerticalAlignment="Center" Margin="8,0,4,0"/><TextBox x:Name="CopernicusMarginBox" Width="55" Text="50" Margin="0,0,8,5"/>
                     <Button Content="Автообласть по точкам проекта" Click="AutoCopernicusBounds_Click"
                             Background="#164E63" BorderBrush="#22D3EE" ToolTip="Рассчитать WGS84 bbox из координат точек текущего рабочего набора MSK-25 с заданным запасом."/>
                     <TextBlock Text="WGS84 bbox: запад" VerticalAlignment="Center" Margin="0,0,5,0"/>
