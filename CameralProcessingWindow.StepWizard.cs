@@ -156,7 +156,7 @@ namespace ExpertNormCAD
                         NetworkType = binding.Type.NetworkType,
                         Material = binding.Type.NormalizedCode,
                         BlockName = stageTag,
-                        FieldSemantics = $"STAGE={stageTag}|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|SNAPPED={binding.SnappedVertices}|ANCHORS={binding.AnchorPoints.Count}",
+                        FieldSemantics = $"STAGE={stageTag}|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|FIELD={binding.Type.ExtractedSemantics}|SNAPPED={binding.SnappedVertices}|ANCHORS={binding.AnchorPoints.Count}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsEngineeringNetwork = binding.Type.IsEngineeringNetwork,
                         IsUserEdited = true
