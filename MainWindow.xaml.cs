@@ -823,6 +823,51 @@ namespace ExpertNormCAD
             }
         }
 
+        private void BtnVectorizeSatelliteArea_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Векторизация спутника", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+
+            try
+            {
+                if (CameralVisionEngine.SurveyPoints.Count == 0)
+                    CameralVisionEngine.ExtractPointsFromProject(_project);
+
+                var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                    minE, minN, maxE, maxN, _project,
+                    CameralVisionEngine.SurveyPoints,
+                    GeoAndRasterEngine.Msk25ToWgs84);
+
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+
+                if (result.ContoursDetected == 0)
+                    MessageBox.Show(this, result.Summary, "Векторизация спутника",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                else
+                    MessageBox.Show(this,
+                        $"По локальному спутниковому кэшу создано кандидатов: {result.ContoursDetected}.\n" +
+                        $"Использован уровень: Z{result.UsedZoom}.\n" +
+                        "Контуры оставлены во временном слое для просмотра; автоматическое принятие и шумоподавление не выполняются.",
+                        "Векторизация спутника", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка векторизации спутника",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
         {
             bool on = FieldMediaDragController.ToolMode == MediaMoveToolMode.MoveSinglePoint;
