@@ -9891,16 +9891,22 @@ namespace ExpertNormCAD
                     double e0 = minE + ix * dE, e1 = e0 + dE;
                     double n0 = minN + iy * dN, n1 = n0 + dN;
                     double z00, z10, z11, z01;
-                    bool valid = hasModelBounds
-                        ? _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n0, out z00) &&
-                          _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n0, out z10) &&
-                          _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n1, out z11) &&
-                          _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n1, out z01)
-                        : TrySampleLegacySurface(e0, n0, out z00) &&
-                          TrySampleLegacySurface(e1, n0, out z10) &&
-                          TrySampleLegacySurface(e1, n1, out z11) &&
-                          TrySampleLegacySurface(e0, n1, out z01);
-                    if (!valid) continue;
+                    bool v00, v10, v11, v01;
+                    if (hasModelBounds)
+                    {
+                        v00 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n0, out z00);
+                        v10 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n0, out z10);
+                        v11 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n1, out z11);
+                        v01 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n1, out z01);
+                    }
+                    else
+                    {
+                        v00 = TrySampleLegacySurface(e0, n0, out z00);
+                        v10 = TrySampleLegacySurface(e1, n0, out z10);
+                        v11 = TrySampleLegacySurface(e1, n1, out z11);
+                        v01 = TrySampleLegacySurface(e0, n1, out z01);
+                    }
+                    if (!(v00 && v10 && v11 && v01)) continue;
                     var s00 = WorldToScreen(e0, n0, z00 - _baseElevationZ);
                     var s10 = WorldToScreen(e1, n0, z10 - _baseElevationZ);
                     var s11 = WorldToScreen(e1, n1, z11 - _baseElevationZ);
