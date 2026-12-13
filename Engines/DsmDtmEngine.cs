@@ -118,6 +118,9 @@ namespace ExpertNormCAD.Engines
         public IReadOnlyList<SurfaceObservation> SuspectedOutliers { get; init; } = Array.Empty<SurfaceObservation>();
         public SurfaceRaster? Dsm { get; init; }
         public SurfaceRaster? Dtm { get; init; }
+        /// <summary>Точная триангулированная модель грунта; растр DTM остаётся экспортным представлением.</summary>
+        public TerrainSurface? DtmTin { get; init; }
+        public int GroundTinTriangleCount => DtmTin?.TriangleCount ?? 0;
         public int GroundPointCount { get; init; }
         public int AboveGroundPointCount { get; init; }
         public int UnclassifiedPointCount { get; init; }
@@ -195,15 +198,41 @@ namespace ExpertNormCAD.Engines
             var dsm = BuildGrid(accepted, options);
             var ground = accepted.Where(p => p.Class == SurfacePointClass.Ground).ToList();
             SurfaceRaster? dtm = null;
+            TerrainSurface? dtmTin = null;
             if (ground.Count >= 3)
             {
-                progress?.Report("Построение DTM только по точкам, явно отмеченным как грунт...");
+                progress?.Report("Построение DTM: растр для обмена и TIN для точной геометрии...");
                 dtm = BuildGrid(ground, options);
+
+                // Collapse only coincident plan coordinates. Keep the median elevation at
+                // each XY so duplicate observations do not create zero-area TIN facets.
+                var tinPoints = ground
+                    .GroupBy(p => ((long)Math.Round(p.X * 1000.0), (long)Math.Round(p.Y * 1000.0)))
+                    .Select(g =>
+                    {
+                        var orderedZ = g.Select(p => p.Z).OrderBy(z => z).ToArray();
+                        double z = orderedZ[orderedZ.Length / 2];
+                        var first = g.First();
+                        return new TerrainPoint(first.X, first.Y, z, "Ground", first.Source);
+                    })
+                    .ToList();
+
+                if (tinPoints.Count >= 3)
+                {
+                    progress?.Report($"Триангуляция грунтовых точек Делоне: {tinPoints.Count:N0}...");
+                    var triangles = Delaunay.Build(tinPoints);
+                    if (triangles.Count > 0)
+                    {
+                        dtmTin = new TerrainSurface(tinPoints, triangles);
+                        dtmTin.BuildDem(options.CellSize);
+                    }
+                }
             }
             else progress?.Report("Недостаточно классифицированных грунтовых точек: DTM пока не строится.");
             return new DsmDtmBuildResult
             {
                 Original = original, SuspectedOutliers = suspects, Dsm = dsm, Dtm = dtm,
+                DtmTin = dtmTin,
                 GroundPointCount = ground.Count,
                 AboveGroundPointCount = accepted.Count(p => p.Class == SurfacePointClass.AboveGround),
                 UnclassifiedPointCount = accepted.Count(p => p.Class == SurfacePointClass.Unknown)
