@@ -9018,6 +9018,17 @@ namespace ExpertNormCAD
 
         private void ComputeBaseElevationZ()
         {
+            if (_surfaceDtmRaster != null)
+            {
+                var values = _surfaceDtmRaster.Values.Cast<double>()
+                    .Where(z => double.IsFinite(z) && z != _surfaceDtmRaster.NoDataValue)
+                    .OrderBy(z => z).ToList();
+                if (values.Count > 0)
+                {
+                    _baseElevationZ = values[values.Count / 2];
+                    return;
+                }
+            }
             if (_terrainResult?.Surface != null)
             {
                 _baseElevationZ = _terrainResult.Surface.MedianZ;
@@ -9050,6 +9061,8 @@ namespace ExpertNormCAD
 
         private double SampleTerrainGridZ(double wx, double wy)
         {
+            if (_surfaceDtmRaster != null && _surfaceDtmRaster.TrySample(wx, wy, out double dtmZ))
+                return dtmZ;
             if (_terrainResult?.Surface != null) return _terrainResult.Surface.SampleZ(wx, wy);
             if (_terrainGrid.Count == 0) return _baseElevationZ;
             double fx = wx / TerrainCellSize - 0.5, fy = wy / TerrainCellSize - 0.5;
