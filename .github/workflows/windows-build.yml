@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/robust-satellite-vectorization
+      - feature/dsm-dtm-workspace-ui
   pull_request:
     branches:
       - main

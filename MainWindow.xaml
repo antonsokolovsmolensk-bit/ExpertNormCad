@@ -638,6 +638,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Button Content="🧩 DSM / DTM" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnOpenSurfaceWorkspace_Click" ToolTip="Открыть рабочую поверхность: взять высотные точки из текущего DXF/DWG, добавить XYZ/CSV, классифицировать Ground/AboveGround/Unknown, построить и экспортировать DSM/DTM отдельно от существующей ЦММ."/>
                             <Button Content="🏔 Построить ЦММ" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnBuildTerrain_Click" ToolTip="Построить текущую ЦММ по точкам с высотами Z: проверка выбросов, TIN Делоне, горизонтали и сетка отметок. Перед запуском проверьте систему координат и единицы высот."/>
                             <Button Content="📐 Горизонтали в DXF" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportDxf_Click" ToolTip="Выгрузить построенные горизонтали полилиниями с высотой отметки"/>
                             <Button Content="📊 Сетка отметок в Excel" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportGrid_Click" ToolTip="Регулярная сетка отметок (DEM) в Excel"/>
@@ -666,6 +667,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 <Button Content="✅ Применить вариант" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnApplySelectedVariant_Click"/>
                                 <Button Content="✏️ Редактор трассы/профиля" Style="{StaticResource PrimaryButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRoadEditor_Click"/>
                                 <Button Content="🔀 Перекладка сетей" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRelocationWindow_Click"/>
+                                <Button Content="☑️ Экспорт по слоям…" Style="{StaticResource PrimaryButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportSelectedLayers_Click" ToolTip="Выбрать галочками слои, точки и подписи для отдельного DXF — исходные данные проекта не меняются."/>
                                 <Button Content="📦 Экспорт DXF / DWG / PDF" Style="{StaticResource AccentGreenButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportGostCad_Click"/>
                                 <Button Content="📤 Экспорт проекта (DXF/PDF)" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportProjectRoad_Click"/>
                                 <Button Content="📐 Коридор по границе" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnCorridorFromBoundary_Click"/>

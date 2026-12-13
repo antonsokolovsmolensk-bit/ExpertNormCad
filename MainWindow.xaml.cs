@@ -5220,6 +5220,12 @@ namespace ExpertNormCAD
             CadCanvas?.InvalidateVisual();
         }
 
+        private void BtnExportSelectedLayers_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new ProjectLayerExportWindow(_project) { Owner = this };
+            window.ShowDialog();
+        }
+
         private void BtnExportGostCad_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Microsoft.Win32.SaveFileDialog
@@ -5820,6 +5826,32 @@ namespace ExpertNormCAD
             btnCancel.Click += (_, _) => dlg.DialogResult = false;
 
             return dlg.ShowDialog() == true;
+        }
+
+        private void BtnOpenSurfaceWorkspace_Click(object sender, RoutedEventArgs e)
+        {
+            // Передаём в отдельное окно копию видимых высотных вершин. Исходные DXF/DWG
+            // и существующая ЦММ не меняются; классификация выполняется только в рабочем наборе.
+            var window = new SurfaceWorkspaceWindow(() =>
+                _project.CadEntities
+                    .Where(entity => entity != null && entity.IsVisible)
+                    .SelectMany(entity =>
+                    {
+                        int count = Math.Min(entity.Points.Count, entity.PointZ.Count);
+                        return Enumerable.Range(0, count)
+                            .Where(i => double.IsFinite(entity.Points[i].X) &&
+                                        double.IsFinite(entity.Points[i].Y) &&
+                                        double.IsFinite(entity.PointZ[i]) &&
+                                        Math.Abs(entity.PointZ[i]) > 1e-6)
+                            .Select(i => new SurfaceObservation(
+                                entity.Points[i].X,
+                                entity.Points[i].Y,
+                                entity.PointZ[i],
+                                SurfacePointClass.Unknown,
+                                $"{entity.SourceFileName} | {entity.LayerName}"));
+                    }))
+            { Owner = this };
+            window.ShowDialog();
         }
 
         private async void BtnBuildTerrain_Click(object sender, RoutedEventArgs e)

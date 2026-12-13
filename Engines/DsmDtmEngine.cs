@@ -160,6 +160,8 @@ namespace ExpertNormCAD.Engines
             var suspects = FindSuspectedOutliers(original, options);
             var suspectSet = new HashSet<SurfaceObservation>(suspects);
             var accepted = original.Where(p => !suspectSet.Contains(p)).ToList();
+            if (accepted.Count < 3)
+                throw new InvalidOperationException("После исключения подозрительных выбросов осталось меньше трёх точек. Проверьте классификацию и ослабьте параметры фильтра.");
             progress?.Report("Построение DSM по всем классам высотных точек...");
             var dsm = BuildGrid(accepted, options);
             var ground = accepted.Where(p => p.Class == SurfacePointClass.Ground).ToList();
