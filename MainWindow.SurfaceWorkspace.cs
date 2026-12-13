@@ -8,9 +8,8 @@ namespace ExpertNormCAD
 {
     public partial class MainWindow
     {
-        private SurfaceRaster? _surfaceDtmRaster;
-        private SurfaceRaster? _surfaceDsmRaster;
-        private TerrainSurface? _surfaceDtmTin;
+        private readonly ProjectSurfaceModel _projectSurfaceModel = new();
+        private string _surface3DDisplayMode = "DTM";
 
         private static string SurfaceSourceLayerKey(string? source)
         {
@@ -88,31 +87,48 @@ namespace ExpertNormCAD
             },
             result =>
             {
-                if (result.Dsm != null) _surfaceDsmRaster = result.Dsm;
+                _projectSurfaceModel.Apply(result);
                 if (result.Dtm != null)
                 {
-                    _surfaceDtmRaster = result.Dtm;
-                    _surfaceDtmTin = result.DtmTin;
                     _terrainGrid.Clear();
                     ComputeBaseElevationZ();
                     TxtStatus.Text =
-                        $"DTM подключена к 3D-рельефу: {_surfaceDtmRaster.Columns}×{_surfaceDtmRaster.Rows} ячеек; " +
-                        $"DSM: {_surfaceDsmRaster?.Columns ?? 0}×{_surfaceDsmRaster?.Rows ?? 0}. " +
-                        "3D-сцена и расчёт трасс используют DTM в пределах её покрытия.";
+                        $"Единая модель обновлена: DTM {result.Dtm.Columns}×{result.Dtm.Rows}, " +
+                        $"TIN {result.GroundTinTriangleCount:N0} треугольников; " +
+                        $"DSM {result.Dsm?.Columns ?? 0}×{result.Dsm?.Rows ?? 0}, " +
+                        $"DSM TIN {result.DsmTinTriangleCount:N0} треугольников. " +
+                        "Высота объектов и трасс берётся из DTM; отображение поверхности переключается отдельно.";
                     CadCanvas.InvalidateVisual();
                 }
                 else
                 {
                     TxtStatus.Text =
-                        $"DSM построена ({_surfaceDsmRaster?.Columns ?? 0}×{_surfaceDsmRaster?.Rows ?? 0}), " +
-                        (_surfaceDtmRaster == null
-                            ? "но DTM пока не построена: назначьте проверенные точки Ground и перестройте поверхность."
-                            : "новая DTM не построена; ранее подключённая DTM сохранена в 3D-сцене.");
+                        $"DSM обновлена: {result.Dsm?.Columns ?? 0}×{result.Dsm?.Rows ?? 0}, " +
+                        $"TIN {result.DsmTinTriangleCount:N0} треугольников. " +
+                        (_projectSurfaceModel.DtmTin == null && _projectSurfaceModel.DtmRaster == null
+                            ? "DTM пока нет: назначьте проверенные точки Ground."
+                            : "Предыдущая DTM сохранена; расчёты продолжают использовать грунтовую поверхность.");
+                    CadCanvas.InvalidateVisual();
                 }
             },
             PersistSurfaceObservations)
             { Owner = this };
             window.ShowDialog();
+        }
+
+        private void BtnToggleSurface3D_Click(object sender, RoutedEventArgs e)
+        {
+            _surface3DDisplayMode = string.Equals(_surface3DDisplayMode, "DTM", StringComparison.OrdinalIgnoreCase)
+                ? "DSM" : "DTM";
+            if (_surface3DDisplayMode == "DSM" &&
+                _projectSurfaceModel.DsmTin == null && _projectSurfaceModel.DsmRaster == null)
+            {
+                _surface3DDisplayMode = "DTM";
+                TxtStatus.Text = "DSM ещё не построена. Откройте «DSM / DTM», загрузите высотные точки и выполните построение.";
+            }
+            if (BtnToggleSurface3D != null)
+                BtnToggleSurface3D.Content = $"Поверхность: {_surface3DDisplayMode}";
+            CadCanvas?.InvalidateVisual();
         }
     }
 }

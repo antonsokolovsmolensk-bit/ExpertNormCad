@@ -9028,15 +9028,15 @@ namespace ExpertNormCAD
 
         private void ComputeBaseElevationZ()
         {
-            if (_surfaceDtmTin != null)
+            if (_projectSurfaceModel.DtmTin != null)
             {
-                _baseElevationZ = _surfaceDtmTin.MedianZ;
+                _baseElevationZ = _projectSurfaceModel.DtmTin.MedianZ;
                 return;
             }
-            if (_surfaceDtmRaster != null)
+            if (_projectSurfaceModel.DtmRaster != null)
             {
-                var values = _surfaceDtmRaster.Values.Cast<double>()
-                    .Where(z => double.IsFinite(z) && z != _surfaceDtmRaster.NoDataValue)
+                var values = _projectSurfaceModel.DtmRaster.Values.Cast<double>()
+                    .Where(z => double.IsFinite(z) && z != _projectSurfaceModel.DtmRaster.NoDataValue)
                     .OrderBy(z => z).ToList();
                 if (values.Count > 0)
                 {
@@ -9080,10 +9080,8 @@ namespace ExpertNormCAD
         {
             // Prefer exact piecewise-planar interpolation from the classified-ground TIN.
             // Outside its triangulated footprint, retain the raster and legacy fallbacks.
-            if (_surfaceDtmTin != null && _surfaceDtmTin.TrySampleZ(wx, wy, out double tinZ))
-                return tinZ;
-            if (_surfaceDtmRaster != null && _surfaceDtmRaster.TrySample(wx, wy, out double dtmZ))
-                return dtmZ;
+            if (_projectSurfaceModel.TrySampleGroundZ(wx, wy, out double projectGroundZ))
+                return projectGroundZ;
             if (_terrainResult?.Surface != null && _terrainResult.Surface.TrySampleZ(wx, wy, out double legacyTinZ))
                 return legacyTinZ;
             if (_terrainGrid.Count == 0) return _baseElevationZ;
@@ -9852,16 +9850,28 @@ namespace ExpertNormCAD
 
         private void Draw3DGroundSurface(SKCanvas canvas) => Draw3DGroundSurfaceBody(canvas);
 
+        private bool TrySampleLegacySurface(double x, double y, out double z)
+        {
+            if (_terrainResult?.Surface != null && _terrainResult.Surface.TrySampleZ(x, y, out z)) return true;
+            z = double.NaN;
+            return false;
+        }
+
         private void Draw3DGroundSurfaceBody(SKCanvas canvas)
         {
-            var pts = _project.CadEntities
-                .SelectMany(e => e.Points)
-                .Where(p => Math.Abs(p.X) > 10000.0 && Math.Abs(p.Y) > 10000.0)
-                .ToList();
-            if (pts.Count < 3) return;
-
-            double minE = pts.Min(p => p.X) - 20.0, maxE = pts.Max(p => p.X) + 20.0;
-            double minN = pts.Min(p => p.Y) - 20.0, maxN = pts.Max(p => p.Y) + 20.0;
+            bool useDsm = string.Equals(_surface3DDisplayMode, "DSM", StringComparison.OrdinalIgnoreCase);
+            bool hasModelBounds = _projectSurfaceModel.TryGetBounds(useDsm, out double minE, out double minN, out double maxE, out double maxN);
+            if (useDsm && !hasModelBounds) return;
+            if (!hasModelBounds)
+            {
+                var pts = _project.CadEntities
+                    .SelectMany(e => e.Points)
+                    .Where(p => Math.Abs(p.X) > 10000.0 && Math.Abs(p.Y) > 10000.0)
+                    .ToList();
+                if (pts.Count < 3) return;
+                minE = pts.Min(p => p.X) - 20.0; maxE = pts.Max(p => p.X) + 20.0;
+                minN = pts.Min(p => p.Y) - 20.0; maxN = pts.Max(p => p.Y) + 20.0;
+            }
 
             // 1. Сплошная рельефная поверхность участка по отметкам DXF.
             //    Раньше это была сетка 28×28, и каждая клетка рисовалась отдельно со своей обводкой —
@@ -9880,10 +9890,21 @@ namespace ExpertNormCAD
                 {
                     double e0 = minE + ix * dE, e1 = e0 + dE;
                     double n0 = minN + iy * dN, n1 = n0 + dN;
-                    var s00 = WorldToScreen(e0, n0, SampleTerrainGridZ(e0, n0) - _baseElevationZ);
-                    var s10 = WorldToScreen(e1, n0, SampleTerrainGridZ(e1, n0) - _baseElevationZ);
-                    var s11 = WorldToScreen(e1, n1, SampleTerrainGridZ(e1, n1) - _baseElevationZ);
-                    var s01 = WorldToScreen(e0, n1, SampleTerrainGridZ(e0, n1) - _baseElevationZ);
+                    double z00, z10, z11, z01;
+                    bool valid = hasModelBounds
+                        ? _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n0, out z00) &&
+                          _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n0, out z10) &&
+                          _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n1, out z11) &&
+                          _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n1, out z01)
+                        : TrySampleLegacySurface(e0, n0, out z00) &&
+                          TrySampleLegacySurface(e1, n0, out z10) &&
+                          TrySampleLegacySurface(e1, n1, out z11) &&
+                          TrySampleLegacySurface(e0, n1, out z01);
+                    if (!valid) continue;
+                    var s00 = WorldToScreen(e0, n0, z00 - _baseElevationZ);
+                    var s10 = WorldToScreen(e1, n0, z10 - _baseElevationZ);
+                    var s11 = WorldToScreen(e1, n1, z11 - _baseElevationZ);
+                    var s01 = WorldToScreen(e0, n1, z01 - _baseElevationZ);
                     surfacePath.MoveTo(s00.SX, s00.SY);
                     surfacePath.LineTo(s10.SX, s10.SY);
                     surfacePath.LineTo(s11.SX, s11.SY);

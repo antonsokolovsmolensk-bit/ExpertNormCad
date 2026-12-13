@@ -263,7 +263,7 @@ namespace ExpertNormCAD
                     ? result.GroundTinConflictingLocations > 0
                         ? $"DTM не построена: после исключения конфликтных XY осталось недостаточно согласованных точек Ground ({result.GroundTinConflictingLocations:N0} конфликтных мест)."
                         : "DSM построена. DTM не построена: недостаточно согласованных точек с явно заданным классом Ground."
-                    : $"DSM и DTM построены; TIN: {result.GroundTinTriangleCount:N0} треугольников. " +
+                    : $"DSM и DTM построены; DTM TIN: {result.GroundTinTriangleCount:N0}, DSM TIN: {result.DsmTinTriangleCount:N0} треугольников. " +
                       (result.GroundTinConflictingLocations > 0
                           ? $"Конфликтных XY исключено: {result.GroundTinConflictingLocations:N0}. Проверьте эти места. "
                           : string.Empty) +

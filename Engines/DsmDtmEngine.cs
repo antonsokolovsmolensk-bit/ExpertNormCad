@@ -118,6 +118,9 @@ namespace ExpertNormCAD.Engines
         public IReadOnlyList<SurfaceObservation> SuspectedOutliers { get; init; } = Array.Empty<SurfaceObservation>();
         public SurfaceRaster? Dsm { get; init; }
         public SurfaceRaster? Dtm { get; init; }
+        /// <summary>Триангулированная верхняя поверхность по всем принятым классам.</summary>
+        public TerrainSurface? DsmTin { get; init; }
+        public int DsmTinTriangleCount => DsmTin?.TriangleCount ?? 0;
         /// <summary>Точная триангулированная модель грунта; растр DTM остаётся экспортным представлением.</summary>
         public TerrainSurface? DtmTin { get; init; }
         public int GroundTinTriangleCount => DtmTin?.TriangleCount ?? 0;
@@ -127,6 +130,70 @@ namespace ExpertNormCAD.Engines
         public int AboveGroundPointCount { get; init; }
         public int UnclassifiedPointCount { get; init; }
         public string CoordinateWarning { get; init; } = "Перед построением проверьте единую проекцию XY и высотную систему Z.";
+    }
+
+    /// <summary>
+    /// Session-level unified surface model shared by the map renderer and engineering tools.
+    /// Source observations remain authoritative; DSM/DTM are derived, independently sampled surfaces.
+    /// </summary>
+    public sealed class ProjectSurfaceModel
+    {
+        public SurfaceRaster? DsmRaster { get; private set; }
+        public SurfaceRaster? DtmRaster { get; private set; }
+        public TerrainSurface? DsmTin { get; private set; }
+        public TerrainSurface? DtmTin { get; private set; }
+        public IReadOnlyList<SurfaceObservation> SourceObservations { get; private set; } = Array.Empty<SurfaceObservation>();
+
+        public void Apply(DsmDtmBuildResult result)
+        {
+            if (result.Dsm != null) DsmRaster = result.Dsm;
+            if (result.DsmTin != null) DsmTin = result.DsmTin;
+            if (result.Dtm != null)
+            {
+                DtmRaster = result.Dtm;
+                DtmTin = result.DtmTin;
+            }
+            SourceObservations = result.Original;
+        }
+
+        public bool TrySampleGroundZ(double x, double y, out double z)
+        {
+            if (DtmTin != null && DtmTin.TrySampleZ(x, y, out z)) return true;
+            if (DtmRaster != null && DtmRaster.TrySample(x, y, out z)) return true;
+            z = double.NaN;
+            return false;
+        }
+
+        public bool TrySampleDsmZ(double x, double y, out double z)
+        {
+            if (DsmTin != null && DsmTin.TrySampleZ(x, y, out z)) return true;
+            if (DsmRaster != null && DsmRaster.TrySample(x, y, out z)) return true;
+            z = double.NaN;
+            return false;
+        }
+
+        public bool TrySampleDisplayZ(bool useDsm, double x, double y, out double z) =>
+            useDsm ? TrySampleDsmZ(x, y, out z) : TrySampleGroundZ(x, y, out z);
+
+        public bool TryGetBounds(bool useDsm, out double minX, out double minY, out double maxX, out double maxY)
+        {
+            TerrainSurface? tin = useDsm ? DsmTin : DtmTin;
+            SurfaceRaster? raster = useDsm ? DsmRaster : DtmRaster;
+            if (tin != null)
+            {
+                minX = tin.MinX; minY = tin.MinY; maxX = tin.MaxX; maxY = tin.MaxY;
+                return maxX > minX && maxY > minY;
+            }
+            if (raster != null)
+            {
+                minX = raster.XllCorner; minY = raster.YllCorner;
+                maxX = raster.XllCorner + raster.Columns * raster.CellSize;
+                maxY = raster.YllCorner + raster.Rows * raster.CellSize;
+                return maxX > minX && maxY > minY;
+            }
+            minX = minY = maxX = maxY = 0;
+            return false;
+        }
     }
 
     /// <summary>
@@ -206,8 +273,25 @@ namespace ExpertNormCAD.Engines
             var accepted = original.Where(p => !suspectSet.Contains(p)).ToList();
             if (accepted.Count < 3)
                 throw new InvalidOperationException("После исключения подозрительных выбросов осталось меньше трёх точек. Проверьте классификацию и ослабьте параметры фильтра.");
-            progress?.Report("Построение DSM по всем классам высотных точек...");
-            var dsm = BuildGrid(accepted, options);
+            progress?.Report("Подготовка DSM: для совпадающих XY выбирается верхняя измеренная отметка...");
+            // DSM is the upper envelope of accepted observations. A single XY cannot
+            // contribute two elevations to a TIN; use the highest observation there.
+            // Ground classification is still retained in Original and is not modified.
+            var dsmSurfacePoints = accepted
+                .GroupBy(p => ((long)Math.Round(p.X * 1000.0), (long)Math.Round(p.Y * 1000.0)))
+                .Select(g => g.OrderByDescending(p => p.Z).First())
+                .ToList();
+            SurfaceRaster? dsm = dsmSurfacePoints.Count > 0 ? BuildGrid(dsmSurfacePoints, options) : null;
+            TerrainSurface? dsmTin = null;
+            if (dsmSurfacePoints.Count >= 3)
+            {
+                var dsmTinPoints = dsmSurfacePoints
+                    .Select(p => new TerrainPoint(p.X, p.Y, p.Z, p.Class.ToString(), p.Source))
+                    .ToList();
+                var dsmTriangles = Delaunay.Build(dsmTinPoints);
+                if (dsmTriangles.Count > 0)
+                    dsmTin = new TerrainSurface(dsmTinPoints, dsmTriangles);
+            }
             var ground = accepted.Where(p => p.Class == SurfacePointClass.Ground).ToList();
             SurfaceRaster? dtm = null;
             TerrainSurface? dtmTin = null;
@@ -263,7 +347,7 @@ namespace ExpertNormCAD.Engines
             return new DsmDtmBuildResult
             {
                 Original = original, SuspectedOutliers = suspects, Dsm = dsm, Dtm = dtm,
-                DtmTin = dtmTin,
+                DsmTin = dsmTin, DtmTin = dtmTin,
                 GroundPointCount = ground.Count,
                 GroundTinConflictingLocations = conflictingGroundLocations,
                 AboveGroundPointCount = accepted.Count(p => p.Class == SurfacePointClass.AboveGround),
