@@ -483,12 +483,59 @@ namespace ExpertNormCAD.Engines
             int added = 0;
             int contoursSeen = 0;
 
+            // Автоматический приоритет геометрии: сначала просматриваем все цветовые
+            // кластеры и отмечаем области с сильными признаками прямоугольной формы.
+            // Эти пиксели сохраняются в собственном кластере и вычитаются из конкурирующих
+            // кластеров, чтобы цветовая «каша» не перекрывала более чистую геометрию.
+            using var globalGeometryPriority = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+            var geometryPriorityByCluster = new List<Mat>(clusterCount);
+            for (int clusterId = 0; clusterId < clusterCount; clusterId++)
+            {
+                var ownPriority = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+                using var preClusterMask = new Mat();
+                Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), preClusterMask);
+                using var preMask = new Mat();
+                Cv2.BitwiseAnd(preClusterMask, stageMask, preMask);
+                Cv2.MorphologyEx(preMask, preMask, MorphTypes.Close, kernel);
+                Cv2.FindContours(preMask, out OpenCvSharp.Point[][] preContours, out _,
+                    RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+
+                foreach (var candidate in preContours)
+                {
+                    if (candidate.Length < 4) continue;
+                    var rect = Cv2.MinAreaRect(candidate.Select(p => new Point2f(p.X, p.Y)).ToArray());
+                    double rectArea = Math.Max(1.0, rect.Size.Width * rect.Size.Height);
+                    double rectangularity = Math.Abs(Cv2.ContourArea(candidate)) / rectArea;
+                    double shortSide = Math.Min(rect.Size.Width, rect.Size.Height);
+                    double longSide = Math.Max(rect.Size.Width, rect.Size.Height);
+                    double aspect = longSide / Math.Max(1.0, shortSide);
+                    if (rectangularity >= 0.84 && aspect <= 15.0 &&
+                        rect.Size.Width >= 5 && rect.Size.Height >= 5)
+                    {
+                        Cv2.FillPoly(ownPriority, new[] { candidate }, Scalar.White);
+                        Cv2.FillPoly(globalGeometryPriority, new[] { candidate }, Scalar.White);
+                    }
+                }
+                geometryPriorityByCluster.Add(ownPriority);
+            }
+
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
                 using var clusterMask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), clusterMask);
                 using var mask = new Mat();
                 Cv2.BitwiseAnd(clusterMask, stageMask, mask);
+
+                // Приоритетные пиксели своего кластера остаются; области сильной геометрии
+                // из других кластеров вырезаются из текущей «каши».
+                using var ownPriorityInverse = new Mat();
+                Cv2.BitwiseNot(geometryPriorityByCluster[clusterId], ownPriorityInverse);
+                using var competingPriority = new Mat();
+                Cv2.BitwiseAnd(globalGeometryPriority, ownPriorityInverse, competingPriority);
+                using var competingInverse = new Mat();
+                Cv2.BitwiseNot(competingPriority, competingInverse);
+                Cv2.BitwiseAnd(mask, competingInverse, mask);
+                Cv2.BitwiseOr(mask, geometryPriorityByCluster[clusterId], mask);
 
                 // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
                 // чтобы не уничтожать навесы, гаражи и другие малые объекты.
@@ -601,6 +648,7 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            foreach (var priorityMask in geometryPriorityByCluster) priorityMask.Dispose();
             if (added > 0) project.RebuildLayerStatesFromEntities();
 
             string summary =
