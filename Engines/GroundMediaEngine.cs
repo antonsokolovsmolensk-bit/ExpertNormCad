@@ -1440,6 +1440,7 @@ namespace ExpertNormCAD.Engines
             for (int i = 0; i < Panoramas.Count; i += panoStep)
             {
                 var p = Panoramas[i];
+                if (!FieldMediaEngine.IsMediaFolderEnabled(p.FilePath)) continue;
                 double wx = p.MskE + shiftE;
                 double wy = p.MskN + shiftN;
                 double wz = is3D ? (sampleGroundZ(wx, wy) - baseElevationZ + 1.8) : 0.0;
@@ -1458,7 +1459,8 @@ namespace ExpertNormCAD.Engines
             // 3. Зафиксированные дефекты обследования
             using var defFill = new SKPaint { Color = new SKColor(239, 68, 68, 245), Style = SKPaintStyle.Fill, IsAntialias = true };
             using var defRing = new SKPaint { Color = new SKColor(254, 240, 138), StrokeWidth = 1.8f, Style = SKPaintStyle.Stroke, IsAntialias = true };
-            foreach (var d in Defects)
+            foreach (var d in Defects.Where(d => string.IsNullOrWhiteSpace(d.SourcePanoramaPath) ||
+                                                       FieldMediaEngine.IsMediaFolderEnabled(d.SourcePanoramaPath)))
             {
                 double wz = is3D ? (sampleGroundZ(d.MskE, d.MskN) - baseElevationZ + 1.2) : 0.0;
                 var sp = worldToScreen(d.MskE, d.MskN, wz);

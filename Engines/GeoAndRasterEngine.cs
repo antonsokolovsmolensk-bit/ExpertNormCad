@@ -850,8 +850,8 @@ namespace ExpertNormCAD.Engines
 
                 // Ограничиваем расход памяти, сохраняя исходный выбранный Z и явно
                 // сообщая о ресэмплинге только для очень больших областей.
-                double scale = Math.Min(1.0, Math.Min(8192.0 / width,
-                    Math.Min(8192.0 / height, Math.Sqrt(16000000.0 / ((double)width * height)))));
+                double scale = Math.Min(1.0, Math.Min(16384.0 / width,
+                    Math.Min(16384.0 / height, Math.Sqrt(64000000.0 / ((double)width * height)))));
                 bool downsampled = scale < 0.999999;
                 if (downsampled)
                 {

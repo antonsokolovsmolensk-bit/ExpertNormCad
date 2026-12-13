@@ -9585,7 +9585,7 @@ namespace ExpertNormCAD
             }
 
 
-            if (FieldMediaEngine.LoadedMedia.Count > 0)
+            if (ChkShowGroundMedia?.IsChecked == true && FieldMediaEngine.LoadedMedia.Count > 0)
             {
                 using var gpPaint = new SKPaint { Color = new SKColor(245, 158, 11), Style = SKPaintStyle.Fill, IsAntialias = true };
                 using var dronePaint = new SKPaint { Color = new SKColor(56, 189, 248), Style = SKPaintStyle.Fill, IsAntialias = true };
@@ -9594,7 +9594,7 @@ namespace ExpertNormCAD
                 using var activeRedFill = new SKPaint { Color = new SKColor(239, 68, 68, 255), Style = SKPaintStyle.Fill, IsAntialias = true };
 
                 foreach (var m in FieldMediaScaleFilter.FilterMediaByScale(
-                    FieldMediaEngine.LoadedMedia, _zoom, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue))
+                    FieldMediaEngine.LoadedMedia.Where(m => FieldMediaEngine.IsMediaFolderEnabled(m.FilePath)).ToList(), _zoom, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue))
                 {
                     double mx = m.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE;
                     double my = m.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN;
@@ -9623,11 +9623,11 @@ namespace ExpertNormCAD
             }
 
             // Коричневые маркеры обследования колодцев и трафика в границе объекта
-            if (FieldMediaEngine.LoadedWellVideos.Count > 0)
+            if (ChkShowGroundMedia?.IsChecked == true && FieldMediaEngine.LoadedWellVideos.Count > 0)
             {
                 using var wellFill = new SKPaint { Color = new SKColor(146, 64, 14, 240), Style = SKPaintStyle.Fill, IsAntialias = true };
                 using var wellRing = new SKPaint { Color = new SKColor(253, 224, 71, 220), StrokeWidth = 1.4f, Style = SKPaintStyle.Stroke, IsAntialias = true };
-                foreach (var wv in FieldMediaEngine.LoadedWellVideos)
+                foreach (var wv in FieldMediaEngine.LoadedWellVideos.Where(w => FieldMediaEngine.IsMediaFolderEnabled(w.FilePath)))
                 {
                     double wx = wv.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE;
                     double wy = wv.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN;
@@ -9642,7 +9642,8 @@ namespace ExpertNormCAD
             }
 
             // Наземная съёмка: треки GPMF, конусы обзора панорам 360° и маркеры дефектов
-            GroundMediaEngine.DrawGroundMediaOverlay(
+            if (ChkShowGroundMedia?.IsChecked == true)
+                GroundMediaEngine.DrawGroundMediaOverlay(
                 canvas,
                 _project.Is3DViewMode,
                 (wx, wy) => SampleTerrainGridZ(wx, wy),
@@ -10407,6 +10408,11 @@ namespace ExpertNormCAD
 
 
         private void ChkShowTextLabels_Changed(object sender, RoutedEventArgs e) => CadCanvas?.InvalidateVisual();
+        private void ChkShowGroundMedia_Changed(object sender, RoutedEventArgs e)
+        {
+            GroundMediaEngine.ShowVideoGpsTracks = ChkShowGroundMedia?.IsChecked == true;
+            CadCanvas?.InvalidateVisual();
+        }
 
         /// <summary>Отметки и пикетаж вдоль построенной оси дороги.</summary>
         private void DrawRoadAxisLabels(SKCanvas canvas)

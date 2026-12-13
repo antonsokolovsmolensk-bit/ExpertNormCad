@@ -762,12 +762,24 @@ namespace ExpertNormCAD.Engines
             Cv2.Resize(exclusionMask, exclusionMaskSmall,
                 new OpenCvSharp.Size(sampleW, sampleH),
                 interpolation: InterpolationFlags.Nearest);
+            using var validMaskSmall = new Mat();
+            Cv2.Resize(validMask, validMaskSmall,
+                new OpenCvSharp.Size(sampleW, sampleH),
+                interpolation: InterpolationFlags.Nearest);
+            using var labSmall32 = new Mat();
+            labSmall8.ConvertTo(labSmall32, MatType.CV_32FC3);
+
+            // K-means обучается только на реальных пикселях вне помеченного шума
+            // и вне прозрачных/пустых областей мозаики.
             var trainingValues = new List<float>(sampleW * sampleH * 3);
             for (int y = 0; y < sampleH; y++)
             {
                 for (int x = 0; x < sampleW; x++)
                 {
-                    if (exclusionMaskSmall.At<byte>(y, x) != 0) continue;
+                    if (exclusionMaskSmall.At<byte>(y, x) != 0 ||
+                        validMaskSmall.At<byte>(y, x) == 0)
+                        continue;
+
                     Vec3f pixel = labSmall32.At<Vec3f>(y, x);
                     trainingValues.Add(pixel.Item0);
                     trainingValues.Add(pixel.Item1);
@@ -779,7 +791,7 @@ namespace ExpertNormCAD.Engines
             int trainingCount = trainingValues.Count / 3;
             if (trainingCount < clusterCount)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
-                    "Второй проход отменён: после исключения шумовых областей осталось слишком мало пикселей для сегментации.");
+                    "Второй проход отменён: после исключения помех осталось слишком мало реальных пикселей для сегментации.");
 
             using var sampleRows = new Mat(trainingCount, 3, MatType.CV_32FC1);
             System.Runtime.InteropServices.Marshal.Copy(trainingValues.ToArray(), 0,
@@ -790,12 +802,22 @@ namespace ExpertNormCAD.Engines
                 TermCriteria.Both(40, 0.25), attempts: 3,
                 flags: KMeansFlags.PpCenters, centers: centers);
 
-            var labelBytes = new byte[sampleW * sampleH];
-            for (int y = 0; y < sampleH; y++)
+            // Не растягиваем грубую карту 768 px на всю мозаику.
+            // Каждый исходный пиксель получает ближайший цветовой кластер отдельно.
+            var fullLabels = new byte[checked(imgW * imgH)];
+            for (int y = 0; y < imgH; y++)
             {
-                for (int x = 0; x < sampleW; x++)
+                for (int x = 0; x < imgW; x++)
                 {
-                    Vec3f pixel = labSmall32.At<Vec3f>(y, x);
+                    int index = y * imgW + x;
+                    if (validMask.At<byte>(y, x) == 0 ||
+                        exclusionMask.At<byte>(y, x) != 0)
+                    {
+                        fullLabels[index] = byte.MaxValue;
+                        continue;
+                    }
+
+                    Vec3b pixel = matLab.At<Vec3b>(y, x);
                     int bestCluster = 0;
                     double bestDistance = double.MaxValue;
                     for (int cluster = 0; cluster < clusterCount; cluster++)
@@ -810,16 +832,13 @@ namespace ExpertNormCAD.Engines
                             bestCluster = cluster;
                         }
                     }
-                    labelBytes[y * sampleW + x] = (byte)bestCluster;
+                    fullLabels[index] = (byte)bestCluster;
                 }
             }
 
-            using var labelsSmall = new Mat(sampleH, sampleW, MatType.CV_8UC1);
-            System.Runtime.InteropServices.Marshal.Copy(labelBytes, 0,
-                labelsSmall.Data, labelBytes.Length);
-            using var labelsFull = new Mat();
-            Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
-                interpolation: InterpolationFlags.Nearest);
+            using var labelsFull = new Mat(imgH, imgW, MatType.CV_8UC1);
+            System.Runtime.InteropServices.Marshal.Copy(fullLabels, 0,
+                labelsFull.Data, fullLabels.Length);
 
             // Только после успешного построения масок и карты кластеров заменяем
             // прежние временные кандидаты. При ошибке старый результат остаётся в проекте.
@@ -907,7 +926,7 @@ namespace ExpertNormCAD.Engines
                 $"прозрачных пикселей мозаики пропущено: {transparentPixels:N0}; " +
                 $"мелких фрагментов менее 0,25 м² пропущено: {skippedTiny:N0}; " +
                 $"общая маска исключений {excludedPixels:N0} пикселей; исходный растр сохранён; " +
-                $"просмотрено контуров {contoursSeen}. Это связные цветовые фрагменты, а не число готовых объектов.";
+                $"просмотрено контуров {contoursSeen}. Классификация выполнена по каждому исходному пикселю; уменьшенная выборка используется только для обучения цветовых центров. Это связные цветовые фрагменты, а не число готовых объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }

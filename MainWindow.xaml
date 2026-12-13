@@ -499,6 +499,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <CheckBox x:Name="ChkShowTextLabels" Content="Надписи" IsChecked="True" Foreground="#CBD5E1" FontSize="11"
                                               VerticalAlignment="Center" Margin="2,0,4,0" ToolTip="Показывать надписи из DXF: отметки высоты, подписи, пикеты"
                                               Checked="ChkShowTextLabels_Changed" Unchecked="ChkShowTextLabels_Changed"/>
+                                    <CheckBox x:Name="ChkShowGroundMedia" Content="GoPro / фото / треки" IsChecked="True" Foreground="#CBD5E1" FontSize="11"
+                                              VerticalAlignment="Center" Margin="2,0,4,0"
+                                              ToolTip="Показать или скрыть маркеры GoPro/БПЛА, GPS-треки, панорамы 360° и привязанные дефекты. Данные не удаляются."
+                                              Checked="ChkShowGroundMedia_Changed" Unchecked="ChkShowGroundMedia_Changed"/>
                                 <Button x:Name="BtnBoxSelect" Content="⬚ Рамка" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnBoxSelect_Click" ToolTip="Выбор рамкой: слева-направо — только внутри, справа-налево — всё, что попало и пересекает"/>
                                 <Button x:Name="BtnLassoSelect" Content="🖊️ Лассо" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnLassoSelect_Click" ToolTip="Выбор карандашом: слева-направо — внутри контура, справа-налево — пересекающие"/>
                                     <Button x:Name="BtnToggleNodeEdit" Content="🧲 Узлы" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnToggleNodeEdit_Click"/>

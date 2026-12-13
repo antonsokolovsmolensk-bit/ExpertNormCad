@@ -299,6 +299,7 @@ namespace ExpertNormCAD
 
         private void CanvasOption_Changed(object sender, RoutedEventArgs e)
         {
+            GroundMediaEngine.ShowVideoGpsTracks = ChkShowPhotoMesh?.IsChecked == true;
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
         }
@@ -1415,7 +1416,7 @@ namespace ExpertNormCAD
             using var wellPaint = new SKPaint { Color = new SKColor(146, 64, 14, 240), Style = SKPaintStyle.Fill, IsAntialias = true };
             using var wellRing = new SKPaint { Color = new SKColor(253, 224, 71, 220), StrokeWidth = 1.3f, Style = SKPaintStyle.Stroke, IsAntialias = true };
             foreach (var wv in FieldMediaScaleFilter.FilterMediaByScale(
-                FieldMediaEngine.LoadedWellVideos, _zoom, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue))
+                FieldMediaEngine.LoadedWellVideos.Where(w => FieldMediaEngine.IsMediaFolderEnabled(w.FilePath)).ToList(), _zoom, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue))
             {
                 var s = worldToScreen(wv.MskX + se, wv.MskY + sn);
                 canvas.DrawCircle(s.SX, s.SY, 5.0f, wellPaint);
@@ -1465,10 +1466,12 @@ namespace ExpertNormCAD
 
         private void BtnCamClearTracks_Click(object sender, RoutedEventArgs e)
         {
-            GroundMediaEngine.Tracks.Clear();
+            // Скрываем визуализацию, но не удаляем импортированные исходные GPS-треки.
+            GroundMediaEngine.ShowVideoGpsTracks = false;
+            _sceneCacheDirty = true;
             CameralCanvas.InvalidateVisual();
             if (TxtCameralStatus != null)
-                TxtCameralStatus.Text = "GPS-треки видео убраны с плана.";
+                TxtCameralStatus.Text = "GPS-треки скрыты с плана. Исходные данные и смещённые точки сохранены; включите «Фото 360°/БПЛА», чтобы показать их снова.";
         }
 
         private void BtnCamMovePoint_Click(object sender, RoutedEventArgs e)
