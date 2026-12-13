@@ -17,9 +17,9 @@ Stages 1, 2, and 4 read the same provider-specific local satellite tile cache th
 ## Stage 2 — surface and object contour extraction
 
 - Read the same highest complete cached zoom.
-- Build an exclusion mask from only the operator-confirmed first-pass interference polygons.
+- Build an exclusion mask from operator-confirmed first-pass interference polygons and first-pass contours tagged `GREEN_LIKE` (automatically excluded from the non-vegetation pass, but retained for stage 4).
 - Excluded pixels are omitted from K-means training and are masked again before contour extraction (including after morphology).
-- When no exclusions have been confirmed, the stage may still run against the full raster and reports that fact.
+- `SHADOW_LIKE` contours are not automatically deleted: dark asphalt, roofs and genuine shadows overlap spectrally, so they remain review candidates unless the operator explicitly excludes them.
 - Results are stored separately as `RASTER_STAGE2_RAW_CONTOUR`; no first-pass entities are deleted.
 
 ## Stage 3 — operator-assisted 2D geometry
