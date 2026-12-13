@@ -21,7 +21,8 @@ namespace ExpertNormCAD
                             .Where(i => double.IsFinite(entity.Points[i].X) &&
                                         double.IsFinite(entity.Points[i].Y) &&
                                         double.IsFinite(entity.PointZ[i]) &&
-                                        Math.Abs(entity.PointZ[i]) > 1e-6)
+                                        (Math.Abs(entity.PointZ[i]) > 1e-6 ||
+                                         (i < entity.PointZIsExplicit.Count && entity.PointZIsExplicit[i])))
                             .Select(i => new SurfaceObservation(
                                 entity.Points[i].X,
                                 entity.Points[i].Y,
