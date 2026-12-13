@@ -503,7 +503,183 @@ namespace ExpertNormCAD.Engines
 
         
 
-                        public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
+                
+        /// <summary>
+        /// Второй проход по УЖЕ подготовленному растру, из которого предыдущим этапом исключена
+        /// растительность. Этот метод не выполняет повторную классификацию/удаление зелени и не
+        /// обращается к сетевому источнику или кэшу: вызывающий код передаёт готовый bitmap.
+        /// Результаты второго прохода хранятся отдельно от первого прохода и не очищают его сущности.
+        /// </summary>
+        public static UnderlayAnalysisResult ExtractSecondPassFromPreparedRaster(
+            SKBitmap vegetationExcludedRaster,
+            double minE,
+            double minN,
+            double maxE,
+            double maxN,
+            UnifiedProjectModel project)
+        {
+            const string stage2Layer = "VISION_UNDERLAY_GUIDE_STAGE2";
+            const string stage2Block = "VISION_GUIDE_STAGE2_TEMP";
+            const string stage2Material = "RASTER_STAGE2_RAW_CONTOUR";
+
+            // Удаляем только незакреплённые временные результаты второго прохода.
+            // Первый проход, принятые контуры и USER_STITCHED здесь не затрагиваются.
+            int removed = project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
+            if (removed > 0) project.RebuildLayerStatesFromEntities();
+
+            if (vegetationExcludedRaster == null ||
+                vegetationExcludedRaster.Width < 24 ||
+                vegetationExcludedRaster.Height < 24)
+                return new UnderlayAnalysisResult(0, 0, 0, 0,
+                    "Второй проход отменён: подготовленный растр слишком мал.");
+
+            double spanE = Math.Max(0.001, maxE - minE);
+            double spanN = Math.Max(0.001, maxN - minN);
+            int imgW = vegetationExcludedRaster.Width;
+            int imgH = vegetationExcludedRaster.Height;
+
+            (double WX, double WY) PixelToMsk(double px, double py) =>
+                (minE + ((px + 0.5) / imgW) * spanE,
+                 maxN - ((py + 0.5) / imgH) * spanN);
+
+            using var matBgr = ConvertSkBitmapToMat(vegetationExcludedRaster);
+            if (matBgr.Empty())
+                return new UnderlayAnalysisResult(0, 0, 0, 0,
+                    "Второй проход: не удалось декодировать подготовленный растр.");
+
+            using var matLab = new Mat();
+            Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
+
+            const int sampleMaxSide = 768;
+            double scale = Math.Min(1.0, sampleMaxSide / (double)Math.Max(imgW, imgH));
+            int sampleW = Math.Max(1, (int)Math.Round(imgW * scale));
+            int sampleH = Math.Max(1, (int)Math.Round(imgH * scale));
+
+            using var labSmall8 = new Mat();
+            Cv2.Resize(matLab, labSmall8, new OpenCvSharp.Size(sampleW, sampleH),
+                interpolation: InterpolationFlags.Area);
+            using var labSmall32 = new Mat();
+            labSmall8.ConvertTo(labSmall32, MatType.CV_32FC3);
+            using var sampleRows = labSmall32.Reshape(1, sampleW * sampleH);
+            using var labels = new Mat();
+            using var centers = new Mat();
+
+            const int clusterCount = 6;
+            Cv2.Kmeans(sampleRows, clusterCount, labels,
+                TermCriteria.Both(40, 0.25), attempts: 3,
+                flags: KMeansFlags.PpCenters, centers: centers);
+
+            using var labelsSmallInt = labels.Reshape(1, sampleH);
+            using var labelsSmall = new Mat();
+            labelsSmallInt.ConvertTo(labelsSmall, MatType.CV_8UC1);
+            using var labelsFull = new Mat();
+            Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
+                interpolation: InterpolationFlags.Nearest);
+            using var kernel = Cv2.GetStructuringElement(
+                MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
+
+            int added = 0;
+            int contoursSeen = 0;
+            for (int clusterId = 0; clusterId < clusterCount; clusterId++)
+            {
+                using var mask = new Mat();
+                Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
+                Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
+                Cv2.FindContours(mask, out OpenCvSharp.Point[][] contours, out _,
+                    RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+
+                foreach (var contour in contours)
+                {
+                    contoursSeen++;
+                    if (contour.Length < 3) continue;
+                    var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
+                    if (approx.Length < 3) approx = contour;
+
+                    var poly = new List<Point2D>(approx.Length + 1);
+                    foreach (var pixel in approx)
+                    {
+                        var world = PixelToMsk(pixel.X, pixel.Y);
+                        var point = new Point2D(world.WX, world.WY);
+                        if (poly.Count == 0 ||
+                            Math.Sqrt(Math.Pow(point.X - poly[^1].X, 2) +
+                                      Math.Pow(point.Y - poly[^1].Y, 2)) > 0.001)
+                            poly.Add(point);
+                    }
+                    if (poly.Count < 3) continue;
+
+                    try
+                    {
+                        poly = SmartGeometryEngine.UntangleSimplePolygon(
+                            SmartGeometryEngine.EnsureClosed(poly)).ToList();
+                    }
+                    catch
+                    {
+                        poly = SmartGeometryEngine.EnsureClosed(poly).ToList();
+                    }
+                    if (poly.Count < 4) continue;
+
+                    var entity = new CadPolylineEntity
+                    {
+                        LayerName = stage2Layer,
+                        NetworkType = "Кандидаты второго прохода",
+                        Material = stage2Material,
+                        BlockName = stage2Block,
+                        FieldSemantics = $"RASTER|STAGE=2|PREPARED_WITHOUT_VEGETATION|CLUSTER={clusterId}",
+                        WorkStatus = EngineeringWorkStatus.Existing,
+                        IsVisible = true
+                    };
+                    foreach (var point in poly)
+                    {
+                        entity.Points.Add((point.X, point.Y));
+                        entity.PointZ.Add(0.0);
+                    }
+                    project.CadEntities.Add(entity);
+                    added++;
+                }
+            }
+
+            if (added > 0) project.RebuildLayerStatesFromEntities();
+            string summary =
+                $"Второй проход по подготовленному растру {imgW}×{imgH} px; " +
+                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; " +
+                $"контуров просмотрено {contoursSeen}. Растительность повторно не обрабатывалась.";
+            SessionBlackBoxLogger.Log("Машинное зрение", summary);
+            return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
+        }
+
+        /// <summary>
+        /// Принимает только кандидаты второго прохода. Первый проход и его принятые
+        /// контуры остаются независимыми; принятие не переносит сущности в рабочие CAD-слои.
+        /// </summary>
+        public static int AcceptAllSecondPassGuides(UnifiedProjectModel project)
+        {
+            var guides = project.CadEntities
+                .Where(e => string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) &&
+                            string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal))
+                .ToList();
+
+            foreach (var guide in guides)
+            {
+                guide.BlockName = "RASTER_STAGE2_ACCEPTED";
+                guide.IsUserEdited = true;
+                guide.FieldSemantics = (guide.FieldSemantics ?? string.Empty) + "|STAGE2_ACCEPTED";
+            }
+
+            if (guides.Count > 0) project.RebuildLayerStatesFromEntities();
+            return guides.Count;
+        }
+
+        /// <summary>Удаляет только временные кандидаты второго прохода.</summary>
+        public static int ClearSecondPassGuides(UnifiedProjectModel project)
+        {
+            int removed = project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal));
+            if (removed > 0) project.RebuildLayerStatesFromEntities();
+            return removed;
+        }
+
+        public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
         {
             // «Принять» фиксирует просмотренную геометрию, но не переносит её в рабочие CAD-слои.
             // Посадка на полевые точки выполняется только отдельной командой «Плей».
