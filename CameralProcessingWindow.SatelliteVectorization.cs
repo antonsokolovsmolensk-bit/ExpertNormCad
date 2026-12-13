@@ -110,6 +110,7 @@ namespace ExpertNormCAD
                     CameralVisionEngine.SurveyPoints, GeoAndRasterEngine.Msk25ToWgs84);
                 TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Выделите только явно ложные контуры и пометьте их как шум перед вторым проходом.";
                 RefreshSatelliteCamScene();
+                if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamExcludeNoise, "Первый проход создан. Выберите только явно ложные контуры, затем пометьте их как шум.", TxtCamSatelliteGuide);
             }
             catch (Exception ex)
             {
@@ -137,6 +138,7 @@ namespace ExpertNormCAD
                 ? $"Помечено контуров как шум: {count}. Исходная геометрия сохранена; второй проход исключит эти области."
                 : "Пометки шума не изменены.";
             RefreshSatelliteCamScene();
+            if (count > 0) UiSpotlightHighlighter.Highlight(BtnCamSecondPass, "Помехи помечены обратимой маской. Теперь запускайте второй проход по тому же растру.", TxtCamSatelliteGuide);
         }
 
         private void BtnCamRestoreNoise_Click(object sender, RoutedEventArgs e)
@@ -165,6 +167,7 @@ namespace ExpertNormCAD
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
                     " Кандидаты — это цветовые фрагменты, а не готовые объекты. Откройте очередь этапа 3.";
                 RefreshSatelliteCamScene();
+                if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamReviewQueue, "Второй проход создал цветовые фрагменты. Откройте очередь и выберите контур для ручной проверки.", TxtCamSatelliteGuide);
             }
             catch (Exception ex)
             {
@@ -240,6 +243,7 @@ namespace ExpertNormCAD
                 if (!_isQuickEditMode) BtnCamQuickEdit_Click(this, new RoutedEventArgs());
                 TxtCamSatelliteGuide.Text = "Этап 3: контур выбран. Правка узлов: ЛКМ по вершине; Shift+ЛКМ по сегменту — разрыв; ПКМ — меню закрытия/удаления узла. Подтвердите проверенную геометрию кнопкой «Подтвердить 2D».";
                 RefreshSatelliteCamScene();
+                UiSpotlightHighlighter.Highlight(BtnCamConfirmStage2, "Контур проверен и отредактирован. Подтвердите его только после визуальной проверки.", TxtCamSatelliteGuide);
             }
         }
 
@@ -280,6 +284,7 @@ namespace ExpertNormCAD
                 TxtCamSatelliteGuide.Text = "Этап 4 завершён. " + result.Summary +
                     " Это кандидаты по цветовой эвристике, а не готовая классификация деревьев и газонов.";
                 RefreshSatelliteCamScene();
+                if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamConfirmVegetation, "Просмотрите найденные зоны и выделите только настоящую растительность для подтверждения.", TxtCamSatelliteGuide);
             }
             catch (Exception ex)
             {

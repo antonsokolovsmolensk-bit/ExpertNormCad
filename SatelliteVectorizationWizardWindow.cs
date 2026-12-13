@@ -41,6 +41,31 @@ namespace ExpertNormCAD
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 5, 0, 0)
             });
+            header.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 10, 0, 0),
+                Child = new TextBlock
+                {
+                    Text = "ПОДГОТОВКА  →  Ⅰ ПЕРВЫЙ ПРОХОД  →  МАСКА ШУМА  →  Ⅱ ВТОРОЙ ПРОХОД  →  Ⅲ РУЧНАЯ ПРОВЕРКА  →  Ⅳ ЗЕЛЕНЬ",
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(186, 230, 253)),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = "Все команды находятся во вкладке «6. Спутник 2D» окна «Камеральная обработка».",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(Color.FromRgb(134, 239, 172)),
+                Margin = new Thickness(0, 6, 0, 0),
+                TextWrapping = TextWrapping.Wrap
+            });
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
 

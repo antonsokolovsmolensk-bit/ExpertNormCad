@@ -202,23 +202,23 @@
                                     <ComboBoxItem Content="Z20" Tag="20"/>
                                     <ComboBoxItem Content="Z21" Tag="21"/>
                                 </ComboBox>
-                                <Button Content="⬇ Скачать область" Click="BtnCamDownloadSatellite_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamDownloadSatellite" Content="⬇ Скачать область" Click="BtnCamDownloadSatellite_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                                 <Button Content="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                                 <Button Content="↶ Отменить этап" Click="BtnCamUndoSatellite_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                             </WrapPanel>
                             <WrapPanel Margin="0,0,0,3">
-                                <Button Content="Ⅰ Первый проход" Click="BtnCamFirstPass_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button Content="− Пометить шум" Click="BtnCamExcludeNoise_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button Content="↶ Вернуть пометки" Click="BtnCamRestoreNoise_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button Content="Ⅱ Второй проход" Click="BtnCamSecondPass_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamFirstPass" Content="Ⅰ Первый проход" Click="BtnCamFirstPass_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamExcludeNoise" Content="− Пометить шум" Click="BtnCamExcludeNoise_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamRestoreNoise" Content="↶ Вернуть пометки" Click="BtnCamRestoreNoise_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamSecondPass" Content="Ⅱ Второй проход" Click="BtnCamSecondPass_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                             </WrapPanel>
                             <WrapPanel Margin="0,0,0,3">
-                                <Button Content="Ⅲ Очередь контуров" Click="BtnCamReviewQueue_Click" Background="#7C3AED" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button Content="✏ Дорисовать 2D" Click="BtnCamManualContour_Click" Background="#7C3AED" Foreground="White" Padding="8,4" Margin="0,0,5,0"
+                                <Button x:Name="BtnCamReviewQueue" Content="Ⅲ Очередь контуров" Click="BtnCamReviewQueue_Click" Background="#7C3AED" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamManualContour" Content="✏ Дорисовать 2D" Click="BtnCamManualContour_Click" Background="#7C3AED" Foreground="White" Padding="8,4" Margin="0,0,5,0"
                                         ToolTip="ЛКМ — вершины; ПКМ — закрыть контур; Esc — отменить"/>
-                                <Button Content="✓ Подтвердить 2D" Click="BtnCamConfirmStage2_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button Content="Ⅳ Найти зелень" Click="BtnCamStage4_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button Content="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamConfirmStage2" Content="✓ Подтвердить 2D" Click="BtnCamConfirmStage2_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamStage4" Content="Ⅳ Найти зелень" Click="BtnCamStage4_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamConfirmVegetation" Content="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                             </WrapPanel>
                             <TextBlock x:Name="TxtCamSatelliteGuide" Text="Порядок: задайте границу объекта → скачайте Z21 → выполните первый проход. После каждого шага читайте подсказку ниже."
                                        Foreground="#BAE6FD" TextWrapping="Wrap" FontSize="11.5" Margin="2,2,2,0"/>

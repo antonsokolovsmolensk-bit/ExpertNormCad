@@ -160,6 +160,7 @@ namespace ExpertNormCAD
                     Material = ent.Material,
                     NetworkType = ent.NetworkType,
                     BlockName = ent.BlockName,
+                    FieldSemantics = ent.FieldSemantics,
                     SourceFileName = ent.SourceFileName,
                     WorkStatus = ent.WorkStatus,
                     IsEngineeringNetwork = ent.IsEngineeringNetwork,
