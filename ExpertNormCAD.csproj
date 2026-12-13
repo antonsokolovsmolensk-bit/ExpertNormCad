@@ -25,6 +25,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Prevent nested regression-project sources and generated obj files from entering the app compile glob. -->
+    <Compile Remove="tests/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Folder Include="Parsers\" />
   </ItemGroup>
 

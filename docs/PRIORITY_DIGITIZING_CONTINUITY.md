@@ -160,3 +160,78 @@ A source review of the current branch found that ExtractRoofsInsideMskBox calls 
 This is a concrete preservation risk and must be fixed before adding topology classification or quarantine. The safe design is to separate transient, unaccepted preview candidates from accepted/reviewed/quarantined candidates using explicit lifecycle state and/or separate layers. Clearing a preview may remove only transient preview entities created by that preview operation; it must never delete accepted candidates, quarantined candidates, user-edited geometry, source DXF entities, or field observations. Add regression tests that accept candidates, run extraction again, and verify accepted candidates and their metadata remain unchanged. Also test restore from quarantine and repeated analysis.
 
 Do not work around this by simply skipping ClearGuides globally: stale transient preview geometry still needs a controlled cleanup path. The cleanup predicate must identify only transient entities owned by the current preview lifecycle.
+
+
+## End-to-end automation pipeline and final guided manual pass
+
+The user workflow is a staged pipeline, not a collection of unrelated tools. Run the automatic stages in order, show a compact report after each stage, and open the manual queue only after the final automatic stage has completed.
+
+### Ordered stages
+
+1. **2D image/vector analysis**
+   - Analyze the currently selected raster/orthophoto and existing raw candidate geometry.
+   - Extract candidate lines and area contours using the existing workflow; add image-edge, shadow, and local continuity evidence without replacing the existing extractor.
+   - Report counts: candidates examined, accepted/retained, likely artifacts quarantined, and unresolved candidates.
+   - Preserve source raster and all raw geometry.
+
+2. **Surface / elevation analysis (ЦММ)**
+   - Run only when a compatible surface or usable ground observations are available.
+   - Compare candidates with the available surface using the correct semantic source: DTM/ground for road and terrain, DSM only for above-ground context where appropriate.
+   - Report how many candidates received valid elevation evidence, how many were supported/conflicted, and how many could not be checked because the surface, CRS, datum, alignment, or ground class is missing/uncertain.
+   - If no reliable surface is available, mark this stage as skipped/not available; never fabricate a height decision or block the rest of the workflow.
+
+3. **Topology and geometric-quality analysis**
+   - Assess whole area figures and linear-feature graphs using their separate representations.
+   - Combine topology, geometric integrity, scale-normalized shape, image evidence, spatial context, and optional verified elevation evidence.
+   - Assign each candidate a reversible outcome: Keep, NeedsReview, or QuarantineAsLikelyArtifact. Quarantine is not deletion.
+   - Report counts and the main reason codes. Preserve ambiguous cases for the manual queue.
+
+4. **Final automatic summary and manual queue preparation**
+   - Deduplicate overlapping review issues where they refer to the same underlying candidate, while retaining links to every source/evidence item.
+   - Group issues by location and feature context; prioritize the most consequential/clearest cases first.
+   - Present a summary such as: total candidates, kept, quarantined, accepted by automatic rules, and N manual decisions required. These are counts, not a claim that the software has solved every case.
+   - The queue must contain only unresolved/ambiguous items, not every successfully processed contour.
+
+### Guided manual review: one issue at a time
+
+When the user starts the manual pass, open the first queued issue automatically and focus/zoom the drawing to its location. Do not make the user search the map or select the next issue manually.
+
+Each issue view should show:
+- the local raster crop and current CAD/vector overlay;
+- the candidate geometry and neighbouring context;
+- the feature hypothesis (for example curb, building outline, road edge, or unknown);
+- a short plain-language reason why automation could not decide (for example shadow overlap, disconnected fragments, conflicting topology/image evidence, or unavailable DTM);
+- any proposed continuation or cleanup as a preview, never silently applied;
+- queue progress, e.g. “Issue 1 of 50”, plus Previous / Next navigation.
+
+The user's primary interaction should be a fast drawing/correction action, followed by automatic advancement to the next issue. Provide explicit actions such as Accept suggestion, Draw/correct, Keep as-is, Quarantine, Reject manually, and Undo. A manual rejection is a user decision and must remain distinct from an automatic likely-noise classification.
+
+### Drawing interaction and direction guidance
+
+Do not make freehand pencil strokes the default precision tool. Use a CAD-aware assisted drawing mode selected from the candidate type:
+
+- **Curb / road edge / other linear feature:** assisted polyline. The user places a start point and one or more direction/shape points; show live tangent/direction guidance and optional snapping to compatible endpoints, parallel edges, or a smooth continuation. Preserve real corners and intersections rather than forcing every segment straight.
+- **Building / pavilion / other area feature:** closed polyline/polygon mode with endpoint snapping and optional orthogonal/angle constraints. Do not force rectangles or right angles unless the user enables that constraint.
+- **Unclear feature type:** neutral polyline mode; do not apply feature-specific constraints until the user confirms the type.
+
+The “direction vector” is an optional constraint/hint, not an instruction to extend a line blindly. It may be defined by two user clicks or inferred from the stable neighbouring segment. Display the proposed direction and allow the user to accept, adjust, or disable it. Offer simple line/arc or tangent continuation assistance where supported by the CAD geometry model; keep a freehand pencil as an optional fallback, not the main tool.
+
+### Completion, audit, and preservation
+
+- After each manual decision, save the decision and its provenance, then advance automatically to the next queued issue.
+- Keep original raster evidence, raw contours, source DXF/CAD entities, field observations, accepted automatic geometry, and user-edited geometry separate and recoverable.
+- Store whether a result came from automatic 2D analysis, surface analysis, topology analysis, or a manual edit, plus the user action and timestamp where the application supports it.
+- Support Previous, Undo, revisit, and restore from quarantine. Re-running an automatic stage must not erase manual decisions or accepted geometry.
+- When the queue is complete, show a final report: issues reviewed, accepted/corrected, kept unchanged, quarantined, manually rejected, and still unresolved. Unresolved items remain visible and exportable as review tasks.
+- Only geometry explicitly accepted under the existing CAD-transfer workflow may proceed to downstream “Плей” / CAD transfer. Never silently send quarantined or unresolved candidates.
+
+### Acceptance tests for the end-to-end workflow
+
+- The stages execute in the defined order and each produces a report before the next stage begins.
+- Missing or invalid DTM is reported as unavailable; 2D and topology processing still complete without invented elevation evidence.
+- A batch with 50 unresolved issues opens issue 1 automatically, shows “1 of 50”, and advances to issue 2 after a completed decision.
+- Previous/Next navigation does not lose edits; Undo reverses the most recent decision without changing source geometry.
+- Linear curb issues open assisted polyline mode; area/building issues open closed polygon mode; unknown issues use neutral drawing mode.
+- Direction guidance can be adjusted or disabled and does not flatten real corners or intersections.
+- Completing or rerunning the queue preserves accepted geometry, manual edits, raw contours, source DXF entities, and field points.
+- The final report reconciles the initial unresolved count with the per-item outcomes and lists any remaining unresolved items.

@@ -5,11 +5,15 @@ on:
     branches:
       - feature/robust-satellite-vectorization
       - feature/dsm-dtm-workspace-ui
+      - feature/priority-contour-continuity
+      - fix/preserve-accepted-raster-guides
   pull_request:
     branches:
       - main
       - feature/robust-satellite-vectorization
       - feature/dsm-dtm-elevation-core
+      - feature/dsm-dtm-workspace-ui
+      - feature/priority-contour-continuity
   workflow_dispatch:
 
 permissions:
@@ -36,6 +40,9 @@ jobs:
 
       - name: Build
         run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
+
+      - name: Run raster guide preservation regression
+        run: dotnet run --project tests/PreservationRegression/PreservationRegression.csproj --configuration Release
 
       - name: Publish self-contained Windows package
         shell: pwsh
