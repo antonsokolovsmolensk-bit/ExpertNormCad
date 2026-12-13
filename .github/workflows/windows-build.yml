@@ -1,4 +1,4 @@
-name: Windows build
+name: Windows build and release
 
 on:
   push:
@@ -7,15 +7,23 @@ on:
       - feature/private-diagnostics-upload
       - feature/second-pass-satellite-vectorization
       - feature/cmm-integrated-dtm-dsm
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
       - feature/robust-satellite-vectorization
       - feature/private-diagnostics-upload
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Версия релиза без префикса v (например, 1.09-rc1)"
+        required: true
+        default: "1.09-rc1"
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -33,26 +41,51 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Restore
-        run: dotnet restore ExpertNormCAD.csproj
+      - name: Restore standard edition
+        run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
-      - name: Build
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
+      - name: Build standard edition
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false
 
-      - name: Publish self-contained Windows package
+      - name: Publish standard edition
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "publish/ExpertNormCAD.exe")) {
-            throw "ExpertNormCAD.exe was not found in the publish directory."
-          }
-          Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_TestBuild_win-x64.zip" -CompressionLevel Optimal
+          if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
+          Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
+          Compress-Archive -Path "publish-standard/*" -DestinationPath "ExpertNormCAD-Standard-win-x64.zip" -CompressionLevel Optimal
 
-      - name: Upload downloadable test package
+      - name: Publish optional PaddleOCR edition
+        shell: pwsh
+        run: |
+          dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish-ocr/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in optional OCR package." }
+          Get-ChildItem "publish-ocr" -Recurse -Filter "*.pdb" | Remove-Item -Force
+          Compress-Archive -Path "publish-ocr/*" -DestinationPath "ExpertNormCAD-Optional-PaddleOCR-win-x64.zip" -CompressionLevel Optimal
+
+      - name: Upload downloadable packages
         uses: actions/upload-artifact@v4
         with:
-          name: ExpertNormCAD-TestBuild-win-x64
-          path: ExpertNormCAD_TestBuild_win-x64.zip
+          name: ExpertNormCAD-win-x64
+          path: |
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: (github.event_name == 'workflow_dispatch' && inputs.release_version != '') || startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.release_version) || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: ExpertNormCAD ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || github.ref_name }}
+          prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.release_version || github.ref_name, 'rc') || contains(github.event_name == 'workflow_dispatch' && inputs.release_version || github.ref_name, 'beta') }}
+          generate_release_notes: true
+          files: |
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
