@@ -80,6 +80,7 @@ namespace ExpertNormCAD.Engines
                 {
                     poly.Points.Add(poly.Points[0]);
                     poly.PointZ.Add(poly.PointZ[0]);
+                    poly.PointZIsExplicit.Add(poly.PointZIsExplicit[0]);
                 }
 
                 project.CadEntities.Add(poly);
