@@ -931,6 +931,59 @@ namespace ExpertNormCAD
             }
         }
 
+        private void BtnStage4Vegetation_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Четвёртый этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+            try
+            {
+                PushUndo("Поиск кандидатов растительности — этап 4");
+                var result = UnderlayVisionGuideEngine.ExtractVegetationCandidatesFromFirstPassCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+                MessageBox.Show(this,
+                    result.Summary + "\\n\\nЭтап 4 не удаляет контуры первого прохода и не меняет принятую геометрию этапов 2/3. Найденные зоны — только кандидаты растительности; проверьте и подтвердите их вручную.",
+                    "Четвёртый этап 2D", MessageBoxButton.OK,
+                    result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка четвёртого этапа",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnConfirmVegetation_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+            if (selected.Count == 0)
+            {
+                MessageBox.Show(this, "Выделите кандидатов растительности, которые проверены и готовы к принятию.",
+                    "Подтверждение зелени", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Подтверждение зелёных зон этапа 4");
+            int confirmed = UnderlayVisionGuideEngine.ConfirmStage4VegetationCandidates(_project, selected);
+            TxtStatus.Text = confirmed > 0
+                ? $"Подтверждено зелёных зон 2D: {confirmed}. Исходные контуры первого прохода сохранены."
+                : "В выделении нет временных кандидатов растительности четвёртого этапа.";
+            CadCanvas?.InvalidateVisual();
+        }
+
         private void BtnStage3Review_Click(object sender, RoutedEventArgs e)
         {
             var selected = _selectionSet.ToList();
