@@ -130,6 +130,8 @@ namespace ExpertNormCAD
                 // код определяется по тем полевым пикетам, на которые реально садятся вершины.
                 var rawContours = _project.CadEntities
                     .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                                string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) &&
+                                string.Equals(e.LayerName, UnderlayVisionGuideEngine.NonGreenLayerName, StringComparison.Ordinal) &&
                                 e.Points.Count >= 3)
                     .ToList();
                 var processedRasterContours = new HashSet<CadPolylineEntity>();
