@@ -929,6 +929,22 @@ namespace ExpertNormCAD.Engines
                             .OrderBy(x => x.Gap).First();
                         if (join.Gap > maxGapPx) continue;
 
+                        // Стыковать можно только продолжения: от общей ближайшей
+                        // точки свободные концы сегментов должны смотреть навстречу
+                        // друг другу. Иначе два параллельных отрезка, начинающихся
+                        // рядом и идущих в одну сторону, ошибочно схлопнутся в один.
+                        double aFarX = join.E.AStart ? a.X2 : a.X1;
+                        double aFarY = join.E.AStart ? a.Y2 : a.Y1;
+                        double bFarX = join.E.BStart ? b.X2 : b.X1;
+                        double bFarY = join.E.BStart ? b.Y2 : b.Y1;
+                        double aJoinLen = Math.Max(1.0, Distance(join.E.AX, join.E.AY, aFarX, aFarY));
+                        double bJoinLen = Math.Max(1.0, Distance(join.E.BX, join.E.BY, bFarX, bFarY));
+                        double continuationDot =
+                            ((aFarX - join.E.AX) * (bFarX - join.E.BX) +
+                             (aFarY - join.E.AY) * (bFarY - join.E.BY)) /
+                            (aJoinLen * bJoinLen);
+                        if (continuationDot > -Math.Cos(maxAngle)) continue;
+
                         double ux = a.X2 - a.X1, uy = a.Y2 - a.Y1;
                         double len = Math.Max(1.0, Length(a));
                         double offsetB1 = Math.Abs(ux * (b.Y1 - a.Y1) - uy * (b.X1 - a.X1)) / len;
