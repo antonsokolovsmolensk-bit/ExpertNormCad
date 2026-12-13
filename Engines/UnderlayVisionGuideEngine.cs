@@ -500,7 +500,7 @@ namespace ExpertNormCAD.Engines
 
                 var detectedLines = Cv2.HoughLinesP(
                     stageEdges, 1, Math.PI / 180.0, 12, 5, 3);
-                foreach (var segment in detectedLines
+                var rawSegments = detectedLines
                     .Select(line => new
                     {
                         Line = line,
@@ -510,17 +510,21 @@ namespace ExpertNormCAD.Engines
                     })
                     .Where(x => x.Length >= 5.0)
                     .OrderByDescending(x => x.Length)
-                    .Take(2500))
+                    .Take(2500)
+                    .ToList();
+
+                var mergeInput = new List<(double X1, double Y1, double X2, double Y2)>();
+                foreach (var segment in rawSegments)
                 {
                     var a = PixelToMsk(segment.Line.P1.X, segment.Line.P1.Y);
                     var b = PixelToMsk(segment.Line.P2.X, segment.Line.P2.Y);
                     var lineEntity = new CadPolylineEntity
                     {
                         LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_LINES",
-                        NetworkType = "Кандидат линии по границе растра — проверить",
+                        NetworkType = "Исходный кандидат линии по границе растра — проверить",
                         Material = "RASTER_RAW_LINE",
                         BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_LINES",
-                        FieldSemantics = $"RASTER|CANNY_HOUGH|STAGE={(int)stage}|LENGTH_PX={segment.Length:F1}|CROSS_COLOR=1",
+                        FieldSemantics = $"RASTER|CANNY_HOUGH|STAGE={(int)stage}|LENGTH_PX={segment.Length:F1}|CROSS_COLOR=1|SOURCE=RAW",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -531,7 +535,86 @@ namespace ExpertNormCAD.Engines
                     project.CadEntities.Add(lineEntity);
                     lineCandidates++;
                     added++;
+                    mergeInput.Add((segment.Line.P1.X, segment.Line.P1.Y,
+                                    segment.Line.P2.X, segment.Line.P2.Y));
                 }
+
+                // Сохраняем исходные отрезки и отдельно собираем устойчивые цепочки.
+                // Слияние выполняется только при малом зазоре, близком направлении
+                // и малом поперечном смещении; пересекающиеся и соседние параллельные
+                // границы не склеиваются автоматически.
+                var chains = MergeRasterLineSegments(mergeInput, 4.5, 10.0, 3.5);
+                foreach (var chain in chains.Where(x => x.SourceCount >= 2))
+                {
+                    var a = PixelToMsk(chain.X1, chain.Y1);
+                    var b = PixelToMsk(chain.X2, chain.Y2);
+                    var chainEntity = new CadPolylineEntity
+                    {
+                        LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_LINE_CHAINS",
+                        NetworkType = "Собранная цепочка граничных линий — проверить",
+                        Material = "RASTER_LINE_CHAIN_CANDIDATE",
+                        BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_LINE_CHAINS",
+                        FieldSemantics = $"RASTER|LINE_CHAIN|CANNY_HOUGH|STAGE={(int)stage}|SOURCE_SEGMENTS={chain.SourceCount}|CROSS_COLOR=1|REVIEW_REQUIRED=1",
+                        WorkStatus = EngineeringWorkStatus.Existing,
+                        IsVisible = true
+                    };
+                    chainEntity.Points.Add((a.WX, a.WY));
+                    chainEntity.PointZ.Add(0.0);
+                    chainEntity.Points.Add((b.WX, b.WY));
+                    chainEntity.PointZ.Add(0.0);
+                    project.CadEntities.Add(chainEntity);
+                    lineCandidates++;
+                    added++;
+                }
+
+                // Второй независимый результат: замыкаем короткие разрывы Canny-границ
+                // и извлекаем контуры сразу по общей маске этапа, а не по одному цвету.
+                using var closedEdges = stageEdges.Clone();
+                Cv2.MorphologyEx(closedEdges, closedEdges, MorphTypes.Close, kernel, iterations: 2);
+                Cv2.FindContours(closedEdges, out OpenCvSharp.Point[][] crossColorContours, out _,
+                    RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+
+                int crossColorAdded = 0;
+                foreach (var contour in crossColorContours
+                    .Where(points => points.Length >= 4)
+                    .Select(points => new { Points = points, Area = Math.Abs(Cv2.ContourArea(points)) })
+                    .Where(x => x.Area >= 9.0)
+                    .OrderByDescending(x => x.Area)
+                    .Take(1200))
+                {
+                    var approx = Cv2.ApproxPolyDP(contour.Points, 1.0, true);
+                    if (approx.Length < 4) continue;
+
+                    var worldRing = approx.Select(p => PixelToMsk(p.X, p.Y))
+                        .Select(p => new Point2D(p.WX, p.WY)).ToList();
+                    if (worldRing.Count < 3) continue;
+
+                    worldRing = SmartGeometryEngine.EnsureClosed(worldRing).ToList();
+                    if (worldRing.Count < 4) continue;
+                    var topology = new NetTopologySatelliteEngine()
+                        .ValidateRing(worldRing.Select(p => (p.X, p.Y)));
+                    if (!topology.IsValid || topology.Area <= 0) continue;
+
+                    var candidate = new CadPolylineEntity
+                    {
+                        LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_CROSS_COLOR_CONTOURS",
+                        NetworkType = "Межцветовой контур по границам изображения — проверить",
+                        Material = "RASTER_CROSS_COLOR_CONTOUR_CANDIDATE",
+                        BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_CROSS_COLOR_CONTOURS",
+                        FieldSemantics = $"RASTER|CANNY_CLOSED_EDGE|STAGE={(int)stage}|AREA_PX={contour.Area:F1}|CROSS_COLOR=1|NTS_VALID=1|REVIEW_REQUIRED=1",
+                        WorkStatus = EngineeringWorkStatus.Existing,
+                        IsVisible = true
+                    };
+                    foreach (var p in worldRing)
+                    {
+                        candidate.Points.Add((p.X, p.Y));
+                        candidate.PointZ.Add(0.0);
+                    }
+                    project.CadEntities.Add(candidate);
+                    crossColorAdded++;
+                    added++;
+                }
+                contoursSeen += crossColorAdded;
             }
 
             // Автоматический приоритет геометрии: сначала просматриваем все цветовые
@@ -769,6 +852,96 @@ namespace ExpertNormCAD.Engines
 
             if (guides.Count > 0) project.RebuildLayerStatesFromEntities();
             return guides.Count;
+        }
+
+        private sealed record RasterLineChain(double X1, double Y1, double X2, double Y2, int SourceCount);
+
+        private static List<RasterLineChain> MergeRasterLineSegments(
+            IReadOnlyList<(double X1, double Y1, double X2, double Y2)> source,
+            double maxGapPx,
+            double maxAngleDegrees,
+            double maxOffsetPx)
+        {
+            var chains = source.Select(s => new RasterLineChain(s.X1, s.Y1, s.X2, s.Y2, 1))
+                .OrderByDescending(s => Math.Sqrt(Math.Pow(s.X2 - s.X1, 2) + Math.Pow(s.Y2 - s.Y1, 2)))
+                .ToList();
+            double maxAngle = maxAngleDegrees * Math.PI / 180.0;
+
+            static double Length(RasterLineChain s) =>
+                Math.Sqrt(Math.Pow(s.X2 - s.X1, 2) + Math.Pow(s.Y2 - s.Y1, 2));
+            static double Distance(double ax, double ay, double bx, double by) =>
+                Math.Sqrt(Math.Pow(ax - bx, 2) + Math.Pow(ay - by, 2));
+            static double Direction(RasterLineChain s) => Math.Atan2(s.Y2 - s.Y1, s.X2 - s.X1);
+            static double UndirectedAngle(double a, double b)
+            {
+                double d = Math.Abs(a - b) % Math.PI;
+                return Math.Min(d, Math.PI - d);
+            }
+
+            // Ограничиваем число итераций: длинные цепочки растут постепенно,
+            // а исходные сегменты в любом случае остаются сохранёнными отдельно.
+            for (int pass = 0; pass < 6; pass++)
+            {
+                bool merged = false;
+                for (int i = 0; i < chains.Count && !merged; i++)
+                {
+                    var a = chains[i];
+                    if (Length(a) < 1.0) continue;
+                    for (int j = i + 1; j < chains.Count; j++)
+                    {
+                        var b = chains[j];
+                        if (UndirectedAngle(Direction(a), Direction(b)) > maxAngle) continue;
+
+                        var ends = new[]
+                        {
+                            (AX:a.X1, AY:a.Y1, BX:b.X1, BY:b.Y1, AStart:true, BStart:true),
+                            (AX:a.X1, AY:a.Y1, BX:b.X2, BY:b.Y2, AStart:true, BStart:false),
+                            (AX:a.X2, AY:a.Y2, BX:b.X1, BY:b.Y1, AStart:false, BStart:true),
+                            (AX:a.X2, AY:a.Y2, BX:b.X2, BY:b.Y2, AStart:false, BStart:false)
+                        };
+                        var join = ends.Select(e => new { E = e, Gap = Distance(e.AX, e.AY, e.BX, e.BY) })
+                            .OrderBy(x => x.Gap).First();
+                        if (join.Gap > maxGapPx) continue;
+
+                        double ux = a.X2 - a.X1, uy = a.Y2 - a.Y1;
+                        double len = Math.Max(1.0, Length(a));
+                        double offsetB1 = Math.Abs(ux * (b.Y1 - a.Y1) - uy * (b.X1 - a.X1)) / len;
+                        double offsetB2 = Math.Abs(ux * (b.Y2 - a.Y1) - uy * (b.X2 - a.X1)) / len;
+                        if (Math.Min(offsetB1, offsetB2) > maxOffsetPx) continue;
+
+                        double startX = join.E.AStart ? a.X2 : a.X1;
+                        double startY = join.E.AStart ? a.Y2 : a.Y1;
+                        double endX = join.E.BStart ? b.X2 : b.X1;
+                        double endY = join.E.BStart ? b.Y2 : b.Y1;
+                        if (join.E.AStart)
+                        {
+                            startX = a.X2; startY = a.Y2;
+                        }
+                        else
+                        {
+                            startX = a.X1; startY = a.Y1;
+                        }
+                        if (join.E.BStart)
+                        {
+                            endX = b.X2; endY = b.Y2;
+                        }
+                        else
+                        {
+                            endX = b.X1; endY = b.Y1;
+                        }
+
+                        var combined = new RasterLineChain(startX, startY, endX, endY,
+                            a.SourceCount + b.SourceCount);
+                        if (Length(combined) < Math.Max(Length(a), Length(b))) continue;
+                        chains[i] = combined;
+                        chains.RemoveAt(j);
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) break;
+            }
+            return chains;
         }
 
         private static int ClearStageGuides(UnifiedProjectModel project, VectorizationStage stage)
