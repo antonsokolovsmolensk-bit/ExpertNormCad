@@ -70,28 +70,16 @@ namespace ExpertNormCAD
 
         private int AddObservations(IEnumerable<SurfaceObservation> observations)
         {
-            // Reopening the workspace or pressing "add project points" twice must not
-            // silently double the weight of the same survey observation.
-            // Two exports of the same field survey can carry identical XYZ observations
-            // under different file names. Use the semantic layer suffix after "|" as the
-            // source identity so loading both exports does not double-weight the same point.
-            static string SourceLayerKey(string? source)
-            {
-                string value = (source ?? string.Empty).Trim();
-                int separator = value.LastIndexOf('|');
-                if (separator >= 0) value = value[(separator + 1)..].Trim();
-                return value.ToUpperInvariant();
-            }
-
-            var seen = new HashSet<(double X, double Y, double Z, string SourceLayer)>(
-                Rows.Select(p => (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6),
-                    SourceLayerKey(p.Source))));
+            // A repeated export or duplicate POINT on another layer must not increase
+            // the weight of an identical measured XYZ. Different Z at the same XY remains
+            // a separate observation and is handled by the surface conflict checks.
+            var seen = new HashSet<(double X, double Y, double Z)>(
+                Rows.Select(p => (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6))));
             int added = 0;
             foreach (var p in observations)
             {
                 if (!double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)) continue;
-                var key = (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6),
-                    SourceLayerKey(p.Source));
+                var key = (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6));
                 if (!seen.Add(key)) continue;
                 var row = new SurfaceObservationRow
                 {
