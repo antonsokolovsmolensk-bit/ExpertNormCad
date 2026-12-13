@@ -130,6 +130,35 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public static class DsmDtmEngine
     {
+        /// <summary>
+        /// Conservative layer-name suggestion. Ambiguous curb, retaining-wall, utility and
+        /// generic survey layers deliberately remain Unknown for operator review.
+        /// </summary>
+        public static SurfacePointClass SuggestClassFromSource(string? source)
+        {
+            string s = (source ?? string.Empty).ToLowerInvariant();
+            string[] above =
+            {
+                "здан", "строен", "кровл", "крыша", "дерев", "кустар", "раститель",
+                "крон", "автомоб", "машин", "огражден", "roof", "building", "tree",
+                "vegetation", "fence", "vehicle"
+            };
+            if (above.Any(s.Contains)) return SurfacePointClass.AboveGround;
+
+            string[] ground =
+            {
+                "отметк", "высот", "рельеф", "земля", "грунт", "асфальт", "дорог",
+                "проезд", "плитк", "тротуар", "бетон", "покрыт", "мощен",
+                "elevation", "terrain", "ground", "asphalt", "road", "paving", "concrete"
+            };
+            if (ground.Any(s.Contains)) return SurfacePointClass.Ground;
+
+            // Бордюры и подпорные стенки являются важными геометрическими ограничениями
+            // (breaklines), но их Z может быть верхом/низом конструкции. Не выдаём их
+            // автоматически за обычный грунт: оставляем для отдельной проверки.
+            return SurfacePointClass.Unknown;
+        }
+
         public static IReadOnlyList<SurfaceObservation> ReadXyzCsv(string path)
         {
             var points = new List<SurfaceObservation>();
