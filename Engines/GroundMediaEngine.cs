@@ -1440,6 +1440,9 @@ namespace ExpertNormCAD.Engines
             for (int i = 0; i < Panoramas.Count; i += panoStep)
             {
                 var p = Panoramas[i];
+                // Фильтр папок должен одинаково управлять и маркерами кадров,
+                // и панорамами 360°; иначе снятая галочка оставляет их на карте.
+                if (!FieldMediaEngine.IsMediaFolderEnabled(p.FilePath)) continue;
                 double wx = p.MskE + shiftE;
                 double wy = p.MskN + shiftN;
                 double wz = is3D ? (sampleGroundZ(wx, wy) - baseElevationZ + 1.8) : 0.0;
