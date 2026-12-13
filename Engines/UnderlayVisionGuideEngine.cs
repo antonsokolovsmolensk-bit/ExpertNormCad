@@ -484,6 +484,9 @@ namespace ExpertNormCAD.Engines
             int contoursSeen = 0;
             int lineCandidates = 0;
 
+            var topologyEngine = new NetTopologySatelliteEngine();
+            bool neuralEdgesUsed = false;
+
             // Межкластерная геометрия: ищем границы по исходной яркости снимка,
             // а не отдельно внутри каждого K-means цвета. Поэтому линия крыши может
             // проходить через коричневые, зелёные и серые фрагменты без разрыва
@@ -497,6 +500,29 @@ namespace ExpertNormCAD.Engines
                 Cv2.GaussianBlur(grayForEdges, blurredForEdges, new OpenCvSharp.Size(3, 3), 0);
                 Cv2.Canny(blurredForEdges, cannyEdges, 45, 135);
                 Cv2.BitwiseAnd(cannyEdges, stageMask, stageEdges);
+
+                // DexiNed — дополнительный источник границ, а не классификатор объектов.
+                // Его карта объединяется с классическими границами только после ограничения
+                // маской текущего этапа; классический Canny-результат не заменяется.
+                var neuralModel = OnnxDexiNedBoundaryEngine.DefaultInstance;
+                if (neuralModel != null)
+                {
+                    try
+                    {
+                        using var neuralMap = neuralModel.DetectEdges(matBgr);
+                        using var neuralThreshold = new Mat();
+                        using var neuralStageEdges = new Mat();
+                        Cv2.Threshold(neuralMap, neuralThreshold, 170, 255, ThresholdTypes.Binary);
+                        Cv2.BitwiseAnd(neuralThreshold, stageMask, neuralStageEdges);
+                        Cv2.BitwiseOr(stageEdges, neuralStageEdges, stageEdges);
+                        neuralEdgesUsed = Cv2.CountNonZero(neuralStageEdges) > 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("Машинное зрение",
+                            $"DexiNed не применён; продолжена классическая обработка границ: {ex.Message}");
+                    }
+                }
 
                 var detectedLines = Cv2.HoughLinesP(
                     stageEdges, 1, Math.PI / 180.0, 12, 5, 3);
@@ -658,8 +684,6 @@ namespace ExpertNormCAD.Engines
             // чтобы не съедать самостоятельные близко расположенные объекты.
             using var expandedGeometryPriority = new Mat();
             Cv2.Dilate(globalGeometryPriority, expandedGeometryPriority, kernel);
-
-            var topologyEngine = new NetTopologySatelliteEngine();
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
@@ -825,7 +849,9 @@ namespace ExpertNormCAD.Engines
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"этап {(int)stage} ({(stage == VectorizationStage.Vegetation ? "растительность" : "остаточные цвета")}); " +
                 $"маска этапа {stageMaskPixels} px ({stageMaskPercent:F1}%); " +
-                $"кандидатов {added} (линий межкластерной границы {lineCandidates}); кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
+                $"кандидатов {added} (линий и цепочек межкластерной границы {lineCandidates}); " +
+                $"DexiNed: {(neuralEdgesUsed ? "применён" : "не дал дополнительных пикселей/модель отсутствует")}; " +
+                $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
