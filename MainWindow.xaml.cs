@@ -767,6 +767,8 @@ namespace ExpertNormCAD
             double minLon = wgs.Min(p => p.Lon), maxLon = wgs.Max(p => p.Lon);
 
             BtnDownloadSatelliteArea.IsEnabled = false;
+            CmbSatelliteProvider.IsEnabled = false;
+            CmbSatelliteDownloadZoom.IsEnabled = false;
             BusyOverlay.Visibility = Visibility.Visible;
             OverlayProgressBar.Minimum = 0;
             OverlayProgressBar.Maximum = 1;
@@ -815,6 +817,8 @@ namespace ExpertNormCAD
             finally
             {
                 BusyOverlay.Visibility = Visibility.Collapsed;
+                CmbSatelliteProvider.IsEnabled = true;
+                CmbSatelliteDownloadZoom.IsEnabled = true;
                 BtnDownloadSatelliteArea.IsEnabled = true;
             }
         }
