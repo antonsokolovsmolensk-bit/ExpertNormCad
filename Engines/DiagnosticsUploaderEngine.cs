@@ -139,21 +139,23 @@ namespace ExpertNormCAD.Engines
             if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Не настроен GitHub token.");
             string runId = DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
             string root = "uploads/" + runId;
-            await UploadContentAsync(root + "/ExpertNormCAD_Diagnostics.zip", zipPath, token, "Upload ExpertNormCAD diagnostics archive " + runId);
             var media = (mediaFiles ?? Array.Empty<string>()).Where(File.Exists).ToArray();
+            var oversized = media.FirstOrDefault(file => new FileInfo(file).Length > 45L * 1024 * 1024);
+            if (oversized != null)
+                throw new InvalidOperationException("Файл " + Path.GetFileName(oversized) + " больше 45 МБ. Уберите его или разделите перед отправкой; ни один файл ещё не загружен.");
+            await UploadContentAsync(root + "/ExpertNormCAD_Diagnostics.zip", zipPath, token, "Upload ExpertNormCAD diagnostics archive " + runId);
             var manifestItems = new System.Collections.Generic.List<object>();
             for (int i = 0; i < media.Length; i++)
             {
                 string file = media[i];
                 var info = new FileInfo(file);
-                if (info.Length > 45L * 1024 * 1024)
-                    throw new InvalidOperationException("Файл " + info.Name + " больше 45 МБ. Архив уже отправлен; этот файл не загружен. Папка: https://github.com/" + Repository + "/tree/main/" + root);
                 string storedName = (i + 1).ToString("D3") + "_" + SafeFileName(info.Name);
                 string relativePath = root + "/media/originals/" + storedName;
                 await UploadContentAsync(relativePath, file, token, "Upload original diagnostic media " + storedName);
                 manifestItems.Add(new
                 {
                     original_name = info.Name,
+                    extension = info.Extension,
                     repository_path = relativePath,
                     size_bytes = info.Length,
                     last_write_utc = info.LastWriteTimeUtc.ToString("O"),
