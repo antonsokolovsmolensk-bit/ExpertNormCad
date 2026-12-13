@@ -637,7 +637,10 @@ namespace ExpertNormCAD.Engines
                     double x = ent.Points[i].X, y = ent.Points[i].Y, z = ent.PointZ[i];
                     if (!IsFinite(x) || !IsFinite(y) || !IsFinite(z)) continue;
                     if (z < settings.MinPlausibleZ || z > settings.MaxPlausibleZ) continue;
-                    if (Math.Abs(z) < 1e-6) continue; // «нет отметки»
+                    // Zero is a valid surveyed elevation when the importer recorded an explicit DXF Z ordinate.
+                    // Keep legacy zero-filled 2D geometry excluded when no explicit-Z marker exists.
+                    bool explicitZ = i < ent.PointZIsExplicit.Count && ent.PointZIsExplicit[i];
+                    if (Math.Abs(z) < 1e-6 && !explicitZ) continue;
                     points.Add(new TerrainPoint(x, y, z, ent.LayerName ?? "", ent.SourceFileName ?? ""));
                     used = true;
                 }
