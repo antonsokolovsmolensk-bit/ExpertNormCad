@@ -165,14 +165,15 @@ namespace ExpertNormCAD
 
         private void CamSatelliteStageVisibility_Changed(object sender, RoutedEventArgs e)
         {
-            if (_isSyncingCamSatelliteStageVisibility) return;
+            // XAML raises Checked while InitializeComponent runs, before _project is assigned.
+            if (_isSyncingCamSatelliteStageVisibility || _project == null) return;
             ApplyCamSatelliteStageVisibility();
             RefreshSatelliteCamScene();
         }
 
         private void SyncCamSatelliteStageVisibilityControls()
         {
-            if (ChkCamShowStage1 == null || ChkCamShowStage2 == null ||
+            if (_project == null || ChkCamShowStage1 == null || ChkCamShowStage2 == null ||
                 ChkCamShowStage3 == null || ChkCamShowStage4 == null) return;
 
             bool VisibleFor(params string[] materials)
@@ -191,7 +192,7 @@ namespace ExpertNormCAD
 
         private void ApplyCamSatelliteStageVisibility()
         {
-            if (ChkCamShowStage1 == null || ChkCamShowStage2 == null ||
+            if (_project == null || ChkCamShowStage1 == null || ChkCamShowStage2 == null ||
                 ChkCamShowStage3 == null || ChkCamShowStage4 == null) return;
 
             bool show1 = ChkCamShowStage1.IsChecked == true;
