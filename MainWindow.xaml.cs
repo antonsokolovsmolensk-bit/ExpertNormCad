@@ -2982,7 +2982,7 @@ namespace ExpertNormCAD
 
             var btnClearCache = new Button
             {
-                Content = "🧹 Сбросить кэш чертежей и PDF",
+                Content = "🧹 Очистить кэш чертежей, PDF и спутниковых тайлов",
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 0, 6),
                 Background = System.Windows.Media.Brushes.DarkRed,
@@ -2991,13 +2991,26 @@ namespace ExpertNormCAD
             };
             btnClearCache.Click += (_, _) =>
             {
+                var askClear = MessageBox.Show(
+                    "Будут удалены локальные спутниковые тайлы всех провайдеров и уровней Z, региональные манифесты, " +
+                    "а также кэш разбора чертежей и PDF. Исходные проекты и DXF/DWG не затрагиваются. Продолжить?",
+                    "Полная очистка кэша",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (askClear != MessageBoxResult.Yes) return;
+
                 var (count, mb) = Parsers.UniversalFileImporter.ClearAllParseCaches();
+                var satellite = GeoAndRasterEngine.ClearSatelliteCache();
+                double satelliteMb = satellite.BytesFreed / (1024.0 * 1024.0);
                 MessageBox.Show(
-                    $"Кэш очищен (удалено файлов: {count}, освобождено {mb:F1} МБ).\n" +
-                    "Теперь при открытии чертежа DXF/DWG файлы будут прочитаны с диска заново.",
-                    "Очистка кэша",
+                    $"Кэш разбора очищен: {count} файлов, {mb:F1} МБ.\n" +
+                    $"Спутниковый кэш: {satellite.FilesDeleted} файлов, {satelliteMb:F1} МБ.\n" +
+                    (satellite.Success
+                        ? "Тайлы и манифесты удалены. При следующем просмотре или загрузке они будут получены заново."
+                        : "При очистке спутникового кэша возникла ошибка: " + satellite.Message),
+                    "Результат очистки кэша",
                     MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    satellite.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
             };
 
             actionBtnsRow.Children.Add(btnCheckUpdate);
