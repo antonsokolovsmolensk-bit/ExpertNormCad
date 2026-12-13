@@ -458,6 +458,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Отметить выделенные контуры второго прохода для ручной проверки и доводки"
                                             Click="BtnStage3Review_Click"/>
+                                    <Button x:Name="BtnDrawStage3Contour" Content="✏ Ручной 2D-контур"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Дорисовать участок вручную как отдельную 2D-геометрию, без запуска проектирования или CMM"
+                                            Click="BtnDrawStage3Contour_Click"/>
                                     <Button x:Name="BtnConfirmStage2" Content="✓ Принять 2D"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Подтвердить выделенные контуры после ручной доводки"
