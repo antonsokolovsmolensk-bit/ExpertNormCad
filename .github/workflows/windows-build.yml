@@ -39,6 +39,9 @@ jobs:
       - name: Build
         run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
 
+      - name: Run raster guide preservation regression
+        run: dotnet run --project tests/PreservationRegression/PreservationRegression.csproj --configuration Release
+
       - name: Publish self-contained Windows package
         shell: pwsh
         run: |
