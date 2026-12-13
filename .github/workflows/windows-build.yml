@@ -38,10 +38,25 @@ jobs:
       - name: Build
         run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
 
+      - name: Resolve release version for test build
+        id: app-version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $release = Invoke-RestMethod -Headers @{ "User-Agent" = "ExpertNormCAD-Build" } -Uri "https://api.github.com/repos/${{ github.repository }}/releases/latest"
+          $baseVersion = ([string]$release.tag_name).TrimStart('v', 'V')
+          $parts = $baseVersion.Split('.')
+          if ($parts.Length -ne 3) { throw "Expected a three-part stable release version, got: $baseVersion" }
+          $assemblyVersion = "$($parts[0]).$($parts[1]).$($parts[2]).1"
+          "version=$baseVersion" >> $env:GITHUB_OUTPUT
+          "assembly_version=$assemblyVersion" >> $env:GITHUB_OUTPUT
+
       - name: Publish self-contained Windows package
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish
+          $version = "${{ steps.app-version.outputs.version }}"
+          $assemblyVersion = "${{ steps.app-version.outputs.assembly_version }}"
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$version -p:AssemblyVersion=$assemblyVersion -p:FileVersion=$assemblyVersion -p:InformationalVersion="$version-test.${{ github.run_number }}" --output publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) {
             throw "ExpertNormCAD.exe was not found in the publish directory."
