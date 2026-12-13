@@ -193,7 +193,41 @@ namespace ExpertNormCAD.Engines
             if (c.Contains("колонк"))
                 return new FieldCodeInterpretation { NormalizedCode = "КОЛОНКА", LayerName = "Водоснабжение_Колонки", NetworkType = "Водоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
 
-            // 16. Инженерные сети: кабельные линии (кл, 2кл, 4кл...), ливнёвка (ливн), трубы (труб верх / труб низ)
+            // 16. Инженерные сети. Однобуквенные полевые коды принимаются только как отдельный токен.
+            bool HasToken(string token) => Regex.IsMatch(c, $@"(^|[\\s._-]){Regex.Escape(token)}($|[\\s._-])");
+            if (c.Contains("гидрант"))
+                return new FieldCodeInterpretation { NormalizedCode = "ГИДРАНТ", LayerName = "Водоснабжение_Гидранты", NetworkType = "Водоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
+            if (c.Contains("задвиж") || c.Contains("вентил"))
+                return new FieldCodeInterpretation { NormalizedCode = "АРМАТУРА_ВОД", LayerName = "Водоснабжение_Арматура", NetworkType = "Водоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
+            if (c.Contains("водомер"))
+                return new FieldCodeInterpretation { NormalizedCode = "ВОДОМЕР", LayerName = "Водоснабжение_Водомеры", NetworkType = "Водоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
+            if (c.Contains("кнс") || (c.Contains("канализац") && c.Contains("насос")))
+                return new FieldCodeInterpretation { NormalizedCode = "КНС", LayerName = "Канализация_КНС", NetworkType = "Канализация", Behavior = FieldFeatureBehavior.ClosedPolygonFeature, IsEngineeringNetwork = true };
+            if (c.Contains("теплокамер") || c.Contains("камера тепл"))
+                return new FieldCodeInterpretation { NormalizedCode = "ТЕПЛОКАМЕРА", LayerName = "Теплосеть_Камеры", NetworkType = "Теплоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
+            if (c.Contains("грп") || c.Contains("газорегулятор"))
+                return new FieldCodeInterpretation { NormalizedCode = "ГРП", LayerName = "Газоснабжение_ГРП", NetworkType = "Газоснабжение", Behavior = FieldFeatureBehavior.ClosedPolygonFeature, IsEngineeringNetwork = true };
+            if (c.Contains("лив") || c.Contains("дренаж"))
+                return new FieldCodeInterpretation { NormalizedCode = "КАН_ЛИВН", LayerName = "Коммуникации_Канализация_Ливневая", NetworkType = "Ливневая канализация / дренаж", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("канализац") || c.Contains("хозбыт") || c.Contains("фекал") || HasToken("к"))
+                return new FieldCodeInterpretation { NormalizedCode = "КАН_БЫТ", LayerName = "Коммуникации_Канализация_Бытовая", NetworkType = "Канализация бытовая", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("водопровод") || c.Contains("водоснабж") || HasToken("в"))
+                return new FieldCodeInterpretation { NormalizedCode = "ВОД_СЕТЬ", LayerName = "Коммуникации_Водопровод", NetworkType = "Водоснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("теплосет") || c.Contains("теплотрас") || HasToken("т"))
+                return new FieldCodeInterpretation { NormalizedCode = "ТЕПЛОСЕТЬ", LayerName = "Коммуникации_Теплосеть", NetworkType = "Теплоснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("газопровод") || HasToken("г"))
+                return new FieldCodeInterpretation { NormalizedCode = "ГАЗОПРОВОД", LayerName = "Коммуникации_Газопровод", NetworkType = "Газоснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("волс") || c.Contains("связ") || HasToken("сс"))
+                return new FieldCodeInterpretation { NormalizedCode = "КАБЕЛЬ_СВЯЗЬ", LayerName = "Коммуникации_Кабель_Связь", NetworkType = "Связь", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("электрокаб") || c.Contains("силов") || c.Contains("кабел") || HasToken("э"))
+                return new FieldCodeInterpretation { NormalizedCode = "КАБЕЛЬ_СИЛ", LayerName = "Коммуникации_Кабель_Силовой", NetworkType = "Электроснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("вл") || c.Contains("лэп"))
+                return new FieldCodeInterpretation { NormalizedCode = "ВЛ_СЕТЬ", LayerName = "Коммуникации_Воздушная_ЛЭП", NetworkType = "Электроснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("воздуш") && c.Contains("связ"))
+                return new FieldCodeInterpretation { NormalizedCode = "ВЛ_СВЯЗЬ", LayerName = "Коммуникации_Воздушная_Связь", NetworkType = "Связь", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+
+            // 17. Совместимость с историческими сокращениями «КЛ», «ливн», «труб верх/низ».
+
             var klMatch = Regex.Match(c, @"(\d+)?\s*кл(?:$|[\s._-])");
             if (klMatch.Success)
             {
