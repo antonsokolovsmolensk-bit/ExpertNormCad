@@ -205,7 +205,7 @@ namespace ExpertNormCAD.Engines
 function setup() {
   return {
     input: [""DEM"", ""dataMask""],
-    output: { id: "default", bands: 1, sampleType: SampleType.FLOAT32 }
+    output: { id: ""default"", bands: 1, sampleType: SampleType.FLOAT32 }
   };
 }
 function evaluatePixel(sample) {
