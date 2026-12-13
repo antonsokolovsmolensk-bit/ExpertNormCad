@@ -153,21 +153,42 @@ namespace ExpertNormCAD.Engines
         /// Every source pixel remains one spatial sample. Colors are reduced to a small
         /// dominant palette; no contours, polygons, or CAD entities are generated here.
         /// </summary>
-        public static PixelMapResult BuildDominantColorPointMap(SKBitmap source, int paletteSize = 12)
+        public static PixelMapResult BuildDominantColorPointMap(SKBitmap source, int paletteSize = 8, double contrast = 1.12, double saturation = 0.88)
         {
             if (source == null || source.Width == 0 || source.Height == 0)
                 throw new ArgumentException("Пустой растр.", nameof(source));
+
+            paletteSize = Math.Clamp(paletteSize, 4, 24);
+            contrast = Math.Clamp(contrast, 0.65, 1.8);
+            saturation = Math.Clamp(saturation, 0.0, 1.5);
+
+            // Тональная коррекция применяется только к аналитической копии.
+            // Исходная мозаика и её пиксели никогда не изменяются.
+            SKColor Adjust(SKColor c)
+            {
+                double gray = 0.299 * c.Red + 0.587 * c.Green + 0.114 * c.Blue;
+                double r = gray + (c.Red - gray) * saturation;
+                double g = gray + (c.Green - gray) * saturation;
+                double b = gray + (c.Blue - gray) * saturation;
+                r = (r - 127.5) * contrast + 127.5;
+                g = (g - 127.5) * contrast + 127.5;
+                b = (b - 127.5) * contrast + 127.5;
+                return new SKColor(
+                    (byte)Math.Clamp((int)Math.Round(r), 0, 255),
+                    (byte)Math.Clamp((int)Math.Round(g), 0, 255),
+                    (byte)Math.Clamp((int)Math.Round(b), 0, 255));
+            }
 
             var histogram = new Dictionary<int, int>();
             for (int y = 0; y < source.Height; y++)
                 for (int x = 0; x < source.Width; x++)
                 {
-                    var c = source.GetPixel(x, y);
+                    var c = Adjust(source.GetPixel(x, y));
                     int key = ((c.Red >> 3) << 10) | ((c.Green >> 3) << 5) | (c.Blue >> 3);
                     histogram[key] = histogram.TryGetValue(key, out int n) ? n + 1 : 1;
                 }
 
-            var palette = histogram.OrderByDescending(p => p.Value).Take(Math.Clamp(paletteSize, 4, 24))
+            var palette = histogram.OrderByDescending(p => p.Value).Take(paletteSize)
                 .Select(p => new
                 {
                     Color = new SKColor((byte)(((p.Key >> 10) & 31) * 255 / 31),
@@ -180,12 +201,14 @@ namespace ExpertNormCAD.Engines
             for (int y = 0; y < source.Height; y++)
                 for (int x = 0; x < source.Width; x++)
                 {
-                    var c = source.GetPixel(x, y);
+                    var c = Adjust(source.GetPixel(x, y));
                     int best = 0;
                     double bestDistance = double.MaxValue;
                     for (int i = 0; i < palette.Count; i++)
                     {
                         var p = palette[i].Color;
+                        // Весовая дистанция подчёркивает яркостные различия,
+                        // но сохраняет небольшую роль цветового тона.
                         double dr = c.Red - p.Red, dg = c.Green - p.Green, db = c.Blue - p.Blue;
                         double distance = 0.30 * dr * dr + 0.59 * dg * dg + 0.11 * db * db;
                         if (distance < bestDistance) { bestDistance = distance; best = i; }
