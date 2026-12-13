@@ -9,6 +9,7 @@ namespace ExpertNormCAD
     public partial class MainWindow
     {
         private readonly ProjectSurfaceModel _projectSurfaceModel = new();
+        private DsmDtmBuildResult? _lastSurfaceBuildResult;
         private string _surface3DDisplayMode = "DTM";
 
         private static string SurfaceSourceLayerKey(string? source)
@@ -87,6 +88,7 @@ namespace ExpertNormCAD
             },
             result =>
             {
+                _lastSurfaceBuildResult = result;
                 _projectSurfaceModel.Apply(result);
                 // One read-only audit joins the 2D CAD drawing and the derived 3D surfaces.
                 // The report is shown in the existing terrain workspace; source geometry is untouched.
@@ -119,6 +121,22 @@ namespace ExpertNormCAD
             PersistSurfaceObservations)
             { Owner = this };
             window.ShowDialog();
+        }
+
+        private void BtnRunSurfaceProjectAudit_Click(object sender, RoutedEventArgs e)
+        {
+            if (_lastSurfaceBuildResult == null)
+            {
+                TxtTerrainSummary.Text =
+                    "Сначала откройте «DSM / DTM», загрузите высотные точки и выполните построение. " +
+                    "После этого здесь будет доступна сверка 2D-геометрии и 3D-поверхностей.";
+                TabTerrain.IsSelected = true;
+                return;
+            }
+
+            TxtTerrainSummary.Text = SurfaceProjectAuditEngine.BuildReport(_project, _lastSurfaceBuildResult);
+            TabTerrain.IsSelected = true;
+            TxtStatus.Text = "Выполнена read-only сверка 2D ↔ ЦММ ↔ 3D. Исходная геометрия не изменялась.";
         }
 
         private void BtnToggleSurface3D_Click(object sender, RoutedEventArgs e)
