@@ -41,7 +41,7 @@ namespace ExpertNormCAD
             if (SpHotWorksetRow == null) return;
             SpHotWorksetRow.Children.Clear();
             foreach (var hot in CameralClassifierEngineV2.GetHotWorkset(_scaleTag, 18))
-                SpHotWorksetRow.Children.Add(BuildSymbolSquare(hot));
+                SpHotWorksetRow.Children.Add(BuildSymbolSquare(hot, compact: true));
         }
 
         public void NavigateToSection(string section, string? subGroup = null)
@@ -82,7 +82,7 @@ namespace ExpertNormCAD
             // Уровень 1: Все разделы ГОСТ
             if (string.IsNullOrEmpty(_sectionFilter))
             {
-                TxtSectionHeader.Text = $"РАЗДЕЛЫ КАРТЫ ({_scaleTag.Replace("Scale", "1:")})";
+                TxtSectionHeader.Text = $"КАТЕГОРИИ ЦИФРОВОЙ КАРТЫ  ·  {_scaleTag.Replace("Scale", "1:")}";
                 foreach (var sec in items.Select(x => x.Section).Distinct())
                     WpLegendGrid.Children.Add(BuildSectionIconSquare(sec));
                 RefreshHotWorkset();
@@ -95,7 +95,7 @@ namespace ExpertNormCAD
             // Уровень 2: Подгруппы внутри выбранного раздела
             if (string.IsNullOrEmpty(_subGroupFilter) && subGroups.Count > 1)
             {
-                TxtSectionHeader.Text = _sectionFilter.ToUpperInvariant();
+                TxtSectionHeader.Text = GetSectionDisplayName(_sectionFilter).ToUpperInvariant();
                 foreach (var sg in subGroups)
                     WpLegendGrid.Children.Add(BuildSubGroupSquare(sg));
                 RefreshHotWorkset();
@@ -105,8 +105,8 @@ namespace ExpertNormCAD
             // Уровень 3: Условные знаки выбранной подгруппы
             string activeSub = _subGroupFilter ?? subGroups.FirstOrDefault() ?? "";
             TxtSectionHeader.Text = string.IsNullOrEmpty(activeSub)
-                ? _sectionFilter.ToUpperInvariant()
-                : $"{_sectionFilter} → {activeSub}";
+                ? GetSectionDisplayName(_sectionFilter).ToUpperInvariant()
+                : $"{GetSectionDisplayName(_sectionFilter)}  /  {activeSub}";
 
             var leafItems = string.IsNullOrEmpty(activeSub) ? sectionItems : sectionItems.Where(x => x.SubGroup == activeSub);
             foreach (var item in leafItems)
@@ -115,6 +115,21 @@ namespace ExpertNormCAD
             RefreshHotWorkset();
         }
 
+        private static string GetSectionDisplayName(string section) => section switch
+        {
+            "1. Опорные пункты" => "Геодезическая основа и реперы",
+            "2. Рельеф" => "Рельеф и высотные отметки",
+            "3. Гидрография" => "Вода и гидрография",
+            "4. Населённые пункты" => "Городская территория и застройка",
+            "5. Промышленность и соцобъекты" => "Инженерные сети и городские объекты",
+            "6. Дорожная сеть" => "Дорожная сеть и транспорт",
+            "7. Растительный покров и грунты" => "Растительность и типы грунта",
+            "8. Границы и ограждения" => "Границы и ограждения",
+            "9. Подписи" => "Подписи и характеристики",
+            "10. Объекты" => "Прочие объекты",
+            _ => section
+        };
+
         private UIElement BuildSubGroupSquare(string subGroupName)
         {
             var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -122,23 +137,24 @@ namespace ExpertNormCAD
             content.Children.Add(new TextBlock
             {
                 Text = subGroupName,
-                FontSize = 10,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.WhiteSmoke,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(5, 0, 0, 0),
-                MaxWidth = 100
+                Margin = new Thickness(9, 0, 0, 0),
+                MaxWidth = 155
             });
             var btn = new Button
             {
-                Width = 150,
-                Height = 58,
-                Margin = new Thickness(3),
-                Padding = new Thickness(5, 3, 5, 3),
+                Width = 225,
+                Height = 72,
+                Margin = new Thickness(4),
+                Padding = new Thickness(8, 5, 8, 5),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
                 BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3B82F6")),
                 BorderThickness = new Thickness(1),
-                ToolTip = $"Подгруппа: {subGroupName}\nНажмите, чтобы открыть условные знаки этой группы",
+                ToolTip = $"Подраздел: {subGroupName}\nНажмите, чтобы открыть условные знаки этой группы",
                 Content = content
             };
             btn.Click += (_, _) => { _subGroupFilter = subGroupName; RebuildGrid(); };
@@ -147,64 +163,99 @@ namespace ExpertNormCAD
 
         private UIElement BuildSectionIconSquare(string sectionName)
         {
+            string displayName = GetSectionDisplayName(sectionName);
             var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             content.Children.Add(GostLegendIconBuilder.BuildIcon(sectionName));
             content.Children.Add(new TextBlock
             {
-                Text = sectionName,
-                FontSize = 10.5,
+                Text = displayName,
+                FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(7, 0, 0, 0),
-                MaxWidth = 145
+                Margin = new Thickness(10, 0, 0, 0),
+                MaxWidth = 175
             });
             var btn = new Button
             {
-                Width = 205,
-                Height = 62,
-                Margin = new Thickness(4),
-                Padding = new Thickness(7, 4, 7, 4),
+                Width = 270,
+                Height = 82,
+                Margin = new Thickness(5),
+                Padding = new Thickness(9, 6, 9, 6),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
                 BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB")),
                 BorderThickness = new Thickness(1),
-                ToolTip = $"{sectionName}\nНажмите, чтобы открыть подразделы и условные знаки",
+                ToolTip = $"{displayName}\nВнутренний раздел каталога: {sectionName}\nНажмите, чтобы открыть подразделы и условные знаки",
                 Content = content
             };
             btn.Click += (_, _) => { _sectionFilter = sectionName; _subGroupFilter = null; RebuildGrid(); };
             return btn;
         }
 
-        private UIElement BuildSymbolSquare(ObjClassifierItem item)
+        private UIElement BuildSymbolSquare(ObjClassifierItem item, bool compact = false)
         {
             bool active = string.Equals(_selectedCode, item.Code, StringComparison.OrdinalIgnoreCase);
             var stroke = new SolidColorBrush((Color)ColorConverter.ConvertFromString(IsProjectDesignMode ? "#F43F5E" : item.HexColor));
             var fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(IsProjectDesignMode ? "#33F43F5E" : item.FillHex));
-
             var pic = GostMiniIconBuilder.BuildIcon(item, stroke, fill);
-            var content = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center };
-            content.Children.Add(pic);
-            content.Children.Add(new TextBlock
-            {
-                Text = item.Code,
-                FontSize = 7.5,
-                Foreground = Brushes.WhiteSmoke,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, -1, 0, 0)
-            });
-
             string targetLayer = IsProjectDesignMode ? $"{item.LayerName}_Проект" : item.LayerName;
             string normativeNumber = string.IsNullOrWhiteSpace(item.NormativeSymbolNumber) ? "не подтверждён" : item.NormativeSymbolNumber;
+
+            var content = new Grid { Margin = new Thickness(4, 3, 4, 3) };
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = compact ? new GridLength(34) : new GridLength(42) });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var iconStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            iconStack.Children.Add(pic);
+            if (!compact)
+                iconStack.Children.Add(new TextBlock
+                {
+                    Text = item.GeomBadge,
+                    FontSize = 8,
+                    Foreground = Brushes.LightSkyBlue,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            Grid.SetColumn(iconStack, 0);
+            content.Children.Add(iconStack);
+
+            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 0, 0) };
+            labels.Children.Add(new TextBlock
+            {
+                Text = item.Code,
+                FontSize = compact ? 9 : 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            labels.Children.Add(new TextBlock
+            {
+                Text = item.Name,
+                FontSize = compact ? 8 : 9.5,
+                Foreground = Brushes.WhiteSmoke,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxHeight = compact ? 24 : 38
+            });
+            if (!compact)
+                labels.Children.Add(new TextBlock
+                {
+                    Text = $"Слой: {targetLayer}",
+                    FontSize = 8,
+                    Foreground = Brushes.LightSteelBlue,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            Grid.SetColumn(labels, 1);
+            content.Children.Add(labels);
+
             var btn = new Button
             {
-                Width = 52,
-                Height = 54,
-                Margin = new Thickness(2),
-                Padding = new Thickness(1),
+                Width = compact ? 158 : 218,
+                Height = compact ? 58 : 104,
+                Margin = new Thickness(3),
+                Padding = new Thickness(2),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(active ? "#1D4ED8" : "#1E293B")),
                 BorderBrush = active ? Brushes.DeepSkyBlue : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#475569")),
-                BorderThickness = new Thickness(active ? 1.8 : 1),
+                BorderThickness = new Thickness(active ? 2 : 1),
                 ToolTip = $"{item.Code} · {item.Name} ({item.GeomBadge})\nСлой: {targetLayer}\nНормативный номер: {normativeNumber}\nИсточник: {item.CatalogOrigin}\nРежим: {(IsProjectDesignMode ? "ПРОЕКТНОЕ РЕШЕНИЕ" : "Существующая топографическая ситуация")}",
                 Content = content
             };

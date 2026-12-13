@@ -122,6 +122,8 @@ namespace ExpertNormCAD.Engines
         public TerrainSurface? DtmTin { get; init; }
         public int GroundTinTriangleCount => DtmTin?.TriangleCount ?? 0;
         public int GroundPointCount { get; init; }
+        /// <summary>XY locations with conflicting Ground elevations; excluded from DTM/TIN rather than averaged.</summary>
+        public int GroundTinConflictingLocations { get; init; }
         public int AboveGroundPointCount { get; init; }
         public int UnclassifiedPointCount { get; init; }
         public string CoordinateWarning { get; init; } = "Перед построением проверьте единую проекцию XY и высотную систему Z.";
@@ -209,26 +211,44 @@ namespace ExpertNormCAD.Engines
             var ground = accepted.Where(p => p.Class == SurfacePointClass.Ground).ToList();
             SurfaceRaster? dtm = null;
             TerrainSurface? dtmTin = null;
+            int conflictingGroundLocations = 0;
             if (ground.Count >= 3)
             {
-                progress?.Report("Построение DTM: растр для обмена и TIN для точной геометрии...");
-                dtm = BuildGrid(ground, options);
-
-                // Collapse only coincident plan coordinates. Keep the median elevation at
-                // each XY so duplicate observations do not create zero-area TIN facets.
-                var tinPoints = ground
-                    .GroupBy(p => ((long)Math.Round(p.X * 1000.0), (long)Math.Round(p.Y * 1000.0)))
-                    .Select(g =>
-                    {
-                        var orderedZ = g.Select(p => p.Z).OrderBy(z => z).ToArray();
-                        double z = orderedZ[orderedZ.Length / 2];
-                        var first = g.First();
-                        return new TerrainPoint(first.X, first.Y, z, "Ground", first.Source);
-                    })
-                    .ToList();
-
-                if (tinPoints.Count >= 3)
+                // A TIN cannot represent two different elevations at the same XY. Do not
+                // hide a curb/wall/top-bottom ambiguity by taking its median: exclude that
+                // XY location from both DTM representations and report it for review.
+                var groupedGround = ground.GroupBy(p =>
+                    ((long)Math.Round(p.X * 1000.0), (long)Math.Round(p.Y * 1000.0))).ToList();
+                const double coincidentElevationToleranceM = 0.05;
+                var surfaceGround = new List<SurfaceObservation>(groupedGround.Count);
+                foreach (var group in groupedGround)
                 {
+                    double minZ = group.Min(p => p.Z);
+                    double maxZ = group.Max(p => p.Z);
+                    if (maxZ - minZ > coincidentElevationToleranceM)
+                    {
+                        conflictingGroundLocations++;
+                        continue;
+                    }
+
+                    var orderedZ = group.Select(p => p.Z).OrderBy(z => z).ToArray();
+                    double z = orderedZ[orderedZ.Length / 2];
+                    var first = group.First();
+                    surfaceGround.Add(new SurfaceObservation(first.X, first.Y, z,
+                        SurfacePointClass.Ground, first.Source));
+                }
+
+                if (conflictingGroundLocations > 0)
+                    progress?.Report($"Исключено конфликтных XY в Ground: {conflictingGroundLocations:N0} (разброс Z более {coincidentElevationToleranceM:F2} м). Требуется проверка.");
+
+                if (surfaceGround.Count >= 3)
+                {
+                    progress?.Report("Построение DTM: растр обмена и TIN точной геометрии...");
+                    dtm = BuildGrid(surfaceGround, options);
+                    var tinPoints = surfaceGround
+                        .Select(p => new TerrainPoint(p.X, p.Y, p.Z, "Ground", p.Source))
+                        .ToList();
+
                     progress?.Report($"Триангуляция грунтовых точек Делоне: {tinPoints.Count:N0}...");
                     var triangles = Delaunay.Build(tinPoints);
                     if (triangles.Count > 0)
@@ -237,6 +257,7 @@ namespace ExpertNormCAD.Engines
                         dtmTin.BuildDem(options.CellSize);
                     }
                 }
+                else progress?.Report("После проверки совпадающих XY осталось меньше трёх опорных точек Ground.");
             }
             else progress?.Report("Недостаточно классифицированных грунтовых точек: DTM пока не строится.");
             return new DsmDtmBuildResult
@@ -244,6 +265,7 @@ namespace ExpertNormCAD.Engines
                 Original = original, SuspectedOutliers = suspects, Dsm = dsm, Dtm = dtm,
                 DtmTin = dtmTin,
                 GroundPointCount = ground.Count,
+                GroundTinConflictingLocations = conflictingGroundLocations,
                 AboveGroundPointCount = accepted.Count(p => p.Class == SurfacePointClass.AboveGround),
                 UnclassifiedPointCount = accepted.Count(p => p.Class == SurfacePointClass.Unknown)
             };

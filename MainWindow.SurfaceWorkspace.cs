@@ -13,11 +13,12 @@ namespace ExpertNormCAD
 
         private void BtnOpenSurfaceWorkspace_Click(object sender, RoutedEventArgs e)
         {
-            // Copy all finite XYZ observations from the active CAD project.
+            // Copy only single-vertex CAD POINT observations. Multi-vertex polylines from automatic
+            // vectorization are deliberately excluded from TIN/DSM/DTM input.
             // Classification and temporary filtering happen in the workspace only.
             var window = new SurfaceWorkspaceWindow(() =>
                 _project.CadEntities
-                    .Where(entity => entity != null)
+                    .Where(entity => entity != null && entity.Points.Count == 1 && entity.PointZ.Count == 1)
                     .SelectMany(entity =>
                     {
                         int count = Math.Min(entity.Points.Count, entity.PointZ.Count);

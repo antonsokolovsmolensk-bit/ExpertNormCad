@@ -628,7 +628,9 @@ namespace ExpertNormCAD.Engines
 
             foreach (var ent in entities)
             {
-                if (ent == null || ent.Points.Count == 0) continue;
+                // Build terrain from surveyed POINT entities only. Multi-vertex automatically generated
+                // polylines are deliberately excluded: they are not trusted as terrain constraints.
+                if (ent == null || ent.Points.Count != 1 || ent.PointZ.Count != 1) continue;
                 if (settings.ExcludeUndergroundAndRoofs && IsNotGroundSource(ent)) continue;
                 bool used = false;
                 int n = Math.Min(ent.Points.Count, ent.PointZ.Count);
@@ -797,7 +799,7 @@ namespace ExpertNormCAD.Engines
 
             if (result.RawPoints.Count == 0)
             {
-                result.Warnings.Add("В чертеже нет объектов с ненулевой отметкой Z. Проверьте, что DXF содержит высотные отметки (POINT, LWPOLYLINE elevation, 3D-полилинии).");
+                result.Warnings.Add("В чертеже нет одиночных POINT XYZ с корректной отметкой Z. Многовершинные полилинии намеренно не включаются в TIN.");
                 result.BuildSeconds = (DateTime.UtcNow - started).TotalSeconds;
                 return result;
             }

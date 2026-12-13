@@ -226,15 +226,22 @@ namespace ExpertNormCAD
                 _result = result;
                 _onSurfacesBuilt?.Invoke(result);
                 ProgressText.Text = result.Dtm == null
-                    ? "DSM построена. DTM не построена: недостаточно точек с явно заданным классом Ground."
-                    : $"DSM и DTM построены; TIN: {result.GroundTinTriangleCount:N0} треугольников. Проверьте выбросы и NoData перед использованием.";
+                    ? result.GroundTinConflictingLocations > 0
+                        ? $"DTM не построена: после исключения конфликтных XY осталось недостаточно согласованных точек Ground ({result.GroundTinConflictingLocations:N0} конфликтных мест)."
+                        : "DSM построена. DTM не построена: недостаточно согласованных точек с явно заданным классом Ground."
+                    : $"DSM и DTM построены; TIN: {result.GroundTinTriangleCount:N0} треугольников. " +
+                      (result.GroundTinConflictingLocations > 0
+                          ? $"Конфликтных XY исключено: {result.GroundTinConflictingLocations:N0}. Проверьте эти места. "
+                          : string.Empty) +
+                      "Проверьте выбросы и NoData перед использованием.";
                 string tinSummary = result.DtmTin == null
                     ? "TIN грунта: нет"
                     : $"TIN грунта: {result.GroundTinTriangleCount:N0} треугольников; площадь {result.DtmTin.AreaM2:N1} м²";
                 SummaryText.Text =
                     $"Исходных точек: {result.Original.Count:N0} | " +
                     $"Ground: {result.GroundPointCount:N0} | AboveGround: {result.AboveGroundPointCount:N0} | " +
-                    $"Unknown: {result.UnclassifiedPointCount:N0} | Подозрительных выбросов: {result.SuspectedOutliers.Count:N0} | " +
+                    $"Unknown: {result.UnclassifiedPointCount:N0} | Выбросов: {result.SuspectedOutliers.Count:N0} | " +
+                    $"Конфликтных XY Ground: {result.GroundTinConflictingLocations:N0} | " +
                     $"{tinSummary} | DSM: {Describe(result.Dsm)} | DTM: {Describe(result.Dtm)}";
             }
             catch (Exception ex)
