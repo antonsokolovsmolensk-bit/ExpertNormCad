@@ -60,6 +60,12 @@ namespace ExpertNormCAD
             _onSurfacesBuilt = onSurfacesBuilt;
             _onObservationsChanged = onObservationsChanged;
             UpdateCounts();
+
+            // Opening the surface workspace now imports the complete eligible survey
+            // observation set automatically. The operator no longer has to remember
+            // a separate import click before building DSM/DTM.
+            if (_projectPointsProvider != null)
+                LoadProjectPointsFromProject();
         }
 
         private int AddObservations(IEnumerable<SurfaceObservation> observations)
@@ -121,12 +127,21 @@ namespace ExpertNormCAD
                 return;
             }
 
-            var observations = _projectPointsProvider().ToList();
+            if (!LoadProjectPointsFromProject())
+                MessageBox.Show("В текущем проекте не найдены POINT XYZ с пригодной отметкой Z. Проверьте DXF/DWG и вкладку «Диагностика данных».",
+                    "Точки проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        private bool LoadProjectPointsFromProject()
+        {
+            if (_projectPointsProvider == null) return false;
+            var observations = _projectPointsProvider()
+                .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z))
+                .ToList();
             if (observations.Count == 0)
             {
-                MessageBox.Show("В текущем проекте не найдены POINT XYZ или вершины с ненулевой отметкой Z. Если DXF ранее загружался, повторный импорт после обновления кэша CAD должен перечитать исходный файл. Проверьте DXF/DWG и вкладку «Диагностика данных».",
-                    "Точки проекта", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                ProgressText.Text = "В текущем проекте пока нет POINT XYZ с пригодной Z. Исходная CAD-геометрия не изменена.";
+                return false;
             }
 
             int added = AddObservations(observations);
@@ -136,9 +151,10 @@ namespace ExpertNormCAD
             int sourceCount = observations.Select(p => p.Source)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
             ProgressText.Text =
-                $"Найдено XYZ: {observations.Count:N0}; добавлено новых: {added:N0}; источников/слоёв: {sourceCount:N0}. " +
+                $"Найдено XYZ: {observations.Count:N0}; добавлено новых: {added:N0}; уже в наборе: {Rows.Count - added:N0}; источников/слоёв: {sourceCount:N0}. " +
                 $"X {minX:N3}…{maxX:N3}; Y {minY:N3}…{maxY:N3}; Z {minZ:N3}…{maxZ:N3} м. " +
-                "Сохранённые классы восстановлены; новые точки остаются Unknown. Проверьте CRS/датум и классификацию.";
+                "Сохранённые классы восстановлены; новые точки остаются Unknown. Автоматические многовершинные полилинии не импортируются.";
+            return true;
         }
 
         private void ImportPoints_Click(object sender, RoutedEventArgs e)
