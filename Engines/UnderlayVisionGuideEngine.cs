@@ -7,10 +7,18 @@ using System.Linq;
 
 namespace ExpertNormCAD.Engines
 {
+    public enum RasterVectorizationPass
+    {
+        GreenAreas,
+        NonGreenContours
+    }
+
     public static class UnderlayVisionGuideEngine
     {
         public const string GuideLayerName = "VISION_UNDERLAY_GUIDE";
         public const string GuideBlockTag = "VISION_GUIDE_TEMP";
+        public const string VegetationLayerName = "Векторизация_Растительность";
+        public const string NonGreenLayerName = "Векторизация_Контуры";
 
         public sealed record UnderlayAnalysisResult(
             int ContoursDetected,
@@ -356,9 +364,10 @@ namespace ExpertNormCAD.Engines
             double maxN,
             UnifiedProjectModel project,
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
-            int maxRoofs = int.MaxValue)
+            int maxRoofs = int.MaxValue,
+            RasterVectorizationPass pass = RasterVectorizationPass.GreenAreas)
         {
-            ClearGuides(project);
+            ClearVectorizationPass(project, pass);
 
             if (rasterBox == null || rasterBox.Width < 24 || rasterBox.Height < 24)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Рамка слишком мала для оцифровки.");
@@ -418,6 +427,13 @@ namespace ExpertNormCAD.Engines
             Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
                 interpolation: InterpolationFlags.Nearest);
 
+            // Отдельная маска зелёных пикселей по HSV. Она нужна только для разделения
+            // двух проходов; типы зданий/дорог по цвету здесь не назначаются.
+            using var hsv = new Mat();
+            Cv2.CvtColor(matBgr, hsv, ColorConversionCodes.BGR2HSV);
+            using var greenPixels = new Mat();
+            Cv2.InRange(hsv, new Scalar(30, 35, 35), new Scalar(95, 255, 255), greenPixels);
+
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
@@ -428,6 +444,18 @@ namespace ExpertNormCAD.Engines
             {
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
+
+                int clusterPixels = Cv2.CountNonZero(mask);
+                if (clusterPixels == 0) continue;
+                using var greenInCluster = new Mat();
+                Cv2.BitwiseAnd(mask, greenPixels, greenInCluster);
+                double greenRatio = Cv2.CountNonZero(greenInCluster) / (double)clusterPixels;
+                bool isGreenCluster = greenRatio >= 0.35;
+
+                if (pass == RasterVectorizationPass.GreenAreas && !isGreenCluster)
+                    continue;
+                if (pass == RasterVectorizationPass.NonGreenContours && isGreenCluster)
+                    continue;
 
                 // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
                 // чтобы не уничтожать навесы, гаражи и другие малые объекты.
@@ -476,13 +504,21 @@ namespace ExpertNormCAD.Engines
 
                     // Все результаты остаются временными кандидатами для визуальной проверки.
                     // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
+                    string targetLayer = pass == RasterVectorizationPass.GreenAreas
+                        ? VegetationLayerName
+                        : NonGreenLayerName;
+                    string targetBlock = pass == RasterVectorizationPass.GreenAreas
+                        ? "RASTER_GREEN_PASS"
+                        : "RASTER_NON_GREEN_PASS";
                     var ent = new CadPolylineEntity
                     {
-                        LayerName = GuideLayerName,
-                        NetworkType = "Кандидаты с растра",
+                        LayerName = targetLayer,
+                        NetworkType = pass == RasterVectorizationPass.GreenAreas
+                            ? "Зелёные участки — кандидаты"
+                            : "Незелёные контуры — кандидаты",
                         Material = "RASTER_RAW_CONTOUR",
-                        BlockName = GuideBlockTag,
-                        FieldSemantics = $"RASTER|KMEANS_LAB|CLUSTER={clusterId}",
+                        BlockName = targetBlock,
+                        FieldSemantics = $"RASTER|KMEANS_LAB|PASS={pass}|CLUSTER={clusterId}|GREEN_RATIO={greenRatio:F3}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -500,16 +536,45 @@ namespace ExpertNormCAD.Engines
 
             if (added > 0) project.RebuildLayerStatesFromEntities();
 
+            string passTitle = pass == RasterVectorizationPass.GreenAreas
+                ? "зелёные участки"
+                : "контуры без зелёных участков";
             string summary =
-                $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
+                $"Проход «{passTitle}»: растр {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
+                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}. " +
+                "Это геометрические кандидаты, не окончательная классификация объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
 
         
 
-                        public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
+                        public static UnderlayAnalysisResult ExtractNonGreenContoursInsideMskBox(
+            SKBitmap rasterBox, double minE, double minN, double maxE, double maxN,
+            UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints,
+            int maxContours = int.MaxValue)
+            => ExtractRoofsInsideMskBox(rasterBox, minE, minN, maxE, maxN,
+                project, surveyPoints, maxContours, RasterVectorizationPass.NonGreenContours);
+
+        public static UnderlayAnalysisResult ExtractGreenAreasInsideMskBox(
+            SKBitmap rasterBox, double minE, double minN, double maxE, double maxN,
+            UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints,
+            int maxContours = int.MaxValue)
+            => ExtractRoofsInsideMskBox(rasterBox, minE, minN, maxE, maxN,
+                project, surveyPoints, maxContours, RasterVectorizationPass.GreenAreas);
+
+        public static int ClearVectorizationPass(UnifiedProjectModel project, RasterVectorizationPass pass)
+        {
+            string blockTag = pass == RasterVectorizationPass.GreenAreas
+                ? "RASTER_GREEN_PASS"
+                : "RASTER_NON_GREEN_PASS";
+            int removed = project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, blockTag, StringComparison.Ordinal));
+            if (removed > 0) project.RebuildLayerStatesFromEntities();
+            return removed;
+        }
+
+        public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
         {
             // «Принять» фиксирует просмотренную геометрию, но не переносит её в рабочие CAD-слои.
             // Посадка на полевые точки выполняется только отдельной командой «Плей».
