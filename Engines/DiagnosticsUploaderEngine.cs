@@ -160,40 +160,84 @@ namespace ExpertNormCAD.Engines
             }
         }
 
-        public static async Task<string> UploadAsync(string zipPath, string token)
+        public static async Task<string> UploadAsync(string zipPath, string[] mediaFiles, string token)
         {
             if (!File.Exists(zipPath)) throw new FileNotFoundException("Диагностический архив не найден.", zipPath);
             if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Не настроен GitHub token.");
-
             string runId = DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            string path = "uploads/" + runId + "/ExpertNormCAD_Diagnostics.zip";
-            string encodedPath = string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
-            byte[] bytes = await File.ReadAllBytesAsync(zipPath);
-            string base64 = Convert.ToBase64String(bytes);
+            string root = "uploads/" + runId;
+            await UploadContentAsync(root + "/ExpertNormCAD_Diagnostics.zip", zipPath, token, "Upload ExpertNormCAD diagnostics archive " + runId);
+            var media = (mediaFiles ?? Array.Empty<string>()).Where(File.Exists).ToArray();
+            var manifestItems = new System.Collections.Generic.List<object>();
+            for (int i = 0; i < media.Length; i++)
+            {
+                string file = media[i];
+                var info = new FileInfo(file);
+                if (info.Length > 45L * 1024 * 1024)
+                    throw new InvalidOperationException("Файл " + info.Name + " больше 45 МБ. Архив уже отправлен; этот файл не загружен. Папка: https://github.com/" + Repository + "/tree/main/" + root);
+                string storedName = (i + 1).ToString("D3") + "_" + SafeFileName(info.Name);
+                string relativePath = root + "/media/originals/" + storedName;
+                await UploadContentAsync(relativePath, file, token, "Upload original diagnostic media " + storedName);
+                manifestItems.Add(new
+                {
+                    original_name = info.Name,
+                    repository_path = relativePath,
+                    size_bytes = info.Length,
+                    last_write_utc = info.LastWriteTimeUtc.ToString("O"),
+                    sha256 = ComputeSha256(file),
+                    uploaded_without_recompression = true
+                });
+            }
+            string manifestPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_MediaManifest_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
+                {
+                    created_utc = DateTimeOffset.UtcNow.ToString("O"),
+                    original_count = manifestItems.Count,
+                    originals = manifestItems
+                }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                await UploadContentAsync(root + "/media/media-manifest.json", manifestPath, token, "Upload diagnostic media manifest " + runId);
+            }
+            finally
+            {
+                try { if (File.Exists(manifestPath)) File.Delete(manifestPath); } catch { }
+            }
+            return "https://github.com/" + Repository + "/tree/main/" + root;
+        }
 
+        private static async Task UploadContentAsync(string relativePath, string sourceFile, string token, string message)
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(sourceFile);
+            string encodedPath = string.Join("/", relativePath.Split('/').Select(Uri.EscapeDataString));
             using var request = new HttpRequestMessage(HttpMethod.Put, ApiRoot + encodedPath);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
             request.Content = new StringContent(JsonSerializer.Serialize(new
             {
-                message = "Upload ExpertNormCAD diagnostics " + runId,
-                content = base64,
+                message = message,
+                content = Convert.ToBase64String(bytes),
                 branch = "main"
             }), Encoding.UTF8, "application/json");
-
             using var response = await Http.SendAsync(request);
             string body = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)
             {
                 string detail = body.Length > 1200 ? body.Substring(0, 1200) : body;
-                throw new InvalidOperationException($"GitHub вернул {(int)response.StatusCode} ({response.ReasonPhrase}). {detail}");
+                throw new InvalidOperationException("Не удалось загрузить " + Path.GetFileName(sourceFile) + ": GitHub вернул " + (int)response.StatusCode + " (" + response.ReasonPhrase + "). " + detail);
             }
-            using var doc = JsonDocument.Parse(body);
-            string htmlUrl = doc.RootElement.TryGetProperty("content", out var content) &&
-                             content.TryGetProperty("html_url", out var url)
-                ? url.GetString() ?? "https://github.com/" + Repository
-                : "https://github.com/" + Repository;
-            return htmlUrl;
+        }
+
+        private static string ComputeSha256(string path)
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        }
+
+        private static string SafeFileName(string name)
+        {
+            foreach (char invalid in Path.GetInvalidFileNameChars()) name = name.Replace(invalid, '_');
+            return Regex.Replace(name, @"[^A-Za-z0-9._-]", "_");
         }
 
         private static string SanitizeText(string text)
