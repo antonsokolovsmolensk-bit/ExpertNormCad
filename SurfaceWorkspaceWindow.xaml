@@ -118,6 +118,8 @@
             <Border Grid.Row="2" Background="#17283B" BorderBrush="#35516D" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,8,0,0">
                 <StackPanel>
                     <WrapPanel>
+                        <Button Content="Автокласс по слоям" Click="AutoClassifyBySource_Click"
+                                ToolTip="Осторожно назначить очевидные классы по имени слоя. Бордюры, подпорные стенки и неоднозначные слои останутся Unknown."/>
                         <Button Content="Выделенные → Ground" Click="ClassifyGround_Click"
                                 ToolTip="Явно пометить выбранные точки как грунт; они смогут участвовать в DTM."/>
                         <Button Content="Выделенные → AboveGround" Click="ClassifyAbove_Click"
