@@ -522,9 +522,11 @@ namespace ExpertNormCAD.Engines
             int changed = 0;
             foreach (var contour in confirmedNoiseContours.Distinct())
             {
-                if (!project.CadEntities.Contains(contour) ||
-                    contour.Points.Count < 3 ||
-                    string.Equals(contour.BlockName, "USER_STITCHED", StringComparison.Ordinal))
+                bool isFirstPassGuide =
+                    (string.Equals(contour.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                     string.Equals(contour.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
+                    string.Equals(contour.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal);
+                if (!project.CadEntities.Contains(contour) || !isFirstPassGuide || contour.Points.Count < 3)
                     continue;
 
                 contour.BlockName = "RASTER_NOISE_EXCLUSION_ACCEPTED";
@@ -536,6 +538,28 @@ namespace ExpertNormCAD.Engines
             }
             if (changed > 0) project.RebuildLayerStatesFromEntities();
             return changed;
+        }
+
+        /// <summary>
+        /// Второй проход из локального спутникового кэша. Собирается только исходная мозаика;
+        /// первый проход и его векторизация повторно не запускаются, сетевых запросов нет.
+        /// </summary>
+        public static UnderlayAnalysisResult ExtractSecondPassFromSatelliteCache(
+            double minE, double minN, double maxE, double maxN,
+            UnifiedProjectModel project,
+            Func<double, double, (double Lat, double Lon)> mskToWgs84)
+        {
+            var cached = GeoAndRasterEngine.BuildCachedSatelliteRasterForMskBox(
+                minE, minN, maxE, maxN, mskToWgs84, maxZoom: 21, minZoom: 14);
+            if (cached.Bitmap == null)
+                return new UnderlayAnalysisResult(0, 0, 0, 0, cached.Summary);
+
+            using var raster = cached.Bitmap;
+            var result = ExtractSecondPassFromPreparedRaster(
+                raster, minE, minN, maxE, maxN, project);
+            string summary = $"{result.Summary} Источник: {cached.Summary}";
+            SessionBlackBoxLogger.Log("Машинное зрение", summary);
+            return result with { UsedZoom = cached.UsedZoom, Summary = summary };
         }
 
         /// <summary>
