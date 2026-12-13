@@ -194,7 +194,7 @@ namespace ExpertNormCAD.Engines
                 return new FieldCodeInterpretation { NormalizedCode = "КОЛОНКА", LayerName = "Водоснабжение_Колонки", NetworkType = "Водоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
 
             // 16. Инженерные сети. Однобуквенные полевые коды принимаются только как отдельный токен.
-            bool HasToken(string token) => Regex.IsMatch(c, $@"(^|[\\s._-]){Regex.Escape(token)}($|[\\s._-])");
+            bool HasToken(string token) => Regex.IsMatch(c, $@"(^|[\s._-]){Regex.Escape(token)}($|[\\s._-])");
             if (c.Contains("гидрант"))
                 return new FieldCodeInterpretation { NormalizedCode = "ГИДРАНТ", LayerName = "Водоснабжение_Гидранты", NetworkType = "Водоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
             if (c.Contains("задвиж") || c.Contains("вентил"))
