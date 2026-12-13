@@ -88,6 +88,11 @@ namespace ExpertNormCAD
             result =>
             {
                 _projectSurfaceModel.Apply(result);
+                // One read-only audit joins the 2D CAD drawing and the derived 3D surfaces.
+                // The report is shown in the existing terrain workspace; source geometry is untouched.
+                string integratedAudit = SurfaceProjectAuditEngine.BuildReport(_project, result);
+                if (TxtTerrainSummary != null)
+                    TxtTerrainSummary.Text = integratedAudit;
                 if (result.Dtm != null)
                 {
                     _terrainGrid.Clear();
