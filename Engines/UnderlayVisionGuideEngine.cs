@@ -482,6 +482,57 @@ namespace ExpertNormCAD.Engines
             double stageMaskPercent = 100.0 * stageMaskPixels / Math.Max(1L, (long)imgW * imgH);
             int added = 0;
             int contoursSeen = 0;
+            int lineCandidates = 0;
+
+            // Межкластерная геометрия: ищем границы по исходной яркости снимка,
+            // а не отдельно внутри каждого K-means цвета. Поэтому линия крыши может
+            // проходить через коричневые, зелёные и серые фрагменты без разрыва
+            // на границах цветовых кластеров. Линии сохраняются отдельными кандидатами.
+            using (var grayForEdges = new Mat())
+            using (var blurredForEdges = new Mat())
+            using (var cannyEdges = new Mat())
+            using (var stageEdges = new Mat())
+            {
+                Cv2.CvtColor(matBgr, grayForEdges, ColorConversionCodes.BGR2GRAY);
+                Cv2.GaussianBlur(grayForEdges, blurredForEdges, new OpenCvSharp.Size(3, 3), 0);
+                Cv2.Canny(blurredForEdges, cannyEdges, 45, 135);
+                Cv2.BitwiseAnd(cannyEdges, stageMask, stageEdges);
+
+                var detectedLines = Cv2.HoughLinesP(
+                    stageEdges, 1, Math.PI / 180.0, 12, 5, 3);
+                foreach (var segment in detectedLines
+                    .Select(line => new
+                    {
+                        Line = line,
+                        Length = Math.Sqrt(
+                            Math.Pow(line.P2.X - line.P1.X, 2) +
+                            Math.Pow(line.P2.Y - line.P1.Y, 2))
+                    })
+                    .Where(x => x.Length >= 5.0)
+                    .OrderByDescending(x => x.Length)
+                    .Take(2500))
+                {
+                    var a = PixelToMsk(segment.Line.P1.X, segment.Line.P1.Y);
+                    var b = PixelToMsk(segment.Line.P2.X, segment.Line.P2.Y);
+                    var lineEntity = new CadPolylineEntity
+                    {
+                        LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_LINES",
+                        NetworkType = "Кандидат линии по границе растра — проверить",
+                        Material = "RASTER_RAW_LINE",
+                        BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_LINES",
+                        FieldSemantics = $"RASTER|CANNY_HOUGH|STAGE={(int)stage}|LENGTH_PX={segment.Length:F1}|CROSS_COLOR=1",
+                        WorkStatus = EngineeringWorkStatus.Existing,
+                        IsVisible = true
+                    };
+                    lineEntity.Points.Add((a.WX, a.WY));
+                    lineEntity.PointZ.Add(0.0);
+                    lineEntity.Points.Add((b.WX, b.WY));
+                    lineEntity.PointZ.Add(0.0);
+                    project.CadEntities.Add(lineEntity);
+                    lineCandidates++;
+                    added++;
+                }
+            }
 
             // Автоматический приоритет геометрии: сначала просматриваем все цветовые
             // кластеры и отмечаем области с сильными признаками прямоугольной формы.
@@ -661,7 +712,7 @@ namespace ExpertNormCAD.Engines
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"этап {(int)stage} ({(stage == VectorizationStage.Vegetation ? "растительность" : "остаточные цвета")}); " +
                 $"маска этапа {stageMaskPixels} px ({stageMaskPercent:F1}%); " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
+                $"кандидатов {added} (линий межкластерной границы {lineCandidates}); кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
