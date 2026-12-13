@@ -9,6 +9,7 @@ namespace ExpertNormCAD
     {
         private SurfaceRaster? _surfaceDtmRaster;
         private SurfaceRaster? _surfaceDsmRaster;
+        private TerrainSurface? _surfaceDtmTin;
 
         private void BtnOpenSurfaceWorkspace_Click(object sender, RoutedEventArgs e)
         {
@@ -37,6 +38,7 @@ namespace ExpertNormCAD
                 {
                     if (result.Dsm != null) _surfaceDsmRaster = result.Dsm;
                     if (result.Dtm != null) _surfaceDtmRaster = result.Dtm;
+                    _surfaceDtmTin = result.DtmTin;
                     if (result.Dtm != null)
                     {
                         _terrainGrid.Clear();
