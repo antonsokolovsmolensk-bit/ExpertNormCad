@@ -27,7 +27,7 @@
                             <Border BorderBrush="#2C3441" BorderThickness="0,0,0,1" Padding="5">
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" Margin="2,0,10,0"/>
+                                    <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Click="LayerCheckBox_Click" VerticalAlignment="Center" Margin="2,0,10,0"/>
                                     <TextBlock Grid.Column="1" Text="{Binding LayerName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Grid.Column="2" Text="{Binding CountText}" Foreground="#94A3B8" VerticalAlignment="Center" Margin="12,0,4,0"/>
                                 </Grid>
