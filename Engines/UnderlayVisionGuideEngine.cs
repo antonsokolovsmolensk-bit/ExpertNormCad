@@ -815,7 +815,8 @@ namespace ExpertNormCAD.Engines
             // Удаляем только временные кандидаты/маркеры. Принятые пользователем
             // RASTER_ACCEPTED и уже перенесённые USER_STITCHED объекты сохраняются.
             int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal));
+                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
+                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
