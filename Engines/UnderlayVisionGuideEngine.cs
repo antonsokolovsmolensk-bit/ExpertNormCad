@@ -510,8 +510,42 @@ namespace ExpertNormCAD.Engines
         /// обращается к сетевому источнику или кэшу: вызывающий код передаёт готовый bitmap.
         /// Результаты второго прохода хранятся отдельно от первого прохода и не очищают его сущности.
         /// </summary>
+        /// <summary>
+        /// Помечает подтверждённые оператором контуры первого прохода как обратимые
+        /// исключения для второго прохода. Сами исходные контуры не удаляются.
+        /// </summary>
+        public static int RegisterFirstPassNoiseExclusions(
+            UnifiedProjectModel project,
+            IEnumerable<CadPolylineEntity> confirmedNoiseContours)
+        {
+            if (project == null || confirmedNoiseContours == null) return 0;
+            int changed = 0;
+            foreach (var contour in confirmedNoiseContours.Distinct())
+            {
+                if (!project.CadEntities.Contains(contour) ||
+                    contour.Points.Count < 3 ||
+                    string.Equals(contour.BlockName, "USER_STITCHED", StringComparison.Ordinal))
+                    continue;
+
+                contour.BlockName = "RASTER_NOISE_EXCLUSION_ACCEPTED";
+                contour.Material = "RASTER_FIRST_PASS_EXCLUSION";
+                contour.FieldSemantics = (contour.FieldSemantics ?? string.Empty) +
+                    "|FIRST_PASS_NOISE_EXCLUSION|REVERSIBLE";
+                contour.IsUserEdited = true;
+                changed++;
+            }
+            if (changed > 0) project.RebuildLayerStatesFromEntities();
+            return changed;
+        }
+
+        /// <summary>
+        /// Второй проход по исходному растру с исключением подтверждённых шумовых контуров
+        /// первого прохода. Исключения восстанавливаются из сохранённой геометрии проекта,
+        /// растеризуются в маску и вырезаются из каждой маски кластеров до поиска контуров.
+        /// Исходный растр и контуры первого прохода не изменяются.
+        /// </summary>
         public static UnderlayAnalysisResult ExtractSecondPassFromPreparedRaster(
-            SKBitmap vegetationExcludedRaster,
+            SKBitmap sourceRaster,
             double minE,
             double minN,
             double maxE,
@@ -522,40 +556,68 @@ namespace ExpertNormCAD.Engines
             const string stage2Block = "VISION_GUIDE_STAGE2_TEMP";
             const string stage2Material = "RASTER_STAGE2_RAW_CONTOUR";
 
-            // Удаляем только незакреплённые временные результаты второго прохода.
-            // Первый проход, принятые контуры и USER_STITCHED здесь не затрагиваются.
-            int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
-            if (removed > 0) project.RebuildLayerStatesFromEntities();
-
-            if (vegetationExcludedRaster == null ||
-                vegetationExcludedRaster.Width < 24 ||
-                vegetationExcludedRaster.Height < 24)
+            if (project == null)
+                return new UnderlayAnalysisResult(0, 0, 0, 0, "Второй проход отменён: проект не задан.");
+            if (sourceRaster == null || sourceRaster.Width < 24 || sourceRaster.Height < 24)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
-                    "Второй проход отменён: подготовленный растр слишком мал.");
+                    "Второй проход отменён: исходный растр отсутствует или слишком мал.");
 
-            double spanE = Math.Max(0.001, maxE - minE);
-            double spanN = Math.Max(0.001, maxN - minN);
-            int imgW = vegetationExcludedRaster.Width;
-            int imgH = vegetationExcludedRaster.Height;
+            var exclusions = project.CadEntities
+                .Where(e => string.Equals(e.BlockName, "RASTER_NOISE_EXCLUSION_ACCEPTED", StringComparison.Ordinal) &&
+                            string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
+                            e.Points.Count >= 3)
+                .ToList();
+            if (exclusions.Count == 0)
+                return new UnderlayAnalysisResult(0, 0, 0, 0,
+                    "Второй проход не запущен: нет подтверждённых исключений первого уровня. " +
+                    "Сначала отметьте всплески первого прохода как исключения; автоматического повторного первого прохода не будет.");
 
+            // Перезапускаем только временные кандидаты второго прохода.
+            // Принятые результаты второго прохода и любые данные первого прохода сохраняются.
+            project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
+            project.RebuildLayerStatesFromEntities();
+
+            double spanE = maxE - minE;
+            double spanN = maxN - minN;
+            if (!double.IsFinite(spanE) || !double.IsFinite(spanN) || spanE <= 0 || spanN <= 0)
+                return new UnderlayAnalysisResult(0, 0, 0, 0, "Второй проход отменён: неверная геопривязка растра.");
+
+            int imgW = sourceRaster.Width;
+            int imgH = sourceRaster.Height;
             (double WX, double WY) PixelToMsk(double px, double py) =>
                 (minE + ((px + 0.5) / imgW) * spanE,
                  maxN - ((py + 0.5) / imgH) * spanN);
 
-            using var matBgr = ConvertSkBitmapToMat(vegetationExcludedRaster);
+            using var matBgr = ConvertSkBitmapToMat(sourceRaster);
             if (matBgr.Empty())
+                return new UnderlayAnalysisResult(0, 0, 0, 0, "Второй проход: не удалось декодировать исходный растр.");
+
+            // Маска исключений строится из сохранённых в проекте подтверждённых контуров.
+            // Поэтому после закрытия/повторного открытия проекта не требуется угадывать шум заново.
+            using var exclusionMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+            var exclusionPolygons = new List<OpenCvSharp.Point[]>();
+            foreach (var exclusion in exclusions)
+            {
+                var polygon = exclusion.Points.Select(p =>
+                {
+                    int x = (int)Math.Round(((p.X - minE) / spanE) * imgW - 0.5);
+                    int y = (int)Math.Round(((maxN - p.Y) / spanN) * imgH - 0.5);
+                    return new OpenCvSharp.Point(x, y);
+                }).ToArray();
+                if (polygon.Length >= 3) exclusionPolygons.Add(polygon);
+            }
+            if (exclusionPolygons.Count == 0)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
-                    "Второй проход: не удалось декодировать подготовленный растр.");
+                    "Второй проход отменён: геометрия исключений первого уровня не покрывает этот растр.");
+            Cv2.FillPoly(exclusionMask, exclusionPolygons, Scalar.White);
 
             using var matLab = new Mat();
             Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
-
             const int sampleMaxSide = 768;
             double scale = Math.Min(1.0, sampleMaxSide / (double)Math.Max(imgW, imgH));
             int sampleW = Math.Max(1, (int)Math.Round(imgW * scale));
             int sampleH = Math.Max(1, (int)Math.Round(imgH * scale));
-
             using var labSmall8 = new Mat();
             Cv2.Resize(matLab, labSmall8, new OpenCvSharp.Size(sampleW, sampleH),
                 interpolation: InterpolationFlags.Area);
@@ -564,12 +626,10 @@ namespace ExpertNormCAD.Engines
             using var sampleRows = labSmall32.Reshape(1, sampleW * sampleH);
             using var labels = new Mat();
             using var centers = new Mat();
-
             const int clusterCount = 6;
             Cv2.Kmeans(sampleRows, clusterCount, labels,
                 TermCriteria.Both(40, 0.25), attempts: 3,
                 flags: KMeansFlags.PpCenters, centers: centers);
-
             using var labelsSmallInt = labels.Reshape(1, sampleH);
             using var labelsSmall = new Mat();
             labelsSmallInt.ConvertTo(labelsSmall, MatType.CV_8UC1);
@@ -585,7 +645,12 @@ namespace ExpertNormCAD.Engines
             {
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
+                // ВАЖНО: маска первого уровня применяется до FindContours.
+                // Ни один пиксель внутри подтверждённого всплеска не попадёт во второй уровень.
+                mask.SetTo(Scalar.Black, exclusionMask);
                 Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
+                // Повторно вырезаем маску после морфологии, чтобы закрытие не заполнило исключённые области.
+                mask.SetTo(Scalar.Black, exclusionMask);
                 Cv2.FindContours(mask, out OpenCvSharp.Point[][] contours, out _,
                     RetrievalModes.External, ContourApproximationModes.ApproxSimple);
 
@@ -595,7 +660,6 @@ namespace ExpertNormCAD.Engines
                     if (contour.Length < 3) continue;
                     var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
                     if (approx.Length < 3) approx = contour;
-
                     var poly = new List<Point2D>(approx.Length + 1);
                     foreach (var pixel in approx)
                     {
@@ -607,7 +671,6 @@ namespace ExpertNormCAD.Engines
                             poly.Add(point);
                     }
                     if (poly.Count < 3) continue;
-
                     try
                     {
                         poly = SmartGeometryEngine.UntangleSimplePolygon(
@@ -625,7 +688,7 @@ namespace ExpertNormCAD.Engines
                         NetworkType = "Кандидаты второго прохода",
                         Material = stage2Material,
                         BlockName = stage2Block,
-                        FieldSemantics = $"RASTER|STAGE=2|PREPARED_WITHOUT_VEGETATION|CLUSTER={clusterId}",
+                        FieldSemantics = $"RASTER|STAGE=2|FIRST_PASS_EXCLUSIONS={exclusions.Count}|CLUSTER={clusterId}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -641,17 +704,13 @@ namespace ExpertNormCAD.Engines
 
             if (added > 0) project.RebuildLayerStatesFromEntities();
             string summary =
-                $"Второй проход по подготовленному растру {imgW}×{imgH} px; " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; " +
-                $"контуров просмотрено {contoursSeen}. Растительность повторно не обрабатывалась.";
+                $"Второй проход: {added} кандидатов; исключено областей первого уровня: {exclusions.Count}; " +
+                $"маска исключений применена до поиска контуров; исходный растр сохранён; " +
+                $"просмотрено контуров {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
 
-        /// <summary>
-        /// Принимает только кандидаты второго прохода. Первый проход и его принятые
-        /// контуры остаются независимыми; принятие не переносит сущности в рабочие CAD-слои.
-        /// </summary>
         public static int AcceptAllSecondPassGuides(UnifiedProjectModel project)
         {
             var guides = project.CadEntities
