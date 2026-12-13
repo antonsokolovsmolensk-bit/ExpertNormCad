@@ -483,12 +483,16 @@ namespace ExpertNormCAD.Engines
             if (File.Exists(cachedPath))
             {
                 var bmp = SKBitmap.Decode(cachedPath);
-                if (bmp != null)
+                if (bmp != null && IsUsableSatelliteTile(bmp))
                 {
                     BitmapCache[key] = bmp;
                     LastSatelliteStatus = "Из кэша";
                     return bmp;
                 }
+
+                // Старый пустой/чёрный тайл не должен навсегда закрепляться в дисковом кэше.
+                bmp?.Dispose();
+                try { File.Delete(cachedPath); } catch { }
             }
             if (PendingTiles.TryAdd(key, true))
             {
@@ -498,6 +502,11 @@ namespace ExpertNormCAD.Engines
                     {
                         byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y), baseProvider);
                         var bmp = bytes != null ? SKBitmap.Decode(bytes) : null;
+                        if (bmp != null && !IsUsableSatelliteTile(bmp))
+                        {
+                            bmp.Dispose();
+                            bmp = null;
+                        }
 
                         if (bmp != null && IsHybridProvider(provider))
                         {
@@ -546,6 +555,40 @@ namespace ExpertNormCAD.Engines
             }
             return null;
         }
+        /// <summary>
+        /// Отбрасывает технические пустые ответы провайдера: полностью чёрные/почти
+        /// однотонные тайлы. Проверка выборочная, чтобы не спутать тёмную реальную
+        /// спутниковую сцену с пустой заглушкой.
+        /// </summary>
+        private static bool IsUsableSatelliteTile(SKBitmap bitmap)
+        {
+            if (bitmap.Width < 16 || bitmap.Height < 16) return false;
+
+            int sampled = 0;
+            int nearBlack = 0;
+            int minLuma = 255;
+            int maxLuma = 0;
+            const int grid = 24;
+
+            for (int gy = 0; gy < grid; gy++)
+            {
+                int y = Math.Clamp((int)((gy + 0.5) * bitmap.Height / grid), 0, bitmap.Height - 1);
+                for (int gx = 0; gx < grid; gx++)
+                {
+                    int x = Math.Clamp((int)((gx + 0.5) * bitmap.Width / grid), 0, bitmap.Width - 1);
+                    var c = bitmap.GetPixel(x, y);
+                    int luma = (c.Red * 299 + c.Green * 587 + c.Blue * 114) / 1000;
+                    sampled++;
+                    if (c.Red <= 8 && c.Green <= 8 && c.Blue <= 8) nearBlack++;
+                    minLuma = Math.Min(minLuma, luma);
+                    maxLuma = Math.Max(maxLuma, luma);
+                }
+            }
+
+            // Чёрная заглушка или почти однородный чёрный ответ — невалидный тайл.
+            return sampled > 0 && !(nearBlack >= sampled * 0.99 && maxLuma - minLuma <= 8);
+        }
+
         /// <summary>Гибридные режимы: подложка + слой подписей сверху.</summary>
         private static bool IsHybridProvider(SatelliteProvider p) =>
             p == SatelliteProvider.YandexHybrid || p == SatelliteProvider.GoogleHybrid;
