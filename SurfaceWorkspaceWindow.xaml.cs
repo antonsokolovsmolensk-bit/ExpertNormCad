@@ -162,6 +162,52 @@ namespace ExpertNormCAD
             }
         }
 
+        private void AutoCopernicusBounds_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var points = Rows
+                    .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y))
+                    .ToList();
+                if (points.Count < 3)
+                {
+                    MessageBox.Show("Сначала добавьте точки проекта MSK-25. Для расчёта области нужны минимум три точки.",
+                        "Copernicus — область загрузки", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                // Buffer in the project's metric coordinate system, before conversion to WGS84.
+                const double marginMeters = 50.0;
+                double minX = points.Min(p => p.X) - marginMeters;
+                double minY = points.Min(p => p.Y) - marginMeters;
+                double maxX = points.Max(p => p.X) + marginMeters;
+                double maxY = points.Max(p => p.Y) + marginMeters;
+                var corners = new[]
+                {
+                    GeoAndRasterEngine.Msk25ToWgs84ForGeodesy(minX, minY),
+                    GeoAndRasterEngine.Msk25ToWgs84ForGeodesy(minX, maxY),
+                    GeoAndRasterEngine.Msk25ToWgs84ForGeodesy(maxX, minY),
+                    GeoAndRasterEngine.Msk25ToWgs84ForGeodesy(maxX, maxY)
+                };
+                double west = corners.Min(p => p.Lon);
+                double east = corners.Max(p => p.Lon);
+                double south = corners.Min(p => p.Lat);
+                double north = corners.Max(p => p.Lat);
+                CopernicusMinLonBox.Text = west.ToString("F8", CultureInfo.InvariantCulture);
+                CopernicusMinLatBox.Text = south.ToString("F8", CultureInfo.InvariantCulture);
+                CopernicusMaxLonBox.Text = east.ToString("F8", CultureInfo.InvariantCulture);
+                CopernicusMaxLatBox.Text = north.ToString("F8", CultureInfo.InvariantCulture);
+                ProgressText.Text = $"Copernicus: область рассчитана из {points.Count:N0} точек MSK-25; запас 50 м. " +
+                    $"WGS84 {west:F6}…{east:F6}° / {south:F6}…{north:F6}°. " +
+                    "Проверьте границы перед загрузкой.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Не удалось преобразовать MSK-25 в WGS84: " + ex.Message,
+                    "Copernicus — ошибка координат", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         private async void DownloadCopernicus_Click(object sender, RoutedEventArgs e)
         {
             string clientId = CopernicusClientIdBox.Text.Trim();
