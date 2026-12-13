@@ -107,8 +107,12 @@ namespace ExpertNormCAD
 
                 if (answer != MessageBoxResult.Yes) return;
 
+                var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
+                updateWindow.Show();
+                var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
                 var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
-                    AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest);
+                    AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest, updateProgress);
+                updateWindow.Close();
                 if (!installed.Ok)
                     MessageBox.Show(installed.Message, "Не удалось установить обновление",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -2879,7 +2883,11 @@ namespace ExpertNormCAD
 
                 if (ask == MessageBoxResult.Yes)
                 {
-                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(folder, check.Manifest);
+                    var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
+                    updateWindow.Show();
+                    var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
+                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(folder, check.Manifest, updateProgress);
+                    updateWindow.Close();
                     if (!inst.Ok) MessageBox.Show(inst.Message, "Ошибка обновления");
                 }
                 else if (ask == MessageBoxResult.No && !string.IsNullOrWhiteSpace(check.Manifest.ReleasePageUrl))
