@@ -4,6 +4,7 @@ using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,6 +20,7 @@ namespace ExpertNormCAD
         private (double X, double Y)? _pencilCursorWorld;
 
         private bool _isVisionBoxSelectMode;
+        private bool _isPixelMapSelectMode;
         private (double X, double Y)? _visionBoxCorner1;
         private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
         private SKBitmap? _lastVisionRaster;
@@ -83,6 +85,23 @@ namespace ExpertNormCAD
                     };
                 };
                 topPanel.Children.Insert(insertPos++, _btnPencilStepMode);
+            }
+
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamPixelMap"))
+            {
+                var btnPixelMap = new Button
+                {
+                    Name = "BtnCamPixelMap",
+                    Content = "◎ Скачать Z23: пиксели",
+                    Background = new SolidColorBrush(Color.FromRgb(30, 104, 128)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Выделить участок, скачать независимую мозаику максимального разрешения (Z23 с проверкой родительских тайлов) и показать пиксельную карту доминирующих цветов. Без векторизации."
+                };
+                btnPixelMap.Click += BtnCamPixelMap_Click;
+                topPanel.Children.Insert(insertPos++, btnPixelMap);
             }
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamVisionUnderlay"))
@@ -251,8 +270,9 @@ namespace ExpertNormCAD
                 if (button == MouseButton.Right)
                 {
                     _isVisionBoxSelectMode = false;
+                    _isPixelMapSelectMode = false;
                     _visionBoxCorner1 = null;
-                    SetProminentTrackHint("Выбор рамки космоса отменён.", false);
+                    SetProminentTrackHint("Выбор рамки отменён.", false);
                     CameralCanvas?.InvalidateVisual();
                     return true;
                 }
@@ -285,6 +305,13 @@ namespace ExpertNormCAD
                     }
 
                     _lastVisionBoxBounds = (minE, minN, maxE, maxN);
+
+                    if (_isPixelMapSelectMode)
+                    {
+                        _isPixelMapSelectMode = false;
+                        _ = RunSatellitePixelMapAsync(minE, minN, maxE, maxN);
+                        return true;
+                    }
 
                     if (CameralVisionEngine.SurveyPoints.Count == 0)
                         CameralVisionEngine.ExtractPointsFromProject(_project);
@@ -530,10 +557,64 @@ namespace ExpertNormCAD
                 false);
         }
 
+        private void BtnCamPixelMap_Click(object sender, RoutedEventArgs e)
+        {
+            _isBrushStitchMode = false;
+            _isPencilDrawingActive = false;
+            _isPixelMapSelectMode = !_isPixelMapSelectMode;
+            _isVisionBoxSelectMode = _isPixelMapSelectMode;
+            _visionBoxCorner1 = null;
+            _pencilCursorWorld = null;
+            SetProminentTrackHint(_isPixelMapSelectMode
+                ? "ПИКСЕЛЬНЫЙ АНАЛИЗ: выделите участок двумя кликами. Будут скачаны спутниковые тайлы до Z23 независимо от масштаба окна; затем откроется карта цветовых точек."
+                : "Выбор участка для пиксельного анализа отменён.", _isPixelMapSelectMode);
+            CameralCanvas?.InvalidateVisual();
+        }
+
+        private async Task RunSatellitePixelMapAsync(double minE, double minN, double maxE, double maxN)
+        {
+            SetProminentTrackHint("Скачиваю тайлы максимального разрешения для выделенного участка. Масштаб окна не используется...", true);
+            try
+            {
+                var mosaic = await SatellitePixelEvidenceEngine.DownloadMaximumResolutionMosaicAsync(
+                    minE, minN, maxE, maxN, requestedZoom: 23);
+                if (mosaic == null)
+                    throw new InvalidOperationException("Не удалось определить тайловую область. Проверьте рамку и систему координат.");
+
+                using (mosaic.Bitmap)
+                {
+                    SetProminentTrackHint($"Мозаика получена: {mosaic.LoadedTiles} тайлов, пропусков {mosaic.MissingTiles}. Строю пиксельные цветовые группы...", true);
+                    var pointMap = await Task.Run(() =>
+                        SatellitePixelEvidenceEngine.BuildDominantColorPointMap(mosaic.Bitmap, paletteSize: 12));
+                    using (pointMap.Bitmap)
+                    {
+                        double pixelE = (mosaic.MaxE - mosaic.MinE) / pointMap.Bitmap.Width;
+                        double pixelN = (mosaic.MaxN - mosaic.MinN) / pointMap.Bitmap.Height;
+                        string summary =
+                            $"Источник: {GeoAndRasterEngine.CurrentProvider}. Запрошен Z{mosaic.RequestedZoom}, фактически использованы тайлы до Z{mosaic.LowestUsedZoom}. " +
+                            $"Пиксельная мозаика: {pointMap.Bitmap.Width} × {pointMap.Bitmap.Height}; шаг ≈ {pixelE:F3} × {pixelN:F3} м/пикс.; " +
+                            $"загружено {mosaic.LoadedTiles}, отсутствует {mosaic.MissingTiles}. " +
+                            $"Область МСК-25: E {mosaic.MinE:F2}–{mosaic.MaxE:F2}, N {mosaic.MinN:F2}–{mosaic.MaxN:F2}.";
+                        var window = new SatellitePixelMapWindow(mosaic.Bitmap, pointMap.Bitmap, summary, pointMap.Groups)
+                        {
+                            Owner = this
+                        };
+                        window.ShowDialog();
+                    }
+                }
+                SetProminentTrackHint("Пиксельная карта построена. Исходные тайлы и пиксельные группы не превращались в CAD-объекты.", false);
+            }
+            catch (Exception ex)
+            {
+                SetProminentTrackHint($"Пиксельный анализ не выполнен: {ex.Message}", false);
+            }
+        }
+
         private void BtnCamVisionUnderlay_Click(object sender, RoutedEventArgs e)
         {
             _isBrushStitchMode = false;
             _isPencilDrawingActive = false;
+            _isPixelMapSelectMode = false;
             _isVisionBoxSelectMode = !_isVisionBoxSelectMode;
             _visionBoxCorner1 = null;
             _pencilCursorWorld = null;
