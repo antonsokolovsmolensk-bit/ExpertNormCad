@@ -413,6 +413,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                               FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="2,0,5,0"
                                               Checked="ChkShowAdminTablets_Changed" Unchecked="ChkShowAdminTablets_Changed"/>
                                     <Button x:Name="BtnToggle3D" Content="3D: ВЫКЛ" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggle3D_Click"/>
+                                    <Button x:Name="BtnOpenSurfaceWorkspace" Content="DSM / DTM" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnOpenSurfaceWorkspace_Click" ToolTip="Раздельная проверка и построение DSM/DTM по высотным точкам проекта."/>
                                     <Button x:Name="BtnMoveMediaPoint" Content="🧲 Двигать точку" Click="BtnMoveMediaPoint_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: захватить точку съёмки и перетащить/кликнуть на место по чертежу"/>
                                     <Button x:Name="BtnMoveMediaBatch" Content="🧲 Весь трек" Click="BtnMoveMediaBatch_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: сдвинуть весь массив съёмок объекта по 2 точкам"/>
                                     <Button x:Name="BtnCalibrateSatellite" Content="Привязать" Style="{StaticResource ModernButton}" Padding="6,4" FontSize="11" Margin="0,0,2,0" Click="BtnCalibrateSatellite_Click"/>
