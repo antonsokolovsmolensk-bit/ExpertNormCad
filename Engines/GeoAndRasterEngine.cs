@@ -792,6 +792,7 @@ namespace ExpertNormCAD.Engines
 
             int highestMissing = 0;
             int highestTotal = 0;
+            bool highestLevelRecorded = false;
             int firstZoom = Math.Clamp(maxZoom, 0, 21);
             int lastZoom = Math.Clamp(minZoom, 0, firstZoom);
 
@@ -806,12 +807,18 @@ namespace ExpertNormCAD.Engines
                 int y0 = Math.Clamp((int)Math.Floor(tileSamples.Min(p => p.TileY)), 0, matrixMax);
                 int y1 = Math.Clamp((int)Math.Floor(tileSamples.Max(p => p.TileY)), 0, matrixMax);
                 int total = checked((x1 - x0 + 1) * (y1 - y0 + 1));
-                highestTotal = total;
+                // Сохраняем диагностику именно для максимального запрошенного уровня,
+                // а не затираем её результатами последующих fallback-уровней.
+                if (!highestLevelRecorded)
+                {
+                    highestTotal = total;
+                    highestLevelRecorded = true;
+                }
 
                 // Защита от случайного выделения области размером в сотни тысяч тайлов.
                 if (total <= 0 || total > 4096)
                 {
-                    highestMissing = total;
+                    if (zoom == firstZoom) highestMissing = total;
                     continue;
                 }
 
@@ -833,7 +840,7 @@ namespace ExpertNormCAD.Engines
                     }
                 }
 
-                highestMissing = missing;
+                if (zoom == firstZoom) highestMissing = missing;
                 if (missing > 0) continue;
 
                 var center = mskToWgs84((minE + maxE) * 0.5, (minN + maxN) * 0.5);
@@ -903,7 +910,7 @@ namespace ExpertNormCAD.Engines
 
             return new CachedSatelliteRasterResult(null, 0, highestTotal, highestTotal - highestMissing,
                 highestMissing, $"Нет полного покрытия кэшем для {provider} на уровнях Z{firstZoom}–Z{lastZoom}. " +
-                $"На максимальном проверенном уровне отсутствует/повреждено тайлов: {highestMissing} из {highestTotal}. " +
+                $"На уровне Z{firstZoom} отсутствует/повреждено либо превышает лимит тайлов: {highestMissing} из {highestTotal}. " +
                 "Сначала полностью загрузите выбранную область; повторная загрузка из этого действия не запускается.");
         }
 
