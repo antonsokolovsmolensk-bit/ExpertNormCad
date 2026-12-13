@@ -9061,6 +9061,10 @@ namespace ExpertNormCAD
 
         private double SampleTerrainGridZ(double wx, double wy)
         {
+            // Prefer exact piecewise-planar interpolation from the classified-ground TIN.
+            // Outside its triangulated footprint, retain the raster and legacy fallbacks.
+            if (_surfaceDtmTin != null && _surfaceDtmTin.TrySampleZ(wx, wy, out double tinZ))
+                return tinZ;
             if (_surfaceDtmRaster != null && _surfaceDtmRaster.TrySample(wx, wy, out double dtmZ))
                 return dtmZ;
             if (_terrainResult?.Surface != null) return _terrainResult.Surface.SampleZ(wx, wy);
