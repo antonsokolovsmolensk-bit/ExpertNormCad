@@ -529,7 +529,8 @@ namespace ExpertNormCAD.Engines
                 if (!project.CadEntities.Contains(contour) || !isFirstPassGuide || contour.Points.Count < 3)
                     continue;
 
-                contour.BlockName = "RASTER_NOISE_EXCLUSION_ACCEPTED";
+                // Сохраняем BlockName первого прохода (временный/принятый статус)
+                // и меняем только признак материала, чтобы исключение можно было отменить.
                 contour.Material = "RASTER_FIRST_PASS_EXCLUSION";
                 contour.FieldSemantics = (contour.FieldSemantics ?? string.Empty) +
                     "|FIRST_PASS_NOISE_EXCLUSION|REVERSIBLE";
@@ -538,6 +539,28 @@ namespace ExpertNormCAD.Engines
             }
             if (changed > 0) project.RebuildLayerStatesFromEntities();
             return changed;
+        }
+
+        /// <summary>
+        /// Отменяет пометку шумового исключения, не удаляя и не перестраивая исходный контур первого прохода.
+        /// </summary>
+        public static int RestoreFirstPassNoiseExclusions(UnifiedProjectModel project)
+        {
+            if (project == null) return 0;
+            int restored = 0;
+            foreach (var contour in project.CadEntities.Where(e =>
+                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
+                (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal))))
+            {
+                contour.Material = "RASTER_RAW_CONTOUR";
+                contour.FieldSemantics = (contour.FieldSemantics ?? string.Empty)
+                    .Replace("|FIRST_PASS_NOISE_EXCLUSION|REVERSIBLE", string.Empty, StringComparison.Ordinal);
+                contour.IsUserEdited = false;
+                restored++;
+            }
+            if (restored > 0) project.RebuildLayerStatesFromEntities();
+            return restored;
         }
 
         /// <summary>
@@ -587,20 +610,15 @@ namespace ExpertNormCAD.Engines
                     "Второй проход отменён: исходный растр отсутствует или слишком мал.");
 
             var exclusions = project.CadEntities
-                .Where(e => string.Equals(e.BlockName, "RASTER_NOISE_EXCLUSION_ACCEPTED", StringComparison.Ordinal) &&
-                            string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
+                .Where(e => string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
+                            (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
                             e.Points.Count >= 3)
                 .ToList();
             if (exclusions.Count == 0)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
                     "Второй проход не запущен: нет подтверждённых исключений первого уровня. " +
                     "Сначала отметьте всплески первого прохода как исключения; автоматического повторного первого прохода не будет.");
-
-            // Перезапускаем только временные кандидаты второго прохода.
-            // Принятые результаты второго прохода и любые данные первого прохода сохраняются.
-            project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
-            project.RebuildLayerStatesFromEntities();
 
             double spanE = maxE - minE;
             double spanN = maxN - minN;
@@ -635,6 +653,16 @@ namespace ExpertNormCAD.Engines
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
                     "Второй проход отменён: геометрия исключений первого уровня не покрывает этот растр.");
             Cv2.FillPoly(exclusionMask, exclusionPolygons, Scalar.White);
+            int excludedPixels = Cv2.CountNonZero(exclusionMask);
+            if (excludedPixels == 0)
+                return new UnderlayAnalysisResult(0, 0, 0, 0,
+                    "Второй проход отменён: контуры исключений первого уровня находятся вне выбранной рамки растра.");
+
+            // Перезапускаем только временные кандидаты второго прохода.
+            // Принятые результаты второго прохода и любые данные первого прохода сохраняются.
+            project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
+            project.RebuildLayerStatesFromEntities();
 
             using var matLab = new Mat();
             Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
@@ -728,8 +756,8 @@ namespace ExpertNormCAD.Engines
 
             if (added > 0) project.RebuildLayerStatesFromEntities();
             string summary =
-                $"Второй проход: {added} кандидатов; исключено областей первого уровня: {exclusions.Count}; " +
-                $"маска исключений применена до поиска контуров; исходный растр сохранён; " +
+                $"Второй проход: {added} кандидатов; исключено областей первого уровня: {exclusions.Count} " +
+                $"({excludedPixels:N0} пикселей маски); маска применена до поиска контуров; исходный растр сохранён; " +
                 $"просмотрено контуров {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
