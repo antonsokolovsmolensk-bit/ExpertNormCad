@@ -994,19 +994,20 @@ namespace ExpertNormCAD.Engines
             // Проверяем узкую полосу вдоль каждого края. Полностью/почти полностью чёрная
             // кромка характерна для пустого ответа/ошибочного тайла и не должна становиться
             // частью мозаики. Тёмные участки внутри снимка этим тестом не затрагиваются.
-            const int edgeWidth = 2;
+            const int edgeWidth = 4;
             const int darkThreshold = 10;
-            int leftDark = 0, rightDark = 0, topDark = 0, bottomDark = 0;
-            int verticalTotal = bitmap.Height * edgeWidth;
-            int horizontalTotal = bitmap.Width * edgeWidth;
+            var leftDark = new int[edgeWidth];
+            var rightDark = new int[edgeWidth];
+            var topDark = new int[edgeWidth];
+            var bottomDark = new int[edgeWidth];
             for (int y = 0; y < bitmap.Height; y++)
             {
                 for (int k = 0; k < edgeWidth; k++)
                 {
                     var left = bitmap.GetPixel(k, y);
                     var right = bitmap.GetPixel(bitmap.Width - 1 - k, y);
-                    if (left.Red <= darkThreshold && left.Green <= darkThreshold && left.Blue <= darkThreshold) leftDark++;
-                    if (right.Red <= darkThreshold && right.Green <= darkThreshold && right.Blue <= darkThreshold) rightDark++;
+                    if (left.Red <= darkThreshold && left.Green <= darkThreshold && left.Blue <= darkThreshold) leftDark[k]++;
+                    if (right.Red <= darkThreshold && right.Green <= darkThreshold && right.Blue <= darkThreshold) rightDark[k]++;
                 }
             }
             for (int x = 0; x < bitmap.Width; x++)
@@ -1015,17 +1016,19 @@ namespace ExpertNormCAD.Engines
                 {
                     var top = bitmap.GetPixel(x, k);
                     var bottom = bitmap.GetPixel(x, bitmap.Height - 1 - k);
-                    if (top.Red <= darkThreshold && top.Green <= darkThreshold && top.Blue <= darkThreshold) topDark++;
-                    if (bottom.Red <= darkThreshold && bottom.Green <= darkThreshold && bottom.Blue <= darkThreshold) bottomDark++;
+                    if (top.Red <= darkThreshold && top.Green <= darkThreshold && top.Blue <= darkThreshold) topDark[k]++;
+                    if (bottom.Red <= darkThreshold && bottom.Green <= darkThreshold && bottom.Blue <= darkThreshold) bottomDark[k]++;
                 }
             }
 
-            if (leftDark / (double)verticalTotal >= 0.90 ||
-                rightDark / (double)verticalTotal >= 0.90 ||
-                topDark / (double)horizontalTotal >= 0.90 ||
-                bottomDark / (double)horizontalTotal >= 0.90)
+            // Проверяем каждую линию края отдельно: даже однопиксельная чёрная полоса
+            // не должна растворяться в среднем значении четырёх сторон.
+            if (leftDark.Any(v => v / (double)bitmap.Height >= 0.90) ||
+                rightDark.Any(v => v / (double)bitmap.Height >= 0.90) ||
+                topDark.Any(v => v / (double)bitmap.Width >= 0.90) ||
+                bottomDark.Any(v => v / (double)bitmap.Width >= 0.90))
             {
-                reason = "одна из сторон тайла почти полностью чёрная";
+                reason = "одна из линий края тайла почти полностью чёрная";
                 return false;
             }
 
