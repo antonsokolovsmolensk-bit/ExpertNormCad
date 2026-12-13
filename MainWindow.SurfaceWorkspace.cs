@@ -7,6 +7,9 @@ namespace ExpertNormCAD
 {
     public partial class MainWindow
     {
+        private SurfaceRaster? _surfaceDtmRaster;
+        private SurfaceRaster? _surfaceDsmRaster;
+
         private void BtnOpenSurfaceWorkspace_Click(object sender, RoutedEventArgs e)
         {
             // Copy all finite XYZ observations from the active CAD project.
@@ -29,7 +32,28 @@ namespace ExpertNormCAD
                                 entity.PointZ[i],
                                 SurfacePointClass.Unknown,
                                 $"{entity.SourceFileName} | {entity.LayerName}"));
-                    }))
+                    }),
+                result =>
+                {
+                    _surfaceDsmRaster = result.Dsm;
+                    _surfaceDtmRaster = result.Dtm;
+                    if (_surfaceDtmRaster != null)
+                    {
+                        _terrainGrid.Clear();
+                        ComputeBaseElevationZ();
+                        TxtStatus.Text =
+                            $"DTM подключена к 3D-рельефу: {_surfaceDtmRaster.Columns}×{_surfaceDtmRaster.Rows} ячеек; " +
+                            $"DSM: {_surfaceDsmRaster?.Columns ?? 0}×{_surfaceDsmRaster?.Rows ?? 0}. " +
+                            "3D-сцена и расчёт трасс теперь используют построенную DTM в пределах её покрытия.";
+                        CadCanvas.InvalidateVisual();
+                    }
+                    else
+                    {
+                        TxtStatus.Text =
+                            $"DSM построена ({_surfaceDsmRaster?.Columns ?? 0}×{_surfaceDsmRaster?.Rows ?? 0}), " +
+                            "но DTM не подключена: назначьте проверенные точки Ground и перестройте поверхность.";
+                    }
+                })
             { Owner = this };
             window.ShowDialog();
         }
