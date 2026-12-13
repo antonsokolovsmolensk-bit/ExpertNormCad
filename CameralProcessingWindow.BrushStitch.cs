@@ -20,6 +20,8 @@ namespace ExpertNormCAD
 
         private bool _isVisionBoxSelectMode;
         private (double X, double Y)? _visionBoxCorner1;
+        private RasterVectorizationPass _visionVectorizationPass = RasterVectorizationPass.GreenAreas;
+        private Button? _btnVisionPassMode;
         private int _pencilStepFilter = 1; // 1 = Бордюры, 2 = Дороги/Плитка, 3 = Дома/Гаражи, 4 = Заборы/Сети
         private Button? _btnPencilStepMode;
 
@@ -88,6 +90,20 @@ namespace ExpertNormCAD
                 };
                 btnVision.Click += BtnCamVisionUnderlay_Click;
                 topPanel.Children.Insert(insertPos++, btnVision);
+
+                _btnVisionPassMode = new Button
+                {
+                    Name = "BtnCamVisionPassMode",
+                    Content = "Проход 1: зелень ▾",
+                    Background = new SolidColorBrush(Color.FromRgb(22, 101, 52)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Переключает независимые проходы: 1) зелёные участки на отдельный слой; 2) все остальные цветовые области на отдельный слой."
+                };
+                _btnVisionPassMode.Click += BtnCamVisionPassMode_Click;
+                topPanel.Children.Insert(insertPos++, _btnVisionPassMode);
 
                 var btnAcceptVision = new Button
                 {
@@ -207,12 +223,16 @@ namespace ExpertNormCAD
                         _project,
                         CameralVisionEngine.SurveyPoints,
                         (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
-                        fallbackClean);
+                        fallbackClean,
+                        pass: _visionVectorizationPass);
 
                     fallbackClean?.Dispose();
                     _sceneCacheDirty = true;
                     CameralCanvas?.InvalidateVisual();
-                    SetProminentTrackHint($"👁 {res.Summary} Нажмите [✔ Принять] или [✖ Убрать].", false);
+                    string passLabel = _visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                        ? "Проход 1 — зелёные участки"
+                        : "Проход 2 — контуры без зелени";
+                    SetProminentTrackHint($"👁 {passLabel}. {res.Summary} Нажмите [✔ Принять] или [✖ Убрать].", false);
                     return true;
                 }
             }
@@ -409,6 +429,22 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
 
             SetProminentTrackHint($"✔ Построено по эскизу руки: «{dominantInfo.LayerName}» ({ent.Points.Count} вершин). Карандаш выключен.", false);
+        }
+
+        private void BtnCamVisionPassMode_Click(object sender, RoutedEventArgs e)
+        {
+            _visionVectorizationPass = _visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                ? RasterVectorizationPass.NonGreenContours
+                : RasterVectorizationPass.GreenAreas;
+
+            if (_btnVisionPassMode != null)
+                _btnVisionPassMode.Content = _visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                    ? "Проход 1: зелень ▾"
+                    : "Проход 2: без зелени ▾";
+
+            SetProminentTrackHint(_visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                ? "Выбран проход 1: зелёные участки будут записаны в отдельный слой. Результаты прохода 2 сохраняются."
+                : "Выбран проход 2: зелёные кластеры исключаются; контуры дорог, крыш и покрытий записываются отдельно. Результаты прохода 1 сохраняются.", false);
         }
 
         private void BtnCamVisionUnderlay_Click(object sender, RoutedEventArgs e)
