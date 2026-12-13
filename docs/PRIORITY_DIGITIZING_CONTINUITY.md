@@ -160,3 +160,50 @@ A source review of the current branch found that ExtractRoofsInsideMskBox calls 
 This is a concrete preservation risk and must be fixed before adding topology classification or quarantine. The safe design is to separate transient, unaccepted preview candidates from accepted/reviewed/quarantined candidates using explicit lifecycle state and/or separate layers. Clearing a preview may remove only transient preview entities created by that preview operation; it must never delete accepted candidates, quarantined candidates, user-edited geometry, source DXF entities, or field observations. Add regression tests that accept candidates, run extraction again, and verify accepted candidates and their metadata remain unchanged. Also test restore from quarantine and repeated analysis.
 
 Do not work around this by simply skipping ClearGuides globally: stale transient preview geometry still needs a controlled cleanup path. The cleanup predicate must identify only transient entities owned by the current preview lifecycle.
+
+
+## Field survey observations as first-class evidence for surface building and object interpretation
+
+The user's measured field points are a primary survey source, not merely labels applied after raster vectorization. The workflow must be able to use them both to construct/check elevation surfaces and to guide interpretation of visible objects.
+
+### Supported field evidence
+- Preserve every original observation with its source identity, raw code, normalized code, X/Y/Z, units, coordinate reference system, vertical datum when known, acquisition/source metadata, and any quality/accuracy fields that are available.
+- Distinguish measured survey points from manually entered control values, camera/GNSS telemetry, raster-derived elevations, and interpolated values. Never silently convert one source type into another.
+- Treat coded points for building corners, utility/manhole covers, poles/supports, pavement/curb characteristic points, road features, and other surveyed objects as typed evidence. Unknown or ambiguous codes remain unknown and are not silently classified as ground.
+- Keep point observations immutable. Corrections, classifications, and accepted associations are stored as derived records with provenance and undo/review history.
+
+### Surface construction and validation
+- Use explicitly classified ground observations as anchors for DTM construction; use above-ground observations and suitable surface sources for DSM. A point's code or height alone must not silently prove it is ground.
+- Build a local surface from measured points with density-aware interpolation and NoData outside supported coverage. Report point density, gaps, interpolation method, source mix, and areas with weak support.
+- Reserve measured checkpoints/control points from interpolation where practical. Compare predicted surface elevations with those withheld observations and report residuals; do not validate a surface only against points that were used to create it.
+- Preserve breaklines and characteristic terrain features. Do not smooth away curb edges, drainage channels, manholes, steps, or other real discontinuities.
+- When CRS, units, vertical datum, or horizontal/vertical alignment are missing or inconsistent, disable cross-source elevation scoring and explain why.
+
+### Image-to-survey association and assisted interpretation
+- Project measured XY observations into the correctly georeferenced raster/orthophoto using the verified project transform. Show the point, its code, Z, and uncertainty/quality when available.
+- Search for image candidates around the surveyed location using a configurable ground-distance corridor derived from raster resolution, not a fixed pixel radius.
+- Use point code and local point pattern to propose object hypotheses: corner clusters for building footprints; isolated coded observations for manholes/covers and poles; ordered characteristic points and paired edges for curbs/pavement boundaries. These are hypotheses for confirmation, not automatic truth.
+- For building corners, compare raster footprint corners/edges with measured corner points and preserve measured XY/Z anchors where the survey supports them.
+- For manholes and poles, prefer point-like CAD objects or symbols with their measured elevations/attributes; do not force them into area polygons.
+- For curbs, use measured characteristic points as anchors for line tracing and continuity repair. Respect their order, side/edge semantics and actual measured positions; do not bridge a real corner, junction, driveway, drain, or change in curb alignment just to make a smooth line.
+- Use neighboring compatible codes and spatial context to disambiguate repeated or ambiguous codes. If the code vote, geometry, image evidence, or height evidence conflicts, keep the candidate in NeedsReview rather than guessing.
+
+### Automatic processing stages and report
+1. Validate field-point schema, coordinate units/CRS, vertical datum, duplicate IDs, missing/non-finite values, and code dictionary mapping.
+2. Build or update the supported DSM/DTM using the appropriate point classes and external sources; report coverage and withheld-checkpoint residuals.
+3. Georeference the raster and associate nearby field observations with image candidates using ground-distance tolerances.
+4. Generate candidate objects by feature type; score image, geometry, topology, point-code, spatial-pattern and optional verified elevation evidence independently.
+5. Present accepted-by-rules, NeedsReview, and reversible quarantine candidates with reason codes and a clear record of which field observations supported each decision.
+6. Preserve unresolved observations and candidates for guided manual review; never discard a survey point because no matching image feature was found.
+
+### Required tests
+- Building footprint with surveyed corners, including a missing or noisy raster corner.
+- Manhole and pole observations remain point features and retain measured Z.
+- Curb characteristic points through a short shadow gap, around a true corner, and at a junction.
+- Conflicting nearby point codes do not force an incorrect object class.
+- Unknown codes do not become ground; above-ground observations do not contaminate DTM.
+- Withheld checkpoints expose interpolation bias and unsupported gaps.
+- CRS/vertical-datum mismatch disables elevation-based decisions.
+- Re-running the workflow does not modify original field points or erase accepted associations/manual edits.
+
+This is a specification for the next implementation stages. It does not claim that all field-point-to-image association, checkpoint validation, or feature-specific recognition is already implemented.
