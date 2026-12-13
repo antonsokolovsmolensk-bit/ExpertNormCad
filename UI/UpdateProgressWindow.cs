@@ -134,7 +134,7 @@ namespace ExpertNormCAD
                 : (bytes / 1024d).ToString("0") + " КБ";
         }
 
-        private static FrameworkElement BuildHolidayArtwork()
+        internal static FrameworkElement BuildHolidayArtwork()
         {
             var canvas = new Canvas { Width = 170, Height = 220, VerticalAlignment = VerticalAlignment.Center };
             canvas.Children.Add(new Ellipse
