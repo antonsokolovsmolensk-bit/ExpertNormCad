@@ -958,7 +958,7 @@ namespace ExpertNormCAD.Engines
                         int red = pixel.Item2;
                         if (green >= 45 && green > red * 1.08 && green > blue * 1.03)
                         {
-                            greenMask.Set(y, x, Scalar.White);
+                            greenMask.Set(y, x, (byte)255);
                             greenPixels++;
                         }
                     }
