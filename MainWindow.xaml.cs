@@ -25,6 +25,7 @@ namespace ExpertNormCAD
     public partial class MainWindow : Window
     {
         private readonly UnifiedProjectModel _project = new();
+        private CameralProcessingWindow? _cameralProcessingWindow;
         private NormativeDatabase _normDb;
         private FileSystemWatcher? _serverWatcher;
 
@@ -7811,6 +7812,12 @@ namespace ExpertNormCAD
 
         private void BtnOpenCameralWindow_Click(object sender, RoutedEventArgs e)
         {
+            if (_cameralProcessingWindow != null && _cameralProcessingWindow.IsLoaded)
+            {
+                _cameralProcessingWindow.Activate();
+                return;
+            }
+
             var win = new CameralProcessingWindow(_project, () =>
             {
                 RefreshAllViews();
@@ -7818,6 +7825,13 @@ namespace ExpertNormCAD
             })
             {
                 Owner = this
+            };
+
+            _cameralProcessingWindow = win;
+            win.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_cameralProcessingWindow, win))
+                    _cameralProcessingWindow = null;
             };
             win.Show();
         }
