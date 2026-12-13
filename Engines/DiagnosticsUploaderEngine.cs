@@ -264,7 +264,7 @@ namespace ExpertNormCAD.Engines
                         string caption = (i + 1).ToString("D2") + ". " + Path.GetFileName(valid[i]);
                         var label = new FormattedText(caption, System.Globalization.CultureInfo.InvariantCulture,
                             FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, Brushes.Black,
-                            VisualTreeHelper.GetDpi(visual).PixelsPerDip);
+                            1.0);
                         dc.DrawText(label, new Point((i % columns) * cellWidth + 8, (i / columns) * cellHeight + 194));
                     }
                     catch { }
