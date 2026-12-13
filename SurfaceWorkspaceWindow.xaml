@@ -85,6 +85,8 @@
                             ToolTip="Запросить Copernicus DEM через официальный Sentinel Hub Process API. Учётные данные не сохраняются."/>
                 </WrapPanel>
                 <WrapPanel VerticalAlignment="Center">
+                    <Button Content="Автообласть по точкам проекта" Click="AutoCopernicusBounds_Click"
+                            Background="#164E63" BorderBrush="#22D3EE" ToolTip="Рассчитать WGS84 bbox из координат точек текущего рабочего набора MSK-25 с заданным запасом."/>
                     <TextBlock Text="WGS84 bbox: запад" VerticalAlignment="Center" Margin="0,0,5,0"/>
                     <TextBox x:Name="CopernicusMinLonBox" Width="85" Text="" Margin="0,0,8,5"/>
                     <TextBlock Text="юг" VerticalAlignment="Center" Margin="0,0,5,0"/>
@@ -98,7 +100,7 @@
                     <TextBlock Text="×" VerticalAlignment="Center"/>
                     <TextBox x:Name="CopernicusHeightBox" Width="65" Text="512" Margin="4,0,8,5"/>
                 </WrapPanel>
-                <TextBlock Text="Вводите границы в WGS84 (долгота/широта), не координаты МСК. GLO-30 Public использует данные GLO-30 там, где они опубликованы, с заполнением GLO-90. Copernicus DEM — DSM, а не наземная DTM; слой будет храниться отдельно от полевой съёмки."
+                <TextBlock Text="Сначала нажмите «Автообласть по точкам проекта»: программа рассчитает WGS84 bbox из MSK-25 координат рабочего набора. Ручная правка bbox остаётся доступной. GLO-30 Public использует GLO-30 там, где опубликован, с заполнением GLO-90. Copernicus DEM — DSM, не полевая DTM."
                            Foreground="#FBBF24" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
