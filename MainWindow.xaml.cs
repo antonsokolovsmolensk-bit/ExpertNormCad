@@ -965,6 +965,28 @@ namespace ExpertNormCAD
             CadCanvas?.InvalidateVisual();
         }
 
+        private void BtnConfirmStage2_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            if (selected.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Выделите контуры второго прохода, которые вы уже проверили и довели вручную.",
+                    "Подтверждение 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Подтверждение проверенных контуров второго прохода");
+            int confirmed = UnderlayVisionGuideEngine.ConfirmSecondPassGuides(_project, selected);
+            TxtStatus.Text = confirmed > 0
+                ? $"Подтверждено проверенных 2D-контуров: {confirmed}. Геометрия сохранена отдельно от исходного первого прохода."
+                : "В выделении нет подходящих контуров второго прохода.";
+            CadCanvas?.InvalidateVisual();
+        }
+
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
         {
             bool on = FieldMediaDragController.ToolMode == MediaMoveToolMode.MoveSinglePoint;
