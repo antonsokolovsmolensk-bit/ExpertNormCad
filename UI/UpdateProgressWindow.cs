@@ -137,45 +137,56 @@ namespace ExpertNormCAD
         internal static FrameworkElement BuildHolidayArtwork()
         {
             var canvas = new Canvas { Width = 170, Height = 220, VerticalAlignment = VerticalAlignment.Center };
-            canvas.Children.Add(new Ellipse
+            var halo = new Ellipse
             {
                 Width = 148, Height = 148, Fill = new SolidColorBrush(Color.FromArgb(25, 255, 255, 255)),
-                Stroke = new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)), StrokeThickness = 1,
-                Canvas.Left = 11, Canvas.Top = 30
-            });
+                Stroke = new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)), StrokeThickness = 1
+            };
+            AddAt(canvas, halo, 11, 30);
 
             var tree = new Canvas { Width = 120, Height = 166, RenderTransformOrigin = new Point(.5, .5) };
             tree.RenderTransform = new RotateTransform(0);
-            Canvas.SetLeft(tree, 25);
-            Canvas.SetTop(tree, 39);
+            AddAt(canvas, tree, 25, 39);
 
             tree.Children.Add(new Polygon
             {
-                Points = new PointCollection { new Point(60, 3), new Point(19, 61), new Point(43, 55), new Point(8, 111), new Point(45, 99), new Point(0, 151), new Point(120, 151), new Point(75, 99), new Point(112, 111), new Point(77, 55), new Point(101, 61) },
+                Points = new PointCollection
+                {
+                    new Point(60, 3), new Point(19, 61), new Point(43, 55), new Point(8, 111),
+                    new Point(45, 99), new Point(0, 151), new Point(120, 151), new Point(75, 99),
+                    new Point(112, 111), new Point(77, 55), new Point(101, 61)
+                },
                 Fill = new LinearGradientBrush(Color.FromRgb(34, 197, 94), Color.FromRgb(5, 110, 75), 90),
                 Stroke = new SolidColorBrush(Color.FromRgb(167, 243, 208)), StrokeThickness = 1.2
             });
-            tree.Children.Add(new Rectangle { Width = 18, Height = 22, Fill = new SolidColorBrush(Color.FromRgb(139, 90, 43)), RadiusX = 3, RadiusY = 3, Canvas.Left = 51, Canvas.Top = 143 });
+
+            var trunk = new Rectangle
+            {
+                Width = 18, Height = 22, Fill = new SolidColorBrush(Color.FromRgb(139, 90, 43)),
+                RadiusX = 3, RadiusY = 3
+            };
+            AddAt(tree, trunk, 51, 143);
             AddBauble(tree, 43, 55, "#F87171");
             AddBauble(tree, 76, 78, "#FBBF24");
             AddBauble(tree, 35, 103, "#60A5FA");
             AddBauble(tree, 83, 119, "#F472B6");
             AddBauble(tree, 59, 88, "#FDE68A");
-            tree.Children.Add(new TextBlock { Text = "★", FontSize = 27, Foreground = new SolidColorBrush(Color.FromRgb(253, 224, 71)), Canvas.Left = 48, Canvas.Top = -20 });
-            canvas.Children.Add(tree);
+
+            var star = new TextBlock { Text = "★", FontSize = 27, Foreground = new SolidColorBrush(Color.FromRgb(253, 224, 71)) };
+            AddAt(tree, star, 48, -20);
 
             if (tree.RenderTransform is RotateTransform spin)
             {
-                var rotation = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromSeconds(16)))
+                spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, new Duration(TimeSpan.FromSeconds(16)))
                 {
                     RepeatBehavior = RepeatBehavior.Forever
-                };
-                spin.BeginAnimation(RotateTransform.AngleProperty, rotation);
+                });
             }
 
             var santaOrbit = new Canvas { Width = 170, Height = 170, RenderTransformOrigin = new Point(.5, .5) };
             santaOrbit.RenderTransform = new RotateTransform(0);
-            santaOrbit.Children.Add(new TextBlock { Text = "🎅", FontSize = 27, Canvas.Left = 69, Canvas.Top = -1 });
+            var santa = new TextBlock { Text = "🎅", FontSize = 27 };
+            AddAt(santaOrbit, santa, 69, -1);
             canvas.Children.Add(santaOrbit);
             if (santaOrbit.RenderTransform is RotateTransform orbit)
             {
@@ -185,29 +196,35 @@ namespace ExpertNormCAD
                 });
             }
 
-            canvas.Children.Add(new TextBlock
+            var greeting = new TextBlock
             {
                 Text = "Счастливых обновлений!",
                 Foreground = new SolidColorBrush(Color.FromRgb(241, 202, 111)),
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 Width = 170,
-                TextAlignment = TextAlignment.Center,
-                Canvas.Left = 0,
-                Canvas.Top = 204
-            });
+                TextAlignment = TextAlignment.Center
+            };
+            AddAt(canvas, greeting, 0, 204);
             return canvas;
         }
 
         private static void AddBauble(Canvas tree, double x, double y, string color)
         {
             var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(color)!;
-            tree.Children.Add(new Ellipse
+            var bauble = new Ellipse
             {
                 Width = 9, Height = 9, Fill = brush,
-                Stroke = new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)), StrokeThickness = 1,
-                Canvas.Left = x, Canvas.Top = y
-            });
+                Stroke = new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)), StrokeThickness = 1
+            };
+            AddAt(tree, bauble, x, y);
+        }
+
+        private static void AddAt(Canvas canvas, UIElement element, double left, double top)
+        {
+            Canvas.SetLeft(element, left);
+            Canvas.SetTop(element, top);
+            canvas.Children.Add(element);
         }
     }
 }
