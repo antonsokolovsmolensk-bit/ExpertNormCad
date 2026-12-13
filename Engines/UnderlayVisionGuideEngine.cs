@@ -690,12 +690,24 @@ namespace ExpertNormCAD.Engines
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
                     "Второй проход отменён: исходный растр отсутствует или слишком мал.");
 
-            var exclusions = project.CadEntities
+            var manualExclusions = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
                             (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
                              string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
                             e.Points.Count >= 3)
                 .ToList();
+
+            // Первый проход уже пометил спектрально вероятную зелень. Она автоматически
+            // исключается из второго прохода по покрытиям/контурам, но исходные контуры
+            // остаются в проекте и доступны для отдельного этапа 4 (растительность).
+            var autoGreenExclusions = project.CadEntities
+                .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                            (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
+                            e.Points.Count >= 3 &&
+                            (e.FieldSemantics ?? string.Empty).Contains("|HINT=GREEN_LIKE", StringComparison.Ordinal))
+                .ToList();
+            var exclusions = manualExclusions.Concat(autoGreenExclusions).Distinct().ToList();
             double spanE = maxE - minE;
             double spanN = maxN - minN;
             if (!double.IsFinite(spanE) || !double.IsFinite(spanN) || spanE <= 0 || spanN <= 0)
@@ -919,7 +931,8 @@ namespace ExpertNormCAD.Engines
             if (added > 0) project.RebuildLayerStatesFromEntities();
             string summary =
                 $"Второй проход: {added} кандидатов 2D; ожидают ручной проверки: {added}; " +
-                $"исключено областей первого уровня: {exclusions.Count} ({manualExcludedPixels:N0} пикселей); " +
+                $"исключено оператором: {manualExclusions.Count}; автоматически исключено вероятной зелени: {autoGreenExclusions.Count} " +
+                $"(всего масок первого уровня {exclusions.Count}, {manualExcludedPixels:N0} пикселей); " +
                 $"прозрачных пикселей мозаики пропущено: {transparentPixels:N0}; " +
                 $"мелких фрагментов менее 0,25 м² пропущено: {skippedTiny:N0}; " +
                 $"общая маска исключений {excludedPixels:N0} пикселей; исходный растр сохранён; " +
