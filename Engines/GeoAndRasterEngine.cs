@@ -15,6 +15,7 @@ using System.Windows.Media.Imaging;
 
 namespace ExpertNormCAD.Engines
 {
+    public sealed record SatelliteRegionTileState(int X, int Y, bool Available);
     public sealed record SatelliteRegionDownloadProgress(int Zoom, int CompletedTiles, int TotalTiles, int AvailableTiles, int FailedTiles);
     public sealed record SatelliteRegionDownloadResult(SatelliteProvider Provider, int Zoom, int TotalTiles, int AvailableTiles, int FailedTiles, string CacheDirectory, string ManifestPath);
 
@@ -484,8 +485,11 @@ namespace ExpertNormCAD.Engines
             string localPath = Path.Combine(providerFolder, $"{z}_{x}_{y}.png");
             string legacyPngPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
             string legacyJpgPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
+            // Старый формат имени неоднозначен на z>=10; не читаем его там,
+            // иначе старый тайл другого уровня может ошибочно подменить нужный.
             string cachedPath = File.Exists(localPath) ? localPath :
-                (File.Exists(legacyPngPath) ? legacyPngPath : legacyJpgPath);
+                (z < 10 && File.Exists(legacyPngPath) ? legacyPngPath :
+                (z < 10 ? legacyJpgPath : string.Empty));
             if (File.Exists(cachedPath))
             {
                 var bmp = SKBitmap.Decode(cachedPath);
@@ -588,10 +592,10 @@ namespace ExpertNormCAD.Engines
             string manifestPath = Path.Combine(regionFolder, $"{x0}_{y0}_{x1}_{y1}.json");
 
             int completed = 0, available = 0, failed = 0;
-            var tileStates = new System.Collections.Concurrent.ConcurrentBag<object>();
+            var tileStates = new System.Collections.Concurrent.ConcurrentBag<SatelliteRegionTileState>();
             using var gate = new SemaphoreSlim(4, 4);
 
-            var tasks = new List<Task>();
+            var tasks = new List<Task>(128);
             for (int x = x0; x <= x1; x++)
             {
                 for (int y = y0; y <= y1; y++)
@@ -617,40 +621,40 @@ namespace ExpertNormCAD.Engines
                                 byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, tx, ty), baseProvider);
                                 using var bmp = bytes != null ? SKBitmap.Decode(bytes) : null;
 
-                                if (bmp != null && IsHybridProvider(provider))
+                                if (bmp != null)
                                 {
-                                    byte[]? labelsBytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, tx, ty, true), baseProvider);
-                                    using var labels = labelsBytes != null ? SKBitmap.Decode(labelsBytes) : null;
-                                    if (labels != null)
+                                    SKBitmap? merged = null;
+                                    try
                                     {
-                                        using var merged = new SKBitmap(bmp.Width, bmp.Height);
-                                        using (var canvas = new SKCanvas(merged))
+                                        SKBitmap output = bmp;
+                                        if (IsHybridProvider(provider))
                                         {
-                                            canvas.DrawBitmap(bmp, 0, 0);
-                                            canvas.DrawBitmap(labels, new SKRect(0, 0, bmp.Width, bmp.Height));
+                                            byte[]? labelsBytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, tx, ty, true), baseProvider);
+                                            using var labels = labelsBytes != null ? SKBitmap.Decode(labelsBytes) : null;
+                                            if (labels != null)
+                                            {
+                                                merged = new SKBitmap(bmp.Width, bmp.Height);
+                                                using var canvas = new SKCanvas(merged);
+                                                canvas.DrawBitmap(bmp, 0, 0);
+                                                canvas.DrawBitmap(labels, new SKRect(0, 0, bmp.Width, bmp.Height));
+                                                output = merged;
+                                            }
                                         }
-                                        using var image = SKImage.FromBitmap(merged);
+
+                                        using var image = SKImage.FromBitmap(output);
                                         using var data = image.Encode(SKEncodedImageFormat.Png, 92);
                                         string tempPath = path + ".tmp";
                                         using (var fs = File.Create(tempPath)) data.SaveTo(fs);
                                         File.Move(tempPath, path, true);
                                         ok = true;
                                     }
-                                }
-                                else if (bmp != null)
-                                {
-                                    using var image = SKImage.FromBitmap(bmp);
-                                    using var data = image.Encode(SKEncodedImageFormat.Png, 92);
-                                    string tempPath = path + ".tmp";
-                                    using (var fs = File.Create(tempPath)) data.SaveTo(fs);
-                                    File.Move(tempPath, path, true);
-                                    ok = true;
+                                    finally { merged?.Dispose(); }
                                 }
                             }
 
                             if (ok) Interlocked.Increment(ref available);
                             else Interlocked.Increment(ref failed);
-                            tileStates.Add(new { x = tx, y = ty, available = ok });
+                            tileStates.Add(new SatelliteRegionTileState(tx, ty, ok));
                         }
                         finally
                         {
@@ -660,10 +664,15 @@ namespace ExpertNormCAD.Engines
                                 Volatile.Read(ref available), Volatile.Read(ref failed)));
                         }
                     }, cancellationToken));
+                    if (tasks.Count >= 128)
+                    {
+                        await Task.WhenAll(tasks);
+                        tasks.Clear();
+                    }
                 }
             }
 
-            await Task.WhenAll(tasks);
+            if (tasks.Count > 0) await Task.WhenAll(tasks);
             cancellationToken.ThrowIfCancellationRequested();
 
             var manifest = new
@@ -675,7 +684,7 @@ namespace ExpertNormCAD.Engines
                 availableTiles = available,
                 failedTiles = failed,
                 createdUtc = DateTime.UtcNow,
-                tiles = tileStates.OrderBy(t => System.Text.Json.JsonSerializer.Serialize(t)).ToArray()
+                tiles = tileStates.OrderBy(t => t.X).ThenBy(t => t.Y).ToArray()
             };
             await File.WriteAllTextAsync(manifestPath,
                 JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }),
@@ -1003,8 +1012,9 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                     string legacyPngPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.png");
                     string legacyJpgPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.jpg");
                     string cachedPath = File.Exists(localPath) ? localPath :
-                        (File.Exists(legacyPngPath) ? legacyPngPath : legacyJpgPath);
-                    if (File.Exists(cachedPath))
+                        (z < 10 && File.Exists(legacyPngPath) ? legacyPngPath :
+                        (z < 10 ? legacyJpgPath : string.Empty));
+                    if (!string.IsNullOrEmpty(cachedPath) && File.Exists(cachedPath))
                     {
                         tileBmp = SKBitmap.Decode(cachedPath);
                         if (tileBmp != null) BitmapCache[key] = tileBmp;
