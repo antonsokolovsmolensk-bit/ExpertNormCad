@@ -21,6 +21,7 @@ namespace ExpertNormCAD
 
         private bool _isVisionBoxSelectMode;
         private bool _isPixelMapSelectMode;
+        private bool _isCityStructureSelectMode;
         private (double X, double Y)? _visionBoxCorner1;
         private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
         private SKBitmap? _lastVisionRaster;
@@ -102,6 +103,23 @@ namespace ExpertNormCAD
                 };
                 btnPixelMap.Click += BtnCamPixelMap_Click;
                 topPanel.Children.Insert(insertPos++, btnPixelMap);
+            }
+
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamCityPixelAssembly"))
+            {
+                var btnCity = new Button
+                {
+                    Name = "BtnCamCityPixelAssembly",
+                    Content = "🏙 Автосборка города",
+                    Background = new SolidColorBrush(Color.FromRgb(124, 75, 35)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Отдельный инструмент: скачать Z23-мозаику выбранного участка, сопоставить пиксели со съёмочными точками и собрать линии бордюров, дорог, зданий и кандидаты тротуаров. Исходные точки не меняются."
+                };
+                btnCity.Click += BtnCamCityPixelAssembly_Click;
+                topPanel.Children.Insert(insertPos++, btnCity);
             }
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamVisionUnderlay"))
@@ -305,6 +323,13 @@ namespace ExpertNormCAD
                     }
 
                     _lastVisionBoxBounds = (minE, minN, maxE, maxN);
+
+                    if (_isCityStructureSelectMode)
+                    {
+                        _isCityStructureSelectMode = false;
+                        _ = RunCityStructurePixelAssemblyAsync(minE, minN, maxE, maxN);
+                        return true;
+                    }
 
                     if (_isPixelMapSelectMode)
                     {
@@ -569,6 +594,60 @@ namespace ExpertNormCAD
                 ? "ПИКСЕЛЬНЫЙ АНАЛИЗ: выделите участок двумя кликами. Будут скачаны спутниковые тайлы до Z23 независимо от масштаба окна; затем откроется карта цветовых точек."
                 : "Выбор участка для пиксельного анализа отменён.", _isPixelMapSelectMode);
             CameralCanvas?.InvalidateVisual();
+        }
+
+        private void BtnCamCityPixelAssembly_Click(object sender, RoutedEventArgs e)
+        {
+            _isBrushStitchMode = false;
+            _isPencilDrawingActive = false;
+            _isPixelMapSelectMode = false;
+            _isCityStructureSelectMode = !_isCityStructureSelectMode;
+            _isVisionBoxSelectMode = _isCityStructureSelectMode;
+            _visionBoxCorner1 = null;
+            _pencilCursorWorld = null;
+            SetProminentTrackHint(_isCityStructureSelectMode
+                ? "ГОРОДСКАЯ АВТОСБОРКА: выделите участок двумя кликами. Скачается независимая мозаика до Z23; пиксели будут проверены по вашим съёмочным точкам. Результат создаётся отдельными кандидатами."
+                : "Выбор участка городской автосборки отменён.", _isCityStructureSelectMode);
+            CameralCanvas?.InvalidateVisual();
+        }
+
+        private async Task RunCityStructurePixelAssemblyAsync(double minE, double minN, double maxE, double maxN)
+        {
+            try
+            {
+                if (CameralVisionEngine.SurveyPoints.Count == 0)
+                    CameralVisionEngine.ExtractPointsFromProject(_project);
+                var points = CameralVisionEngine.SurveyPoints
+                    .Where(p => p.X >= minE && p.X <= maxE && p.Y >= minN && p.Y <= maxN)
+                    .ToList();
+                if (points.Count < 2)
+                    throw new InvalidOperationException("В выделенной рамке найдено меньше двух съёмочных точек. Проверьте импорт DXF/OTXF и коды точек.");
+
+                SetProminentTrackHint($"Найдено съёмочных точек: {points.Count}. Скачиваю спутниковую мозаику до Z23...", true);
+                var mosaic = await SatellitePixelEvidenceEngine.DownloadMaximumResolutionMosaicAsync(
+                    minE, minN, maxE, maxN, requestedZoom: 23);
+                if (mosaic == null)
+                    throw new InvalidOperationException("Не удалось получить мозаику для выбранной рамки.");
+
+                using (mosaic.Bitmap)
+                {
+                    PushCameralUndoState("Городская автосборка по пикселям и съёмочным точкам");
+                    var report = await Task.Run(() => CityStructurePixelAssemblyEngine.Build(
+                        _project, points, mosaic.Bitmap,
+                        mosaic.MinE, mosaic.MinN, mosaic.MaxE, mosaic.MaxN,
+                        maxLinkMeters: 18.0));
+                    _sceneCacheDirty = true;
+                    CameralCanvas?.InvalidateVisual();
+                    _onProjectUpdated?.Invoke();
+                    SetProminentTrackHint(
+                        $"✔ {report.Summary} Запрошен Z{mosaic.RequestedZoom}, фактически использованы тайлы до Z{mosaic.LowestUsedZoom}; пропусков {mosaic.MissingTiles}. Все результаты — отдельные кандидаты для проверки.",
+                        false);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetProminentTrackHint($"Городская автосборка не выполнена: {ex.Message}", false);
+            }
         }
 
         private async Task RunSatellitePixelMapAsync(double minE, double minN, double maxE, double maxN)
