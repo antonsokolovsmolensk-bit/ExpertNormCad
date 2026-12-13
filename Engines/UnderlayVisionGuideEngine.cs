@@ -369,10 +369,10 @@ namespace ExpertNormCAD.Engines
             int maxRoofs = int.MaxValue,
             RasterVectorizationPass pass = RasterVectorizationPass.GreenAreas)
         {
-            ClearVectorizationPass(project, pass);
-
             if (rasterBox == null || rasterBox.Width < 24 || rasterBox.Height < 24)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Рамка слишком мала для оцифровки.");
+
+            ClearVectorizationPass(project, pass);
 
             _ = maxRoofs; // Сохранён для совместимости со старыми вызовами; лимита объектов больше нет.
 
@@ -434,7 +434,7 @@ namespace ExpertNormCAD.Engines
             using var hsv = new Mat();
             Cv2.CvtColor(matBgr, hsv, ColorConversionCodes.BGR2HSV);
             using var greenPixels = new Mat();
-            Cv2.InRange(hsv, new Scalar(30, 35, 35), new Scalar(95, 255, 255), greenPixels);
+            Cv2.InRange(hsv, new Scalar(32, 40, 35), new Scalar(85, 255, 255), greenPixels);
 
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
