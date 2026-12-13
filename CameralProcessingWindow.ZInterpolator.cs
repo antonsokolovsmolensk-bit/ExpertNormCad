@@ -125,9 +125,10 @@ namespace ExpertNormCAD
                     {
                         var src = zSources[s];
                         double dx = src.X - wx, dy = src.Y - wy;
-                        if (Math.Abs(dx) > 25.0 || Math.Abs(dy) > 25.0) continue;
-
+                        // Интерполяция выполняется только по локальным опорным отметкам.
+                        // Дальний одиночный пикет не должен задавать высоту целого объекта.
                         double d = Math.Sqrt(dx * dx + dy * dy);
+                        if (d > 5.0) continue;
                         if (d < bestExactDist) { bestExactDist = d; exactZ = src.Z; }
 
                         double w = 1.0 / (d * d + 0.04);
@@ -142,7 +143,7 @@ namespace ExpertNormCAD
                         updatedVertices++;
                         entityChanged = true;
                     }
-                    else if (nearCount > 0 && sumW > 0)
+                    else if (nearCount >= 3 && sumW > 0)
                     {
                         ent.PointZ[i] = Math.Round(sumWZ / sumW, 3);
                         updatedVertices++;
@@ -150,31 +151,9 @@ namespace ExpertNormCAD
                     }
                 }
 
-                // Шаг Б: линейное сглаживание уклона между опорными отметками
-                if (ent.Points.Count >= 3)
-                {
-                    var known = new List<int>();
-                    for (int i = 0; i < ent.Points.Count; i++)
-                        if (Math.Abs(ent.PointZ[i]) >= 0.05) known.Add(i);
-
-                    if (known.Count >= 2 && known.Count < ent.Points.Count)
-                    {
-                        for (int k = 0; k + 1 < known.Count; k++)
-                        {
-                            int a = known[k], b = known[k + 1];
-                            if (b - a <= 1) continue;
-
-                            double zA = ent.PointZ[a], zB = ent.PointZ[b];
-                            for (int m = a + 1; m < b; m++)
-                            {
-                                double t = (double)(m - a) / (b - a);
-                                ent.PointZ[m] = Math.Round(zA + (zB - zA) * t, 3);
-                                updatedVertices++;
-                                entityChanged = true;
-                            }
-                        }
-                    }
-                }
+                // Не интерполируем между соседними индексами вершин: порядок вершин
+                // не гарантирует профильный порядок, особенно у замкнутых и сложных контуров.
+                // Недостающие Z остаются NoData/0, если рядом нет локальной опоры.
 
                 if (entityChanged)
                 {
