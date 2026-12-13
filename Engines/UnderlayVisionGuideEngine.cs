@@ -334,7 +334,8 @@ namespace ExpertNormCAD.Engines
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
             Func<double, double, (double Lat, double Lon)> mskToWgs84,
             SKBitmap? fallbackCleanCanvasBitmap = null,
-            int maxRoofs = int.MaxValue)
+            int maxRoofs = int.MaxValue,
+            RasterVectorizationPass pass = RasterVectorizationPass.GreenAreas)
         {
             // Векторизуем только тот растр, который уже открыт и показан в камеральном окне.
             // Никаких скрытых запросов к Google/ESRI/Yandex и смешивания тайлов.
@@ -344,7 +345,7 @@ namespace ExpertNormCAD.Engines
 
             using var raster = fallbackCleanCanvasBitmap.Copy();
             var res = ExtractRoofsInsideMskBox(
-                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
+                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue, pass);
 
             const string src = "текущая открытая подложка";
             string summary = $"{res.Summary} ({src}).";
@@ -579,7 +580,9 @@ namespace ExpertNormCAD.Engines
             // «Принять» фиксирует просмотренную геометрию, но не переносит её в рабочие CAD-слои.
             // Посадка на полевые точки выполняется только отдельной командой «Плей».
             var guides = project.CadEntities
-                .Where(e => string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
+                .Where(e => (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
                             string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
                 .ToList();
 
@@ -598,6 +601,8 @@ namespace ExpertNormCAD.Engines
         {
             int removed = project.CadEntities.RemoveAll(e =>
                 string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal) ||
                 string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
