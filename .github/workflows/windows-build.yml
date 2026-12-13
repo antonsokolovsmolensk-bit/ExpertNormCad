@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - feature/robust-satellite-vectorization
+      - feature/private-diagnostics-upload
   pull_request:
     branches:
       - main
       - feature/robust-satellite-vectorization
+      - feature/private-diagnostics-upload
   workflow_dispatch:
 
 permissions:
