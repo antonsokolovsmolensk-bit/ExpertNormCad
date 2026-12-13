@@ -44,19 +44,30 @@ namespace ExpertNormCAD
             UpdateCounts();
         }
 
-        private void AddObservations(IEnumerable<SurfaceObservation> observations)
+        private int AddObservations(IEnumerable<SurfaceObservation> observations)
         {
+            // Reopening the workspace or pressing "add project points" twice must not
+            // silently double the weight of the same survey observation.
+            var seen = new HashSet<(double X, double Y, double Z, string Source)>(
+                Rows.Select(p => (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6),
+                    (p.Source ?? string.Empty).Trim().ToUpperInvariant())));
+            int added = 0;
             foreach (var p in observations)
             {
                 if (!double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)) continue;
+                var key = (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6),
+                    (p.Source ?? string.Empty).Trim().ToUpperInvariant());
+                if (!seen.Add(key)) continue;
                 Rows.Add(new SurfaceObservationRow
                 {
                     X = p.X, Y = p.Y, Z = p.Z,
                     Class = p.Class, Source = p.Source
                 });
+                added++;
             }
             _result = null;
             UpdateCounts();
+            return added;
         }
 
         private void AddProjectPoints_Click(object sender, RoutedEventArgs e)
@@ -76,14 +87,14 @@ namespace ExpertNormCAD
                 return;
             }
 
-            AddObservations(observations);
+            int added = AddObservations(observations);
             double minX = observations.Min(p => p.X), maxX = observations.Max(p => p.X);
             double minY = observations.Min(p => p.Y), maxY = observations.Max(p => p.Y);
             double minZ = observations.Min(p => p.Z), maxZ = observations.Max(p => p.Z);
             int sourceCount = observations.Select(p => p.Source)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
             ProgressText.Text =
-                $"Загружено XYZ из активного проекта: {observations.Count:N0}; источников/слоёв: {sourceCount:N0}. " +
+                $"Найдено XYZ: {observations.Count:N0}; добавлено новых: {added:N0}; источников/слоёв: {sourceCount:N0}. " +
                 $"X {minX:N3}…{maxX:N3}; Y {minY:N3}…{maxY:N3}; Z {minZ:N3}…{maxZ:N3} м. " +
                 "Все классы оставлены Unknown — проверьте CRS/датум и классифицируйте точки.";
         }
