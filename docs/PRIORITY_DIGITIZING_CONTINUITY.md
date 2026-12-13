@@ -86,3 +86,68 @@ The UI should explain each parameter in plain language and show the measured pix
 5. Integrate a guided preview and review UI; only then expose the priority profile to users.
 
 This is a design/implementation specification, not a claim that the feature is already available in the application.
+
+
+## Topology-aware artifact and noise assessment
+
+Continuity repair is not the only response to bad raster geometry. A separate second-stage quality engine must assess complete candidate figures and fragment groups before any candidate is promoted to the active working layer. It must recognize malformed artifacts such as vehicle/shadow contours, road-surface noise, and fragmented shapes with incoherent topology, while protecting legitimate small or complex survey features.
+
+### Evidence groups
+
+The classifier should produce explainable diagnostics from independent evidence groups:
+
+- **Topology and connectivity:** open/closed state, connected-component count, endpoint count, graph node degree/branching, disconnected fragments, dangling chains, and whether fragments form a coherent network.
+- **Geometric integrity:** self-intersections and near-intersections, duplicate/overlapping segments, tiny-segment ratio, extreme segment-length variation, abrupt direction changes, zigzags, spikes, loops, and polygon validity.
+- **Shape and scale:** perimeter/area relationship, compactness, elongation, bounding-box proportions, and measurements normalized by actual pixel-to-ground resolution. Area or compactness alone must never reject a feature: curbs are long and narrow, and small sheds/pavilions are legitimate.
+- **Image evidence:** local contrast and edge continuity, texture consistency, shadow likelihood, and whether the candidate is supported by a stable visible boundary. Keep this evidence separate from topology.
+- **Spatial context:** relation to road corridors, curb candidates, parallel edges, building outlines, nearby stable features, and local candidate density.
+- **Elevation evidence (optional):** DTM profile, slope, and residual checks only when horizontal CRS, vertical datum, alignment, and ground classification are verified. DSM returns from cars, vegetation, and roofs must not be treated as road-ground evidence.
+
+The implementation must distinguish area contours from linear-feature graphs. A fragmented polygon candidate and a set of broken curb-line segments are not the same topology problem and must not be scored with an identical representation.
+
+### Classification and reversibility
+
+- LikelyValid / Keep: preserve as an active candidate.
+- NeedsReview: uncertain, conflicting, or insufficient evidence.
+- LikelyNoise / QuarantineAsLikelyArtifact: strong multi-evidence indication of artifact; exclude from downstream active geometry by default, but retain in a reversible quarantine/archive layer.
+- Manual user rejection is a separate action and must never be confused with automatic classification.
+
+The engine must report an explainable quality score and reason codes, for example: ManyDisconnectedFragments, HighTinySegmentRatio, SelfIntersections, UnstableDirection, NoSupportingImageEdge, ShadowLikely, RoadContextMismatch, or HeightConflict. The score is not a calibrated probability. Do not display a claim such as “95% probability” until it has been calibrated against labelled examples from the user's real imagery. A configurable high-confidence threshold may later be tuned from that validation set.
+
+No candidate is destructively deleted. Raw raster contours, original DXF/CAD entities, field observations, and accepted geometry remain unchanged. Quarantine is a reversible status/overlay with an audit trail. Ambiguous cases remain reviewable. The continuity engine may attempt to reconstruct a fragmented curb only after the candidate has passed the appropriate quality checks; an obviously incoherent figure must not be “repaired” by blindly extending a line through it.
+
+### Road / vehicle / shadow decision model
+
+For the road scene, combine evidence rather than relying on colour alone:
+
+1. Recognize coherent road structure from the main road boundary and the curved/oval intersection geometry, using continuity, tangent direction, curvature, and compatible neighbouring edge fragments.
+2. Treat a vehicle plus its cast shadow as a possible compound artifact. Assess whether its contours form a coherent road feature; inspect fragmentation, branches, abrupt turns, shape inconsistency, image texture, and surrounding road context.
+3. Where a straight curb is obscured by a vehicle-shadow overlap and image evidence is weak, consult verified DTM/ground profile for the road and curb transition. If no reliable DTM exists, lower confidence and request review rather than inventing a height-based decision.
+4. Keep separate outcomes for “valid curb with a short gap”, “likely vehicle/shadow artifact”, “ambiguous edge”, and “real road junction/corner”.
+
+### Deterministic acceptance tests
+
+Add synthetic and fixture-based tests for:
+- clean straight curb;
+- curb interrupted by a short shadow but aligned fragments on both sides;
+- coherent curved/oval road junction;
+- vehicle plus cast shadow producing a chaotic multi-fragment contour;
+- a noisy road patch with poor connectivity;
+- a legitimate small closed shed/pavilion;
+- a sharp real curb corner;
+- self-intersecting false contour;
+- disconnected multi-piece candidate;
+- noisy but valid boundary that must remain reviewable.
+
+Tests must assert both classification and preservation: raw inputs remain byte-/value-equivalent, quarantine can be reversed, and no legitimate small feature is rejected solely due to size or elongation.
+
+### Delivery sequence
+
+1. Audit current guide clearing and entity lifecycle to prove raw, accepted, and source geometry cannot be lost.
+2. Implement an isolated topology/geometry diagnostics engine with no mutation of project entities.
+3. Add deterministic tests and tune explainable scores against labelled examples.
+4. Add image/shadow evidence, then optional verified DTM evidence.
+5. Integrate quarantine/review overlays and user-controlled restore/accept/reject.
+6. Connect curb continuity reconstruction as a separate downstream proposal stage.
+
+This section is a specification only. It does not claim that topology classification, vehicle/shadow recognition, or DTM-assisted decisions are implemented in the application.
