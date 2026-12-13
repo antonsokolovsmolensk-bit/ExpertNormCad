@@ -160,7 +160,11 @@ namespace ExpertNormCAD.Engines
                     foreach (var candidate in candidates)
                     {
                         // Reject sharp reversals and W-like zigzags; a real intersection is a node, not a forced chain turn.
-                        if (candidate.Turn > 2.05)
+                        bool isCurbAlignment = source[0].Code is "БР" or "БРВ";
+                        // A curb chain must follow its own edge: do not hop sideways to the
+                        // parallel opposite curb or form a W at a driveway/intersection.
+                        if (candidate.Turn > 2.05 ||
+                            (isCurbAlignment && candidate.Distance < 4.0 && candidate.Turn > 0.65))
                         {
                             geometryRejected++;
                             continue;
