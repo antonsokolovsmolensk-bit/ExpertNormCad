@@ -72,20 +72,25 @@ namespace ExpertNormCAD.Engines
             }
 
             var tensor = new DenseTensor<float>(input, new[] { 1, 3, InputSize, InputSize });
-            using var result = _session.Run(new[]
+            int[] dimensions;
+            float[] logits;
+            lock (_runLock)
             {
-                NamedOnnxValue.CreateFromTensor(_inputName, tensor)
-            });
-            var output = result.FirstOrDefault(x => x.Name == _outputName)
-                ?? throw new InvalidDataException("DexiNed returned no configured output tensor.");
-            var outputTensor = output.AsTensor<float>();
-            int[] dimensions = outputTensor.Dimensions.ToArray();
+                using var result = _session.Run(new[]
+                {
+                    NamedOnnxValue.CreateFromTensor(_inputName, tensor)
+                });
+                var output = result.FirstOrDefault(x => x.Name == _outputName)
+                    ?? throw new InvalidDataException("DexiNed returned no configured output tensor.");
+                var outputTensor = output.AsTensor<float>();
+                dimensions = outputTensor.Dimensions.ToArray();
+                logits = outputTensor.ToArray();
+            }
             if (dimensions.Length < 2)
                 throw new InvalidDataException("DexiNed output must contain a two-dimensional edge map.");
 
             int height = dimensions[^2];
             int width = dimensions[^1];
-            float[] logits = outputTensor.ToArray();
             if (height <= 0 || width <= 0 || logits.Length < height * width)
                 throw new InvalidDataException("DexiNed output tensor dimensions are invalid.");
 
