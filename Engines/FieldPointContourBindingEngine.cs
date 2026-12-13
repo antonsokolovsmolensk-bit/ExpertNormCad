@@ -76,7 +76,7 @@ namespace ExpertNormCAD.Engines
 
             var votes = anchors
                 .GroupBy(x => (x.Info.NormalizedCode, x.Info.LayerName, x.Info.NetworkType,
-                               x.Info.Behavior, x.Info.ExtractedSemantics))
+                               x.Info.Behavior, x.Info.IsEngineeringNetwork))
                 .OrderByDescending(g => g.Count())
                 .ToList();
 
@@ -85,7 +85,19 @@ namespace ExpertNormCAD.Engines
             if (votes.Count > 1 && votes[1].Count() == winner.Count()) return false;
             if (winner.Count() < 2 || winner.Count() * 2 <= anchors.Count) return false;
 
-            var type = winner.First().Info;
+            // Keep semantics such as a TP number without splitting identical type votes.
+            string semantics = winner.GroupBy(x => x.Info.ExtractedSemantics ?? string.Empty)
+                .OrderByDescending(g => g.Count()).First().Key;
+            var firstInfo = winner.First().Info;
+            var type = new FieldCodeInterpretation
+            {
+                NormalizedCode = firstInfo.NormalizedCode,
+                LayerName = firstInfo.LayerName,
+                NetworkType = firstInfo.NetworkType,
+                Behavior = firstInfo.Behavior,
+                IsEngineeringNetwork = firstInfo.IsEngineeringNetwork,
+                ExtractedSemantics = semantics
+            };
             if (type.Behavior != FieldFeatureBehavior.ClosedPolygonFeature &&
                 type.Behavior != FieldFeatureBehavior.CoverageSurface)
                 return false;
