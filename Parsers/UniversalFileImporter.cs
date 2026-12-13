@@ -337,7 +337,7 @@ namespace ExpertNormCAD.Parsers
 
         // Версии политики кэширования: при изменении правил (страницы OCR, белый список, фильтры)
         // достаточно поменять тег — старые записи перестанут находиться и перезапишутся.
-        private const string CachePolicyTag = "cad-v2";
+        private const string CachePolicyTag = "cad-v3-pointxyz";
         private const string PdfCachePolicyTag = "pdf-v6-full";
 
         private static bool _cacheCleanupDone;
