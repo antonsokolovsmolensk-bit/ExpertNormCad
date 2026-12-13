@@ -32,7 +32,53 @@ namespace ExpertNormCAD.Engines
                 c.Children.Add(tb);
             }
 
-            if (code == "УГОЛ_GCP")
+            if (code.StartsWith("ВОД_") || code == "ВОД_СЕТЬ" || code == "ГИДРАНТ" || code == "АРМАТУРА_ВОД" || code == "ВОДОМЕР")
+            {
+                Line(3, 10, 25, 10, 1.8); Line(3, 18, 25, 18, 1.8);
+                if (code == "ГИДРАНТ") { Line(14, 4, 14, 10, 1.5); Circle(14, 4, 3, false, 1.2); }
+                else if (code == "АРМАТУРА_ВОД") { Circle(14, 14, 5, false, 1.5); Line(10, 14, 18, 14, 1.2); }
+                else if (code == "ВОДОМЕР") { Circle(14, 14, 5, false, 1.5); Label("В", 11, 9, 7); }
+                else { Circle(14, 14, 2, true, 1.0); }
+            }
+            else if (code.StartsWith("КАН_") || code == "КОЛОДЕЦ_КАН" || code == "КНС")
+            {
+                Line(3, 10, 25, 10, 1.8); Line(3, 18, 25, 18, 1.8);
+                if (code == "КНС") { var b = new Rectangle { Width = 12, Height = 12, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 }; Canvas.SetLeft(b, 8); Canvas.SetTop(b, 8); c.Children.Add(b); Label("КНС", 7, 1, 6.5); }
+                else if (code == "КОЛОДЕЦ_КАН") { Circle(14, 14, 6, false, 1.5); Circle(14, 14, 2, false, 1.0); }
+                else { Circle(14, 14, 2.2, true, 1.0); }
+            }
+            else if (code == "ТЕПЛОСЕТЬ" || code == "ТЕПЛОКАМЕРА")
+            {
+                Line(3, 9, 25, 9, 2.0); Line(3, 19, 25, 19, 2.0);
+                if (code == "ТЕПЛОКАМЕРА") { Circle(14, 14, 5, false, 1.4); Label("Т", 11, 9, 7); }
+            }
+            else if (code == "ГАЗОПРОВОД" || code == "ГРП")
+            {
+                Line(3, 14, 25, 14, 1.8, true);
+                if (code == "ГРП") { var b = new Rectangle { Width = 13, Height = 12, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 }; Canvas.SetLeft(b, 7.5); Canvas.SetTop(b, 8); c.Children.Add(b); Label("ГРП", 8, 1, 7); }
+                else { Circle(14, 14, 2.2, true, 1.0); }
+            }
+            else if (code.StartsWith("КАБЕЛЬ_") || code == "ВЛ_СЕТЬ" || code == "ВЛ_СВЯЗЬ" || code == "71100030")
+            {
+                Line(2, 14, 26, 14, 1.7, true);
+                if (code == "КАБЕЛЬ_СВЯЗЬ" || code == "ВЛ_СВЯЗЬ") { Circle(7, 14, 2, true); Circle(21, 14, 2, true); }
+                else { Line(14, 8, 14, 20, 1.1); }
+            }
+            else if (code == "УЛ_МАГ_ОСЬ" || code == "УЛ_МЕСТ_ОСЬ" || code == "ПРОЕЗД_ДВОР")
+            {
+                Line(4, 4, 4, 24, 1.8); Line(24, 4, 24, 24, 1.8);
+                Line(14, 4, 14, 9, 1.2, true); Line(14, 12, 14, 17, 1.2, true); Line(14, 20, 14, 24, 1.2, true);
+                if (code == "УЛ_МАГ_ОСЬ") { Line(1, 4, 1, 24, 0.8); Line(27, 4, 27, 24, 0.8); }
+                else if (code == "ПРОЕЗД_ДВОР") { Line(8, 4, 8, 24, 0.8, true); Line(20, 4, 20, 24, 0.8, true); }
+            }
+            else if (code == "ДВОР_ТЕР" || code == "ПЛОЩАДЬ_УЛ")
+            {
+                var a = new Rectangle { Width = 20, Height = 14, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 };
+                Canvas.SetLeft(a, 4); Canvas.SetTop(a, 7); c.Children.Add(a);
+                if (code == "ДВОР_ТЕР") { Circle(9, 14, 2, false); Circle(19, 14, 2, false); }
+                else { Line(14, 8, 14, 20, 1.0, true); }
+            }
+            else if (code == "УГОЛ_GCP")
             {
                 Line(14, 2, 14, 26, 1.2); Line(2, 14, 26, 14, 1.2); Circle(14, 14, 6, false, 1.5); Circle(14, 14, 2, true, 1.2);
             }
@@ -98,7 +144,7 @@ namespace ExpertNormCAD.Engines
                 else if (code == "КОЛОНКА") Line(14, 15, 22, 15, 1.3);
                 else Circle(14, 16, 2.4, true, 1.0);
             }
-            else if (code == "ЛИВН" || code == "ТРУБА" || code == "ЛИВН_ДНО" || code == "71100030")
+            else if (code == "ЛИВН" || code == "ТРУБА" || code == "ЛИВН_ДНО" || code == "ЛИВН_СЕТЬ_СУЩ")
             {
                 Line(3, 11, 25, 11, 2.0); Line(3, 18, 25, 18, 2.0);
                 if (code == "ЛИВН_ДНО") Circle(14, 14, 2.3, true, 1.0);
