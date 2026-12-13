@@ -483,9 +483,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 </WrapPanel>
                             </Border>
 
+                        </Grid>
 
-                            <Border Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                    Width="285" Margin="0,0,4,0" Padding="10,8"
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                    Width="285" Margin="8" Padding="10,8"
                                     Background="#F21B2635" BorderBrush="#38BDF8" BorderThickness="1"
                                     CornerRadius="8" IsHitTestVisible="True">
                                 <StackPanel>
@@ -501,7 +502,6 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                                Foreground="#CBD5E1" FontSize="10" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
-                        </Grid>
 
                         <!-- Умная панель слоёв (категории + статусы Сущ/Проект/Демонт + поиск + удаление) -->
                         <Border x:Name="LayersPanel" Background="#F2181B20" BorderBrush="#60A5FA" BorderThickness="1"
