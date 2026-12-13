@@ -5,6 +5,7 @@ on:
     branches:
       - feature/robust-satellite-vectorization
       - feature/private-diagnostics-upload
+      - feature/second-pass-satellite-vectorization
   pull_request:
     branches:
       - main
