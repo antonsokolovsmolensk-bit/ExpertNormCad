@@ -58,6 +58,7 @@ namespace ExpertNormCAD
 
         private enum CanvasToolMode { None, DrawPolyline, EditNodes, SetBoundaryPolygon, TrimEntity, BoxSelect, LassoSelect }
         private CanvasToolMode _toolMode = CanvasToolMode.None;
+        private bool _isStage3ManualDrawMode;
         private readonly List<(double X, double Y)> _draftPoints = new();
         private (double X, double Y) _currentMouseWorld;
         private int _draggedVertexIndex = -1;
@@ -962,6 +963,17 @@ namespace ExpertNormCAD
                 $"Для ручной проверки отмечено контуров: {marked}. " +
                 "Используйте «Узлы» для правки вершин, «Обрезку» для отсечения ошибочных фрагментов, " +
                 "«Полилинию» для ручной дорисовки. Новая геометрия остаётся в 2D и не запускает CMM.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnDrawStage3Contour_Click(object sender, RoutedEventArgs e)
+        {
+            _draftPoints.Clear();
+            _isStage3ManualDrawMode = true;
+            _toolMode = CanvasToolMode.DrawPolyline;
+            TxtStatus.Text =
+                "Ручная 2D-дорисовка этапа 3: кликайте по узлам контура; правый клик завершает линию. " +
+                "Создаётся отдельная 2D-геометрия, не проектная трасса и не 3D/CMM.";
             CadCanvas?.InvalidateVisual();
         }
 
@@ -9970,27 +9982,57 @@ namespace ExpertNormCAD
             {
                 if (_toolMode == CanvasToolMode.DrawPolyline && _draftPoints.Count >= 2)
                 {
-                    PushUndo("Полилиния");
-                    var newEnt = new CadPolylineEntity { LayerName = "ПР_Новая_линия", NetworkType = "Проектируемый объект / Трасса", WorkStatus = EngineeringWorkStatus.Projected, IsEngineeringNetwork = true, IsUserEdited = true };
+                    PushUndo(_isStage3ManualDrawMode ? "Ручной 2D-контур этапа 3" : "Полилиния");
+                    var newEnt = _isStage3ManualDrawMode
+                        ? new CadPolylineEntity
+                        {
+                            LayerName = "VISION_UNDERLAY_GUIDE_STAGE3",
+                            NetworkType = "Ручной 2D-контур — требует проверки",
+                            Material = "RASTER_STAGE3_MANUAL_CONTOUR",
+                            BlockName = "VISION_GUIDE_STAGE3_MANUAL_TEMP",
+                            FieldSemantics = "RASTER|STAGE=3|MANUAL_DRAW|STAGE3=MANUAL_REVIEW",
+                            WorkStatus = EngineeringWorkStatus.Existing,
+                            IsEngineeringNetwork = false,
+                            IsUserEdited = true,
+                            IsVisible = true
+                        }
+                        : new CadPolylineEntity
+                        {
+                            LayerName = "ПР_Новая_линия",
+                            NetworkType = "Проектируемый объект / Трасса",
+                            WorkStatus = EngineeringWorkStatus.Projected,
+                            IsEngineeringNetwork = true,
+                            IsUserEdited = true
+                        };
                     foreach (var p in _draftPoints)
                     {
                         newEnt.Points.Add(p);
-                        newEnt.PointZ.Add(SampleTerrainGridZ(p.X, p.Y));
+                        newEnt.PointZ.Add(_isStage3ManualDrawMode ? 0.0 : SampleTerrainGridZ(p.X, p.Y));
                     }
                     int draftCount = _draftPoints.Count;
                     double draftLen = 0;
                     for (int i = 1; i < _draftPoints.Count; i++)
                         draftLen += Math.Sqrt(Math.Pow(_draftPoints[i].X - _draftPoints[i - 1].X, 2) +
                                               Math.Pow(_draftPoints[i].Y - _draftPoints[i - 1].Y, 2));
+                    bool stage3Manual = _isStage3ManualDrawMode;
                     _project.CadEntities.Add(newEnt); _project.RebuildLayerStatesFromEntities(); FilterLayersList();
-                    _selectedEntity = newEnt; ShowEntityBanner(newEnt); _draftPoints.Clear(); _toolMode = CanvasToolMode.None; CadCanvas.InvalidateVisual();
-                    TxtStatus.Text = $"Линия создана: {draftLen:N0} м, точек {draftCount}, слой ПР_Новая_линия.";
-                    SetNextStep("нажмите «🛤 Мастер трассы» или выберите «🛣 Трасса → Мастер трассы».");
-                    if (draftLen >= 20 &&
-                        MessageBox.Show($"Линия создана: длина {draftLen:N0} м, точек {draftCount}.\n\n" +
-                                        "Спроектировать дорогу по этой линии сейчас?",
-                            "Ось трассы", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
-                        BtnRouteMaster_Click(this, new RoutedEventArgs());
+                    _selectedEntity = newEnt; ShowEntityBanner(newEnt); _draftPoints.Clear(); _toolMode = CanvasToolMode.None;
+                    _isStage3ManualDrawMode = false;
+                    CadCanvas.InvalidateVisual();
+                    if (stage3Manual)
+                    {
+                        TxtStatus.Text = $"Ручной 2D-контур создан: {draftLen:N1} м, точек {draftCount}. Он сохранён отдельно и ожидает подтверждения.";
+                    }
+                    else
+                    {
+                        TxtStatus.Text = $"Линия создана: {draftLen:N0} м, точек {draftCount}, слой ПР_Новая_линия.";
+                        SetNextStep("нажмите «🛤 Мастер трассы» или выберите «🛣 Трасса → Мастер трассы».");
+                        if (draftLen >= 20 &&
+                            MessageBox.Show($"Линия создана: длина {draftLen:N0} м, точек {draftCount}.\n\n" +
+                                            "Спроектировать дорогу по этой линии сейчас?",
+                                "Ось трассы", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                            BtnRouteMaster_Click(this, new RoutedEventArgs());
+                    }
                     return;
                 }
                 if (_toolMode == CanvasToolMode.SetBoundaryPolygon && _draftPoints.Count >= 3)
