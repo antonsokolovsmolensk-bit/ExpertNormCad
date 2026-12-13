@@ -906,18 +906,6 @@ namespace ExpertNormCAD
                 return;
             }
 
-            int exclusions = _project.CadEntities.Count(e =>
-                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
-                (string.Equals(e.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal) ||
-                 string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)));
-            if (exclusions == 0)
-            {
-                MessageBox.Show(this,
-                    "Нет подтверждённых всплесков первого уровня. Выделите только шумовые контуры первого прохода и нажмите «− Исключить всплески». Затем запускайте второй уровень.",
-                    "Второй уровень не запущен", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             double minE = boundary.Min(p => p.X);
             double maxE = boundary.Max(p => p.X);
             double minN = boundary.Min(p => p.Y);
@@ -931,7 +919,7 @@ namespace ExpertNormCAD
                 TxtStatus.Text = result.Summary;
                 CadCanvas?.InvalidateVisual();
                 MessageBox.Show(this,
-                    result.Summary + "\\n\\nПервый проход не запускался. Исключения применены к маскам до поиска контуров. Исходные контуры и спутниковые тайлы сохранены.",
+                    result.Summary + "\\n\\nПервый проход повторно не запускался. Если шумовые области были подтверждены, их маска исключила эти пиксели и при обучении кластеров, и перед поиском контуров. При отсутствии исключений второй проход обработал весь растр. Исходные контуры и спутниковые тайлы сохранены.",
                     "Второй уровень", MessageBoxButton.OK,
                     result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
@@ -940,6 +928,41 @@ namespace ExpertNormCAD
                 MessageBox.Show(this, ex.Message, "Ошибка второго уровня",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        private void BtnStage3Review_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            if (selected.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Сначала выделите один или несколько контуров второго прохода, которые требуют ручной проверки.",
+                    "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Отметить контуры второго прохода для проверки");
+            int marked = UnderlayVisionGuideEngine.MarkSecondPassGuidesForReview(_project, selected);
+            if (marked == 0)
+            {
+                MessageBox.Show(this,
+                    "В выделении нет кандидатов второго прохода. Третий этап принимает контуры RASTER_STAGE2_RAW_CONTOUR.",
+                    "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            _toolMode = CanvasToolMode.EditNodes;
+            _draggedVertexIndex = -1;
+            _activeSnapPoint = null;
+            if (BtnToggleNodeEdit != null) BtnToggleNodeEdit.Content = "🧲 Узлы: ВКЛ";
+            TxtStatus.Text =
+                $"Для ручной проверки отмечено контуров: {marked}. " +
+                "Используйте «Узлы» для правки вершин, «Обрезку» для отсечения ошибочных фрагментов, " +
+                "«Полилинию» для ручной дорисовки. Новая геометрия остаётся в 2D и не запускает CMM.";
+            CadCanvas?.InvalidateVisual();
         }
 
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
