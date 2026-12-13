@@ -4,6 +4,9 @@ using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace ExpertNormCAD.Engines
 {
@@ -11,6 +14,16 @@ namespace ExpertNormCAD.Engines
     {
         public const string GuideLayerName = "VISION_UNDERLAY_GUIDE";
         public const string GuideBlockTag = "VISION_GUIDE_TEMP";
+
+        public enum VectorizationStage
+        {
+            Vegetation = 1,
+            ResidualColors = 2
+        }
+
+        private static readonly string VectorizationCacheFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ExpertNormCAD", "VectorizationCache");
 
         public sealed record UnderlayAnalysisResult(
             int ContoursDetected,
@@ -33,7 +46,8 @@ namespace ExpertNormCAD.Engines
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
             Func<double, double, (double Lat, double Lon)> mskToWgs84,
             SKBitmap? fallbackCleanCanvasBitmap = null,
-            double snapToSurveyRadiusM = 4.0)
+            double snapToSurveyRadiusM = 4.0,
+            VectorizationStage stage = VectorizationStage.Vegetation)
         {
             // Совместимость со старыми вызовами: используем только текущий растр,
             // никаких самостоятельных запросов к сторонним картографическим серверам.
@@ -43,7 +57,7 @@ namespace ExpertNormCAD.Engines
 
             using var raster = fallbackCleanCanvasBitmap.Copy();
             return ExtractRoofsInsideMskBox(
-                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
+                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue, stage);
         }
 
         public static void AddReviewQuestionMarker(UnifiedProjectModel project, double x, double y, string reason)
@@ -326,7 +340,8 @@ namespace ExpertNormCAD.Engines
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
             Func<double, double, (double Lat, double Lon)> mskToWgs84,
             SKBitmap? fallbackCleanCanvasBitmap = null,
-            int maxRoofs = int.MaxValue)
+            int maxRoofs = int.MaxValue,
+            VectorizationStage stage = VectorizationStage.Vegetation)
         {
             // Векторизуем только тот растр, который уже открыт и показан в камеральном окне.
             // Никаких скрытых запросов к Google/ESRI/Yandex и смешивания тайлов.
@@ -336,7 +351,7 @@ namespace ExpertNormCAD.Engines
 
             using var raster = fallbackCleanCanvasBitmap.Copy();
             var res = ExtractRoofsInsideMskBox(
-                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
+                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue, stage);
 
             const string src = "текущая открытая подложка";
             string summary = $"{res.Summary} ({src}).";
@@ -356,9 +371,14 @@ namespace ExpertNormCAD.Engines
             double maxN,
             UnifiedProjectModel project,
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
-            int maxRoofs = int.MaxValue)
+            int maxRoofs = int.MaxValue,
+            VectorizationStage stage = VectorizationStage.Vegetation)
         {
-            ClearGuides(project);
+            // Каждый проход владеет собственным слоем. Повторный запуск второго этапа
+            // не удаляет первый; повтор первого инвалидирует производный второй этап.
+            ClearStageGuides(project, stage);
+            if (stage == VectorizationStage.Vegetation)
+                ClearStageGuides(project, VectorizationStage.ResidualColors);
 
             if (rasterBox == null || rasterBox.Width < 24 || rasterBox.Height < 24)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Рамка слишком мала для оцифровки.");
@@ -421,13 +441,26 @@ namespace ExpertNormCAD.Engines
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
+            // Маска первого этапа строится по цветовым признакам растительности и сохраняется
+            // в локальном кэше по хэшу точного фрагмента растра и его координатной рамки.
+            // Второй этап получает инверсию этой маски: зелёные пиксели не участвуют повторно.
+            using var vegetationMask = LoadOrBuildVegetationMask(
+                matBgr, rasterBox, minE, minN, maxE, maxN);
+            using var stageMask = new Mat();
+            if (stage == VectorizationStage.Vegetation)
+                vegetationMask.CopyTo(stageMask);
+            else
+                Cv2.BitwiseNot(vegetationMask, stageMask);
+
             int added = 0;
             int contoursSeen = 0;
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
+                using var clusterMask = new Mat();
+                Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), clusterMask);
                 using var mask = new Mat();
-                Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
+                Cv2.BitwiseAnd(clusterMask, stageMask, mask);
 
                 // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
                 // чтобы не уничтожать навесы, гаражи и другие малые объекты.
@@ -478,11 +511,13 @@ namespace ExpertNormCAD.Engines
                     // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
                     var ent = new CadPolylineEntity
                     {
-                        LayerName = GuideLayerName,
-                        NetworkType = "Кандидаты с растра",
+                        LayerName = $"{GuideLayerName}_STAGE_{(int)stage}",
+                        NetworkType = stage == VectorizationStage.Vegetation
+                            ? "Этап 1 — растительность"
+                            : "Этап 2 — остаточные цвета",
                         Material = "RASTER_RAW_CONTOUR",
-                        BlockName = GuideBlockTag,
-                        FieldSemantics = $"RASTER|KMEANS_LAB|CLUSTER={clusterId}",
+                        BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}",
+                        FieldSemantics = $"RASTER|KMEANS_LAB|STAGE={(int)stage}|CLUSTER={clusterId}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -502,6 +537,7 @@ namespace ExpertNormCAD.Engines
 
             string summary =
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
+                $"этап {(int)stage} ({(stage == VectorizationStage.Vegetation ? "растительность" : "остаточные цвета")}); " +
                 $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
@@ -529,14 +565,66 @@ namespace ExpertNormCAD.Engines
             return guides.Count;
         }
 
+        private static int ClearStageGuides(UnifiedProjectModel project, VectorizationStage stage)
+        {
+            string suffix = $"_STAGE_{(int)stage}";
+            int removed = project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, GuideBlockTag + suffix, StringComparison.Ordinal) ||
+                string.Equals(e.LayerName, GuideLayerName + suffix, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0) project.RebuildLayerStatesFromEntities();
+            return removed;
+        }
+
         public static int ClearGuides(UnifiedProjectModel project)
         {
             int removed = project.CadEntities.RemoveAll(e =>
                 string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase));
+                e.BlockName.StartsWith(GuideBlockTag + "_STAGE_", StringComparison.Ordinal) ||
+                string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase) ||
+                e.LayerName.StartsWith(GuideLayerName + "_STAGE_", StringComparison.OrdinalIgnoreCase));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
+        }
+
+        private static Mat LoadOrBuildVegetationMask(
+            Mat matBgr, SKBitmap rasterBox,
+            double minE, double minN, double maxE, double maxN)
+        {
+            Directory.CreateDirectory(VectorizationCacheFolder);
+            using var image = SKImage.FromBitmap(rasterBox);
+            using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+            string identity = FormattableString.Invariant(
+                $"{minE:R}|{minN:R}|{maxE:R}|{maxN:R}|{rasterBox.Width}|{rasterBox.Height}|");
+            byte[] identityBytes = Encoding.UTF8.GetBytes(identity);
+            byte[] imageBytes = encoded.ToArray();
+            byte[] keyBytes = new byte[identityBytes.Length + imageBytes.Length];
+            Buffer.BlockCopy(identityBytes, 0, keyBytes, 0, identityBytes.Length);
+            Buffer.BlockCopy(imageBytes, 0, keyBytes, identityBytes.Length, imageBytes.Length);
+            string key;
+            using (var sha = SHA256.Create())
+                key = Convert.ToHexString(sha.ComputeHash(keyBytes));
+            string maskPath = Path.Combine(VectorizationCacheFolder, key + "_vegetation.png");
+
+            if (File.Exists(maskPath))
+            {
+                var cached = Cv2.ImRead(maskPath, ImreadModes.Grayscale);
+                if (!cached.Empty() && cached.Width == matBgr.Width && cached.Height == matBgr.Height)
+                    return cached;
+                cached.Dispose();
+            }
+
+            using var hsv = new Mat();
+            Cv2.CvtColor(matBgr, hsv, ColorConversionCodes.BGR2HSV);
+            var mask = new Mat();
+            // Диапазон зелёной растительности в HSV. Снимок не перекрашивается:
+            // маска исключает только пиксели, реально отнесённые к первому проходу.
+            Cv2.InRange(hsv, new Scalar(25, 35, 25), new Scalar(100, 255, 255), mask);
+            using var closeKernel = Cv2.GetStructuringElement(
+                MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
+            Cv2.MorphologyEx(mask, mask, MorphTypes.Close, closeKernel);
+            Cv2.ImWrite(maskPath, mask);
+            return mask;
         }
 
         private static List<FieldSurveyPoint> FindNearbySurveyPoints(List<(double X, double Y)> poly, IReadOnlyList<FieldSurveyPoint> pts, double maxDist)
