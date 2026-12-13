@@ -98,7 +98,7 @@
                     <TextBlock Text="×" VerticalAlignment="Center"/>
                     <TextBox x:Name="CopernicusHeightBox" Width="65" Text="512" Margin="4,0,8,5"/>
                 </WrapPanel>
-                <TextBlock Text="Вводите границы в WGS84 (долгота/широта), не координаты МСК. GLO-30 может требовать права CCM. Copernicus DEM — DSM, а не наземная DTM; слой будет храниться отдельно от полевой съёмки."
+                <TextBlock Text="Вводите границы в WGS84 (долгота/широта), не координаты МСК. GLO-30 Public использует данные GLO-30 там, где они опубликованы, с заполнением GLO-90. Copernicus DEM — DSM, а не наземная DTM; слой будет храниться отдельно от полевой съёмки."
                            Foreground="#FBBF24" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
