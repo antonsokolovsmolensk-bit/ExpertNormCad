@@ -16,7 +16,18 @@ namespace ExpertNormCAD
         public double X { get; init; }
         public double Y { get; init; }
         public double Z { get; init; }
-        public SurfacePointClass Class { get; set; } = SurfacePointClass.Unknown;
+        private SurfacePointClass _class = SurfacePointClass.Unknown;
+        public SurfacePointClass Class
+        {
+            get => _class;
+            set
+            {
+                if (_class == value) return;
+                _class = value;
+                ClassChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        public event EventHandler? ClassChanged;
         public string Source { get; init; } = string.Empty;
 
         public SurfaceObservation ToObservation() => new(X, Y, Z, Class, Source);
@@ -36,14 +47,18 @@ namespace ExpertNormCAD
         private SurfaceRaster? _externalReference;
         private readonly Func<IEnumerable<SurfaceObservation>>? _projectPointsProvider;
         private readonly Action<DsmDtmBuildResult>? _onSurfacesBuilt;
+        private readonly Action<IReadOnlyList<SurfaceObservation>>? _onObservationsChanged;
+        private bool _suppressClassChangeNotifications;
 
         public SurfaceWorkspaceWindow(Func<IEnumerable<SurfaceObservation>>? projectPointsProvider = null,
-            Action<DsmDtmBuildResult>? onSurfacesBuilt = null)
+            Action<DsmDtmBuildResult>? onSurfacesBuilt = null,
+            Action<IReadOnlyList<SurfaceObservation>>? onObservationsChanged = null)
         {
             InitializeComponent();
             DataContext = this;
             _projectPointsProvider = projectPointsProvider;
             _onSurfacesBuilt = onSurfacesBuilt;
+            _onObservationsChanged = onObservationsChanged;
             UpdateCounts();
         }
 
@@ -72,16 +87,29 @@ namespace ExpertNormCAD
                 var key = (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6),
                     SourceLayerKey(p.Source));
                 if (!seen.Add(key)) continue;
-                Rows.Add(new SurfaceObservationRow
+                var row = new SurfaceObservationRow
                 {
                     X = p.X, Y = p.Y, Z = p.Z,
                     Class = p.Class, Source = p.Source
-                });
+                };
+                row.ClassChanged += ObservationRow_ClassChanged;
+                Rows.Add(row);
                 added++;
             }
             _result = null;
             UpdateCounts();
+            if (added > 0) PersistObservations();
             return added;
+        }
+
+        private void ObservationRow_ClassChanged(object? sender, EventArgs e)
+        {
+            if (!_suppressClassChangeNotifications) PersistObservations();
+        }
+
+        private void PersistObservations()
+        {
+            _onObservationsChanged?.Invoke(Rows.Select(row => row.ToObservation()).ToList());
         }
 
         private void AddProjectPoints_Click(object sender, RoutedEventArgs e)
@@ -110,7 +138,7 @@ namespace ExpertNormCAD
             ProgressText.Text =
                 $"Найдено XYZ: {observations.Count:N0}; добавлено новых: {added:N0}; источников/слоёв: {sourceCount:N0}. " +
                 $"X {minX:N3}…{maxX:N3}; Y {minY:N3}…{maxY:N3}; Z {minZ:N3}…{maxZ:N3} м. " +
-                "Все классы оставлены Unknown — проверьте CRS/датум и классифицируйте точки.";
+                "Сохранённые классы восстановлены; новые точки остаются Unknown. Проверьте CRS/датум и классификацию.";
         }
 
         private void ImportPoints_Click(object sender, RoutedEventArgs e)
@@ -163,16 +191,20 @@ namespace ExpertNormCAD
 
         private void ClassifySelected(SurfacePointClass pointClass)
         {
+            _suppressClassChangeNotifications = true;
             foreach (var row in PointsGrid.SelectedItems.OfType<SurfaceObservationRow>())
                 row.Class = pointClass;
+            _suppressClassChangeNotifications = false;
             PointsGrid.Items.Refresh();
             _result = null;
             UpdateCounts();
+            PersistObservations();
         }
 
         private void AutoClassifyBySource_Click(object sender, RoutedEventArgs e)
         {
             int ground = 0, above = 0, unknown = 0;
+            _suppressClassChangeNotifications = true;
             foreach (var row in Rows)
             {
                 // Never overwrite an operator's explicit classification.
@@ -183,10 +215,12 @@ namespace ExpertNormCAD
                 else if (suggested == SurfacePointClass.AboveGround) above++;
                 else unknown++;
             }
+            _suppressClassChangeNotifications = false;
             PointsGrid.Items.Refresh();
             _result = null;
             UpdateCounts();
-            ProgressText.Text = $"Автоклассификация по названиям слоёв: Ground {ground:N0}, AboveGround {above:N0}, Unknown {unknown:N0}. Бордюры и подпорные стенки оставлены на ручную проверку; исходные точки не менялись.";
+            PersistObservations();
+            ProgressText.Text = $"Автоклассификация по названиям слоёв: Ground {ground:N0}, AboveGround {above:N0}, Unknown {unknown:N0}. Бордюры и подпорные стенки оставлены на ручную проверку; CAD-геометрия не менялась.";
         }
 
         private void ClassifyGround_Click(object sender, RoutedEventArgs e) => ClassifySelected(SurfacePointClass.Ground);

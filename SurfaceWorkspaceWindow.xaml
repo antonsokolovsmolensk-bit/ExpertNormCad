@@ -43,7 +43,7 @@
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock Text="РАБОЧАЯ ПОВЕРХНОСТЬ DSM / DTM" FontSize="20" FontWeight="Bold" Foreground="#7DD3FC"/>
             <TextBlock Margin="0,4,0,0" TextWrapping="Wrap"
-                       Text="Соберите высотные наблюдения из текущего проекта и файлов XYZ/CSV. Проверьте классы точек, постройте DSM (верхнюю поверхность) и DTM (только явно отмеченный грунт). Оригинальные данные проекта не изменяются."/>
+                       Text="Соберите POINT XYZ из проекта и файлы XYZ/CSV. Проверьте классы, постройте DSM и DTM. CAD-геометрия и исходные файлы не меняются; классификация наблюдений сохраняется в проекте и попадёт в .encproj после сохранения."/>
             <TextBlock Margin="0,4,0,0" Foreground="#FBBF24" TextWrapping="Wrap"
                        Text="Важно: спутниковая подложка даёт изображение, а не отметки высот. Внешний DEM можно загрузить как отдельную контрольную поверхность; автоматическое смешивание запрещено до проверки системы координат и высотного датума."/>
         </StackPanel>
@@ -51,7 +51,7 @@
         <DockPanel Grid.Row="1" LastChildFill="True" Margin="0,0,0,8">
             <WrapPanel DockPanel.Dock="Top">
                 <Button Content="＋ Точки из текущего проекта" Click="AddProjectPoints_Click"
-                        ToolTip="Добавить копию вершин DXF/DWG с измеренной Z, включая явно заданный ноль. Класс каждой точки изначально Unknown."/>
+                        ToolTip="Добавить одиночные POINT XYZ из DXF/DWG с измеренной Z, включая явно заданный ноль. Сохранённые классы восстанавливаются, новые точки получают Unknown."/>
                 <Button Content="＋ XYZ / CSV" Click="ImportPoints_Click"
                         ToolTip="Добавить файл с колонками X, Y, Z и необязательным классом; исходный файл не изменяется."/>
                 <Button Content="Внешняя сетка (.ASC)" Click="ImportDem_Click"

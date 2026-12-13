@@ -94,6 +94,8 @@ namespace ExpertNormCAD.Core
         public List<BoreholeRecord> Boreholes { get; } = new();
         public List<StructuralLoadRecord> StructuralLoads { get; } = new();
         public List<CadPolylineEntity> CadEntities { get; } = new();
+        /// <summary>Сохранённые высотные наблюдения и ручная классификация DSM/DTM.</summary>
+        public List<ProjectSurfaceObservation> SurfaceObservations { get; } = new();
         /// <summary>Надписи чертежа (TEXT/MTEXT/ATTRIB): отметки, подписи, пикеты.</summary>
         public List<CadTextLabel> TextLabels { get; } = new();
         public List<EstimatePositionRecord> EstimateItems { get; } = new();
@@ -129,6 +131,8 @@ namespace ExpertNormCAD.Core
             if (string.IsNullOrWhiteSpace(fileName)) return;
             SourceFiles.RemoveAll(f => f.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
             CadEntities.RemoveAll(e => e.SourceFileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            SurfaceObservations.RemoveAll(p =>
+                string.Equals((p.Source ?? string.Empty).Split('|')[0].Trim(), fileName, StringComparison.OrdinalIgnoreCase));
             TextLabels.RemoveAll(t => t.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
             SoilLayers.RemoveAll(s => s.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
             StructuralLoads.RemoveAll(l => l.SourceFile.Equals(fileName, StringComparison.OrdinalIgnoreCase));
@@ -275,6 +279,16 @@ namespace ExpertNormCAD.Core
     }
 
     /// <summary>Текстовая надпись чертежа: отметка высоты, подпись, пикет, марка.</summary>
+    /// <summary>Persisted surface observation and operator class; derived TIN/rasters can be rebuilt from this data.</summary>
+    public sealed class ProjectSurfaceObservation
+    {
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Z { get; set; }
+        public string ClassName { get; set; } = "Unknown";
+        public string Source { get; set; } = string.Empty;
+    }
+
     public sealed class CadTextLabel
     {
         public bool IsVisible { get; set; } = true;
