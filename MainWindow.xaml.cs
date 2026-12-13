@@ -464,9 +464,6 @@ namespace ExpertNormCAD
                 if (!string.IsNullOrEmpty(ent.SourceFileName))
                     ent.IsVisible = !excludedFiles.Contains(ent.SourceFileName);
 
-                var layer = _project.LayerStates.FirstOrDefault(l => l.LayerName == ent.LayerName);
-                if (layer != null && !string.IsNullOrEmpty(ent.SourceFileName))
-                    layer.IsVisible = !excludedFiles.Contains(ent.SourceFileName);
             }
 
             foreach (var lbl in _project.TextLabels)
@@ -485,7 +482,8 @@ namespace ExpertNormCAD
             string q = TxtLayerSearch?.Text?.Trim() ?? string.Empty;
             LstLayers.ItemsSource = null;
             var ordered = _project.LayerStates
-                .OrderByDescending(l => l.WorkStatus == EngineeringWorkStatus.Projected)
+                .OrderBy(l => l.NetworkType, StringComparer.CurrentCultureIgnoreCase)
+                .ThenByDescending(l => l.WorkStatus == EngineeringWorkStatus.Projected)
                 .ThenBy(l => l.LayerName, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
             LstLayers.ItemsSource = string.IsNullOrEmpty(q)
@@ -506,6 +504,10 @@ namespace ExpertNormCAD
                 l.IsVisible = tag switch
                 {
                     "ALL" => true,
+                    "CITY" => net.Contains("город") || net.Contains("насел") || net.Contains("благоустрой") ||
+                              net.Contains("площад") || low.Contains("улиц") || low.Contains("квартал") ||
+                              low.Contains("двор") || low.Contains("тротуар") || low.Contains("пешеход") ||
+                              low.Contains("парк") || low.Contains("сквер") || low.Contains("застрой"),
                     "NET" => net.Contains("водопровод") || net.Contains("канализац") || net.Contains("ливнев") ||
                              net.Contains("тепло") || net.Contains("электро") || net.Contains("связ") || net.Contains("газ"),
                     "BLD" => net.Contains("здан") || low.Contains("здан") || low.Contains("дом") || low.Contains("паркинг"),
@@ -541,6 +543,14 @@ namespace ExpertNormCAD
                 TxtStatus.Text = "Нет скрытых слоёв для удаления.";
                 return;
             }
+            int hiddenEntityCount = _project.CadEntities.Count(ent => hiddenNames.Contains(ent.LayerName));
+            var answer = MessageBox.Show(
+                $"Будут удалены {hiddenNames.Count:N0} скрытых слоёв и {hiddenEntityCount:N0} CAD-объектов из активного проекта. " +
+                "Это не просто скрытие; продолжить?\nОперацию можно отменить через Ctrl+Z, если снимок проекта сохранён.",
+                "Удаление скрытых слоёв", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes) return;
+
+            PushUndo("Удаление скрытых слоёв");
             int removed = _project.CadEntities.RemoveAll(ent => hiddenNames.Contains(ent.LayerName));
             _project.RebuildLayerStatesFromEntities();
             FilterLayersList();
@@ -6433,7 +6443,7 @@ namespace ExpertNormCAD
             if (_terrainBusy) { TxtStatus.Text = "ЦММ уже строится — дождитесь завершения."; return; }
             if (_project.CadEntities.Count == 0)
             {
-                MessageBox.Show("Чертёж пуст. Загрузите DXF/DWG с точками и полилиниями, имеющими отметку Z.", "ЦММ");
+                MessageBox.Show("Чертёж пуст. Загрузите DXF/DWG с высотными POINT XYZ. Многовершинные автоматические полилинии в TIN не используются.", "ЦММ");
                 return;
             }
             if (!ShowTerrainSettingsDialog(out var settings)) return;
@@ -9044,6 +9054,8 @@ namespace ExpertNormCAD
             foreach (var ent in _project.CadEntities.ToArray())
             {
                 if (!IsTerrainOrReliefLayer(ent)) continue;
+                // The fallback terrain grid follows the same POINT-only rule as both TIN builders.
+                if (ent.Points.Count != 1 || ent.PointZ.Count != 1) continue;
                 for (int i = 0; i < ent.Points.Count && i < ent.PointZ.Count; i++)
                     if (HasUsableEntityElevation(ent, i)) rawPoints.Add((ent.Points[i].X, ent.Points[i].Y, ent.PointZ[i]));
             }
@@ -9072,7 +9084,8 @@ namespace ExpertNormCAD
                 return tinZ;
             if (_surfaceDtmRaster != null && _surfaceDtmRaster.TrySample(wx, wy, out double dtmZ))
                 return dtmZ;
-            if (_terrainResult?.Surface != null) return _terrainResult.Surface.SampleZ(wx, wy);
+            if (_terrainResult?.Surface != null && _terrainResult.Surface.TrySampleZ(wx, wy, out double legacyTinZ))
+                return legacyTinZ;
             if (_terrainGrid.Count == 0) return _baseElevationZ;
             double fx = wx / TerrainCellSize - 0.5, fy = wy / TerrainCellSize - 0.5;
             int gx0 = (int)Math.Floor(fx), gy0 = (int)Math.Floor(fy);

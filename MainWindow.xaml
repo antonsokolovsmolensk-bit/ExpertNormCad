@@ -553,12 +553,13 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 </DockPanel>
 
                                 <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
-                                    <Button Content="Все" Tag="ALL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Сети" Tag="NET" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Здания" Tag="BLD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Дороги" Tag="ROAD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Рельеф" Tag="REL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Скрыть ЗПР/Границы" Tag="NO_ZPR" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Все слои" Tag="ALL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Город" Tag="CITY" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Инженерные сети" Tag="NET" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Здания и сооружения" Tag="BLD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Дорожная сеть" Tag="ROAD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Рельеф и высоты" Tag="REL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Без ЗПР и границ" Tag="NO_ZPR" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
                                 </WrapPanel>
 
                                 <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
@@ -580,12 +581,11 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                             <CheckBox IsChecked="{Binding IsVisible, Mode=TwoWay}" Foreground="#E5E7EB" FontSize="11"
                                                       Checked="LayerCheckBox_Changed" Unchecked="LayerCheckBox_Changed">
                                                 <TextBlock>
-                                                    <Run Text="{Binding LayerName}" FontWeight="SemiBold"/>
-                                                    <Run Text=" [" Foreground="#9CA3AF"/>
-                                                   <Run Text="{Binding StatusDisplayName, Mode=OneWay}" Foreground="#34D399"/>
-                                                    <Run Text=" | " Foreground="#9CA3AF"/>
-                                                    <Run Text="{Binding NetworkType}" Foreground="#60A5FA"/>
-                                                    <Run Text="]" Foreground="#9CA3AF"/>
+                                                    <Run Text="{Binding NetworkType}" FontWeight="SemiBold" Foreground="#93C5FD"/>
+                                                    <Run Text=" · слой: " Foreground="#9CA3AF"/>
+                                                    <Run Text="{Binding LayerName}" Foreground="#E5E7EB"/>
+                                                    <Run Text=" · " Foreground="#9CA3AF"/>
+                                                    <Run Text="{Binding StatusDisplayName, Mode=OneWay}" Foreground="#34D399"/>
                                                 </TextBlock>
                                             </CheckBox>
                                         </DataTemplate>
@@ -687,9 +687,9 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         <TextBox x:Name="TxtTerrainSummary" Grid.Row="1" Background="#1C2026" Foreground="#F3F4F6" BorderBrush="#374151"
                                  Padding="12" FontSize="12" FontFamily="Consolas" TextWrapping="Wrap" IsReadOnly="True" AcceptsReturn="True"
                                  VerticalScrollBarVisibility="Auto"
-                                 Text="Р1 «Рельеф и ЦММ»: постройте поверхность по точкам и полилиниям с отметками. Горизонтали добавляются на план слоями ЦММ_*, ниже — отчёт, уклоны и сток. Проверка: SampleZ возвращает отметку в любой точке площади."/>
+                                 Text="Р1 «Рельеф и ЦММ»: поверхность строится по одиночным POINT XYZ и проверенным высотным надписям. Автоматические многовершинные полилинии в TIN не включаются. Горизонтали добавляются на план слоями ЦММ_*; ниже — отчёт, уклоны и сток."/>
                         <TextBlock Grid.Row="2" Margin="0,8,0,0" Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap"
-                                   Text="Нормативная основа: СП 47.13330 (инженерные изыскания, точность съёмки), ГОСТ 21.101 (оформление горизонталей). Отметки читаются из Z объектов и из надписей TEXT/MTEXT («125,40», «125,4 м»), выбросы «скалы» отсекаются робастным фильтром по медиане и MAD (3σ), подземные сети и кровли в ЦММ не включаются."/>
+                                   Text="Нормативная основа: СП 47.13330 и ГОСТ 21.101. Отметки читаются из POINT XYZ и проверенных надписей TEXT/MTEXT («125,40», «125,4 м»). Автоматически созданные полилинии исключены из входа TIN; подземные сети и кровли в DTM не включаются."/>
                     </Grid>
                 </TabItem>
 
