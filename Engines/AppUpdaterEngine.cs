@@ -37,7 +37,7 @@ namespace ExpertNormCAD.Engines
     public static class AppUpdaterEngine
     {
         private const string GitHubLatestReleaseApi =
-            "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases/latest";
+            "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases?per_page=20";
         private const string GitHubReleaseAssetPrefix =
             "https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/";
 
@@ -119,24 +119,37 @@ namespace ExpertNormCAD.Engines
             {
                 using var checkTimeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
                 using var response = await Http.GetAsync(GitHubLatestReleaseApi, checkTimeout.Token);
-                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-                    return (false, null, "На GitHub пока нет опубликованного стабильного релиза ExpertNormCAD.");
-
                 response.EnsureSuccessStatusCode();
                 await using var stream = await response.Content.ReadAsStreamAsync();
                 using var doc = await JsonDocument.ParseAsync(stream);
-                var root = doc.RootElement;
+                var releases = doc.RootElement;
+                if (releases.ValueKind != JsonValueKind.Array)
+                    return (false, null, "GitHub вернул некорректный список релизов.");
 
-                string tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+                // GitHub /releases/latest исключает prerelease. Нам нужны и проверочные релизы,
+                // иначе 1.09-rc1 опубликован, но приложение его никогда не увидит.
+                JsonElement release = releases.EnumerateArray().FirstOrDefault(x =>
+                    (!x.TryGetProperty("draft", out var draftEl) || !draftEl.GetBoolean()));
+                if (release.ValueKind == JsonValueKind.Undefined)
+                    return (false, null, "На GitHub пока нет опубликованных релизов ExpertNormCAD.");
+
+                string tag = release.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
                 string versionText = tag.TrimStart('v', 'V');
-                if (!Version.TryParse(versionText, out var remoteVersion))
-                    return (false, null, $"GitHub вернул некорректный номер версии: {tag}");
+                string numericVersion = versionText;
+                int suffixIndex = numericVersion.IndexOfAny(new[] { '-', '+' });
+                if (suffixIndex >= 0) numericVersion = numericVersion[..suffixIndex];
 
-                string packageName = "ExpertNormCAD_Update.zip";
+                if (!Version.TryParse(numericVersion, out var parsedVersion))
+                    return (false, null, $"GitHub вернул некорректный номер версии: {tag}");
+                var remoteVersion = new Version(parsedVersion.Major, parsedVersion.Minor, Math.Max(0, parsedVersion.Build));
+
+                // Основной лёгкий пакет имеет приоритет. PaddleOCR остаётся отдельной сборкой.
+                string packageName = "ExpertNormCAD-Standard-win-x64.zip";
                 string downloadUrl = string.Empty;
+                string legacyDownloadUrl = string.Empty;
                 string deltaDownloadUrl = string.Empty;
                 string deltaManifestDownloadUrl = string.Empty;
-                if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var asset in assets.EnumerateArray())
                     {
@@ -144,9 +157,15 @@ namespace ExpertNormCAD.Engines
                         string assetUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
                             ? urlEl.GetString() ?? string.Empty : string.Empty;
                         if (string.Equals(name, packageName, StringComparison.OrdinalIgnoreCase)) downloadUrl = assetUrl;
+                        else if (string.Equals(name, "ExpertNormCAD_Update.zip", StringComparison.OrdinalIgnoreCase)) legacyDownloadUrl = assetUrl;
                         else if (string.Equals(name, "ExpertNormCAD_Delta.zip", StringComparison.OrdinalIgnoreCase)) deltaDownloadUrl = assetUrl;
                         else if (string.Equals(name, "ExpertNormCAD_Delta.json", StringComparison.OrdinalIgnoreCase)) deltaManifestDownloadUrl = assetUrl;
                     }
+                }
+                if (string.IsNullOrWhiteSpace(downloadUrl) && !string.IsNullOrWhiteSpace(legacyDownloadUrl))
+                {
+                    packageName = "ExpertNormCAD_Update.zip";
+                    downloadUrl = legacyDownloadUrl;
                 }
 
                 if (string.IsNullOrWhiteSpace(downloadUrl) ||
@@ -155,28 +174,29 @@ namespace ExpertNormCAD.Engines
                     !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
                     !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    return (false, null, $"В релизе {tag} не найден безопасный пакет {packageName}.");
+                    return (false, null, $"В релизе {tag} не найден безопасный основной пакет {packageName}.");
                 }
 
-                string notes = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
-                string releaseDate = root.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                string notes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
+                string releaseDate = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                string releasePage = release.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty;
                 var manifest = new AppUpdateManifest
                 {
-                    Version = remoteVersion.ToString(),
+                    Version = versionText,
                     ReleaseDate = releaseDate,
                     Notes = string.IsNullOrWhiteSpace(notes) ? "Исправления и улучшения ExpertNormCAD." : notes,
                     PackageFileName = packageName,
                     PackageDownloadUrl = downloadUrl,
-                    ReleasePageUrl = root.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty,
+                    ReleasePageUrl = releasePage,
                     DeltaDownloadUrl = deltaDownloadUrl,
                     DeltaManifestDownloadUrl = deltaManifestDownloadUrl
                 };
 
                 Version current = GetCurrentAppVersion();
                 if (CompareReleaseVersions(remoteVersion, current) > 0)
-                    return (true, manifest, $"На GitHub доступна версия {remoteVersion} (установлена {current}).");
+                    return (true, manifest, $"На GitHub доступна версия {versionText} (установлена {current}).");
 
-                return (false, manifest, $"На GitHub опубликована версия {remoteVersion}; установлена актуальная версия {current}.");
+                return (false, manifest, $"На GitHub опубликована версия {versionText}; установлена версия {current}.");
             }
             catch (Exception ex)
             {

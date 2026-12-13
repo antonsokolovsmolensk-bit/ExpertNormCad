@@ -100,25 +100,29 @@ namespace ExpertNormCAD
 
         private UIElement BuildSubGroupSquare(string subGroupName)
         {
-            string shortTag = subGroupName.Length <= 8 ? subGroupName : subGroupName.Substring(0, 7) + "…";
-
+            var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            content.Children.Add(GostLegendIconBuilder.BuildIcon(_sectionFilter ?? string.Empty, subGroupName));
+            content.Children.Add(new TextBlock
+            {
+                Text = subGroupName,
+                FontSize = 10,
+                Foreground = Brushes.WhiteSmoke,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5, 0, 0, 0),
+                MaxWidth = 100
+            });
             var btn = new Button
             {
-                Width = 54,
-                Height = 34,
-                Margin = new Thickness(1.5),
-                Padding = new Thickness(3, 1, 3, 1),
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1E293B")),
-                BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8")),
-                ToolTip = $"Подгруппа ГОСТ: {subGroupName}\nНажмите, чтобы открыть знаки этой группы",
-                Content = new TextBlock
-                {
-                    Text = shortTag,
-                    FontSize = 9.5,
-                    Foreground = Brushes.WhiteSmoke,
-                    TextWrapping = TextWrapping.Wrap,
-                    TextAlignment = TextAlignment.Center
-                }
+                Width = 150,
+                Height = 58,
+                Margin = new Thickness(3),
+                Padding = new Thickness(5, 3, 5, 3),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
+                BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3B82F6")),
+                BorderThickness = new Thickness(1),
+                ToolTip = $"Подгруппа: {subGroupName}\nНажмите, чтобы открыть условные знаки этой группы",
+                Content = content
             };
             btn.Click += (_, _) => { _subGroupFilter = subGroupName; RebuildGrid(); };
             return btn;
@@ -126,29 +130,30 @@ namespace ExpertNormCAD
 
         private UIElement BuildSectionIconSquare(string sectionName)
         {
-            string icon = sectionName.Split('.')[0].Trim() switch
+            var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            content.Children.Add(GostLegendIconBuilder.BuildIcon(sectionName));
+            content.Children.Add(new TextBlock
             {
-                "1" => "△",
-                "2" => "≈",
-                "3" => "〰",
-                "4" => "⌂",
-                "5" => "🏭",
-                "6" => "🛣",
-                "7" => "🌲",
-                "8" => "⌗",
-                "9" => "Аа",
-                "10" => "◈",
-                _ => "◈"
-            };;
-
+                Text = sectionName,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(7, 0, 0, 0),
+                MaxWidth = 145
+            });
             var btn = new Button
             {
-                Width = 34,
-                Height = 34,
-                Margin = new Thickness(1.5),
-                Padding = new Thickness(0),
-                Content = new TextBlock { Text = icon, FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-                ToolTip = $"{sectionName}\nНажмите, чтобы открыть условные знаки раздела"
+                Width = 205,
+                Height = 62,
+                Margin = new Thickness(4),
+                Padding = new Thickness(7, 4, 7, 4),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
+                BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB")),
+                BorderThickness = new Thickness(1),
+                ToolTip = $"{sectionName}\nНажмите, чтобы открыть подразделы и условные знаки",
+                Content = content
             };
             btn.Click += (_, _) => { _sectionFilter = sectionName; _subGroupFilter = null; RebuildGrid(); };
             return btn;

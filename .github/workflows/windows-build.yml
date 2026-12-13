@@ -45,12 +45,12 @@ jobs:
         run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
       - name: Build standard edition
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09-rc2
 
       - name: Publish standard edition
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09-rc2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -61,7 +61,7 @@ jobs:
         run: |
           dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09-rc2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-ocr/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in optional OCR package." }
           Get-ChildItem "publish-ocr" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -81,9 +81,9 @@ jobs:
         if: (github.event_name == 'workflow_dispatch' && inputs.release_version != '') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && contains(github.event.head_commit.message, 'release:'))
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.release_version) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'v1.09-rc1' }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.release_version) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'v1.09-rc2' }}
           target_commitish: ${{ github.sha }}
-          name: ExpertNormCAD ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.09-rc1' }}
+          name: ExpertNormCAD ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.09-rc2' }}
           prerelease: true
           generate_release_notes: true
           files: |
