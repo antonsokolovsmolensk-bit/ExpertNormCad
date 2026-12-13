@@ -226,6 +226,7 @@ namespace ExpertNormCAD
             var prev = _cameralUndoStack.Pop();
             _cameralRedoStack.Push(CaptureCurrentCameralSnapshot(prev.Description));
             RestoreCameralSnapshot(prev);
+            SyncCamSatelliteStageVisibilityControls();
             SetProminentTrackHint($"↶ Отменено: {prev.Description} (в истории осталось: {_cameralUndoStack.Count})", false);
         }
 
@@ -240,6 +241,7 @@ namespace ExpertNormCAD
             var next = _cameralRedoStack.Pop();
             _cameralUndoStack.Push(CaptureCurrentCameralSnapshot(next.Description));
             RestoreCameralSnapshot(next);
+            SyncCamSatelliteStageVisibilityControls();
             SetProminentTrackHint($"↷ Возвращено: {next.Description}", false);
         }
 

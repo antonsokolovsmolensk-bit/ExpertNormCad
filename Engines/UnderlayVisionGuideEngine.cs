@@ -505,8 +505,8 @@ namespace ExpertNormCAD.Engines
                     if (contour.Length < 3) continue;
                     bool isSmallContour = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2 < 0.25;
 
-                    // Небольшое упрощение в пикселях. Микрофрагменты меньше 0,25 м²
-                    // отсекаются выше; полевые пикеты пока не используются как обязательная привязка.
+                    // Небольшое упрощение в пикселях. Фрагменты любого размера сохраняются;
+                    // площадь менее 0,25 м² только учитывается в отчёте, но не служит причиной удаления.
                     var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
                     if (approx.Length < 3) approx = contour;
 

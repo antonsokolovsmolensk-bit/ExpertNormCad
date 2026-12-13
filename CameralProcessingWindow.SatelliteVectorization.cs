@@ -56,10 +56,10 @@ namespace ExpertNormCAD
             for (int i = 0; i <= edgeSamples; i++)
             {
                 double t = i / (double)edgeSamples;
-                double e = minE + (maxE - minE) * t;
+                double eastCoord = minE + (maxE - minE) * t;
                 double n = minN + (maxN - minN) * t;
-                mskSamples.Add((e, minN));
-                mskSamples.Add((e, maxN));
+                mskSamples.Add((eastCoord, minN));
+                mskSamples.Add((eastCoord, maxN));
                 mskSamples.Add((minE, n));
                 mskSamples.Add((maxE, n));
             }
@@ -161,10 +161,32 @@ namespace ExpertNormCAD
             }
         }
 
+        private bool _isSyncingCamSatelliteStageVisibility;
+
         private void CamSatelliteStageVisibility_Changed(object sender, RoutedEventArgs e)
         {
+            if (_isSyncingCamSatelliteStageVisibility) return;
             ApplyCamSatelliteStageVisibility();
             RefreshSatelliteCamScene();
+        }
+
+        private void SyncCamSatelliteStageVisibilityControls()
+        {
+            if (ChkCamShowStage1 == null || ChkCamShowStage2 == null ||
+                ChkCamShowStage3 == null || ChkCamShowStage4 == null) return;
+
+            bool VisibleFor(params string[] materials)
+            {
+                var group = _project.CadEntities.Where(e => materials.Contains(e.Material ?? string.Empty)).ToList();
+                return group.Count > 0 && group.All(e => e.IsVisible);
+            }
+
+            _isSyncingCamSatelliteStageVisibility = true;
+            ChkCamShowStage1.IsChecked = VisibleFor("RASTER_RAW_CONTOUR", "RASTER_FIRST_PASS_EXCLUSION");
+            ChkCamShowStage2.IsChecked = VisibleFor("RASTER_STAGE2_RAW_CONTOUR");
+            ChkCamShowStage3.IsChecked = VisibleFor("RASTER_STAGE3_MANUAL_CONTOUR");
+            ChkCamShowStage4.IsChecked = VisibleFor("RASTER_STAGE4_VEGETATION_CANDIDATE", "RASTER_STAGE4_VEGETATION_ACCEPTED");
+            _isSyncingCamSatelliteStageVisibility = false;
         }
 
         private void ApplyCamSatelliteStageVisibility()
@@ -450,13 +472,13 @@ namespace ExpertNormCAD
                 case 9: BtnCamConfirmVegetation_Click(this, new RoutedEventArgs()); break;
                 case 10: PerformCameralUndo(); RefreshSatelliteCamScene(); break;
                 case 11: HandleSmartEscapeInCameral(); break;
+                case 12: BtnCamProbeSatelliteZoom_Click(this, new RoutedEventArgs()); break;
             }
             _camSatelliteWizard?.SetStatus(TxtCamSatelliteGuide.Text);
         }
 
         private void RefreshSatelliteCamScene()
         {
-            ApplyCamSatelliteStageVisibility();
             _project.RebuildLayerStatesFromEntities();
             _sceneCacheDirty = true;
             _sceneCacheImage?.Dispose();
