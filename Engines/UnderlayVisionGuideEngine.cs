@@ -810,9 +810,10 @@ namespace ExpertNormCAD.Engines
 
             if (added > 0) project.RebuildLayerStatesFromEntities();
             string summary =
-                $"Второй проход: {added} кандидатов; исключено областей первого уровня: {exclusions.Count} " +
-                $"({excludedPixels:N0} пикселей маски); маска применена до поиска контуров; исходный растр сохранён; " +
-                $"просмотрено контуров {contoursSeen}.";
+                $"Второй проход: {added} кандидатов 2D; ожидают ручной проверки: {added}; " +
+                $"исключено областей первого уровня: {exclusions.Count} ({excludedPixels:N0} пикселей маски); " +
+                $"маска исключений применена к обучению кластеров и перед поиском контуров; " +
+                $"исходный растр сохранён; просмотрено контуров {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
