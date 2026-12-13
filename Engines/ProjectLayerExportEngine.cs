@@ -18,7 +18,7 @@ namespace ExpertNormCAD.Engines
                 throw new InvalidOperationException("Не выбрано ни одного слоя для экспорта.");
 
             int geometryCount = 0, labelCount = 0;
-            using (var writer = new SimpleDxfWriter())
+            using (var writer = new SimpleDxfWriter("0", selectedLayers))
             {
                 foreach (var entity in project.CadEntities)
                 {
@@ -36,7 +36,11 @@ namespace ExpertNormCAD.Engines
                     }
                     if (points.Count == 0) continue;
                     if (points.Count == 1) writer.Point(points[0].X, points[0].Y, points[0].Z, layer);
-                    else writer.Polyline3D(points, false, layer);
+                    else
+                    {
+                        bool closed = points.Count > 2 && Math.Abs(points[0].X - points[^1].X) < 1e-6 && Math.Abs(points[0].Y - points[^1].Y) < 1e-6;
+                        writer.Polyline3D(points, closed, layer);
+                    }
                     geometryCount++;
                 }
 
@@ -50,7 +54,7 @@ namespace ExpertNormCAD.Engines
                         if (!double.IsFinite(label.X) || !double.IsFinite(label.Y)) continue;
                         double z = double.IsFinite(label.Z) ? label.Z : 0.0;
                         double height = double.IsFinite(label.Height) && label.Height > 0 ? label.Height : 1.0;
-                        writer.Text3D(label.X, label.Y, z, height, label.Text, layer);
+                        writer.Text3D(label.X, label.Y, z, height, label.Text, layer, double.IsFinite(label.RotationDeg) ? label.RotationDeg : 0.0);
                         labelCount++;
                     }
                 }
