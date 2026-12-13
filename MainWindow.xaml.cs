@@ -9573,20 +9573,53 @@ namespace ExpertNormCAD
                 double depth = _project.Is3DViewMode ? (GetEntityDepthMeters(ent) / zExag) : 0.0;
                 sharedPath.Reset();
 
-                int ptStep = (_zoom < 0.25 && ent.Points.Count > 40) ? 2 : 1;
-                for (int i = 0; i < ent.Points.Count; i += ptStep)
+                if (_project.Is3DViewMode && ent.Points.Count > 1)
                 {
-                    double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(ent.Points[i].X, ent.Points[i].Y) - _baseElevationZ) : 0.0;
-                    var (sx, sy) = WorldToScreen(ent.Points[i].X, ent.Points[i].Y, zg - depth);
-                    if (i == 0) sharedPath.MoveTo(sx, sy);
-                    else sharedPath.LineTo(sx, sy);
+                    // A 2D CAD segment is not a single 3D chord: sample its interior
+                    // against the same DTM used by the terrain mesh. This keeps long
+                    // plan lines and object edges attached to the relief between survey
+                    // vertices instead of floating above or cutting through the surface.
+                    var firstPoint = ent.Points[0];
+                    double firstZ = SampleTerrainGridZ(firstPoint.X, firstPoint.Y) - _baseElevationZ;
+                    var firstScreen = WorldToScreen(firstPoint.X, firstPoint.Y, firstZ - depth);
+                    sharedPath.MoveTo(firstScreen.SX, firstScreen.SY);
+                    const double maxDrapeSegmentMeters = 2.0;
+                    const int maxSamplesPerSegment = 256;
+                    for (int segment = 0; segment + 1 < ent.Points.Count; segment++)
+                    {
+                        var a = ent.Points[segment];
+                        var b = ent.Points[segment + 1];
+                        double length = Hypot2D(b.X - a.X, b.Y - a.Y);
+                        int samples = Math.Clamp((int)Math.Ceiling(length / maxDrapeSegmentMeters),
+                            1, maxSamplesPerSegment);
+                        for (int sample = 1; sample <= samples; sample++)
+                        {
+                            double t = sample / (double)samples;
+                            double x = a.X + (b.X - a.X) * t;
+                            double y = a.Y + (b.Y - a.Y) * t;
+                            double z = SampleTerrainGridZ(x, y) - _baseElevationZ;
+                            var screen = WorldToScreen(x, y, z - depth);
+                            sharedPath.LineTo(screen.SX, screen.SY);
+                        }
+                    }
                 }
-                if (ptStep > 1 && (ent.Points.Count - 1) % ptStep != 0)
+                else
                 {
-                    var lastPt = ent.Points[^1];
-                    double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(lastPt.X, lastPt.Y) - _baseElevationZ) : 0.0;
-                    var (sx, sy) = WorldToScreen(lastPt.X, lastPt.Y, zg - depth);
-                    sharedPath.LineTo(sx, sy);
+                    int ptStep = (_zoom < 0.25 && ent.Points.Count > 40) ? 2 : 1;
+                    for (int i = 0; i < ent.Points.Count; i += ptStep)
+                    {
+                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(ent.Points[i].X, ent.Points[i].Y) - _baseElevationZ) : 0.0;
+                        var (sx, sy) = WorldToScreen(ent.Points[i].X, ent.Points[i].Y, zg - depth);
+                        if (i == 0) sharedPath.MoveTo(sx, sy);
+                        else sharedPath.LineTo(sx, sy);
+                    }
+                    if (ptStep > 1 && (ent.Points.Count - 1) % ptStep != 0)
+                    {
+                        var lastPt = ent.Points[^1];
+                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(lastPt.X, lastPt.Y) - _baseElevationZ) : 0.0;
+                        var (sx, sy) = WorldToScreen(lastPt.X, lastPt.Y, zg - depth);
+                        sharedPath.LineTo(sx, sy);
+                    }
                 }
                 // Заливка площадных объектов по ГОСТ (гидрография — синяя, здания — серо-бежевые, асфальт — графит, зелень — зелёная)
             if (!_project.Is3DViewMode && ent.Points.Count >= 3)
