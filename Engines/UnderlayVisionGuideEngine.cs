@@ -531,8 +531,12 @@ namespace ExpertNormCAD.Engines
 
         public static int ClearGuides(UnifiedProjectModel project)
         {
+            // Remove only transient preview entities owned by this guide workflow.
+            // Accepted contours change BlockName to RASTER_ACCEPTED but intentionally
+            // remain on the guide layer; layer-only cleanup would therefore destroy
+            // accepted work on the next extraction.
             int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
                 string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
