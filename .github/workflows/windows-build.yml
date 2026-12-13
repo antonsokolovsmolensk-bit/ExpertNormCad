@@ -6,6 +6,7 @@ on:
       - feature/robust-satellite-vectorization
       - feature/private-diagnostics-upload
       - feature/second-pass-satellite-vectorization
+      - feature/cmm-integrated-dtm-dsm
   pull_request:
     branches:
       - main
