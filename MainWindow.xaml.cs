@@ -1120,10 +1120,24 @@ namespace ExpertNormCAD
             // Любое постороннее выделение не должно блокировать очередь проверки.
             if (selectedStage2.Count == 0)
             {
+                double CandidateAreaM2(CadPolylineEntity entity)
+                {
+                    if (entity.Points.Count < 3) return 0;
+                    double twiceArea = 0;
+                    for (int i = 0; i < entity.Points.Count; i++)
+                    {
+                        var a = entity.Points[i];
+                        var b = entity.Points[(i + 1) % entity.Points.Count];
+                        twiceArea += a.X * b.Y - b.X * a.Y;
+                    }
+                    return Math.Abs(twiceArea) * 0.5;
+                }
+
                 var pending = _project.CadEntities
                     .Where(e => string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
                                 ((e.FieldSemantics ?? string.Empty).Contains("STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal) ||
                                  (e.FieldSemantics ?? string.Empty).Contains("STAGE3=MANUAL_REVIEW", StringComparison.Ordinal)))
+                    .OrderByDescending(CandidateAreaM2)
                     .ToList();
                 if (pending.Count == 0)
                 {
@@ -1144,27 +1158,36 @@ namespace ExpertNormCAD
                     Foreground = System.Windows.Media.Brushes.White
                 };
                 var root = new DockPanel { Margin = new Thickness(12) };
+                var queueInfo = new TextBlock
+                {
+                    Text = $"В очереди {pending.Count:N0} цветовых фрагментов, а не готовых объектов. Список отсортирован по площади: крупные контуры показаны первыми.",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                DockPanel.SetDock(queueInfo, Dock.Top);
+                root.Children.Add(queueInfo);
+
                 var list = new ListBox
                 {
                     Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 36, 48)),
                     Foreground = System.Windows.Media.Brushes.White,
-                    BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 65, 81))
-                };
-                for (int i = 0; i < pending.Count; i++)
-                {
-                    var ent = pending[i];
-                    string semantics = ent.FieldSemantics ?? string.Empty;
-                    string cluster = semantics.Contains("CLUSTER=", StringComparison.Ordinal)
-                        ? semantics.Substring(semantics.IndexOf("CLUSTER=", StringComparison.Ordinal))
-                            .Split('|')[0]
-                        : "кластер не указан";
-                    list.Items.Add(new ListBoxItem
+                    BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 65, 81)),
+                    DisplayMemberPath = "Value",
+                    ItemsSource = pending.Select((ent, index) =>
                     {
-                        Tag = ent,
-                        Padding = new Thickness(8),
-                        Content = $"{i + 1}. {ent.NetworkType} | вершин: {ent.Points.Count} | {cluster}"
-                    });
-                }
+                        string semantics = ent.FieldSemantics ?? string.Empty;
+                        string cluster = semantics.Contains("CLUSTER=", StringComparison.Ordinal)
+                            ? semantics.Substring(semantics.IndexOf("CLUSTER=", StringComparison.Ordinal)).Split('|')[0]
+                            : "группа не указана";
+                        return new KeyValuePair<CadPolylineEntity, string>(
+                            ent,
+                            $"{index + 1}. {cluster} | площадь {CandidateAreaM2(ent):N1} м² | вершин {ent.Points.Count}");
+                    }).ToList()
+                };
+                VirtualizingPanel.SetIsVirtualizing(list, true);
+                VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
+                ScrollViewer.SetCanContentScroll(list, true);
 
                 var selectButton = new Button
                 {
@@ -1178,12 +1201,13 @@ namespace ExpertNormCAD
                 };
                 selectButton.Click += (_, _) =>
                 {
-                    if (list.SelectedItem is not ListBoxItem item || item.Tag is not CadPolylineEntity entity)
+                    if (list.SelectedItem is not KeyValuePair<CadPolylineEntity, string> item)
                     {
                         MessageBox.Show(reviewWindow, "Выберите контур из очереди.", "Проверка 2D",
                             MessageBoxButton.OK, MessageBoxImage.Information);
                         return;
                     }
+                    var entity = item.Key;
                     _selectedEntity = entity;
                     _selectionSet.Clear();
                     _selectionSet.Add(entity);
