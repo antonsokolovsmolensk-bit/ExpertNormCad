@@ -73,8 +73,13 @@ namespace ExpertNormCAD
             }
 
             // 3. Адаптивные точки полётов БПЛА и GoPro (50 м на общем плане → 100% при зуме)
+            // Учитываем фильтр папок из главной панели: снятая галочка должна
+            // скрывать и маркеры кадров в камеральном окне, а не только влиять на поиск.
+            var enabledMedia = FieldMediaEngine.LoadedMedia
+                .Where(m => FieldMediaEngine.IsMediaFolderEnabled(m.FilePath))
+                .ToList();
             var visibleMedia = FieldMediaScaleFilter.FilterMediaByScale(
-                FieldMediaEngine.LoadedMedia, zoomPxPerM, visMinX, visMinY, visMaxX, visMaxY);
+                enabledMedia, zoomPxPerM, visMinX, visMinY, visMaxX, visMaxY);
 
             var (se, sn) = FieldMediaEngine.GpsOffsetMsk25;
             using var dronePaint = new SKPaint { Color = new SKColor(56, 189, 248, 225), Style = SKPaintStyle.Fill, IsAntialias = true };
@@ -193,6 +198,7 @@ namespace ExpertNormCAD
             // 3. Кадры GoPro и полёты БПЛА
             foreach (var m in FieldMediaEngine.LoadedMedia)
             {
+                if (!FieldMediaEngine.IsMediaFolderEnabled(m.FilePath)) continue;
                 bool isDrone = string.Equals(m.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase);
                 if ((isDrone && !ShowDroneLayer) || (!isDrone && !ShowGoProLayer)) continue;
 
@@ -235,9 +241,12 @@ namespace ExpertNormCAD
             // 4. Выделение линии схемы или планшета
             CadPolylineEntity? closest = null;
             double bestD = 12.0;
+            var hiddenLayers = new HashSet<string>(
+                _project.LayerStates.Where(layer => !layer.IsVisible).Select(layer => layer.LayerName),
+                StringComparer.OrdinalIgnoreCase);
             foreach (var ent in _project.CadEntities)
             {
-                if (ent.Points.Count < 2) continue;
+                if (ent.Points.Count < 2 || !ent.IsVisible || hiddenLayers.Contains(ent.LayerName)) continue;
                 if (ent.LayerName.StartsWith("[Планшет_Адм]") && !ShowTabletsLayer) continue;
 
                 for (int i = 1; i < ent.Points.Count; i++)

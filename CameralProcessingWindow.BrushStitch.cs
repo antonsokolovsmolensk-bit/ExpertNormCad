@@ -4,6 +4,7 @@ using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,6 +20,8 @@ namespace ExpertNormCAD
         private (double X, double Y)? _pencilCursorWorld;
 
         private bool _isVisionBoxSelectMode;
+        private bool _isPixelMapSelectMode;
+        private bool _isCityStructureSelectMode;
         private (double X, double Y)? _visionBoxCorner1;
         private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
         private SKBitmap? _lastVisionRaster;
@@ -83,6 +86,40 @@ namespace ExpertNormCAD
                     };
                 };
                 topPanel.Children.Insert(insertPos++, _btnPencilStepMode);
+            }
+
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamPixelMap"))
+            {
+                var btnPixelMap = new Button
+                {
+                    Name = "BtnCamPixelMap",
+                    Content = "◎ Скачать Z23: пиксели",
+                    Background = new SolidColorBrush(Color.FromRgb(30, 104, 128)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Выделить участок, скачать независимую мозаику максимального разрешения (Z23 с проверкой родительских тайлов) и показать пиксельную карту доминирующих цветов. Без векторизации."
+                };
+                btnPixelMap.Click += BtnCamPixelMap_Click;
+                topPanel.Children.Insert(insertPos++, btnPixelMap);
+            }
+
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamCityPixelAssembly"))
+            {
+                var btnCity = new Button
+                {
+                    Name = "BtnCamCityPixelAssembly",
+                    Content = "🏙 Автосборка города",
+                    Background = new SolidColorBrush(Color.FromRgb(124, 75, 35)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Отдельный инструмент: скачать Z23-мозаику выбранного участка, сопоставить пиксели со съёмочными точками и собрать линии бордюров, дорог, зданий и кандидаты тротуаров. Исходные точки не меняются."
+                };
+                btnCity.Click += BtnCamCityPixelAssembly_Click;
+                topPanel.Children.Insert(insertPos++, btnCity);
             }
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamVisionUnderlay"))
@@ -167,7 +204,55 @@ namespace ExpertNormCAD
                     ToolTip = "Отдельный этап: передать полигонам классификаторы из ближайших съёмочных точек OTXF. При конфликте кодов полигон останется неклассифицированным."
                 };
                 btnClassify.Click += BtnCamVisionClassify_Click;
-                topPanel.Children.Insert(insertPos, btnClassify);
+                topPanel.Children.Insert(insertPos++, btnClassify);
+            }
+
+            // Быстрое управление видимостью результатов двух проходов прямо здесь.
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnToggleVisionStage1"))
+            {
+                var btnStage1 = new Button
+                {
+                    Name = "BtnToggleVisionStage1",
+                    Content = "👁 Проход 1",
+                    Background = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                    Foreground = Brushes.White,
+                    Padding = new Thickness(5, 4, 5, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Показать/скрыть все слои первого прохода: растительность и её цветовые кластеры."
+                };
+                btnStage1.Click += (_, _) => ToggleVisionStageVisibility(1);
+                topPanel.Children.Insert(insertPos++, btnStage1);
+
+                var btnStage2 = new Button
+                {
+                    Name = "BtnToggleVisionStage2",
+                    Content = "👁 Проход 2",
+                    Background = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                    Foreground = Brushes.White,
+                    Padding = new Thickness(5, 4, 5, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Показать/скрыть все слои второго прохода: остаточные цвета и их цветовые кластеры."
+                };
+                btnStage2.Click += (_, _) => ToggleVisionStageVisibility(2);
+                topPanel.Children.Insert(insertPos++, btnStage2);
+            }
+
+            // Постоянная краткая инструкция рядом с инструментами: не прячем порядок
+            // работы только в ToolTip, чтобы оператор видел следующий шаг без догадок.
+            if (!topPanel.Children.OfType<TextBlock>().Any(t => t.Name == "TxtVisionWorkflowHelp"))
+            {
+                var help = new TextBlock
+                {
+                    Name = "TxtVisionWorkflowHelp",
+                    Text = "Порядок: рамка участка → ① Зелень → ② Остаточные цвета → сравнить/включить нужные слои в главной карте (панель «Слои» слева) → ✔ Принять → 🔗 Привязать геометрию к точкам → 🏷 Классификация. Каждый проход запускается один раз на выбранную рамку; повторный запуск добавляет новые кандидаты.",
+                    Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                    FontSize = 10,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 720,
+                    Margin = new Thickness(4, 3, 4, 3),
+                    ToolTip = "Цветовые кластеры — только источники геометрических кандидатов, а не классы объектов. Привязка и классификация — отдельные этапы."
+                };
+                topPanel.Children.Add(help);
             }
         }
 
@@ -203,8 +288,10 @@ namespace ExpertNormCAD
                 if (button == MouseButton.Right)
                 {
                     _isVisionBoxSelectMode = false;
+                    _isPixelMapSelectMode = false;
+                    _isCityStructureSelectMode = false;
                     _visionBoxCorner1 = null;
-                    SetProminentTrackHint("Выбор рамки космоса отменён.", false);
+                    SetProminentTrackHint("Выбор рамки отменён.", false);
                     CameralCanvas?.InvalidateVisual();
                     return true;
                 }
@@ -231,12 +318,28 @@ namespace ExpertNormCAD
 
                     if ((maxE - minE) < 1.5 || (maxN - minN) < 1.5)
                     {
+                        _isPixelMapSelectMode = false;
+                        _isCityStructureSelectMode = false;
                         SetProminentTrackHint("Рамка слишком маленькая — выделите участок побольше.", false);
                         CameralCanvas?.InvalidateVisual();
                         return true;
                     }
 
                     _lastVisionBoxBounds = (minE, minN, maxE, maxN);
+
+                    if (_isCityStructureSelectMode)
+                    {
+                        _isCityStructureSelectMode = false;
+                        _ = RunCityStructurePixelAssemblyAsync(minE, minN, maxE, maxN);
+                        return true;
+                    }
+
+                    if (_isPixelMapSelectMode)
+                    {
+                        _isPixelMapSelectMode = false;
+                        _ = RunSatellitePixelMapAsync(minE, minN, maxE, maxN);
+                        return true;
+                    }
 
                     if (CameralVisionEngine.SurveyPoints.Count == 0)
                         CameralVisionEngine.ExtractPointsFromProject(_project);
@@ -458,10 +561,142 @@ namespace ExpertNormCAD
             SetProminentTrackHint($"✔ Построено по эскизу руки: «{dominantInfo.LayerName}» ({ent.Points.Count} вершин). Карандаш выключен.", false);
         }
 
+        private void ToggleVisionStageVisibility(int stage)
+        {
+            string prefix = $"{UnderlayVisionGuideEngine.GuideLayerName}_STAGE_{stage}";
+            var layers = _project.LayerStates
+                .Where(l => l.LayerName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (layers.Count == 0)
+            {
+                SetProminentTrackHint($"Для прохода {stage} пока нет созданных слоёв.", false);
+                return;
+            }
+
+            bool makeVisible = layers.Any(l => l.IsVisible) == false;
+            foreach (var layer in layers) layer.IsVisible = makeVisible;
+
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+            SetProminentTrackHint(
+                $"Проход {stage}: {(makeVisible ? "показаны" : "скрыты")} все слои ({layers.Count}). " +
+                "Отдельные кластеры можно включать/выключать в панели «Слои» главной карты.",
+                false);
+        }
+
+        private void BtnCamPixelMap_Click(object sender, RoutedEventArgs e)
+        {
+            _isBrushStitchMode = false;
+            _isPencilDrawingActive = false;
+            _isPixelMapSelectMode = !_isPixelMapSelectMode;
+            _isVisionBoxSelectMode = _isPixelMapSelectMode;
+            _visionBoxCorner1 = null;
+            _pencilCursorWorld = null;
+            SetProminentTrackHint(_isPixelMapSelectMode
+                ? "ПИКСЕЛЬНЫЙ АНАЛИЗ: выделите участок двумя кликами. Будут скачаны спутниковые тайлы до Z23 независимо от масштаба окна; затем откроется карта цветовых точек."
+                : "Выбор участка для пиксельного анализа отменён.", _isPixelMapSelectMode);
+            CameralCanvas?.InvalidateVisual();
+        }
+
+        private void BtnCamCityPixelAssembly_Click(object sender, RoutedEventArgs e)
+        {
+            _isBrushStitchMode = false;
+            _isPencilDrawingActive = false;
+            _isPixelMapSelectMode = false;
+            _isCityStructureSelectMode = !_isCityStructureSelectMode;
+            _isVisionBoxSelectMode = _isCityStructureSelectMode;
+            _visionBoxCorner1 = null;
+            _pencilCursorWorld = null;
+            SetProminentTrackHint(_isCityStructureSelectMode
+                ? "ГОРОДСКАЯ АВТОСБОРКА: выделите участок двумя кликами. Скачается независимая мозаика до Z23; пиксели будут проверены по вашим съёмочным точкам. Результат создаётся отдельными кандидатами."
+                : "Выбор участка городской автосборки отменён.", _isCityStructureSelectMode);
+            CameralCanvas?.InvalidateVisual();
+        }
+
+        private async Task RunCityStructurePixelAssemblyAsync(double minE, double minN, double maxE, double maxN)
+        {
+            try
+            {
+                if (CameralVisionEngine.SurveyPoints.Count == 0)
+                    CameralVisionEngine.ExtractPointsFromProject(_project);
+                var points = CameralVisionEngine.SurveyPoints
+                    .Where(p => p.X >= minE && p.X <= maxE && p.Y >= minN && p.Y <= maxN)
+                    .ToList();
+                if (points.Count < 2)
+                    throw new InvalidOperationException("В выделенной рамке найдено меньше двух съёмочных точек. Проверьте импорт DXF/OTXF и коды точек.");
+
+                SetProminentTrackHint($"Найдено съёмочных точек: {points.Count}. Скачиваю спутниковую мозаику до Z23...", true);
+                var mosaic = await SatellitePixelEvidenceEngine.DownloadMaximumResolutionMosaicAsync(
+                    minE, minN, maxE, maxN, requestedZoom: 23);
+                if (mosaic == null)
+                    throw new InvalidOperationException("Не удалось получить мозаику для выбранной рамки.");
+
+                using (mosaic.Bitmap)
+                {
+                    PushCameralUndoState("Городская автосборка по пикселям и съёмочным точкам");
+                    var report = await Task.Run(() => CityStructurePixelAssemblyEngine.Build(
+                        _project, points, mosaic.Bitmap,
+                        mosaic.MinE, mosaic.MinN, mosaic.MaxE, mosaic.MaxN,
+                        maxLinkMeters: 18.0));
+                    _sceneCacheDirty = true;
+                    CameralCanvas?.InvalidateVisual();
+                    _onProjectUpdated?.Invoke();
+                    SetProminentTrackHint(
+                        $"✔ {report.Summary} Запрошен Z{mosaic.RequestedZoom}, фактически использованы тайлы до Z{mosaic.LowestUsedZoom}; пропусков {mosaic.MissingTiles}. Все результаты — отдельные кандидаты для проверки.",
+                        false);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetProminentTrackHint($"Городская автосборка не выполнена: {ex.Message}", false);
+            }
+        }
+
+        private async Task RunSatellitePixelMapAsync(double minE, double minN, double maxE, double maxN)
+        {
+            SetProminentTrackHint("Скачиваю тайлы максимального разрешения для выделенного участка. Масштаб окна не используется...", true);
+            try
+            {
+                var mosaic = await SatellitePixelEvidenceEngine.DownloadMaximumResolutionMosaicAsync(
+                    minE, minN, maxE, maxN, requestedZoom: 23);
+                if (mosaic == null)
+                    throw new InvalidOperationException("Не удалось определить тайловую область. Проверьте рамку и систему координат.");
+
+                using (mosaic.Bitmap)
+                {
+                    SetProminentTrackHint($"Мозаика получена: {mosaic.LoadedTiles} тайлов, пропусков {mosaic.MissingTiles}. Строю пиксельные цветовые группы...", true);
+                    var pointMap = await Task.Run(() =>
+                        SatellitePixelEvidenceEngine.BuildDominantColorPointMap(mosaic.Bitmap, paletteSize: 8, contrast: 1.12, saturation: 0.88));
+                    using (pointMap.Bitmap)
+                    {
+                        double pixelE = (mosaic.MaxE - mosaic.MinE) / pointMap.Bitmap.Width;
+                        double pixelN = (mosaic.MaxN - mosaic.MinN) / pointMap.Bitmap.Height;
+                        string summary =
+                            $"Источник: {GeoAndRasterEngine.CurrentProvider}. Запрошен Z{mosaic.RequestedZoom}, фактически использованы тайлы до Z{mosaic.LowestUsedZoom}. " +
+                            $"Пиксельная мозаика: {pointMap.Bitmap.Width} × {pointMap.Bitmap.Height}; палитра 8 цветов, контраст ×1,12, насыщенность ×0,88; шаг ≈ {pixelE:F3} × {pixelN:F3} м/пикс.; " +
+                            $"загружено {mosaic.LoadedTiles}, отсутствует {mosaic.MissingTiles}. " +
+                            $"Область МСК-25: E {mosaic.MinE:F2}–{mosaic.MaxE:F2}, N {mosaic.MinN:F2}–{mosaic.MaxN:F2}.";
+                        var window = new SatellitePixelMapWindow(mosaic.Bitmap, pointMap.Bitmap, summary, pointMap.Groups)
+                        {
+                            Owner = this
+                        };
+                        window.ShowDialog();
+                    }
+                }
+                SetProminentTrackHint("Пиксельная карта построена. Исходные тайлы и пиксельные группы не превращались в CAD-объекты.", false);
+            }
+            catch (Exception ex)
+            {
+                SetProminentTrackHint($"Пиксельный анализ не выполнен: {ex.Message}", false);
+            }
+        }
+
         private void BtnCamVisionUnderlay_Click(object sender, RoutedEventArgs e)
         {
             _isBrushStitchMode = false;
             _isPencilDrawingActive = false;
+            _isPixelMapSelectMode = false;
             _isVisionBoxSelectMode = !_isVisionBoxSelectMode;
             _visionBoxCorner1 = null;
             _pencilCursorWorld = null;
