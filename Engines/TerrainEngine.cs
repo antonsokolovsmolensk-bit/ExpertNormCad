@@ -807,7 +807,13 @@ namespace ExpertNormCAD.Engines
             }
 
             progress?.Report("Проверка совпадающих XY и фильтрация выбросов...");
-            var conflictFreePoints = ExcludeConflictingCoincidentPoints(result, result.RawPoints, settings);
+            var conflictFreePoints = ExcludeConflictingCoincidentPoints(result, result.RawPoints);
+            if (conflictFreePoints.Count == 0)
+            {
+                result.Warnings.Add("Все высотные точки попали в конфликтные группы одинаковых XY с разными Z. Проверьте исходные отметки; TIN не построен.");
+                result.BuildSeconds = (DateTime.UtcNow - started).TotalSeconds;
+                return result;
+            }
             var filtered = FilterOutliers(result, settings, conflictFreePoints);
             result.AcceptedPoints.AddRange(filtered);
             if (result.AcceptedPoints.Count < 3)
@@ -852,9 +858,11 @@ namespace ExpertNormCAD.Engines
         }
 
         private static List<TerrainPoint> ExcludeConflictingCoincidentPoints(TerrainBuildResult result,
-            IReadOnlyList<TerrainPoint> points, TerrainSettings settings)
+            IReadOnlyList<TerrainPoint> points)
         {
-            double xyTolerance = Math.Max(0.001, settings.MergeToleranceM);
+            // Only truly coincident plan coordinates are a vertical conflict. Do not treat
+            // nearby curb/asphalt or pavement-edge observations as the same XY location.
+            const double xyTolerance = 0.001;
             const double elevationToleranceM = 0.05;
             var accepted = new List<TerrainPoint>(points.Count);
             var groups = points.GroupBy(p =>
@@ -1047,6 +1055,16 @@ namespace ExpertNormCAD.Engines
             foreach (var group in groups)
             {
                 var members = group.ToList();
+                double minZ = members.Min(p => p.Z);
+                double maxZ = members.Max(p => p.Z);
+                if (maxZ - minZ > 0.05)
+                {
+                    // Points in the same 5 cm merge bucket but at different elevations
+                    // may describe a real edge/step. Keep them as separate TIN vertices.
+                    unique.AddRange(members);
+                    continue;
+                }
+
                 result.DuplicatesRemoved += Math.Max(0, members.Count - 1);
                 var first = members[0];
                 var orderedZ = members.Select(p => p.Z).OrderBy(z => z).ToArray();
