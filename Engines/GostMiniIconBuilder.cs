@@ -91,7 +91,10 @@ namespace ExpertNormCAD.Engines
             else if (code == "МОЛНИЕОТВОД" || code == "НАСОС" || code == "КОЛОНКА")
             {
                 Circle(14, 7, 4, false, 1.5); Line(14, 11, 14, 25, 1.6); Line(8, 25, 20, 25, 1.2);
-                if (code == "МОЛНИЕОТВОД") Label("⚡", 16, 3, 8);
+                if (code == "МОЛНИЕОТВОД")
+                {
+                    c.Children.Add(new Polygon { Points = new PointCollection { new(18, 2), new(10, 14), new(15, 14), new(11, 25), new(22, 10), new(17, 10) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.2 });
+                }
                 else if (code == "КОЛОНКА") Line(14, 15, 22, 15, 1.3);
                 else Circle(14, 16, 2.4, true, 1.0);
             }
@@ -134,7 +137,11 @@ namespace ExpertNormCAD.Engines
             {
                 var housing = new Rectangle { Width = 9, Height = 22, RadiusX = 2, RadiusY = 2, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 };
                 Canvas.SetLeft(housing, 10); Canvas.SetTop(housing, 3); c.Children.Add(housing);
-                Circle(14.5, 8, 1.7, true); Circle(14.5, 14, 1.7, true); Circle(14.5, 20, 1.7, true);
+                foreach (var light in new[] { (Y: 8.0, Brush: Brushes.Red), (Y: 14.0, Brush: Brushes.Gold), (Y: 20.0, Brush: Brushes.LimeGreen) })
+                {
+                    var lamp = new Ellipse { Width = 3.4, Height = 3.4, Fill = light.Brush, Stroke = stroke, StrokeThickness = 0.4 };
+                    Canvas.SetLeft(lamp, 12.8); Canvas.SetTop(lamp, light.Y - 1.7); c.Children.Add(lamp);
+                }
             }
             else if (code == "ОСТАН")
             {

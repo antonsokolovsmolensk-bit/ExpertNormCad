@@ -46,6 +46,32 @@ namespace ExpertNormCAD.Engines
                 canvas.Children.Add(p);
             }
 
+            if (key.Contains("жд") || key.Contains("железн"))
+            {
+                Line(3, 5, 27, 5, 2); Line(3, 24, 27, 24, 2);
+                for (double x = 5; x <= 25; x += 5) Line(x, 3, x, 26, 1.4);
+            }
+            else if (key.Contains("мост") || key.Contains("путепровод"))
+            {
+                Line(2, 10, 28, 10, 2.2); Line(2, 18, 28, 18, 2.2);
+                Line(7, 10, 7, 25, 1.5); Line(23, 10, 23, 25, 1.5);
+            }
+            else if (key.Contains("колод") || key.Contains("люк"))
+            {
+                Circle(15, 15, 10); Circle(15, 15, 5); Line(10, 15, 20, 15, 1.2);
+            }
+            else if (key.Contains("отмет") || key.Contains("съёмоч") || key.Contains("съемоч"))
+            {
+                Line(15, 2, 15, 28, 1.3); Line(2, 15, 28, 15, 1.3); Circle(15, 15, 6); Circle(15, 15, 2, true);
+            }
+            else if (key.Contains("кабел"))
+            {
+                Line(3, 15, 27, 15, 2, true); Circle(8, 15, 2, true); Circle(22, 15, 2, true);
+            }
+            else if (key.Contains("труб") || key.Contains("подзем"))
+            {
+                Line(3, 10, 27, 10, 2); Line(3, 20, 27, 20, 2); Circle(15, 15, 3);
+            }
             if (key.Contains("пункт") || key.Contains("репер") || key.Contains("обосн") || root.Contains("опор"))
             {
                 Line(15, 2, 15, 28, 1.5); Line(2, 15, 28, 15, 1.5); Circle(15, 15, 6); Circle(15, 15, 2.2, true);

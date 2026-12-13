@@ -65,7 +65,7 @@ namespace ExpertNormCAD
             // Уровень 1: Все разделы ГОСТ
             if (string.IsNullOrEmpty(_sectionFilter))
             {
-                TxtSectionHeader.Text = $"РАЗДЕЛЫ ГОСТ ({_scaleTag.Replace("Scale", "1:")})";
+                TxtSectionHeader.Text = $"РАЗДЕЛЫ КАРТЫ ({_scaleTag.Replace("Scale", "1:")})";
                 foreach (var sec in items.Select(x => x.Section).Distinct())
                     WpLegendGrid.Children.Add(BuildSectionIconSquare(sec));
                 RefreshHotWorkset();
@@ -178,6 +178,7 @@ namespace ExpertNormCAD
             });
 
             string targetLayer = IsProjectDesignMode ? $"{item.LayerName}_Проект" : item.LayerName;
+            string normativeNumber = string.IsNullOrWhiteSpace(item.NormativeSymbolNumber) ? "не подтверждён" : item.NormativeSymbolNumber;
             var btn = new Button
             {
                 Width = 52,
@@ -187,7 +188,7 @@ namespace ExpertNormCAD
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(active ? "#1D4ED8" : "#1E293B")),
                 BorderBrush = active ? Brushes.DeepSkyBlue : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#475569")),
                 BorderThickness = new Thickness(active ? 1.8 : 1),
-                ToolTip = $"{item.Code} · {item.Name} ({item.GeomBadge})\nСлой: {targetLayer}\nИсточник: {item.CatalogOrigin}\nРежим: {(IsProjectDesignMode ? "ПРОЕКТНОЕ РЕШЕНИЕ" : "Существующая топографическая ситуация")}",
+                ToolTip = $"{item.Code} · {item.Name} ({item.GeomBadge})\nСлой: {targetLayer}\nНормативный номер: {normativeNumber}\nИсточник: {item.CatalogOrigin}\nРежим: {(IsProjectDesignMode ? "ПРОЕКТНОЕ РЕШЕНИЕ" : "Существующая топографическая ситуация")}",
                 Content = content
             };
             btn.Click += (_, _) =>
