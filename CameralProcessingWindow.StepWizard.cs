@@ -229,7 +229,7 @@ namespace ExpertNormCAD
                     added++;
                 }
 
-                _project.CadEntities.RemoveAll(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
+                // Unprocessed raster source contours remain available for review and later stages.
 
                 if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 2: Дороги [F7]";
                 SetProminentTrackHint(
