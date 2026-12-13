@@ -93,6 +93,59 @@ namespace ExpertNormCAD.Engines
         public static Msk25VladivostokPrinVlvsParams MskParams { get; set; } = LoadOrCreateMskParams();
         public static MskVladivostokParams MskVladik { get; set; } = new();
         public static string LastSatelliteStatus { get; private set; } = "Ожидание...";
+        public sealed record SatelliteCacheClearResult(int FilesDeleted, long BytesFreed, bool Success, string Message);
+
+        /// <summary>
+        /// Clears on-disk satellite tiles/manifests and in-memory decoded tile bitmaps.
+        /// The provider/zoom directory hierarchy is recreated on next use.
+        /// </summary>
+        public static SatelliteCacheClearResult ClearSatelliteCache()
+        {
+            long bytes = 0;
+            int files = 0;
+            try
+            {
+                var disposed = new HashSet<SKBitmap>();
+                foreach (var pair in BitmapCache.ToArray())
+                {
+                    if (pair.Value != null && disposed.Add(pair.Value))
+                    {
+                        try { pair.Value.Dispose(); } catch { }
+                    }
+                    BitmapCache.TryRemove(pair.Key, out _);
+                }
+                RasterScaleCache.Clear();
+
+                if (Directory.Exists(TileCacheFolder))
+                {
+                    foreach (string file in Directory.EnumerateFiles(TileCacheFolder, "*", SearchOption.AllDirectories))
+                    {
+                        try
+                        {
+                            var info = new FileInfo(file);
+                            bytes += info.Length;
+                            info.Delete();
+                            files++;
+                        }
+                        catch { }
+                    }
+                    foreach (string dir in Directory.EnumerateDirectories(TileCacheFolder, "*", SearchOption.AllDirectories)
+                                 .OrderByDescending(p => p.Length))
+                    {
+                        try { if (Directory.Exists(dir)) Directory.Delete(dir, false); } catch { }
+                    }
+                }
+                Directory.CreateDirectory(TileCacheFolder);
+                LastSatelliteStatus = "Кэш спутниковых тайлов очищен";
+                return new SatelliteCacheClearResult(files, bytes, true, "Спутниковый кэш очищен.");
+            }
+            catch (Exception ex)
+            {
+                LastSatelliteStatus = "Ошибка очистки кэша: " + ex.Message;
+                return new SatelliteCacheClearResult(files, bytes, false, ex.Message);
+            }
+        }
+
 
         private static readonly string AppDataFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
