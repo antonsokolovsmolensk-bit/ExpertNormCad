@@ -177,7 +177,9 @@ namespace ExpertNormCAD
                 }
 
                 // Buffer in the project's metric coordinate system, before conversion to WGS84.
-                const double marginMeters = 50.0;
+                double marginMeters = ReadNumber(CopernicusMarginBox.Text, "Запас вокруг участка");
+                if (marginMeters < 0 || marginMeters > 5000)
+                    throw new ArgumentOutOfRangeException(nameof(marginMeters), "Запас должен быть от 0 до 5000 м.");
                 double minX = points.Min(p => p.X) - marginMeters;
                 double minY = points.Min(p => p.Y) - marginMeters;
                 double maxX = points.Max(p => p.X) + marginMeters;
