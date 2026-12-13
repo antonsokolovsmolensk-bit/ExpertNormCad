@@ -446,6 +446,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Пометить выделенные контуры первого прохода как исключения для второго уровня"
                                             Click="BtnRegisterNoiseExclusions_Click"/>
+                                    <Button x:Name="BtnRestoreNoiseExclusions" Content="↶ Вернуть"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Отменить пометку исключения первого уровня"
+                                            Click="BtnRestoreNoiseExclusions_Click"/>
                                     <Button x:Name="BtnSecondPassSatellite" Content="Ⅱ Второй уровень"
                                             Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Векторизовать по локальному кэшу, исключив подтверждённые всплески первого уровня"
