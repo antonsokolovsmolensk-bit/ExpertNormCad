@@ -939,9 +939,83 @@ namespace ExpertNormCAD
 
             if (selected.Count == 0)
             {
-                MessageBox.Show(this,
-                    "Сначала выделите один или несколько контуров второго прохода, которые требуют ручной проверки.",
-                    "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                var pending = _project.CadEntities
+                    .Where(e => string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                                (e.FieldSemantics ?? string.Empty).Contains("STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal))
+                    .ToList();
+                if (pending.Count == 0)
+                {
+                    MessageBox.Show(this,
+                        "Очередь проверки пуста. Сначала выполните второй проход по спутниковому растру.",
+                        "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var reviewWindow = new Window
+                {
+                    Title = "Очередь ручной проверки — 2D-векторизация",
+                    Width = 620,
+                    Height = 480,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Owner = this,
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                    Foreground = System.Windows.Media.Brushes.White
+                };
+                var root = new DockPanel { Margin = new Thickness(12) };
+                var list = new ListBox
+                {
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 36, 48)),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 65, 81))
+                };
+                for (int i = 0; i < pending.Count; i++)
+                {
+                    var ent = pending[i];
+                    string semantics = ent.FieldSemantics ?? string.Empty;
+                    string cluster = semantics.Contains("CLUSTER=", StringComparison.Ordinal)
+                        ? semantics.Substring(semantics.IndexOf("CLUSTER=", StringComparison.Ordinal))
+                            .Split('|')[0]
+                        : "кластер не указан";
+                    list.Items.Add(new ListBoxItem
+                    {
+                        Tag = ent,
+                        Padding = new Thickness(8),
+                        Content = $"{i + 1}. {ent.NetworkType} | вершин: {ent.Points.Count} | {cluster}"
+                    });
+                }
+
+                var selectButton = new Button
+                {
+                    Content = "Выбрать контур и перейти к доводке",
+                    Padding = new Thickness(12, 7, 12, 7),
+                    Margin = new Thickness(0, 8, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Background = System.Windows.Media.Brushes.SeaGreen,
+                    Foreground = System.Windows.Media.Brushes.White,
+                    FontWeight = FontWeights.SemiBold
+                };
+                selectButton.Click += (_, _) =>
+                {
+                    if (list.SelectedItem is not ListBoxItem item || item.Tag is not CadPolylineEntity entity)
+                    {
+                        MessageBox.Show(reviewWindow, "Выберите контур из очереди.", "Проверка 2D",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    _selectedEntity = entity;
+                    _selectionSet.Clear();
+                    _selectionSet.Add(entity);
+                    ShowEntityBanner(entity);
+                    CadCanvas?.InvalidateVisual();
+                    reviewWindow.DialogResult = true;
+                    reviewWindow.Close();
+                };
+                DockPanel.SetDock(selectButton, Dock.Bottom);
+                root.Children.Add(selectButton);
+                root.Children.Add(list);
+                reviewWindow.Content = root;
+                if (reviewWindow.ShowDialog() == true)
+                    BtnStage3Review_Click(sender, e);
                 return;
             }
 
@@ -1628,6 +1702,7 @@ namespace ExpertNormCAD
 
         private void BtnDrawPolyline_Click(object sender, RoutedEventArgs e)
         {
+            _isStage3ManualDrawMode = false;
             _draftPoints.Clear();
             _toolMode = _toolMode == CanvasToolMode.DrawPolyline ? CanvasToolMode.None : CanvasToolMode.DrawPolyline;
             TxtStatus.Text = _toolMode == CanvasToolMode.DrawPolyline
@@ -1638,6 +1713,7 @@ namespace ExpertNormCAD
 
         private void BtnToggleNodeEdit_Click(object sender, RoutedEventArgs e)
         {
+            _isStage3ManualDrawMode = false;
             _draggedVertexIndex = -1;
             _activeSnapPoint = null;
             _toolMode = _toolMode == CanvasToolMode.EditNodes ? CanvasToolMode.None : CanvasToolMode.EditNodes;
@@ -1650,6 +1726,7 @@ namespace ExpertNormCAD
 
         private void BtnTrimEntity_Click(object sender, RoutedEventArgs e)
         {
+            _isStage3ManualDrawMode = false;
             _toolMode = _toolMode == CanvasToolMode.TrimEntity ? CanvasToolMode.None : CanvasToolMode.TrimEntity;
             TxtStatus.Text = _toolMode == CanvasToolMode.TrimEntity
                 ? "Обрезка/разрез: кликните по линии, чтобы отсечь крайний сегмент."
@@ -1705,6 +1782,8 @@ namespace ExpertNormCAD
                 _isLassoSelecting = false;
                 _lassoWorld.Clear();
                 _toolMode = CanvasToolMode.None;
+                _isStage3ManualDrawMode = false;
+                _draftPoints.Clear();
                 SelectionInfoBanner.Visibility = Visibility.Collapsed;
                 CadCanvas?.InvalidateVisual();
                 TxtStatus.Text = "Выделение снято.";
