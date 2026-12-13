@@ -9353,25 +9353,47 @@ namespace ExpertNormCAD
                 for (int ty = y0; ty <= y1; ty++)
                 {
                     var bmp = GeoAndRasterEngine.GetSatelliteTile(zoom, tx, ty, () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
-                    if (bmp == null) continue;
                     var nw = GeoAndRasterEngine.TileToLatLon(tx, ty, zoom);
                     var se = GeoAndRasterEngine.TileToLatLon(tx + 1, ty + 1, zoom);
                     var cadNw = GeoAndRasterEngine.Wgs84ToMsk25(nw.Lat, nw.Lon);
                     var cadSe = GeoAndRasterEngine.Wgs84ToMsk25(se.Lat, se.Lon);
                     var s1 = WorldToScreen(cadNw.CadX + shiftE, cadNw.CadY + shiftN, 0);
                     var s2 = WorldToScreen(cadSe.CadX + shiftE, cadSe.CadY + shiftN, 0);
-                    // Соседние тайлы могут оставить тонкую щель из-за дробного
-                    // преобразования координат и растеризации отдельных прямоугольников.
-                    // Перекрываем каждый тайл на 0.75 экранного пикселя: это закрывает
-                    // только технический шов отрисовки, не меняя исходные пиксели снимка.
-                    const double seamOverlapPx = 0.75;
+
+                    // Чуть перекрываем соседние тайлы, чтобы убрать субпиксельные щели
+                    // после преобразования координат в МСК-25.
+                    const double seamOverlapPx = 2.0;
                     var tileRect = new SKRect(
                         (float)(Math.Min(s1.SX, s2.SX) - seamOverlapPx),
                         (float)(Math.Min(s1.SY, s2.SY) - seamOverlapPx),
                         (float)(Math.Max(s1.SX, s2.SX) + seamOverlapPx),
                         (float)(Math.Max(s1.SY, s2.SY) + seamOverlapPx));
-                    canvas.DrawBitmap(bmp, tileRect);
-                    drawn++;
+
+                    // Подстилаем фрагмент родительского тайла. Если детальный тайл
+                    // ещё загружается или содержит прозрачные края, чёрный фон не появится.
+                    if (zoom > 10)
+                    {
+                        var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                            () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
+                        if (parent != null)
+                        {
+                            int halfW = Math.Max(1, parent.Width / 2);
+                            int halfH = Math.Max(1, parent.Height / 2);
+                            int sx = (tx & 1) * halfW;
+                            int sy = (ty & 1) * halfH;
+                            var src = new SKRect(sx, sy,
+                                Math.Min(parent.Width, sx + halfW),
+                                Math.Min(parent.Height, sy + halfH));
+                            canvas.DrawBitmap(parent, src, tileRect);
+                        }
+                    }
+
+                    // Детальный тайл закрывает родительский там, где он загружен.
+                    if (bmp != null)
+                    {
+                        canvas.DrawBitmap(bmp, tileRect);
+                        drawn++;
+                    }
                 }
             }
             // статус спутника показывается в подсказке слоя
