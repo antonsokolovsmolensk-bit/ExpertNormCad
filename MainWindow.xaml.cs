@@ -887,6 +887,15 @@ namespace ExpertNormCAD
             CadCanvas?.InvalidateVisual();
         }
 
+        private void BtnRestoreNoiseExclusions_Click(object sender, RoutedEventArgs e)
+        {
+            int restored = UnderlayVisionGuideEngine.RestoreFirstPassNoiseExclusions(_project);
+            TxtStatus.Text = restored > 0
+                ? $"Отменено исключений первого уровня: {restored}. Исходные контуры снова доступны обычному отображению."
+                : "Нет помеченных исключений первого уровня для восстановления.";
+            CadCanvas?.InvalidateVisual();
+        }
+
         private void BtnSecondPassSatellite_Click(object sender, RoutedEventArgs e)
         {
             var boundary = _project.ProjectBoundaryPolygon;
@@ -898,8 +907,9 @@ namespace ExpertNormCAD
             }
 
             int exclusions = _project.CadEntities.Count(e =>
-                string.Equals(e.BlockName, "RASTER_NOISE_EXCLUSION_ACCEPTED", StringComparison.Ordinal) &&
-                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal));
+                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
+                (string.Equals(e.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)));
             if (exclusions == 0)
             {
                 MessageBox.Show(this,
