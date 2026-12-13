@@ -452,6 +452,8 @@ namespace ExpertNormCAD.Engines
             else
                 Cv2.BitwiseNot(vegetationMask, stageMask);
 
+            long stageMaskPixels = Cv2.CountNonZero(stageMask);
+            double stageMaskPercent = 100.0 * stageMaskPixels / Math.Max(1L, (long)imgW * imgH);
             int added = 0;
             int contoursSeen = 0;
 
@@ -538,6 +540,7 @@ namespace ExpertNormCAD.Engines
             string summary =
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"этап {(int)stage} ({(stage == VectorizationStage.Vegetation ? "растительность" : "остаточные цвета")}); " +
+                $"маска этапа {stageMaskPixels} px ({stageMaskPercent:F1}%); " +
                 $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
