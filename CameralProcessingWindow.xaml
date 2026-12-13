@@ -68,11 +68,11 @@
                 <DockPanel Margin="0,0,0,3">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="BtnNewCameralMap" Content="🆕 Новая карта" Click="BtnNewCameralMap_Click" Background="#0369A1" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2" Margin="0,0,4,0" ToolTip="Создать чистый лист карты в МСК-25"/>
-                    <ToggleButton x:Name="TglDigitizeWorkspace" Content="🗺 Цифровая карта"
+                    <ToggleButton x:Name="TglDigitizeWorkspace" Content="🗺 Цифровая карта" IsChecked="True"
                                   Height="23" FontSize="11" Padding="6,0" Margin="0,0,4,0"
                                   Background="#1E293B" Foreground="#38BDF8" BorderBrush="#38BDF8"
                                   FontWeight="SemiBold"
-                                  ToolTip="Открыть / закрыть плавающие окна Пульта инструментов и Легенды условных знаков ГОСТ"
+                                  ToolTip="Легенда 1:500 и пульт инструментов открываются автоматически; нажмите, чтобы скрыть или вернуть"
                                   Checked="TglDigitizeWorkspace_Changed" Unchecked="TglDigitizeWorkspace_Changed"/>
                     <Button x:Name="BtnExportGostDirect" Content="📤 Экспорт DWG"
                                 Height="23" FontSize="11" Padding="6,0" Margin="0,0,4,0"

@@ -81,8 +81,9 @@ namespace ExpertNormCAD
             if (_floatingPalette == null || !_floatingPalette.IsLoaded)
             {
                 _floatingPalette = new CameralToolPaletteWindow { Owner = this };
-                _floatingPalette.Left = this.Left + 24;
-                _floatingPalette.Top = this.Top + this.ActualHeight - 190;
+                var workArea = SystemParameters.WorkArea;
+                _floatingPalette.Left = Math.Max(workArea.Left, Math.Min(this.Left + 24, workArea.Right - 420));
+                _floatingPalette.Top = Math.Max(workArea.Top, Math.Min(this.Top + this.ActualHeight - 190, workArea.Bottom - 190));
                 _floatingPalette.ToolSelected += OnFloatingToolSelected;
                 _floatingPalette.MenuCommandTriggered += OnFloatingMenuCommand;
                 _floatingPalette.Show();
@@ -92,8 +93,9 @@ namespace ExpertNormCAD
             if (_floatingLegend == null || !_floatingLegend.IsLoaded)
             {
                 _floatingLegend = new CameralLegendWindow { Owner = this };
-                _floatingLegend.Left = this.Left + 24;
-                _floatingLegend.Top = this.Top + this.ActualHeight - 395;
+                var workArea = SystemParameters.WorkArea;
+                _floatingLegend.Left = Math.Max(workArea.Left, Math.Min(this.Left + 24, workArea.Right - 980));
+                _floatingLegend.Top = Math.Max(workArea.Top, Math.Min(this.Top + 40, workArea.Bottom - 560));
                 _floatingLegend.SymbolChosen += OnFloatingSymbolChosen;
                 _floatingLegend.Show();
             }

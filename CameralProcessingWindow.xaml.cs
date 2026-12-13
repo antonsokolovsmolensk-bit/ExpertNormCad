@@ -32,9 +32,13 @@ namespace ExpertNormCAD
         private void TglDigitizeWorkspace_Changed(object sender, RoutedEventArgs e)
         {
             if (TglDigitizeWorkspace.IsChecked == true)
-                OpenFloatingWorkspaceWindows();
+            {
+                if (IsLoaded) OpenFloatingWorkspaceWindows();
+            }
             else
+            {
                 CloseFloatingWorkspaceWindows();
+            }
         }
 
         /// <summary>Закрытие всех плавающих окон цифровой карты.</summary>
@@ -92,6 +96,9 @@ namespace ExpertNormCAD
             // Панорамы/колодцы/планшеты должны быть в памяти до отрисовки
             Loaded += async (_, _) =>
             {
+                if (TglDigitizeWorkspace.IsChecked == true)
+                    OpenFloatingWorkspaceWindows();
+
                 try
                 {
                     if (FieldMediaEngine.LoadedMedia.Count == 0 && _project.CadEntities.Count > 0)
