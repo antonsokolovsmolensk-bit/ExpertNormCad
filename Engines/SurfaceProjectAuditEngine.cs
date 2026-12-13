@@ -63,8 +63,8 @@ namespace ExpertNormCAD.Engines
             }
 
             // A 2D object is actually draped only where the DTM can provide a height.
-            // Check every CAD vertex and every segment midpoint to expose gaps between
-            // isolated surveyed points instead of reporting only object counts.
+            // Check vertices and regularly spaced samples along every CAD segment.
+            // Midpoint-only checks can miss a narrow DTM hole between two valid ends.
             int cadVertices = 0, drapedVertices = 0;
             int cadSegments = 0, drapedSegments = 0;
             foreach (var entity in entities)
@@ -85,8 +85,18 @@ namespace ExpertNormCAD.Engines
                     if (!double.IsFinite(a.X) || !double.IsFinite(a.Y) ||
                         !double.IsFinite(b.X) || !double.IsFinite(b.Y)) continue;
                     cadSegments++;
-                    if (TrySampleDtm(result, (a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5, out _))
-                        drapedSegments++;
+                    double length = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+                    int samples = Math.Clamp((int)Math.Ceiling(length / 2.0), 1, 4096);
+                    bool segmentCovered = true;
+                    for (int sample = 0; sample <= samples; sample++)
+                    {
+                        double t = sample / (double)samples;
+                        if (TrySampleDtm(result, a.X + (b.X - a.X) * t,
+                            a.Y + (b.Y - a.Y) * t, out _)) continue;
+                        segmentCovered = false;
+                        break;
+                    }
+                    if (segmentCovered) drapedSegments++;
                 }
             }
 
@@ -134,7 +144,7 @@ namespace ExpertNormCAD.Engines
             report.AppendLine();
             report.AppendLine("ПЕРЕДАЧА 2D-ГЕОМЕТРИИ НА 3D-ПОВЕРХНОСТЬ DTM:");
             report.AppendLine($"  Вершины CAD с доступной высотой: {drapedVertices:N0}/{cadVertices:N0} ({vertexCoverage:F1}%)");
-            report.AppendLine($"  Середины сегментов с доступной высотой: {drapedSegments:N0}/{cadSegments:N0} ({segmentCoverage:F1}%)");
+            report.AppendLine($"  Сегменты с полным покрытием DTM (шаг проверки до 2 м): {drapedSegments:N0}/{cadSegments:N0} ({segmentCoverage:F1}%)");
             report.AppendLine("  Проверка высоты выполняется через тот же DTM TIN/растр, который использует 3D-проекция чертежа.");
             report.AppendLine();
             report.AppendLine("СВЕРКА ИЗМЕРЕННЫХ GROUND С DTM TIN:");
