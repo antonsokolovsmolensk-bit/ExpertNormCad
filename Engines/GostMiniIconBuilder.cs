@@ -70,9 +70,24 @@ namespace ExpertNormCAD.Engines
                 Canvas.SetLeft(sign, 8); Canvas.SetTop(sign, 7); c.Children.Add(sign);
                 Label("А", 12, 7, 8);
             }
-            else if (code == "БР")
+            else if (code == "БР" || code == "МЕТ_ОТБ" || code == "ПЛАСТ_ОТБ" || code == "БЕТОН_БЛОК")
             {
-                Line(3, 14, 25, 14, 2.2); Line(3, 18, 25, 18, 1.0);
+                Line(3, 14, 25, 14, code == "БР" ? 2.2 : 2.8);
+                if (code != "БР")
+                    for (double x = 6; x <= 22; x += 6) Circle(x, 14, 1.6, true, 1.0);
+                else Line(3, 18, 25, 18, 1.0);
+            }
+            else if (code == "ВАЛ_АСФ")
+            {
+                Line(3, 16, 8, 12, 1.8); Line(8, 12, 14, 16, 1.8); Line(14, 16, 20, 12, 1.8); Line(20, 12, 25, 16, 1.8);
+            }
+            else if (code == "ПОЛУСФЕР")
+            {
+                Circle(14, 15, 7, false, 2.0); Line(7, 15, 21, 15, 1.4);
+            }
+            else if (code == "ФОНАРЬ")
+            {
+                Line(14, 6, 14, 26, 1.8); Line(14, 7, 23, 7, 1.8); Circle(23, 7, 3.2, false, 1.6);
             }
             else if (code.StartsWith("111"))
             {

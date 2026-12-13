@@ -185,7 +185,7 @@ namespace ExpertNormCAD.Engines
             if (c.Contains("опор") || c.Contains("столб"))
                 return new FieldCodeInterpretation { NormalizedCode = "71400020", LayerName = "ЛЭП_Опоры", NetworkType = "Электроснабжение", Behavior = FieldFeatureBehavior.PointSymbol };
             if (c.Contains("знак"))
-                return new FieldCodeInterpretation { NormalizedCode = "ДОР_ЗНАК", LayerName = "Дороги_Дорожные_знаки", NetworkType = "Дорожное движение", Behavior = FieldFeatureBehavior.PointSymbol };
+                return new FieldCodeInterpretation { NormalizedCode = "ДОР_ЗНАК", LayerName = "Дороги_ДорожныеЗнаки", NetworkType = "Дорожное движение", Behavior = FieldFeatureBehavior.PointSymbol };
             if (c.Contains("молн") || c.Contains("громоотв"))
                 return new FieldCodeInterpretation { NormalizedCode = "МОЛНИЕОТВОД", LayerName = "Энергетика_Молниеотводы", NetworkType = "Молниезащита", Behavior = FieldFeatureBehavior.PointSymbol };
             if (c.Contains("насос"))
