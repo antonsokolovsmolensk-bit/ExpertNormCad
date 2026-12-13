@@ -276,13 +276,17 @@ namespace ExpertNormCAD.Engines
             stack.Children.Add(new TextBlock { Text = title, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
             var image = new Image { Source = source, Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
             var scroll = new ScrollViewer { Content = image, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var panel = new DockPanel();
+            DockPanel.SetDock(stack, Dock.Top);
+            panel.Children.Add(stack);
+            panel.Children.Add(scroll);
             return new Border
             {
                 BorderBrush = new SolidColorBrush(Color.FromRgb(70, 75, 85)),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(3),
                 Padding = new Thickness(6),
-                Child = new DockPanel { Children = { stack, scroll } }
+                Child = panel
             };
         }
 
