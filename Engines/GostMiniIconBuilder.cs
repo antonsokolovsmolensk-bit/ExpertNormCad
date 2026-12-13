@@ -49,14 +49,14 @@ namespace ExpertNormCAD.Engines
             {
                 Line(4, 24, 24, 24, 1.8); Line(14, 4, 14, 24, 1.8); Line(14, 12, 24, 24, 1.8);
             }
-            else if (code == "ПОДОШ" || code == "ПРОМОИН" || code == "ПОД_СТ" || code == "ПОД_СТ_НИЗ" || code == "КИРП_КЛАД")
+            else if (code == "31200010" || code == "ПОДОШ" || code == "ПРОМОИН" || code == "ПОД_СТ" || code == "ПОД_СТ_НИЗ" || code == "КИРП_КЛАД")
             {
                 Line(3, 8, 25, 8, 1.7); Line(3, 20, 25, 20, 1.7);
                 if (code == "ПРОМОИН") { Line(5, 8, 9, 14, 1.2); Line(9, 14, 14, 8, 1.2); Line(14, 8, 19, 14, 1.2); }
                 else if (code == "КИРП_КЛАД") { for (double x = 5; x < 24; x += 6) Line(x, 9, x, 19, 0.8); }
                 else Line(6, 8, 6, 20, 1.0, true);
             }
-            else if (code == "61200020")
+            else if (code == "61200020" || code == "91200010")
             {
                 c.Children.Add(new Polygon { Points = new PointCollection { new(4, 22), new(10, 8), new(14, 15), new(19, 5), new(25, 22) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 });
             }
@@ -88,7 +88,7 @@ namespace ExpertNormCAD.Engines
                 if (code == "ЛЕСТН") { for (double y = 7; y <= 22; y += 4) Line(5, y, 23, y, 1.4); }
                 else { Line(7, 4, 7, 24, 1.6); Line(7, 5, 24, 5, 1.6); var board = new Rectangle { Width = 14, Height = 10, Stroke = stroke, Fill = fill }; Canvas.SetLeft(board, 9); Canvas.SetTop(board, 7); c.Children.Add(board); }
             }
-            else if (code == "МОЛНИЕОТВОД" || code == "НАСОС" || code == "КОЛОНКА")
+            else if (code == "МОЛНИЕОТВОД" || code == "НАСОС" || code == "КОЛОНКА" || code == "71400020")
             {
                 Circle(14, 7, 4, false, 1.5); Line(14, 11, 14, 25, 1.6); Line(8, 25, 20, 25, 1.2);
                 if (code == "МОЛНИЕОТВОД")
@@ -98,7 +98,7 @@ namespace ExpertNormCAD.Engines
                 else if (code == "КОЛОНКА") Line(14, 15, 22, 15, 1.3);
                 else Circle(14, 16, 2.4, true, 1.0);
             }
-            else if (code == "ЛИВН" || code == "ТРУБА" || code == "ЛИВН_ДНО")
+            else if (code == "ЛИВН" || code == "ТРУБА" || code == "ЛИВН_ДНО" || code == "71100030")
             {
                 Line(3, 11, 25, 11, 2.0); Line(3, 18, 25, 18, 2.0);
                 if (code == "ЛИВН_ДНО") Circle(14, 14, 2.3, true, 1.0);
