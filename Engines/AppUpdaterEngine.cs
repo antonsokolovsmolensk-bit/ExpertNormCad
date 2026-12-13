@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
@@ -22,6 +24,8 @@ namespace ExpertNormCAD.Engines
         public string PackageFileName { get; set; } = "ExpertNormCAD_Update.zip";
         public string PackageDownloadUrl { get; set; } = string.Empty;
         public string ReleasePageUrl { get; set; } = string.Empty;
+        public string DeltaDownloadUrl { get; set; } = string.Empty;
+        public string DeltaManifestDownloadUrl { get; set; } = string.Empty;
     }
 
     /// <summary>
@@ -119,16 +123,18 @@ namespace ExpertNormCAD.Engines
 
                 string packageName = "ExpertNormCAD_Update.zip";
                 string downloadUrl = string.Empty;
+                string deltaDownloadUrl = string.Empty;
+                string deltaManifestDownloadUrl = string.Empty;
                 if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var asset in assets.EnumerateArray())
                     {
                         string name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
-                        if (!string.Equals(name, packageName, StringComparison.OrdinalIgnoreCase)) continue;
-                        downloadUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
-                            ? urlEl.GetString() ?? string.Empty
-                            : string.Empty;
-                        break;
+                        string assetUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
+                            ? urlEl.GetString() ?? string.Empty : string.Empty;
+                        if (string.Equals(name, packageName, StringComparison.OrdinalIgnoreCase)) downloadUrl = assetUrl;
+                        else if (string.Equals(name, "ExpertNormCAD_Delta.zip", StringComparison.OrdinalIgnoreCase)) deltaDownloadUrl = assetUrl;
+                        else if (string.Equals(name, "ExpertNormCAD_Delta.json", StringComparison.OrdinalIgnoreCase)) deltaManifestDownloadUrl = assetUrl;
                     }
                 }
 
@@ -150,7 +156,9 @@ namespace ExpertNormCAD.Engines
                     Notes = string.IsNullOrWhiteSpace(notes) ? "Исправления и улучшения ExpertNormCAD." : notes,
                     PackageFileName = packageName,
                     PackageDownloadUrl = downloadUrl,
-                    ReleasePageUrl = root.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty
+                    ReleasePageUrl = root.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty,
+                    DeltaDownloadUrl = deltaDownloadUrl,
+                    DeltaManifestDownloadUrl = deltaManifestDownloadUrl
                 };
 
                 Version current = GetCurrentAppVersion();
@@ -165,43 +173,113 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+
+        private static void ValidateRelativeUpdatePath(string relativePath)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
+                relativePath.Contains(':') || relativePath.Contains('"') ||
+                relativePath.Split(new[] { '/', '\\\\' }, StringSplitOptions.None)
+                    .Any(part => part == ".." || part == "." || part.Length == 0))
+                throw new InvalidDataException($"Недопустимый путь в манифесте обновления: {relativePath}");
+        }
+
         public static async Task<(bool Ok, string Message)> InstallUpdateAndRestartAsync(
             string updatesFolder,
             AppUpdateManifest manifest)
         {
+
             string zipPath;
             bool downloadedFromGitHub = !string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl);
+            bool isDelta = false;
+            var filesToDelete = new List<string>();
+            string downloadFolder = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Updates");
+            Directory.CreateDirectory(downloadFolder);
 
-            if (downloadedFromGitHub)
+            bool IsTrustedReleaseUrl(string value)
             {
-                if (!Uri.TryCreate(manifest.PackageDownloadUrl, UriKind.Absolute, out var assetUri) ||
-                    assetUri.Scheme != Uri.UriSchemeHttps ||
-                    !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
-                    !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
-                    return (false, "Ссылка на пакет обновления не прошла проверку безопасности.");
+                return Uri.TryCreate(value, UriKind.Absolute, out var u) &&
+                    u.Scheme == Uri.UriSchemeHttps &&
+                    u.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+                    u.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase);
+            }
 
-                string downloadFolder = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Updates");
-                Directory.CreateDirectory(downloadFolder);
-                zipPath = Path.Combine(downloadFolder, Path.GetFileName(manifest.PackageFileName));
-
-                try
+            try
+            {
+                if (downloadedFromGitHub)
                 {
-                    using var response = await Http.GetAsync(assetUri, HttpCompletionOption.ResponseHeadersRead);
-                    response.EnsureSuccessStatusCode();
-                    await using var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                    await response.Content.CopyToAsync(output);
+                    if (IsTrustedReleaseUrl(manifest.DeltaDownloadUrl) &&
+                        IsTrustedReleaseUrl(manifest.DeltaManifestDownloadUrl))
+                    {
+                        string deltaManifestPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.json");
+                        using var manifestResponse = await Http.GetAsync(manifest.DeltaManifestDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                        manifestResponse.EnsureSuccessStatusCode();
+                        await using (var manifestStream = await manifestResponse.Content.ReadAsStreamAsync())
+                        await using (var manifestFile = new FileStream(deltaManifestPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                            await manifestStream.CopyToAsync(manifestFile);
+
+                        using var deltaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(deltaManifestPath, Encoding.UTF8));
+                        var deltaRoot = deltaDoc.RootElement;
+                        string baseVersion = deltaRoot.TryGetProperty("BaseVersion", out var baseEl) ? baseEl.GetString() ?? "" : "";
+                        if (Version.TryParse(baseVersion, out var parsedBase) && parsedBase == GetCurrentAppVersion())
+                        {
+                            zipPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.zip");
+                            using var deltaResponse = await Http.GetAsync(manifest.DeltaDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                            deltaResponse.EnsureSuccessStatusCode();
+                            await using (var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                                await deltaResponse.Content.CopyToAsync(output);
+
+                            if (deltaRoot.TryGetProperty("Delete", out var deleteArray) && deleteArray.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var item in deleteArray.EnumerateArray())
+                                {
+                                    string relative = item.GetString() ?? "";
+                                    ValidateRelativeUpdatePath(relative);
+                                    filesToDelete.Add(relative);
+                                }
+                            }
+
+                            if (!deltaRoot.TryGetProperty("Files", out var fileArray) || fileArray.ValueKind != JsonValueKind.Array)
+                                throw new InvalidDataException("В delta-манифесте отсутствует список файлов.");
+
+                            using var archive = ZipFile.OpenRead(zipPath);
+                            foreach (var item in fileArray.EnumerateArray())
+                            {
+                                string relative = item.GetProperty("Path").GetString() ?? "";
+                                string expectedHash = item.GetProperty("Sha256").GetString() ?? "";
+                                ValidateRelativeUpdatePath(relative);
+                                var entry = archive.GetEntry(relative.Replace('\\', '/'));
+                                if (entry == null) throw new InvalidDataException($"В delta-архиве отсутствует файл {relative}.");
+                                await using var entryStream = entry.Open();
+                                string actualHash = Convert.ToHexString(await SHA256.HashDataAsync(entryStream));
+                                if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                                    throw new InvalidDataException($"Не совпала контрольная сумма файла {relative}.");
+                            }
+                            isDelta = true;
+                        }
+                    }
+
+                    if (!isDelta)
+                    {
+                        if (!IsTrustedReleaseUrl(manifest.PackageDownloadUrl))
+                            return (false, "Ссылка на полный пакет обновления не прошла проверку безопасности.");
+                        zipPath = Path.Combine(downloadFolder, Path.GetFileName(manifest.PackageFileName));
+                        using var response = await Http.GetAsync(manifest.PackageDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                        response.EnsureSuccessStatusCode();
+                        await using var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                        await response.Content.CopyToAsync(output);
+                    }
                 }
-                catch (Exception ex)
+                else
                 {
-                    try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
-                    return (false, $"Не удалось скачать пакет с GitHub: {ex.Message}");
+                    zipPath = Path.Combine(updatesFolder, Path.GetFileName(manifest.PackageFileName));
+                    if (!File.Exists(zipPath))
+                        return (false, $"Архив обновления не найден:\\n{zipPath}");
                 }
             }
-            else
+            catch (Exception ex)
             {
-                zipPath = Path.Combine(updatesFolder, Path.GetFileName(manifest.PackageFileName));
-                if (!File.Exists(zipPath))
-                    return (false, $"Архив обновления не найден:\n{zipPath}");
+                try { if (File.Exists(Path.Combine(downloadFolder, "ExpertNormCAD_Delta.zip"))) File.Delete(Path.Combine(downloadFolder, "ExpertNormCAD_Delta.zip")); } catch { }
+                return (false, $"Не удалось загрузить или проверить обновление: {ex.Message}");
             }
 
             string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
@@ -215,10 +293,11 @@ namespace ExpertNormCAD.Engines
             {
                 await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, stagingDir, overwriteFiles: true));
 
-                // Не запускаем замену файлов, если архив не содержит исполняемый файл
-                // в корне пакета: это защищает установленную копию от неверного ZIP.
-                if (!File.Exists(Path.Combine(stagingDir, "ExpertNormCAD.exe")))
-                    throw new InvalidDataException("В архиве отсутствует ExpertNormCAD.exe в корне пакета.");
+                // Полный пакет обязан содержать EXE; delta накладывается на существующую установку.
+                if (!isDelta && !File.Exists(Path.Combine(stagingDir, "ExpertNormCAD.exe")))
+                    throw new InvalidDataException("В полном архиве отсутствует ExpertNormCAD.exe в корне пакета.");
+                if (isDelta && !File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ExpertNormCAD.exe")))
+                    throw new InvalidDataException("В установленной папке отсутствует ExpertNormCAD.exe для применения delta.");
             }
             catch (Exception ex)
             {
@@ -242,22 +321,38 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("  timeout /t 1 /nobreak > nul");
             sb.AppendLine("  goto waitloop");
             sb.AppendLine(")");
-            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /E /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /MIR /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto backupfailed");
             sb.AppendLine($"robocopy \"{stagingDir}\" \"{appDir}\" /E /R:5 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto copyfailed");
             sb.AppendLine($"if not exist \"{exePath}\" goto copyfailed");
+            foreach (string relative in filesToDelete)
+            {
+                string target = Path.Combine(appDir, relative);
+                sb.AppendLine($"if exist \"{target}\" del /F /Q \"{target}\"");
+            }
             sb.AppendLine("echo Update completed successfully >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
             sb.AppendLine("del \"%~f0\"");
             sb.AppendLine("exit /b 0");
+            sb.AppendLine("goto updatefinished");
+            sb.AppendLine(":backupfailed");
+            sb.AppendLine("echo Backup failed. Application files were not changed. >> %LOG%");
+            sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
+            sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
+            sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            sb.AppendLine("exit /b 1");
             sb.AppendLine(":copyfailed");
             sb.AppendLine("echo Update failed. Restoring previous application files... >> %LOG%");
             sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine(":updatefinished");
             sb.AppendLine("del \"%~f0\"");
 
             File.WriteAllText(batPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
