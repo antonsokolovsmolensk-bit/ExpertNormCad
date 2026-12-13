@@ -894,14 +894,22 @@ namespace ExpertNormCAD.Engines
                     string.Equals(guide.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
                     (string.Equals(guide.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) ||
                      string.Equals(guide.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal));
-                if (!project.CadEntities.Contains(guide) || !isStage2 || guide.Points.Count < 3)
+                bool isManualStage3 =
+                    string.Equals(guide.Material, "RASTER_STAGE3_MANUAL_CONTOUR", StringComparison.Ordinal) &&
+                    string.Equals(guide.BlockName, "VISION_GUIDE_STAGE3_MANUAL_TEMP", StringComparison.Ordinal);
+                if (!project.CadEntities.Contains(guide) || (!isStage2 && !isManualStage3) || guide.Points.Count < 2)
                     continue;
 
-                guide.BlockName = "RASTER_STAGE2_ACCEPTED";
-                guide.NetworkType = "Подтверждённый 2D-контур";
+                guide.BlockName = isManualStage3
+                    ? "RASTER_STAGE3_MANUAL_ACCEPTED"
+                    : "RASTER_STAGE2_ACCEPTED";
+                guide.NetworkType = isManualStage3
+                    ? "Подтверждённый ручной 2D-контур"
+                    : "Подтверждённый 2D-контур";
                 guide.FieldSemantics = (guide.FieldSemantics ?? string.Empty)
                     .Replace("|STAGE3=REVIEW_REQUIRED", string.Empty, StringComparison.Ordinal)
-                    .Replace("|STAGE3=MANUAL_REVIEW", string.Empty, StringComparison.Ordinal) +
+                    .Replace("|STAGE3=MANUAL_REVIEW", string.Empty, StringComparison.Ordinal)
+                    .Replace("|STAGE3=MANUAL_DRAW", string.Empty, StringComparison.Ordinal) +
                     "|STAGE3=CONFIRMED";
                 guide.IsUserEdited = true;
                 confirmed++;
