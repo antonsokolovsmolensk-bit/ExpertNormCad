@@ -109,6 +109,15 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            // Rounded curb-corner candidates at street junctions. These are separate
+            // preview arcs; source curb polylines and measured survey anchors remain unchanged.
+            var junctionArcs = BuildIntersectionArcCandidates(curbLines);
+            foreach (var arc in junctionArcs)
+            {
+                project.CadEntities.Add(arc);
+                built++;
+            }
+
             // Sidewalk inference is deliberately conservative: two independent curb alignments,
             // nearly parallel and separated by 0.6..2.0 m. Candidate corridor is kept as its own preview.
             for (int i = 0; i < curbLines.Count; i++)
@@ -241,6 +250,70 @@ namespace ExpertNormCAD.Engines
             }
             output.Add(input[^1]);
             return output;
+        }
+
+        private static List<CadPolylineEntity> BuildIntersectionArcCandidates(List<CadPolylineEntity> lines)
+        {
+            var arcs = new List<CadPolylineEntity>();
+            for (int i = 0; i < lines.Count; i++)
+            for (int j = i + 1; j < lines.Count; j++)
+            {
+                var a = lines[i]; var b = lines[j];
+                if (a.Points.Count < 2 || b.Points.Count < 2) continue;
+                var endsA = new[] { (P: a.Points[0], N: a.Points[1]), (P: a.Points[^1], N: a.Points[^2]) };
+                var endsB = new[] { (P: b.Points[0], N: b.Points[1]), (P: b.Points[^1], N: b.Points[^2]) };
+                double bestGap = 2.5;
+                ((double X,double Y) P,(double X,double Y) N) ea = default, eb = default;
+                foreach (var xa in endsA)
+                foreach (var xb in endsB)
+                {
+                    double gap = Math.Sqrt(Math.Pow(xa.P.X-xb.P.X,2)+Math.Pow(xa.P.Y-xb.P.Y,2));
+                    if (gap < bestGap) { bestGap=gap; ea=xa; eb=xb; }
+                }
+                if (bestGap >= 2.5) continue;
+
+                double ax=ea.N.X-ea.P.X, ay=ea.N.Y-ea.P.Y;
+                double bx=eb.N.X-eb.P.X, by=eb.N.Y-eb.P.Y;
+                double al=Math.Sqrt(ax*ax+ay*ay), bl=Math.Sqrt(bx*bx+by*by);
+                if (al < 1.25 || bl < 1.25) continue;
+                ax/=al; ay/=al; bx/=bl; by/=bl;
+                double dot=Math.Clamp(ax*bx+ay*by,-1,1);
+                double theta=Math.Acos(dot);
+                if (theta < Math.PI/4 || theta > 3*Math.PI/4) continue;
+
+                const double radius=1.0;
+                double tangent=radius/Math.Tan(theta/2);
+                if (tangent > Math.Min(al,bl)*0.75) continue;
+                double px=(ea.P.X+eb.P.X)*0.5, py=(ea.P.Y+eb.P.Y)*0.5;
+                double sx=ax+bx, sy=ay+by, sl=Math.Sqrt(sx*sx+sy*sy);
+                if (sl < 1e-6) continue;
+                double cx=px+(sx/sl)*(radius/Math.Sin(theta/2));
+                double cy=py+(sy/sl)*(radius/Math.Sin(theta/2));
+                double x1=px+ax*tangent, y1=py+ay*tangent;
+                double x2=px+bx*tangent, y2=py+by*tangent;
+                double start=Math.Atan2(y1-cy,x1-cx), finish=Math.Atan2(y2-cy,x2-cx);
+                double sweep=NormalizeAngle(finish-start);
+                if (Math.Abs(sweep) > Math.PI) continue;
+
+                var arc = new CadPolylineEntity
+                {
+                    LayerName = "Дороги_Бордюры_Дуги",
+                    NetworkType = "Автомобильная дорога",
+                    Material = "CURB_INTERSECTION_ARC",
+                    BlockName = OutputBlockName,
+                    FieldSemantics = $"CITY_TOPOLOGY|JUNCTION_FILLET|R_M={radius:F1}|REVIEW_CANDIDATE=1",
+                    WorkStatus = EngineeringWorkStatus.Existing,
+                    IsUserEdited = false
+                };
+                for (int k=0;k<=8;k++)
+                {
+                    double angle=start+sweep*k/8.0;
+                    arc.Points.Add((cx+radius*Math.Cos(angle),cy+radius*Math.Sin(angle)));
+                    arc.PointZ.Add(0);
+                }
+                arcs.Add(arc);
+            }
+            return arcs;
         }
 
         private static bool TryBuildSidewalkCandidate(CadPolylineEntity a, CadPolylineEntity b, out CadPolylineEntity polygon)
