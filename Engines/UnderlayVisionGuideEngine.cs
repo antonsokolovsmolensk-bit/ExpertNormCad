@@ -136,9 +136,9 @@ namespace ExpertNormCAD.Engines
         }
 
         /// <summary>
-        /// «▶ Плей»: берёт оцифрованные контуры космоса (RASTER_RAW_CONTOUR) и расставляет их по вашим полевым
-        /// пикетам: здания — последовательным обходом с посадкой вершин на пикеты, покрытия — замкнутым контуром
-        /// с дугами и запретом всплесков. Служебные контуры после этого удаляются.
+        /// Этап привязки: переносит принятые спутниковые контуры на геометрию полевых точек.
+        /// Классификаторы намеренно не читаются и не назначаются на этом этапе.
+        /// Исходные принятые контуры сохраняются как отдельный слой-источник.
         /// </summary>
         public static int ApplyRasterContoursToSurveyPoints(
             UnifiedProjectModel project,
@@ -146,7 +146,6 @@ namespace ExpertNormCAD.Engines
             double corridorM = 2.5,
             double snapRadiusM = 2.0)
         {
-            // В работу идут только те контуры, которые пользователь явно принял.
             var contours = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) &&
@@ -154,7 +153,6 @@ namespace ExpertNormCAD.Engines
                 .ToList();
 
             int made = 0;
-
             foreach (var contour in contours)
             {
                 var poly2D = contour.Points.Select(p => new Point2D(p.X, p.Y)).ToList();
@@ -162,40 +160,17 @@ namespace ExpertNormCAD.Engines
                     .Where(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), poly2D) <= corridorM)
                     .ToList();
 
-                string code = "СИТУАЦИЯ";
-                string layer = "Ситуация_Прочее";
-                string networkType = "Ситуация";
-                List<FieldSurveyPoint> matchingPickets = new();
-
-                if (nearPickets.Count > 0)
-                {
-                    var dominant = nearPickets
-                        .Select(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode))
-                        .GroupBy(info => info.NormalizedCode)
-                        .OrderByDescending(group => group.Count())
-                        .First().First();
-
-                    code = dominant.NormalizedCode;
-                    layer = dominant.LayerName;
-                    networkType = dominant.NetworkType;
-                    matchingPickets = nearPickets
-                        .Where(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode).NormalizedCode == code)
-                        .ToList();
-                }
-
-                // Геометрия не отбрасывается без пикетов. Если подходящие OTXF-точки есть,
-                // пытаемся посадить на них вершины для любого типа контура, не только здания.
+                // Геометрия использует координаты точек как опорные измерения,
+                // но не читает их коды и не выбирает тип объекта.
                 List<Point2D> result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
-                if (matchingPickets.Count > 0 && result.Count >= 4)
+                if (nearPickets.Count > 0 && result.Count >= 4)
                 {
-                    // Передаём открытый список вершин без повторной последней точки.
                     var openRing = result.Take(result.Count - 1).ToList();
                     var (snapped, _, snappedCount) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
                         openRing,
-                        matchingPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
+                        nearPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
                         corridorM,
                         snapRadiusM);
-
                     if (snapped.Count >= 4 && snappedCount > 0)
                         result = snapped;
                 }
@@ -206,45 +181,41 @@ namespace ExpertNormCAD.Engines
                 }
                 catch
                 {
-                    // Не теряем исходный принятый контур из-за неудачной попытки исправления топологии.
+                    // При неудачной коррекции сохраняем исходный спутниковый контур.
                     result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
                 }
-
                 if (result.Count < 4)
                     result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
 
                 var entity = new CadPolylineEntity
                 {
-                    LayerName = layer,
-                    NetworkType = networkType,
-                    Material = code,
-                    BlockName = "USER_STITCHED",
-                    FieldSemantics = $"PLAY|OPEN_RASTER->OTXF|PTS={nearPickets.Count}",
+                    LayerName = "РАСТР_ГЕОМЕТРИЯ_БЕЗ_КЛАССА",
+                    NetworkType = "Геометрия со спутника — ожидает классификации",
+                    Material = "RASTER_GEOMETRY",
+                    BlockName = "RASTER_GEOMETRY_PENDING_CLASSIFICATION",
+                    FieldSemantics = $"GEOMETRY|OPEN_RASTER->OTXF|PTS={nearPickets.Count}|SOURCE_LAYER={contour.LayerName}",
                     WorkStatus = EngineeringWorkStatus.Existing,
-                    IsUserEdited = true
+                    IsVisible = true
                 };
 
                 foreach (var point in result)
                 {
                     var nearest = nearPickets
-                        .OrderBy(sp => (sp.X - point.X) * (sp.X - point.X) + (sp.Y - point.Y) * (sp.Y - point.Y))
+                        .Select(sp => (Point: sp, Distance: SmartGeometryEngine.Distance(
+                            new Point2D(sp.X, sp.Y), point)))
+                        .OrderBy(x => x.Distance)
                         .FirstOrDefault();
 
-                    double z = 0.0;
-                    if (nearest != null)
-                    {
-                        double distance = Math.Sqrt(
-                            (nearest.X - point.X) * (nearest.X - point.X) +
-                            (nearest.Y - point.Y) * (nearest.Y - point.Y));
-                        if (distance <= snapRadiusM) z = nearest.Z;
-                    }
-
+                    double z = nearest.Point != null && nearest.Distance <= snapRadiusM
+                        ? nearest.Point.Z
+                        : 0.0;
                     entity.Points.Add((point.X, point.Y));
                     entity.PointZ.Add(z);
                 }
 
                 project.CadEntities.Add(entity);
-                project.CadEntities.Remove(contour);
+                // Помечаем источник как обработанный, но не удаляем его геометрию.
+                contour.BlockName = "RASTER_ACCEPTED_GEOMETRY_SNAPPED";
                 made++;
             }
 
@@ -252,10 +223,65 @@ namespace ExpertNormCAD.Engines
             {
                 project.RebuildLayerStatesFromEntities();
                 SessionBlackBoxLogger.Log("Машинное зрение",
-                    $"«Плей»: перенесено в рабочие слои {made} принятых контуров; без подходящих пикетов сохранено {contours.Count(c => !surveyPoints.Any(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), c.Points.Select(p => new Point2D(p.X, p.Y)).ToList()) <= corridorM))}.");
+                    $"Привязка геометрии: создано {made} независимых полигонов без классификации; исходные спутниковые контуры сохранены.");
+            }
+            return made;
+        }
+
+        /// <summary>
+        /// Отдельный этап классификации: передаёт полигону код по расположенным рядом
+        /// съёмочным точкам. Не меняет координаты и не сливает геометрию.
+        /// </summary>
+        public static int ClassifyRasterGeometryFromSurveyPoints(
+            UnifiedProjectModel project,
+            IReadOnlyList<FieldSurveyPoint> surveyPoints,
+            double corridorM = 2.5,
+            double minimumDominantShare = 0.60)
+        {
+            var pending = project.CadEntities
+                .Where(e => string.Equals(e.Material, "RASTER_GEOMETRY", StringComparison.Ordinal) &&
+                            string.Equals(e.BlockName, "RASTER_GEOMETRY_PENDING_CLASSIFICATION", StringComparison.Ordinal) &&
+                            e.Points.Count >= 4)
+                .ToList();
+
+            int classified = 0;
+            foreach (var polygon in pending)
+            {
+                var ring = polygon.Points.Select(p => new Point2D(p.X, p.Y)).ToList();
+                var nearby = surveyPoints
+                    .Where(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), ring) <= corridorM)
+                    .Select(sp => (Point: sp, Info: FieldCodeDictionaryEngine.ClassifyCode(sp.RawCode)))
+                    .Where(x => !string.IsNullOrWhiteSpace(x.Info.NormalizedCode))
+                    .ToList();
+
+                if (nearby.Count == 0) continue;
+
+                var groups = nearby
+                    .GroupBy(x => x.Info.NormalizedCode, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new { Code = g.Key, Count = g.Count(), Info = g.First().Info })
+                    .OrderByDescending(g => g.Count)
+                    .ToList();
+
+                double share = groups[0].Count / (double)nearby.Count;
+                // При равных/конфликтующих кодах не угадываем тип: полигон остаётся ожидающим.
+                if (share < minimumDominantShare) continue;
+
+                polygon.LayerName = groups[0].Info.LayerName;
+                polygon.NetworkType = groups[0].Info.NetworkType;
+                polygon.Material = groups[0].Info.NormalizedCode;
+                polygon.BlockName = "USER_STITCHED";
+                polygon.FieldSemantics = (polygon.FieldSemantics ?? string.Empty) +
+                    $"|CLASSIFIED_FROM_SURVEY|CODE={groups[0].Info.NormalizedCode}|PTS={nearby.Count}|SHARE={share:F2}";
+                classified++;
             }
 
-            return made;
+            if (classified > 0)
+            {
+                project.RebuildLayerStatesFromEntities();
+                SessionBlackBoxLogger.Log("Машинное зрение",
+                    $"Классификация по съёмочным точкам: присвоено классификаторов {classified}; геометрия полигонов не изменялась.");
+            }
+            return classified;
         }
 
                 private static double ContourDistanceM((double WX, double WY) a, (double WX, double WY) b) =>
