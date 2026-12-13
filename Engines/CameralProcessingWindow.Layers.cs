@@ -241,9 +241,12 @@ namespace ExpertNormCAD
             // 4. Выделение линии схемы или планшета
             CadPolylineEntity? closest = null;
             double bestD = 12.0;
+            var hiddenLayers = new HashSet<string>(
+                _project.LayerStates.Where(layer => !layer.IsVisible).Select(layer => layer.LayerName),
+                StringComparer.OrdinalIgnoreCase);
             foreach (var ent in _project.CadEntities)
             {
-                if (ent.Points.Count < 2) continue;
+                if (ent.Points.Count < 2 || !ent.IsVisible || hiddenLayers.Contains(ent.LayerName)) continue;
                 if (ent.LayerName.StartsWith("[Планшет_Адм]") && !ShowTabletsLayer) continue;
 
                 for (int i = 1; i < ent.Points.Count; i++)
