@@ -197,7 +197,7 @@ namespace ExpertNormCAD.Engines
             AppUpdateManifest manifest)
         {
 
-            string zipPath;
+            string zipPath = string.Empty;
             bool downloadedFromGitHub = !string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl);
             bool isDelta = false;
             var filesToDelete = new List<string>();
