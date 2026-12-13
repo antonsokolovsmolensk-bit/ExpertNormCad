@@ -949,11 +949,9 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            // Удаляем только предыдущие временные результаты этапа 4.
-            // Подтверждённая зелень и вся исходная геометрия остаются нетронутыми.
-            project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, vegetationTempBlock, StringComparison.Ordinal));
-
+            // Новые кандидаты сначала строятся отдельно. Старый временный результат
+            // заменяется только после успешного завершения анализа (без частичной потери данных).
+            var newCandidates = new List<CadPolylineEntity>();
             int added = 0;
             int evaluated = 0;
             int skippedByOverlay = 0;
@@ -1056,12 +1054,16 @@ namespace ExpertNormCAD.Engines
                         candidate.Points.Add((point.X, point.Y));
                         candidate.PointZ.Add(0.0);
                     }
-                    project.CadEntities.Add(candidate);
+                    newCandidates.Add(candidate);
                     added++;
                 }
             }
 
-            if (added > 0 || skippedByOverlay > 0)
+            // Commit результатов этапа 4 атомарно относительно списка CAD-сущностей.
+            int removedTemporary = project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, vegetationTempBlock, StringComparison.Ordinal));
+            project.CadEntities.AddRange(newCandidates);
+            if (added > 0 || removedTemporary > 0)
                 project.RebuildLayerStatesFromEntities();
 
             string summary =
