@@ -1,0 +1,261 @@
+using ExpertNormCAD.Engines;
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+
+namespace ExpertNormCAD
+{
+    public sealed class SurfaceObservationRow
+    {
+        public double X { get; init; }
+        public double Y { get; init; }
+        public double Z { get; init; }
+        public SurfacePointClass Class { get; set; } = SurfacePointClass.Unknown;
+        public string Source { get; init; } = string.Empty;
+
+        public SurfaceObservation ToObservation() => new(X, Y, Z, Class, Source);
+    }
+
+    /// <summary>
+    /// Additive DSM/DTM workspace. It works on copied observations and never edits the
+    /// active CAD project or its source files.
+    /// </summary>
+    public partial class SurfaceWorkspaceWindow : Window
+    {
+        public ObservableCollection<SurfaceObservationRow> Rows { get; } = new();
+        public IReadOnlyList<SurfacePointClass> ClassOptions { get; } =
+            new[] { SurfacePointClass.Unknown, SurfacePointClass.Ground, SurfacePointClass.AboveGround };
+
+        private DsmDtmBuildResult? _result;
+        private SurfaceRaster? _externalReference;
+
+        public SurfaceWorkspaceWindow(IEnumerable<SurfaceObservation>? projectObservations = null)
+        {
+            InitializeComponent();
+            DataContext = this;
+            if (projectObservations != null)
+                AddObservations(projectObservations);
+            UpdateCounts();
+        }
+
+        private void AddObservations(IEnumerable<SurfaceObservation> observations)
+        {
+            foreach (var p in observations)
+            {
+                if (!double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)) continue;
+                Rows.Add(new SurfaceObservationRow
+                {
+                    X = p.X, Y = p.Y, Z = p.Z,
+                    Class = p.Class, Source = p.Source
+                });
+            }
+            _result = null;
+            UpdateCounts();
+        }
+
+        private void AddProjectPoints_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Этот набор формируется из активного проекта; используйте импорт XYZ/CSV или закройте окно и откройте его из проекта.",
+                Filter = "Файлы XYZ/CSV|*.xyz;*.csv;*.txt|Все файлы|*.*"
+            };
+            MessageBox.Show("Точки активного проекта передаются в это окно при его открытии. Чтобы добавить ещё один чертёж, сначала загрузите его в основной проект, затем откройте рабочую поверхность заново. Для отдельного облака используйте «XYZ / CSV».",
+                "Точки текущего проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        private void ImportPoints_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Добавить высотные точки",
+                Filter = "XYZ / CSV / TXT|*.xyz;*.csv;*.txt|Все файлы|*.*",
+                Multiselect = true
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                foreach (string file in dlg.FileNames)
+                    AddObservations(DsmDtmEngine.ReadXyzCsv(file));
+                ProgressText.Text = $"Добавлено файлов: {dlg.FileNames.Length}. Проверьте классы и систему координат.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Ошибка импорта точек", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void ImportDem_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Загрузить внешнюю высотную поверхность",
+                Filter = "ESRI ASCII Grid (*.asc)|*.asc|Все файлы|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                _externalReference = SurfaceRaster.ReadEsriAscii(dlg.FileName);
+                int valid = 0;
+                foreach (double z in _externalReference.Values)
+                    if (double.IsFinite(z) && z != _externalReference.NoDataValue) valid++;
+                ExternalDemInfo.Text =
+                    $"Внешний DEM загружен отдельно: {Path.GetFileName(dlg.FileName)}; " +
+                    $"{_externalReference.Columns}×{_externalReference.Rows} ячеек; " +
+                    $"валидных: {valid:N0}; шаг {_externalReference.CellSize:G} м. " +
+                    "Перед сравнением проверьте CRS и высотный датум. Поверхность не смешивалась с точками.";
+                ProgressText.Text = "Внешний DEM загружен как контрольный слой, без автоматического слияния.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Ошибка чтения DEM", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void ClassifySelected(SurfacePointClass pointClass)
+        {
+            foreach (var row in PointsGrid.SelectedItems.OfType<SurfaceObservationRow>())
+                row.Class = pointClass;
+            PointsGrid.Items.Refresh();
+            _result = null;
+            UpdateCounts();
+        }
+
+        private void ClassifyGround_Click(object sender, RoutedEventArgs e) => ClassifySelected(SurfacePointClass.Ground);
+        private void ClassifyAbove_Click(object sender, RoutedEventArgs e) => ClassifySelected(SurfacePointClass.AboveGround);
+        private void ClassifyUnknown_Click(object sender, RoutedEventArgs e) => ClassifySelected(SurfacePointClass.Unknown);
+
+        private void RemoveSelected_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = PointsGrid.SelectedItems.OfType<SurfaceObservationRow>().ToList();
+            foreach (var row in selected) Rows.Remove(row);
+            _result = null;
+            UpdateCounts();
+            ProgressText.Text = $"Из временного набора удалено точек: {selected.Count}. Исходный проект не изменён.";
+        }
+
+        private async void Build_Click(object sender, RoutedEventArgs e)
+        {
+            if (Rows.Count < 3)
+            {
+                MessageBox.Show("Для построения требуется минимум три высотные точки.", "DSM / DTM",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                var options = new SurfaceGridOptions(
+                    CellSize: ReadPositive(CellSizeBox.Text, "Размер ячейки"),
+                    SearchRadius: ReadPositive(SearchRadiusBox.Text, "Радиус поиска"),
+                    SpikeRadius: ReadNonNegative(SpikeRadiusBox.Text, "Радиус выброса"),
+                    SpikeThreshold: ReadNonNegative(SpikeThresholdBox.Text, "Порог выброса"),
+                    MinimumNeighbours: 3);
+                var snapshot = Rows.Select(r => r.ToObservation()).ToList();
+                ProgressText.Text = "Запуск построения. Исходные точки остаются в списке...";
+                var progress = new Progress<string>(message => ProgressText.Text = message);
+                var result = await Task.Run(() => DsmDtmEngine.Build(snapshot, options, progress));
+                _result = result;
+                ProgressText.Text = result.Dtm == null
+                    ? "DSM построена. DTM не построена: недостаточно точек с явно заданным классом Ground."
+                    : "DSM и DTM построены. Проверьте число выбросов и NoData перед использованием.";
+                SummaryText.Text =
+                    $"Исходных точек: {result.Original.Count:N0} | " +
+                    $"Ground: {result.GroundPointCount:N0} | AboveGround: {result.AboveGroundPointCount:N0} | " +
+                    $"Unknown: {result.UnclassifiedPointCount:N0} | Подозрительных выбросов: {result.SuspectedOutliers.Count:N0} | " +
+                    $"DSM: {Describe(result.Dsm)} | DTM: {Describe(result.Dtm)}";
+            }
+            catch (Exception ex)
+            {
+                ProgressText.Text = "Построение остановлено: " + ex.Message;
+                MessageBox.Show(ex.Message, "Не удалось построить поверхность", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private static string Describe(SurfaceRaster? raster) =>
+            raster == null ? "нет" : $"{raster.Columns}×{raster.Rows} ячеек";
+
+        private static double ReadPositive(string text, string label)
+        {
+            double value = ReadNumber(text, label);
+            if (value <= 0) throw new ArgumentException($"{label}: значение должно быть больше нуля.");
+            return value;
+        }
+
+        private static double ReadNonNegative(string text, string label)
+        {
+            double value = ReadNumber(text, label);
+            if (value < 0) throw new ArgumentException($"{label}: значение не может быть отрицательным.");
+            return value;
+        }
+
+        private static double ReadNumber(string text, string label)
+        {
+            if (!double.TryParse(text.Trim().Replace(',', '.'), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out double value) || !double.IsFinite(value))
+                throw new ArgumentException($"{label}: введите корректное число.");
+            return value;
+        }
+
+        private void ExportRaster(SurfaceRaster? raster, string title, string fileName)
+        {
+            if (raster == null)
+            {
+                MessageBox.Show("Эта поверхность ещё не построена.", title, MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var dlg = new SaveFileDialog { Title = title, Filter = "ESRI ASCII Grid (*.asc)|*.asc", FileName = fileName };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                raster.WriteEsriAscii(dlg.FileName);
+                ProgressText.Text = $"Экспортировано: {dlg.FileName}";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Ошибка экспорта", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void ExportDsm_Click(object sender, RoutedEventArgs e) => ExportRaster(_result?.Dsm, "Экспорт DSM", "DSM.asc");
+        private void ExportDtm_Click(object sender, RoutedEventArgs e) => ExportRaster(_result?.Dtm, "Экспорт DTM", "DTM.asc");
+
+        private void ExportOutliers_Click(object sender, RoutedEventArgs e)
+        {
+            if (_result == null)
+            {
+                MessageBox.Show("Сначала постройте поверхность и выполните проверку выбросов.", "Экспорт выбросов",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var dlg = new SaveFileDialog { Title = "Сохранить подозрительные точки", Filter = "CSV (*.csv)|*.csv", FileName = "Surface_outliers.csv" };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                using var writer = new StreamWriter(dlg.FileName, false, new System.Text.UTF8Encoding(true));
+                writer.WriteLine("X;Y;Z;Class;Source");
+                foreach (var p in _result.SuspectedOutliers)
+                    writer.WriteLine($"{p.X.ToString("R", CultureInfo.InvariantCulture)};{p.Y.ToString("R", CultureInfo.InvariantCulture)};{p.Z.ToString("R", CultureInfo.InvariantCulture)};{p.Class};\"{(p.Source ?? string.Empty).Replace("\"", "\"\"")}\"");
+                ProgressText.Text = $"Выбросы сохранены отдельно: {_result.SuspectedOutliers.Count:N0} шт.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Ошибка экспорта выбросов", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void UpdateCounts()
+        {
+            int ground = Rows.Count(p => p.Class == SurfacePointClass.Ground);
+            int above = Rows.Count(p => p.Class == SurfacePointClass.AboveGround);
+            int unknown = Rows.Count - ground - above;
+            SummaryText.Text = $"Точек: {Rows.Count:N0} | Ground: {ground:N0} | AboveGround: {above:N0} | Unknown: {unknown:N0} | DSM: не построена | DTM: не построена";
+        }
+    }
+}
