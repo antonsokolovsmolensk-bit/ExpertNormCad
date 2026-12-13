@@ -140,19 +140,29 @@ namespace ExpertNormCAD.Engines
         public static SurfacePointClass SuggestClassFromSource(string? source)
         {
             string s = (source ?? string.Empty).ToLowerInvariant();
+            // Common object layers that represent an above-ground structure or object.
+            // Keep retaining walls, curbs, drainage, manholes and stairs Unknown: their
+            // surveyed Z may refer to a top, bottom or structural edge, not terrain.
             string[] above =
             {
                 "здан", "строен", "кровл", "крыша", "дерев", "кустар", "раститель",
                 "крон", "автомоб", "машин", "огражден", "roof", "building", "tree",
-                "vegetation", "fence", "vehicle"
+                "vegetation", "fence", "vehicle", "гараж", "мет.павил", "опора",
+                "мет.конт", "отбойн", "ворот", "шлагб", "дор.зн"
             };
             if (above.Any(s.Contains)) return SurfacePointClass.AboveGround;
 
+            // Survey abbreviations confirmed in the 1,212-point field DXF:
+            // spot elevations, asphalt, soil road, slope top/toe, concrete, rubble.
+            // These are terrain observations; breakline geometry is still a separate
+            // constraint and is not implied by this classification.
             string[] ground =
             {
                 "отметк", "высот", "рельеф", "земля", "грунт", "асфальт", "дорог",
                 "проезд", "плитк", "тротуар", "бетон", "покрыт", "мощен",
-                "elevation", "terrain", "ground", "asphalt", "road", "paving", "concrete"
+                "elevation", "terrain", "ground", "asphalt", "road", "paving", "concrete",
+                "отм", "асф", "дор.грун", "подошва", "откос", "бет.площ",
+                "бет.плит", "щебен", "вал.асф"
             };
             if (ground.Any(s.Contains)) return SurfacePointClass.Ground;
 
