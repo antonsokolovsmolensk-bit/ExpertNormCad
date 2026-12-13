@@ -9338,7 +9338,7 @@ namespace ExpertNormCAD
             var centerWgs = GeoAndRasterEngine.Msk25ToWgs84((worldLeft + worldRight) * 0.5, (worldTop + worldBottom) * 0.5);
             if (double.IsNaN(centerWgs.Lat) || centerWgs.Lat < -85 || centerWgs.Lat > 85) return;
             double metersPerPixel = 1.0 / Math.Max(0.0001, _zoom);
-            int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 21);
+            int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 23);
             var topLeftWgs = GeoAndRasterEngine.Msk25ToWgs84(worldLeft, worldTop);
             var botRightWgs = GeoAndRasterEngine.Msk25ToWgs84(worldRight, worldBottom);
             var tMin = GeoAndRasterEngine.LatLonToTile(topLeftWgs.Lat, topLeftWgs.Lon, zoom);
@@ -9371,23 +9371,30 @@ namespace ExpertNormCAD
                         (float)(Math.Max(s1.SX, s2.SX) + seamOverlapPx),
                         (float)(Math.Max(s1.SY, s2.SY) + seamOverlapPx));
 
-                    // Подстилаем фрагмент родительского тайла. Если детальный тайл
-                    // ещё загружается или содержит прозрачные края, чёрный фон не появится.
-                    if (zoom > 10)
+                    // Ищем ближайший доступный родительский тайл, а не только zoom-1.
+                    // Так при недоступности Z22/Z23 или отдельного тайла Z21 не остаются
+                    // чёрные полосы: используем соответствующий фрагмент ближайшего предка.
+                    for (int fallbackZoom = zoom - 1; fallbackZoom >= 10; fallbackZoom--)
                     {
-                        var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                        int delta = zoom - fallbackZoom;
+                        int divisor = 1 << delta;
+                        var parent = GeoAndRasterEngine.GetSatelliteTile(fallbackZoom, tx / divisor, ty / divisor,
                             () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
-                        if (parent != null)
-                        {
-                            int halfW = Math.Max(1, parent.Width / 2);
-                            int halfH = Math.Max(1, parent.Height / 2);
-                            int sx = (tx & 1) * halfW;
-                            int sy = (ty & 1) * halfH;
-                            var src = new SKRect(sx, sy,
-                                Math.Min(parent.Width, sx + halfW),
-                                Math.Min(parent.Height, sy + halfH));
-                            canvas.DrawBitmap(parent, src, tileRect);
-                        }
+                        if (parent == null) continue;
+
+                        int cropW = Math.Max(1, parent.Width / divisor);
+                        int cropH = Math.Max(1, parent.Height / divisor);
+                        int sx = (tx % divisor) * cropW;
+                        int sy = (ty % divisor) * cropH;
+                        var src = new SKRect(
+                            Math.Clamp(sx, 0, parent.Width - 1),
+                            Math.Clamp(sy, 0, parent.Height - 1),
+                            Math.Clamp(sx + cropW, 1, parent.Width),
+                            Math.Clamp(sy + cropH, 1, parent.Height));
+                        if (src.Width <= 0 || src.Height <= 0) continue;
+
+                        canvas.DrawBitmap(parent, src, tileRect);
+                        break;
                     }
 
                     // Детальный тайл закрывает родительский там, где он загружен.
