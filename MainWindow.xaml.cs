@@ -941,7 +941,8 @@ namespace ExpertNormCAD
             {
                 var pending = _project.CadEntities
                     .Where(e => string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
-                                (e.FieldSemantics ?? string.Empty).Contains("STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal))
+                                ((e.FieldSemantics ?? string.Empty).Contains("STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal) ||
+                                 (e.FieldSemantics ?? string.Empty).Contains("STAGE3=MANUAL_REVIEW", StringComparison.Ordinal)))
                     .ToList();
                 if (pending.Count == 0)
                 {
@@ -10095,6 +10096,7 @@ namespace ExpertNormCAD
                                               Math.Pow(_draftPoints[i].Y - _draftPoints[i - 1].Y, 2));
                     bool stage3Manual = _isStage3ManualDrawMode;
                     _project.CadEntities.Add(newEnt); _project.RebuildLayerStatesFromEntities(); FilterLayersList();
+                    _selectionSet.Clear();
                     _selectedEntity = newEnt; ShowEntityBanner(newEnt); _draftPoints.Clear(); _toolMode = CanvasToolMode.None;
                     _isStage3ManualDrawMode = false;
                     CadCanvas.InvalidateVisual();
