@@ -10057,19 +10057,69 @@ namespace ExpertNormCAD
 
         private CadPolylineEntity? FindClosestEntity(IEnumerable<CadPolylineEntity> entities, float sx, float sy, double maxDist)
         {
-            CadPolylineEntity? best = null; double bestDist = maxDist;
+            CadPolylineEntity? best = null;
+            double bestDist = maxDist;
+            CadPolylineEntity? containingPolygon = null;
+            double smallestContainingArea = double.PositiveInfinity;
+
             foreach (var ent in entities)
             {
+                if (ent.Points.Count < 2) continue;
                 double depth = GetEntityDepthMeters(ent);
-                for (int i = 0; i < ent.Points.Count - 1; i++)
+                var screenPoints = new List<(double X, double Y)>(ent.Points.Count);
+                for (int i = 0; i < ent.Points.Count; i++)
                 {
-                    var p1 = WorldToScreen(ent.Points[i].X, ent.Points[i].Y, GetVertexGroundZ(ent, i) - depth);
-                    var p2 = WorldToScreen(ent.Points[i + 1].X, ent.Points[i + 1].Y, GetVertexGroundZ(ent, i + 1) - depth);
-                    double d = DistancePointToSegment(sx, sy, p1.SX, p1.SY, p2.SX, p2.SY);
+                    var p = WorldToScreen(ent.Points[i].X, ent.Points[i].Y,
+                        GetVertexGroundZ(ent, i) - depth);
+                    screenPoints.Add((p.SX, p.SY));
+                }
+
+                // Замкнутые площадные объекты выбираются кликом внутрь контура,
+                // а не только попаданием точно в тонкую линию границы.
+                bool closed = screenPoints.Count >= 4 &&
+                    Math.Abs(screenPoints[0].X - screenPoints[^1].X) <= 1.5 &&
+                    Math.Abs(screenPoints[0].Y - screenPoints[^1].Y) <= 1.5;
+                if (closed && IsPointInsideScreenPolygon(sx, sy, screenPoints))
+                {
+                    double area = 0.0;
+                    for (int i = 0; i < screenPoints.Count - 1; i++)
+                        area += screenPoints[i].X * screenPoints[i + 1].Y -
+                                screenPoints[i + 1].X * screenPoints[i].Y;
+                    area = Math.Abs(area) * 0.5;
+                    if (area < smallestContainingArea)
+                    {
+                        smallestContainingArea = area;
+                        containingPolygon = ent;
+                    }
+                    continue;
+                }
+
+                for (int i = 0; i < screenPoints.Count - 1; i++)
+                {
+                    double d = DistancePointToSegment(sx, sy,
+                        screenPoints[i].X, screenPoints[i].Y,
+                        screenPoints[i + 1].X, screenPoints[i + 1].Y);
                     if (d < bestDist) { bestDist = d; best = ent; }
                 }
             }
-            return best;
+
+            return containingPolygon ?? best;
+        }
+
+        private static bool IsPointInsideScreenPolygon(
+            double x, double y, IReadOnlyList<(double X, double Y)> polygon)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                var a = polygon[i];
+                var b = polygon[j];
+                bool crosses = (a.Y > y) != (b.Y > y);
+                if (crosses && x < (b.X - a.X) * (y - a.Y) /
+                    ((b.Y - a.Y) == 0.0 ? 1e-12 : (b.Y - a.Y)) + a.X)
+                    inside = !inside;
+            }
+            return inside;
         }
 
         private static double DistancePointToSegment(double px, double py, double x1, double y1, double x2, double y2)
