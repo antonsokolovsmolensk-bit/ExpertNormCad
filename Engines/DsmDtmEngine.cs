@@ -1,0 +1,258 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+namespace ExpertNormCAD.Engines
+{
+    /// <summary>Semantic class of an elevation observation. Unknown is never assumed to be ground.</summary>
+    public enum SurfacePointClass { Unknown = 0, Ground = 1, AboveGround = 2 }
+
+    public sealed record SurfaceObservation(double X, double Y, double Z,
+        SurfacePointClass Class = SurfacePointClass.Unknown, string Source = "");
+
+    public sealed record SurfaceGridOptions(double CellSize = 1.0, double SearchRadius = 3.0,
+        double SpikeRadius = 2.0, double SpikeThreshold = 3.0, int MinimumNeighbours = 3);
+
+    public sealed class SurfaceRaster
+    {
+        public int Columns { get; }
+        public int Rows { get; }
+        public double XllCorner { get; }
+        public double YllCorner { get; }
+        public double CellSize { get; }
+        public double NoDataValue { get; }
+        public double[,] Values { get; }
+
+        public SurfaceRaster(int columns, int rows, double xllCorner, double yllCorner,
+            double cellSize, double noDataValue = -9999)
+        {
+            if (columns < 1 || rows < 1 || !double.IsFinite(cellSize) || cellSize <= 0)
+                throw new ArgumentOutOfRangeException(nameof(cellSize), "Размеры растра и ячейки должны быть положительными.");
+            if ((long)columns * rows > 25_000_000)
+                throw new InvalidDataException("Растр превышает ограничение 25 млн ячеек.");
+            Columns = columns; Rows = rows; XllCorner = xllCorner; YllCorner = yllCorner;
+            CellSize = cellSize; NoDataValue = noDataValue;
+            Values = new double[rows, columns];
+            for (int r = 0; r < rows; r++)
+                for (int c = 0; c < columns; c++) Values[r, c] = noDataValue;
+        }
+
+        public bool TrySample(double x, double y, out double z)
+        {
+            double cf = (x - XllCorner) / CellSize - 0.5;
+            double rf = (YllCorner + Rows * CellSize - y) / CellSize - 0.5;
+            int c0 = (int)Math.Floor(cf), r0 = (int)Math.Floor(rf);
+            double tx = cf - c0, ty = rf - r0, sum = 0, weights = 0;
+            for (int dr = 0; dr <= 1; dr++)
+            for (int dc = 0; dc <= 1; dc++)
+            {
+                int rr = r0 + dr, cc = c0 + dc;
+                if (rr < 0 || rr >= Rows || cc < 0 || cc >= Columns) continue;
+                double v = Values[rr, cc];
+                if (!double.IsFinite(v) || v == NoDataValue) continue;
+                double w = (dc == 0 ? 1 - tx : tx) * (dr == 0 ? 1 - ty : ty);
+                if (w <= 0) continue;
+                sum += v * w; weights += w;
+            }
+            z = weights > 0 ? sum / weights : double.NaN;
+            return weights > 0;
+        }
+
+        public static SurfaceRaster ReadEsriAscii(string path)
+        {
+            using var reader = new StreamReader(path);
+            var h = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < 6; i++)
+            {
+                string? line = reader.ReadLine();
+                if (line == null) throw new InvalidDataException("Заголовок ESRI ASCII Grid оборван.");
+                var p = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length < 2 || !double.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+                    throw new InvalidDataException("Некорректная строка заголовка: " + line);
+                h[p[0]] = v;
+            }
+            int cols = checked((int)h["ncols"]), rows = checked((int)h["nrows"]);
+            double cell = h["cellsize"], nodata = h.GetValueOrDefault("NODATA_value", -9999);
+            double xll = h.TryGetValue("xllcorner", out var x) ? x : h["xllcenter"] - cell / 2;
+            double yll = h.TryGetValue("yllcorner", out var y) ? y : h["yllcenter"] - cell / 2;
+            var grid = new SurfaceRaster(cols, rows, xll, yll, cell, nodata);
+            for (int row = 0; row < rows; row++)
+            {
+                string? line = reader.ReadLine();
+                if (line == null) throw new InvalidDataException("В файле отсутствуют строки значений высот.");
+                var values = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (values.Length != cols) throw new InvalidDataException($"В строке {row + 1} ожидалось {cols} значений.");
+                for (int col = 0; col < cols; col++)
+                {
+                    if (!double.TryParse(values[col], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
+                        throw new InvalidDataException($"Некорректная высота: строка {row + 1}, столбец {col + 1}.");
+                    grid.Values[row, col] = z;
+                }
+            }
+            return grid;
+        }
+
+        public void WriteEsriAscii(string path)
+        {
+            using var w = new StreamWriter(path, false);
+            w.WriteLine($"ncols {Columns}");
+            w.WriteLine($"nrows {Rows}");
+            w.WriteLine($"xllcorner {XllCorner.ToString("R", CultureInfo.InvariantCulture)}");
+            w.WriteLine($"yllcorner {YllCorner.ToString("R", CultureInfo.InvariantCulture)}");
+            w.WriteLine($"cellsize {CellSize.ToString("R", CultureInfo.InvariantCulture)}");
+            w.WriteLine($"NODATA_value {NoDataValue.ToString("R", CultureInfo.InvariantCulture)}");
+            for (int r = 0; r < Rows; r++)
+            {
+                var row = new string[Columns];
+                for (int c = 0; c < Columns; c++) row[c] = Values[r, c].ToString("R", CultureInfo.InvariantCulture);
+                w.WriteLine(string.Join(" ", row));
+            }
+        }
+    }
+
+    public sealed class DsmDtmBuildResult
+    {
+        public IReadOnlyList<SurfaceObservation> Original { get; init; } = Array.Empty<SurfaceObservation>();
+        public IReadOnlyList<SurfaceObservation> SuspectedOutliers { get; init; } = Array.Empty<SurfaceObservation>();
+        public SurfaceRaster? Dsm { get; init; }
+        public SurfaceRaster? Dtm { get; init; }
+        public int GroundPointCount { get; init; }
+        public int AboveGroundPointCount { get; init; }
+        public int UnclassifiedPointCount { get; init; }
+        public string CoordinateWarning { get; init; } = "Перед построением проверьте единую проекцию XY и высотную систему Z.";
+    }
+
+    /// <summary>
+    /// First-stage DSM/DTM builder. DSM uses all accepted observations; DTM only explicitly
+    /// classified ground observations. Unknown observations are not silently treated as ground.
+    /// </summary>
+    public static class DsmDtmEngine
+    {
+        public static IReadOnlyList<SurfaceObservation> ReadXyzCsv(string path)
+        {
+            var points = new List<SurfaceObservation>();
+            foreach (string raw in File.ReadLines(path))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                char sep = line.Contains(';') ? ';' : line.Contains(',') ? ',' : ' ';
+                var p = line.Split(sep, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length < 3 || !Num(p[0], out double x) || !Num(p[1], out double y) || !Num(p[2], out double z))
+                    continue; // header rows are allowed
+                SurfacePointClass cls = p.Length > 3 ? ParseClass(p[3]) : SurfacePointClass.Unknown;
+                if (double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z))
+                    points.Add(new SurfaceObservation(x, y, z, cls, Path.GetFileName(path)));
+            }
+            if (points.Count == 0) throw new InvalidDataException("Не найдены корректные строки XYZ (X,Y,Z).");
+            return points;
+        }
+
+        public static DsmDtmBuildResult Build(IEnumerable<SurfaceObservation> source,
+            SurfaceGridOptions? options = null, IProgress<string>? progress = null)
+        {
+            options ??= new SurfaceGridOptions();
+            Validate(options);
+            var original = source.Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z)).ToList();
+            if (original.Count < 3) throw new InvalidOperationException("Для построения поверхности требуется минимум три высотные точки.");
+            progress?.Report("Проверка локальных выбросов; исходные точки сохраняются...");
+            var suspects = FindSuspectedOutliers(original, options);
+            var suspectSet = new HashSet<SurfaceObservation>(suspects);
+            var accepted = original.Where(p => !suspectSet.Contains(p)).ToList();
+            progress?.Report("Построение DSM по всем классам высотных точек...");
+            var dsm = BuildGrid(accepted, options);
+            var ground = accepted.Where(p => p.Class == SurfacePointClass.Ground).ToList();
+            SurfaceRaster? dtm = null;
+            if (ground.Count >= 3)
+            {
+                progress?.Report("Построение DTM только по точкам, явно отмеченным как грунт...");
+                dtm = BuildGrid(ground, options);
+            }
+            else progress?.Report("Недостаточно классифицированных грунтовых точек: DTM пока не строится.");
+            return new DsmDtmBuildResult
+            {
+                Original = original, SuspectedOutliers = suspects, Dsm = dsm, Dtm = dtm,
+                GroundPointCount = ground.Count,
+                AboveGroundPointCount = accepted.Count(p => p.Class == SurfacePointClass.AboveGround),
+                UnclassifiedPointCount = accepted.Count(p => p.Class == SurfacePointClass.Unknown)
+            };
+        }
+
+        private static SurfaceRaster BuildGrid(IReadOnlyList<SurfaceObservation> points, SurfaceGridOptions o)
+        {
+            double minX = points.Min(p => p.X), maxX = points.Max(p => p.X);
+            double minY = points.Min(p => p.Y), maxY = points.Max(p => p.Y);
+            double x0 = Math.Floor(minX / o.CellSize) * o.CellSize;
+            double y0 = Math.Floor(minY / o.CellSize) * o.CellSize;
+            int cols = Math.Max(1, checked((int)Math.Ceiling((maxX - x0) / o.CellSize)));
+            int rows = Math.Max(1, checked((int)Math.Ceiling((maxY - y0) / o.CellSize)));
+            var grid = new SurfaceRaster(cols, rows, x0, y0, o.CellSize);
+            double radius2 = o.SearchRadius * o.SearchRadius;
+            // Spatial buckets avoid scanning the complete point cloud for every raster cell.
+            var buckets = points.GroupBy(p => ((int)Math.Floor(p.X / o.SearchRadius), (int)Math.Floor(p.Y / o.SearchRadius)))
+                .ToDictionary(g => g.Key, g => g.ToArray());
+            for (int r = 0; r < rows; r++)
+            {
+                double y = y0 + (rows - r - 0.5) * o.CellSize;
+                for (int c = 0; c < cols; c++)
+                {
+                    double x = x0 + (c + 0.5) * o.CellSize;
+                    int bx = (int)Math.Floor(x / o.SearchRadius), by = (int)Math.Floor(y / o.SearchRadius);
+                    double sum = 0, weights = 0;
+                    for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (!buckets.TryGetValue((bx + dx, by + dy), out var candidates)) continue;
+                        foreach (var p in candidates)
+                        {
+                            double ex = p.X - x, ny = p.Y - y, d2 = ex * ex + ny * ny;
+                            if (d2 > radius2) continue;
+                            double w = 1.0 / Math.Max(d2, 0.0001);
+                            sum += p.Z * w; weights += w;
+                        }
+                    }
+                    if (weights > 0) grid.Values[r, c] = sum / weights;
+                }
+            }
+            return grid;
+        }
+
+        private static List<SurfaceObservation> FindSuspectedOutliers(List<SurfaceObservation> points, SurfaceGridOptions o)
+        {
+            var suspects = new List<SurfaceObservation>();
+            if (o.SpikeRadius <= 0 || o.SpikeThreshold <= 0 || points.Count < 7) return suspects;
+            double r2 = o.SpikeRadius * o.SpikeRadius;
+            foreach (var p in points)
+            {
+                // Compare only within the same semantic class; don't reject roofs against ground.
+                var neighbours = points.Where(q => q != p && q.Class == p.Class &&
+                    (q.X - p.X) * (q.X - p.X) + (q.Y - p.Y) * (q.Y - p.Y) <= r2)
+                    .Select(q => q.Z).OrderBy(z => z).ToArray();
+                if (neighbours.Length < Math.Max(3, o.MinimumNeighbours)) continue;
+                double median = neighbours[neighbours.Length / 2];
+                if (Math.Abs(p.Z - median) > o.SpikeThreshold) suspects.Add(p);
+            }
+            return suspects;
+        }
+
+        private static SurfacePointClass ParseClass(string value) => value.Trim().ToUpperInvariant() switch
+        {
+            "GROUND" or "DTM" or "1" or "ГРУНТ" or "ЗЕМЛЯ" => SurfacePointClass.Ground,
+            "ABOVE" or "DSM" or "2" or "BUILDING" or "VEGETATION" or "НАДЗЕМНЫЙ" => SurfacePointClass.AboveGround,
+            _ => SurfacePointClass.Unknown
+        };
+
+        private static bool Num(string value, out double number) =>
+            double.TryParse(value.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+
+        private static void Validate(SurfaceGridOptions o)
+        {
+            if (!double.IsFinite(o.CellSize) || o.CellSize <= 0 ||
+                !double.IsFinite(o.SearchRadius) || o.SearchRadius <= 0 ||
+                !double.IsFinite(o.SpikeRadius) || o.SpikeRadius < 0 ||
+                !double.IsFinite(o.SpikeThreshold) || o.SpikeThreshold < 0 || o.MinimumNeighbours < 1)
+                throw new ArgumentException("Проверьте размер ячейки, радиус поиска и параметры фильтра выбросов.");
+        }
+    }
+}
