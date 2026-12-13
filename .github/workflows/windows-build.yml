@@ -78,13 +78,13 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        if: (github.event_name == 'workflow_dispatch' && inputs.release_version != '') || startsWith(github.ref, 'refs/tags/v')
+        if: (github.event_name == 'workflow_dispatch' && inputs.release_version != '') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && contains(github.event.head_commit.message, 'release:'))
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.release_version) || github.ref_name }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.release_version) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'v1.09-rc1' }}
           target_commitish: ${{ github.sha }}
-          name: ExpertNormCAD ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || github.ref_name }}
-          prerelease: ${{ contains(github.event_name == 'workflow_dispatch' && inputs.release_version || github.ref_name, 'rc') || contains(github.event_name == 'workflow_dispatch' && inputs.release_version || github.ref_name, 'beta') }}
+          name: ExpertNormCAD ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.09-rc1' }}
+          prerelease: true
           generate_release_notes: true
           files: |
             ExpertNormCAD-Standard-win-x64.zip
