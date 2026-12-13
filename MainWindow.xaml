@@ -466,7 +466,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                             Click="BtnStage3Review_Click"/>
                                     <Button x:Name="BtnDrawStage3Contour" Content="✏ Дорисовать 2D"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
-                                            ToolTip="ЛКМ — поставить вершины; ПКМ — завершить контур; Esc — отменить рисование. Создаётся временная 2D-геометрия."
+                                            ToolTip="ЛКМ — поставить вершины; ПКМ — завершить и замкнуть контур при трёх и более вершинах; Esc — отменить рисование. Создаётся временная 2D-геометрия."
                                             Click="BtnDrawStage3Contour_Click"/>
                                     <Button x:Name="BtnConfirmStage2" Content="✓ Подтвердить 2D"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"

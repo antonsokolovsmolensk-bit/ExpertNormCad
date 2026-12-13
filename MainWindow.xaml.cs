@@ -859,24 +859,32 @@ namespace ExpertNormCAD
                     break;
                 case 1:
                     BtnVectorizeSatelliteArea_Click(this, new RoutedEventArgs());
-                    UiSpotlightHighlighter.Highlight(BtnRegisterNoiseExclusions,
-                        "Первый проход готов. Выберите на карте только явно ложные контуры, затем отметьте их как шум.",
-                        TxtStatus);
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                        string.Equals(e.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnRegisterNoiseExclusions,
+                            "Первый проход готов. Выберите на карте только явно ложные контуры, затем отметьте их как шум.",
+                            TxtStatus);
                     break;
                 case 2:
                     BtnRegisterNoiseExclusions_Click(this, new RoutedEventArgs());
-                    UiSpotlightHighlighter.Highlight(BtnSecondPassSatellite,
-                        "Помехи отмечены. Теперь можно запустить второй проход по тому же растру.",
-                        TxtStatus);
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnSecondPassSatellite,
+                            "Помехи отмечены. Теперь можно запустить второй проход по тому же растру.",
+                            TxtStatus);
                     break;
                 case 3:
                     BtnRestoreNoiseExclusions_Click(this, new RoutedEventArgs());
                     break;
                 case 4:
                     BtnSecondPassSatellite_Click(this, new RoutedEventArgs());
-                    UiSpotlightHighlighter.Highlight(BtnStage3Review,
-                        "Второй проход создал черновые кандидаты. Откройте очередь и выберите контур для ручной проверки.",
-                        TxtStatus);
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                        string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnStage3Review,
+                            "Второй проход создал черновые кандидаты. Откройте очередь и выберите контур для ручной проверки.",
+                            TxtStatus);
                     break;
                 case 5:
                     BtnStage3Review_Click(this, new RoutedEventArgs());
@@ -890,15 +898,19 @@ namespace ExpertNormCAD
                     break;
                 case 7:
                     BtnConfirmStage2_Click(this, new RoutedEventArgs());
-                    UiSpotlightHighlighter.Highlight(BtnStage4Vegetation,
-                        "После проверки и подтверждения 2D-контуров можно перейти к поиску кандидатов растительности.",
-                        TxtStatus);
+                    if (TxtStatus.Text.StartsWith("Подтверждено проверенных 2D-контуров:", StringComparison.Ordinal))
+                        UiSpotlightHighlighter.Highlight(BtnStage4Vegetation,
+                            "После проверки и подтверждения 2D-контуров можно перейти к поиску кандидатов растительности.",
+                            TxtStatus);
                     break;
                 case 8:
                     BtnStage4Vegetation_Click(this, new RoutedEventArgs());
-                    UiSpotlightHighlighter.Highlight(BtnConfirmVegetation,
-                        "Просмотрите найденные зоны и выделите только те, которые действительно являются растительностью.",
-                        TxtStatus);
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_STAGE4_VEGETATION_CANDIDATE", StringComparison.Ordinal) &&
+                        string.Equals(e.BlockName, "VISION_GUIDE_STAGE4_VEGETATION_TEMP", StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnConfirmVegetation,
+                            "Просмотрите найденные зоны и выделите только те, которые действительно являются растительностью.",
+                            TxtStatus);
                     break;
                 case 9:
                     BtnConfirmVegetation_Click(this, new RoutedEventArgs());
@@ -10279,10 +10291,8 @@ namespace ExpertNormCAD
                         var first = finalDraftPoints[0];
                         var last = finalDraftPoints[^1];
                         if (Hypot2D(last.X - first.X, last.Y - first.Y) > 0.05)
-                        {
                             finalDraftPoints.Add(first);
-                            manualContourClosed = true;
-                        }
+                        manualContourClosed = true;
                     }
 
                     PushUndo(stage3Manual ? "Ручной 2D-контур этапа 3" : "Полилиния");
@@ -10329,6 +10339,9 @@ namespace ExpertNormCAD
                             ? "Контур автоматически замкнут."
                             : "Создан открытый 2D-фрагмент.";
                         TxtStatus.Text = $"Ручной 2D-контур создан: {draftLen:N1} м, отмечено вершин {clickedPointCount}. {closureNote} Он сохранён отдельно и ожидает подтверждения.";
+                        UiSpotlightHighlighter.Highlight(BtnConfirmStage2,
+                            "Контур завершён и выбран. Проверьте его геометрию, затем подтвердите 2D-контур.",
+                            TxtStatus);
                     }
                     else
                     {

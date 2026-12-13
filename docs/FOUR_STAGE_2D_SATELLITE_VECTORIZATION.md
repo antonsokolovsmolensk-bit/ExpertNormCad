@@ -42,7 +42,7 @@ Stages 1, 2, and 4 read the same provider-specific local satellite tile cache th
 ## Raster quality and candidate-count interpretation
 
 - The mosaic builder verifies that requested tiles exist and decode, but a complete tile manifest alone does not prove that the projected mosaic has no transparent seams. Transparent pixels are now excluded from clustering, and tile placement uses all four projected corners with overlap.
-- Large mosaics are currently capped at 16 million output pixels for memory safety. The selected tile zoom can still be Z21 while the assembled image is downsampled; the UI reports this explicitly. Full native-resolution processing of large regions still requires chunked processing.
+- Large mosaics are currently capped at 64 million output pixels and 16384 pixels per side for memory safety. The selected tile zoom can still be Z21 while the assembled image is downsampled; the UI reports this explicitly. A region of about 920 standard 256×256 tiles is approximately 60.3 million source pixels and should fit if the projected output dimensions also remain within the side limit. Regions beyond either limit still require chunked processing.
 - Stage 1 and stage 2 classify full-resolution pixels using centres trained on a reduced sample; they no longer stretch a coarse 768-pixel label map over the entire image.
 - Stage 1 and stage 2 suppress isolated polygon components below 0.25 m². This is a conservative noise filter for raster-derived area candidates, not a substitute for review; small point features should come from field observations and symbol classification.
 - A reported candidate count is the number of connected colour fragments that passed the filter, not a count of real buildings, roads, or other finished objects.
