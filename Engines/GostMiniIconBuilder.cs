@@ -60,6 +60,43 @@ namespace ExpertNormCAD.Engines
                 for (double x = 6; x <= 22; x += 4)
                     Line(x, 10, x, (x % 8 == 0) ? 18 : 14, 1.2);
             }
+            else if (code.StartsWith("421") || code.StartsWith("812"))
+            {
+                Line(5, 2, 5, 26, 2.0);
+                Line(23, 2, 23, 26, 2.0);
+                for (double y = 4; y <= 24; y += 7) Line(14, y, 14, y + 3, 1.6);
+            }
+            else if (code.StartsWith("422") || code.StartsWith("613"))
+            {
+                var r = new Rectangle { Width = 20, Height = 14, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(r, 4); Canvas.SetTop(r, 7); c.Children.Add(r);
+                for (double x = 7; x <= 21; x += 5) Line(x, 9, x, 19, 0.8);
+            }
+            else if (code.StartsWith("511"))
+            {
+                var r = new Rectangle { Width = 22, Height = 16, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 };
+                Canvas.SetLeft(r, 3); Canvas.SetTop(r, 6); c.Children.Add(r);
+                Line(5, 11, 10, 9, 1.0); Line(10, 9, 15, 11, 1.0); Line(15, 11, 21, 9, 1.0);
+                Line(5, 17, 10, 15, 1.0); Line(10, 15, 15, 17, 1.0); Line(15, 17, 21, 15, 1.0);
+            }
+            else if (code.StartsWith("512"))
+            {
+                Line(3, 10, 9, 8, 1.5); Line(9, 8, 15, 10, 1.5); Line(15, 10, 21, 8, 1.5);
+                Line(6, 18, 12, 16, 1.5); Line(12, 16, 18, 18, 1.5); Line(18, 18, 25, 16, 1.5);
+            }
+            else if (code.StartsWith("931"))
+            {
+                var r = new Rectangle { Width = 20, Height = 13, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(r, 4); Canvas.SetTop(r, 12); c.Children.Add(r);
+                Line(4, 12, 9, 7, 1.5); Line(9, 7, 14, 12, 1.5); Line(14, 12, 19, 7, 1.5); Line(19, 7, 24, 12, 1.5);
+                Line(8, 12, 8, 4, 1.5); Line(22, 12, 22, 4, 1.5);
+            }
+            else if (code.StartsWith("932") || code.StartsWith("514"))
+            {
+                Circle(14, 10, 5, false, 1.5);
+                Line(14, 15, 14, 25, 1.5);
+                Line(8, 25, 20, 25, 1.2);
+            }
             else if (code.StartsWith("813"))
             {
                 Line(6, 11, 22, 11, 1.7);

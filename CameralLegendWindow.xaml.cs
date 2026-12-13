@@ -12,7 +12,7 @@ namespace ExpertNormCAD
     {
         public event Action<ObjClassifierItem, bool>? SymbolChosen;
 
-        private string _scaleTag = "Scale10000";
+        private string _scaleTag = "Scale500";
         private string? _sectionFilter = null;
         private string? _subGroupFilter = null;
         private string _selectedCode = "41100010";
@@ -166,19 +166,29 @@ namespace ExpertNormCAD
             var fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(IsProjectDesignMode ? "#33F43F5E" : item.FillHex));
 
             var pic = GostMiniIconBuilder.BuildIcon(item, stroke, fill);
+            var content = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center };
+            content.Children.Add(pic);
+            content.Children.Add(new TextBlock
+            {
+                Text = item.Code,
+                FontSize = 7.5,
+                Foreground = Brushes.WhiteSmoke,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, -1, 0, 0)
+            });
 
             string targetLayer = IsProjectDesignMode ? $"{item.LayerName}_Проект" : item.LayerName;
             var btn = new Button
             {
-                Width = 34,
-                Height = 34,
-                Margin = new Thickness(1.5),
+                Width = 52,
+                Height = 54,
+                Margin = new Thickness(2),
                 Padding = new Thickness(1),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(active ? "#1D4ED8" : "#1E293B")),
                 BorderBrush = active ? Brushes.DeepSkyBlue : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#475569")),
                 BorderThickness = new Thickness(active ? 1.8 : 1),
                 ToolTip = $"{item.Code} · {item.Name} ({item.GeomBadge})\nСлой: {targetLayer}\nРежим: {(IsProjectDesignMode ? "ПРОЕКТНОЕ РЕШЕНИЕ" : "Существующая съёмка ГОСТ")}",
-                Content = pic
+                Content = content
             };
             btn.Click += (_, _) =>
             {
