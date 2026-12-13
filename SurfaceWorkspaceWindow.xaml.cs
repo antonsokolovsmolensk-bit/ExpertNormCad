@@ -227,12 +227,15 @@ namespace ExpertNormCAD
                 _onSurfacesBuilt?.Invoke(result);
                 ProgressText.Text = result.Dtm == null
                     ? "DSM построена. DTM не построена: недостаточно точек с явно заданным классом Ground."
-                    : "DSM и DTM построены. Проверьте число выбросов и NoData перед использованием.";
+                    : $"DSM и DTM построены; TIN: {result.GroundTinTriangleCount:N0} треугольников. Проверьте выбросы и NoData перед использованием.";
+                string tinSummary = result.DtmTin == null
+                    ? "TIN грунта: нет"
+                    : $"TIN грунта: {result.GroundTinTriangleCount:N0} треугольников; площадь {result.DtmTin.AreaM2:N1} м²";
                 SummaryText.Text =
                     $"Исходных точек: {result.Original.Count:N0} | " +
                     $"Ground: {result.GroundPointCount:N0} | AboveGround: {result.AboveGroundPointCount:N0} | " +
                     $"Unknown: {result.UnclassifiedPointCount:N0} | Подозрительных выбросов: {result.SuspectedOutliers.Count:N0} | " +
-                    $"DSM: {Describe(result.Dsm)} | DTM: {Describe(result.Dtm)}";
+                    $"{tinSummary} | DSM: {Describe(result.Dsm)} | DTM: {Describe(result.Dtm)}";
             }
             catch (Exception ex)
             {
