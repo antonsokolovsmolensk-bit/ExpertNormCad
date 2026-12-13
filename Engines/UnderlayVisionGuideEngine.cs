@@ -918,7 +918,7 @@ namespace ExpertNormCAD.Engines
             // Она закрывает соответствующие пиксели от повторной классификации как зелени.
             using var acceptedGeometryMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
             var acceptedGeometry = project.CadEntities.Where(e =>
-                e.Points.Count >= 3 &&
+                e.Points.Count >= 2 &&
                 ((string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
                   string.Equals(e.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal)) ||
                  (string.Equals(e.Material, "RASTER_STAGE3_MANUAL_CONTOUR", StringComparison.Ordinal) &&
@@ -926,11 +926,27 @@ namespace ExpertNormCAD.Engines
                  (string.Equals(e.Material, vegetationMaterial, StringComparison.Ordinal) &&
                   string.Equals(e.BlockName, "RASTER_STAGE4_VEGETATION_ACCEPTED", StringComparison.Ordinal))))
                 .ToList();
+            double pixelSizeM = Math.Max(spanE / imgW, spanN / imgH);
             foreach (var entity in acceptedGeometry)
             {
-                var polygon = ToPixels(entity);
-                if (polygon.Length >= 3)
-                    Cv2.FillPoly(acceptedGeometryMask, new[] { polygon }, Scalar.White);
+                var geometryPixels = ToPixels(entity);
+                if (geometryPixels.Length < 2) continue;
+
+                bool isClosedPolygon = geometryPixels.Length >= 3 &&
+                    Math.Abs(entity.Points[0].X - entity.Points[^1].X) <= Math.Max(0.02, pixelSizeM) &&
+                    Math.Abs(entity.Points[0].Y - entity.Points[^1].Y) <= Math.Max(0.02, pixelSizeM);
+                if (isClosedPolygon)
+                {
+                    Cv2.FillPoly(acceptedGeometryMask, new[] { geometryPixels }, Scalar.White);
+                }
+                else
+                {
+                    // Линейные объекты тоже защищают свою полосу от повторной классификации как зелени.
+                    double widthM = entity.CorridorWidthM > 0 ? entity.CorridorWidthM : 1.0;
+                    int thicknessPx = Math.Clamp((int)Math.Round(widthM / Math.Max(0.05, pixelSizeM)), 1, 128);
+                    Cv2.Polylines(acceptedGeometryMask, new[] { geometryPixels }, false,
+                        Scalar.White, thicknessPx);
+                }
             }
 
             // Удаляем только предыдущие временные результаты этапа 4.
