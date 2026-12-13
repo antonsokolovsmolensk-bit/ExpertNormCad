@@ -581,6 +581,7 @@ namespace ExpertNormCAD
                 // Разбиваем длинные линии на куски строго внутри контура границы
                 var currentSegment = new List<(double X, double Y)>();
                 var currentZ = new List<double>();
+                var currentExplicitZ = new List<bool>();
 
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
@@ -590,14 +591,19 @@ namespace ExpertNormCAD
                     if (inside)
                     {
                         currentSegment.Add(pt);
-                        if (i < ent.PointZ.Count) currentZ.Add(ent.PointZ[i]);
+                        if (i < ent.PointZ.Count)
+                        {
+                            currentZ.Add(ent.PointZ[i]);
+                            currentExplicitZ.Add(i < ent.PointZIsExplicit.Count && ent.PointZIsExplicit[i]);
+                        }
                     }
                     else if (currentSegment.Count >= 2)
                     {
-                        var subEnt = CloneEntityWithPoints(ent, currentSegment, currentZ);
+                        var subEnt = CloneEntityWithPoints(ent, currentSegment, currentZ, currentExplicitZ);
                         keptEntities.Add(subEnt);
                         currentSegment.Clear();
                         currentZ.Clear();
+                        currentExplicitZ.Clear();
                     }
                     else
                     {
@@ -619,11 +625,14 @@ namespace ExpertNormCAD
             TxtStatus.Text = $"Жёсткая обрезка по границе: оставлено {_project.CadEntities.Count} сегментов из {before} исходных.";
         }
 
-        private static CadPolylineEntity CloneEntityWithPoints(CadPolylineEntity src, List<(double X, double Y)> pts, List<double> zs)
+        private static CadPolylineEntity CloneEntityWithPoints(CadPolylineEntity src, List<(double X, double Y)> pts, List<double> zs, List<bool> explicitZ)
         {
             var copy = new CadPolylineEntity
             {
                 Material = src.Material,
+                BlockName = src.BlockName,
+                FieldSemantics = src.FieldSemantics,
+                CorridorWidthM = src.CorridorWidthM,
                 HandleId = src.HandleId,
                 LayerName = src.LayerName,
                 SourceFileName = src.SourceFileName,
@@ -639,6 +648,7 @@ namespace ExpertNormCAD
             };
             copy.Points.AddRange(pts);
             copy.PointZ.AddRange(zs);
+            copy.PointZIsExplicit.AddRange(explicitZ);
             return copy;
         }
 
