@@ -555,7 +555,11 @@ namespace ExpertNormCAD.Engines
                  string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal))))
             {
                 string semantics = contour.FieldSemantics ?? string.Empty;
-                bool wasUserEdited = semantics.Contains("|PREV_USER_EDITED=1", StringComparison.Ordinal);
+                bool hasPreviousEditState =
+                    semantics.Contains("|PREV_USER_EDITED=1", StringComparison.Ordinal) ||
+                    semantics.Contains("|PREV_USER_EDITED=0", StringComparison.Ordinal);
+                bool wasUserEdited = semantics.Contains("|PREV_USER_EDITED=1", StringComparison.Ordinal) ||
+                    (!hasPreviousEditState && contour.IsUserEdited);
                 contour.Material = "RASTER_RAW_CONTOUR";
                 contour.FieldSemantics = semantics
                     .Replace("|PREV_USER_EDITED=1", string.Empty, StringComparison.Ordinal)
