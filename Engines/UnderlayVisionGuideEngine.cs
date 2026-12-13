@@ -791,10 +791,10 @@ namespace ExpertNormCAD.Engines
                     var entity = new CadPolylineEntity
                     {
                         LayerName = stage2Layer,
-                        NetworkType = "Кандидаты второго прохода",
+                        NetworkType = "Кандидат 2D — требует проверки",
                         Material = stage2Material,
                         BlockName = stage2Block,
-                        FieldSemantics = $"RASTER|STAGE=2|FIRST_PASS_EXCLUSIONS={exclusions.Count}|CLUSTER={clusterId}",
+                        FieldSemantics = $"RASTER|STAGE=2|FIRST_PASS_EXCLUSIONS={exclusions.Count}|CLUSTER={clusterId}|STAGE3=REVIEW_REQUIRED",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -864,14 +864,45 @@ namespace ExpertNormCAD.Engines
                     continue;
 
                 string semantics = guide.FieldSemantics ?? string.Empty;
-                if (!semantics.Contains("|STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal))
-                    guide.FieldSemantics = semantics + "|STAGE3=REVIEW_REQUIRED";
-                guide.NetworkType = "Кандидат 2D — требуется ручная проверка";
+                if (!semantics.Contains("|STAGE3=MANUAL_REVIEW", StringComparison.Ordinal))
+                    guide.FieldSemantics = semantics
+                        .Replace("|STAGE3=REVIEW_REQUIRED", string.Empty, StringComparison.Ordinal) +
+                        "|STAGE3=MANUAL_REVIEW";
+                guide.NetworkType = "Кандидат 2D — ручная доводка";
                 guide.IsUserEdited = true;
                 marked++;
             }
             if (marked > 0) project.RebuildLayerStatesFromEntities();
             return marked;
+        }
+
+        /// <summary>Подтверждает выбранные после ручной проверки 2D-контуры второго прохода.</summary>
+        public static int ConfirmSecondPassGuides(
+            UnifiedProjectModel project,
+            IEnumerable<CadPolylineEntity> selectedGuides)
+        {
+            if (project == null || selectedGuides == null) return 0;
+            int confirmed = 0;
+            foreach (var guide in selectedGuides.Distinct())
+            {
+                bool isStage2 =
+                    string.Equals(guide.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                    (string.Equals(guide.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) ||
+                     string.Equals(guide.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal));
+                if (!project.CadEntities.Contains(guide) || !isStage2 || guide.Points.Count < 3)
+                    continue;
+
+                guide.BlockName = "RASTER_STAGE2_ACCEPTED";
+                guide.NetworkType = "Подтверждённый 2D-контур";
+                guide.FieldSemantics = (guide.FieldSemantics ?? string.Empty)
+                    .Replace("|STAGE3=REVIEW_REQUIRED", string.Empty, StringComparison.Ordinal)
+                    .Replace("|STAGE3=MANUAL_REVIEW", string.Empty, StringComparison.Ordinal) +
+                    "|STAGE3=CONFIRMED";
+                guide.IsUserEdited = true;
+                confirmed++;
+            }
+            if (confirmed > 0) project.RebuildLayerStatesFromEntities();
+            return confirmed;
         }
 
         public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
