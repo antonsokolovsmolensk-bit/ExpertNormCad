@@ -1367,12 +1367,23 @@ namespace ExpertNormCAD.Engines
             var (lat, lon) = MskVladivostokToWgs84(xOrE, yOrN);
             return Wgs84ToMsk25(lat, lon);
         }
-        public static (double Lat, double Lon) Msk25ToWgs84(double eastCad, double northCad)
+        public static (double Lat, double Lon) Msk25ToWgs84(double eastCad, double northCad) =>
+            Msk25ToWgs84Core(eastCad, northCad, applyDisplayShifts: true);
+
+        /// <summary>Geodetic inverse for external elevation sources; never applies satellite-tile display shifts.</summary>
+        public static (double Lat, double Lon) Msk25ToWgs84ForGeodesy(double eastCad, double northCad) =>
+            Msk25ToWgs84Core(eastCad, northCad, applyDisplayShifts: false);
+
+        private static (double Lat, double Lon) Msk25ToWgs84Core(
+            double eastCad, double northCad, bool applyDisplayShifts)
         {
             var p = MskParams;
-            var tileShift = GetCurrentProviderShift();
-            eastCad -= (p.UserShiftE + tileShift.ShiftE);
-            northCad -= (p.UserShiftN + tileShift.ShiftN);
+            if (applyDisplayShifts)
+            {
+                var tileShift = GetCurrentProviderShift();
+                eastCad -= (p.UserShiftE + tileShift.ShiftE);
+                northCad -= (p.UserShiftN + tileShift.ShiftN);
+            }
 
             // 1. Обратная 2D-калибровка плана PRIN-VLVS -> плоские координаты Гаусса-Крюгера (СК-42)
             double dE = (eastCad - p.OriginE - p.DeltaE) / p.PlanScale;
@@ -1401,7 +1412,15 @@ namespace ExpertNormCAD.Engines
             return (bWgs, lWgs);
         }
 
-        public static (double CadX, double CadY) Wgs84ToMsk25(double latDeg, double lonDeg)
+        public static (double CadX, double CadY) Wgs84ToMsk25(double latDeg, double lonDeg) =>
+            Wgs84ToMsk25Core(latDeg, lonDeg, applyDisplayShift: true);
+
+        /// <summary>Geodetic forward transform for external DEMs; excludes display-only satellite offsets.</summary>
+        public static (double CadX, double CadY) Wgs84ToMsk25ForGeodesy(double latDeg, double lonDeg) =>
+            Wgs84ToMsk25Core(latDeg, lonDeg, applyDisplayShift: false);
+
+        private static (double CadX, double CadY) Wgs84ToMsk25Core(
+            double latDeg, double lonDeg, bool applyDisplayShift)
         {
             var p = MskParams;
 
@@ -1434,7 +1453,9 @@ namespace ExpertNormCAD.Engines
             double eastCad = p.OriginE + p.PlanScale * (dE * Math.Cos(rotRad) - dN * Math.Sin(rotRad)) + p.DeltaE;
             double northCad = p.OriginN + p.PlanScale * (dE * Math.Sin(rotRad) + dN * Math.Cos(rotRad)) + p.DeltaN;
 
-            return (eastCad + p.UserShiftE, northCad + p.UserShiftN);
+            return applyDisplayShift
+                ? (eastCad + p.UserShiftE, northCad + p.UserShiftN)
+                : (eastCad, northCad);
         }
 
         public static (double TileX, double TileY) LatLonToTile(double lat, double lon, int zoom) =>
