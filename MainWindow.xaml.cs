@@ -868,6 +868,70 @@ namespace ExpertNormCAD
             }
         }
 
+        private void BtnRegisterNoiseExclusions_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            int registered = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, selected);
+            if (registered == 0)
+            {
+                MessageBox.Show(this,
+                    "Выделите контуры первого прохода (временные или принятые RASTER_RAW_CONTOUR), которые подтверждены как всплески/шум. Реальные объекты не отмечайте.",
+                    "Исключения первого уровня", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            TxtStatus.Text = $"Для второго уровня сохранено исключений первого прохода: {registered}. Исходные контуры оставлены в проекте.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnSecondPassSatellite_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Второй уровень", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int exclusions = _project.CadEntities.Count(e =>
+                string.Equals(e.BlockName, "RASTER_NOISE_EXCLUSION_ACCEPTED", StringComparison.Ordinal) &&
+                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal));
+            if (exclusions == 0)
+            {
+                MessageBox.Show(this,
+                    "Нет подтверждённых всплесков первого уровня. Выделите только шумовые контуры первого прохода и нажмите «− Исключить всплески». Затем запускайте второй уровень.",
+                    "Второй уровень не запущен", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+
+            try
+            {
+                var result = UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+                MessageBox.Show(this,
+                    result.Summary + "\\n\\nПервый проход не запускался. Исключения применены к маскам до поиска контуров. Исходные контуры и спутниковые тайлы сохранены.",
+                    "Второй уровень", MessageBoxButton.OK,
+                    result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка второго уровня",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
         {
             bool on = FieldMediaDragController.ToolMode == MediaMoveToolMode.MoveSinglePoint;
