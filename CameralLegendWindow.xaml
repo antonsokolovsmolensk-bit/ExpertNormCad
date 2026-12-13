@@ -43,7 +43,7 @@
 
         <DockPanel Grid.Row="0" Margin="0,0,0,4">
             <ComboBox x:Name="CmbScale" DockPanel.Dock="Left" Width="122" Height="24" SelectedIndex="4"
-                      ToolTip="Выбор масштаба условных знаков ГОСТ" SelectionChanged="CmbScale_SelectionChanged">
+                      ToolTip="Выбор масштаба топографических условных знаков" SelectionChanged="CmbScale_SelectionChanged">
                 <ComboBoxItem Tag="Scale10000" Content="10k.obj (1:10000)"/>
                 <ComboBoxItem Tag="Scale5000" Content="5k.obj (1:5000)"/>
                 <ComboBoxItem Tag="Scale2000" Content="2k.obj (1:2000)"/>
