@@ -5220,6 +5220,12 @@ namespace ExpertNormCAD
             CadCanvas?.InvalidateVisual();
         }
 
+        private void BtnExportSelectedLayers_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new ProjectLayerExportWindow(_project) { Owner = this };
+            window.ShowDialog();
+        }
+
         private void BtnExportGostCad_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Microsoft.Win32.SaveFileDialog
