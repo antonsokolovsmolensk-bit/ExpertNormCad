@@ -58,6 +58,17 @@ namespace ExpertNormCAD
 
         private void RunWizardStage(int stage)
         {
+            string stageName = stage switch
+            {
+                1 => "здания, гаражи и павильоны",
+                2 => "дороги, бордюры, тротуары и плиты",
+                3 => "заборы и инженерные сети",
+                4 => "рельеф, откосы и подошвы",
+                _ => "неизвестный этап"
+            };
+            if (TxtWizardStageStatus != null)
+                TxtWizardStageStatus.Text = $"Выполняется этап {stage}/4: {stageName}…";
+
             string stageTag = $"AUTO_STAGE_{stage}";
             PushCameralUndoState($"Мастер оцифровки: Этап {stage}");
 
@@ -416,6 +427,16 @@ namespace ExpertNormCAD
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
+
+            if (TxtWizardStageStatus != null)
+                TxtWizardStageStatus.Text = stage switch
+                {
+                    1 => $"Этап 1/4 готов: здания и строения — {added} объектов. Проверьте результат; следующий этап — дороги.",
+                    2 => $"Этап 2/4 готов: дороги, бордюры и покрытия — {added} объектов. Проверьте результат.",
+                    3 => $"Этап 3/4 готов: заборы и сети — {added} объектов. Проверьте результат.",
+                    4 => $"Все 4 этапа завершены. На этапе 4 создано {added} объектов; проверьте топологию и отметки Z.",
+                    _ => $"Этап {stage} завершён: {added} объектов."
+                };
         }
 
         private static double buildingPointsNearestZ(IReadOnlyList<FieldSurveyPoint> pts, Point2D p)
@@ -465,6 +486,12 @@ namespace ExpertNormCAD
 
         private void BtnCamCleanAuto_Click(object sender, RoutedEventArgs e)
         {
+            var confirm = MessageBox.Show(this,
+                "Удалить только автоматически созданные объекты AUTO_VISION и AUTO_STAGE_*?\n\n" +
+                "Ручные контуры USER_STITCHED, исходные DXF/DWG-объекты и полевые точки сохраняются.",
+                "Очистка автопостроения", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
             PushCameralUndoState("Очистка автосборки");
 
             int removed = _project.CadEntities.RemoveAll(en =>
@@ -478,6 +505,7 @@ namespace ExpertNormCAD
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
+            if (TxtWizardStageStatus != null) TxtWizardStageStatus.Text = $"Автопостроение очищено: удалено {removed} временных/автоматических объектов.";
 
             SetProminentTrackHint($"🧹 Очищено объектов автосборки: {removed}. Ваши контуры (USER_STITCHED) сохранены.", false);
         }
