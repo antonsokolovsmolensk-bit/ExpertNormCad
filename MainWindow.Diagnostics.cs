@@ -81,18 +81,39 @@ namespace ExpertNormCAD
                 CheckFileExists = true
             };
             string[] selectedFiles = picker.ShowDialog(this) == true ? picker.FileNames : Array.Empty<string>();
+            string[] mediaExtensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".360", ".mp4" };
+            string[] mediaFromGeneralPicker = selectedFiles
+                .Where(f => mediaExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                .ToArray();
+            selectedFiles = selectedFiles.Except(mediaFromGeneralPicker, StringComparer.OrdinalIgnoreCase).ToArray();
+
+            var mediaPicker = new OpenFileDialog
+            {
+                Title = "Отдельно выберите оригинальные фото и видео (можно отменить)",
+                Filter = "Фото и видео|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.gif;*.webp;*.360;*.mp4|Все файлы|*.*",
+                Multiselect = true,
+                CheckFileExists = true
+            };
+            string[] separatelySelectedMedia = mediaPicker.ShowDialog(this) == true ? mediaPicker.FileNames : Array.Empty<string>();
+            string[] mediaFiles = mediaFromGeneralPicker.Concat(separatelySelectedMedia)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
             string attachmentSummary = selectedFiles.Length == 0
                 ? "Дополнительные экспорты не выбраны."
                 : string.Join("\n", selectedFiles.Select(f => " • " + Path.GetFileName(f)));
+            string mediaSummary = mediaFiles.Length == 0
+                ? "Фото и видео отдельно не выбраны."
+                : string.Join("\n", mediaFiles.Select(f => " • " + Path.GetFileName(f)));
             string preview =
-                "Будет сформирован диагностический ZIP и отправлен в приватный репозиторий GitHub.\n\n" +
+                "Будет сформирован диагностический ZIP и отправлен в приватный репозиторий GitHub. Фото и видео будут загружены отдельными оригинальными файлами.\n\n" +
                 "В пакет войдут:\n" +
                 " • полный журнал текущего сеанса в Markdown (.md);\n" +
                 " • последние журналы и отчёт о сбое, если есть;\n" +
                 " • версия программы, ОС и список файлов приложения (без исходного кода);\n" +
-                " • выбранные вами файлы:\n" + attachmentSummary +
-                "\n\nВ журналах или экспортах могут быть координаты, названия объектов и рабочие данные. " +
+                " • выбранные вами файлы:\n" + attachmentSummary + "\n\n" +
+                "Отдельные фото/видео (без перекодирования):\n" + mediaSummary +
+                "\n\nДля каждого медиафайла сохраняются исходные байты, размер и SHA-256. Будет создана обзорная контактная таблица. " +
+                "В журналах или экспортах могут быть координаты, названия объектов и рабочие данные. " +
                 "Проверьте выбранные файлы. Отправлять пакет?";
             if (MessageBox.Show(this, preview, "Предварительный просмотр диагностики",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
@@ -107,7 +128,7 @@ namespace ExpertNormCAD
                 MessageBox.Show(this, "Диагностический пакет успешно отправлен в приватный репозиторий.\n\n" + link,
                     "Диагностика отправлена", MessageBoxButton.OK, MessageBoxImage.Information);
                 SessionBlackBoxLogger.Log("Диагностика", "Пакет отправлен в приватный GitHub-репозиторий",
-                    new System.Collections.Generic.Dictionary<string, string> { ["Файлов_экспорта"] = selectedFiles.Length.ToString() });
+                    new System.Collections.Generic.Dictionary<string, string> { ["Файлов_экспорта"] = selectedFiles.Length.ToString(), ["Медиа_файлов"] = mediaFiles.Length.ToString() });
             }
             catch (Exception ex)
             {
