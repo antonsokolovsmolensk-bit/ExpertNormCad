@@ -375,6 +375,8 @@ namespace ExpertNormCAD.Engines
 
             using var validMask = BuildOpaquePixelMask(rasterBox);
             int transparentPixels = imgW * imgH - Cv2.CountNonZero(validMask);
+            using var invalidMask = new Mat();
+            Cv2.BitwiseNot(validMask, invalidMask);
 
             using var matLab = new Mat();
             Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
@@ -485,9 +487,11 @@ namespace ExpertNormCAD.Engines
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
 
-                // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
-                // чтобы не уничтожать навесы, гаражи и другие малые объекты.
+                // Прозрачные швы мозаики исключаем до и после морфологии:
+                // закрытие не должно превращать пустой участок между тайлами в чёрный объект.
+                mask.SetTo(Scalar.Black, invalidMask);
                 Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
+                mask.SetTo(Scalar.Black, invalidMask);
 
                 Cv2.FindContours(
                     mask,
@@ -506,8 +510,8 @@ namespace ExpertNormCAD.Engines
                         continue;
                     }
 
-                    // Небольшое упрощение в пикселях. Нет минимальной площади в м²,
-                    // ограничения количества объектов или обязательной привязки к пикетам.
+                    // Небольшое упрощение в пикселях. Микрофрагменты меньше 0,25 м²
+                    // отсекаются выше; полевые пикеты пока не используются как обязательная привязка.
                     var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
                     if (approx.Length < 3) approx = contour;
 

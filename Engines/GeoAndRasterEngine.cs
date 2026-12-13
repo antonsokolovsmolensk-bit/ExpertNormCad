@@ -907,7 +907,9 @@ namespace ExpertNormCAD.Engines
 
                     canvas.Restore();
                     canvas.Flush();
-                    string note = downsampled ? " Растр уменьшен до безопасного размера без смены уровня тайлов." : string.Empty;
+                    string note = downsampled
+                        ? $" Тайлы источника Z{zoom} сохранены, но общая мозаика уменьшена до лимита 16 млн пикселей из-за памяти; итоговая детализация ниже исходного разрешения тайлов. Для полной детализации большой области нужен блочный режим обработки."
+                        : string.Empty;
                     return new CachedSatelliteRasterResult(output, zoom, total, total, 0,
                         $"Собран локальный растр {provider}, Z{zoom}: {total} тайлов.{note}");
                 }

@@ -794,6 +794,11 @@ namespace ExpertNormCAD
 
                 TxtStatus.Text = $"Область Z{result.Zoom}: получено {result.AvailableTiles:N0} из {result.TotalTiles:N0} тайлов; " +
                                  $"не получено {result.FailedTiles:N0}. Манифест: {result.ManifestPath}";
+                _satelliteVectorizationWizard?.SetStatus(TxtStatus.Text);
+                if (result.FailedTiles == 0)
+                    UiSpotlightHighlighter.Highlight(BtnVectorizeSatelliteArea,
+                        "Область скачана полностью. Теперь запустите первый проход 2D-векторизации.",
+                        TxtStatus);
                 if (result.FailedTiles > 0)
                     MessageBox.Show(this,
                         $"Загрузка завершена не полностью.\nПолучено: {result.AvailableTiles:N0} из {result.TotalTiles:N0}.\n" +
@@ -849,6 +854,9 @@ namespace ExpertNormCAD
         {
             switch (action)
             {
+                case 0:
+                    BtnDownloadSatelliteArea_Click(this, new RoutedEventArgs());
+                    break;
                 case 1:
                     BtnVectorizeSatelliteArea_Click(this, new RoutedEventArgs());
                     UiSpotlightHighlighter.Highlight(BtnRegisterNoiseExclusions,
@@ -1091,7 +1099,14 @@ namespace ExpertNormCAD
             if (_selectedEntity != null && !selected.Contains(_selectedEntity))
                 selected.Add(_selectedEntity);
 
-            if (selected.Count == 0)
+            var selectedStage2 = selected.Where(e => _project.CadEntities.Contains(e) &&
+                string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                (string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal)) &&
+                e.Points.Count >= 2).ToList();
+
+            // Любое постороннее выделение не должно блокировать очередь проверки.
+            if (selectedStage2.Count == 0)
             {
                 var pending = _project.CadEntities
                     .Where(e => string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
@@ -1175,7 +1190,7 @@ namespace ExpertNormCAD
             }
 
             PushUndo("Отметить контуры второго прохода для проверки");
-            int marked = UnderlayVisionGuideEngine.MarkSecondPassGuidesForReview(_project, selected);
+            int marked = UnderlayVisionGuideEngine.MarkSecondPassGuidesForReview(_project, selectedStage2);
             if (marked == 0)
             {
                 MessageBox.Show(this,
