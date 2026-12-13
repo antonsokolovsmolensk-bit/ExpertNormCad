@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -71,8 +70,8 @@ namespace ExpertNormCAD.Engines
             byte[] pngBytes, CancellationToken cancellationToken = default)
         {
             if (pngBytes == null || pngBytes.Length < 32) throw new ArgumentException("Tile data is empty.", nameof(pngBytes));
-            ReadOnlySpan<byte> signature = pngBytes.AsSpan(0, 8);
-            if (!signature.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+            if (pngBytes[0] != 137 || pngBytes[1] != 80 || pngBytes[2] != 78 || pngBytes[3] != 71 ||
+                pngBytes[4] != 13 || pngBytes[5] != 10 || pngBytes[6] != 26 || pngBytes[7] != 10)
                 throw new InvalidDataException("Tile data is not a PNG image.");
 
             string path = GetTilePath(provider, zoom, x, y);
