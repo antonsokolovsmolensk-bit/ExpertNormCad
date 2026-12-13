@@ -170,6 +170,36 @@ namespace ExpertNormCAD
                 topPanel.Children.Insert(insertPos++, btnClassify);
             }
 
+            // Быстрое управление видимостью результатов двух проходов прямо здесь.
+            if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnToggleVisionStage1"))
+            {
+                var btnStage1 = new Button
+                {
+                    Name = "BtnToggleVisionStage1",
+                    Content = "👁 Проход 1",
+                    Background = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                    Foreground = Brushes.White,
+                    Padding = new Thickness(5, 4, 5, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Показать/скрыть все слои первого прохода: растительность и её цветовые кластеры."
+                };
+                btnStage1.Click += (_, _) => ToggleVisionStageVisibility(1);
+                topPanel.Children.Insert(insertPos++, btnStage1);
+
+                var btnStage2 = new Button
+                {
+                    Name = "BtnToggleVisionStage2",
+                    Content = "👁 Проход 2",
+                    Background = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                    Foreground = Brushes.White,
+                    Padding = new Thickness(5, 4, 5, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Показать/скрыть все слои второго прохода: остаточные цвета и их цветовые кластеры."
+                };
+                btnStage2.Click += (_, _) => ToggleVisionStageVisibility(2);
+                topPanel.Children.Insert(insertPos++, btnStage2);
+            }
+
             // Постоянная краткая инструкция рядом с инструментами: не прячем порядок
             // работы только в ToolTip, чтобы оператор видел следующий шаг без догадок.
             if (!topPanel.Children.OfType<TextBlock>().Any(t => t.Name == "TxtVisionWorkflowHelp"))
@@ -474,6 +504,30 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
 
             SetProminentTrackHint($"✔ Построено по эскизу руки: «{dominantInfo.LayerName}» ({ent.Points.Count} вершин). Карандаш выключен.", false);
+        }
+
+        private void ToggleVisionStageVisibility(int stage)
+        {
+            string prefix = $"{UnderlayVisionGuideEngine.GuideLayerName}_STAGE_{stage}";
+            var layers = _project.LayerStates
+                .Where(l => l.LayerName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (layers.Count == 0)
+            {
+                SetProminentTrackHint($"Для прохода {stage} пока нет созданных слоёв.", false);
+                return;
+            }
+
+            bool makeVisible = layers.Any(l => l.IsVisible) == false;
+            foreach (var layer in layers) layer.IsVisible = makeVisible;
+
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+            SetProminentTrackHint(
+                $"Проход {stage}: {(makeVisible ? "показаны" : "скрыты")} все слои ({layers.Count}). " +
+                "Отдельные кластеры можно включать/выключать в панели «Слои» главной карты.",
+                false);
         }
 
         private void BtnCamVisionUnderlay_Click(object sender, RoutedEventArgs e)
