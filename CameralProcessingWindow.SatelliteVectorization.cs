@@ -46,14 +46,31 @@ namespace ExpertNormCAD
         private async void BtnCamDownloadSatellite_Click(object sender, RoutedEventArgs e)
         {
             if (!TryGetSatelliteBounds(out _, out _, out _, out _)) return;
-            var boundary = _project.ProjectBoundaryPolygon
-                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.X, p.Y))
-                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
-                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878)
-                .ToList();
-            if (boundary.Count < 3)
+            // Скачиваем покрытие всего прямоугольника, который затем использует сборщик
+            // мозаики. Преобразования МСК-25 → WGS-84 нелинейны, поэтому четырёх углов
+            // или только вершин пользовательского полигона недостаточно.
+            TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN);
+            var mskSamples = new List<(double E, double N)>();
+            const int edgeSamples = 8;
+            for (int i = 0; i <= edgeSamples; i++)
             {
-                TxtCamSatelliteGuide.Text = "Не удалось преобразовать границу объекта в WGS-84. Загрузка остановлена.";
+                double t = i / (double)edgeSamples;
+                double e = minE + (maxE - minE) * t;
+                double n = minN + (maxN - minN) * t;
+                mskSamples.Add((e, minN));
+                mskSamples.Add((e, maxN));
+                mskSamples.Add((minE, n));
+                mskSamples.Add((maxE, n));
+            }
+            var boundary = mskSamples
+                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.E, p.N))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878 &&
+                            p.Lon >= -180 && p.Lon <= 180)
+                .ToList();
+            if (boundary.Count < 4)
+            {
+                TxtCamSatelliteGuide.Text = "Не удалось преобразовать границы области в WGS-84. Загрузка остановлена.";
                 return;
             }
 
