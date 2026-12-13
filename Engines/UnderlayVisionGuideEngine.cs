@@ -420,6 +420,18 @@ namespace ExpertNormCAD.Engines
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
+                // Lab-кластер получает только предварительную спектральную подсказку.
+                // Она помогает оператору найти зелень/тени, но не является финальной классификацией.
+                double clusterL = centers.At<float>(clusterId, 0);
+                double clusterA = centers.At<float>(clusterId, 1) - 128.0;
+                string clusterHint =
+                    clusterA < -7.0 ? "GREEN_LIKE" :
+                    clusterL < 72.0 ? "SHADOW_LIKE" : "OTHER";
+                string clusterLabel =
+                    clusterHint == "GREEN_LIKE" ? "Кандидат растительности" :
+                    clusterHint == "SHADOW_LIKE" ? "Кандидат тени/помехи" :
+                    "Кандидат поверхности";
+
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
 
@@ -473,10 +485,10 @@ namespace ExpertNormCAD.Engines
                     var ent = new CadPolylineEntity
                     {
                         LayerName = GuideLayerName,
-                        NetworkType = "Кандидаты с растра",
+                        NetworkType = clusterLabel,
                         Material = "RASTER_RAW_CONTOUR",
                         BlockName = GuideBlockTag,
-                        FieldSemantics = $"RASTER|KMEANS_LAB|CLUSTER={clusterId}",
+                        FieldSemantics = $"RASTER|STAGE=1|KMEANS_LAB|CLUSTER={clusterId}|HINT={clusterHint}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
