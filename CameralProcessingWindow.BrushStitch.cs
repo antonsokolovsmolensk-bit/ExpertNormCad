@@ -289,6 +289,7 @@ namespace ExpertNormCAD
                 {
                     _isVisionBoxSelectMode = false;
                     _isPixelMapSelectMode = false;
+                    _isCityStructureSelectMode = false;
                     _visionBoxCorner1 = null;
                     SetProminentTrackHint("Выбор рамки отменён.", false);
                     CameralCanvas?.InvalidateVisual();
@@ -317,6 +318,8 @@ namespace ExpertNormCAD
 
                     if ((maxE - minE) < 1.5 || (maxN - minN) < 1.5)
                     {
+                        _isPixelMapSelectMode = false;
+                        _isCityStructureSelectMode = false;
                         SetProminentTrackHint("Рамка слишком маленькая — выделите участок побольше.", false);
                         CameralCanvas?.InvalidateVisual();
                         return true;
