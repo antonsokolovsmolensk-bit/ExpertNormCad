@@ -123,8 +123,8 @@ namespace ExpertNormCAD
             try
             {
                 Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
-                zipPath = DiagnosticsUploaderEngine.CreatePackage(selectedFiles);
-                string link = await DiagnosticsUploaderEngine.UploadAsync(zipPath, token);
+                zipPath = DiagnosticsUploaderEngine.CreatePackage(selectedFiles, mediaFiles);
+                string link = await DiagnosticsUploaderEngine.UploadAsync(zipPath, mediaFiles, token);
                 MessageBox.Show(this, "Диагностический пакет успешно отправлен в приватный репозиторий.\n\n" + link,
                     "Диагностика отправлена", MessageBoxButton.OK, MessageBoxImage.Information);
                 SessionBlackBoxLogger.Log("Диагностика", "Пакет отправлен в приватный GitHub-репозиторий",
