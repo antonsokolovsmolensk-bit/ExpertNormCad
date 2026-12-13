@@ -4,10 +4,13 @@ on:
   push:
     branches:
       - feature/robust-satellite-vectorization
+      - feature/satellite-onnx-topology-engines
   pull_request:
     branches:
       - main
       - feature/robust-satellite-vectorization
+      - fix/satellite-zoom23-tile-fallback
+      - feature/satellite-onnx-topology-engines
   workflow_dispatch:
 
 permissions:
