@@ -766,9 +766,6 @@ namespace ExpertNormCAD.Engines
             Cv2.Resize(validMask, validMaskSmall,
                 new OpenCvSharp.Size(sampleW, sampleH),
                 interpolation: InterpolationFlags.Nearest);
-            using var labSmall32 = new Mat();
-            labSmall8.ConvertTo(labSmall32, MatType.CV_32FC3);
-
             // K-means обучается только на реальных пикселях вне помеченного шума
             // и вне прозрачных/пустых областей мозаики.
             var trainingValues = new List<float>(sampleW * sampleH * 3);
