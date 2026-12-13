@@ -59,7 +59,9 @@ namespace ExpertNormCAD.Engines
             if ((c.Contains("колод") || c.Contains("кол")) && c.Contains("край") || c.StartsWith("кр.кол") || c.StartsWith("кр кол"))
                 return new FieldCodeInterpretation { NormalizedCode = "КР_КОЛ", LayerName = "Подземные_Колодцы_Контур", NetworkType = "Канализация / Колодец", Behavior = FieldFeatureBehavior.WellRimCircle, IsEngineeringNetwork = true };
 
-            // 4. Смотровой колодец / люк (люк, колод)
+            // 4. Смотровые сооружения сетей: канализационный колодец отдельно от общего люка.
+            if (c.Contains("колод") && c.Contains("канализац"))
+                return new FieldCodeInterpretation { NormalizedCode = "КОЛОДЕЦ_КАН", LayerName = "Канализация_Колодцы", NetworkType = "Канализация", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
             if (c.Contains("люк") || c.Contains("колод"))
                 return new FieldCodeInterpretation { NormalizedCode = "ЛЮК", LayerName = "Подземные_Колодцы", NetworkType = "Канализация / Колодец", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
 
@@ -207,8 +209,10 @@ namespace ExpertNormCAD.Engines
                 return new FieldCodeInterpretation { NormalizedCode = "ТЕПЛОКАМЕРА", LayerName = "Теплосеть_Камеры", NetworkType = "Теплоснабжение", Behavior = FieldFeatureBehavior.PointSymbol, IsEngineeringNetwork = true };
             if (c.Contains("грп") || c.Contains("газорегулятор"))
                 return new FieldCodeInterpretation { NormalizedCode = "ГРП", LayerName = "Газоснабжение_ГРП", NetworkType = "Газоснабжение", Behavior = FieldFeatureBehavior.ClosedPolygonFeature, IsEngineeringNetwork = true };
-            if (c.Contains("лив") || c.Contains("дренаж"))
-                return new FieldCodeInterpretation { NormalizedCode = "КАН_ЛИВН", LayerName = "Коммуникации_Канализация_Ливневая", NetworkType = "Ливневая канализация / дренаж", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("лив"))
+                return new FieldCodeInterpretation { NormalizedCode = "КАН_ЛИВН", LayerName = "Коммуникации_Канализация_Ливневая", NetworkType = "Ливневая канализация", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("дренаж"))
+                return new FieldCodeInterpretation { NormalizedCode = "ДРЕНАЖ_СЕТЬ", LayerName = "Коммуникации_Дренаж", NetworkType = "Дренаж", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
             if (c.Contains("канализац") || c.Contains("хозбыт") || c.Contains("фекал") || HasToken("к"))
                 return new FieldCodeInterpretation { NormalizedCode = "КАН_БЫТ", LayerName = "Коммуникации_Канализация_Бытовая", NetworkType = "Канализация бытовая", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
             if (c.Contains("водопровод") || c.Contains("водоснабж") || HasToken("в"))
