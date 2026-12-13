@@ -205,7 +205,7 @@ namespace ExpertNormCAD.Engines
 function setup() {
   return {
     input: [""DEM"", ""dataMask""],
-    output: { bands: 1, sampleType: SampleType.FLOAT32 }
+    output: { id: "default", bands: 1, sampleType: SampleType.FLOAT32 }
   };
 }
 function evaluatePixel(sample) {
@@ -259,7 +259,7 @@ function evaluatePixel(sample) {
                 string error = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 string hint = response.StatusCode == HttpStatusCode.Forbidden &&
                               request.Instance == CopernicusDemInstance.Glo30
-                    ? " Доступ к GLO-30 может требовать регистрации Copernicus Contributing Missions; попробуйте GLO-90 или проверьте права учётной записи."
+                    ? " Проверьте права OAuth-клиента и доступность GLO-30 Public; COPERNICUS_30 использует GLO-30 там, где он опубликован, и GLO-90 для недоступных ячеек."
                     : string.Empty;
                 throw new HttpRequestException(
                     $"Copernicus Process API: HTTP {(int)response.StatusCode}.{hint} {Trim(error)}",
