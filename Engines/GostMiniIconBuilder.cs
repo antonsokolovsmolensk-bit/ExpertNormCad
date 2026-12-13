@@ -32,7 +32,80 @@ namespace ExpertNormCAD.Engines
                 c.Children.Add(tb);
             }
 
-            if (code == "ДОР_ПЧ" || code == "ТР" || code == "ОТМОСТКА" || code == "СТОЯНКА" || code == "ПЕШ_ПЕРЕХ" || code == "РАЗД_ПОЛОСА")
+            if (code == "УГОЛ_GCP")
+            {
+                Line(14, 2, 14, 26, 1.2); Line(2, 14, 26, 14, 1.2); Circle(14, 14, 6, false, 1.5); Circle(14, 14, 2, true, 1.2);
+            }
+            else if (code == "ОТМ" || code == "ДНО_ВОДОЕМА")
+            {
+                Circle(14, 16, 3, true, 1.3); Label("H", 17, 3, 8);
+            }
+            else if (code == "КР_КОЛ" || code == "ЛЮК" || code == "ДНО_КОЛОДЦА")
+            {
+                Circle(14, 14, 10, false, 1.8); Circle(14, 14, 5, false, 1.4);
+                if (code != "КР_КОЛ") Line(10, 14, 18, 14, 1.1);
+            }
+            else if (code == "НОГА" || code == "КАМ_УПОР")
+            {
+                Line(4, 24, 24, 24, 1.8); Line(14, 4, 14, 24, 1.8); Line(14, 12, 24, 24, 1.8);
+            }
+            else if (code == "ПОДОШ" || code == "ПРОМОИН" || code == "ПОД_СТ" || code == "ПОД_СТ_НИЗ" || code == "КИРП_КЛАД")
+            {
+                Line(3, 8, 25, 8, 1.7); Line(3, 20, 25, 20, 1.7);
+                if (code == "ПРОМОИН") { Line(5, 8, 9, 14, 1.2); Line(9, 14, 14, 8, 1.2); Line(14, 8, 19, 14, 1.2); }
+                else if (code == "КИРП_КЛАД") { for (double x = 5; x < 24; x += 6) Line(x, 9, x, 19, 0.8); }
+                else Line(6, 8, 6, 20, 1.0, true);
+            }
+            else if (code == "61200020")
+            {
+                c.Children.Add(new Polygon { Points = new PointCollection { new(4, 22), new(10, 8), new(14, 15), new(19, 5), new(25, 22) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 });
+            }
+            else if (code == "ДОР_МАГ" || code == "ДОР_ГР" || code == "ПЛИТА")
+            {
+                var surface = new Rectangle { Width = 20, Height = 14, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(surface, 4); Canvas.SetTop(surface, 7); c.Children.Add(surface);
+                if (code == "ДОР_МАГ") { Line(6, 14, 22, 14, 1.1, true); }
+                else if (code == "ДОР_ГР") { for (double x = 7; x < 23; x += 4) Circle(x, 11 + (x % 2), 0.8, true, 0.7); }
+                else { for (double x = 8; x < 22; x += 6) Line(x, 8, x, 20, 0.9); Line(5, 14, 23, 14, 0.9); }
+            }
+            else if (code == "ДОМ" || code == "ГАРАЖ" || code == "ПАВИЛЬОН" || code == "ТП")
+            {
+                var building = new Rectangle { Width = 19, Height = 13, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(building, 4); Canvas.SetTop(building, 12); c.Children.Add(building);
+                Line(4, 12, 13, 4, 1.5); Line(13, 4, 23, 12, 1.5);
+                if (code == "ГАРАЖ") { var door = new Rectangle { Width = 7, Height = 7, Stroke = stroke, Fill = Brushes.Transparent }; Canvas.SetLeft(door, 10); Canvas.SetTop(door, 18); c.Children.Add(door); }
+                else if (code == "ТП") Label("ТП", 8, 15, 7);
+                else if (code == "ПАВИЛЬОН") Line(4, 10, 23, 10, 1.0);
+            }
+            else if (code == "ВОРОТА" || code == "ЗАБ")
+            {
+                Line(3, 13, 25, 13, 1.8);
+                for (double x = 5; x < 25; x += 5) Line(x, 7, x, 21, 1.5);
+                if (code == "ВОРОТА") { Line(10, 7, 10, 21, 1.8); Line(20, 7, 20, 21, 1.8); }
+            }
+            else if (code == "ШАГ" || code == "СТЕНД" || code == "ЛЕСТН")
+            {
+                if (code == "ЛЕСТН") { for (double y = 7; y <= 22; y += 4) Line(5, y, 23, y, 1.4); }
+                else { Line(7, 4, 7, 24, 1.6); Line(7, 5, 24, 5, 1.6); var board = new Rectangle { Width = 14, Height = 10, Stroke = stroke, Fill = fill }; Canvas.SetLeft(board, 9); Canvas.SetTop(board, 7); c.Children.Add(board); }
+            }
+            else if (code == "МОЛНИЕОТВОД" || code == "НАСОС" || code == "КОЛОНКА")
+            {
+                Circle(14, 7, 4, false, 1.5); Line(14, 11, 14, 25, 1.6); Line(8, 25, 20, 25, 1.2);
+                if (code == "МОЛНИЕОТВОД") Label("⚡", 16, 3, 8);
+                else if (code == "КОЛОНКА") Line(14, 15, 22, 15, 1.3);
+                else Circle(14, 16, 2.4, true, 1.0);
+            }
+            else if (code == "ЛИВН" || code == "ТРУБА" || code == "ЛИВН_ДНО")
+            {
+                Line(3, 11, 25, 11, 2.0); Line(3, 18, 25, 18, 2.0);
+                if (code == "ЛИВН_ДНО") Circle(14, 14, 2.3, true, 1.0);
+            }
+            else if (code == "БЕТОН_БЛОК")
+            {
+                var block = new Rectangle { Width = 18, Height = 11, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(block, 5); Canvas.SetTop(block, 9); c.Children.Add(block);
+            }
+            else if (code == "ДОР_ПЧ" || code == "ТР" || code == "ОТМОСТКА" || code == "СТОЯНКА" || code == "ПЕШ_ПЕРЕХ" || code == "РАЗД_ПОЛОСА")
             {
                 var area = new Rectangle { Width = 20, Height = 14, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
                 Canvas.SetLeft(area, 4); Canvas.SetTop(area, 7); c.Children.Add(area);
