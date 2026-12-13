@@ -50,7 +50,7 @@ jobs:
       - name: Publish standard edition
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09-rc2
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -63,7 +63,7 @@ jobs:
         run: |
           dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09-rc2
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-ocr/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in optional OCR package." }
           Get-ChildItem "publish-ocr" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -89,6 +89,8 @@ jobs:
           name: ExpertNormCAD ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.09.0' }}
           prerelease: false
           generate_release_notes: true
+          overwrite_files: true
           files: |
             ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD_Update.zip
             ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
