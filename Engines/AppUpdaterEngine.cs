@@ -178,7 +178,7 @@ namespace ExpertNormCAD.Engines
         {
             if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
                 relativePath.Contains(':') || relativePath.Contains('"') ||
-                relativePath.Split(new[] { '/', '\\\\' }, StringSplitOptions.None)
+                relativePath.Split(new[] { '/', '\\' }, StringSplitOptions.None)
                     .Any(part => part == ".." || part == "." || part.Length == 0))
                 throw new InvalidDataException($"Недопустимый путь в манифесте обновления: {relativePath}");
         }
@@ -220,7 +220,7 @@ namespace ExpertNormCAD.Engines
                         using var deltaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(deltaManifestPath, Encoding.UTF8));
                         var deltaRoot = deltaDoc.RootElement;
                         string baseVersion = deltaRoot.TryGetProperty("BaseVersion", out var baseEl) ? baseEl.GetString() ?? "" : "";
-                        if (Version.TryParse(baseVersion, out var parsedBase) && parsedBase == GetCurrentAppVersion())
+                        if (Version.TryParse(baseVersion, out var parsedBase) && parsedBase.Major == GetCurrentAppVersion().Major && parsedBase.Minor == GetCurrentAppVersion().Minor && parsedBase.Build == GetCurrentAppVersion().Build)
                         {
                             zipPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.zip");
                             using var deltaResponse = await Http.GetAsync(manifest.DeltaDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
