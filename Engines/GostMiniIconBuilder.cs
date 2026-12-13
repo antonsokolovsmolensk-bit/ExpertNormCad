@@ -40,7 +40,7 @@ namespace ExpertNormCAD.Engines
                 else if (code == "ВОДОМЕР") { Circle(14, 14, 5, false, 1.5); Label("В", 11, 9, 7); }
                 else { Circle(14, 14, 2, true, 1.0); }
             }
-            else if (code.StartsWith("КАН_") || code == "КОЛОДЕЦ_КАН" || code == "КНС")
+            else if (code.StartsWith("КАН_") || code == "ДРЕНАЖ_СЕТЬ" || code == "КОЛОДЕЦ_КАН" || code == "КНС")
             {
                 Line(3, 10, 25, 10, 1.8); Line(3, 18, 25, 18, 1.8);
                 if (code == "КНС") { var b = new Rectangle { Width = 12, Height = 12, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 }; Canvas.SetLeft(b, 8); Canvas.SetTop(b, 8); c.Children.Add(b); Label("КНС", 7, 1, 6.5); }
