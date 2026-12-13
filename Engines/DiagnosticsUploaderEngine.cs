@@ -7,6 +7,9 @@ using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Cryptography;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -189,6 +192,7 @@ namespace ExpertNormCAD.Engines
                 });
             }
             string manifestPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_MediaManifest_" + Guid.NewGuid().ToString("N") + ".json");
+            string sheetPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_ContactSheet_" + Guid.NewGuid().ToString("N") + ".jpg");
             try
             {
                 File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
@@ -198,10 +202,13 @@ namespace ExpertNormCAD.Engines
                     originals = manifestItems
                 }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
                 await UploadContentAsync(root + "/media/media-manifest.json", manifestPath, token, "Upload diagnostic media manifest " + runId);
+                if (media.Length > 0 && CreateContactSheet(media, sheetPath))
+                    await UploadContentAsync(root + "/media/contact-sheet.jpg", sheetPath, token, "Upload diagnostic media contact sheet " + runId);
             }
             finally
             {
                 try { if (File.Exists(manifestPath)) File.Delete(manifestPath); } catch { }
+                try { if (File.Exists(sheetPath)) File.Delete(sheetPath); } catch { }
             }
             return "https://github.com/" + Repository + "/tree/main/" + root;
         }
@@ -226,6 +233,50 @@ namespace ExpertNormCAD.Engines
                 string detail = body.Length > 1200 ? body.Substring(0, 1200) : body;
                 throw new InvalidOperationException("Не удалось загрузить " + Path.GetFileName(sourceFile) + ": GitHub вернул " + (int)response.StatusCode + " (" + response.ReasonPhrase + "). " + detail);
             }
+        }
+
+        private static bool CreateContactSheet(string[] files, string outputPath)
+        {
+            var valid = files.Where(File.Exists).Take(48).ToArray();
+            if (valid.Length == 0) return false;
+            const int columns = 4, cellWidth = 300, cellHeight = 230, imageWidth = 280, imageHeight = 185;
+            int rows = (int)Math.Ceiling(valid.Length / (double)columns);
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, columns * cellWidth, rows * cellHeight));
+                for (int i = 0; i < valid.Length; i++)
+                {
+                    try
+                    {
+                        var bitmap = new BitmapImage();
+                        bitmap.BeginInit();
+                        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                        bitmap.DecodePixelWidth = imageWidth;
+                        bitmap.UriSource = new Uri(valid[i], UriKind.Absolute);
+                        bitmap.EndInit();
+                        bitmap.Freeze();
+                        double scale = Math.Min(imageWidth / (double)bitmap.PixelWidth, imageHeight / (double)bitmap.PixelHeight);
+                        double w = bitmap.PixelWidth * scale, h = bitmap.PixelHeight * scale;
+                        double x = (i % columns) * cellWidth + (cellWidth - w) / 2;
+                        double y = (i / columns) * cellHeight + 4 + (imageHeight - h) / 2;
+                        dc.DrawImage(bitmap, new Rect(x, y, w, h));
+                        string caption = (i + 1).ToString("D2") + ". " + Path.GetFileName(valid[i]);
+                        var label = new FormattedText(caption, System.Globalization.CultureInfo.InvariantCulture,
+                            FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, Brushes.Black,
+                            VisualTreeHelper.GetDpi(visual).PixelsPerDip);
+                        dc.DrawText(label, new Point((i % columns) * cellWidth + 8, (i / columns) * cellHeight + 194));
+                    }
+                    catch { }
+                }
+            }
+            var rendered = new RenderTargetBitmap(columns * cellWidth, rows * cellHeight, 96, 96, PixelFormats.Pbgra32);
+            rendered.Render(visual);
+            var encoder = new JpegBitmapEncoder { QualityLevel = 85 };
+            encoder.Frames.Add(BitmapFrame.Create(rendered));
+            using var output = File.Create(outputPath);
+            encoder.Save(output);
+            return true;
         }
 
         private static string ComputeSha256(string path)
