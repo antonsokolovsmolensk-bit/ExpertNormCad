@@ -428,6 +428,16 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
                                     </ComboBox>
+                                    <ComboBox x:Name="CmbSatelliteDownloadZoom" Width="58" Margin="0,0,3,0"
+                                              ToolTip="Уровень детализации для полной загрузки области">
+                                        <ComboBoxItem Content="Z17" Tag="17"/>
+                                        <ComboBoxItem Content="Z20" Tag="20"/>
+                                        <ComboBoxItem Content="Z21" Tag="21" IsSelected="True"/>
+                                    </ComboBox>
+                                    <Button x:Name="BtnDownloadSatelliteArea" Content="⬇ Область"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Скачать все тайлы выбранного уровня внутри заданной границы проекта"
+                                            Click="BtnDownloadSatelliteArea_Click"/>
                                     <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
                                     <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
                                     <Button x:Name="BtnCrossSection" Content="📏 Разрез" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Провести поперечник по 2 точкам и посмотреть реальный разрез земли и труб" Click="BtnCrossSection_Click"/>
