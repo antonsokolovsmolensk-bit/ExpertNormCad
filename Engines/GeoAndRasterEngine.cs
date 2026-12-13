@@ -18,6 +18,7 @@ namespace ExpertNormCAD.Engines
     public sealed record SatelliteRegionTileState(int X, int Y, bool Available);
     public sealed record SatelliteRegionDownloadProgress(int Zoom, int CompletedTiles, int TotalTiles, int AvailableTiles, int FailedTiles);
     public sealed record SatelliteRegionDownloadResult(SatelliteProvider Provider, int Zoom, int TotalTiles, int AvailableTiles, int FailedTiles, string CacheDirectory, string ManifestPath);
+    public sealed record CachedSatelliteRasterResult(SKBitmap? Bitmap, int UsedZoom, int TotalTiles, int AvailableTiles, int MissingTiles, string Summary);
 
     public enum SatelliteProvider
     {
@@ -745,6 +746,165 @@ namespace ExpertNormCAD.Engines
 
             LastSatelliteStatus = $"Область z={zoom}: {available}/{total} тайлов";
             return new SatelliteRegionDownloadResult(provider, zoom, total, available, failed, providerFolder, manifestPath);
+        }
+
+
+        /// <summary>
+        /// Собирает геопривязанный растр только из постоянного локального кэша.
+        /// Проверяет полное покрытие прямоугольника на каждом уровне и выбирает
+        /// самый детальный целиком доступный уровень. Сетевые запросы не выполняются.
+        /// </summary>
+        public static CachedSatelliteRasterResult BuildCachedSatelliteRasterForMskBox(
+            double minE, double minN, double maxE, double maxN,
+            Func<double, double, (double Lat, double Lon)> mskToWgs84,
+            int maxZoom = 21, int minZoom = 14)
+        {
+            if (mskToWgs84 == null) throw new ArgumentNullException(nameof(mskToWgs84));
+            if (!double.IsFinite(minE) || !double.IsFinite(minN) ||
+                !double.IsFinite(maxE) || !double.IsFinite(maxN) ||
+                maxE <= minE || maxN <= minN)
+                return new CachedSatelliteRasterResult(null, 0, 0, 0, 0, "Некорректная область для спутниковой векторизации.");
+
+            var provider = CurrentProvider;
+            var store = new SatelliteTileStore(TileCacheFolder);
+            var boundarySamples = new List<(double E, double N)>();
+            const int edgeSamples = 8;
+            for (int i = 0; i <= edgeSamples; i++)
+            {
+                double t = i / (double)edgeSamples;
+                double e = minE + (maxE - minE) * t;
+                double n = minN + (maxN - minN) * t;
+                boundarySamples.Add((e, minN));
+                boundarySamples.Add((e, maxN));
+                boundarySamples.Add((minE, n));
+                boundarySamples.Add((maxE, n));
+            }
+
+            var geographicSamples = boundarySamples
+                .Select(p => mskToWgs84(p.E, p.N))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878 &&
+                            p.Lon >= -180 && p.Lon <= 180)
+                .ToList();
+            if (geographicSamples.Count < 4)
+                return new CachedSatelliteRasterResult(null, 0, 0, 0, 0,
+                    "Не удалось преобразовать границы области в WGS-84.");
+
+            int highestMissing = 0;
+            int highestTotal = 0;
+            int firstZoom = Math.Clamp(maxZoom, 0, 21);
+            int lastZoom = Math.Clamp(minZoom, 0, firstZoom);
+
+            for (int zoom = firstZoom; zoom >= lastZoom; zoom--)
+            {
+                var tileSamples = geographicSamples
+                    .Select(p => LatLonToTile(p.Lat, p.Lon, zoom, provider))
+                    .ToList();
+                int matrixMax = (1 << zoom) - 1;
+                int x0 = Math.Clamp((int)Math.Floor(tileSamples.Min(p => p.TileX)), 0, matrixMax);
+                int x1 = Math.Clamp((int)Math.Floor(tileSamples.Max(p => p.TileX)), 0, matrixMax);
+                int y0 = Math.Clamp((int)Math.Floor(tileSamples.Min(p => p.TileY)), 0, matrixMax);
+                int y1 = Math.Clamp((int)Math.Floor(tileSamples.Max(p => p.TileY)), 0, matrixMax);
+                int total = checked((x1 - x0 + 1) * (y1 - y0 + 1));
+                highestTotal = total;
+
+                // Защита от случайного выделения области размером в сотни тысяч тайлов.
+                if (total <= 0 || total > 4096)
+                {
+                    highestMissing = total;
+                    continue;
+                }
+
+                int missing = 0;
+                for (int x = x0; x <= x1; x++)
+                {
+                    for (int y = y0; y <= y1; y++)
+                    {
+                        string path = store.GetTilePath(provider, zoom, x, y);
+                        if (!store.IsValidTile(provider, zoom, x, y))
+                        {
+                            missing++;
+                            continue;
+                        }
+
+                        using var decoded = SKBitmap.Decode(path);
+                        if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
+                            missing++;
+                    }
+                }
+
+                highestMissing = missing;
+                if (missing > 0) continue;
+
+                var center = mskToWgs84((minE + maxE) * 0.5, (minN + maxN) * 0.5);
+                double metersPerPixel = 156543.03392 * Math.Max(0.01, Math.Cos(center.Lat * Math.PI / 180.0)) / Math.Pow(2.0, zoom);
+                int width = Math.Max(64, (int)Math.Ceiling((maxE - minE) / metersPerPixel));
+                int height = Math.Max(64, (int)Math.Ceiling((maxN - minN) / metersPerPixel));
+
+                // Ограничиваем расход памяти, сохраняя исходный выбранный Z и явно
+                // сообщая о ресэмплинге только для очень больших областей.
+                double scale = Math.Min(1.0, Math.Min(8192.0 / width,
+                    Math.Min(8192.0 / height, Math.Sqrt(16000000.0 / ((double)width * height)))));
+                bool downsampled = scale < 0.999999;
+                if (downsampled)
+                {
+                    width = Math.Max(64, (int)Math.Round(width * scale));
+                    height = Math.Max(64, (int)Math.Round(height * scale));
+                }
+
+                var output = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+                try
+                {
+                    using var canvas = new SKCanvas(output);
+                    canvas.Clear(SKColors.Transparent);
+                    canvas.Save();
+                    canvas.ClipRect(new SKRect(0, 0, width, height));
+
+                    var providerShift = GetCurrentProviderShift();
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        for (int y = y0; y <= y1; y++)
+                        {
+                            string path = store.GetTilePath(provider, zoom, x, y);
+                            using var tile = SKBitmap.Decode(path);
+                            if (tile == null) throw new InvalidDataException($"Тайл Z{zoom}/{x}/{y} повреждён во время сборки.");
+
+                            var nw = TileToLatLon(x, y, zoom);
+                            var se = TileToLatLon(x + 1, y + 1, zoom);
+                            var cadNw = Wgs84ToMsk25(nw.Lat, nw.Lon);
+                            var cadSe = Wgs84ToMsk25(se.Lat, se.Lon);
+
+                            float left = (float)((cadNw.CadX + providerShift.ShiftE - minE) / (maxE - minE) * width);
+                            float right = (float)((cadSe.CadX + providerShift.ShiftE - minE) / (maxE - minE) * width);
+                            float top = (float)((maxN - (cadNw.CadY + providerShift.ShiftN)) / (maxN - minN) * height);
+                            float bottom = (float)((maxN - (cadSe.CadY + providerShift.ShiftN)) / (maxN - minN) * height);
+                            var destination = new SKRect(
+                                Math.Min(left, right) - 0.75f,
+                                Math.Min(top, bottom) - 0.75f,
+                                Math.Max(left, right) + 0.75f,
+                                Math.Max(top, bottom) + 0.75f);
+                            if (destination.Width > 0 && destination.Height > 0)
+                                canvas.DrawBitmap(tile, destination);
+                        }
+                    }
+
+                    canvas.Restore();
+                    canvas.Flush();
+                    string note = downsampled ? " Растр уменьшен до безопасного размера без смены уровня тайлов." : string.Empty;
+                    return new CachedSatelliteRasterResult(output, zoom, total, total, 0,
+                        $"Собран локальный растр {provider}, Z{zoom}: {total} тайлов.{note}");
+                }
+                catch
+                {
+                    output.Dispose();
+                    throw;
+                }
+            }
+
+            return new CachedSatelliteRasterResult(null, 0, highestTotal, highestTotal - highestMissing,
+                highestMissing, $"Нет полного покрытия кэшем для {provider} на уровнях Z{firstZoom}–Z{lastZoom}. " +
+                $"На максимальном проверенном уровне отсутствует/повреждено тайлов: {highestMissing} из {highestTotal}. " +
+                "Сначала полностью загрузите выбранную область; повторная загрузка из этого действия не запускается.");
         }
 
         /// <summary>Гибридные режимы: подложка + слой подписей сверху.</summary>
