@@ -22,6 +22,7 @@ namespace ExpertNormCAD
         private (double X, double Y)? _visionBoxCorner1;
         private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
         private SKBitmap? _lastVisionRaster;
+        private bool _visionCleanupHooked;
         private int _pencilStepFilter = 1; // 1 = Бордюры, 2 = Дороги/Плитка, 3 = Дома/Гаражи, 4 = Заборы/Сети
         private Button? _btnPencilStepMode;
 
@@ -32,6 +33,15 @@ namespace ExpertNormCAD
             if (TopToolsPanel == null) return;
 
             Panel topPanel = TopToolsPanel;
+            if (!_visionCleanupHooked)
+            {
+                Closed += (_, _) =>
+                {
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = null;
+                };
+                _visionCleanupHooked = true;
+            }
             int insertPos = 0;
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamBrushStitch"))
@@ -443,7 +453,7 @@ namespace ExpertNormCAD
             _pencilCursorWorld = null;
 
             SetProminentTrackHint(_isVisionBoxSelectMode
-                ? "РАМКА КОСМОСА Z21: кликните [ЛКМ] 1-й угол прямоугольника вокруг объекта → [ЛКМ] 2-й угол | [ПКМ / Esc] отмена"
+                ? "РАМКА КОСМОСА — максимальная доступная детализация (до Z23): кликните [ЛКМ] 1-й угол → [ЛКМ] 2-й угол | [ПКМ / Esc] отмена"
                 : "Выбор рамки космоса отменён.", _isVisionBoxSelectMode);
 
             CameralCanvas?.InvalidateVisual();
