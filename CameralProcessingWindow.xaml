@@ -114,6 +114,30 @@
 
                     <TabItem Header="3. Рельеф и Сети">
                         <WrapPanel Margin="2,4,2,2">
+                            <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <MenuItem Header="🗂 Город, дороги и сети ▾" Background="#1E3A5F" Foreground="White" FontWeight="SemiBold" Padding="9,4"
+                                          ToolTip="Быстрый переход к группам условных знаков камеральной карты">
+                                    <MenuItem Header="🏙 Город и кварталы" Foreground="#111827" Padding="10,5">
+                                        <MenuItem Header="Внутренняя структура населённого пункта" Tag="4. Населённые пункты|Внутренняя структура НП" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Части кварталов" Tag="4. Населённые пункты|Части кварталов" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Улицы и проезды" Tag="4. Населённые пункты|Улицы и проезды" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Покрытия, тротуары и переходы" Tag="4. Населённые пункты|Покрытия, тротуары, переходы" Click="OpenLegendGroup_Click"/>
+                                    </MenuItem>
+                                    <MenuItem Header="🛣 Дорожная сеть" Foreground="#111827" Padding="10,5">
+                                        <MenuItem Header="Автомобильные дороги с покрытием" Tag="6. Дорожная сеть|Автомобильные дороги с покрытием" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Грунтовые и полевые дороги" Tag="6. Дорожная сеть|Грунтовые и полевые дороги" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Мосты и путепроводы" Tag="6. Дорожная сеть|Мосты и путепроводы" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Дорожные устройства и ограждения" Tag="6. Дорожная сеть|Дорожные ограждения и устройства" Click="OpenLegendGroup_Click"/>
+                                    </MenuItem>
+                                    <MenuItem Header="🔧 Инженерные сети" Foreground="#111827" Padding="10,5">
+                                        <MenuItem Header="Подземные трубопроводы" Tag="5. Промышленность и соцобъекты|Подземные трубопроводы" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Кабели и воздушные сети" Tag="5. Промышленность и соцобъекты|Кабели и воздушные сети" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Сооружения на сетях" Tag="5. Промышленность и соцобъекты|Сооружения на сетях" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Электроснабжение и связь" Tag="5. Промышленность и соцобъекты|Электроснабжение и связь" Click="OpenLegendGroup_Click"/>
+                                        <MenuItem Header="Водоснабжение" Tag="5. Промышленность и соцобъекты|Водоснабжение" Click="OpenLegendGroup_Click"/>
+                                    </MenuItem>
+                                </MenuItem>
+                            </Menu>
                             <Button x:Name="BtnCreatePoles" Content="⚡ Опоры ЛЭП (по углам и шагу)" Click="BtnCreatePoles_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnCreateCulverts" Content="🌉 Трубы/мосты на пересечении" Click="BtnCreateCulverts_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnContourSign" Content="↕ Разворот бергштриха" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,8,0"/>
