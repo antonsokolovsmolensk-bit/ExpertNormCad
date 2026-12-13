@@ -553,8 +553,8 @@ namespace ExpertNormCAD.Engines
                     // only contour vertices within the configured snap radius are adjusted.
                     var fitted = FitContourToSurveyPoints(
                         poly.Select(p => (p.X, p.Y)).ToList(),
-                        surveyPoints.ToList(), isClosedBuilding: false,
-                        maxSnapDist: snapToSurveyRadiusM, out int matchedOnContour);
+                        surveyPoints.ToList(), false, snapToSurveyRadiusM,
+                        out int matchedOnContour);
                     matchedSurveyPoints += matchedOnContour;
                     poly = fitted.Select(p => new Point2D(p.X, p.Y)).ToList();
 
