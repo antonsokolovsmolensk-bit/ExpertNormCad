@@ -32,6 +32,8 @@ namespace ExpertNormCAD.Engines
     /// Обновления из локальной/сетевой папки и официальных GitHub Releases.
     /// Обновляется только опубликованный пакет приложения; данные пользователя не входят в пакет.
     /// </summary>
+    public sealed record UpdateProgress(string Stage, long BytesReceived, long? TotalBytes);
+
     public static class AppUpdaterEngine
     {
         private const string GitHubLatestReleaseApi =
@@ -192,9 +194,30 @@ namespace ExpertNormCAD.Engines
                 throw new InvalidDataException($"Недопустимый путь в манифесте обновления: {relativePath}");
         }
 
+        private static async Task DownloadFileWithProgressAsync(
+            string url, string destinationPath, IProgress<UpdateProgress>? progress, string stage)
+        {
+            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+            long? total = response.Content.Headers.ContentLength;
+            await using var source = await response.Content.ReadAsStreamAsync();
+            await using var target = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            byte[] buffer = new byte[81920];
+            long received = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length))) > 0)
+            {
+                await target.WriteAsync(buffer.AsMemory(0, read));
+                received += read;
+                progress?.Report(new UpdateProgress(stage, received, total));
+            }
+            progress?.Report(new UpdateProgress(stage, received, total));
+        }
+
         public static async Task<(bool Ok, string Message)> InstallUpdateAndRestartAsync(
             string updatesFolder,
-            AppUpdateManifest manifest)
+            AppUpdateManifest manifest,
+            IProgress<UpdateProgress>? progress = null)
         {
 
             string zipPath = string.Empty;
@@ -222,11 +245,8 @@ namespace ExpertNormCAD.Engines
                       try
                       {
                         string deltaManifestPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.json");
-                        using var manifestResponse = await Http.GetAsync(manifest.DeltaManifestDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
-                        manifestResponse.EnsureSuccessStatusCode();
-                        await using (var manifestStream = await manifestResponse.Content.ReadAsStreamAsync())
-                        await using (var manifestFile = new FileStream(deltaManifestPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                            await manifestStream.CopyToAsync(manifestFile);
+                        progress?.Report(new UpdateProgress("Получаем описание обновления…", 0, null));
+                        await DownloadFileWithProgressAsync(manifest.DeltaManifestDownloadUrl, deltaManifestPath, progress, "Получаем описание обновления…");
 
                         using var deltaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(deltaManifestPath, Encoding.UTF8));
                         var deltaRoot = deltaDoc.RootElement;
@@ -234,10 +254,7 @@ namespace ExpertNormCAD.Engines
                         if (Version.TryParse(baseVersion, out var parsedBase) && parsedBase.Major == GetCurrentAppVersion().Major && parsedBase.Minor == GetCurrentAppVersion().Minor && parsedBase.Build == GetCurrentAppVersion().Build)
                         {
                             zipPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.zip");
-                            using var deltaResponse = await Http.GetAsync(manifest.DeltaDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
-                            deltaResponse.EnsureSuccessStatusCode();
-                            await using (var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                                await deltaResponse.Content.CopyToAsync(output);
+                            await DownloadFileWithProgressAsync(manifest.DeltaDownloadUrl, zipPath, progress, "Скачиваем небольшое обновление…");
 
                             if (deltaRoot.TryGetProperty("Delete", out var deleteArray) && deleteArray.ValueKind == JsonValueKind.Array)
                             {
@@ -281,10 +298,7 @@ namespace ExpertNormCAD.Engines
                         if (!IsTrustedReleaseUrl(manifest.PackageDownloadUrl))
                             return (false, "Ссылка на полный пакет обновления не прошла проверку безопасности.");
                         zipPath = Path.Combine(downloadFolder, Path.GetFileName(manifest.PackageFileName));
-                        using var response = await Http.GetAsync(manifest.PackageDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
-                        response.EnsureSuccessStatusCode();
-                        await using var output = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                        await response.Content.CopyToAsync(output);
+                        await DownloadFileWithProgressAsync(manifest.PackageDownloadUrl, zipPath, progress, "Скачиваем полный пакет программы…");
                     }
                 }
                 else
@@ -309,7 +323,9 @@ namespace ExpertNormCAD.Engines
 
             try
             {
+                progress?.Report(new UpdateProgress("Распаковываем и проверяем пакет…", 0, null));
                 await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, stagingDir, overwriteFiles: true));
+                progress?.Report(new UpdateProgress("Пакет подготовлен. Готовим установку…", 1, 1));
 
                 // Полный пакет обязан содержать EXE; delta накладывается на существующую установку.
                 if (!isDelta && !File.Exists(Path.Combine(stagingDir, "ExpertNormCAD.exe")))
