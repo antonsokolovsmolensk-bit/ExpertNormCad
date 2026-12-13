@@ -550,7 +550,8 @@ namespace ExpertNormCAD.Engines
             // «Принять» фиксирует просмотренную геометрию, но не переносит её в рабочие CAD-слои.
             // Посадка на полевые точки выполняется только отдельной командой «Плей».
             var guides = project.CadEntities
-                .Where(e => string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
+                .Where(e => (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                             e.BlockName.StartsWith(GuideBlockTag + "_STAGE_", StringComparison.Ordinal)) &&
                             string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
                 .ToList();
 
