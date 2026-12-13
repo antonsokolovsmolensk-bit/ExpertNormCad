@@ -98,14 +98,8 @@ namespace ExpertNormCAD
                     : check.Manifest.Notes;
                 if (notes.Length > 1200) notes = notes.Substring(0, 1200) + "…";
 
-                var answer = MessageBox.Show(
-                    $"Доступно обновление ExpertNormCAD {check.Manifest.Version}.\\n\\n{notes}\\n\\n" +
-                    "Скачать и установить обновление сейчас? Программа автоматически закроется и запустится снова.",
-                    "Обновление ExpertNormCAD",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Information);
-
-                if (answer != MessageBoxResult.Yes) return;
+                var prompt = new UpdatePromptWindow(check.Manifest.Version, notes) { Owner = this };
+                if (prompt.ShowDialog() != true || !prompt.InstallRequested) return;
 
                 var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
                 updateWindow.Show();
