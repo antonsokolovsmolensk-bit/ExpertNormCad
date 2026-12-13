@@ -33,6 +33,7 @@ namespace ExpertNormCAD
         }
 
         private void UpdateSummary() => TxtLayerSummary.Text = $"Слоёв выбрано: {_layers.Count(x => x.IsSelected)} из {_layers.Count}";
+        private void LayerCheckBox_Click(object sender, RoutedEventArgs e) => UpdateSummary();
         private void SelectAll_Click(object sender, RoutedEventArgs e) { foreach (var layer in _layers) layer.IsSelected = true; UpdateSummary(); }
         private void SelectVisible_Click(object sender, RoutedEventArgs e)
         {
