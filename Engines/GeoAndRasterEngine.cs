@@ -996,16 +996,17 @@ namespace ExpertNormCAD.Engines
             // частью мозаики. Тёмные участки внутри снимка этим тестом не затрагиваются.
             const int edgeWidth = 2;
             const int darkThreshold = 10;
-            int edgeDark = 0, edgeTotal = 0;
+            int leftDark = 0, rightDark = 0, topDark = 0, bottomDark = 0;
+            int verticalTotal = bitmap.Height * edgeWidth;
+            int horizontalTotal = bitmap.Width * edgeWidth;
             for (int y = 0; y < bitmap.Height; y++)
             {
                 for (int k = 0; k < edgeWidth; k++)
                 {
                     var left = bitmap.GetPixel(k, y);
                     var right = bitmap.GetPixel(bitmap.Width - 1 - k, y);
-                    if (left.Red <= darkThreshold && left.Green <= darkThreshold && left.Blue <= darkThreshold) edgeDark++;
-                    if (right.Red <= darkThreshold && right.Green <= darkThreshold && right.Blue <= darkThreshold) edgeDark++;
-                    edgeTotal += 2;
+                    if (left.Red <= darkThreshold && left.Green <= darkThreshold && left.Blue <= darkThreshold) leftDark++;
+                    if (right.Red <= darkThreshold && right.Green <= darkThreshold && right.Blue <= darkThreshold) rightDark++;
                 }
             }
             for (int x = 0; x < bitmap.Width; x++)
@@ -1014,15 +1015,17 @@ namespace ExpertNormCAD.Engines
                 {
                     var top = bitmap.GetPixel(x, k);
                     var bottom = bitmap.GetPixel(x, bitmap.Height - 1 - k);
-                    if (top.Red <= darkThreshold && top.Green <= darkThreshold && top.Blue <= darkThreshold) edgeDark++;
-                    if (bottom.Red <= darkThreshold && bottom.Green <= darkThreshold && bottom.Blue <= darkThreshold) edgeDark++;
-                    edgeTotal += 2;
+                    if (top.Red <= darkThreshold && top.Green <= darkThreshold && top.Blue <= darkThreshold) topDark++;
+                    if (bottom.Red <= darkThreshold && bottom.Green <= darkThreshold && bottom.Blue <= darkThreshold) bottomDark++;
                 }
             }
 
-            if (edgeTotal > 0 && edgeDark / (double)edgeTotal >= 0.90)
+            if (leftDark / (double)verticalTotal >= 0.90 ||
+                rightDark / (double)verticalTotal >= 0.90 ||
+                topDark / (double)horizontalTotal >= 0.90 ||
+                bottomDark / (double)horizontalTotal >= 0.90)
             {
-                reason = "почти вся внешняя кромка тайла чёрная";
+                reason = "одна из сторон тайла почти полностью чёрная";
                 return false;
             }
 
