@@ -4,8 +4,6 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Runtime.InteropServices;
-using System.Security;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Media;
@@ -25,10 +23,6 @@ namespace ExpertNormCAD.Engines
     {
         private const string Repository = "antonsokolovsmolensk-bit/ExpertNormCAD-Diagnostics";
         private const string ApiRoot = "https://api.github.com/repos/" + Repository + "/contents/";
-        private static readonly string TokenPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ExpertNormCAD", "github-diagnostics-token.bin");
-
         private static readonly HttpClient Http = CreateClient();
 
         private static HttpClient CreateClient()
@@ -37,30 +31,6 @@ namespace ExpertNormCAD.Engines
             client.DefaultRequestHeaders.UserAgent.ParseAdd("ExpertNormCAD-Diagnostics/1.0");
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             return client;
-        }
-
-        public static bool HasSavedToken => File.Exists(TokenPath);
-
-        public static void SaveToken(string token)
-        {
-            if (string.IsNullOrWhiteSpace(token))
-                throw new ArgumentException("GitHub token is empty.", nameof(token));
-
-            byte[] plain = Encoding.UTF8.GetBytes(token.Trim());
-            byte[] encrypted = DpapiProtect(plain);
-            string? dir = Path.GetDirectoryName(TokenPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllBytes(TokenPath, encrypted);
-            Array.Clear(plain, 0, plain.Length);
-        }
-
-        public static string? ReadToken()
-        {
-            if (!File.Exists(TokenPath)) return null;
-            byte[] encrypted = File.ReadAllBytes(TokenPath);
-            byte[] plain = DpapiUnprotect(encrypted);
-            try { return Encoding.UTF8.GetString(plain); }
-            finally { Array.Clear(plain, 0, plain.Length); }
         }
 
         public static string CreatePackage(string[] selectedFiles, string[]? mediaFiles = null)
@@ -300,49 +270,5 @@ namespace ExpertNormCAD.Engines
             return text;
         }
 
-        private static byte[] DpapiProtect(byte[] input) => DpapiTransform(input, protect: true);
-        private static byte[] DpapiUnprotect(byte[] input) => DpapiTransform(input, protect: false);
-
-        private static byte[] DpapiTransform(byte[] input, bool protect)
-        {
-            DataBlob inputBlob = default;
-            DataBlob outputBlob = default;
-            IntPtr inputPtr = IntPtr.Zero;
-            try
-            {
-                inputPtr = Marshal.AllocHGlobal(input.Length);
-                Marshal.Copy(input, 0, inputPtr, input.Length);
-                inputBlob.cbData = input.Length;
-                inputBlob.pbData = inputPtr;
-                bool ok = protect
-                    ? CryptProtectData(ref inputBlob, "ExpertNormCAD GitHub diagnostics", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x1, out outputBlob)
-                    : CryptUnprotectData(ref inputBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x1, out outputBlob);
-                if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-                byte[] result = new byte[outputBlob.cbData];
-                Marshal.Copy(outputBlob.pbData, result, 0, outputBlob.cbData);
-                return result;
-            }
-            finally
-            {
-                if (inputPtr != IntPtr.Zero) Marshal.FreeHGlobal(inputPtr);
-                if (outputBlob.pbData != IntPtr.Zero) LocalFree(outputBlob.pbData);
-            }
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct DataBlob { public int cbData; public IntPtr pbData; }
-
-        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool CryptProtectData(ref DataBlob pDataIn, string szDataDescr,
-            IntPtr pOptionalEntropy, IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, out DataBlob pDataOut);
-
-        [DllImport("crypt32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool CryptUnprotectData(ref DataBlob pDataIn, IntPtr ppszDataDescr,
-            IntPtr pOptionalEntropy, IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, out DataBlob pDataOut);
-
-        [DllImport("kernel32.dll")]
-        private static extern IntPtr LocalFree(IntPtr hMem);
     }
 }
