@@ -1,0 +1,363 @@
+using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+
+namespace ExpertNormCAD
+{
+    public partial class CameralProcessingWindow
+    {
+        private SatelliteVectorizationWizardWindow? _camSatelliteWizard;
+
+        private bool TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)
+        {
+            minE = minN = maxE = maxN = 0;
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                TxtCamSatelliteGuide.Text = "Сначала задайте замкнутую границу объекта в главном окне. Без неё программа не знает, какую область скачивать и векторизовать.";
+                return false;
+            }
+            minE = boundary.Min(p => p.X);
+            maxE = boundary.Max(p => p.X);
+            minN = boundary.Min(p => p.Y);
+            maxN = boundary.Max(p => p.Y);
+            return maxE > minE && maxN > minN;
+        }
+
+        private void CmbCamSatelliteProvider_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (CmbCamSatelliteProvider?.SelectedItem is not ComboBoxItem item ||
+                item.Tag is not string tag ||
+                !Enum.TryParse<SatelliteProvider>(tag, out var provider))
+                return;
+            GeoAndRasterEngine.CurrentProvider = provider;
+            GeoAndRasterEngine.IsSatelliteEnabled = true;
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+        }
+
+        private async void BtnCamDownloadSatellite_Click(object sender, RoutedEventArgs e)
+        {
+            if (!TryGetSatelliteBounds(out _, out _, out _, out _)) return;
+            var boundary = _project.ProjectBoundaryPolygon
+                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.X, p.Y))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878)
+                .ToList();
+            if (boundary.Count < 3)
+            {
+                TxtCamSatelliteGuide.Text = "Не удалось преобразовать границу объекта в WGS-84. Загрузка остановлена.";
+                return;
+            }
+
+            int zoom = 21;
+            if (CmbCamSatelliteZoom.SelectedItem is ComboBoxItem z &&
+                int.TryParse(z.Tag?.ToString(), out int parsed))
+                zoom = parsed;
+
+            double minLat = boundary.Min(p => p.Lat), maxLat = boundary.Max(p => p.Lat);
+            double minLon = boundary.Min(p => p.Lon), maxLon = boundary.Max(p => p.Lon);
+            var button = sender as Button;
+            if (button != null) button.IsEnabled = false;
+            TxtCamSatelliteGuide.Text = $"Загрузка {GeoAndRasterEngine.CurrentProvider}, Z{zoom}. Тайлы сохраняются в локальный кэш; исходные файлы не изменяются.";
+
+            try
+            {
+                var progress = new Progress<SatelliteRegionDownloadProgress>(p =>
+                {
+                    TxtCamSatelliteGuide.Text = $"Загрузка Z{p.Zoom}: {p.CompletedTiles:N0}/{p.TotalTiles:N0}; получено {p.AvailableTiles:N0}; ошибок {p.FailedTiles:N0}.";
+                });
+                var result = await GeoAndRasterEngine.DownloadSatelliteRegionAsync(
+                    minLat, minLon, maxLat, maxLon, zoom, progress);
+                TxtCamSatelliteGuide.Text =
+                    $"Загрузка завершена: {result.AvailableTiles:N0} из {result.TotalTiles:N0} тайлов; ошибок {result.FailedTiles:N0}. Провайдер: {GeoAndRasterEngine.CurrentProvider}, уровень Z{result.Zoom}.";
+                if (result.FailedTiles > 0)
+                    MessageBox.Show(this, TxtCamSatelliteGuide.Text + "\nМанифест: " + result.ManifestPath,
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(this, TxtCamSatelliteGuide.Text, "Загрузка спутниковой области",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                _onProjectUpdated?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                TxtCamSatelliteGuide.Text = "Ошибка загрузки спутника: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (button != null) button.IsEnabled = true;
+            }
+        }
+
+        private void BtnCamFirstPass_Click(object sender, RoutedEventArgs e)
+        {
+            if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
+            try
+            {
+                PushCameralUndoState("Первый проход спутниковой 2D-векторизации");
+                if (CameralVisionEngine.SurveyPoints.Count == 0)
+                    CameralVisionEngine.ExtractPointsFromProject(_project);
+                var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                    minE, minN, maxE, maxN, _project,
+                    CameralVisionEngine.SurveyPoints, GeoAndRasterEngine.Msk25ToWgs84);
+                TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Выделите только явно ложные контуры и пометьте их как шум перед вторым проходом.";
+                RefreshSatelliteCamScene();
+            }
+            catch (Exception ex)
+            {
+                TxtCamSatelliteGuide.Text = "Первый проход не выполнен: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Этап 1", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnCamExcludeNoise_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectedEntitiesSet.ToList();
+            if (_selectedEnt != null && !selected.Contains(_selectedEnt)) selected.Add(_selectedEnt);
+            var eligible = selected.Where(e => _project.CadEntities.Contains(e) &&
+                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                e.Points.Count >= 3).ToList();
+            if (eligible.Count == 0)
+            {
+                TxtCamSatelliteGuide.Text = "Щёлкните по ложному контуру первого прохода на карте, затем нажмите «Пометить шум». Реальные объекты не отмечайте.";
+                return;
+            }
+
+            PushCameralUndoState("Пометка шумовых контуров первого прохода");
+            int count = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, eligible);
+            TxtCamSatelliteGuide.Text = count > 0
+                ? $"Помечено контуров как шум: {count}. Исходная геометрия сохранена; второй проход исключит эти области."
+                : "Пометки шума не изменены.";
+            RefreshSatelliteCamScene();
+        }
+
+        private void BtnCamRestoreNoise_Click(object sender, RoutedEventArgs e)
+        {
+            int count = _project.CadEntities.Count(e =>
+                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal));
+            if (count == 0)
+            {
+                TxtCamSatelliteGuide.Text = "Пометок шума нет.";
+                return;
+            }
+            PushCameralUndoState("Возврат пометок шума первого прохода");
+            int restored = UnderlayVisionGuideEngine.RestoreFirstPassNoiseExclusions(_project);
+            TxtCamSatelliteGuide.Text = $"Снято пометок шума: {restored}. Исходные контуры снова доступны.";
+            RefreshSatelliteCamScene();
+        }
+
+        private void BtnCamSecondPass_Click(object sender, RoutedEventArgs e)
+        {
+            if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
+            try
+            {
+                PushCameralUndoState("Второй проход спутниковой 2D-векторизации");
+                var result = UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
+                    " Кандидаты — это цветовые фрагменты, а не готовые объекты. Откройте очередь этапа 3.";
+                RefreshSatelliteCamScene();
+            }
+            catch (Exception ex)
+            {
+                TxtCamSatelliteGuide.Text = "Второй проход не выполнен: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Этап 2", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnCamReviewQueue_Click(object sender, RoutedEventArgs e)
+        {
+            var pending = _project.CadEntities.Where(e =>
+                string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) &&
+                e.Points.Count >= 3).ToList();
+            if (pending.Count == 0)
+            {
+                TxtCamSatelliteGuide.Text = "Очередь пуста: сначала выполните второй проход и проверьте, что он создал кандидатов.";
+                return;
+            }
+
+            var dlg = new Window
+            {
+                Title = $"Очередь проверки этапа 3 — {pending.Count:N0} кандидатов",
+                Width = 650, Height = 520, MinWidth = 500, MinHeight = 350,
+                Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+                Foreground = Brushes.White
+            };
+            var root = new DockPanel { Margin = new Thickness(12) };
+            var list = new ListBox
+            {
+                ItemsSource = pending,
+                DisplayMemberPath = "NetworkType",
+                Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                Foreground = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105))
+            };
+            VirtualizingPanel.SetIsVirtualizing(list, true);
+            ScrollViewer.SetCanContentScroll(list, true);
+
+            var choose = new Button
+            {
+                Content = "Выбрать контур и включить правку",
+                Padding = new Thickness(12, 7, 12, 7),
+                Margin = new Thickness(0, 8, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Background = Brushes.SeaGreen,
+                Foreground = Brushes.White
+            };
+            choose.Click += (_, _) =>
+            {
+                if (list.SelectedItem is not CadPolylineEntity entity)
+                {
+                    MessageBox.Show(dlg, "Выберите контур из очереди.", "Этап 3",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                PushCameralUndoState("Выбор контура для ручной проверки этапа 3");
+                UnderlayVisionGuideEngine.MarkSecondPassGuidesForReview(_project, new[] { entity });
+                SetSelectionBatch(new[] { entity }, false);
+                _selectedEnt = entity;
+                _cameralSelectedEntity = entity;
+                _sceneCacheDirty = true;
+                dlg.DialogResult = true;
+                dlg.Close();
+            };
+            DockPanel.SetDock(choose, Dock.Bottom);
+            root.Children.Add(choose);
+            root.Children.Add(list);
+            dlg.Content = root;
+            if (dlg.ShowDialog() == true)
+            {
+                if (!_isQuickEditMode) BtnCamQuickEdit_Click(this, new RoutedEventArgs());
+                TxtCamSatelliteGuide.Text = "Этап 3: контур выбран. Правка узлов: ЛКМ по вершине; Shift+ЛКМ по сегменту — разрыв; ПКМ — меню закрытия/удаления узла. Подтвердите проверенную геометрию кнопкой «Подтвердить 2D».";
+                RefreshSatelliteCamScene();
+            }
+        }
+
+        private void BtnCamManualContour_Click(object sender, RoutedEventArgs e)
+        {
+            _draftPts.Clear();
+            _activeToolId = "SatelliteManual";
+            _isQuickEditMode = false;
+            TxtCamSatelliteGuide.Text = "Ручная дорисовка этапа 3: ЛКМ — поставить вершины, ПКМ — замкнуть отдельный контур, Esc — отменить. Он не соединяется автоматически с соседними объектами.";
+            CameralCanvas.InvalidateVisual();
+        }
+
+        private void BtnCamConfirmStage2_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectedEntitiesSet.ToList();
+            if (_selectedEnt != null && !selected.Contains(_selectedEnt)) selected.Add(_selectedEnt);
+            if (selected.Count == 0)
+            {
+                TxtCamSatelliteGuide.Text = "Выберите проверенный контур этапа 2/3 на карте или через очередь.";
+                return;
+            }
+            PushCameralUndoState("Подтверждение проверенных контуров 2D");
+            int count = UnderlayVisionGuideEngine.ConfirmSecondPassGuides(_project, selected);
+            TxtCamSatelliteGuide.Text = count > 0
+                ? $"Подтверждено проверенных 2D-контуров: {count}. Геометрия сохранена отдельно от исходного первого прохода."
+                : "В выделении нет ожидающих подтверждения контуров второго прохода или ручной доводки.";
+            RefreshSatelliteCamScene();
+        }
+
+        private void BtnCamStage4_Click(object sender, RoutedEventArgs e)
+        {
+            if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
+            try
+            {
+                PushCameralUndoState("Кандидаты растительности — этап 4");
+                var result = UnderlayVisionGuideEngine.ExtractVegetationCandidatesFromFirstPassCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                TxtCamSatelliteGuide.Text = "Этап 4 завершён. " + result.Summary +
+                    " Это кандидаты по цветовой эвристике, а не готовая классификация деревьев и газонов.";
+                RefreshSatelliteCamScene();
+            }
+            catch (Exception ex)
+            {
+                TxtCamSatelliteGuide.Text = "Этап 4 не выполнен: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Этап 4", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnCamConfirmVegetation_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectedEntitiesSet.ToList();
+            if (_selectedEnt != null && !selected.Contains(_selectedEnt)) selected.Add(_selectedEnt);
+            if (selected.Count == 0)
+            {
+                TxtCamSatelliteGuide.Text = "Выделите только те кандидаты, которые действительно являются зелёными зонами.";
+                return;
+            }
+            PushCameralUndoState("Подтверждение растительности — этап 4");
+            int count = UnderlayVisionGuideEngine.ConfirmStage4VegetationCandidates(_project, selected);
+            TxtCamSatelliteGuide.Text = count > 0
+                ? $"Подтверждено зелёных зон: {count}. Исходные контуры первого прохода сохранены."
+                : "В выделении нет временных кандидатов растительности этапа 4.";
+            RefreshSatelliteCamScene();
+        }
+
+        private void BtnCamUndoSatellite_Click(object sender, RoutedEventArgs e)
+        {
+            PerformCameralUndo();
+            TxtCamSatelliteGuide.Text = TxtCameralStatus.Text;
+            RefreshSatelliteCamScene();
+        }
+
+        private void BtnCamOpenSatelliteWizard_Click(object sender, RoutedEventArgs e)
+        {
+            if (_camSatelliteWizard != null && _camSatelliteWizard.IsLoaded)
+            {
+                _camSatelliteWizard.Activate();
+                return;
+            }
+            var wizard = new SatelliteVectorizationWizardWindow { Owner = this };
+            _camSatelliteWizard = wizard;
+            wizard.ActionRequested += HandleCamSatelliteWizardAction;
+            wizard.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_camSatelliteWizard, wizard))
+                    _camSatelliteWizard = null;
+            };
+            wizard.Show();
+        }
+
+        private void HandleCamSatelliteWizardAction(int action)
+        {
+            switch (action)
+            {
+                case 0: BtnCamDownloadSatellite_Click(this, new RoutedEventArgs()); break;
+                case 1: BtnCamFirstPass_Click(this, new RoutedEventArgs()); break;
+                case 2: BtnCamExcludeNoise_Click(this, new RoutedEventArgs()); break;
+                case 3: BtnCamRestoreNoise_Click(this, new RoutedEventArgs()); break;
+                case 4: BtnCamSecondPass_Click(this, new RoutedEventArgs()); break;
+                case 5: BtnCamReviewQueue_Click(this, new RoutedEventArgs()); break;
+                case 6: BtnCamManualContour_Click(this, new RoutedEventArgs()); break;
+                case 7: BtnCamConfirmStage2_Click(this, new RoutedEventArgs()); break;
+                case 8: BtnCamStage4_Click(this, new RoutedEventArgs()); break;
+                case 9: BtnCamConfirmVegetation_Click(this, new RoutedEventArgs()); break;
+                case 10: PerformCameralUndo(); RefreshSatelliteCamScene(); break;
+                case 11: HandleSmartEscapeInCameral(); break;
+            }
+            _camSatelliteWizard?.SetStatus(TxtCamSatelliteGuide.Text);
+        }
+
+        private void RefreshSatelliteCamScene()
+        {
+            _project.RebuildLayerStatesFromEntities();
+            _sceneCacheDirty = true;
+            _sceneCacheImage?.Dispose();
+            _sceneCacheImage = null;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+        }
+    }
+}
