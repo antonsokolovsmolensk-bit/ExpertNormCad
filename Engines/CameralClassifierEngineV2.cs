@@ -219,7 +219,9 @@ namespace ExpertNormCAD.Engines
                     x.Section.Contains(s, StringComparison.OrdinalIgnoreCase) ||
                     x.SubGroup.Contains(s, StringComparison.OrdinalIgnoreCase));
             }
-            return q;
+            return q
+                .GroupBy(x => x.Code, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderByDescending(x => string.Equals(x.ScaleTag, scaleTag, StringComparison.OrdinalIgnoreCase)).First());
         }
 
         public static ObjClassifierItem? FindByCode(string? code)
