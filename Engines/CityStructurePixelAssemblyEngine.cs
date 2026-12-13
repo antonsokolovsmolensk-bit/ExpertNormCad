@@ -13,7 +13,7 @@ namespace ExpertNormCAD.Engines
     public static class CityStructurePixelAssemblyEngine
     {
         public const string OutputBlockName = "AUTO_CITY_PIXEL";
-        private sealed record Seed(FieldSurveyPoint Point, string Code, SKColor Color);
+        private sealed record Seed(FieldSurveyPoint Point, string Code, string LayerName, string NetworkType, bool IsEngineeringNetwork, SKColor Color);
 
         public sealed record BuildReport(int SurveyPointsUsed, int BuiltLines, int SidewalkCandidates,
             int RejectedPixelLinks, int RejectedGeometryLinks, string Summary);
@@ -35,8 +35,13 @@ namespace ExpertNormCAD.Engines
 
             var seeds = surveyPoints
                 .Where(p => p.X >= minE && p.X <= maxE && p.Y >= minN && p.Y <= maxN)
-                .Select(p => new Seed(p, CameralVisionEngine.ResolvePresetByCode(p.RawCode).Code,
-                    Sample(mosaic, p.X, p.Y, minE, minN, maxE, maxN)))
+                .Select(p =>
+                {
+                    var info = FieldCodeDictionaryEngine.RefineWithSpatialContext(
+                        p, FieldCodeDictionaryEngine.ClassifyCode(p.RawCode), surveyPoints, project);
+                    return new Seed(p, info.NormalizedCode, info.LayerName, info.NetworkType,
+                        info.IsEngineeringNetwork, Sample(mosaic, p.X, p.Y, minE, minN, maxE, maxN));
+                })
                 .Where(s => s.Color.Alpha > 0)
                 .ToList();
 
@@ -50,8 +55,8 @@ namespace ExpertNormCAD.Engines
                              ref pixelRejected, ref geometryRejected))
                 {
                     if (chain.Count < 2) continue;
-                    var preset = CameralVisionEngine.ResolvePresetByCode(group.Key);
-                    var entity = MakeLine(preset.LayerName, preset.NetworkType, group.Key, chain, "SURVEY+PIXEL|CURB|SPIKE_FILTER=1");
+                    var first = group.First();
+                    var entity = MakeLine(first.LayerName, first.NetworkType, group.Key, chain, "SURVEY+PIXEL|CURB|SPIKE_FILTER=1");
                     project.CadEntities.Add(entity);
                     curbLines.Add(entity);
                     built++;
@@ -59,29 +64,29 @@ namespace ExpertNormCAD.Engines
             }
 
             // Road surface anchors: connect only along pixel-supported asphalt-like texture.
-            foreach (var group in seeds.Where(s => s.Code is "ДОР_МАГ" or "ДОР_КВ" or "ДОР_ГР").GroupBy(s => s.Code))
+            foreach (var group in seeds.Where(s => s.Code is "ДОР_МАГ" or "ДОР_КВ" or "ДОР_ГР" or "ПЛИТА").GroupBy(s => s.Code))
             {
                 foreach (var chain in BuildChains(group.ToList(), maxLinkMeters, mosaic, minE, minN, maxE, maxN,
                              ref pixelRejected, ref geometryRejected))
                 {
                     if (chain.Count < 2) continue;
-                    var preset = CameralVisionEngine.ResolvePresetByCode(group.Key);
-                    project.CadEntities.Add(MakeLine(preset.LayerName, preset.NetworkType, group.Key, chain,
+                    var first = group.First();
+                    project.CadEntities.Add(MakeLine(first.LayerName, first.NetworkType, group.Key, chain,
                         "SURVEY+PIXEL|ROAD_ALIGNMENT|SPIKE_FILTER=1"));
                     built++;
                 }
             }
 
             // Other linear field features are assembled independently by their exact field code.
-            foreach (var group in seeds.Where(s => s.Code is "ЗАБ" or "В" or "К" or "Л" or "ТС" or "Г" or "КЛ")
+            foreach (var group in seeds.Where(s => s.Code is "ЗАБ" or "В" or "К" or "Л" or "ТС" or "Г" or "КЛ" or "31200010" or "ПОДОШ" or "ПРОМОИН")
                          .GroupBy(s => s.Code))
             {
                 foreach (var chain in BuildChains(group.ToList(), Math.Min(maxLinkMeters, 14.0), mosaic,
                              minE, minN, maxE, maxN, ref pixelRejected, ref geometryRejected))
                 {
                     if (chain.Count < 2) continue;
-                    var preset = CameralVisionEngine.ResolvePresetByCode(group.Key);
-                    project.CadEntities.Add(MakeLine(preset.LayerName, preset.NetworkType, group.Key, chain,
+                    var first = group.First();
+                    project.CadEntities.Add(MakeLine(first.LayerName, first.NetworkType, group.Key, chain,
                         "SURVEY+PIXEL|LINEAR_FEATURE|SPIKE_FILTER=1"));
                     built++;
                 }
@@ -95,10 +100,10 @@ namespace ExpertNormCAD.Engines
                              minE, minN, maxE, maxN, ref pixelRejected, ref geometryRejected))
                 {
                     if (chain.Count < 3) continue;
-                    var preset = CameralVisionEngine.ResolvePresetByCode(group.Key);
+                    var first = group.First();
                     var ring = new List<FieldSurveyPoint>(chain);
                     if (Distance(ring[0], ring[^1]) > 0.05) ring.Add(ring[0]);
-                    project.CadEntities.Add(MakeLine(preset.LayerName, preset.NetworkType, group.Key, ring,
+                    project.CadEntities.Add(MakeLine(first.LayerName, first.NetworkType, group.Key, ring,
                         "SURVEY+PIXEL|BUILDING_RING_CANDIDATE|SEPARATE_OBJECT=1"));
                     built++;
                 }
