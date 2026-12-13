@@ -668,8 +668,7 @@ namespace ExpertNormCAD.Engines
 
                             if (File.Exists(path))
                             {
-                                using var existing = SKBitmap.Decode(path);
-                                ok = existing != null && existing.Width > 0 && existing.Height > 0;
+                                ok = IsUsableSatelliteTile(path, out _);
                             }
 
                             if (!ok)
@@ -677,7 +676,7 @@ namespace ExpertNormCAD.Engines
                                 byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, tx, ty), baseProvider);
                                 using var bmp = bytes != null ? SKBitmap.Decode(bytes) : null;
 
-                                if (bmp != null)
+                                if (IsUsableSatelliteTile(bmp, out _))
                                 {
                                     SKBitmap? merged = null;
                                     try
@@ -828,15 +827,12 @@ namespace ExpertNormCAD.Engines
                     for (int y = y0; y <= y1; y++)
                     {
                         string path = store.GetTilePath(provider, zoom, x, y);
-                        if (!store.IsValidTile(provider, zoom, x, y))
+                        if (!store.IsValidTile(provider, zoom, x, y) ||
+                            !IsUsableSatelliteTile(path, out _))
                         {
                             missing++;
                             continue;
                         }
-
-                        using var decoded = SKBitmap.Decode(path);
-                        if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
-                            missing++;
                     }
                 }
 
@@ -908,10 +904,15 @@ namespace ExpertNormCAD.Engines
                     canvas.Restore();
                     canvas.Flush();
                     string note = downsampled
-                        ? $" Тайлы источника Z{zoom} сохранены, но общая мозаика уменьшена до лимита 64 млн пикселей или 16384 px по стороне из-за памяти; итоговая детализация ниже исходного разрешения тайлов. Для областей больше этого лимита нужен блочный режим обработки."
+                        ? $" ВНИМАНИЕ: мозаика уменьшена до {width}×{height} px (лимит 64 млн пикселей/16384 px); исходные тайлы Z{zoom} имеют более высокую детализацию. Для полной детализации требуется блочная обработка."
                         : string.Empty;
+                    string fallbackNote = zoom < firstZoom
+                        ? $" Запрошенный Z{firstZoom} не прошёл проверку полноты/качества ({highestMissing} тайлов отсутствуют, повреждены или имеют чёрную полосу по краю); использован ближайший полный уровень Z{zoom}."
+                        : string.Empty;
+                    double actualMppE = (maxE - minE) / width;
+                    double actualMppN = (maxN - minN) / height;
                     return new CachedSatelliteRasterResult(output, zoom, total, total, 0,
-                        $"Собран локальный растр {provider}, Z{zoom}: {total} тайлов.{note}");
+                        $"Собран локальный растр {provider}, Z{zoom}: {total} тайлов, {width}×{height} px, шаг пикселя по МСК-25 ≈ {actualMppE:F3}×{actualMppN:F3} м/px.{fallbackNote}{note}");
                 }
                 catch
                 {
@@ -963,6 +964,86 @@ namespace ExpertNormCAD.Engines
                 _ =>
                     $"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
             };
+        }
+
+        /// <summary>
+        /// Rejects empty/error tiles and obvious black edge strips before they enter the persistent cache.
+        /// This is deliberately conservative: dark asphalt/roofs inside a tile are retained.
+        /// </summary>
+        private static bool IsUsableSatelliteTile(string path, out string reason)
+        {
+            reason = string.Empty;
+            if (!File.Exists(path))
+            {
+                reason = "файл тайла отсутствует";
+                return false;
+            }
+            using var bitmap = SKBitmap.Decode(path);
+            return IsUsableSatelliteTile(bitmap, out reason);
+        }
+
+        private static bool IsUsableSatelliteTile(SKBitmap? bitmap, out string reason)
+        {
+            reason = string.Empty;
+            if (bitmap == null || bitmap.Width < 128 || bitmap.Height < 128)
+            {
+                reason = "тайл не декодируется или имеет неожиданно малый размер";
+                return false;
+            }
+
+            // Проверяем узкую полосу вдоль каждого края. Полностью/почти полностью чёрная
+            // кромка характерна для пустого ответа/ошибочного тайла и не должна становиться
+            // частью мозаики. Тёмные участки внутри снимка этим тестом не затрагиваются.
+            const int edgeWidth = 2;
+            const int darkThreshold = 10;
+            int edgeDark = 0, edgeTotal = 0;
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                for (int k = 0; k < edgeWidth; k++)
+                {
+                    var left = bitmap.GetPixel(k, y);
+                    var right = bitmap.GetPixel(bitmap.Width - 1 - k, y);
+                    if (left.Red <= darkThreshold && left.Green <= darkThreshold && left.Blue <= darkThreshold) edgeDark++;
+                    if (right.Red <= darkThreshold && right.Green <= darkThreshold && right.Blue <= darkThreshold) edgeDark++;
+                    edgeTotal += 2;
+                }
+            }
+            for (int x = 0; x < bitmap.Width; x++)
+            {
+                for (int k = 0; k < edgeWidth; k++)
+                {
+                    var top = bitmap.GetPixel(x, k);
+                    var bottom = bitmap.GetPixel(x, bitmap.Height - 1 - k);
+                    if (top.Red <= darkThreshold && top.Green <= darkThreshold && top.Blue <= darkThreshold) edgeDark++;
+                    if (bottom.Red <= darkThreshold && bottom.Green <= darkThreshold && bottom.Blue <= darkThreshold) edgeDark++;
+                    edgeTotal += 2;
+                }
+            }
+
+            if (edgeTotal > 0 && edgeDark / (double)edgeTotal >= 0.90)
+            {
+                reason = "почти вся внешняя кромка тайла чёрная";
+                return false;
+            }
+
+            // Дополнительная проверка сплошного чёрного/пустого ответа по равномерной выборке.
+            int dark = 0, samples = 0;
+            for (int y = 4; y < bitmap.Height; y += 12)
+            {
+                for (int x = 4; x < bitmap.Width; x += 12)
+                {
+                    var pixel = bitmap.GetPixel(x, y);
+                    if (pixel.Red <= darkThreshold && pixel.Green <= darkThreshold && pixel.Blue <= darkThreshold)
+                        dark++;
+                    samples++;
+                }
+            }
+            if (samples > 0 && dark / (double)samples >= 0.90)
+            {
+                reason = "тайл почти полностью чёрный";
+                return false;
+            }
+            return true;
         }
 
         /// <summary>Скачивание тайла без разбора — нужно и для подложки, и для слоя подписей.</summary>
