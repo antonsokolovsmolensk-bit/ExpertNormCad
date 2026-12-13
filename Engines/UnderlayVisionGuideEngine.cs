@@ -466,9 +466,8 @@ namespace ExpertNormCAD.Engines
 
             int added = 0;
             int contoursSeen = 0;
-            int skippedTiny = 0;
+            int smallContoursRetained = 0;
             double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
-            double minContourAreaPx = Math.Max(12.0, 0.25 / Math.Max(1e-12, pixelAreaM2));
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
@@ -504,11 +503,7 @@ namespace ExpertNormCAD.Engines
                 {
                     contoursSeen++;
                     if (contour.Length < 3) continue;
-                    if (Math.Abs(Cv2.ContourArea(contour)) < minContourAreaPx)
-                    {
-                        skippedTiny++;
-                        continue;
-                    }
+                    bool isSmallContour = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2 < 0.25;
 
                     // Небольшое упрощение в пикселях. Микрофрагменты меньше 0,25 м²
                     // отсекаются выше; полевые пикеты пока не используются как обязательная привязка.
@@ -560,6 +555,7 @@ namespace ExpertNormCAD.Engines
 
                     project.CadEntities.Add(ent);
                     added++;
+                    if (isSmallContour) smallContoursRetained++;
                 }
             }
 
@@ -568,7 +564,7 @@ namespace ExpertNormCAD.Engines
             string summary =
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
-                $"мелких фрагментов менее 0,25 м² пропущено {skippedTiny}; прозрачных пикселей мозаики исключено {transparentPixels}.";
+                $"фрагментов менее 0,25 м² сохранено {smallContoursRetained}; прозрачных пикселей мозаики исключено {transparentPixels}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
@@ -859,9 +855,8 @@ namespace ExpertNormCAD.Engines
 
             int added = 0;
             int contoursSeen = 0;
-            int skippedTiny = 0;
+            int smallContoursRetained = 0;
             double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
-            double minContourAreaPx = Math.Max(12.0, 0.25 / Math.Max(1e-12, pixelAreaM2));
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
                 using var mask = new Mat();
@@ -879,11 +874,7 @@ namespace ExpertNormCAD.Engines
                 {
                     contoursSeen++;
                     if (contour.Length < 3) continue;
-                    if (Math.Abs(Cv2.ContourArea(contour)) < minContourAreaPx)
-                    {
-                        skippedTiny++;
-                        continue;
-                    }
+                    bool isSmallContour = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2 < 0.25;
                     var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
                     if (approx.Length < 3) approx = contour;
                     var poly = new List<Point2D>(approx.Length + 1);
@@ -925,6 +916,7 @@ namespace ExpertNormCAD.Engines
                     }
                     project.CadEntities.Add(entity);
                     added++;
+                    if (isSmallContour) smallContoursRetained++;
                 }
             }
 
@@ -934,7 +926,7 @@ namespace ExpertNormCAD.Engines
                 $"исключено оператором: {manualExclusions.Count}; автоматически исключено вероятной зелени: {autoGreenExclusions.Count} " +
                 $"(всего масок первого уровня {exclusions.Count}, {manualExcludedPixels:N0} пикселей); " +
                 $"прозрачных пикселей мозаики пропущено: {transparentPixels:N0}; " +
-                $"мелких фрагментов менее 0,25 м² пропущено: {skippedTiny:N0}; " +
+                $"фрагментов менее 0,25 м² сохранено: {smallContoursRetained:N0}; " +
                 $"общая маска исключений {excludedPixels:N0} пикселей; исходный растр сохранён; " +
                 $"просмотрено контуров {contoursSeen}. Классификация выполнена по каждому исходному пикселю; уменьшенная выборка используется только для обучения цветовых центров. Это связные цветовые фрагменты, а не число готовых объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
@@ -1082,7 +1074,7 @@ namespace ExpertNormCAD.Engines
                 Cv2.Subtract(candidateMask, overlayRoi, residualMask);
 
                 int residualPixels = Cv2.CountNonZero(residualMask);
-                if (residualPixels < 12) { skippedByOverlay++; continue; }
+                if (residualPixels == 0) { skippedByOverlay++; continue; }
 
                 // Простая объяснимая цветовая эвристика BGR: зелёный канал заметно выше
                 // красного и синего. Это индикатор-кандидат, а не обученный классификатор.
@@ -1109,7 +1101,7 @@ namespace ExpertNormCAD.Engines
                 evaluated++;
                 double greenRatio = greenPixels / (double)residualPixels;
                 // Порог намеренно консервативный: сомнительные места остаются на ручную проверку.
-                if (greenPixels < 12 || greenRatio < 0.22) continue;
+                if (greenPixels == 0 || greenRatio < 0.22) continue;
 
                 using var kernel = Cv2.GetStructuringElement(
                     MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
@@ -1120,7 +1112,7 @@ namespace ExpertNormCAD.Engines
 
                 foreach (var contour in greenContours)
                 {
-                    if (contour.Length < 3 || Math.Abs(Cv2.ContourArea(contour)) < 8) continue;
+                    if (contour.Length < 3) continue;
                     var approx = Cv2.ApproxPolyDP(contour, 1.0, true);
                     if (approx.Length < 3) continue;
 

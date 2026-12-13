@@ -19,6 +19,10 @@ namespace ExpertNormCAD.Engines
     public sealed record SatelliteRegionDownloadProgress(int Zoom, int CompletedTiles, int TotalTiles, int AvailableTiles, int FailedTiles);
     public sealed record SatelliteRegionDownloadResult(SatelliteProvider Provider, int Zoom, int TotalTiles, int AvailableTiles, int FailedTiles, string CacheDirectory, string ManifestPath);
     public sealed record CachedSatelliteRasterResult(SKBitmap? Bitmap, int UsedZoom, int TotalTiles, int AvailableTiles, int MissingTiles, string Summary);
+    public sealed record SatelliteZoomTransitionResult(int ParentZoom, int ChildZoom, int Samples, int ValidSamples,
+        double MeanAbsoluteDifference, double MedianSharpnessGainPercent, string Verdict, string Explanation);
+    public sealed record SatelliteZoomProbeResult(SatelliteProvider Provider, int RequestedSamples,
+        IReadOnlyList<SatelliteZoomTransitionResult> Transitions, string Summary);
 
     public enum SatelliteProvider
     {
@@ -747,6 +751,180 @@ namespace ExpertNormCAD.Engines
             return new SatelliteRegionDownloadResult(provider, zoom, total, available, failed, providerFolder, manifestPath);
         }
 
+
+
+        /// <summary>
+        /// Read-only probe of native source detail. Compares each child tile with the
+        /// matching parent quadrant enlarged to the child's dimensions. Does not write cache
+        /// tiles or modify the project.
+        /// </summary>
+        public static async Task<SatelliteZoomProbeResult> ProbeSatelliteZoomLevelsAsync(
+            IReadOnlyList<(double Lat, double Lon)> sampleLocations,
+            CancellationToken cancellationToken = default)
+        {
+            if (sampleLocations == null || sampleLocations.Count == 0)
+                throw new ArgumentException("Для проверки нужны координаты внутри области проекта.", nameof(sampleLocations));
+
+            var provider = CurrentProvider;
+            var baseProvider = BaseProvider(provider);
+            var locations = sampleLocations
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878 &&
+                            p.Lon >= -180 && p.Lon <= 180)
+                .Distinct().Take(9).ToList();
+            if (locations.Count == 0)
+                throw new ArgumentException("Нет допустимых координат WGS-84 для проверки.", nameof(sampleLocations));
+
+            var bitmaps = new Dictionary<string, SKBitmap>(StringComparer.Ordinal);
+            async Task<SKBitmap?> GetProbeTileAsync(int zoom, int x, int y)
+            {
+                string key = $"{provider}|{zoom}|{x}|{y}";
+                if (bitmaps.TryGetValue(key, out var cached)) return cached;
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, x, y), baseProvider);
+                var bitmap = bytes == null ? null : SKBitmap.Decode(bytes);
+                if (!IsUsableSatelliteTile(bitmap, out _))
+                {
+                    bitmap?.Dispose();
+                    return null;
+                }
+                bitmaps[key] = bitmap!;
+                return bitmap;
+            }
+
+            static double Gray(SKColor c) => 0.299 * c.Red + 0.587 * c.Green + 0.114 * c.Blue;
+            static double Bilinear(double[] values, int width, int height, double x, double y)
+            {
+                x = Math.Clamp(x, 0, width - 1); y = Math.Clamp(y, 0, height - 1);
+                int x0 = (int)Math.Floor(x), y0 = (int)Math.Floor(y);
+                int x1 = Math.Min(width - 1, x0 + 1), y1 = Math.Min(height - 1, y0 + 1);
+                double tx = x - x0, ty = y - y0;
+                double a = values[y0 * width + x0] * (1 - tx) + values[y0 * width + x1] * tx;
+                double b = values[y1 * width + x0] * (1 - tx) + values[y1 * width + x1] * tx;
+                return a * (1 - ty) + b * ty;
+            }
+            static double LaplacianEnergy(double[] gray, int width, int height)
+            {
+                if (width < 3 || height < 3) return 0;
+                double sum = 0; long count = 0;
+                for (int y = 1; y < height - 1; y++)
+                    for (int x = 1; x < width - 1; x++)
+                    {
+                        int i = y * width + x;
+                        double lap = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - width] - gray[i + width];
+                        sum += lap * lap; count++;
+                    }
+                return count == 0 ? 0 : sum / count;
+            }
+            static (double Mae, double Gain) Compare(SKBitmap parent, SKBitmap child, int qx, int qy)
+            {
+                int w = child.Width, h = child.Height;
+                var parentGray = new double[parent.Width * parent.Height];
+                var childGray = new double[w * h];
+                for (int y = 0; y < parent.Height; y++)
+                    for (int x = 0; x < parent.Width; x++)
+                        parentGray[y * parent.Width + x] = Gray(parent.GetPixel(x, y));
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                        childGray[y * w + x] = Gray(child.GetPixel(x, y));
+
+                double x0 = qx * parent.Width / 2.0, y0 = qy * parent.Height / 2.0;
+                double sourceW = parent.Width / 2.0, sourceH = parent.Height / 2.0;
+                double error = 0;
+                var enlarged = new double[w * h];
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        double sx = x0 + (x + 0.5) * sourceW / w - 0.5;
+                        double sy = y0 + (y + 0.5) * sourceH / h - 0.5;
+                        double value = Bilinear(parentGray, parent.Width, parent.Height, sx, sy);
+                        int i = y * w + x;
+                        enlarged[i] = value;
+                        error += Math.Abs(childGray[i] - value);
+                    }
+                double baseEnergy = LaplacianEnergy(enlarged, w, h);
+                double childEnergy = LaplacianEnergy(childGray, w, h);
+                return (error / Math.Max(1, w * h),
+                    (childEnergy - baseEnergy) / Math.Max(1.0, baseEnergy) * 100.0);
+            }
+            static double Median(IEnumerable<double> values)
+            {
+                var a = values.OrderBy(x => x).ToArray();
+                if (a.Length == 0) return 0;
+                int m = a.Length / 2;
+                return a.Length % 2 == 0 ? (a[m - 1] + a[m]) / 2.0 : a[m];
+            }
+
+            try
+            {
+                var transitions = new List<SatelliteZoomTransitionResult>();
+                for (int parentZoom = 20; parentZoom <= 22; parentZoom++)
+                {
+                    var metrics = new List<(double Mae, double Gain)>();
+                    var seen = new HashSet<(int X, int Y)>();
+                    foreach (var location in locations)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var a = LatLonToTile(location.Lat, location.Lon, parentZoom, provider);
+                        var b = LatLonToTile(location.Lat, location.Lon, parentZoom + 1, provider);
+                        int pMax = (1 << parentZoom) - 1, cMax = (1 << (parentZoom + 1)) - 1;
+                        int px = Math.Clamp((int)Math.Floor(a.TileX), 0, pMax);
+                        int py = Math.Clamp((int)Math.Floor(a.TileY), 0, pMax);
+                        int cx = Math.Clamp((int)Math.Floor(b.TileX), 0, cMax);
+                        int cy = Math.Clamp((int)Math.Floor(b.TileY), 0, cMax);
+                        if (!seen.Add((px, py))) continue;
+                        int qx = cx - px * 2, qy = cy - py * 2;
+                        if (qx < 0 || qx > 1 || qy < 0 || qy > 1) continue;
+                        var parent = await GetProbeTileAsync(parentZoom, px, py);
+                        var child = await GetProbeTileAsync(parentZoom + 1, cx, cy);
+                        if (parent == null || child == null) continue;
+                        metrics.Add(Compare(parent, child, qx, qy));
+                    }
+
+                    int valid = metrics.Count;
+                    int detail = metrics.Count(m => m.Mae >= 8.0 && m.Gain >= 20.0);
+                    int upscaled = metrics.Count(m => m.Mae <= 4.0 && m.Gain <= 12.0);
+                    string verdict, explanation;
+                    if (valid == 0)
+                    {
+                        verdict = "Нет данных";
+                        explanation = "Провайдер не отдал пригодные тайлы для сравнения.";
+                    }
+                    else if (detail >= Math.Max(1, (int)Math.Ceiling(valid * 0.6)))
+                    {
+                        verdict = "Есть прирост детализации";
+                        explanation = "В большинстве проверенных участков дочерние тайлы содержат больше высокочастотных деталей.";
+                    }
+                    else if (upscaled >= Math.Max(1, (int)Math.Ceiling(valid * 0.6)))
+                    {
+                        verdict = "Похоже на увеличение";
+                        explanation = "Дочерние тайлы в основном повторяют увеличенный фрагмент родительского.";
+                    }
+                    else
+                    {
+                        verdict = "Неоднозначно";
+                        explanation = "Различия не позволяют уверенно подтвердить прирост исходной детализации.";
+                    }
+
+                    transitions.Add(new SatelliteZoomTransitionResult(
+                        parentZoom, parentZoom + 1, locations.Count, valid,
+                        valid == 0 ? 0 : metrics.Average(m => m.Mae),
+                        valid == 0 ? 0 : Median(metrics.Select(m => m.Gain)),
+                        verdict, explanation));
+                }
+
+                string summary = $"Проверка источника {provider}: {locations.Count} точек области. " +
+                    string.Join(" ", transitions.Select(t =>
+                        $"Z{t.ParentZoom}→Z{t.ChildZoom}: {t.Verdict} ({t.ValidSamples}/{t.Samples} тайлов; " +
+                        $"MAE={t.MeanAbsoluteDifference:F1}; прирост резкости={t.MedianSharpnessGainPercent:+0.0;-0.0;0.0}%). {t.Explanation}"));
+                summary += " Проверка выборочная: весь участок не скачивается, проект и постоянный кэш не меняются.";
+                return new SatelliteZoomProbeResult(provider, locations.Count, transitions, summary);
+            }
+            finally
+            {
+                foreach (var bitmap in bitmaps.Values) bitmap.Dispose();
+            }
+        }
 
         /// <summary>
         /// Собирает геопривязанный растр только из постоянного локального кэша.

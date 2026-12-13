@@ -203,6 +203,9 @@
                                     <ComboBoxItem Content="Z21" Tag="21"/>
                                 </ComboBox>
                                 <Button x:Name="BtnCamDownloadSatellite" Content="⬇ Скачать область" Click="BtnCamDownloadSatellite_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamProbeSatelliteZoom" Content="🔬 Проверить Z21–23" Click="BtnCamProbeSatelliteZoom_Click"
+                                        Background="#0F766E" Foreground="White" Padding="8,4" Margin="0,0,5,0"
+                                        ToolTip="Проверяет на нескольких точках, дают ли Z22/Z23 реальную детализацию относительно родительских тайлов. Весь участок не скачивается; кэш и геометрия проекта не меняются."/>
                                 <Button Content="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                                 <Button Content="↶ Отменить этап" Click="BtnCamUndoSatellite_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                             </WrapPanel>
@@ -219,6 +222,13 @@
                                 <Button x:Name="BtnCamConfirmStage2" Content="✓ Подтвердить 2D" Click="BtnCamConfirmStage2_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                                 <Button x:Name="BtnCamStage4" Content="Ⅳ Найти зелень" Click="BtnCamStage4_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                                 <Button x:Name="BtnCamConfirmVegetation" Content="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                            </WrapPanel>
+                            <WrapPanel Margin="2,1,0,3" VerticalAlignment="Center">
+                                <TextBlock Text="Показывать слои:" Foreground="#CBD5E1" FontSize="11" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                <CheckBox x:Name="ChkCamShowStage1" Content="I проход" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
+                                <CheckBox x:Name="ChkCamShowStage2" Content="II проход" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
+                                <CheckBox x:Name="ChkCamShowStage3" Content="III ручные" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
+                                <CheckBox x:Name="ChkCamShowStage4" Content="IV зелень" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
                             </WrapPanel>
                             <TextBlock x:Name="TxtCamSatelliteGuide" Text="Порядок: задайте границу объекта → скачайте Z21 → выполните первый проход. После каждого шага читайте подсказку ниже."
                                        Foreground="#BAE6FD" TextWrapping="Wrap" FontSize="11.5" Margin="2,2,2,0"/>

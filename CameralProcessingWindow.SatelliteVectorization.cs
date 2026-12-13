@@ -115,6 +115,82 @@ namespace ExpertNormCAD
             }
         }
 
+        private async void BtnCamProbeSatelliteZoom_Click(object sender, RoutedEventArgs e)
+        {
+            if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
+            var samples = new[]
+            {
+                ((minE + maxE) * 0.5, (minN + maxN) * 0.5),
+                (minE + (maxE - minE) * 0.15, minN + (maxN - minN) * 0.15),
+                (minE + (maxE - minE) * 0.85, minN + (maxN - minN) * 0.15),
+                (minE + (maxE - minE) * 0.15, minN + (maxN - minN) * 0.85),
+                (minE + (maxE - minE) * 0.85, minN + (maxN - minN) * 0.85)
+            };
+            var locations = samples
+                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.Item1, p.Item2))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878 &&
+                            p.Lon >= -180 && p.Lon <= 180)
+                .ToList();
+            if (locations.Count < 3)
+            {
+                TxtCamSatelliteGuide.Text = "Не удалось получить минимум три контрольные координаты WGS-84. Проверка Z21–Z23 не запущена.";
+                return;
+            }
+
+            var button = sender as Button;
+            if (button != null) button.IsEnabled = false;
+            TxtCamSatelliteGuide.Text = $"Проверяю детализацию {GeoAndRasterEngine.CurrentProvider}: Z20 → Z21 → Z22 → Z23. Загружаются только контрольные тайлы; проект и постоянный кэш не меняются.";
+            try
+            {
+                var result = await GeoAndRasterEngine.ProbeSatelliteZoomLevelsAsync(locations);
+                TxtCamSatelliteGuide.Text = result.Summary;
+                MessageBox.Show(this, result.Summary, "Проверка реальной детализации спутника",
+                    MessageBoxButton.OK,
+                    result.Transitions.Any(t => t.Verdict == "Есть прирост детализации")
+                        ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                TxtCamSatelliteGuide.Text = "Проверка детализации не выполнена: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Проверка Z21–Z23", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (button != null) button.IsEnabled = true;
+            }
+        }
+
+        private void CamSatelliteStageVisibility_Changed(object sender, RoutedEventArgs e)
+        {
+            ApplyCamSatelliteStageVisibility();
+            RefreshSatelliteCamScene();
+        }
+
+        private void ApplyCamSatelliteStageVisibility()
+        {
+            if (ChkCamShowStage1 == null || ChkCamShowStage2 == null ||
+                ChkCamShowStage3 == null || ChkCamShowStage4 == null) return;
+
+            bool show1 = ChkCamShowStage1.IsChecked == true;
+            bool show2 = ChkCamShowStage2.IsChecked == true;
+            bool show3 = ChkCamShowStage3.IsChecked == true;
+            bool show4 = ChkCamShowStage4.IsChecked == true;
+
+            foreach (var entity in _project.CadEntities)
+            {
+                string material = entity.Material ?? string.Empty;
+                if (material is "RASTER_RAW_CONTOUR" or "RASTER_FIRST_PASS_EXCLUSION")
+                    entity.IsVisible = show1;
+                else if (material == "RASTER_STAGE2_RAW_CONTOUR")
+                    entity.IsVisible = show2;
+                else if (material == "RASTER_STAGE3_MANUAL_CONTOUR")
+                    entity.IsVisible = show3;
+                else if (material is "RASTER_STAGE4_VEGETATION_CANDIDATE" or "RASTER_STAGE4_VEGETATION_ACCEPTED")
+                    entity.IsVisible = show4;
+            }
+        }
+
         private void BtnCamFirstPass_Click(object sender, RoutedEventArgs e)
         {
             if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
@@ -126,6 +202,8 @@ namespace ExpertNormCAD
                 var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
                     minE, minN, maxE, maxN, _project,
                     CameralVisionEngine.SurveyPoints, GeoAndRasterEngine.Msk25ToWgs84);
+                if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = true;
+                if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = false;
                 TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Выделите только явно ложные контуры и пометьте их как шум перед вторым проходом.";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamExcludeNoise, "Первый проход создан. Выберите только явно ложные контуры, затем пометьте их как шум.", TxtCamSatelliteGuide);
@@ -182,8 +260,10 @@ namespace ExpertNormCAD
                 PushCameralUndoState("Второй проход спутниковой 2D-векторизации");
                 var result = UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
                     minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
+                if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
-                    " Кандидаты — это цветовые фрагменты, а не готовые объекты. Откройте очередь этапа 3.";
+                    " Первый проход сохранён, но скрыт для просмотра чистого результата второго прохода. Переключите его видимость, если нужно сравнить.";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamReviewQueue, "Второй проход создал цветовые фрагменты. Откройте очередь и выберите контур для ручной проверки.", TxtCamSatelliteGuide);
             }
@@ -299,6 +379,7 @@ namespace ExpertNormCAD
                 PushCameralUndoState("Кандидаты растительности — этап 4");
                 var result = UnderlayVisionGuideEngine.ExtractVegetationCandidatesFromFirstPassCache(
                     minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                if (ChkCamShowStage4 != null) ChkCamShowStage4.IsChecked = true;
                 TxtCamSatelliteGuide.Text = "Этап 4 завершён. " + result.Summary +
                     " Это кандидаты по цветовой эвристике, а не готовая классификация деревьев и газонов.";
                 RefreshSatelliteCamScene();
@@ -375,6 +456,7 @@ namespace ExpertNormCAD
 
         private void RefreshSatelliteCamScene()
         {
+            ApplyCamSatelliteStageVisibility();
             _project.RebuildLayerStatesFromEntities();
             _sceneCacheDirty = true;
             _sceneCacheImage?.Dispose();
