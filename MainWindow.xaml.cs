@@ -10269,8 +10269,23 @@ namespace ExpertNormCAD
             {
                 if (_toolMode == CanvasToolMode.DrawPolyline && _draftPoints.Count >= 2)
                 {
-                    PushUndo(_isStage3ManualDrawMode ? "Ручной 2D-контур этапа 3" : "Полилиния");
-                    var newEnt = _isStage3ManualDrawMode
+                    bool stage3Manual = _isStage3ManualDrawMode;
+                    var finalDraftPoints = _draftPoints.ToList();
+                    int clickedPointCount = finalDraftPoints.Count;
+                    bool manualContourClosed = false;
+                    if (stage3Manual && finalDraftPoints.Count >= 3)
+                    {
+                        var first = finalDraftPoints[0];
+                        var last = finalDraftPoints[^1];
+                        if (Hypot2D(last.X - first.X, last.Y - first.Y) > 0.05)
+                        {
+                            finalDraftPoints.Add(first);
+                            manualContourClosed = true;
+                        }
+                    }
+
+                    PushUndo(stage3Manual ? "Ручной 2D-контур этапа 3" : "Полилиния");
+                    var newEnt = stage3Manual
                         ? new CadPolylineEntity
                         {
                             LayerName = "VISION_UNDERLAY_GUIDE_STAGE3",
@@ -10291,17 +10306,16 @@ namespace ExpertNormCAD
                             IsEngineeringNetwork = true,
                             IsUserEdited = true
                         };
-                    foreach (var p in _draftPoints)
+                    foreach (var p in finalDraftPoints)
                     {
                         newEnt.Points.Add(p);
-                        newEnt.PointZ.Add(_isStage3ManualDrawMode ? 0.0 : SampleTerrainGridZ(p.X, p.Y));
+                        newEnt.PointZ.Add(stage3Manual ? 0.0 : SampleTerrainGridZ(p.X, p.Y));
                     }
-                    int draftCount = _draftPoints.Count;
+                    int draftCount = finalDraftPoints.Count;
                     double draftLen = 0;
-                    for (int i = 1; i < _draftPoints.Count; i++)
-                        draftLen += Math.Sqrt(Math.Pow(_draftPoints[i].X - _draftPoints[i - 1].X, 2) +
-                                              Math.Pow(_draftPoints[i].Y - _draftPoints[i - 1].Y, 2));
-                    bool stage3Manual = _isStage3ManualDrawMode;
+                    for (int i = 1; i < finalDraftPoints.Count; i++)
+                        draftLen += Math.Sqrt(Math.Pow(finalDraftPoints[i].X - finalDraftPoints[i - 1].X, 2) +
+                                              Math.Pow(finalDraftPoints[i].Y - finalDraftPoints[i - 1].Y, 2));
                     _project.CadEntities.Add(newEnt); _project.RebuildLayerStatesFromEntities(); FilterLayersList();
                     _selectionSet.Clear();
                     _selectedEntity = newEnt; ShowEntityBanner(newEnt); _draftPoints.Clear(); _toolMode = CanvasToolMode.None;
@@ -10310,7 +10324,10 @@ namespace ExpertNormCAD
                     CadCanvas.InvalidateVisual();
                     if (stage3Manual)
                     {
-                        TxtStatus.Text = $"Ручной 2D-контур создан: {draftLen:N1} м, точек {draftCount}. Он сохранён отдельно и ожидает подтверждения.";
+                        string closureNote = manualContourClosed
+                            ? "Контур автоматически замкнут."
+                            : "Создан открытый 2D-фрагмент.";
+                        TxtStatus.Text = $"Ручной 2D-контур создан: {draftLen:N1} м, отмечено вершин {clickedPointCount}. {closureNote} Он сохранён отдельно и ожидает подтверждения.";
                     }
                     else
                     {

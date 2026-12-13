@@ -963,9 +963,10 @@ namespace ExpertNormCAD.Engines
             if (!double.IsFinite(spanE) || !double.IsFinite(spanN) || spanE <= 0 || spanN <= 0)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Этап 4 отменён: неверная геопривязка растра.");
 
+            // Контуры, которые оператор явно пометил как шум первого прохода,
+            // не должны повторно попадать в поиск растительности.
             var firstPass = project.CadEntities.Where(e =>
-                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) ||
-                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal))
+                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
                 .Where(e =>
                     (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
                      string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
