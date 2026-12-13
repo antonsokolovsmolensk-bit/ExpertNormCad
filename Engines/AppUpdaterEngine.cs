@@ -49,6 +49,15 @@ namespace ExpertNormCAD.Engines
             return client;
         }
 
+        private static int CompareReleaseVersions(Version left, Version right)
+        {
+            int result = left.Major.CompareTo(right.Major);
+            if (result != 0) return result;
+            result = left.Minor.CompareTo(right.Minor);
+            if (result != 0) return result;
+            return left.Build.CompareTo(right.Build);
+        }
+
         public static Version GetCurrentAppVersion()
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
