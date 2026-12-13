@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -29,7 +30,7 @@ namespace ExpertNormCAD.Engines
 
         private static HttpClient CreateClient()
         {
-            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("ExpertNormCAD-Diagnostics/1.0");
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             return client;
@@ -59,7 +60,7 @@ namespace ExpertNormCAD.Engines
             finally { Array.Clear(plain, 0, plain.Length); }
         }
 
-        public static string CreatePackage(string[] selectedFiles)
+        public static string CreatePackage(string[] selectedFiles, string[]? mediaFiles = null)
         {
             string workDir = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Diagnostics_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(workDir);
@@ -94,7 +95,17 @@ namespace ExpertNormCAD.Engines
                     framework = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
                     process_architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(),
                     selected_export_count = selectedFiles?.Length ?? 0,
-                    note = "Selected exports are user-provided. Review the package before upload."
+                    media_file_count = mediaFiles?.Length ?? 0,
+                    media_files = (mediaFiles ?? Array.Empty<string>()).Where(File.Exists).Select((file, index) => new
+                    {
+                        index = index + 1,
+                        file_name = Path.GetFileName(file),
+                        size_bytes = new FileInfo(file).Length,
+                        last_write_utc = File.GetLastWriteTimeUtc(file).ToString("O"),
+                        sha256 = ComputeSha256(file),
+                        note = "Original file is uploaded separately without recompression."
+                    }).ToArray(),
+                    note = "Selected exports are user-provided. Original media files are uploaded separately, byte-for-byte."
                 };
                 File.WriteAllText(Path.Combine(workDir, "environment.json"),
                     JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
