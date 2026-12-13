@@ -71,13 +71,21 @@ namespace ExpertNormCAD
             var observations = _projectPointsProvider().ToList();
             if (observations.Count == 0)
             {
-                MessageBox.Show("В текущем проекте не найдены видимые вершины с ненулевой отметкой Z. Проверьте DXF/DWG и вкладку «Диагностика данных».",
+                MessageBox.Show("В текущем проекте не найдены POINT XYZ или вершины с ненулевой отметкой Z. Если DXF ранее загружался, повторный импорт после обновления кэша CAD должен перечитать исходный файл. Проверьте DXF/DWG и вкладку «Диагностика данных».",
                     "Точки проекта", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             AddObservations(observations);
-            ProgressText.Text = $"Добавлено вершин из активного проекта: {observations.Count:N0}. Все классы оставлены Unknown — проверьте и классифицируйте точки.";
+            double minX = observations.Min(p => p.X), maxX = observations.Max(p => p.X);
+            double minY = observations.Min(p => p.Y), maxY = observations.Max(p => p.Y);
+            double minZ = observations.Min(p => p.Z), maxZ = observations.Max(p => p.Z);
+            int sourceCount = observations.Select(p => p.Source)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            ProgressText.Text =
+                $"Загружено XYZ из активного проекта: {observations.Count:N0}; источников/слоёв: {sourceCount:N0}. " +
+                $"X {minX:N3}…{maxX:N3}; Y {minY:N3}…{maxY:N3}; Z {minZ:N3}…{maxZ:N3} м. " +
+                "Все классы оставлены Unknown — проверьте CRS/датум и классифицируйте точки.";
         }
 
         private void ImportPoints_Click(object sender, RoutedEventArgs e)
