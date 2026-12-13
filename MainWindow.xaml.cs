@@ -84,7 +84,43 @@ namespace ExpertNormCAD
         private SatelliteProvider _cachedTextureProvider;
 
        
-                public MainWindow()
+                private async Task CheckForGitHubUpdatesOnStartupAsync()
+        {
+            try
+            {
+                // Даём окну полностью открыться, чтобы запрос обновления не задерживал запуск.
+                await Task.Delay(1800);
+                var check = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
+                if (!check.HasUpdate || check.Manifest == null) return;
+
+                string notes = string.IsNullOrWhiteSpace(check.Manifest.Notes)
+                    ? "Исправления и улучшения программы."
+                    : check.Manifest.Notes;
+                if (notes.Length > 1200) notes = notes.Substring(0, 1200) + "…";
+
+                var answer = MessageBox.Show(
+                    $"Доступно обновление ExpertNormCAD {check.Manifest.Version}.\\n\\n{notes}\\n\\n" +
+                    "Скачать и установить обновление сейчас? Программа автоматически закроется и запустится снова.",
+                    "Обновление ExpertNormCAD",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (answer != MessageBoxResult.Yes) return;
+
+                var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
+                    AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest);
+                if (!installed.Ok)
+                    MessageBox.Show(installed.Message, "Не удалось установить обновление",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                // Недоступность GitHub не должна мешать обычной работе программы.
+                System.Diagnostics.Debug.WriteLine($"Проверка обновлений: {ex.Message}");
+            }
+        }
+
+        public MainWindow()
         {
             InitializeComponent();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
@@ -107,6 +143,10 @@ namespace ExpertNormCAD
                     UiSpotlightHighlighter.Highlight(BtnOpenFolder, "Шаг 1: Нажмите «+ Папка» для загрузки комплекта документов", TxtNextStep);
                     Dispatcher.BeginInvoke(new Action(OpenWorkflowNavigator), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 }
+
+                // Автоматически проверяем официальный GitHub Release при запуске.
+                // Пользователь больше не должен вручную выбирать папку обновлений.
+                _ = CheckForGitHubUpdatesOnStartupAsync();
             };
         }
 
@@ -9313,25 +9353,47 @@ namespace ExpertNormCAD
                 for (int ty = y0; ty <= y1; ty++)
                 {
                     var bmp = GeoAndRasterEngine.GetSatelliteTile(zoom, tx, ty, () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
-                    if (bmp == null) continue;
                     var nw = GeoAndRasterEngine.TileToLatLon(tx, ty, zoom);
                     var se = GeoAndRasterEngine.TileToLatLon(tx + 1, ty + 1, zoom);
                     var cadNw = GeoAndRasterEngine.Wgs84ToMsk25(nw.Lat, nw.Lon);
                     var cadSe = GeoAndRasterEngine.Wgs84ToMsk25(se.Lat, se.Lon);
                     var s1 = WorldToScreen(cadNw.CadX + shiftE, cadNw.CadY + shiftN, 0);
                     var s2 = WorldToScreen(cadSe.CadX + shiftE, cadSe.CadY + shiftN, 0);
-                    // Соседние тайлы могут оставить тонкую щель из-за дробного
-                    // преобразования координат и растеризации отдельных прямоугольников.
-                    // Перекрываем каждый тайл на 0.75 экранного пикселя: это закрывает
-                    // только технический шов отрисовки, не меняя исходные пиксели снимка.
-                    const double seamOverlapPx = 0.75;
+
+                    // Чуть перекрываем соседние тайлы, чтобы убрать субпиксельные щели
+                    // после преобразования координат в МСК-25.
+                    const double seamOverlapPx = 2.0;
                     var tileRect = new SKRect(
                         (float)(Math.Min(s1.SX, s2.SX) - seamOverlapPx),
                         (float)(Math.Min(s1.SY, s2.SY) - seamOverlapPx),
                         (float)(Math.Max(s1.SX, s2.SX) + seamOverlapPx),
                         (float)(Math.Max(s1.SY, s2.SY) + seamOverlapPx));
-                    canvas.DrawBitmap(bmp, tileRect);
-                    drawn++;
+
+                    // Подстилаем фрагмент родительского тайла. Если детальный тайл
+                    // ещё загружается или содержит прозрачные края, чёрный фон не появится.
+                    if (zoom > 10)
+                    {
+                        var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                            () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
+                        if (parent != null)
+                        {
+                            int halfW = Math.Max(1, parent.Width / 2);
+                            int halfH = Math.Max(1, parent.Height / 2);
+                            int sx = (tx & 1) * halfW;
+                            int sy = (ty & 1) * halfH;
+                            var src = new SKRect(sx, sy,
+                                Math.Min(parent.Width, sx + halfW),
+                                Math.Min(parent.Height, sy + halfH));
+                            canvas.DrawBitmap(parent, src, tileRect);
+                        }
+                    }
+
+                    // Детальный тайл закрывает родительский там, где он загружен.
+                    if (bmp != null)
+                    {
+                        canvas.DrawBitmap(bmp, tileRect);
+                        drawn++;
+                    }
                 }
             }
             // статус спутника показывается в подсказке слоя

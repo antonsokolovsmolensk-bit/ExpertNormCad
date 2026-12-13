@@ -1116,7 +1116,6 @@ namespace ExpertNormCAD
                     {
                         var bmp = GeoAndRasterEngine.GetSatelliteTile(zoom, tx, ty,
                             () => Dispatcher.BeginInvoke(() => InvalidateSceneCache()));
-                        if (bmp == null) continue;
 
                         var nw = GeoAndRasterEngine.TileToLatLon(tx, ty, zoom);
                         var se = GeoAndRasterEngine.TileToLatLon(tx + 1, ty + 1, zoom);
@@ -1126,9 +1125,40 @@ namespace ExpertNormCAD
                         var s1 = WorldToScreen(cadNw.CadX + shiftE, cadNw.CadY + shiftN);
                         var s2 = WorldToScreen(cadSe.CadX + shiftE, cadSe.CadY + shiftN);
 
-                        canvas.DrawBitmap(bmp, new SKRect(
-                            Math.Min(s1.SX, s2.SX), Math.Min(s1.SY, s2.SY),
-                            Math.Max(s1.SX, s2.SX), Math.Max(s1.SY, s2.SY)));
+                        // Перекрытие закрывает субпиксельные щели после преобразования
+                        // каждого тайла из WebMercator в МСК-25.
+                        const float seamOverlapPx = 2.0f;
+                        var dst = new SKRect(
+                            Math.Min(s1.SX, s2.SX) - seamOverlapPx,
+                            Math.Min(s1.SY, s2.SY) - seamOverlapPx,
+                            Math.Max(s1.SX, s2.SX) + seamOverlapPx,
+                            Math.Max(s1.SY, s2.SY) + seamOverlapPx);
+
+                        // Сначала подстилаем четверть родительского тайла. Это важно не
+                        // только для отсутствующего тайла, но и для прозрачных/неполных краёв
+                        // декодированного изображения: через них не будет просвечивать чёрный фон.
+                        if (zoom > 10)
+                        {
+                            var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                                () => Dispatcher.BeginInvoke(() => InvalidateSceneCache()));
+                            if (parent != null)
+                            {
+                                int halfW = Math.Max(1, parent.Width / 2);
+                                int halfH = Math.Max(1, parent.Height / 2);
+                                int sx = (tx & 1) * halfW;
+                                int sy = (ty & 1) * halfH;
+                                var src = new SKRect(sx, sy,
+                                    Math.Min(parent.Width, sx + halfW),
+                                    Math.Min(parent.Height, sy + halfH));
+                                canvas.DrawBitmap(parent, src, dst);
+                            }
+                        }
+
+                        // Детальный тайл рисуем поверх родительского. Если он ещё загружается,
+                        // остаётся виден родительский фрагмент; если в нём есть прозрачные края,
+                        // они также заполнены подложкой предыдущего уровня.
+                        if (bmp != null)
+                            canvas.DrawBitmap(bmp, dst);
                     }
                 }
             }
