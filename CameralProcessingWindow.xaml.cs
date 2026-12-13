@@ -275,6 +275,7 @@ namespace ExpertNormCAD
             };
             _project = project;
             _onProjectUpdated = onProjectUpdated;
+            SyncCamSatelliteStageVisibilityControls();
 
             // Сохраняем выбранный в главном окне источник спутника, не переключаем провайдера при открытии камеральки.
             var providerItem = CmbCamSatelliteProvider.Items.OfType<ComboBoxItem>()

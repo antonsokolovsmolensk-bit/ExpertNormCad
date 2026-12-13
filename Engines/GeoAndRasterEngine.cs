@@ -20,7 +20,7 @@ namespace ExpertNormCAD.Engines
     public sealed record SatelliteRegionDownloadResult(SatelliteProvider Provider, int Zoom, int TotalTiles, int AvailableTiles, int FailedTiles, string CacheDirectory, string ManifestPath);
     public sealed record CachedSatelliteRasterResult(SKBitmap? Bitmap, int UsedZoom, int TotalTiles, int AvailableTiles, int MissingTiles, string Summary);
     public sealed record SatelliteZoomTransitionResult(int ParentZoom, int ChildZoom, int Samples, int ValidSamples,
-        double MeanAbsoluteDifference, double MedianSharpnessGainPercent, string Verdict, string Explanation);
+        double MeanAbsoluteDifference, double MedianSharpnessGainPercent, string TileSizes, string Verdict, string Explanation);
     public sealed record SatelliteZoomProbeResult(SatelliteProvider Provider, int RequestedSamples,
         IReadOnlyList<SatelliteZoomTransitionResult> Transitions, string Summary);
 
@@ -776,11 +776,35 @@ namespace ExpertNormCAD.Engines
                 throw new ArgumentException("Нет допустимых координат WGS-84 для проверки.", nameof(sampleLocations));
 
             var bitmaps = new Dictionary<string, SKBitmap>(StringComparer.Ordinal);
+            var tileStore = new SatelliteTileStore(TileCacheFolder);
+            int cachedTilesUsed = 0, liveTilesUsed = 0, cachedTilesRejected = 0;
             async Task<SKBitmap?> GetProbeTileAsync(int zoom, int x, int y)
             {
                 string key = $"{provider}|{zoom}|{x}|{y}";
                 if (bitmaps.TryGetValue(key, out var cached)) return cached;
                 cancellationToken.ThrowIfCancellationRequested();
+
+                // Для Z20/Z21 используем именно скачанные пользователем тайлы, если они есть.
+                // Это проверяет реальный локальный кэш, а не только свежий ответ сервера.
+                if (zoom <= 21)
+                {
+                    string cachedPath = tileStore.GetTilePath(provider, zoom, x, y);
+                    if (File.Exists(cachedPath))
+                    {
+                        var cachedBitmap = SKBitmap.Decode(cachedPath);
+                        if (IsUsableSatelliteTile(cachedBitmap, out _))
+                        {
+                            bitmaps[key] = cachedBitmap!;
+                            cachedTilesUsed++;
+                            return cachedBitmap;
+                        }
+                        cachedBitmap?.Dispose();
+                        cachedTilesRejected++;
+                        return null;
+                    }
+                }
+
+                liveTilesUsed++;
                 byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, x, y), baseProvider);
                 var bitmap = bytes == null ? null : SKBitmap.Decode(bytes);
                 if (!IsUsableSatelliteTile(bitmap, out _))
@@ -861,6 +885,7 @@ namespace ExpertNormCAD.Engines
                 for (int parentZoom = 20; parentZoom <= 22; parentZoom++)
                 {
                     var metrics = new List<(double Mae, double Gain)>();
+                    var tileSizes = new List<(int ParentW, int ParentH, int ChildW, int ChildH)>();
                     var seen = new HashSet<(int X, int Y)>();
                     foreach (var location in locations)
                     {
@@ -879,8 +904,10 @@ namespace ExpertNormCAD.Engines
                         var child = await GetProbeTileAsync(parentZoom + 1, cx, cy);
                         if (parent == null || child == null) continue;
                         metrics.Add(Compare(parent, child, qx, qy));
+                        tileSizes.Add((parent.Width, parent.Height, child.Width, child.Height));
                     }
 
+                    int attempted = seen.Count;
                     int valid = metrics.Count;
                     int detail = metrics.Count(m => m.Mae >= 8.0 && m.Gain >= 20.0);
                     int upscaled = metrics.Count(m => m.Mae <= 4.0 && m.Gain <= 12.0);
@@ -906,17 +933,20 @@ namespace ExpertNormCAD.Engines
                         explanation = "Различия не позволяют уверенно подтвердить прирост исходной детализации.";
                     }
 
+                    string sizeText = tileSizes.Count == 0 ? "размер неизвестен" :
+                        $"{tileSizes[0].ParentW}×{tileSizes[0].ParentH} → {tileSizes[0].ChildW}×{tileSizes[0].ChildH} px";
                     transitions.Add(new SatelliteZoomTransitionResult(
-                        parentZoom, parentZoom + 1, locations.Count, valid,
+                        parentZoom, parentZoom + 1, attempted, valid,
                         valid == 0 ? 0 : metrics.Average(m => m.Mae),
                         valid == 0 ? 0 : Median(metrics.Select(m => m.Gain)),
-                        verdict, explanation));
+                        sizeText, verdict, explanation));
                 }
 
                 string summary = $"Проверка источника {provider}: {locations.Count} точек области. " +
                     string.Join(" ", transitions.Select(t =>
-                        $"Z{t.ParentZoom}→Z{t.ChildZoom}: {t.Verdict} ({t.ValidSamples}/{t.Samples} тайлов; " +
+                        $"Z{t.ParentZoom}→Z{t.ChildZoom}: {t.Verdict} ({t.ValidSamples}/{t.Samples} тайлов; {t.TileSizes}; " +
                         $"MAE={t.MeanAbsoluteDifference:F1}; прирост резкости={t.MedianSharpnessGainPercent:+0.0;-0.0;0.0}%). {t.Explanation}"));
+                summary += $" Источники тайлов: из локального кэша {cachedTilesUsed}, напрямую от провайдера {liveTilesUsed}, непригодных кэшированных {cachedTilesRejected}.";
                 summary += " Проверка выборочная: весь участок не скачивается, проект и постоянный кэш не меняются.";
                 return new SatelliteZoomProbeResult(provider, locations.Count, transitions, summary);
             }
