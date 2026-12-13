@@ -51,7 +51,7 @@
         <DockPanel Grid.Row="1" LastChildFill="True" Margin="0,0,0,8">
             <WrapPanel DockPanel.Dock="Top">
                 <Button Content="＋ Точки из текущего проекта" Click="AddProjectPoints_Click"
-                        ToolTip="Добавить копию вершин DXF/DWG с ненулевой Z. Класс каждой точки изначально Unknown."/>
+                        ToolTip="Добавить копию вершин DXF/DWG с измеренной Z, включая явно заданный ноль. Класс каждой точки изначально Unknown."/>
                 <Button Content="＋ XYZ / CSV" Click="ImportPoints_Click"
                         ToolTip="Добавить файл с колонками X, Y, Z и необязательным классом; исходный файл не изменяется."/>
                 <Button Content="Внешняя сетка (.ASC)" Click="ImportDem_Click"
