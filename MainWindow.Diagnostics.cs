@@ -14,63 +14,45 @@ namespace ExpertNormCAD
     {
         private async Task UploadDiagnosticsFromSettingsAsync()
         {
-            string? token = null;
-            try { token = DiagnosticsUploaderEngine.ReadToken(); } catch { }
+            MessageBox.Show(this,
+                "Для отправки нужен отдельный Fine-grained Personal Access Token GitHub.\\n\\n" +
+                "Создайте токен на https://github.com/settings/personal-access-tokens/new\\n" +
+                "Repository access: Only select repositories → ExpertNormCAD-Diagnostics.\\n" +
+                "Repository permissions: Contents → Read and write. Metadata оставьте Read-only.\\n\\n" +
+                "Токен используется только в памяти на время этой отправки и не сохраняется на компьютере, в app_settings.json или исходном коде.",
+                "Безопасная авторизация диагностики", MessageBoxButton.OK, MessageBoxImage.Information);
 
-            if (!string.IsNullOrWhiteSpace(token))
+            var password = new PasswordBox { Width = 390, Padding = new Thickness(7), Margin = new Thickness(0, 8, 0, 12) };
+            var ok = new Button { Content = "Продолжить", IsDefault = true, Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right };
+            var panel = new StackPanel { Margin = new Thickness(16), Width = 420 };
+            panel.Children.Add(new TextBlock { Text = "Вставьте GitHub token (github_pat_…):", TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(password);
+            panel.Children.Add(ok);
+            var tokenWindow = new Window
             {
-                var choice = MessageBox.Show(this,
-                    "Найден сохранённый GitHub token.\n\nДа — использовать его.\nНет — заменить новым.\nОтмена — выйти.",
-                    "Авторизация диагностики", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-                if (choice == MessageBoxResult.Cancel) return;
-                if (choice == MessageBoxResult.No) token = null;
-            }
-
-            if (string.IsNullOrWhiteSpace(token))
+                Title = "GitHub — отправка диагностики",
+                Owner = this,
+                Content = panel,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize
+            };
+            ok.Click += (_, _) =>
             {
-                MessageBox.Show(this,
-                    "Для отправки нужен отдельный Fine-grained Personal Access Token GitHub.\n\n" +
-                    "Создайте токен на https://github.com/settings/personal-access-tokens/new\n" +
-                    "Repository access: Only select repositories → ExpertNormCAD-Diagnostics.\n" +
-                    "Repository permissions: Contents → Read and write. Metadata оставьте Read-only.\n\n" +
-                    "Токен будет сохранён только на этом компьютере в зашифрованном виде (Windows DPAPI). " +
-                    "В app_settings.json и исходный код он не записывается.",
-                    "Настройка безопасной выгрузки", MessageBoxButton.OK, MessageBoxImage.Information);
-
-                var password = new PasswordBox { Width = 390, Padding = new Thickness(7), Margin = new Thickness(0, 8, 0, 12) };
-                var ok = new Button { Content = "Сохранить токен", IsDefault = true, Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right };
-                var panel = new StackPanel { Margin = new Thickness(16), Width = 420 };
-                panel.Children.Add(new TextBlock { Text = "Вставьте GitHub token (ghp_… или github_pat_…):", TextWrapping = TextWrapping.Wrap });
-                panel.Children.Add(password);
-                panel.Children.Add(ok);
-                var tokenWindow = new Window
+                if (string.IsNullOrWhiteSpace(password.Password))
                 {
-                    Title = "Авторизация GitHub для диагностики",
-                    Owner = this,
-                    Content = panel,
-                    SizeToContent = SizeToContent.WidthAndHeight,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    ResizeMode = ResizeMode.NoResize
-                };
-                ok.Click += (_, _) =>
-                {
-                    if (string.IsNullOrWhiteSpace(password.Password))
-                    {
-                        MessageBox.Show(tokenWindow, "Токен не введён.");
-                        return;
-                    }
-                    tokenWindow.DialogResult = true;
-                };
-                if (tokenWindow.ShowDialog() != true) return;
-                token = password.Password.Trim();
-                if (!token.StartsWith("github_pat_", StringComparison.Ordinal) &&
-                    !token.StartsWith("ghp_", StringComparison.Ordinal))
-                {
-                    MessageBox.Show(this, "Формат токена не похож на GitHub Personal Access Token. Проверьте, что скопировали именно токен.",
-                        "Проверка токена", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(tokenWindow, "Токен не введён.");
                     return;
                 }
-                DiagnosticsUploaderEngine.SaveToken(token);
+                tokenWindow.DialogResult = true;
+            };
+            if (tokenWindow.ShowDialog() != true) return;
+            string token = password.Password.Trim();
+            if (!token.StartsWith("github_pat_", StringComparison.Ordinal))
+            {
+                MessageBox.Show(this, "Ожидается Fine-grained Personal Access Token формата github_pat_…",
+                    "Проверка токена", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
 
             var picker = new OpenFileDialog
