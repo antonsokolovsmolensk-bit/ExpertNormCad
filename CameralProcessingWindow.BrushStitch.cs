@@ -167,7 +167,25 @@ namespace ExpertNormCAD
                     ToolTip = "Отдельный этап: передать полигонам классификаторы из ближайших съёмочных точек OTXF. При конфликте кодов полигон останется неклассифицированным."
                 };
                 btnClassify.Click += BtnCamVisionClassify_Click;
-                topPanel.Children.Insert(insertPos, btnClassify);
+                topPanel.Children.Insert(insertPos++, btnClassify);
+            }
+
+            // Постоянная краткая инструкция рядом с инструментами: не прячем порядок
+            // работы только в ToolTip, чтобы оператор видел следующий шаг без догадок.
+            if (!topPanel.Children.OfType<TextBlock>().Any(t => t.Name == "TxtVisionWorkflowHelp"))
+            {
+                var help = new TextBlock
+                {
+                    Name = "TxtVisionWorkflowHelp",
+                    Text = "Порядок: рамка участка → ① Зелень → ② Остаточные цвета → сравнить/включить нужные слои в главной карте (панель «Слои» слева) → ✔ Принять → 🔗 Привязать геометрию к точкам → 🏷 Классификация. Каждый проход запускается один раз на выбранную рамку; повторный запуск добавляет новые кандидаты.",
+                    Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                    FontSize = 10,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 720,
+                    Margin = new Thickness(4, 3, 4, 3),
+                    ToolTip = "Цветовые кластеры — только источники геометрических кандидатов, а не классы объектов. Привязка и классификация — отдельные этапы."
+                };
+                topPanel.Children.Add(help);
             }
         }
 
