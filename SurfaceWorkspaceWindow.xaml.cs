@@ -137,6 +137,25 @@ namespace ExpertNormCAD
             UpdateCounts();
         }
 
+        private void AutoClassifyBySource_Click(object sender, RoutedEventArgs e)
+        {
+            int ground = 0, above = 0, unknown = 0;
+            foreach (var row in Rows)
+            {
+                // Never overwrite an operator's explicit classification.
+                if (row.Class != SurfacePointClass.Unknown) continue;
+                var suggested = DsmDtmEngine.SuggestClassFromSource(row.Source);
+                row.Class = suggested;
+                if (suggested == SurfacePointClass.Ground) ground++;
+                else if (suggested == SurfacePointClass.AboveGround) above++;
+                else unknown++;
+            }
+            PointsGrid.Items.Refresh();
+            _result = null;
+            UpdateCounts();
+            ProgressText.Text = $"Автоклассификация по названиям слоёв: Ground {ground:N0}, AboveGround {above:N0}, Unknown {unknown:N0}. Бордюры и подпорные стенки оставлены на ручную проверку; исходные точки не менялись.";
+        }
+
         private void ClassifyGround_Click(object sender, RoutedEventArgs e) => ClassifySelected(SurfacePointClass.Ground);
         private void ClassifyAbove_Click(object sender, RoutedEventArgs e) => ClassifySelected(SurfacePointClass.AboveGround);
         private void ClassifyUnknown_Click(object sender, RoutedEventArgs e) => ClassifySelected(SurfacePointClass.Unknown);
