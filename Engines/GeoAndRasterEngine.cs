@@ -992,7 +992,7 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
             string providerFolder = Path.Combine(TileCacheFolder, CurrentProvider.ToString());
             if (!Directory.Exists(providerFolder)) return null;
 
-            // Ищем наиболее детальный доступный тайл в памяти или на диске (от z=19 до z=14)
+            // Ищем наиболее детальный доступный тайл в памяти или на диске (от z=21 до z=14)
             for (int z = 21; z >= 14; z--)
             {
                 var (txF, tyF) = LatLonToTile(lat, lon, z);
