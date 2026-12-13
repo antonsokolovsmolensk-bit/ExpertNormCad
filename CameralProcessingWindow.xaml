@@ -85,6 +85,10 @@
 
                 <!-- Ряд инструментов оцифровки: WrapPanel переносит кнопки, ничего не обрезается -->
                 <WrapPanel x:Name="TopToolsPanel" Margin="0,0,0,3">
+                    <Button x:Name="BtnAutoFieldQuick" Content="⚡ Автообработка поля"
+                            Click="BtnAutoField_Click" Background="#7C3AED" Foreground="White"
+                            FontWeight="Bold" Padding="9,4" Margin="0,0,5,3"
+                            ToolTip="Автоматически извлечь полевые точки, распознать коды и построить предварительные линии/контуры. Проверяйте результат перед сдачей."/>
                     <Button x:Name="BtnCamWizardNext" Content="▶ Построение по точкам: этап 1 (здания)"
                             Click="BtnCamWizardNext_Click" Background="#2563EB" Foreground="White"
                             FontWeight="Bold" Padding="9,4" Margin="0,0,5,3"
