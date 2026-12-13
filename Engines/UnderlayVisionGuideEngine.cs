@@ -440,6 +440,7 @@ namespace ExpertNormCAD.Engines
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
             int added = 0;
+            int archived = 0;
             int contoursSeen = 0;
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
@@ -510,7 +511,7 @@ namespace ExpertNormCAD.Engines
                     string sourceKey = $"RASTER_SOURCE|{imgW}x{imgH}|{minE:F3}|{minN:F3}|{maxE:F3}|{maxN:F3}|CL={clusterId}|IDX={contoursSeen}";
                     bool sourceAlreadyStored = project.CadEntities.Any(e =>
                         string.Equals(e.BlockName, "RASTER_SOURCE_ARCHIVE", StringComparison.Ordinal) &&
-                        string.Equals(e.FieldSemantics, sourceKey, StringComparison.Ordinal));
+                        (e.FieldSemantics ?? string.Empty).StartsWith(sourceKey + "|", StringComparison.Ordinal));
                     if (!sourceAlreadyStored)
                     {
                         var sourceEntity = new CadPolylineEntity
@@ -529,6 +530,7 @@ namespace ExpertNormCAD.Engines
                             sourceEntity.PointZ.Add(0.0);
                         }
                         project.CadEntities.Add(sourceEntity);
+                        archived++;
                     }
 
                     if (!belongsToSelectedPass) continue;
@@ -564,14 +566,15 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            if (added > 0) project.RebuildLayerStatesFromEntities();
+            if (added > 0 || archived > 0) project.RebuildLayerStatesFromEntities();
 
             string passTitle = pass == RasterVectorizationPass.GreenAreas
                 ? "зелёные участки"
                 : "контуры без зелёных участков";
             string summary =
                 $"Проход «{passTitle}»: растр {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}. " +
+                $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; " +
+                $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}. " +
                 "Это геометрические кандидаты, не окончательная классификация объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
