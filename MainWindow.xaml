@@ -638,6 +638,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Button Content="🧩 DSM / DTM" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnOpenSurfaceWorkspace_Click" ToolTip="Открыть рабочую поверхность: взять высотные точки из текущего DXF/DWG, добавить XYZ/CSV, классифицировать Ground/AboveGround/Unknown, построить и экспортировать DSM/DTM отдельно от существующей ЦММ."/>
                             <Button Content="🏔 Построить ЦММ" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnBuildTerrain_Click" ToolTip="Построить текущую ЦММ по точкам с высотами Z: проверка выбросов, TIN Делоне, горизонтали и сетка отметок. Перед запуском проверьте систему координат и единицы высот."/>
                             <Button Content="📐 Горизонтали в DXF" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportDxf_Click" ToolTip="Выгрузить построенные горизонтали полилиниями с высотой отметки"/>
                             <Button Content="📊 Сетка отметок в Excel" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportGrid_Click" ToolTip="Регулярная сетка отметок (DEM) в Excel"/>
