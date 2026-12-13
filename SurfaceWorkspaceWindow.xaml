@@ -36,6 +36,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -65,7 +66,44 @@
             </WrapPanel>
         </DockPanel>
 
-        <Grid Grid.Row="2">
+        <Border Grid.Row="2" Background="#17283B" BorderBrush="#35516D" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,0,0,8">
+            <StackPanel>
+                <TextBlock Text="COPERNICUS DEM — ЗАГРУЗКА ВНЕШНЕЙ ПОВЕРХНОСТИ" FontWeight="Bold" Foreground="#7DD3FC" Margin="0,0,0,6"/>
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="OAuth Client ID" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBox x:Name="CopernicusClientIdBox" Width="190" Margin="0,0,10,5" ToolTip="Client ID из OAuth-клиента Copernicus Data Space."/>
+                    <TextBlock Text="Client Secret" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <PasswordBox x:Name="CopernicusClientSecretBox" Width="190" Background="#182536" Foreground="White" BorderBrush="#45617F" Padding="6,4" Margin="0,0,10,5"/>
+                    <TextBlock Text="Продукт" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <ComboBox x:Name="CopernicusResolutionBox" Width="105" SelectedIndex="0" Margin="0,0,10,5"
+                              Background="#182536" Foreground="#101722">
+                        <ComboBoxItem Content="GLO-90" Tag="Glo90"/>
+                        <ComboBoxItem Content="GLO-30" Tag="Glo30"/>
+                    </ComboBox>
+                    <Button Content="Загрузить GeoTIFF" Click="DownloadCopernicus_Click"
+                            Background="#075985" BorderBrush="#38BDF8" FontWeight="Bold"
+                            ToolTip="Запросить Copernicus DEM через официальный Sentinel Hub Process API. Учётные данные не сохраняются."/>
+                </WrapPanel>
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="WGS84 bbox: запад" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBox x:Name="CopernicusMinLonBox" Width="85" Text="37.0" Margin="0,0,8,5"/>
+                    <TextBlock Text="юг" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBox x:Name="CopernicusMinLatBox" Width="85" Text="55.0" Margin="0,0,8,5"/>
+                    <TextBlock Text="восток" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBox x:Name="CopernicusMaxLonBox" Width="85" Text="37.1" Margin="0,0,8,5"/>
+                    <TextBlock Text="север" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBox x:Name="CopernicusMaxLatBox" Width="85" Text="55.1" Margin="0,0,8,5"/>
+                    <TextBlock Text="Пиксели" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBox x:Name="CopernicusWidthBox" Width="65" Text="512" Margin="0,0,4,5"/>
+                    <TextBlock Text="×" VerticalAlignment="Center"/>
+                    <TextBox x:Name="CopernicusHeightBox" Width="65" Text="512" Margin="4,0,8,5"/>
+                </WrapPanel>
+                <TextBlock Text="Вводите границы в WGS84 (долгота/широта), не координаты МСК. GLO-30 может требовать права CCM. Copernicus DEM — DSM, а не наземная DTM; слой будет храниться отдельно от полевой съёмки."
+                           Foreground="#FBBF24" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="3">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -135,7 +173,7 @@
             </Border>
         </Grid>
 
-        <Border Grid.Row="3" Background="#0B1220" BorderBrush="#26384D" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,9,0,0">
+        <Border Grid.Row="4" Background="#0B1220" BorderBrush="#26384D" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,9,0,0">
             <StackPanel>
                 <TextBlock x:Name="ProgressText" Text="Шаг 1: добавьте точки из проекта или XYZ/CSV. Проверьте систему координат XY и высотную систему Z."
                            Foreground="#7DD3FC" FontWeight="SemiBold" TextWrapping="Wrap"/>
