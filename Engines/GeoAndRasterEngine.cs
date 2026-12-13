@@ -106,15 +106,17 @@ namespace ExpertNormCAD.Engines
             try
             {
                 var disposed = new HashSet<SKBitmap>();
+                // Satellite entries use provider|zoom|x|y keys. Keep unrelated
+                // raster/document bitmaps and their scale metadata intact.
                 foreach (var pair in BitmapCache.ToArray())
                 {
+                    if (!pair.Key.Contains("|", StringComparison.Ordinal)) continue;
                     if (pair.Value != null && disposed.Add(pair.Value))
                     {
                         try { pair.Value.Dispose(); } catch { }
                     }
                     BitmapCache.TryRemove(pair.Key, out _);
                 }
-                RasterScaleCache.Clear();
 
                 if (Directory.Exists(TileCacheFolder))
                 {
