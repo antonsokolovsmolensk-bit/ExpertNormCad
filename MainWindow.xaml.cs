@@ -4052,8 +4052,10 @@ namespace ExpertNormCAD
 
             if (tag == "Cameral")
             {
+                // Камеральная обработка — самостоятельное шестое направление.
+                // Не сбрасываем выбор на «Аудит»: пользователь должен видеть,
+                // в каком модуле работает, пока окно камеральной обработки открыто.
                 BtnOpenCameralWindow_Click(sender, e);
-                CmbWorkModule.SelectedIndex = 0;
                 HighlightWorkflowStep(tag);
                 return;
             }
