@@ -8,6 +8,7 @@ on:
     branches:
       - main
       - feature/robust-satellite-vectorization
+      - integration/vectorization-pr5-pr6
   workflow_dispatch:
 
 permissions:
