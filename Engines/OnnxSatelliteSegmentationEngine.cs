@@ -54,7 +54,7 @@ namespace ExpertNormCAD.Engines
         {
             if (inputs == null) throw new ArgumentNullException(nameof(inputs));
             lock (_runLock)
-                return _session.Run(inputs);
+                return _session.Run(inputs as IReadOnlyCollection<NamedOnnxValue> ?? inputs.ToArray());
         }
 
         public void Dispose() => _session.Dispose();
