@@ -16,26 +16,11 @@ namespace ExpertNormCAD
 
         private void InitStepByStepWizard()
         {
-            if (BtnNewCameralMap?.Parent is Panel topPanel &&
-                !topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamWizardNext"))
-            {
-                _btnWizardNext = new Button
-                {
-                    Name = "BtnCamWizardNext",
-                    Content = "▶ Мастер: Этап 1 (Домики)",
-                    Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
-                    Foreground = Brushes.White,
-                    FontWeight = FontWeights.Bold,
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Пошаговая оцифровка: 1) Дороги по бордюрам + дуги примыкания → 2) Тротуары (≤2.2 м) + Дома/Павильоны/Заборы → 3) Сети → 4) Рельеф/Откосы"
-                };
-                _btnWizardNext.Click += BtnCamWizardNext_Click;
-
-                int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
-                topPanel.Children.Insert(Math.Max(0, idx), _btnWizardNext);
-            }
+            // Кнопка теперь постоянно размещена в отдельной верхней панели управления,
+            // а не создаётся динамически рядом с «Новая карта».
+            _btnWizardNext = BtnCamWizardNext;
+            if (_btnWizardNext != null)
+                _btnWizardNext.Content = "▶ Построение по точкам: этап 1 (здания)";
         }
 
         private void BtnCamWizardNext_Click(object sender, RoutedEventArgs e)
@@ -214,7 +199,7 @@ namespace ExpertNormCAD
 
                 _project.CadEntities.RemoveAll(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
 
-                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 2: Дороги [F7]";
+                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 2: дороги, бордюры, тротуары [F7]";
                 SetProminentTrackHint(
                     $"ЭТАП 1 «ДОМИКИ» ГОТОВ ({added} объектов). Проверьте дома, затем нажмите [F7] — программа перейдёт к дорогам, бордюрам и остальной ситуации.",
                     true);
@@ -330,7 +315,7 @@ namespace ExpertNormCAD
                     added++;
                 }
 
-                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 3: Заборы и сети";
+                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 3: заборы и сети";
                 SetProminentTrackHint($"ЭТАП 2 ГОТОВ (дороги, бордюры с дугами, тротуары, плиты: {added} объектов).", true);
             }
             else if (stage == 3)
@@ -398,7 +383,7 @@ namespace ExpertNormCAD
                     }
                 }
 
-                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 4: Рельеф и откосы";
+                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 4: рельеф и откосы";
                 SetProminentTrackHint($"ЭТАП 3 ГОТОВ (ограждения и сети: {added} объектов).", true);
             }
             else if (stage == 4)
@@ -423,7 +408,7 @@ namespace ExpertNormCAD
                 DigitalMapTopologyRulesEngine.SnapAllNearbyNodesAndSlopes(_project);
                 DigitalMapTopologyRulesEngine.EnsureAllEntitiesHaveElevationZ(_project);
 
-                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Мастер: Начать заново (Этап 1)";
+                if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Построение завершено — начать заново";
                 SetProminentTrackHint($"✔ ВСЕ ЭТАПЫ ЗАВЕРШЕНЫ (этап 4: {added} объектов, отметки Z проставлены).", false);
             }
 
@@ -473,26 +458,9 @@ namespace ExpertNormCAD
 
         private void InitAutoCleanTool()
         {
-            if (BtnNewCameralMap?.Parent is Panel topPanel &&
-                !topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamCleanAuto"))
-            {
-                var btnClean = new Button
-                {
-                    Name = "BtnCamCleanAuto",
-                    Content = "🧹 Очистить сборку",
-                    Background = new SolidColorBrush(Color.FromRgb(120, 53, 15)),
-                    Foreground = Brushes.White,
-                    FontWeight = FontWeights.SemiBold,
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Удалить всё, что нарисовала автосборка и мастер (AUTO_VISION и AUTO_STAGE_*)"
-                };
-                btnClean.Click += BtnCamCleanAuto_Click;
-
-                int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
-                topPanel.Children.Insert(Math.Max(0, idx), btnClean);
-            }
+            // Команда очистки постоянно видна рядом с мастером и имеет отдельное подтверждение.
+            if (BtnCamCleanAuto != null)
+                BtnCamCleanAuto.IsEnabled = true;
         }
 
         private void BtnCamCleanAuto_Click(object sender, RoutedEventArgs e)
@@ -504,7 +472,7 @@ namespace ExpertNormCAD
                 (en.BlockName ?? "").StartsWith("AUTO_STAGE_", StringComparison.Ordinal));
 
             _wizardCurrentStage = 0;
-            if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Мастер: Этап 1 (Домики)";
+            if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Построение по точкам: этап 1 (здания)";
 
             _project.RebuildLayerStatesFromEntities();
             _sceneCacheDirty = true;
