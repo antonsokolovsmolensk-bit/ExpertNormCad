@@ -475,14 +475,15 @@ namespace ExpertNormCAD.Engines
             // уже начатый запрос не должен положить тайл другого провайдера в текущий кэш.
             var provider = CurrentProvider;
             var baseProvider = BaseProvider(provider);
-            string providerFolder = Path.Combine(TileCacheFolder, provider.ToString());
+            var tileStore = new SatelliteTileStore(TileCacheFolder);
+            string providerFolder = tileStore.GetProviderDirectory(provider);
             Directory.CreateDirectory(providerFolder);
             // Разделители обязательны: склеенные z/x/y давали коллизии между уровнями
             // (например, z=2,x=11 и z=21,x=1). Старые имена читаем только как fallback.
             string key = $"{provider}|{z}|{x}|{y}";
             if (BitmapCache.TryGetValue(key, out var cached) && cached != null) return cached;
 
-            string localPath = Path.Combine(providerFolder, $"{z}_{x}_{y}.png");
+            string localPath = tileStore.GetTilePath(provider, z, x, y);
             string legacyPngPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
             string legacyJpgPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
             // Старый формат имени неоднозначен на z>=10; не читаем его там,
@@ -585,11 +586,11 @@ namespace ExpertNormCAD.Engines
             int y1 = Math.Clamp((int)Math.Floor(Math.Max(a.TileY, b.TileY)), 0, maxTile);
             int total = checked((x1 - x0 + 1) * (y1 - y0 + 1));
 
-            string providerFolder = Path.Combine(TileCacheFolder, provider.ToString());
+            var tileStore = new SatelliteTileStore(TileCacheFolder);
+            string providerFolder = tileStore.GetZoomDirectory(provider, zoom);
             Directory.CreateDirectory(providerFolder);
-            string regionFolder = Path.Combine(TileCacheFolder, "Regions", provider.ToString(), $"z{zoom}");
-            Directory.CreateDirectory(regionFolder);
-            string manifestPath = Path.Combine(regionFolder, $"{x0}_{y0}_{x1}_{y1}.json");
+            string manifestPath = tileStore.GetRegionManifestPath(provider, zoom, x0, y0, x1, y1);
+            Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
 
             int completed = 0, available = 0, failed = 0;
             var tileStates = new System.Collections.Concurrent.ConcurrentBag<SatelliteRegionTileState>();
@@ -607,7 +608,7 @@ namespace ExpertNormCAD.Engines
                         try
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            string path = Path.Combine(providerFolder, $"{zoom}_{tx}_{ty}.png");
+                            string path = tileStore.GetTilePath(provider, zoom, tx, ty);
                             bool ok = false;
 
                             if (File.Exists(path))
@@ -989,7 +990,8 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
             var (lat, lon) = Msk25ToWgs84(cadX - shiftE, cadY - shiftN);
             if (double.IsNaN(lat) || lat < -85 || lat > 85) return null;
 
-            string providerFolder = Path.Combine(TileCacheFolder, CurrentProvider.ToString());
+            var tileStore = new SatelliteTileStore(TileCacheFolder);
+            string providerFolder = tileStore.GetProviderDirectory(CurrentProvider);
             if (!Directory.Exists(providerFolder)) return null;
 
             // Ищем наиболее детальный доступный тайл в памяти или на диске (от z=21 до z=14)
@@ -1008,7 +1010,7 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 }
                 else
                 {
-                    string localPath = Path.Combine(providerFolder, $"{z}_{tx}_{ty}.png");
+                    string localPath = tileStore.GetTilePath(CurrentProvider, z, tx, ty);
                     string legacyPngPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.png");
                     string legacyJpgPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.jpg");
                     string cachedPath = File.Exists(localPath) ? localPath :
