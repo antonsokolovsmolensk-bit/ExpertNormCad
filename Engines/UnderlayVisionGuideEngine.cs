@@ -531,9 +531,10 @@ namespace ExpertNormCAD.Engines
 
                 // Сохраняем BlockName первого прохода (временный/принятый статус)
                 // и меняем только признак материала, чтобы исключение можно было отменить.
+                bool wasUserEdited = contour.IsUserEdited;
                 contour.Material = "RASTER_FIRST_PASS_EXCLUSION";
                 contour.FieldSemantics = (contour.FieldSemantics ?? string.Empty) +
-                    "|FIRST_PASS_NOISE_EXCLUSION|REVERSIBLE";
+                    $"|PREV_USER_EDITED={(wasUserEdited ? 1 : 0)}|FIRST_PASS_NOISE_EXCLUSION|REVERSIBLE";
                 contour.IsUserEdited = true;
                 changed++;
             }
@@ -553,10 +554,14 @@ namespace ExpertNormCAD.Engines
                 (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
                  string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal))))
             {
+                string semantics = contour.FieldSemantics ?? string.Empty;
+                bool wasUserEdited = semantics.Contains("|PREV_USER_EDITED=1", StringComparison.Ordinal);
                 contour.Material = "RASTER_RAW_CONTOUR";
-                contour.FieldSemantics = (contour.FieldSemantics ?? string.Empty)
+                contour.FieldSemantics = semantics
+                    .Replace("|PREV_USER_EDITED=1", string.Empty, StringComparison.Ordinal)
+                    .Replace("|PREV_USER_EDITED=0", string.Empty, StringComparison.Ordinal)
                     .Replace("|FIRST_PASS_NOISE_EXCLUSION|REVERSIBLE", string.Empty, StringComparison.Ordinal);
-                contour.IsUserEdited = false;
+                contour.IsUserEdited = wasUserEdited;
                 restored++;
             }
             if (restored > 0) project.RebuildLayerStatesFromEntities();
@@ -615,11 +620,6 @@ namespace ExpertNormCAD.Engines
                              string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
                             e.Points.Count >= 3)
                 .ToList();
-            if (exclusions.Count == 0)
-                return new UnderlayAnalysisResult(0, 0, 0, 0,
-                    "Второй проход не запущен: нет подтверждённых исключений первого уровня. " +
-                    "Сначала отметьте всплески первого прохода как исключения; автоматического повторного первого прохода не будет.");
-
             double spanE = maxE - minE;
             double spanN = maxN - minN;
             if (!double.IsFinite(spanE) || !double.IsFinite(spanN) || spanE <= 0 || spanN <= 0)
@@ -649,20 +649,15 @@ namespace ExpertNormCAD.Engines
                 }).ToArray();
                 if (polygon.Length >= 3) exclusionPolygons.Add(polygon);
             }
-            if (exclusionPolygons.Count == 0)
+            if (exclusions.Count > 0 && exclusionPolygons.Count == 0)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
                     "Второй проход отменён: геометрия исключений первого уровня не покрывает этот растр.");
-            Cv2.FillPoly(exclusionMask, exclusionPolygons, Scalar.White);
+            if (exclusionPolygons.Count > 0)
+                Cv2.FillPoly(exclusionMask, exclusionPolygons, Scalar.White);
             int excludedPixels = Cv2.CountNonZero(exclusionMask);
-            if (excludedPixels == 0)
+            if (exclusions.Count > 0 && excludedPixels == 0)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
                     "Второй проход отменён: контуры исключений первого уровня находятся вне выбранной рамки растра.");
-
-            // Перезапускаем только временные кандидаты второго прохода.
-            // Принятые результаты второго прохода и любые данные первого прохода сохраняются.
-            project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
-            project.RebuildLayerStatesFromEntities();
 
             using var matLab = new Mat();
             Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
@@ -675,19 +670,78 @@ namespace ExpertNormCAD.Engines
                 interpolation: InterpolationFlags.Area);
             using var labSmall32 = new Mat();
             labSmall8.ConvertTo(labSmall32, MatType.CV_32FC3);
-            using var sampleRows = labSmall32.Reshape(1, sampleW * sampleH);
+
+            // Центры K-means обучаются только на пикселях вне маски первого прохода.
+            // После обучения все пиксели классифицируются по ближайшему центру,
+            // а исключённые области повторно вырезаются перед поиском контуров.
+            using var exclusionMaskSmall = new Mat();
+            Cv2.Resize(exclusionMask, exclusionMaskSmall,
+                new OpenCvSharp.Size(sampleW, sampleH),
+                interpolation: InterpolationFlags.Nearest);
+            var trainingValues = new List<float>(sampleW * sampleH * 3);
+            for (int y = 0; y < sampleH; y++)
+            {
+                for (int x = 0; x < sampleW; x++)
+                {
+                    if (exclusionMaskSmall.At<byte>(y, x) != 0) continue;
+                    Vec3f pixel = labSmall32.At<Vec3f>(y, x);
+                    trainingValues.Add(pixel.Item0);
+                    trainingValues.Add(pixel.Item1);
+                    trainingValues.Add(pixel.Item2);
+                }
+            }
+
+            const int clusterCount = 6;
+            int trainingCount = trainingValues.Count / 3;
+            if (trainingCount < clusterCount)
+                return new UnderlayAnalysisResult(0, 0, 0, 0,
+                    "Второй проход отменён: после исключения шумовых областей осталось слишком мало пикселей для сегментации.");
+
+            using var sampleRows = new Mat(trainingCount, 3, MatType.CV_32FC1);
+            System.Runtime.InteropServices.Marshal.Copy(trainingValues.ToArray(), 0,
+                sampleRows.Data, trainingValues.Count);
             using var labels = new Mat();
             using var centers = new Mat();
-            const int clusterCount = 6;
             Cv2.Kmeans(sampleRows, clusterCount, labels,
                 TermCriteria.Both(40, 0.25), attempts: 3,
                 flags: KMeansFlags.PpCenters, centers: centers);
-            using var labelsSmallInt = labels.Reshape(1, sampleH);
-            using var labelsSmall = new Mat();
-            labelsSmallInt.ConvertTo(labelsSmall, MatType.CV_8UC1);
+
+            var labelBytes = new byte[sampleW * sampleH];
+            for (int y = 0; y < sampleH; y++)
+            {
+                for (int x = 0; x < sampleW; x++)
+                {
+                    Vec3f pixel = labSmall32.At<Vec3f>(y, x);
+                    int bestCluster = 0;
+                    double bestDistance = double.MaxValue;
+                    for (int cluster = 0; cluster < clusterCount; cluster++)
+                    {
+                        double d0 = pixel.Item0 - centers.At<float>(cluster, 0);
+                        double d1 = pixel.Item1 - centers.At<float>(cluster, 1);
+                        double d2 = pixel.Item2 - centers.At<float>(cluster, 2);
+                        double distance = d0 * d0 + d1 * d1 + d2 * d2;
+                        if (distance < bestDistance)
+                        {
+                            bestDistance = distance;
+                            bestCluster = cluster;
+                        }
+                    }
+                    labelBytes[y * sampleW + x] = (byte)bestCluster;
+                }
+            }
+
+            using var labelsSmall = new Mat(sampleH, sampleW, MatType.CV_8UC1);
+            System.Runtime.InteropServices.Marshal.Copy(labelBytes, 0,
+                labelsSmall.Data, labelBytes.Length);
             using var labelsFull = new Mat();
             Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
                 interpolation: InterpolationFlags.Nearest);
+
+            // Только после успешного построения масок и карты кластеров заменяем
+            // прежние временные кандидаты. При ошибке старый результат остаётся в проекте.
+            project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
+            project.RebuildLayerStatesFromEntities();
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
@@ -788,6 +842,36 @@ namespace ExpertNormCAD.Engines
                 string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal));
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
+        }
+
+        /// <summary>
+        /// Помечает выбранные кандидаты второго прохода для ручной проверки на третьем этапе 2D.
+        /// Геометрия не меняется и не удаляется; статус сохраняется в проекте.
+        /// </summary>
+        public static int MarkSecondPassGuidesForReview(
+            UnifiedProjectModel project,
+            IEnumerable<CadPolylineEntity> selectedGuides)
+        {
+            if (project == null || selectedGuides == null) return 0;
+            int marked = 0;
+            foreach (var guide in selectedGuides.Distinct())
+            {
+                bool isStage2 =
+                    string.Equals(guide.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                    (string.Equals(guide.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) ||
+                     string.Equals(guide.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal));
+                if (!project.CadEntities.Contains(guide) || !isStage2 || guide.Points.Count < 2)
+                    continue;
+
+                string semantics = guide.FieldSemantics ?? string.Empty;
+                if (!semantics.Contains("|STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal))
+                    guide.FieldSemantics = semantics + "|STAGE3=REVIEW_REQUIRED";
+                guide.NetworkType = "Кандидат 2D — требуется ручная проверка";
+                guide.IsUserEdited = true;
+                marked++;
+            }
+            if (marked > 0) project.RebuildLayerStatesFromEntities();
+            return marked;
         }
 
         public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
