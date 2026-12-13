@@ -169,10 +169,10 @@ namespace ExpertNormCAD.Engines
 
             using var form = new FormUrlEncodedContent(new[]
             {
-                new KeyValuePairPair("grant_type", "client_credentials"),
-                new KeyValuePairPair("client_id", clientId),
-                new KeyValuePairPair("client_secret", clientSecret)
-            }.ToPairs());
+                new KeyValuePair<string, string>("grant_type", "client_credentials"),
+                new KeyValuePair<string, string>("client_id", clientId),
+                new KeyValuePair<string, string>("client_secret", clientSecret)
+            });
 
             using var response = await _http.PostAsync(TokenEndpoint, form, cancellationToken)
                 .ConfigureAwait(false);
@@ -297,17 +297,5 @@ function evaluatePixel(sample) {
             string.IsNullOrWhiteSpace(value) ? string.Empty :
             value.Length <= 1200 ? value : value[..1200];
 
-        private readonly record struct KeyValuePairPair(string Key, string Value);
-
-        private static class PairExtensions
-        {
-            public static KeyValuePair<string, string>[] ToPairs(this KeyValuePairPair[] pairs)
-            {
-                var result = new KeyValuePair<string, string>[pairs.Length];
-                for (int i = 0; i < pairs.Length; i++)
-                    result[i] = new KeyValuePair<string, string>(pairs[i].Key, pairs[i].Value);
-                return result;
-            }
-        }
     }
 }
