@@ -132,101 +132,43 @@ namespace ExpertNormCAD.Engines
             double corridorM = 2.5,
             double snapRadiusM = 2.0)
         {
-            // В работу идут только те контуры, которые пользователь явно принял.
+            // В работу идут только контуры, которые пользователь явно принял.
+            // Без однозначной привязки к полевым кодам контур остаётся кандидатом на проверку.
             var contours = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) &&
-                            e.Points.Count >= 4)
+                            e.Points.Count >= 3)
                 .ToList();
 
             int made = 0;
-
             foreach (var contour in contours)
             {
-                var poly2D = contour.Points.Select(p => new Point2D(p.X, p.Y)).ToList();
-                var nearPickets = surveyPoints
-                    .Where(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), poly2D) <= corridorM)
+                var rasterRing = contour.Points
+                    .Select(p => new Point2D(p.X, p.Y))
                     .ToList();
 
-                string code = "СИТУАЦИЯ";
-                string layer = "Ситуация_Прочее";
-                string networkType = "Ситуация";
-                List<FieldSurveyPoint> matchingPickets = new();
-
-                if (nearPickets.Count > 0)
-                {
-                    var dominant = nearPickets
-                        .Select(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode))
-                        .GroupBy(info => info.NormalizedCode)
-                        .OrderByDescending(group => group.Count())
-                        .First().First();
-
-                    code = dominant.NormalizedCode;
-                    layer = dominant.LayerName;
-                    networkType = dominant.NetworkType;
-                    matchingPickets = nearPickets
-                        .Where(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode).NormalizedCode == code)
-                        .ToList();
-                }
-
-                // Геометрия не отбрасывается без пикетов. Если подходящие OTXF-точки есть,
-                // пытаемся посадить на них вершины для любого типа контура, не только здания.
-                List<Point2D> result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
-                if (matchingPickets.Count > 0 && result.Count >= 4)
-                {
-                    // Передаём открытый список вершин без повторной последней точки.
-                    var openRing = result.Take(result.Count - 1).ToList();
-                    var (snapped, _, snappedCount) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
-                        openRing,
-                        matchingPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
-                        corridorM,
-                        snapRadiusM);
-
-                    if (snapped.Count >= 4 && snappedCount > 0)
-                        result = snapped;
-                }
-
-                try
-                {
-                    result = SmartGeometryEngine.UntangleSimplePolygon(result).ToList();
-                }
-                catch
-                {
-                    // Не теряем исходный принятый контур из-за неудачной попытки исправления топологии.
-                    result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
-                }
-
-                if (result.Count < 4)
-                    result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
+                if (!FieldPointContourBindingEngine.TryBind(
+                        rasterRing, surveyPoints, project, out var binding,
+                        corridorMeters: corridorM, snapRadiusMeters: snapRadiusM))
+                    continue;
 
                 var entity = new CadPolylineEntity
                 {
-                    LayerName = layer,
-                    NetworkType = networkType,
-                    Material = code,
+                    LayerName = binding.Type.LayerName,
+                    NetworkType = binding.Type.NetworkType,
+                    Material = binding.Type.NormalizedCode,
                     BlockName = "USER_STITCHED",
-                    FieldSemantics = $"PLAY|OPEN_RASTER->OTXF|PTS={nearPickets.Count}",
+                    FieldSemantics = $"PLAY|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|PTS={binding.NearbyPointCount}|SNAPPED={binding.SnappedVertices}",
                     WorkStatus = EngineeringWorkStatus.Existing,
+                    IsEngineeringNetwork = binding.Type.IsEngineeringNetwork,
                     IsUserEdited = true
                 };
 
-                foreach (var point in result)
+                for (int i = 0; i < binding.Coordinates.Count; i++)
                 {
-                    var nearest = nearPickets
-                        .OrderBy(sp => (sp.X - point.X) * (sp.X - point.X) + (sp.Y - point.Y) * (sp.Y - point.Y))
-                        .FirstOrDefault();
-
-                    double z = 0.0;
-                    if (nearest != null)
-                    {
-                        double distance = Math.Sqrt(
-                            (nearest.X - point.X) * (nearest.X - point.X) +
-                            (nearest.Y - point.Y) * (nearest.Y - point.Y));
-                        if (distance <= snapRadiusM) z = nearest.Z;
-                    }
-
+                    var point = binding.Coordinates[i];
                     entity.Points.Add((point.X, point.Y));
-                    entity.PointZ.Add(z);
+                    entity.PointZ.Add(i < binding.ElevationsZ.Count ? binding.ElevationsZ[i] : 0.0);
                 }
 
                 project.CadEntities.Add(entity);
@@ -238,13 +180,14 @@ namespace ExpertNormCAD.Engines
             {
                 project.RebuildLayerStatesFromEntities();
                 SessionBlackBoxLogger.Log("Машинное зрение",
-                    $"«Плей»: перенесено в рабочие слои {made} принятых контуров; без подходящих пикетов сохранено {contours.Count(c => !surveyPoints.Any(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), c.Points.Select(p => new Point2D(p.X, p.Y)).ToList()) <= corridorM))}.");
+                    $"«Плей»: создано {made} площадных объектов по кодам привязанных полевых точек; " +
+                    $"неоднозначных/непривязанных контуров оставлено для проверки: {contours.Count - made}.");
             }
 
             return made;
         }
 
-                private static double ContourDistanceM((double WX, double WY) a, (double WX, double WY) b) =>
+        private static double ContourDistanceM((double WX, double WY) a, (double WX, double WY) b) =>
             Math.Sqrt((a.WX - b.WX) * (a.WX - b.WX) + (a.WY - b.WY) * (a.WY - b.WY));
 
         private static double ContourPerimeterM(List<(double WX, double WY)> pts)
