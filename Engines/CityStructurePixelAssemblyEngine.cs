@@ -229,8 +229,10 @@ namespace ExpertNormCAD.Engines
                 double cosine = Math.Clamp((ab * ab + bc * bc - ac * ac) / (2 * ab * bc), -1, 1);
                 double interior = Math.Acos(cosine);
                 double deviation = Math.Abs(Math.PI - interior);
-                // Remove only tiny high-frequency kinks. Real corners and measured anchors survive.
-                if (deviation < 0.30 && DistanceToSegment(b, a, c) < 0.18) continue;
+                // Remove short alternating W-like spikes only when the middle survey vertex
+                // barely changes the alignment. Long/structural corners remain untouched.
+                double offset = DistanceToSegment(b, a, c);
+                if (ab <= 1.25 && bc <= 1.25 && deviation < 0.72 && offset < 0.32) continue;
                 output.Add(b);
             }
             output.Add(input[^1]);
