@@ -1529,7 +1529,10 @@ namespace ExpertNormCAD
                 }
             }
 
-            if (HandleBrushStitchMouseDown((_mouseDown.X - _panX) / _zoom, -(_mouseDown.Y - _panY) / _zoom, e.ChangedButton)) return;
+            double mouseWorldX = (_mouseDown.X - _panX) / _zoom;
+            double mouseWorldY = -(_mouseDown.Y - _panY) / _zoom;
+            if (_isQuickEditMode && HandleQuickEditMouseDown(mouseWorldX, mouseWorldY, e.ChangedButton)) return;
+            if (HandleBrushStitchMouseDown(mouseWorldX, mouseWorldY, e.ChangedButton)) return;
 
             // Инструменты метрики (карандаш и др.)
             if (e.LeftButton == MouseButtonState.Pressed &&
@@ -1567,6 +1570,11 @@ namespace ExpertNormCAD
                 return;
             }
 
+            if (_isQuickEditMode && HandleQuickEditMouseMove(wx, wy))
+            {
+                CameralCanvas.InvalidateVisual();
+                return;
+            }
             if (HandleBrushStitchMouseMove(wx, wy)) return;
 
             if (HandleMetricToolMouseMove(wx, wy)) return;
@@ -1657,6 +1665,11 @@ namespace ExpertNormCAD
             }
             // Завершение карандаша / прямоугольника / окружности — до проверки «это клик или протяжка»
             double mwx = (pos.X - _panX) / _zoom, mwy = -(pos.Y - _panY) / _zoom;
+            if (_isQuickEditMode && HandleQuickEditMouseUp(e.ChangedButton))
+            {
+                CameralCanvas.InvalidateVisual();
+                return;
+            }
             if (HandleMetricToolMouseUp(mwx, mwy, e.ChangedButton)) return;
 
             bool isClick = Math.Sqrt(Math.Pow(pos.X - _mouseDown.X, 2) + Math.Pow(pos.Y - _mouseDown.Y, 2)) < 5.0;
@@ -1694,6 +1707,43 @@ namespace ExpertNormCAD
                 return;
             }
 
+            // Отдельный замкнутый ручной контур третьего этапа 2D.
+            if (e.ChangedButton == MouseButton.Right && _activeToolId == "SatelliteManual")
+            {
+                if (_draftPts.Count >= 3)
+                {
+                    PushCameralUndoState("Ручной контур спутниковой 2D-векторизации — этап 3");
+                    var pts = _draftPts.ToList();
+                    if (Math.Sqrt(Math.Pow(pts[^1].X - pts[0].X, 2) + Math.Pow(pts[^1].Y - pts[0].Y, 2)) > 0.02) pts.Add(pts[0]);
+                    var entity = new CadPolylineEntity
+                    {
+                        LayerName = "VISION_UNDERLAY_GUIDE_STAGE3",
+                        NetworkType = "Ручной 2D-контур — требует проверки",
+                        Material = "RASTER_STAGE3_MANUAL_CONTOUR",
+                        BlockName = "VISION_GUIDE_STAGE3_MANUAL_TEMP",
+                        FieldSemantics = "RASTER|STAGE=3|MANUAL_DRAW|STAGE3=MANUAL_REVIEW",
+                        WorkStatus = EngineeringWorkStatus.Existing,
+                        IsEngineeringNetwork = false,
+                        IsUserEdited = true,
+                        IsVisible = true
+                    };
+                    foreach (var p in pts) { entity.Points.Add(p); entity.PointZ.Add(0.0); }
+                    _project.CadEntities.Add(entity);
+                    _project.RebuildLayerStatesFromEntities();
+                    _selectedEnt = entity;
+                    _cameralSelectedEntity = entity;
+                    SetSelectionBatch(new[] { entity }, false);
+                    TxtCameralStatus.Text = $"Ручной 2D-контур создан: вершин {pts.Count - 1}. Он отдельный и ожидает подтверждения.";
+                }
+                else TxtCameralStatus.Text = "Для ручного замкнутого контура нужно минимум три вершины. Нажмите Esc для отмены.";
+                _draftPts.Clear();
+                _activeToolId = "Select";
+                _sceneCacheDirty = true;
+                CameralCanvas.InvalidateVisual();
+                _onProjectUpdated?.Invoke();
+                return;
+            }
+
             // ---- Инструменты плавающего пульта ----
             if (e.ChangedButton == MouseButton.Right && _activeToolId == "NewObj")
             {
@@ -1717,6 +1767,13 @@ namespace ExpertNormCAD
 
             if (e.ChangedButton == MouseButton.Left && _activeToolId != "Select")
             {
+                if (_activeToolId == "SatelliteManual")
+                {
+                    _draftPts.Add(_cursorWorld);
+                    TxtCameralStatus.Text = $"Ручной контур этапа 3: добавлена вершина {_draftPts.Count}. ПКМ — замкнуть; Esc — отменить.";
+                    CameralCanvas.InvalidateVisual();
+                    return;
+                }
                 if (_activeToolId == "DotCircle")
                 {
                     var polylines = _project.CadEntities.Where(en => en.IsVisible && en.Points.Count > 0)
