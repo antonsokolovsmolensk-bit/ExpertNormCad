@@ -1,0 +1,49 @@
+# Four-stage 2D satellite vectorization pipeline
+
+This workflow is strictly 2D. It does not invoke CMM, point-cloud processing, TIN, DTM, or 3D model construction.
+
+## Shared raster source and zoom policy
+
+Stages 1, 2, and 4 read the same provider-specific local satellite tile cache through `BuildCachedSatelliteRasterForMskBox`, requesting the highest complete cached zoom from Z21 down to Z14. The selected zoom is reported in the result. No stage performs a network download. If the required cached coverage is unavailable, the stage stops with a diagnostic instead of silently switching to an unrelated raster.
+
+## Stage 1 — source segmentation and interference hints
+
+- Segment the source raster in Lab colour space using K-means.
+- Preserve the generated first-pass contours as `RASTER_RAW_CONTOUR`.
+- Attach tentative spectral hints: `GREEN_LIKE`, `SHADOW_LIKE`, or `OTHER`.
+- These labels are navigation aids, not final semantic classifications. The operator decides which contours are actual interference and marks them as reversible `RASTER_FIRST_PASS_EXCLUSION`.
+- Original contours and source tiles remain intact.
+
+## Stage 2 — surface and object contour extraction
+
+- Read the same highest complete cached zoom.
+- Build an exclusion mask from only the operator-confirmed first-pass interference polygons.
+- Excluded pixels are omitted from K-means training and are masked again before contour extraction (including after morphology).
+- When no exclusions have been confirmed, the stage may still run against the full raster and reports that fact.
+- Results are stored separately as `RASTER_STAGE2_RAW_CONTOUR`; no first-pass entities are deleted.
+
+## Stage 3 — operator-assisted 2D geometry
+
+- Review the second-pass candidate queue.
+- Edit vertices, trim line ends, and draw separate manual 2D contours for sections hidden by shadows, vehicles, or other obstructions.
+- Manual geometry is stored as `RASTER_STAGE3_MANUAL_CONTOUR`.
+- Explicit confirmation changes the status to an accepted stage-2 or stage-3 entity.
+- These actions do not create project routes, engineering networks, or 3D geometry, and do not call CMM.
+
+## Stage 4 — vegetation candidates from the preserved first pass
+
+- Re-read the same highest complete cached zoom from the local cache.
+- Overlay accepted stage-2 polygons and accepted manual stage-3 geometry.
+- Subtract those accepted areas from the first-pass candidate masks before analysing remaining pixels.
+- Apply an explainable green-channel heuristic to the residual pixels and create separate `RASTER_STAGE4_VEGETATION_CANDIDATE` contours.
+- These are probable vegetation candidates only. The current heuristic is not a trained classifier and cannot reliably distinguish every tree canopy, lawn, crop, shadow, vehicle, soil, or water surface. Operator review and explicit confirmation are required.
+- Confirmed vegetation is stored separately as `RASTER_STAGE4_VEGETATION_ACCEPTED`. The first-pass contours remain preserved.
+
+## Data preservation and acceptance criteria
+
+- Never overwrite or delete the original satellite tiles, first-pass contours, field survey points, or unrelated CAD entities.
+- Each pass has separate material/block tags and can be inspected independently.
+- Re-running a pass may replace only its own temporary candidates; accepted results are retained.
+- Stage 4 must not label a pixel already covered by accepted stage-2/stage-3 geometry as vegetation.
+- All stages remain 2D. CMM and 3D workflows are outside this pipeline.
+- A successful CI build verifies compilation only. Real-world validation requires running all four stages on the same project boundary and inspecting the results against the source imagery and survey data.
