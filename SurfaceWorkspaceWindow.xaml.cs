@@ -34,13 +34,13 @@ namespace ExpertNormCAD
 
         private DsmDtmBuildResult? _result;
         private SurfaceRaster? _externalReference;
+        private readonly Func<IEnumerable<SurfaceObservation>>? _projectPointsProvider;
 
-        public SurfaceWorkspaceWindow(IEnumerable<SurfaceObservation>? projectObservations = null)
+        public SurfaceWorkspaceWindow(Func<IEnumerable<SurfaceObservation>>? projectPointsProvider = null)
         {
             InitializeComponent();
             DataContext = this;
-            if (projectObservations != null)
-                AddObservations(projectObservations);
+            _projectPointsProvider = projectPointsProvider;
             UpdateCounts();
         }
 
@@ -61,13 +61,23 @@ namespace ExpertNormCAD
 
         private void AddProjectPoints_Click(object sender, RoutedEventArgs e)
         {
-            var dlg = new OpenFileDialog
+            if (_projectPointsProvider == null)
             {
-                Title = "Этот набор формируется из активного проекта; используйте импорт XYZ/CSV или закройте окно и откройте его из проекта.",
-                Filter = "Файлы XYZ/CSV|*.xyz;*.csv;*.txt|Все файлы|*.*"
-            };
-            MessageBox.Show("Точки активного проекта передаются в это окно при его открытии. Чтобы добавить ещё один чертёж, сначала загрузите его в основной проект, затем откройте рабочую поверхность заново. Для отдельного облака используйте «XYZ / CSV».",
-                "Точки текущего проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("Источник текущего проекта недоступен. Используйте импорт XYZ/CSV.",
+                    "Точки проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var observations = _projectPointsProvider().ToList();
+            if (observations.Count == 0)
+            {
+                MessageBox.Show("В текущем проекте не найдены видимые вершины с ненулевой отметкой Z. Проверьте DXF/DWG и вкладку «Диагностика данных».",
+                    "Точки проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            AddObservations(observations);
+            ProgressText.Text = $"Добавлено вершин из активного проекта: {observations.Count:N0}. Все классы оставлены Unknown — проверьте и классифицируйте точки.";
         }
 
         private void ImportPoints_Click(object sender, RoutedEventArgs e)
