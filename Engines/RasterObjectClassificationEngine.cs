@@ -185,6 +185,103 @@ namespace ExpertNormCAD.Engines
         /// Builds derivative CAD entities on separate layers. Original raw contours are never changed.
         /// The caller decides when/how these derivatives are committed to the project.
         /// </summary>
+
+        public enum MaskAction { Keep, SuppressNoiseDerivative, NeedsReview, NoMaskMatch }
+        public sealed record PolygonMask(ObjectClass Class, IReadOnlyList<(double X, double Y)> Points);
+        public sealed record PolygonMaskDecision(CadPolylineEntity Source, MaskAction Action,
+            double CoverageRatio, ObjectClass? MaskClass, string Explanation);
+
+        /// <summary>
+        /// Applies contextual surface masks conservatively. Only noise derivatives may be suppressed;
+        /// source contours are never deleted. Vegetation overlapping a surface without reliable height
+        /// evidence is sent to review rather than erased.
+        /// </summary>
+        public static IReadOnlyList<PolygonMaskDecision> ApplyPolygonMasks(
+            IEnumerable<ClassifiedObject> classified,
+            IEnumerable<PolygonMask>? suppliedMasks = null,
+            double suppressNoiseCoverage = 0.80)
+        {
+            if (classified == null) throw new ArgumentNullException(nameof(classified));
+            var items = classified.ToList();
+            var masks = suppliedMasks?.Where(m => m.Points != null && m.Points.Count >= 3).ToList()
+                ?? items.Where(x => x.Result.Class is ObjectClass.BuildingRoof or ObjectClass.Road or ObjectClass.Pavement)
+                    .Select(x => new PolygonMask(x.Result.Class, x.Source.Points.ToArray())).ToList();
+
+            var decisions = new List<PolygonMaskDecision>();
+            foreach (var item in items)
+            {
+                var best = masks
+                    .Select(mask => (Mask: mask, Coverage: EstimateCoverage(item.Source.Points, mask.Points)))
+                    .OrderByDescending(x => x.Coverage)
+                    .FirstOrDefault();
+
+                if (best.Mask == null || best.Coverage <= 0.0)
+                {
+                    decisions.Add(new PolygonMaskDecision(item.Source, MaskAction.NoMaskMatch, 0, null,
+                        "Пересечения с масками зданий, дорог и покрытий не найдено."));
+                    continue;
+                }
+
+                if (item.Result.Class == ObjectClass.NoiseCandidate && best.Coverage >= suppressNoiseCoverage)
+                {
+                    decisions.Add(new PolygonMaskDecision(item.Source, MaskAction.SuppressNoiseDerivative,
+                        best.Coverage, best.Mask.Class,
+                        "Шумовой производный контур почти полностью лежит внутри подтверждённой маски поверхности. Исходный контур сохранён."));
+                }
+                else if (item.Result.Class == ObjectClass.Vegetation &&
+                         best.Coverage >= suppressNoiseCoverage &&
+                         !item.Features.HasReliableHeight)
+                {
+                    decisions.Add(new PolygonMaskDecision(item.Source, MaskAction.NeedsReview,
+                        best.Coverage, best.Mask.Class,
+                        "Растительность перекрывается маской поверхности; без надёжной высоты автоматическое удаление запрещено."));
+                }
+                else if (best.Coverage >= 0.35 &&
+                         item.Result.Class is ObjectClass.BuildingRoof or ObjectClass.Road or ObjectClass.Pavement)
+                {
+                    decisions.Add(new PolygonMaskDecision(item.Source, MaskAction.NeedsReview,
+                        best.Coverage, best.Mask.Class,
+                        "Пересечение двух площадных классов требует проверки топологии и границ."));
+                }
+                else
+                {
+                    decisions.Add(new PolygonMaskDecision(item.Source, MaskAction.Keep,
+                        best.Coverage, best.Mask.Class,
+                        "Объект сохранён: маска не даёт достаточного основания для удаления."));
+                }
+            }
+            return decisions;
+        }
+
+        private static double EstimateCoverage(
+            IReadOnlyList<(double X, double Y)> subject,
+            IReadOnlyList<(double X, double Y)> mask)
+        {
+            if (subject == null || subject.Count < 3 || mask == null || mask.Count < 3) return 0;
+            int inside = 0;
+            int samples = subject.Count + 1;
+            double cx = subject.Average(p => p.X);
+            double cy = subject.Average(p => p.Y);
+            if (PointInPolygon(cx, cy, mask)) inside++;
+            foreach (var p in subject)
+                if (PointInPolygon(p.X, p.Y, mask)) inside++;
+            return (double)inside / samples;
+        }
+
+        private static bool PointInPolygon(double x, double y, IReadOnlyList<(double X, double Y)> polygon)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                var a = polygon[i];
+                var b = polygon[j];
+                bool crosses = (a.Y > y) != (b.Y > y) &&
+                    x < (b.X - a.X) * (y - a.Y) / ((b.Y - a.Y) == 0 ? double.Epsilon : (b.Y - a.Y)) + a.X;
+                if (crosses) inside = !inside;
+            }
+            return inside;
+        }
+
         public static IReadOnlyList<CadPolylineEntity> CreateDerivedLayerEntities(
             IEnumerable<ClassifiedObject> classified)
         {
