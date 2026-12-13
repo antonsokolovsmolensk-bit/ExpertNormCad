@@ -151,3 +151,12 @@ Tests must assert both classification and preservation: raw inputs remain byte-/
 6. Connect curb continuity reconstruction as a separate downstream proposal stage.
 
 This section is a specification only. It does not claim that topology classification, vehicle/shadow recognition, or DTM-assisted decisions are implemented in the application.
+
+
+## Preservation audit finding — must resolve before classifier integration
+
+A source review of the current branch found that ExtractRoofsInsideMskBox calls ClearGuides(project) before generating a new analysis. ClearGuides currently removes every CAD entity whose BlockName equals VISION_GUIDE_TEMP OR whose LayerName equals VISION_UNDERLAY_GUIDE. AcceptAllGuides changes the block tag to RASTER_ACCEPTED but does not move the entity off the guide layer. Consequently, a later extraction can remove previously accepted raster contours because they still belong to VISION_UNDERLAY_GUIDE.
+
+This is a concrete preservation risk and must be fixed before adding topology classification or quarantine. The safe design is to separate transient, unaccepted preview candidates from accepted/reviewed/quarantined candidates using explicit lifecycle state and/or separate layers. Clearing a preview may remove only transient preview entities created by that preview operation; it must never delete accepted candidates, quarantined candidates, user-edited geometry, source DXF entities, or field observations. Add regression tests that accept candidates, run extraction again, and verify accepted candidates and their metadata remain unchanged. Also test restore from quarantine and repeated analysis.
+
+Do not work around this by simply skipping ClearGuides globally: stale transient preview geometry still needs a controlled cleanup path. The cleanup predicate must identify only transient entities owned by the current preview lifecycle.
