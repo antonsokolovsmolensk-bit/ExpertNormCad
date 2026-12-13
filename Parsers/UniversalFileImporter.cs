@@ -916,7 +916,8 @@ namespace ExpertNormCAD.Parsers
                             var p = xf.Apply(pt.Location.X, pt.Location.Y, pt.Location.Z);
                             poly.Points.Add((p.X, p.Y));
                             poly.PointZ.Add(p.Z);
-                            poly.PointZIsExplicit.Add(true); // POINT carries a Z ordinate; zero is a valid measured elevation.
+                            // ACadSharp normalizes a missing DXF group 30 to zero; only non-zero Z is unambiguous here.
+                            poly.PointZIsExplicit.Add(Math.Abs(p.Z) > 1e-6);
                         }
                         else return;
 
