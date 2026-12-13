@@ -72,7 +72,7 @@ namespace ExpertNormCAD.Engines
         /// </summary>
         public static IReadOnlyList<ClassifiedObject> Classify(
             IEnumerable<CadPolylineEntity> sourceContours,
-            Func<CadPolylineEntity, ObjectFeatures?> featureProvider,
+            Func<CadPolylineEntity, ObjectFeatures?>? featureProvider = null,
             ClassificationSettings? settings = null)
         {
             if (sourceContours == null) throw new ArgumentNullException(nameof(sourceContours));
@@ -83,11 +83,90 @@ namespace ExpertNormCAD.Engines
             foreach (var contour in sourceContours)
             {
                 if (contour == null || contour.Points.Count < 3) continue;
-                var features = featureProvider(contour);
-                if (features == null) continue;
+                var features = featureProvider?.Invoke(contour) ?? BuildGeometryFeatures(contour);
                 output.Add(new ClassifiedObject(contour, features, Score(features, settings)));
             }
             return output;
+        }
+
+
+        /// <summary>
+        /// Extracts scale-aware geometric features directly from a CAD polygon.
+        /// Spectral, texture, neighbourhood and elevation evidence can be layered on top later.
+        /// </summary>
+        public static ObjectFeatures BuildGeometryFeatures(CadPolylineEntity contour)
+        {
+            if (contour == null) throw new ArgumentNullException(nameof(contour));
+            var points = contour.Points
+                .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y))
+                .Select(p => (X: p.X, Y: p.Y))
+                .ToList();
+            if (points.Count > 1 && points[0] == points[^1]) points.RemoveAt(points.Count - 1);
+            if (points.Count < 3) return new ObjectFeatures();
+
+            double area = Math.Abs(SignedArea(points));
+            double perimeter = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                var a = points[i];
+                var b = points[(i + 1) % points.Count];
+                perimeter += Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+            }
+
+            double minX = points.Min(p => p.X), maxX = points.Max(p => p.X);
+            double minY = points.Min(p => p.Y), maxY = points.Max(p => p.Y);
+            double width = maxX - minX, height = maxY - minY;
+            double shortSide = Math.Min(width, height);
+            double longSide = Math.Max(width, height);
+            double boxArea = width * height;
+            double hullArea = Math.Abs(SignedArea(ConvexHull(points)));
+            return new ObjectFeatures
+            {
+                AreaSquareMeters = area,
+                PerimeterMeters = perimeter,
+                AspectRatio = shortSide > 1e-9 ? longSide / shortSide : Math.Max(1, longSide / 1e-9),
+                Rectangularity = boxArea > 1e-9 ? Math.Clamp(area / boxArea, 0, 1) : 0,
+                Solidity = hullArea > 1e-9 ? Math.Clamp(area / hullArea, 0, 1) : 0
+            };
+        }
+
+        private static double SignedArea(IReadOnlyList<(double X, double Y)> points)
+        {
+            if (points.Count < 3) return 0;
+            double sum = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                var a = points[i];
+                var b = points[(i + 1) % points.Count];
+                sum += a.X * b.Y - b.X * a.Y;
+            }
+            return sum * 0.5;
+        }
+
+        private static IReadOnlyList<(double X, double Y)> ConvexHull(List<(double X, double Y)> points)
+        {
+            var sorted = points.Distinct().OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
+            if (sorted.Count <= 2) return sorted;
+            static double Cross((double X, double Y) o, (double X, double Y) a, (double X, double Y) b) =>
+                (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+
+            var lower = new List<(double X, double Y)>();
+            foreach (var p in sorted)
+            {
+                while (lower.Count >= 2 && Cross(lower[^2], lower[^1], p) <= 0) lower.RemoveAt(lower.Count - 1);
+                lower.Add(p);
+            }
+            var upper = new List<(double X, double Y)>();
+            for (int i = sorted.Count - 1; i >= 0; i--)
+            {
+                var p = sorted[i];
+                while (upper.Count >= 2 && Cross(upper[^2], upper[^1], p) <= 0) upper.RemoveAt(upper.Count - 1);
+                upper.Add(p);
+            }
+            lower.RemoveAt(lower.Count - 1);
+            upper.RemoveAt(upper.Count - 1);
+            lower.AddRange(upper);
+            return lower;
         }
 
         public static ClassificationResult Score(ObjectFeatures f, ClassificationSettings? settings = null)
