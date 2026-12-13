@@ -9076,6 +9076,15 @@ namespace ExpertNormCAD
             foreach (var kv in cellBuckets) { kv.Value.Sort(); _terrainGrid[kv.Key] = kv.Value[kv.Value.Count / 2]; }
         }
 
+        /// <summary>Strict height lookup for 2D-to-3D draping: never invents a fallback elevation.</summary>
+        private bool TrySampleDrapeGroundZ(double wx, double wy, out double z)
+        {
+            if (_projectSurfaceModel.TrySampleGroundZ(wx, wy, out z)) return true;
+            if (_terrainResult?.Surface != null && _terrainResult.Surface.TrySampleZ(wx, wy, out z)) return true;
+            z = double.NaN;
+            return false;
+        }
+
         private double SampleTerrainGridZ(double wx, double wy)
         {
             // Prefer exact piecewise-planar interpolation from the classified-ground TIN.
@@ -9575,16 +9584,12 @@ namespace ExpertNormCAD
 
                 if (_project.Is3DViewMode && ent.Points.Count > 1)
                 {
-                    // A 2D CAD segment is not a single 3D chord: sample its interior
-                    // against the same DTM used by the terrain mesh. This keeps long
-                    // plan lines and object edges attached to the relief between survey
-                    // vertices instead of floating above or cutting through the surface.
-                    var firstPoint = ent.Points[0];
-                    double firstZ = SampleTerrainGridZ(firstPoint.X, firstPoint.Y) - _baseElevationZ;
-                    var firstScreen = WorldToScreen(firstPoint.X, firstPoint.Y, firstZ - depth);
-                    sharedPath.MoveTo(firstScreen.SX, firstScreen.SY);
+                    // Sample the entire 2D segment against a real DTM height source.
+                    // A missing sample breaks the path; it is never replaced with the
+                    // nearest arbitrary cell or the project's base elevation.
                     const double maxDrapeSegmentMeters = 2.0;
-                    const int maxSamplesPerSegment = 256;
+                    const int maxSamplesPerSegment = 4096;
+                    bool previousSampleValid = false;
                     for (int segment = 0; segment + 1 < ent.Points.Count; segment++)
                     {
                         var a = ent.Points[segment];
@@ -9592,14 +9597,21 @@ namespace ExpertNormCAD
                         double length = Hypot2D(b.X - a.X, b.Y - a.Y);
                         int samples = Math.Clamp((int)Math.Ceiling(length / maxDrapeSegmentMeters),
                             1, maxSamplesPerSegment);
-                        for (int sample = 1; sample <= samples; sample++)
+                        for (int sample = 0; sample <= samples; sample++)
                         {
                             double t = sample / (double)samples;
                             double x = a.X + (b.X - a.X) * t;
                             double y = a.Y + (b.Y - a.Y) * t;
-                            double z = SampleTerrainGridZ(x, y) - _baseElevationZ;
-                            var screen = WorldToScreen(x, y, z - depth);
-                            sharedPath.LineTo(screen.SX, screen.SY);
+                            if (!TrySampleDrapeGroundZ(x, y, out double groundZ))
+                            {
+                                previousSampleValid = false;
+                                continue;
+                            }
+
+                            var screen = WorldToScreen(x, y, groundZ - _baseElevationZ - depth);
+                            if (previousSampleValid) sharedPath.LineTo(screen.SX, screen.SY);
+                            else sharedPath.MoveTo(screen.SX, screen.SY);
+                            previousSampleValid = true;
                         }
                     }
                 }
