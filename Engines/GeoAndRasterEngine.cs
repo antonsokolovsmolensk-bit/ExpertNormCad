@@ -9,11 +9,15 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 
 namespace ExpertNormCAD.Engines
 {
+    public sealed record SatelliteRegionDownloadProgress(int Zoom, int CompletedTiles, int TotalTiles, int AvailableTiles, int FailedTiles);
+    public sealed record SatelliteRegionDownloadResult(SatelliteProvider Provider, int Zoom, int TotalTiles, int AvailableTiles, int FailedTiles, string CacheDirectory, string ManifestPath);
+
     public enum SatelliteProvider
     {
         GoogleSatellite,
@@ -472,14 +476,16 @@ namespace ExpertNormCAD.Engines
             var baseProvider = BaseProvider(provider);
             string providerFolder = Path.Combine(TileCacheFolder, provider.ToString());
             Directory.CreateDirectory(providerFolder);
-            string key = $"{provider}{z}{x}_{y}";
+            // Разделители обязательны: склеенные z/x/y давали коллизии между уровнями
+            // (например, z=2,x=11 и z=21,x=1). Старые имена читаем только как fallback.
+            string key = $"{provider}|{z}|{x}|{y}";
             if (BitmapCache.TryGetValue(key, out var cached) && cached != null) return cached;
 
-            // Новые тайлы сохраняются как PNG (именно в PNG они кодируются ниже).
-            // Старый .jpg-кэш оставляем читаемым для совместимости.
-            string localPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
-            string legacyPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
-            string cachedPath = File.Exists(localPath) ? localPath : legacyPath;
+            string localPath = Path.Combine(providerFolder, $"{z}_{x}_{y}.png");
+            string legacyPngPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
+            string legacyJpgPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
+            string cachedPath = File.Exists(localPath) ? localPath :
+                (File.Exists(legacyPngPath) ? legacyPngPath : legacyJpgPath);
             if (File.Exists(cachedPath))
             {
                 var bmp = SKBitmap.Decode(cachedPath);
@@ -546,6 +552,139 @@ namespace ExpertNormCAD.Engines
             }
             return null;
         }
+        /// <summary>
+        /// Пакетно загружает все тайлы заданного уровня внутри географического прямоугольника.
+        /// В отличие от GetSatelliteTile, метод не зависит от текущей области просмотра окна.
+        /// Результат и манифест сохраняются отдельно для выбранного провайдера и уровня.
+        /// </summary>
+        public static async Task<SatelliteRegionDownloadResult> DownloadSatelliteRegionAsync(
+            double minLat, double minLon, double maxLat, double maxLon, int zoom,
+            IProgress<SatelliteRegionDownloadProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (zoom < 0 || zoom > 21) throw new ArgumentOutOfRangeException(nameof(zoom), "Допустимый уровень: 0–21.");
+            if (!double.IsFinite(minLat) || !double.IsFinite(maxLat) ||
+                !double.IsFinite(minLon) || !double.IsFinite(maxLon) ||
+                minLat > maxLat || minLon > maxLon ||
+                minLat < -85.05112878 || maxLat > 85.05112878 ||
+                minLon < -180 || maxLon > 180)
+                throw new ArgumentException("Некорректные географические границы области.");
+
+            var provider = CurrentProvider;
+            var baseProvider = BaseProvider(provider);
+            var a = LatLonToTile(minLat, minLon, zoom, provider);
+            var b = LatLonToTile(maxLat, maxLon, zoom, provider);
+            int maxTile = (1 << zoom) - 1;
+            int x0 = Math.Clamp((int)Math.Floor(Math.Min(a.TileX, b.TileX)), 0, maxTile);
+            int x1 = Math.Clamp((int)Math.Floor(Math.Max(a.TileX, b.TileX)), 0, maxTile);
+            int y0 = Math.Clamp((int)Math.Floor(Math.Min(a.TileY, b.TileY)), 0, maxTile);
+            int y1 = Math.Clamp((int)Math.Floor(Math.Max(a.TileY, b.TileY)), 0, maxTile);
+            int total = checked((x1 - x0 + 1) * (y1 - y0 + 1));
+
+            string providerFolder = Path.Combine(TileCacheFolder, provider.ToString());
+            Directory.CreateDirectory(providerFolder);
+            string regionFolder = Path.Combine(TileCacheFolder, "Regions", provider.ToString(), $"z{zoom}");
+            Directory.CreateDirectory(regionFolder);
+            string manifestPath = Path.Combine(regionFolder, $"{x0}_{y0}_{x1}_{y1}.json");
+
+            int completed = 0, available = 0, failed = 0;
+            var tileStates = new System.Collections.Concurrent.ConcurrentBag<object>();
+            using var gate = new SemaphoreSlim(4, 4);
+
+            var tasks = new List<Task>();
+            for (int x = x0; x <= x1; x++)
+            {
+                for (int y = y0; y <= y1; y++)
+                {
+                    int tx = x, ty = y;
+                    tasks.Add(Task.Run(async () =>
+                    {
+                        await gate.WaitAsync(cancellationToken);
+                        try
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            string path = Path.Combine(providerFolder, $"{zoom}_{tx}_{ty}.png");
+                            bool ok = false;
+
+                            if (File.Exists(path))
+                            {
+                                using var existing = SKBitmap.Decode(path);
+                                ok = existing != null && existing.Width > 0 && existing.Height > 0;
+                            }
+
+                            if (!ok)
+                            {
+                                byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, tx, ty), baseProvider);
+                                using var bmp = bytes != null ? SKBitmap.Decode(bytes) : null;
+
+                                if (bmp != null && IsHybridProvider(provider))
+                                {
+                                    byte[]? labelsBytes = await FetchTileBytesAsync(BuildTileUrl(provider, zoom, tx, ty, true), baseProvider);
+                                    using var labels = labelsBytes != null ? SKBitmap.Decode(labelsBytes) : null;
+                                    if (labels != null)
+                                    {
+                                        using var merged = new SKBitmap(bmp.Width, bmp.Height);
+                                        using (var canvas = new SKCanvas(merged))
+                                        {
+                                            canvas.DrawBitmap(bmp, 0, 0);
+                                            canvas.DrawBitmap(labels, new SKRect(0, 0, bmp.Width, bmp.Height));
+                                        }
+                                        using var image = SKImage.FromBitmap(merged);
+                                        using var data = image.Encode(SKEncodedImageFormat.Png, 92);
+                                        string tempPath = path + ".tmp";
+                                        using (var fs = File.Create(tempPath)) data.SaveTo(fs);
+                                        File.Move(tempPath, path, true);
+                                        ok = true;
+                                    }
+                                }
+                                else if (bmp != null)
+                                {
+                                    using var image = SKImage.FromBitmap(bmp);
+                                    using var data = image.Encode(SKEncodedImageFormat.Png, 92);
+                                    string tempPath = path + ".tmp";
+                                    using (var fs = File.Create(tempPath)) data.SaveTo(fs);
+                                    File.Move(tempPath, path, true);
+                                    ok = true;
+                                }
+                            }
+
+                            if (ok) Interlocked.Increment(ref available);
+                            else Interlocked.Increment(ref failed);
+                            tileStates.Add(new { x = tx, y = ty, available = ok });
+                        }
+                        finally
+                        {
+                            gate.Release();
+                            int done = Interlocked.Increment(ref completed);
+                            progress?.Report(new SatelliteRegionDownloadProgress(zoom, done, total,
+                                Volatile.Read(ref available), Volatile.Read(ref failed)));
+                        }
+                    }, cancellationToken));
+                }
+            }
+
+            await Task.WhenAll(tasks);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var manifest = new
+            {
+                provider = provider.ToString(),
+                zoom,
+                tileRange = new { xMin = x0, yMin = y0, xMax = x1, yMax = y1 },
+                totalTiles = total,
+                availableTiles = available,
+                failedTiles = failed,
+                createdUtc = DateTime.UtcNow,
+                tiles = tileStates.OrderBy(t => System.Text.Json.JsonSerializer.Serialize(t)).ToArray()
+            };
+            await File.WriteAllTextAsync(manifestPath,
+                JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }),
+                cancellationToken);
+
+            LastSatelliteStatus = $"Область z={zoom}: {available}/{total} тайлов";
+            return new SatelliteRegionDownloadResult(provider, zoom, total, available, failed, providerFolder, manifestPath);
+        }
+
         /// <summary>Гибридные режимы: подложка + слой подписей сверху.</summary>
         private static bool IsHybridProvider(SatelliteProvider p) =>
             p == SatelliteProvider.YandexHybrid || p == SatelliteProvider.GoogleHybrid;
@@ -762,11 +901,14 @@ namespace ExpertNormCAD.Engines
             return (eastCad + p.UserShiftE, northCad + p.UserShiftN);
         }
 
-        public static (double TileX, double TileY) LatLonToTile(double lat, double lon, int zoom)
+        public static (double TileX, double TileY) LatLonToTile(double lat, double lon, int zoom) =>
+            LatLonToTile(lat, lon, zoom, CurrentProvider);
+
+        private static (double TileX, double TileY) LatLonToTile(double lat, double lon, int zoom, SatelliteProvider provider)
         {
             double n = Math.Pow(2.0, zoom);
             double x = (lon + 180.0) / 360.0 * n;
-            if (BaseProvider(CurrentProvider) == SatelliteProvider.YandexSatellite)
+            if (BaseProvider(provider) == SatelliteProvider.YandexSatellite)
             {
                 const double e = 0.0818191908426;
                 double latRad = lat * Math.PI / 180.0;
@@ -842,13 +984,13 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
             if (!Directory.Exists(providerFolder)) return null;
 
             // Ищем наиболее детальный доступный тайл в памяти или на диске (от z=19 до z=14)
-            for (int z = 19; z >= 14; z--)
+            for (int z = 21; z >= 14; z--)
             {
                 var (txF, tyF) = LatLonToTile(lat, lon, z);
                 int tx = (int)Math.Floor(txF);
                 int ty = (int)Math.Floor(tyF);
 
-                string key = $"{CurrentProvider}{z}{tx}_{ty}";
+                string key = $"{CurrentProvider}|{z}|{tx}|{ty}";
                 SKBitmap? tileBmp = null;
 
                 if (BitmapCache.TryGetValue(key, out var cached) && cached != null)
@@ -857,10 +999,14 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 }
                 else
                 {
-                    string localPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.jpg");
-                    if (File.Exists(localPath))
+                    string localPath = Path.Combine(providerFolder, $"{z}_{tx}_{ty}.png");
+                    string legacyPngPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.png");
+                    string legacyJpgPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.jpg");
+                    string cachedPath = File.Exists(localPath) ? localPath :
+                        (File.Exists(legacyPngPath) ? legacyPngPath : legacyJpgPath);
+                    if (File.Exists(cachedPath))
                     {
-                        tileBmp = SKBitmap.Decode(localPath);
+                        tileBmp = SKBitmap.Decode(cachedPath);
                         if (tileBmp != null) BitmapCache[key] = tileBmp;
                     }
                 }
