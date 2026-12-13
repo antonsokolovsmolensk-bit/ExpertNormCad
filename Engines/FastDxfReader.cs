@@ -31,6 +31,7 @@ namespace ExpertNormCAD.Engines
             var vertices = new List<(double X, double Y, double Z)>();
             var textValue = new StringBuilder();
             double elevation = 0;
+            bool hasElevation = false;
             double textHeight = 0;
             double textRotation = 0;
             int flags = 0;
@@ -70,7 +71,8 @@ namespace ExpertNormCAD.Engines
                 foreach (var p in pts)
                 {
                     poly.Points.Add((p.X, p.Y));
-                    poly.PointZ.Add(p.Z);
+                    poly.PointZ.Add(double.IsFinite(p.Z) ? p.Z : 0.0);
+                    poly.PointZIsExplicit.Add(double.IsFinite(p.Z));
                 }
                 if (closed && poly.Points.Count > 2 &&
                     (Math.Abs(poly.Points[0].X - poly.Points[^1].X) > 1e-6 ||
@@ -92,14 +94,13 @@ namespace ExpertNormCAD.Engines
                 if (currentType == "LINE" || currentType == "LWPOLYLINE")
                 {
                     for (int i = 0; i < vertices.Count; i++)
-                        if (double.IsNaN(vertices[i].Z))
-                            vertices[i] = (vertices[i].X, vertices[i].Y, currentType == "LWPOLYLINE" ? elevation : 0);
+                        if (currentType == "LWPOLYLINE" && hasElevation && double.IsNaN(vertices[i].Z))
+                            vertices[i] = (vertices[i].X, vertices[i].Y, elevation);
                     AddEntity(currentLayer, vertices, (flags & 1) != 0, false);
                 }
                 else if (currentType == "POINT")
                 {
-                    if (vertices.Count > 0 && double.IsNaN(vertices[0].Z))
-                        vertices[0] = (vertices[0].X, vertices[0].Y, 0);
+                    // Preserve missing Z separately from a real, explicitly measured Z=0.
                     AddEntity(currentLayer, vertices, false, true);
                 }
                 else if (currentType == "POLYLINE")
@@ -127,6 +128,7 @@ namespace ExpertNormCAD.Engines
                     {
                         openPolyline.Points.Add((p.X, p.Y));
                         openPolyline.PointZ.Add(double.IsNaN(p.Z) ? 0 : p.Z);
+                        openPolyline.PointZIsExplicit.Add(double.IsFinite(p.Z));
                     }
                 }
                 else if (currentType == "SEQEND" && openPolyline != null)
@@ -175,6 +177,7 @@ namespace ExpertNormCAD.Engines
                     textHeight = 0;
                     textRotation = 0;
                     elevation = 0;
+                    hasElevation = false;
                     flags = 0;
                     hasX = hasY = hasZ = false;
                     pendingKind = -1;
@@ -212,6 +215,7 @@ namespace ExpertNormCAD.Engines
 
                     case "38":
                         elevation = ParseDoubleSafe(val);
+                        hasElevation = true;
                         break;
 
                     case "70":
