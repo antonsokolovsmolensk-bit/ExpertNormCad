@@ -125,6 +125,10 @@ namespace ExpertNormCAD.Engines
                 corridorMeters,
                 snapRadiusMeters);
 
+            // Do not create a CAD surface if even one vertex lacks a measured field-point anchor.
+            // A synthetic Z=0 would silently invent survey data.
+            if (!snappedResult.AllMeasured) return false;
+
             var coordinates = SmartGeometryEngine.EnsureClosed(snappedResult.Poly);
             if (coordinates.Count < 4) return false;
 
@@ -149,9 +153,10 @@ namespace ExpertNormCAD.Engines
                     .OrderBy(x => x.Distance)
                     .FirstOrDefault();
 
-                zValues.Add(nearest.Point != null && nearest.Distance <= snapRadiusMeters
-                    ? nearest.Point.Z
-                    : 0.0);
+                if (nearest.Point == null || nearest.Distance > snapRadiusMeters ||
+                    !double.IsFinite(nearest.Point.Z))
+                    return false;
+                zValues.Add(nearest.Point.Z);
             }
 
             binding = new FieldPointContourBinding
