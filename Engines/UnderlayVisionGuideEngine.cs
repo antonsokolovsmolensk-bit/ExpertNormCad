@@ -35,15 +35,19 @@ namespace ExpertNormCAD.Engines
             SKBitmap? fallbackCleanCanvasBitmap = null,
             double snapToSurveyRadiusM = 4.0)
         {
-            // Совместимость со старыми вызовами: используем только текущий растр,
-            // никаких самостоятельных запросов к сторонним картографическим серверам.
-            if (fallbackCleanCanvasBitmap == null)
-                return new UnderlayAnalysisResult(0, 0, 0, 0,
-                    "Для векторизации передайте изображение текущей открытой подложки.");
+            // Источник — только постоянный кэш выбранного провайдера.
+            // Открытый экранный bitmap намеренно не используется, сетевых запросов нет.
+            var cached = GeoAndRasterEngine.BuildCachedSatelliteRasterForMskBox(
+                minE, minN, maxE, maxN, mskToWgs84, maxZoom: 21, minZoom: 14);
+            if (cached.Bitmap == null)
+                return new UnderlayAnalysisResult(0, 0, 0, 0, cached.Summary);
 
-            using var raster = fallbackCleanCanvasBitmap.Copy();
-            return ExtractRoofsInsideMskBox(
+            using var raster = cached.Bitmap;
+            var result = ExtractRoofsInsideMskBox(
                 raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
+            string summary = $"{result.Summary} Источник: {cached.Summary}";
+            SessionBlackBoxLogger.Log("Машинное зрение", summary);
+            return result with { UsedZoom = cached.UsedZoom, Summary = summary };
         }
 
         public static void AddReviewQuestionMarker(UnifiedProjectModel project, double x, double y, string reason)
@@ -314,7 +318,7 @@ namespace ExpertNormCAD.Engines
 
 
         /// <summary>
-        /// Совместимый вход для кнопки камеральной векторизации: обрабатывает текущий открытый растр.
+        /// Совместимый вход для спутниковой векторизации: использует максимальный полный уровень локального кэша.
         /// Источник и геометрия изображения задаются вызывающим окном, а не движком распознавания.
         /// </summary>
         public static UnderlayAnalysisResult ExtractRoofsFromSatelliteZoom(
@@ -328,24 +332,14 @@ namespace ExpertNormCAD.Engines
             SKBitmap? fallbackCleanCanvasBitmap = null,
             int maxRoofs = int.MaxValue)
         {
-            // Векторизуем только тот растр, который уже открыт и показан в камеральном окне.
-            // Никаких скрытых запросов к Google/ESRI/Yandex и смешивания тайлов.
-            if (fallbackCleanCanvasBitmap == null)
-                return new UnderlayAnalysisResult(0, 0, 0, 0,
-                    "Не удалось получить изображение текущей открытой подложки в выделенной рамке.");
-
-            using var raster = fallbackCleanCanvasBitmap.Copy();
-            var res = ExtractRoofsInsideMskBox(
-                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
-
-            const string src = "текущая открытая подложка";
-            string summary = $"{res.Summary} ({src}).";
-            SessionBlackBoxLogger.Log("Машинное зрение", summary);
-            return res with { UsedZoom = 0, Summary = summary };
+            // Старый публичный вход перенаправлен на тот же строгий путь из локального кэша.
+            return ExtractGuidesFromSatelliteZoom(
+                minE, minN, maxE, maxN, project, surveyPoints, mskToWgs84,
+                fallbackCleanCanvasBitmap, snapToSurveyRadiusM: 4.0);
         }
 
         /// <summary>
-        /// Первичная векторизация текущего открытого растра в рамке.
+        /// Первичная векторизация собранного геопривязанного спутникового растра в рамке.
         /// Возвращает временные контуры для проверки; классификация и посадка на OTXF выполняются отдельно.
         /// </summary>
         public static UnderlayAnalysisResult ExtractRoofsInsideMskBox(
@@ -531,9 +525,10 @@ namespace ExpertNormCAD.Engines
 
         public static int ClearGuides(UnifiedProjectModel project)
         {
+            // Удаляем только временные кандидаты/маркеры. Принятые пользователем
+            // RASTER_ACCEPTED и уже перенесённые USER_STITCHED объекты сохраняются.
             int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase));
+                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
