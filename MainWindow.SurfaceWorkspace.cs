@@ -81,10 +81,10 @@ namespace ExpertNormCAD
             result =>
             {
                 if (result.Dsm != null) _surfaceDsmRaster = result.Dsm;
-                if (result.Dtm != null) _surfaceDtmRaster = result.Dtm;
-                _surfaceDtmTin = result.DtmTin;
                 if (result.Dtm != null)
                 {
+                    _surfaceDtmRaster = result.Dtm;
+                    _surfaceDtmTin = result.DtmTin;
                     _terrainGrid.Clear();
                     ComputeBaseElevationZ();
                     TxtStatus.Text =

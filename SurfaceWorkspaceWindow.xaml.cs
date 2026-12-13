@@ -34,8 +34,8 @@ namespace ExpertNormCAD
     }
 
     /// <summary>
-    /// Additive DSM/DTM workspace. It works on copied observations and never edits the
-    /// active CAD project or its source files.
+    /// DSM/DTM workspace. CAD geometry and source files remain unchanged; operator classes
+    /// are persisted as project metadata so they survive saving and reopening the .encproj.
     /// </summary>
     public partial class SurfaceWorkspaceWindow : Window
     {

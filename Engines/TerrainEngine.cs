@@ -504,6 +504,7 @@ namespace ExpertNormCAD.Engines
         public int RejectedOutliers { get; set; }
         public int RejectedFarAway { get; set; }
         public int DuplicatesRemoved { get; set; }
+        public int ConflictingElevationGroups { get; set; }
         public int ThinnedOut { get; set; }
         public int EntitiesWithZ { get; set; }
         public int LabelsRead { get; set; }
@@ -535,6 +536,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine($"  отбраковано выбросов:     {RejectedOutliers:N0}");
             sb.AppendLine($"  вне области съёмки:       {RejectedFarAway:N0}");
             sb.AppendLine($"  дублей по плану:          {DuplicatesRemoved:N0}");
+            sb.AppendLine($"  конфликтных XY-групп:     {ConflictingElevationGroups:N0}");
             sb.AppendLine($"  прорежено для TIN:        {ThinnedOut:N0}");
             sb.AppendLine($"  принято в TIN:            {s.Points.Count:N0}");
             sb.AppendLine($"Отметки: min {s.MinZ:F2} / медиана {s.MedianZ:F2} / max {s.MaxZ:F2} м");
@@ -804,8 +806,9 @@ namespace ExpertNormCAD.Engines
                 return result;
             }
 
-            progress?.Report("Фильтрация выбросов (медиана/MAD, локальные соседи)...");
-            var filtered = FilterOutliers(result, settings);
+            progress?.Report("Проверка совпадающих XY и фильтрация выбросов...");
+            var conflictFreePoints = ExcludeConflictingCoincidentPoints(result, result.RawPoints, settings);
+            var filtered = FilterOutliers(result, settings, conflictFreePoints);
             result.AcceptedPoints.AddRange(filtered);
             if (result.AcceptedPoints.Count < 3)
             {
@@ -848,9 +851,34 @@ namespace ExpertNormCAD.Engines
             return result;
         }
 
-        private static List<TerrainPoint> FilterOutliers(TerrainBuildResult result, TerrainSettings settings)
+        private static List<TerrainPoint> ExcludeConflictingCoincidentPoints(TerrainBuildResult result,
+            IReadOnlyList<TerrainPoint> points, TerrainSettings settings)
         {
-            var pts = result.RawPoints;
+            double xyTolerance = Math.Max(0.001, settings.MergeToleranceM);
+            const double elevationToleranceM = 0.05;
+            var accepted = new List<TerrainPoint>(points.Count);
+            var groups = points.GroupBy(p =>
+                ((long)Math.Round(p.X / xyTolerance), (long)Math.Round(p.Y / xyTolerance)));
+            foreach (var group in groups)
+            {
+                if (group.Count() > 1 && group.Max(p => p.Z) - group.Min(p => p.Z) > elevationToleranceM)
+                {
+                    result.ConflictingElevationGroups++;
+                    continue;
+                }
+                accepted.AddRange(group);
+            }
+
+            if (result.ConflictingElevationGroups > 0)
+                result.Warnings.Add($"Исключено конфликтных XY-групп: {result.ConflictingElevationGroups:N0} " +
+                    $"(разброс Z более {elevationToleranceM:F2} м). Эти места требуют проверки до построения ЦММ.");
+            return accepted;
+        }
+
+        private static List<TerrainPoint> FilterOutliers(TerrainBuildResult result, TerrainSettings settings,
+            IReadOnlyList<TerrainPoint>? sourcePoints = null)
+        {
+            var pts = sourcePoints ?? result.RawPoints;
             var zs = pts.Select(p => p.Z).OrderBy(z => z).ToArray();
             double globalMedian = zs[zs.Length / 2];
             double mad = MedianAbsoluteDeviation(zs, globalMedian);
@@ -1013,19 +1041,17 @@ namespace ExpertNormCAD.Engines
         {
             var pts = result.InDomainPoints;
             double tol = Math.Max(0.001, settings.MergeToleranceM);
-            var seen = new Dictionary<(long, long), int>();
             var unique = new List<TerrainPoint>(pts.Count);
-
-            foreach (var p in pts)
+            var groups = pts.GroupBy(p =>
+                ((long)Math.Round(p.X / tol), (long)Math.Round(p.Y / tol)));
+            foreach (var group in groups)
             {
-                var key = ((long)Math.Round(p.X / tol), (long)Math.Round(p.Y / tol));
-                if (seen.ContainsKey(key))
-                {
-                    result.DuplicatesRemoved++;
-                    continue;
-                }
-                seen[key] = unique.Count;
-                unique.Add(p);
+                var members = group.ToList();
+                result.DuplicatesRemoved += Math.Max(0, members.Count - 1);
+                var first = members[0];
+                var orderedZ = members.Select(p => p.Z).OrderBy(z => z).ToArray();
+                double medianZ = orderedZ[orderedZ.Length / 2];
+                unique.Add(new TerrainPoint(first.X, first.Y, medianZ, first.Layer, first.Source));
             }
 
             int max = Math.Max(1000, settings.MaxTinPoints);
