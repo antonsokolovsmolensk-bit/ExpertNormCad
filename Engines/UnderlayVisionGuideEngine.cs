@@ -482,6 +482,99 @@ namespace ExpertNormCAD.Engines
             double stageMaskPercent = 100.0 * stageMaskPixels / Math.Max(1L, (long)imgW * imgH);
             int added = 0;
             int contoursSeen = 0;
+            int lineCandidates = 0;
+
+            // Межкластерная геометрия: ищем границы по исходной яркости снимка,
+            // а не отдельно внутри каждого K-means цвета. Поэтому линия крыши может
+            // проходить через коричневые, зелёные и серые фрагменты без разрыва
+            // на границах цветовых кластеров. Линии сохраняются отдельными кандидатами.
+            using (var grayForEdges = new Mat())
+            using (var blurredForEdges = new Mat())
+            using (var cannyEdges = new Mat())
+            using (var stageEdges = new Mat())
+            {
+                Cv2.CvtColor(matBgr, grayForEdges, ColorConversionCodes.BGR2GRAY);
+                Cv2.GaussianBlur(grayForEdges, blurredForEdges, new OpenCvSharp.Size(3, 3), 0);
+                Cv2.Canny(blurredForEdges, cannyEdges, 45, 135);
+                Cv2.BitwiseAnd(cannyEdges, stageMask, stageEdges);
+
+                var detectedLines = Cv2.HoughLinesP(
+                    stageEdges, 1, Math.PI / 180.0, 12, 5, 3);
+                foreach (var segment in detectedLines
+                    .Select(line => new
+                    {
+                        Line = line,
+                        Length = Math.Sqrt(
+                            Math.Pow(line.P2.X - line.P1.X, 2) +
+                            Math.Pow(line.P2.Y - line.P1.Y, 2))
+                    })
+                    .Where(x => x.Length >= 5.0)
+                    .OrderByDescending(x => x.Length)
+                    .Take(2500))
+                {
+                    var a = PixelToMsk(segment.Line.P1.X, segment.Line.P1.Y);
+                    var b = PixelToMsk(segment.Line.P2.X, segment.Line.P2.Y);
+                    var lineEntity = new CadPolylineEntity
+                    {
+                        LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_LINES",
+                        NetworkType = "Кандидат линии по границе растра — проверить",
+                        Material = "RASTER_RAW_LINE",
+                        BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_LINES",
+                        FieldSemantics = $"RASTER|CANNY_HOUGH|STAGE={(int)stage}|LENGTH_PX={segment.Length:F1}|CROSS_COLOR=1",
+                        WorkStatus = EngineeringWorkStatus.Existing,
+                        IsVisible = true
+                    };
+                    lineEntity.Points.Add((a.WX, a.WY));
+                    lineEntity.PointZ.Add(0.0);
+                    lineEntity.Points.Add((b.WX, b.WY));
+                    lineEntity.PointZ.Add(0.0);
+                    project.CadEntities.Add(lineEntity);
+                    lineCandidates++;
+                    added++;
+                }
+            }
+
+            // Автоматический приоритет геометрии: сначала просматриваем все цветовые
+            // кластеры и отмечаем области с сильными признаками прямоугольной формы.
+            // Эти пиксели сохраняются в собственном кластере и вычитаются из конкурирующих
+            // кластеров, чтобы цветовая «каша» не перекрывала более чистую геометрию.
+            using var globalGeometryPriority = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+            var geometryPriorityByCluster = new List<Mat>(clusterCount);
+            for (int clusterId = 0; clusterId < clusterCount; clusterId++)
+            {
+                var ownPriority = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+                using var preClusterMask = new Mat();
+                Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), preClusterMask);
+                using var preMask = new Mat();
+                Cv2.BitwiseAnd(preClusterMask, stageMask, preMask);
+                Cv2.MorphologyEx(preMask, preMask, MorphTypes.Close, kernel);
+                Cv2.FindContours(preMask, out OpenCvSharp.Point[][] preContours, out _,
+                    RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+
+                foreach (var candidate in preContours)
+                {
+                    if (candidate.Length < 4) continue;
+                    var rect = Cv2.MinAreaRect(candidate.Select(p => new Point2f(p.X, p.Y)).ToArray());
+                    double rectArea = Math.Max(1.0, rect.Size.Width * rect.Size.Height);
+                    double rectangularity = Math.Abs(Cv2.ContourArea(candidate)) / rectArea;
+                    double shortSide = Math.Min(rect.Size.Width, rect.Size.Height);
+                    double longSide = Math.Max(rect.Size.Width, rect.Size.Height);
+                    double aspect = longSide / Math.Max(1.0, shortSide);
+                    if (rectangularity >= 0.84 && aspect <= 15.0 &&
+                        rect.Size.Width >= 5 && rect.Size.Height >= 5)
+                    {
+                        Cv2.FillPoly(ownPriority, new[] { candidate }, Scalar.White);
+                        Cv2.FillPoly(globalGeometryPriority, new[] { candidate }, Scalar.White);
+                    }
+                }
+                geometryPriorityByCluster.Add(ownPriority);
+            }
+
+            // Небольшой ореол вокруг сильной геометрии убирает цветовую бахрому
+            // на границах соседних кластеров. Размер ореола ограничен одним пикселем,
+            // чтобы не съедать самостоятельные близко расположенные объекты.
+            using var expandedGeometryPriority = new Mat();
+            Cv2.Dilate(globalGeometryPriority, expandedGeometryPriority, kernel);
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
@@ -489,6 +582,17 @@ namespace ExpertNormCAD.Engines
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), clusterMask);
                 using var mask = new Mat();
                 Cv2.BitwiseAnd(clusterMask, stageMask, mask);
+
+                // Приоритетные пиксели своего кластера остаются; области сильной геометрии
+                // из других кластеров вырезаются из текущей «каши».
+                using var ownPriorityInverse = new Mat();
+                Cv2.BitwiseNot(geometryPriorityByCluster[clusterId], ownPriorityInverse);
+                using var competingPriority = new Mat();
+                Cv2.BitwiseAnd(expandedGeometryPriority, ownPriorityInverse, competingPriority);
+                using var competingInverse = new Mat();
+                Cv2.BitwiseNot(competingPriority, competingInverse);
+                Cv2.BitwiseAnd(mask, competingInverse, mask);
+                Cv2.BitwiseOr(mask, geometryPriorityByCluster[clusterId], mask);
 
                 // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
                 // чтобы не уничтожать навесы, гаражи и другие малые объекты.
@@ -601,13 +705,14 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            foreach (var priorityMask in geometryPriorityByCluster) priorityMask.Dispose();
             if (added > 0) project.RebuildLayerStatesFromEntities();
 
             string summary =
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"этап {(int)stage} ({(stage == VectorizationStage.Vegetation ? "растительность" : "остаточные цвета")}); " +
                 $"маска этапа {stageMaskPixels} px ({stageMaskPercent:F1}%); " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
+                $"кандидатов {added} (линий межкластерной границы {lineCandidates}); кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
