@@ -946,25 +946,33 @@ namespace ExpertNormCAD.Engines
                 var polygon = ToPixels(sourceContour);
                 if (polygon.Length < 3) continue;
 
-                using var candidateMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
-                Cv2.FillPoly(candidateMask, new[] { polygon }, Scalar.White);
+                var bounds = Cv2.BoundingRect(polygon);
+                if (bounds.Width < 1 || bounds.Height < 1) continue;
+                var localPolygon = polygon.Select(p =>
+                    new OpenCvSharp.Point(p.X - bounds.X, p.Y - bounds.Y)).ToArray();
+
+                // Работаем только внутри рамки текущего контура: первый проход может
+                // содержать тысячи фрагментов, поэтому сканировать весь растр на каждый из них нельзя.
+                using var candidateMask = new Mat(bounds.Height, bounds.Width, MatType.CV_8UC1, Scalar.Black);
+                Cv2.FillPoly(candidateMask, new[] { localPolygon }, Scalar.White);
+                using var overlayRoi = new Mat(acceptedGeometryMask, bounds);
                 using var residualMask = new Mat();
-                Cv2.Subtract(candidateMask, acceptedGeometryMask, residualMask);
+                Cv2.Subtract(candidateMask, overlayRoi, residualMask);
 
                 int residualPixels = Cv2.CountNonZero(residualMask);
-                int originalPixels = Cv2.CountNonZero(candidateMask);
                 if (residualPixels < 12) { skippedByOverlay++; continue; }
 
                 // Простая объяснимая цветовая эвристика BGR: зелёный канал заметно выше
                 // красного и синего. Это индикатор-кандидат, а не обученный классификатор.
-                using var greenMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+                using var rasterRoi = new Mat(bgr, bounds);
+                using var greenMask = new Mat(bounds.Height, bounds.Width, MatType.CV_8UC1, Scalar.Black);
                 int greenPixels = 0;
-                for (int y = 0; y < imgH; y++)
+                for (int y = 0; y < bounds.Height; y++)
                 {
-                    for (int x = 0; x < imgW; x++)
+                    for (int x = 0; x < bounds.Width; x++)
                     {
                         if (residualMask.At<byte>(y, x) == 0) continue;
-                        Vec3b pixel = bgr.At<Vec3b>(y, x);
+                        Vec3b pixel = rasterRoi.At<Vec3b>(y, x);
                         int blue = pixel.Item0;
                         int green = pixel.Item1;
                         int red = pixel.Item2;
@@ -997,7 +1005,7 @@ namespace ExpertNormCAD.Engines
                     var worldPoints = new List<Point2D>(approx.Length + 1);
                     foreach (var pixel in approx)
                     {
-                        var world = PixelToMsk(pixel.X, pixel.Y);
+                        var world = PixelToMsk(pixel.X + bounds.X, pixel.Y + bounds.Y);
                         worldPoints.Add(new Point2D(world.WX, world.WY));
                     }
                     if (worldPoints.Count < 3) continue;
