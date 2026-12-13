@@ -877,19 +877,29 @@ namespace ExpertNormCAD.Engines
                             if (tile == null) throw new InvalidDataException($"Тайл Z{zoom}/{x}/{y} повреждён во время сборки.");
 
                             var nw = TileToLatLon(x, y, zoom);
+                            var ne = TileToLatLon(x + 1, y, zoom);
+                            var sw = TileToLatLon(x, y + 1, zoom);
                             var se = TileToLatLon(x + 1, y + 1, zoom);
-                            var cadNw = Wgs84ToMsk25(nw.Lat, nw.Lon);
-                            var cadSe = Wgs84ToMsk25(se.Lat, se.Lon);
+                            var corners = new[]
+                            {
+                                Wgs84ToMsk25(nw.Lat, nw.Lon),
+                                Wgs84ToMsk25(ne.Lat, ne.Lon),
+                                Wgs84ToMsk25(sw.Lat, sw.Lon),
+                                Wgs84ToMsk25(se.Lat, se.Lon)
+                            };
 
-                            float left = (float)((cadNw.CadX + providerShift.ShiftE - minE) / (maxE - minE) * width);
-                            float right = (float)((cadSe.CadX + providerShift.ShiftE - minE) / (maxE - minE) * width);
-                            float top = (float)((maxN - (cadNw.CadY + providerShift.ShiftN)) / (maxN - minN) * height);
-                            float bottom = (float)((maxN - (cadSe.CadY + providerShift.ShiftN)) / (maxN - minN) * height);
+                            // В МСК-25 границы тайла могут быть слегка повёрнуты относительно осей растра.
+                            // Ограничивающий прямоугольник считаем по всем четырём углам, а не по диагонали NW–SE:
+                            // это не оставляет прозрачных клиньев между соседними тайлами.
+                            float left = (float)((corners.Min(p => p.CadX) + providerShift.ShiftE - minE) / (maxE - minE) * width);
+                            float right = (float)((corners.Max(p => p.CadX) + providerShift.ShiftE - minE) / (maxE - minE) * width);
+                            float top = (float)((maxN - (corners.Max(p => p.CadY) + providerShift.ShiftN)) / (maxN - minN) * height);
+                            float bottom = (float)((maxN - (corners.Min(p => p.CadY) + providerShift.ShiftN)) / (maxN - minN) * height);
                             var destination = new SKRect(
-                                Math.Min(left, right) - 0.75f,
-                                Math.Min(top, bottom) - 0.75f,
-                                Math.Max(left, right) + 0.75f,
-                                Math.Max(top, bottom) + 0.75f);
+                                left - 1.5f,
+                                top - 1.5f,
+                                right + 1.5f,
+                                bottom + 1.5f);
                             if (destination.Width > 0 && destination.Height > 0)
                                 canvas.DrawBitmap(tile, destination);
                         }

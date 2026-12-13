@@ -440,46 +440,50 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Скачать все тайлы выбранного уровня внутри заданной границы проекта"
                                             Click="BtnDownloadSatelliteArea_Click"/>
+                                    <Button x:Name="BtnOpenSatelliteWizard" Content="❔ Помощник 2D"
+                                            Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Пошаговое объяснение четырёх этапов: что делает каждая кнопка, что проверить и как отменить действие"
+                                            Click="BtnOpenSatelliteWizard_Click"/>
                                     <Button x:Name="BtnVectorizeSatelliteArea" Content="✳ Векторизовать"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Векторизовать область по максимальному полностью сохранённому уровню локального кэша; без сетевой загрузки"
                                             Click="BtnVectorizeSatelliteArea_Click"/>
-                                    <Button x:Name="BtnRegisterNoiseExclusions" Content="− Исключить всплески"
+                                    <Button x:Name="BtnRegisterNoiseExclusions" Content="− Исключить шум"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
-                                            ToolTip="Пометить выделенные контуры первого прохода как исключения для второго уровня"
+                                            ToolTip="После выделения ложных контуров первого прохода пометить их как маску для второго прохода. Исходный растр и геометрия не удаляются; чёрные полосы самого растра эта команда не исправляет."
                                             Click="BtnRegisterNoiseExclusions_Click"/>
-                                    <Button x:Name="BtnRestoreNoiseExclusions" Content="↶ Вернуть"
+                                    <Button x:Name="BtnRestoreNoiseExclusions" Content="↶ Вернуть шум"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Отменить пометку исключения первого уровня"
                                             Click="BtnRestoreNoiseExclusions_Click"/>
-                                    <Button x:Name="BtnSecondPassSatellite" Content="Ⅱ Второй уровень"
+                                    <Button x:Name="BtnSecondPassSatellite" Content="Ⅱ Второй проход 2D"
                                             Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
-                                            ToolTip="Векторизовать по локальному кэшу, исключив подтверждённые всплески первого уровня"
+                                            ToolTip="Повторно сегментировать тот же локальный спутниковый растр; исключить только те области, которые оператор пометил на первом проходе."
                                             Click="BtnSecondPassSatellite_Click"/>
-                                    <Button x:Name="BtnStage3Review" Content="Ⅲ Проверка 2D"
+                                    <Button x:Name="BtnStage3Review" Content="Ⅲ Очередь 2D"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
-                                            ToolTip="Отметить выделенные контуры второго прохода для ручной проверки и доводки"
+                                            ToolTip="Открыть список кандидатов второго прохода. Выберите один контур, затем исправьте узлы или дорисуйте закрытый участок."
                                             Click="BtnStage3Review_Click"/>
-                                    <Button x:Name="BtnDrawStage3Contour" Content="✏ Ручной 2D-контур"
+                                    <Button x:Name="BtnDrawStage3Contour" Content="✏ Дорисовать 2D"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
-                                            ToolTip="Дорисовать участок вручную как отдельную 2D-геометрию, без запуска проектирования или CMM"
+                                            ToolTip="ЛКМ — поставить вершины; ПКМ — завершить контур; Esc — отменить рисование. Создаётся временная 2D-геометрия."
                                             Click="BtnDrawStage3Contour_Click"/>
-                                    <Button x:Name="BtnConfirmStage2" Content="✓ Принять 2D"
+                                    <Button x:Name="BtnConfirmStage2" Content="✓ Подтвердить 2D"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Подтвердить выделенные контуры после ручной доводки"
                                             Click="BtnConfirmStage2_Click"/>
-                                    <Button x:Name="BtnStage4Vegetation" Content="Ⅳ Найти зелень"
+                                    <Button x:Name="BtnStage4Vegetation" Content="Ⅳ Кандидаты зелени"
                                             Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
-                                            ToolTip="Сопоставить контуры первого прохода с принятой геометрией этапов 2/3 и найти кандидатов растительности"
+                                            ToolTip="После подтверждения этапов 2/3 проверить оставшиеся участки первого прохода на цветовой признак зелени. Это только подсказка, не автоматическая классификация."
                                             Click="BtnStage4Vegetation_Click"/>
-                                    <Button x:Name="BtnConfirmVegetation" Content="✓ Принять зелень"
+                                    <Button x:Name="BtnConfirmVegetation" Content="✓ Подтвердить зелень"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
                                             ToolTip="Подтвердить выделенные кандидаты растительности четвёртого этапа"
                                             Click="BtnConfirmVegetation_Click"/>
                                     <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
                                     <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
                                     <Button x:Name="BtnCrossSection" Content="📏 Разрез" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Провести поперечник по 2 точкам и посмотреть реальный разрез земли и труб" Click="BtnCrossSection_Click"/>
-                                    <Button x:Name="BtnDrawFragment3D" Content="🖍️ Фрагмент 3D" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Обвести карандашом произвольный участок в 2D для 3D-детализации из фото" Click="BtnDrawFragment3D_Click"/>
+                                    <Button x:Name="BtnDrawFragment3D" Content="🖍 Фото-3D: участок" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Отдельный инструмент фотограмметрии: удерживайте ЛКМ и обведите участок, затем отпустите. Не относится к четырём этапам 2D-векторизации; Esc отменяет." Click="BtnDrawFragment3D_Click"/>
                                     <Button x:Name="BtnBuildPhoto3D" Content="📷 Фото-3D" Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Построить/загрузить 3D-модель из фото GoPro/БПЛА" Click="BtnBuildPhoto3D_Click"/>
                                     <Button Content="Весь план" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnFitView_Click"/>
                                     <Button x:Name="BtnFullScreenMap" Content="⛶" Style="{StaticResource AccentGreenButton}" Padding="7,4" ToolTip="На весь экран" Click="BtnFullScreenMap_Click"/>

@@ -373,11 +373,15 @@ namespace ExpertNormCAD.Engines
             if (matBgr.Empty())
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Не удалось декодировать фрагмент открытой подложки.");
 
-            // Цветовая сегментация Lab + K-means. Обучаем центры на уменьшенной копии,
-            // затем масштабируем карту меток обратно без сглаживания границ.
+            using var validMask = BuildOpaquePixelMask(rasterBox);
+            int transparentPixels = imgW * imgH - Cv2.CountNonZero(validMask);
+
             using var matLab = new Mat();
             Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
 
+            // Центры кластеров обучаются на уменьшенной копии, но затем каждый пиксель
+            // исходного растра классифицируется отдельно. Границы больше не растягиваются
+            // из грубой карты 768 px на всю мозаику.
             int sampleMaxSide = 768;
             double scale = Math.Min(1.0, sampleMaxSide / (double)Math.Max(imgW, imgH));
             int sampleW = Math.Max(1, (int)Math.Round(imgW * scale));
@@ -386,37 +390,83 @@ namespace ExpertNormCAD.Engines
             using var labSmall8 = new Mat();
             Cv2.Resize(matLab, labSmall8, new OpenCvSharp.Size(sampleW, sampleH),
                 interpolation: InterpolationFlags.Area);
-
+            using var validSmall = new Mat();
+            Cv2.Resize(validMask, validSmall, new OpenCvSharp.Size(sampleW, sampleH),
+                interpolation: InterpolationFlags.Nearest);
             using var labSmall32 = new Mat();
             labSmall8.ConvertTo(labSmall32, MatType.CV_32FC3);
 
-            using var sampleRows = labSmall32.Reshape(1, sampleW * sampleH);
-            using var labels = new Mat();
-            using var centers = new Mat();
+            var trainingValues = new List<float>(sampleW * sampleH * 3);
+            for (int y = 0; y < sampleH; y++)
+            {
+                for (int x = 0; x < sampleW; x++)
+                {
+                    if (validSmall.At<byte>(y, x) == 0) continue;
+                    Vec3f pixel = labSmall32.At<Vec3f>(y, x);
+                    trainingValues.Add(pixel.Item0);
+                    trainingValues.Add(pixel.Item1);
+                    trainingValues.Add(pixel.Item2);
+                }
+            }
 
             const int clusterCount = 6;
-            Cv2.Kmeans(
-                sampleRows,
-                clusterCount,
-                labels,
-                TermCriteria.Both(40, 0.25),
-                attempts: 3,
-                flags: KMeansFlags.PpCenters,
-                centers: centers);
+            int trainingCount = trainingValues.Count / 3;
+            if (trainingCount < clusterCount)
+                return new UnderlayAnalysisResult(0, 0, 0, 0,
+                    "Первый проход отменён: в собранном растре недостаточно непрозрачных пикселей для сегментации.");
 
-            using var labelsSmallInt = labels.Reshape(1, sampleH);
-            using var labelsSmall = new Mat();
-            // OpenCV Resize не поддерживает CV_32S; номера кластеров 0..5 безопасно помещаются в byte.
-            labelsSmallInt.ConvertTo(labelsSmall, MatType.CV_8UC1);
-            using var labelsFull = new Mat();
-            Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
-                interpolation: InterpolationFlags.Nearest);
+            using var sampleRows = new Mat(trainingCount, 3, MatType.CV_32FC1);
+            System.Runtime.InteropServices.Marshal.Copy(trainingValues.ToArray(), 0,
+                sampleRows.Data, trainingValues.Count);
+            using var labels = new Mat();
+            using var centers = new Mat();
+            Cv2.Kmeans(sampleRows, clusterCount, labels,
+                TermCriteria.Both(40, 0.25), attempts: 3,
+                flags: KMeansFlags.PpCenters, centers: centers);
+
+            var fullLabels = new byte[imgW * imgH];
+            for (int y = 0; y < imgH; y++)
+            {
+                for (int x = 0; x < imgW; x++)
+                {
+                    int index = y * imgW + x;
+                    if (validMask.At<byte>(y, x) == 0)
+                    {
+                        fullLabels[index] = byte.MaxValue;
+                        continue;
+                    }
+
+                    Vec3b pixel = matLab.At<Vec3b>(y, x);
+                    int bestCluster = 0;
+                    double bestDistance = double.MaxValue;
+                    for (int cluster = 0; cluster < clusterCount; cluster++)
+                    {
+                        double d0 = pixel.Item0 - centers.At<float>(cluster, 0);
+                        double d1 = pixel.Item1 - centers.At<float>(cluster, 1);
+                        double d2 = pixel.Item2 - centers.At<float>(cluster, 2);
+                        double distance = d0 * d0 + d1 * d1 + d2 * d2;
+                        if (distance < bestDistance)
+                        {
+                            bestDistance = distance;
+                            bestCluster = cluster;
+                        }
+                    }
+                    fullLabels[index] = (byte)bestCluster;
+                }
+            }
+
+            using var labelsFull = new Mat(imgH, imgW, MatType.CV_8UC1);
+            System.Runtime.InteropServices.Marshal.Copy(fullLabels, 0,
+                labelsFull.Data, fullLabels.Length);
 
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
             int added = 0;
             int contoursSeen = 0;
+            int skippedTiny = 0;
+            double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
+            double minContourAreaPx = Math.Max(12.0, 0.25 / Math.Max(1e-12, pixelAreaM2));
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
@@ -450,6 +500,11 @@ namespace ExpertNormCAD.Engines
                 {
                     contoursSeen++;
                     if (contour.Length < 3) continue;
+                    if (Math.Abs(Cv2.ContourArea(contour)) < minContourAreaPx)
+                    {
+                        skippedTiny++;
+                        continue;
+                    }
 
                     // Небольшое упрощение в пикселях. Нет минимальной площади в м²,
                     // ограничения количества объектов или обязательной привязки к пикетам.
@@ -508,7 +563,8 @@ namespace ExpertNormCAD.Engines
 
             string summary =
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
+                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
+                $"мелких фрагментов менее 0,25 м² пропущено {skippedTiny}; прозрачных пикселей мозаики исключено {transparentPixels}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
@@ -654,6 +710,10 @@ namespace ExpertNormCAD.Engines
             // Маска исключений строится из сохранённых в проекте подтверждённых контуров.
             // Поэтому после закрытия/повторного открытия проекта не требуется угадывать шум заново.
             using var exclusionMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+            using var validMask = BuildOpaquePixelMask(sourceRaster);
+            using var invalidMask = new Mat();
+            Cv2.BitwiseNot(validMask, invalidMask);
+            int transparentPixels = imgW * imgH - Cv2.CountNonZero(validMask);
             var exclusionPolygons = new List<OpenCvSharp.Point[]>();
             foreach (var exclusion in exclusions)
             {
@@ -670,10 +730,14 @@ namespace ExpertNormCAD.Engines
                     "Второй проход отменён: геометрия исключений первого уровня не покрывает этот растр.");
             if (exclusionPolygons.Count > 0)
                 Cv2.FillPoly(exclusionMask, exclusionPolygons, Scalar.White);
-            int excludedPixels = Cv2.CountNonZero(exclusionMask);
-            if (exclusions.Count > 0 && excludedPixels == 0)
+            int manualExcludedPixels = Cv2.CountNonZero(exclusionMask);
+            if (exclusions.Count > 0 && manualExcludedPixels == 0)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
                     "Второй проход отменён: контуры исключений первого уровня находятся вне выбранной рамки растра.");
+
+            // Прозрачные швы/пустоты мозаики не должны превращаться в чёрные объекты.
+            exclusionMask.SetTo(Scalar.White, invalidMask);
+            int excludedPixels = Cv2.CountNonZero(exclusionMask);
 
             using var matLab = new Mat();
             Cv2.CvtColor(matBgr, matLab, ColorConversionCodes.BGR2Lab);
@@ -763,6 +827,9 @@ namespace ExpertNormCAD.Engines
 
             int added = 0;
             int contoursSeen = 0;
+            int skippedTiny = 0;
+            double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
+            double minContourAreaPx = Math.Max(12.0, 0.25 / Math.Max(1e-12, pixelAreaM2));
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
                 using var mask = new Mat();
@@ -780,6 +847,11 @@ namespace ExpertNormCAD.Engines
                 {
                     contoursSeen++;
                     if (contour.Length < 3) continue;
+                    if (Math.Abs(Cv2.ContourArea(contour)) < minContourAreaPx)
+                    {
+                        skippedTiny++;
+                        continue;
+                    }
                     var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
                     if (approx.Length < 3) approx = contour;
                     var poly = new List<Point2D>(approx.Length + 1);
@@ -827,9 +899,11 @@ namespace ExpertNormCAD.Engines
             if (added > 0) project.RebuildLayerStatesFromEntities();
             string summary =
                 $"Второй проход: {added} кандидатов 2D; ожидают ручной проверки: {added}; " +
-                $"исключено областей первого уровня: {exclusions.Count} ({excludedPixels:N0} пикселей маски); " +
-                $"маска исключений применена к обучению кластеров и перед поиском контуров; " +
-                $"исходный растр сохранён; просмотрено контуров {contoursSeen}.";
+                $"исключено областей первого уровня: {exclusions.Count} ({manualExcludedPixels:N0} пикселей); " +
+                $"прозрачных пикселей мозаики пропущено: {transparentPixels:N0}; " +
+                $"мелких фрагментов менее 0,25 м² пропущено: {skippedTiny:N0}; " +
+                $"общая маска исключений {excludedPixels:N0} пикселей; исходный растр сохранён; " +
+                $"просмотрено контуров {contoursSeen}. Это связные цветовые фрагменты, а не число готовых объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
@@ -1238,6 +1312,39 @@ namespace ExpertNormCAD.Engines
                 if (SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), poly2D) <= maxDist) res.Add(sp);
 
             return res;
+        }
+
+        private static Mat BuildOpaquePixelMask(SKBitmap bitmap)
+        {
+            var mask = new Mat(bitmap.Height, bitmap.Width, MatType.CV_8UC1, Scalar.White);
+            if (bitmap.AlphaType == SKAlphaType.Opaque)
+                return mask;
+
+            IntPtr pixels = bitmap.GetPixels();
+            if (pixels == IntPtr.Zero || bitmap.ColorType is not (SKColorType.Bgra8888 or SKColorType.Rgba8888))
+                return mask;
+
+            int width = bitmap.Width;
+            int height = bitmap.Height;
+            int rowBytes = bitmap.RowBytes;
+            var row = new byte[rowBytes];
+            var valid = new byte[checked(width * height)];
+            Array.Fill(valid, (byte)255);
+
+            for (int y = 0; y < height; y++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(
+                    IntPtr.Add(pixels, y * rowBytes), row, 0, rowBytes);
+                int offset = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    if (row[x * 4 + 3] < 250)
+                        valid[offset + x] = 0;
+                }
+            }
+
+            System.Runtime.InteropServices.Marshal.Copy(valid, 0, mask.Data, valid.Length);
+            return mask;
         }
 
         private static Mat ConvertSkBitmapToMat(SKBitmap bmp)

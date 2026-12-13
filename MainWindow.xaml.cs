@@ -60,6 +60,7 @@ namespace ExpertNormCAD
         private enum CanvasToolMode { None, DrawPolyline, EditNodes, SetBoundaryPolygon, TrimEntity, BoxSelect, LassoSelect }
         private CanvasToolMode _toolMode = CanvasToolMode.None;
         private bool _isStage3ManualDrawMode;
+        private SatelliteVectorizationWizardWindow? _satelliteVectorizationWizard;
         private readonly List<(double X, double Y)> _draftPoints = new();
         private (double X, double Y) _currentMouseWorld;
         private int _draggedVertexIndex = -1;
@@ -825,6 +826,86 @@ namespace ExpertNormCAD
             }
         }
 
+        private void BtnOpenSatelliteWizard_Click(object sender, RoutedEventArgs e)
+        {
+            if (_satelliteVectorizationWizard != null && _satelliteVectorizationWizard.IsLoaded)
+            {
+                _satelliteVectorizationWizard.Activate();
+                return;
+            }
+
+            var wizard = new SatelliteVectorizationWizardWindow { Owner = this };
+            _satelliteVectorizationWizard = wizard;
+            wizard.ActionRequested += HandleSatelliteWizardAction;
+            wizard.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_satelliteVectorizationWizard, wizard))
+                    _satelliteVectorizationWizard = null;
+            };
+            wizard.Show();
+        }
+
+        private void HandleSatelliteWizardAction(int action)
+        {
+            switch (action)
+            {
+                case 1:
+                    BtnVectorizeSatelliteArea_Click(this, new RoutedEventArgs());
+                    UiSpotlightHighlighter.Highlight(BtnRegisterNoiseExclusions,
+                        "Первый проход готов. Выберите на карте только явно ложные контуры, затем отметьте их как шум.",
+                        TxtStatus);
+                    break;
+                case 2:
+                    BtnRegisterNoiseExclusions_Click(this, new RoutedEventArgs());
+                    UiSpotlightHighlighter.Highlight(BtnSecondPassSatellite,
+                        "Помехи отмечены. Теперь можно запустить второй проход по тому же растру.",
+                        TxtStatus);
+                    break;
+                case 3:
+                    BtnRestoreNoiseExclusions_Click(this, new RoutedEventArgs());
+                    break;
+                case 4:
+                    BtnSecondPassSatellite_Click(this, new RoutedEventArgs());
+                    UiSpotlightHighlighter.Highlight(BtnStage3Review,
+                        "Второй проход создал черновые кандидаты. Откройте очередь и выберите контур для ручной проверки.",
+                        TxtStatus);
+                    break;
+                case 5:
+                    BtnStage3Review_Click(this, new RoutedEventArgs());
+                    if (_toolMode == CanvasToolMode.EditNodes)
+                        UiSpotlightHighlighter.Highlight(BtnToggleNodeEdit,
+                            "Режим узлов включён. Перемещайте вершины выбранного контура; Esc выключает инструмент.",
+                            TxtStatus);
+                    break;
+                case 6:
+                    BtnDrawStage3Contour_Click(this, new RoutedEventArgs());
+                    break;
+                case 7:
+                    BtnConfirmStage2_Click(this, new RoutedEventArgs());
+                    UiSpotlightHighlighter.Highlight(BtnStage4Vegetation,
+                        "После проверки и подтверждения 2D-контуров можно перейти к поиску кандидатов растительности.",
+                        TxtStatus);
+                    break;
+                case 8:
+                    BtnStage4Vegetation_Click(this, new RoutedEventArgs());
+                    UiSpotlightHighlighter.Highlight(BtnConfirmVegetation,
+                        "Просмотрите найденные зоны и выделите только те, которые действительно являются растительностью.",
+                        TxtStatus);
+                    break;
+                case 9:
+                    BtnConfirmVegetation_Click(this, new RoutedEventArgs());
+                    break;
+                case 10:
+                    UndoAction();
+                    break;
+                case 11:
+                    CancelActiveMapTool();
+                    break;
+            }
+
+            _satelliteVectorizationWizard?.SetStatus(TxtStatus.Text);
+        }
+
         private void BtnVectorizeSatelliteArea_Click(object sender, RoutedEventArgs e)
         {
             var boundary = _project.ProjectBoundaryPolygon;
@@ -842,6 +923,7 @@ namespace ExpertNormCAD
 
             try
             {
+                PushUndo("Первый проход спутниковой 2D-векторизации");
                 if (CameralVisionEngine.SurveyPoints.Count == 0)
                     CameralVisionEngine.ExtractPointsFromProject(_project);
 
@@ -876,7 +958,21 @@ namespace ExpertNormCAD
             if (_selectedEntity != null && !selected.Contains(_selectedEntity))
                 selected.Add(_selectedEntity);
 
-            int registered = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, selected);
+            var eligible = selected.Where(e => _project.CadEntities.Contains(e) &&
+                (string.Equals(e.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
+                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                e.Points.Count >= 3).ToList();
+            if (eligible.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Сначала выделите один или несколько ложных контуров первого прохода. Эта команда не очищает полосы в самом изображении.",
+                    "Исключение шумовых контуров", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Пометка шумовых контуров первого прохода");
+            int registered = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, eligible);
             if (registered == 0)
             {
                 MessageBox.Show(this,
@@ -891,6 +987,9 @@ namespace ExpertNormCAD
 
         private void BtnRestoreNoiseExclusions_Click(object sender, RoutedEventArgs e)
         {
+            int exclusionsCount = _project.CadEntities.Count(e =>
+                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal));
+            if (exclusionsCount > 0) PushUndo("Возврат шумовых контуров первого прохода");
             int restored = UnderlayVisionGuideEngine.RestoreFirstPassNoiseExclusions(_project);
             TxtStatus.Text = restored > 0
                 ? $"Отменено исключений первого уровня: {restored}. Исходные контуры снова доступны обычному отображению."
@@ -915,6 +1014,7 @@ namespace ExpertNormCAD
 
             try
             {
+                PushUndo("Второй проход спутниковой 2D-векторизации");
                 var result = UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
                     minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
 
@@ -1100,6 +1200,7 @@ namespace ExpertNormCAD
             _draftPoints.Clear();
             _isStage3ManualDrawMode = true;
             _toolMode = CanvasToolMode.DrawPolyline;
+            if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Ручной 2D: ВКЛ";
             TxtStatus.Text =
                 "Ручная 2D-дорисовка этапа 3: кликайте по узлам контура; правый клик завершает линию. " +
                 "Создаётся отдельная 2D-геометрия, не проектная трасса и не 3D/CMM.";
@@ -1758,6 +1859,7 @@ namespace ExpertNormCAD
         private void BtnDrawPolyline_Click(object sender, RoutedEventArgs e)
         {
             _isStage3ManualDrawMode = false;
+            if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Дорисовать 2D";
             _draftPoints.Clear();
             _toolMode = _toolMode == CanvasToolMode.DrawPolyline ? CanvasToolMode.None : CanvasToolMode.DrawPolyline;
             TxtStatus.Text = _toolMode == CanvasToolMode.DrawPolyline
@@ -1788,10 +1890,9 @@ namespace ExpertNormCAD
                 : "Режим обрезки выключен.";
         }
 
-        /// <summary>Клавиатура: Delete — удалить выделенное, Escape — снять выделение и выйти из инструмента.</summary>
+        /// <summary>Delete удаляет выделение; Ctrl+Z/Y отменяет/возвращает; Esc выключает активный инструмент.</summary>
         private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // В полях ввода клавиши не перехватываем, иначе нельзя печатать
             if (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is PasswordBox ||
                 Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
                 return;
@@ -1803,47 +1904,65 @@ namespace ExpertNormCAD
             {
                 DeleteSelection();
                 e.Handled = true;
+                return;
             }
-            else if (ctrl && shift && e.Key == Key.Z)
+            if (ctrl && shift && e.Key == Key.Z)
             {
                 RedoAction();
                 e.Handled = true;
+                return;
             }
-            else if (ctrl && e.Key == Key.Z)
+            if (ctrl && e.Key == Key.Z)
             {
                 UndoAction();
                 e.Handled = true;
+                return;
             }
-            else if (ctrl && e.Key == Key.Y)
+            if (ctrl && e.Key == Key.Y)
             {
                 RedoAction();
                 e.Handled = true;
+                return;
             }
-            else if (e.Key == Key.Escape)
+            if (e.Key == Key.Escape)
             {
-                if (FieldMediaDragController.IsActiveTool)
-                {
-                    FieldMediaDragController.SetToolMode(MediaMoveToolMode.Off);
-                    BtnMoveMediaPoint.Content = "🧲 Двигать точку";
-                    BtnMoveMediaBatch.Content = "🧲 Весь трек";
-                    TxtStatus.Text = "Перенос съёмок выключен.";
-                    e.Handled = true;
-                    return;
-                }
-            }
-            {
-                _selectionSet.Clear();
-                _isBoxSelecting = false;
-                _isLassoSelecting = false;
-                _lassoWorld.Clear();
-                _toolMode = CanvasToolMode.None;
-                _isStage3ManualDrawMode = false;
-                _draftPoints.Clear();
-                SelectionInfoBanner.Visibility = Visibility.Collapsed;
-                CadCanvas?.InvalidateVisual();
-                TxtStatus.Text = "Выделение снято.";
+                CancelActiveMapTool();
                 e.Handled = true;
             }
+        }
+
+        private void CancelActiveMapTool()
+        {
+            if (FieldMediaDragController.IsActiveTool)
+            {
+                FieldMediaDragController.SetToolMode(MediaMoveToolMode.Off);
+                if (BtnMoveMediaPoint != null) BtnMoveMediaPoint.Content = "🧲 Двигать точку";
+                if (BtnMoveMediaBatch != null) BtnMoveMediaBatch.Content = "🧲 Весь трек";
+            }
+
+            if (_isDrawingLasso3D)
+            {
+                _isDrawingLasso3D = false;
+                PhotogrammetryEngine.FragmentLassoPolygon.Clear();
+                if (BtnDrawFragment3D != null) BtnDrawFragment3D.Content = "🖍 Фото-3D: участок";
+            }
+
+            _isBoxSelecting = false;
+            _isLassoSelecting = false;
+            _lassoWorld.Clear();
+            _toolMode = CanvasToolMode.None;
+            _isStage3ManualDrawMode = false;
+            _draftPoints.Clear();
+            _draggedVertexIndex = -1;
+            _activeSnapPoint = null;
+            if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Дорисовать 2D";
+            if (BtnToggleNodeEdit != null) BtnToggleNodeEdit.Content = "🧲 Узлы";
+            _selectionSet.Clear();
+            _selectedEntity = null;
+            SelectionInfoBanner.Visibility = Visibility.Collapsed;
+            CadCanvas?.InvalidateVisual();
+            TxtStatus.Text = "Активный инструмент выключен. Незавершённый контур отменён; принятая геометрия не изменена.";
+            _satelliteVectorizationWizard?.SetStatus(TxtStatus.Text);
         }
 
         // ================= ОТМЕНА И ВОЗВРАТ ДЕЙСТВИЙ =================
@@ -3866,9 +3985,12 @@ namespace ExpertNormCAD
             }
             PhotogrammetryEngine.FragmentLassoPolygon.Clear();
             _isDrawingLasso3D = !_isDrawingLasso3D;
+            BtnDrawFragment3D.Content = _isDrawingLasso3D
+                ? "🖍 Фото-3D: ОБВОДКА ВКЛ"
+                : "🖍 Фото-3D: участок";
             TxtStatus.Text = _isDrawingLasso3D
-                ? "Карандаш 3D-фрагмента (2D): зажмите левую кнопку мыши и обведите нужный участок, затем отпустите."
-                : "Выделение 3D-фрагмента отменено.";
+                ? "Отдельный инструмент фотограмметрии: удерживайте ЛКМ и обведите участок, затем отпустите. Esc отменяет; это не этап 2D-векторизации."
+                : "Обводка участка для фото-3D отменена.";
             CadCanvas.InvalidateVisual();
         }
 
@@ -10117,6 +10239,7 @@ namespace ExpertNormCAD
             if (_isDrawingLasso3D && e.ChangedButton == MouseButton.Left)
             {
                 _isDrawingLasso3D = false;
+                BtnDrawFragment3D.Content = "🖍 Фото-3D: участок";
                 int inCount = PhotogrammetryEngine.GetMediaInFragmentOrAll(_project).Length;
 
                 TxtStatus.Text = $"Контур-карандаш 3D-фрагмента замкнут ({PhotogrammetryEngine.FragmentLassoPolygon.Count} точек, попало снимков: {inCount}). Нажмите «📷 Фото-3D».";
@@ -10168,6 +10291,7 @@ namespace ExpertNormCAD
                     _selectionSet.Clear();
                     _selectedEntity = newEnt; ShowEntityBanner(newEnt); _draftPoints.Clear(); _toolMode = CanvasToolMode.None;
                     _isStage3ManualDrawMode = false;
+                    if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Дорисовать 2D";
                     CadCanvas.InvalidateVisual();
                     if (stage3Manual)
                     {
