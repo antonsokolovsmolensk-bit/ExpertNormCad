@@ -270,6 +270,8 @@ namespace ExpertNormCAD.Core
         public double CorridorWidthM { get; set; }
         public List<(double X, double Y)> Points { get; } = new();
         public List<double> PointZ { get; } = new();
+        /// <summary>Per-vertex marker distinguishing an explicitly measured Z=0 from a missing DXF Z code.</summary>
+        public List<bool> PointZIsExplicit { get; } = new();
     }
 
     /// <summary>Текстовая надпись чертежа: отметка высоты, подпись, пикет, марка.</summary>
