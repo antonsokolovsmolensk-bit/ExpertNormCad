@@ -54,7 +54,7 @@
                         ToolTip="Добавить копию вершин DXF/DWG с ненулевой Z. Класс каждой точки изначально Unknown."/>
                 <Button Content="＋ XYZ / CSV" Click="ImportPoints_Click"
                         ToolTip="Добавить файл с колонками X, Y, Z и необязательным классом; исходный файл не изменяется."/>
-                <Button Content="Внешний DEM (.ASC)" Click="ImportDem_Click"
+                <Button Content="Внешняя сетка (.ASC)" Click="ImportDem_Click"
                         ToolTip="Загрузить ESRI ASCII Grid как отдельную контрольную поверхность без автоматического объединения."/>
                 <Button Content="Построить DSM / DTM" Background="#1D4ED8" BorderBrush="#60A5FA"
                         FontWeight="Bold" Click="Build_Click"
@@ -111,7 +111,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellEditingTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Источник / слой" Binding="{Binding Source}" Width="* " IsReadOnly="True"/>
+                    <DataGridTextColumn Header="Источник / слой" Binding="{Binding Source}" Width="*" IsReadOnly="True"/>
                 </DataGrid.Columns>
             </DataGrid>
 
