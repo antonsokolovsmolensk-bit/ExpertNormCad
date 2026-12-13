@@ -144,6 +144,7 @@ namespace ExpertNormCAD.Engines
             var contours = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) &&
+                            string.Equals(e.LayerName, NonGreenLayerName, StringComparison.Ordinal) &&
                             e.Points.Count >= 4)
                 .ToList();
 
