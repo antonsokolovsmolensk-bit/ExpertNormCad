@@ -223,14 +223,40 @@ namespace ExpertNormCAD.Engines
             var suspects = new List<SurfaceObservation>();
             if (o.SpikeRadius <= 0 || o.SpikeThreshold <= 0 || points.Count < 7) return suspects;
             double r2 = o.SpikeRadius * o.SpikeRadius;
-            foreach (var p in points)
+            // Index observations by spatial bucket so local-neighbour review scales with
+            // nearby points instead of comparing every point with the complete cloud.
+            var buckets = points
+                .Select((point, index) => (point, index,
+                    bx: (int)Math.Floor(point.X / o.SpikeRadius),
+                    by: (int)Math.Floor(point.Y / o.SpikeRadius)))
+                .GroupBy(item => (item.bx, item.by))
+                .ToDictionary(group => group.Key, group => group.ToArray());
+
+            for (int i = 0; i < points.Count; i++)
             {
+                var p = points[i];
+                int bx = (int)Math.Floor(p.X / o.SpikeRadius);
+                int by = (int)Math.Floor(p.Y / o.SpikeRadius);
+                var neighbourHeights = new List<double>();
+
                 // Compare only within the same semantic class; don't reject roofs against ground.
-                var neighbours = points.Where(q => q != p && q.Class == p.Class &&
-                    (q.X - p.X) * (q.X - p.X) + (q.Y - p.Y) * (q.Y - p.Y) <= r2)
-                    .Select(q => q.Z).OrderBy(z => z).ToArray();
-                if (neighbours.Length < Math.Max(3, o.MinimumNeighbours)) continue;
-                double median = neighbours[neighbours.Length / 2];
+                for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (!buckets.TryGetValue((bx + dx, by + dy), out var candidates)) continue;
+                    foreach (var candidate in candidates)
+                    {
+                        if (candidate.index == i || candidate.point.Class != p.Class) continue;
+                        double ex = candidate.point.X - p.X;
+                        double ny = candidate.point.Y - p.Y;
+                        if (ex * ex + ny * ny <= r2)
+                            neighbourHeights.Add(candidate.point.Z);
+                    }
+                }
+
+                if (neighbourHeights.Count < Math.Max(3, o.MinimumNeighbours)) continue;
+                neighbourHeights.Sort();
+                double median = neighbourHeights[neighbourHeights.Count / 2];
                 if (Math.Abs(p.Z - median) > o.SpikeThreshold) suspects.Add(p);
             }
             return suspects;
