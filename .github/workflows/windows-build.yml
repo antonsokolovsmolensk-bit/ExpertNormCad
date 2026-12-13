@@ -5,11 +5,13 @@ on:
     branches:
       - feature/robust-satellite-vectorization
       - feature/dsm-dtm-workspace-ui
+      - feature/priority-contour-continuity
   pull_request:
     branches:
       - main
       - feature/robust-satellite-vectorization
       - feature/dsm-dtm-elevation-core
+      - feature/dsm-dtm-workspace-ui
   workflow_dispatch:
 
 permissions:
