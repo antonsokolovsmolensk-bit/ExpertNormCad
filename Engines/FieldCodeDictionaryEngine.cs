@@ -217,14 +217,14 @@ namespace ExpertNormCAD.Engines
                 return new FieldCodeInterpretation { NormalizedCode = "ТЕПЛОСЕТЬ", LayerName = "Коммуникации_Теплосеть", NetworkType = "Теплоснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
             if (c.Contains("газопровод") || HasToken("г"))
                 return new FieldCodeInterpretation { NormalizedCode = "ГАЗОПРОВОД", LayerName = "Коммуникации_Газопровод", NetworkType = "Газоснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (c.Contains("воздуш") && c.Contains("связ"))
+                return new FieldCodeInterpretation { NormalizedCode = "ВЛ_СВЯЗЬ", LayerName = "Коммуникации_Воздушная_Связь", NetworkType = "Связь", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
+            if (HasToken("вл") || c.Contains("лэп"))
+                return new FieldCodeInterpretation { NormalizedCode = "ВЛ_СЕТЬ", LayerName = "Коммуникации_Воздушная_ЛЭП", NetworkType = "Электроснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
             if (c.Contains("волс") || c.Contains("связ") || HasToken("сс"))
                 return new FieldCodeInterpretation { NormalizedCode = "КАБЕЛЬ_СВЯЗЬ", LayerName = "Коммуникации_Кабель_Связь", NetworkType = "Связь", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
             if (c.Contains("электрокаб") || c.Contains("силов") || c.Contains("кабел") || HasToken("э"))
                 return new FieldCodeInterpretation { NormalizedCode = "КАБЕЛЬ_СИЛ", LayerName = "Коммуникации_Кабель_Силовой", NetworkType = "Электроснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
-            if (c.Contains("вл") || c.Contains("лэп"))
-                return new FieldCodeInterpretation { NormalizedCode = "ВЛ_СЕТЬ", LayerName = "Коммуникации_Воздушная_ЛЭП", NetworkType = "Электроснабжение", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
-            if (c.Contains("воздуш") && c.Contains("связ"))
-                return new FieldCodeInterpretation { NormalizedCode = "ВЛ_СВЯЗЬ", LayerName = "Коммуникации_Воздушная_Связь", NetworkType = "Связь", Behavior = FieldFeatureBehavior.PolylineFeature, IsEngineeringNetwork = true };
 
             // 17. Совместимость с историческими сокращениями «КЛ», «ливн», «труб верх/низ».
 
