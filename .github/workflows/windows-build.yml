@@ -32,6 +32,19 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Fetch and verify DexiNed boundary model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "Models" | Out-Null
+          $model = "Models/edge_detection_dexined_2024sep.onnx"
+          $modelUrl = "https://huggingface.co/opencv/edge_detection_dexined/resolve/main/edge_detection_dexined_2024sep.onnx"
+          Invoke-WebRequest -Headers @{ "User-Agent" = "ExpertNormCAD-Build" } -Uri $modelUrl -OutFile $model
+          $actualHash = (Get-FileHash -Algorithm SHA256 $model).Hash.ToLowerInvariant()
+          $expectedHash = "a50d01dc8481549c7dedb9eb3e0123b810a016520df75e4669a504609982cdd0"
+          if ($actualHash -ne $expectedHash) { throw "DexiNed model SHA-256 mismatch: $actualHash" }
+          Invoke-WebRequest -Headers @{ "User-Agent" = "ExpertNormCAD-Build" } -Uri "https://huggingface.co/opencv/edge_detection_dexined/resolve/main/LICENSE" -OutFile "Models/DexiNed-LICENSE.txt"
+
       - name: Restore
         run: dotnet restore ExpertNormCAD.csproj
 
