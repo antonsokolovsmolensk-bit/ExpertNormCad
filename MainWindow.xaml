@@ -258,7 +258,6 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnExportWord" Content="🚦 Отчёт (DOCX / XLSX)" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сводный отчёт со Светофором в Word и Excel + окно исправлений" Click="BtnExportDocx_Click"/>
                     <Button x:Name="BtnProjectBlocks" Content="🗂 Блоки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разделить загруженные схемы на 7 логических блоков" Click="BtnProjectBlocks_Click"/>
                     <Button x:Name="BtnRevisionLog" Content="📋 Правки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Журнал правок и ведомость изменений (ГОСТ Р 21.101)" Click="BtnRevisionLog_Click"/>
-                    <Button x:Name="BtnAppearance" Content="🎨" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="6,4" Margin="0,2,4,2" ToolTip="Оформление" Click="BtnAppearance_Click"/>
                     <Button x:Name="BtnAppSettings" Content="⚙️" Background="#252B36" Foreground="White" Padding="6,4" Margin="0,2,0,2" ToolTip="Настройки" Click="BtnAppSettings_Click"/>
                 </WrapPanel>
 
@@ -399,8 +398,13 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         MouseMove="CadCanvas_MouseMove"
                                         MouseUp="CadCanvas_MouseUp"/>
 
-                        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8">
-                            <Border Background="#E6181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="8" Padding="5,4">
+                        <Grid HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Border Grid.Row="0" Background="#E6181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="8" Padding="5,4">
                                 <WrapPanel Orientation="Horizontal">
                                     <Button x:Name="BtnToggleLayers" Content="Слои" Style="{StaticResource PrimaryButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggleLayers_Click"/>
                                     <Button x:Name="BtnSetBoundary" Content="✂ Граница" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
@@ -435,7 +439,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             </Border>
 
                             <!-- Компактная панель CAD-редактирования прямо на схеме -->
-                            <Border Background="#E6181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="8" Padding="5,3" Margin="0,4,0,0" HorizontalAlignment="Left">
+                            <Border Grid.Row="1" Background="#E6181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="8" Padding="5,3" Margin="0,4,0,0" HorizontalAlignment="Stretch">
                                 <WrapPanel Orientation="Horizontal">
                                     <TextBlock Text="Редактор: " Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center" Margin="2,0,4,0"/>
                                     <Button x:Name="BtnDrawPolyline" Content="✏️ Полилиния" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnDrawPolyline_Click"/>
@@ -454,7 +458,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 </WrapPanel>
                             </Border>
 
-                            <Border x:Name="Toolbar3D" Background="#E61E293B" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="6,4" Margin="0,4,0,0" Visibility="Collapsed">
+                            <Border Grid.Row="2" x:Name="Toolbar3D" Background="#E61E293B" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="6,4" Margin="0,4,0,0" Visibility="Collapsed">
                                 <WrapPanel Orientation="Horizontal">
                                     <TextBlock Text="3D: " Foreground="#93C5FD" FontWeight="Bold" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                     <Button Content="Сверху" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DTop_Click"/>
@@ -480,7 +484,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             </Border>
 
 
-                        </StackPanel>
+                        </Grid>
 
                         <!-- Умная панель слоёв (категории + статусы Сущ/Проект/Демонт + поиск + удаление) -->
                         <Border x:Name="LayersPanel" Background="#F2181B20" BorderBrush="#60A5FA" BorderThickness="1"

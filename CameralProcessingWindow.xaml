@@ -66,7 +66,6 @@
             <StackPanel>
                 <!-- Верхний служебный ряд -->
                 <DockPanel Margin="0,0,0,3">
-                    <TextBlock Text="КАМЕРАЛЬНАЯ ОБРАБОТКА М 1:500" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center" DockPanel.Dock="Left" Margin="0,0,6,0"/>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="BtnNewCameralMap" Content="🆕 Новая карта" Click="BtnNewCameralMap_Click" Background="#0369A1" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2" Margin="0,0,4,0" ToolTip="Создать чистый лист карты в МСК-25"/>
                     <ToggleButton x:Name="TglDigitizeWorkspace" Content="🗺 Цифровая карта"
@@ -357,12 +356,18 @@
         <Border Grid.Row="4" Background="#0F131A" Padding="10,1">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="260"/>
+                    <ColumnDefinition Width="440"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="240"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="TxtCoordsStatus" Grid.Column="0" Text="Круг захвата (.dot/.del): 3.5 м"
-                           Foreground="#FBBF24" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtCoordsStatus" Text="Круг захвата (.dot/.del): 3.5 м"
+                               Foreground="#FBBF24" FontSize="10.5" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                    <TextBlock Text="КАМЕРАЛЬНАЯ ОБРАБОТКА М 1:500"
+                               Foreground="#64748B" FontSize="8.5" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
                 <TextBlock x:Name="TxtCameralStatus" Grid.Column="1" Text="Готово к камеральной обработке."
                            Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="TxtCameralCoords" Grid.Column="2" Text="МСК-25: 0.00; 0.00"

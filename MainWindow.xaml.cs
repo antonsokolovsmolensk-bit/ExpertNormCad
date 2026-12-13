@@ -12,6 +12,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -83,7 +84,41 @@ namespace ExpertNormCAD
         private SatelliteProvider _cachedTextureProvider;
 
        
-                public MainWindow()
+                private async Task CheckForGitHubUpdatesOnStartupAsync()
+        {
+            try
+            {
+                // Даём окну полностью открыться, чтобы запрос обновления не задерживал запуск.
+                await Task.Delay(1800);
+                var check = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
+                if (!check.HasUpdate || check.Manifest == null) return;
+
+                string notes = string.IsNullOrWhiteSpace(check.Manifest.Notes)
+                    ? "Исправления и улучшения программы."
+                    : check.Manifest.Notes;
+                if (notes.Length > 1200) notes = notes.Substring(0, 1200) + "…";
+
+                var prompt = new UpdatePromptWindow(check.Manifest.Version, notes) { Owner = this };
+                if (prompt.ShowDialog() != true || !prompt.InstallRequested) return;
+
+                var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
+                updateWindow.Show();
+                var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
+                var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
+                    AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest, updateProgress);
+                updateWindow.Close();
+                if (!installed.Ok)
+                    MessageBox.Show(installed.Message, "Не удалось установить обновление",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                // Недоступность GitHub не должна мешать обычной работе программы.
+                System.Diagnostics.Debug.WriteLine($"Проверка обновлений: {ex.Message}");
+            }
+        }
+
+        public MainWindow()
         {
             InitializeComponent();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
@@ -106,6 +141,10 @@ namespace ExpertNormCAD
                     UiSpotlightHighlighter.Highlight(BtnOpenFolder, "Шаг 1: Нажмите «+ Папка» для загрузки комплекта документов", TxtNextStep);
                     Dispatcher.BeginInvoke(new Action(OpenWorkflowNavigator), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 }
+
+                // Автоматически проверяем официальный GitHub Release при запуске.
+                // Пользователь больше не должен вручную выбирать папку обновлений.
+                _ = CheckForGitHubUpdatesOnStartupAsync();
             };
         }
 
@@ -2512,6 +2551,136 @@ namespace ExpertNormCAD
             }
         }
 
+
+        private async Task UploadDiagnosticsToPrivateGitHubAsync()
+        {
+            try
+            {
+                var state = new Dictionary<string, string>
+                {
+                    ["Проект"] = _project.ProjectName ?? "Без имени",
+                    ["Файлов_источников"] = _project.SourceFiles.Count.ToString(),
+                    ["Объектов_CAD"] = _project.CadEntities.Count.ToString(),
+                    ["Слоёв_CAD"] = _project.LayerStates.Count.ToString(),
+                    ["Ортофото"] = _project.Orthophotos.Count.ToString(),
+                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
+                    ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
+                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
+                };
+
+                var includeProject = MessageBox.Show(
+                    "Включить полный снимок текущего проекта (геометрию CAD, координаты и данные объектов)?\n\n" +
+                    "ДА — включить проект для полноценного разбора.\nНЕТ — отправить только журнал и техническую сводку.\nОТМЕНА — ничего не отправлять.",
+                    "Состав диагностики — данные проекта",
+                    MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+                if (includeProject == MessageBoxResult.Cancel) return;
+
+                var attachments = new List<string>();
+                if (MessageBox.Show(
+                    "Добавить готовые файлы результата (например DXF, CSV, MD или JSON)?\n" +
+                    "Если нажать «Да», откроется выбор файлов. Ничего не добавится без вашего выбора.",
+                    "Дополнительные результаты", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                {
+                    var picker = new OpenFileDialog
+                    {
+                        Title = "Выберите результаты для диагностики",
+                        Filter = "Результаты CAD и данные|*.dxf;*.dwg;*.csv;*.md;*.json;*.xml|Все файлы|*.*",
+                        Multiselect = true,
+                        CheckFileExists = true
+                    };
+                    if (picker.ShowDialog(this) == true) attachments.AddRange(picker.FileNames);
+                }
+
+                string outDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ExpertNormCAD", "Diagnostics");
+                Directory.CreateDirectory(outDir);
+                string reportPath = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
+                string? snapshot = includeProject == MessageBoxResult.Yes
+                    ? JsonSerializer.Serialize(_project, new JsonSerializerOptions { IncludeFields = true, WriteIndented = false })
+                    : null;
+
+                string zipPath = GitHubDiagnosticsEngine.CreatePackage(reportPath, outDir, snapshot, attachments, state);
+                long sizeMb = new FileInfo(zipPath).Length / (1024 * 1024);
+                string packageContents =
+                    "Архив: " + Path.GetFileName(zipPath) + $" ({sizeMb} МБ)\n\n" +
+                    "Внутри:\n• session.md — полный журнал программы в Markdown\n" +
+                    "• manifest.json — версия, ОС и сводка проекта\n" +
+                    "• runtime-structure.txt — структура и размеры файлов приложения\n" +
+                    (snapshot != null ? "• project-snapshot.json — полный проект, включая координаты\n" : "") +
+                    (attachments.Count > 0 ? $"• user-exports — выбранные файлы результата ({attachments.Count})\n" : "") +
+                    "\nПакет будет отправлен только в приватный репозиторий " + GitHubDiagnosticsEngine.Repository +
+                    ". Лог и выбранные файлы могут содержать рабочие координаты и персональные/проектные сведения.";
+                if (MessageBox.Show(packageContents + "\n\nПродолжить к авторизации и отправке?",
+                    "Проверка пакета перед отправкой", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    TxtStatus.Text = "Диагностика собрана локально, отправка отменена: " + zipPath;
+                    return;
+                }
+
+                var tokenWindow = new Window
+                {
+                    Title = "GitHub — авторизация для отправки диагностики",
+                    Width = 590,
+                    SizeToContent = SizeToContent.Height,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Owner = this,
+                    ResizeMode = ResizeMode.NoResize,
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                    Foreground = System.Windows.Media.Brushes.White
+                };
+                var panel = new StackPanel { Margin = new Thickness(18) };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "Вставьте Fine-grained Personal Access Token GitHub. Разрешение требуется только для приватного репозитория ExpertNormCAD-Diagnostics: Contents → Read and write. Токен используется только в этой отправке и не сохраняется программой.",
+                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
+                });
+                var tokenBox = new PasswordBox { Padding = new Thickness(8), MinWidth = 530, Margin = new Thickness(0, 0, 0, 12) };
+                panel.Children.Add(tokenBox);
+                var tokenHelp = new TextBlock
+                {
+                    Text = "Создать токен: GitHub → Settings → Developer settings → Fine-grained tokens. Выберите только этот приватный репозиторий и Contents: Read and write.",
+                    TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                    Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 14)
+                };
+                tokenHelp.MouseLeftButtonUp += (_, _) =>
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/settings/personal-access-tokens/new") { UseShellExecute = true });
+                panel.Children.Add(tokenHelp);
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                var cancel = new Button { Content = "Отмена", Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(0, 0, 8, 0) };
+                cancel.Click += (_, _) => tokenWindow.DialogResult = false;
+                var send = new Button { Content = "Отправить", Padding = new Thickness(16, 7, 16, 7), IsDefault = true, Background = System.Windows.Media.Brushes.SteelBlue, Foreground = System.Windows.Media.Brushes.White };
+                send.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(tokenBox.Password)) tokenWindow.DialogResult = true; };
+                buttons.Children.Add(cancel);
+                buttons.Children.Add(send);
+                panel.Children.Add(buttons);
+                tokenWindow.Content = panel;
+
+                if (tokenWindow.ShowDialog() != true)
+                {
+                    TxtStatus.Text = "Отправка диагностики отменена. Архив сохранён: " + zipPath;
+                    return;
+                }
+
+                string token = tokenBox.Password;
+                tokenBox.Clear();
+                tokenWindow.Close();
+                TxtStatus.Text = "Отправка диагностического архива в приватный GitHub…";
+                string url = await GitHubDiagnosticsEngine.UploadAsync(zipPath, token);
+                token = string.Empty;
+                TxtStatus.Text = "Диагностика отправлена в приватный репозиторий GitHub.";
+                MessageBox.Show("Диагностический пакет успешно загружен.\n\n" + url +
+                    "\n\nЛокальная копия: " + zipPath,
+                    "Отправка диагностики завершена", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.LogError("GitHub Diagnostics", "Не удалось отправить диагностический пакет", ex);
+                MessageBox.Show("Не удалось отправить диагностику. Локальный архив, если он был создан, остаётся на компьютере.\n\n" + ex.Message,
+                    "Ошибка отправки диагностики", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void BtnAppSettings_Click(object sender, RoutedEventArgs e)
         {
             var cfg = AppSettingsManager.Current;
@@ -2543,6 +2712,39 @@ namespace ExpertNormCAD
             cmbLang.Items.Add(new ComboBoxItem { Content = "English (EN)", Tag = "EN", IsSelected = cfg.Language == "EN" });
             cmbLang.Items.Add(new ComboBoxItem { Content = "Беларуская (BY)", Tag = "BY", IsSelected = cfg.Language == "BY" });
             sp.Children.Add(cmbLang);
+
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Внешний вид и диагностика",
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 12, 0, 4)
+            });
+
+            var btnAppearanceInSettings = new Button
+            {
+                Content = "🎨 Настроить оформление главного окна",
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnAppearanceInSettings.Click += (_, _) => BtnAppearance_Click(this, new RoutedEventArgs());
+            sp.Children.Add(btnAppearanceInSettings);
+
+            var btnUploadDiagnosticsInSettings = new Button
+            {
+                Content = "☁️ Отправить диагностику в GitHub",
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                ToolTip = "Собрать MD-журнал и выбранные диагностические данные; состав пакета будет показан перед отправкой"
+            };
+            btnUploadDiagnosticsInSettings.Click += async (_, _) => await UploadDiagnosticsToPrivateGitHubAsync();
+            sp.Children.Add(btnUploadDiagnosticsInSettings);
 
             var tbPhoto3D = AddField("Путь к движку 3D-реконструкции (COLMAP.bat или Meshroom_batch.exe):", cfg.PhotogrammetryExePath);
             var tbSatUrl = AddField("Свой шаблон URL спутника ({z}, {x}, {y}, {quadkey}):", cfg.CustomSatelliteUrlTemplate);
@@ -2594,7 +2796,7 @@ namespace ExpertNormCAD
             // === Обновление программы и очистка кэша ===
             sp.Children.Add(new TextBlock
             {
-                Text = @"Папка обновлений программы (локальная, сетевая \\Server\... или облако):",
+                Text = @"Дополнительная папка обновлений (GitHub Releases проверяется автоматически):",
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 10, 0, 4)
             });
@@ -2641,25 +2843,53 @@ namespace ExpertNormCAD
                 AppSettingsManager.Current.UpdatesFolder = folder;
                 AppSettingsManager.Save();
 
-                var check = AppUpdaterEngine.CheckForUpdates(folder);
+                // Сначала проверяем официальный GitHub Release, затем — прежнюю локальную/сетевую папку.
+                var githubCheck = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
+                var localCheck = AppUpdaterEngine.CheckForUpdates(folder);
+                var check = githubCheck;
+
+                if (localCheck.HasUpdate && localCheck.Manifest != null &&
+                    (!githubCheck.HasUpdate || githubCheck.Manifest == null ||
+                     (Version.TryParse(localCheck.Manifest.Version, out var localVersion) &&
+                      Version.TryParse(githubCheck.Manifest.Version, out var githubVersion) &&
+                      localVersion > githubVersion)))
+                {
+                    check = localCheck;
+                }
+
                 if (!check.HasUpdate || check.Manifest == null)
                 {
-                    MessageBox.Show(check.StatusMessage, "Обновление ExpertNormCAD",
+                    string status = githubCheck.StatusMessage;
+                    if (!string.IsNullOrWhiteSpace(localCheck.StatusMessage))
+                        status += "\n\nЛокальный источник: " + localCheck.StatusMessage;
+                    MessageBox.Show(status, "Обновление ExpertNormCAD",
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
 
                 var ask = MessageBox.Show(
                     $"{check.StatusMessage}\nДата: {check.Manifest.ReleaseDate}\n\n" +
-                    $"Изменения:\n{check.Manifest.Notes}\n\nУстановить обновление и перезапустить программу?",
+                    $"Изменения:\n{check.Manifest.Notes}\n\n" +
+                    "Да — скачать и установить автоматически. Нет — открыть страницу исправлений на GitHub. Отмена — закрыть.",
                     "Доступно обновление ExpertNormCAD",
-                    MessageBoxButton.YesNo,
+                    MessageBoxButton.YesNoCancel,
                     MessageBoxImage.Question);
 
                 if (ask == MessageBoxResult.Yes)
                 {
-                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(folder, check.Manifest);
+                    var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
+                    updateWindow.Show();
+                    var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
+                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(folder, check.Manifest, updateProgress);
+                    updateWindow.Close();
                     if (!inst.Ok) MessageBox.Show(inst.Message, "Ошибка обновления");
+                }
+                else if (ask == MessageBoxResult.No && !string.IsNullOrWhiteSpace(check.Manifest.ReleasePageUrl))
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(check.Manifest.ReleasePageUrl)
+                    {
+                        UseShellExecute = true
+                    });
                 }
             };
 
@@ -6451,7 +6681,9 @@ namespace ExpertNormCAD
                 string mdFile = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(mdFile) { UseShellExecute = true });
             };
+
             searchRow.Children.Add(btnExportDiag);
+
 
             var btnLoadNorms = MakeTopBtn("📥 Загрузить Norms", new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(120, 53, 15)), "Проиндексировать локальные PDF/TXT/MD из папки Norms");
             btnLoadNorms.Click += (_, _) =>
@@ -9123,15 +9355,47 @@ namespace ExpertNormCAD
                 for (int ty = y0; ty <= y1; ty++)
                 {
                     var bmp = GeoAndRasterEngine.GetSatelliteTile(zoom, tx, ty, () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
-                    if (bmp == null) continue;
                     var nw = GeoAndRasterEngine.TileToLatLon(tx, ty, zoom);
                     var se = GeoAndRasterEngine.TileToLatLon(tx + 1, ty + 1, zoom);
                     var cadNw = GeoAndRasterEngine.Wgs84ToMsk25(nw.Lat, nw.Lon);
                     var cadSe = GeoAndRasterEngine.Wgs84ToMsk25(se.Lat, se.Lon);
                     var s1 = WorldToScreen(cadNw.CadX + shiftE, cadNw.CadY + shiftN, 0);
                     var s2 = WorldToScreen(cadSe.CadX + shiftE, cadSe.CadY + shiftN, 0);
-                    canvas.DrawBitmap(bmp, new SKRect(Math.Min(s1.SX, s2.SX), Math.Min(s1.SY, s2.SY), Math.Max(s1.SX, s2.SX), Math.Max(s1.SY, s2.SY)));
-                    drawn++;
+
+                    // Чуть перекрываем соседние тайлы, чтобы убрать субпиксельные щели
+                    // после преобразования координат в МСК-25.
+                    const double seamOverlapPx = 2.0;
+                    var tileRect = new SKRect(
+                        (float)(Math.Min(s1.SX, s2.SX) - seamOverlapPx),
+                        (float)(Math.Min(s1.SY, s2.SY) - seamOverlapPx),
+                        (float)(Math.Max(s1.SX, s2.SX) + seamOverlapPx),
+                        (float)(Math.Max(s1.SY, s2.SY) + seamOverlapPx));
+
+                    // Подстилаем фрагмент родительского тайла. Если детальный тайл
+                    // ещё загружается или содержит прозрачные края, чёрный фон не появится.
+                    if (zoom > 10)
+                    {
+                        var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                            () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
+                        if (parent != null)
+                        {
+                            int halfW = Math.Max(1, parent.Width / 2);
+                            int halfH = Math.Max(1, parent.Height / 2);
+                            int sx = (tx & 1) * halfW;
+                            int sy = (ty & 1) * halfH;
+                            var src = new SKRect(sx, sy,
+                                Math.Min(parent.Width, sx + halfW),
+                                Math.Min(parent.Height, sy + halfH));
+                            canvas.DrawBitmap(parent, src, tileRect);
+                        }
+                    }
+
+                    // Детальный тайл закрывает родительский там, где он загружен.
+                    if (bmp != null)
+                    {
+                        canvas.DrawBitmap(bmp, tileRect);
+                        drawn++;
+                    }
                 }
             }
             // статус спутника показывается в подсказке слоя

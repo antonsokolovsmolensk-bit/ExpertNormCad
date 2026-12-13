@@ -1,0 +1,54 @@
+name: Windows build
+
+on:
+  push:
+    branches:
+      - feature/robust-satellite-vectorization
+  pull_request:
+    branches:
+      - main
+      - feature/robust-satellite-vectorization
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore ExpertNormCAD.csproj
+
+      - name: Build
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
+
+      - name: Publish self-contained Windows package
+        shell: pwsh
+        run: |
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish/ExpertNormCAD.exe")) {
+            throw "ExpertNormCAD.exe was not found in the publish directory."
+          }
+          Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_TestBuild_win-x64.zip" -CompressionLevel Optimal
+
+      - name: Upload downloadable test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExpertNormCAD-TestBuild-win-x64
+          path: ExpertNormCAD_TestBuild_win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
