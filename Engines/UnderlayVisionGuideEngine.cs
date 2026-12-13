@@ -454,11 +454,12 @@ namespace ExpertNormCAD.Engines
                 double greenRatio = Cv2.CountNonZero(greenInCluster) / (double)clusterPixels;
                 bool isGreenCluster = greenRatio >= 0.35;
 
-                if (pass == RasterVectorizationPass.GreenAreas && !isGreenCluster)
-                    continue;
-                if (pass == RasterVectorizationPass.NonGreenContours && isGreenCluster)
-                    continue;
+                bool belongsToSelectedPass = pass == RasterVectorizationPass.GreenAreas
+                    ? isGreenCluster
+                    : !isGreenCluster;
 
+                // Не отбрасываем ни один кластер: сначала сохраняем исходный контур в архив,
+                // а уже затем, если он относится к выбранному проходу, создаём его рабочую копию.
                 // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
                 // чтобы не уничтожать навесы, гаражи и другие малые объекты.
                 Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
@@ -504,8 +505,35 @@ namespace ExpertNormCAD.Engines
 
                     if (poly.Count < 4) continue;
 
-                    // Все результаты остаются временными кандидатами для визуальной проверки.
-                    // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
+                    // Неизменяемый архив геометрии, полученной из исходного растра.
+                    // Архив не удаляется при переключении проходов и последующей очистке кандидатов.
+                    string sourceKey = $"RASTER_SOURCE|{imgW}x{imgH}|{minE:F3}|{minN:F3}|{maxE:F3}|{maxN:F3}|CL={clusterId}|IDX={contoursSeen}";
+                    bool sourceAlreadyStored = project.CadEntities.Any(e =>
+                        string.Equals(e.BlockName, "RASTER_SOURCE_ARCHIVE", StringComparison.Ordinal) &&
+                        string.Equals(e.FieldSemantics, sourceKey, StringComparison.Ordinal));
+                    if (!sourceAlreadyStored)
+                    {
+                        var sourceEntity = new CadPolylineEntity
+                        {
+                            LayerName = "Векторизация_ИсходныеКонтуры",
+                            NetworkType = isGreenCluster ? "Исходный контур — зелёный кластер" : "Исходный контур — прочий кластер",
+                            Material = "RASTER_RAW_CONTOUR",
+                            BlockName = "RASTER_SOURCE_ARCHIVE",
+                            FieldSemantics = sourceKey + $"|GREEN_RATIO={greenRatio:F3}",
+                            WorkStatus = EngineeringWorkStatus.Existing,
+                            IsVisible = true
+                        };
+                        foreach (var point in poly)
+                        {
+                            sourceEntity.Points.Add((point.X, point.Y));
+                            sourceEntity.PointZ.Add(0.0);
+                        }
+                        project.CadEntities.Add(sourceEntity);
+                    }
+
+                    if (!belongsToSelectedPass) continue;
+
+                    // Рабочая копия для выбранного прохода. Архивный оригинал остаётся нетронутым.
                     string targetLayer = pass == RasterVectorizationPass.GreenAreas
                         ? VegetationLayerName
                         : NonGreenLayerName;
