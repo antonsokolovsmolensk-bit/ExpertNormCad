@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace ExpertNormCAD.Engines
@@ -15,10 +16,23 @@ namespace ExpertNormCAD.Engines
         private readonly StringBuilder _sb = new StringBuilder();
         private readonly string _layer;
 
-        public SimpleDxfWriter(string layerName = "0")
+        public SimpleDxfWriter(string layerName = "0") : this(layerName, null) { }
+
+        /// <summary>Создаёт корректную таблицу слоёв для экспорта, который заранее знает полный набор имён.</summary>
+        public SimpleDxfWriter(string layerName, IEnumerable<string>? layerNames)
         {
             _layer = layerName;
             _sb.AppendLine("0\nSECTION\n2\nHEADER\n0\nENDSEC");
+            if (layerNames != null)
+            {
+                var names = layerNames.Append(layerName).Where(n => !string.IsNullOrWhiteSpace(n))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                _sb.AppendLine("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER");
+                _sb.AppendLine($"70\n{names.Count}");
+                foreach (string name in names)
+                    _sb.AppendLine($"0\nLAYER\n2\n{name}\n70\n0\n62\n7\n6\nCONTINUOUS");
+                _sb.AppendLine("0\nENDTAB\n0\nENDSEC");
+            }
             _sb.AppendLine("0\nSECTION\n2\nENTITIES");
         }
 
@@ -78,11 +92,11 @@ namespace ExpertNormCAD.Engines
                   (40, F(height)), (1, text));
         }
 
-        public void Text3D(double x, double y, double z, double height, string text, string? layer = null)
+        public void Text3D(double x, double y, double z, double height, string text, string? layer = null, double rotationDeg = 0)
         {
             Pairs((0, "TEXT"), (8, layer ?? _layer),
                   (10, F(x)), (20, F(y)), (30, F(z)),
-                  (40, F(height)), (1, text));
+                  (40, F(height)), (1, text), (50, F(rotationDeg)));
         }
 
         public void Circle(double x, double y, double r, string? layer = null)
