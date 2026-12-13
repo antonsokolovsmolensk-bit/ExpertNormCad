@@ -585,14 +585,14 @@ namespace ExpertNormCAD
                 {
                     SetProminentTrackHint($"Мозаика получена: {mosaic.LoadedTiles} тайлов, пропусков {mosaic.MissingTiles}. Строю пиксельные цветовые группы...", true);
                     var pointMap = await Task.Run(() =>
-                        SatellitePixelEvidenceEngine.BuildDominantColorPointMap(mosaic.Bitmap, paletteSize: 12));
+                        SatellitePixelEvidenceEngine.BuildDominantColorPointMap(mosaic.Bitmap, paletteSize: 8, contrast: 1.12, saturation: 0.88));
                     using (pointMap.Bitmap)
                     {
                         double pixelE = (mosaic.MaxE - mosaic.MinE) / pointMap.Bitmap.Width;
                         double pixelN = (mosaic.MaxN - mosaic.MinN) / pointMap.Bitmap.Height;
                         string summary =
                             $"Источник: {GeoAndRasterEngine.CurrentProvider}. Запрошен Z{mosaic.RequestedZoom}, фактически использованы тайлы до Z{mosaic.LowestUsedZoom}. " +
-                            $"Пиксельная мозаика: {pointMap.Bitmap.Width} × {pointMap.Bitmap.Height}; шаг ≈ {pixelE:F3} × {pixelN:F3} м/пикс.; " +
+                            $"Пиксельная мозаика: {pointMap.Bitmap.Width} × {pointMap.Bitmap.Height}; палитра 8 цветов, контраст ×1,12, насыщенность ×0,88; шаг ≈ {pixelE:F3} × {pixelN:F3} м/пикс.; " +
                             $"загружено {mosaic.LoadedTiles}, отсутствует {mosaic.MissingTiles}. " +
                             $"Область МСК-25: E {mosaic.MinE:F2}–{mosaic.MaxE:F2}, N {mosaic.MinN:F2}–{mosaic.MaxN:F2}.";
                         var window = new SatellitePixelMapWindow(mosaic.Bitmap, pointMap.Bitmap, summary, pointMap.Groups)
