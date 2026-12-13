@@ -591,11 +591,8 @@ namespace ExpertNormCAD
                     if (inside)
                     {
                         currentSegment.Add(pt);
-                        if (i < ent.PointZ.Count)
-                        {
-                            currentZ.Add(ent.PointZ[i]);
-                            currentExplicitZ.Add(i < ent.PointZIsExplicit.Count && ent.PointZIsExplicit[i]);
-                        }
+                        currentZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
+                        currentExplicitZ.Add(i < ent.PointZIsExplicit.Count && ent.PointZIsExplicit[i]);
                     }
                     else if (currentSegment.Count >= 2)
                     {
@@ -609,11 +606,12 @@ namespace ExpertNormCAD
                     {
                         currentSegment.Clear();
                         currentZ.Clear();
+                        currentExplicitZ.Clear();
                     }
                 }
 
                 if (currentSegment.Count >= 2)
-                    keptEntities.Add(CloneEntityWithPoints(ent, currentSegment, currentZ));
+                    keptEntities.Add(CloneEntityWithPoints(ent, currentSegment, currentZ, currentExplicitZ));
             }
 
             _project.CadEntities.Clear();
