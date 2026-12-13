@@ -484,6 +484,23 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             </Border>
 
 
+                            <Border Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Width="285" Margin="0,0,4,0" Padding="10,8"
+                                    Background="#F21B2635" BorderBrush="#38BDF8" BorderThickness="1"
+                                    CornerRadius="8" IsHitTestVisible="True">
+                                <StackPanel>
+                                    <TextBlock Text="🧭 Порядок работы" Foreground="#7DD3FC"
+                                               FontWeight="Bold" FontSize="12" Margin="0,0,0,5"/>
+                                    <TextBlock Text="1. Загрузите DXF/DWG, полевые точки и подложку."
+                                               Foreground="#E5E7EB" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,3"/>
+                                    <TextBlock Text="2. Проверьте систему координат и высоты Z."
+                                               Foreground="#E5E7EB" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,3"/>
+                                    <TextBlock Text="3. Постройте текущую ЦММ, проверьте TIN, горизонтали и выбросы."
+                                               Foreground="#E5E7EB" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,3"/>
+                                    <TextBlock Text="4. Следующий этап DSM/DTM: разделение поверхности объектов и грунта. Неизвестные точки не считаются грунтом автоматически."
+                                               Foreground="#CBD5E1" FontSize="10" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
                         </Grid>
 
                         <!-- Умная панель слоёв (категории + статусы Сущ/Проект/Демонт + поиск + удаление) -->
