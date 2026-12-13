@@ -84,7 +84,7 @@
             <Button x:Name="BtnBack" DockPanel.Dock="Left" Width="38" Height="22" Padding="0"
                     Content="◀" FontSize="11" ToolTip="Назад ко всем разделам классификатора ГОСТ" Click="BtnBack_Click"/>
             <TextBlock x:Name="TxtSelectedInfo" VerticalAlignment="Center" Margin="8,0,0,0"
-                       FontSize="11" Foreground="#CBD5E1" Text="Наведите на квадратик раздела или знака для описания"/>
+                       FontSize="11" Foreground="#CBD5E1" Text="Выберите раздел, подраздел или знак; подсказка покажет слой и нормативный источник"/>
         </DockPanel>
     </Grid>
 </Window>

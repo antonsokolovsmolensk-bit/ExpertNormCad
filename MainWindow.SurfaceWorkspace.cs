@@ -20,30 +20,38 @@ namespace ExpertNormCAD
             return value.ToUpperInvariant();
         }
 
+        private static (long X, long Y, long Z, string Layer) SurfaceObservationKey(
+            double x, double y, double z, string? source) =>
+            ((long)Math.Round(x * 1_000_000.0),
+             (long)Math.Round(y * 1_000_000.0),
+             (long)Math.Round(z * 1_000_000.0),
+             SurfaceSourceLayerKey(source));
+
         private void PersistSurfaceObservations(System.Collections.Generic.IReadOnlyList<SurfaceObservation> observations)
         {
             // Merge rather than replace: removing a row in the workspace is explicitly temporary.
-            // Existing saved observations keep their class; new/edited observations update the project model.
+            // Index by normalized XYZ + semantic layer so bulk classification stays linear, not quadratic.
+            var index = _project.SurfaceObservations
+                .GroupBy(p => SurfaceObservationKey(p.X, p.Y, p.Z, p.Source))
+                .ToDictionary(group => group.Key, group => group.First());
+
             foreach (var observation in observations)
             {
-                var existing = _project.SurfaceObservations.FirstOrDefault(p =>
-                    Math.Round(p.X, 6) == Math.Round(observation.X, 6) &&
-                    Math.Round(p.Y, 6) == Math.Round(observation.Y, 6) &&
-                    Math.Round(p.Z, 6) == Math.Round(observation.Z, 6) &&
-                    string.Equals(SurfaceSourceLayerKey(p.Source), SurfaceSourceLayerKey(observation.Source),
-                        StringComparison.OrdinalIgnoreCase));
-                if (existing == null)
-                {
-                    _project.SurfaceObservations.Add(new ProjectSurfaceObservation
-                    {
-                        X = observation.X, Y = observation.Y, Z = observation.Z,
-                        ClassName = observation.Class.ToString(), Source = observation.Source
-                    });
-                }
-                else
+                var key = SurfaceObservationKey(observation.X, observation.Y, observation.Z, observation.Source);
+                if (index.TryGetValue(key, out var existing))
                 {
                     existing.ClassName = observation.Class.ToString();
                     existing.Source = observation.Source;
+                }
+                else
+                {
+                    var saved = new ProjectSurfaceObservation
+                    {
+                        X = observation.X, Y = observation.Y, Z = observation.Z,
+                        ClassName = observation.Class.ToString(), Source = observation.Source
+                    };
+                    _project.SurfaceObservations.Add(saved);
+                    index[key] = saved;
                 }
             }
         }

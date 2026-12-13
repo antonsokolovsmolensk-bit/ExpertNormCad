@@ -221,8 +221,8 @@ namespace ExpertNormCAD
             var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 0, 0) };
             labels.Children.Add(new TextBlock
             {
-                Text = item.Code,
-                FontSize = compact ? 9 : 10.5,
+                Text = $"Код ENC: {item.Code}",
+                FontSize = compact ? 8.5 : 10,
                 FontWeight = FontWeights.Bold,
                 Foreground = Brushes.White,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -237,6 +237,7 @@ namespace ExpertNormCAD
                 MaxHeight = compact ? 24 : 38
             });
             if (!compact)
+            {
                 labels.Children.Add(new TextBlock
                 {
                     Text = $"Слой: {targetLayer}",
@@ -244,13 +245,21 @@ namespace ExpertNormCAD
                     Foreground = Brushes.LightSteelBlue,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
+                labels.Children.Add(new TextBlock
+                {
+                    Text = $"Нормативный №: {normativeNumber}",
+                    FontSize = 8,
+                    Foreground = Brushes.LightGreen,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
             Grid.SetColumn(labels, 1);
             content.Children.Add(labels);
 
             var btn = new Button
             {
                 Width = compact ? 158 : 218,
-                Height = compact ? 58 : 104,
+                Height = compact ? 58 : 118,
                 Margin = new Thickness(3),
                 Padding = new Thickness(2),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(active ? "#1D4ED8" : "#1E293B")),
@@ -263,7 +272,7 @@ namespace ExpertNormCAD
             {
                 _selectedCode = item.Code;
                 CameralClassifierEngineV2.MarkUsed(item);
-                TxtSelectedInfo.Text = $"{item.Code} · {item.Name} → [{targetLayer}]";
+                TxtSelectedInfo.Text = $"Код ENC {item.Code} · {item.Name} → слой [{targetLayer}] · нормативный № {normativeNumber}";
                 RebuildGrid();
                 SymbolChosen?.Invoke(item, IsProjectDesignMode);
             };
