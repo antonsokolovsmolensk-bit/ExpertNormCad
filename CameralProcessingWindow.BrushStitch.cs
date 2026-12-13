@@ -144,16 +144,30 @@ namespace ExpertNormCAD
                 var btnPlay = new Button
                 {
                     Name = "BtnCamVisionPlay",
-                    Content = "▶ Плей: расставить по точкам",
+                    Content = "🔗 Привязать геометрию к точкам",
                     Background = new SolidColorBrush(Color.FromRgb(22, 101, 52)),
                     Foreground = Brushes.White,
                     FontWeight = FontWeights.Bold,
                     Padding = new Thickness(6, 4, 6, 4),
                     Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Второй шаг: перенести принятые контуры в рабочие слои и привязать их к полевым точкам OTXF, если они есть."
+                    ToolTip = "Отдельный геометрический этап: использовать координаты съёмочных точек для привязки контуров. Классификаторы здесь не назначаются."
                 };
                 btnPlay.Click += BtnCamVisionPlay_Click;
-                topPanel.Children.Insert(insertPos, btnPlay);
+                topPanel.Children.Insert(insertPos++, btnPlay);
+
+                var btnClassify = new Button
+                {
+                    Name = "BtnCamVisionClassify",
+                    Content = "🏷 Классифицировать по точкам",
+                    Background = new SolidColorBrush(Color.FromRgb(109, 72, 160)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Отдельный этап: передать полигонам классификаторы из ближайших съёмочных точек OTXF. При конфликте кодов полигон останется неклассифицированным."
+                };
+                btnClassify.Click += BtnCamVisionClassify_Click;
+                topPanel.Children.Insert(insertPos, btnClassify);
             }
         }
 
@@ -502,8 +516,7 @@ namespace ExpertNormCAD
             if (CameralVisionEngine.SurveyPoints.Count == 0)
                 CameralVisionEngine.ExtractPointsFromProject(_project);
 
-            PushCameralUndoState("Плей: расстановка по пикетам");
-
+            PushCameralUndoState("Привязка геометрии к съёмочным точкам");
             int made = UnderlayVisionGuideEngine.ApplyRasterContoursToSurveyPoints(_project, CameralVisionEngine.SurveyPoints);
 
             _sceneCacheDirty = true;
@@ -511,8 +524,27 @@ namespace ExpertNormCAD
             _onProjectUpdated?.Invoke();
 
             SetProminentTrackHint(made > 0
-                ? $"✔ Плей: расставлено по вашим пикетам контуров: {made}."
-                : "Нечего расставлять: сначала выполните оцифровку рамкой и нажмите [✔ Принять].",
+                ? $"✔ Геометрия привязана: создано полигонов {made}. Классификаторы пока не назначены. Следующий отдельный этап — [🏷 Классифицировать по точкам]."
+                : "Нечего привязывать: сначала выполните векторизацию и нажмите [✔ Принять].",
+                false);
+        }
+
+        private void BtnCamVisionClassify_Click(object sender, RoutedEventArgs e)
+        {
+            if (CameralVisionEngine.SurveyPoints.Count == 0)
+                CameralVisionEngine.ExtractPointsFromProject(_project);
+
+            PushCameralUndoState("Классификация полигонов по съёмочным точкам");
+            int classified = UnderlayVisionGuideEngine.ClassifyRasterGeometryFromSurveyPoints(
+                _project, CameralVisionEngine.SurveyPoints);
+
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+
+            SetProminentTrackHint(classified > 0
+                ? $"✔ Классификаторы переданы полигонам: {classified}. Геометрия не изменялась."
+                : "Нет однозначных классификаторов рядом с ожидающими полигонами. Проверьте точки или оставьте геометрию без класса.",
                 false);
         }
 
@@ -523,7 +555,7 @@ namespace ExpertNormCAD
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
-            SetProminentTrackHint($"✔ Принято предварительных контуров: {count}. Теперь нажмите [▶ Плей], чтобы отдельно выполнить посадку на полевые точки OTXF.", false);
+            SetProminentTrackHint($"✔ Принято предварительных контуров: {count}. Для следующего этапа нажмите [🔗 Привязать геометрию к точкам].", false);
         }
 
         private void BtnCamClearVision_Click(object sender, RoutedEventArgs e)
