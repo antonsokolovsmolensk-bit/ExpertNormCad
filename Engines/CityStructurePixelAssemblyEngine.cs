@@ -78,7 +78,7 @@ namespace ExpertNormCAD.Engines
             }
 
             // Other linear field features are assembled independently by their exact field code.
-            foreach (var group in seeds.Where(s => s.Code is "ЗАБ" or "В" or "К" or "Л" or "ТС" or "Г" or "КЛ" or "31200010" or "ПОДОШ" or "ПРОМОИН")
+            foreach (var group in seeds.Where(s => s.Code is "ЗАБ" or "В" or "К" or "Л" or "ТС" or "Г" or "КЛ")
                          .GroupBy(s => s.Code))
             {
                 foreach (var chain in BuildChains(group.ToList(), Math.Min(maxLinkMeters, 14.0), mosaic,
