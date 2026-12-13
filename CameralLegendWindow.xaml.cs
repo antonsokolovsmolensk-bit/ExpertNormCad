@@ -187,7 +187,7 @@ namespace ExpertNormCAD
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(active ? "#1D4ED8" : "#1E293B")),
                 BorderBrush = active ? Brushes.DeepSkyBlue : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#475569")),
                 BorderThickness = new Thickness(active ? 1.8 : 1),
-                ToolTip = $"{item.Code} · {item.Name} ({item.GeomBadge})\nСлой: {targetLayer}\nРежим: {(IsProjectDesignMode ? "ПРОЕКТНОЕ РЕШЕНИЕ" : "Существующая съёмка ГОСТ")}",
+                ToolTip = $"{item.Code} · {item.Name} ({item.GeomBadge})\nСлой: {targetLayer}\nИсточник: {item.CatalogOrigin}\nРежим: {(IsProjectDesignMode ? "ПРОЕКТНОЕ РЕШЕНИЕ" : "Существующая съёмка ГОСТ")}",
                 Content = content
             };
             btn.Click += (_, _) =>

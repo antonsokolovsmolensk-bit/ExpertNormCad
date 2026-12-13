@@ -32,7 +32,49 @@ namespace ExpertNormCAD.Engines
                 c.Children.Add(tb);
             }
 
-            if (code.StartsWith("111"))
+            if (code == "ДОР_ПЧ" || code == "ТР" || code == "ОТМОСТКА" || code == "СТОЯНКА" || code == "ПЕШ_ПЕРЕХ" || code == "РАЗД_ПОЛОСА")
+            {
+                var area = new Rectangle { Width = 20, Height = 14, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(area, 4); Canvas.SetTop(area, 7); c.Children.Add(area);
+                if (code == "ПЕШ_ПЕРЕХ")
+                    for (double x = 7; x <= 20; x += 5) Line(x, 8, x, 20, 1.2);
+                else if (code == "СТОЯНКА")
+                    for (double x = 7; x <= 21; x += 6) Line(x, 9, x, 19, 1.0, true);
+                else if (code == "РАЗД_ПОЛОСА")
+                    Line(6, 14, 22, 14, 1.2, true);
+            }
+            else if (code == "ОБОЧ" || code == "КЮВЕТ" || code == "ЛОТОК" || code == "СМЕНА_ПОКР" || code == "ДОР_ОСЬ" || code == "ПЕШ_ДОР")
+            {
+                Line(3, 10, 25, 10, 1.6, code == "СМЕНА_ПОКР");
+                Line(3, 18, 25, 18, 1.2, true);
+                if (code == "КЮВЕТ" || code == "ЛОТОК")
+                {
+                    Line(5, 10, 10, 18, 1.2); Line(10, 18, 15, 10, 1.2); Line(15, 10, 20, 18, 1.2);
+                }
+            }
+            else if (code == "ДОР_ЗНАК")
+            {
+                c.Children.Add(new Polygon { Points = new PointCollection { new(14, 3), new(24, 23), new(4, 23) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 });
+                Line(14, 9, 14, 17, 1.2);
+            }
+            else if (code == "СВЕТОФОР")
+            {
+                var housing = new Rectangle { Width = 9, Height = 22, RadiusX = 2, RadiusY = 2, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 };
+                Canvas.SetLeft(housing, 10); Canvas.SetTop(housing, 3); c.Children.Add(housing);
+                Circle(14.5, 8, 1.7, true); Circle(14.5, 14, 1.7, true); Circle(14.5, 20, 1.7, true);
+            }
+            else if (code == "ОСТАН")
+            {
+                Line(7, 5, 7, 25, 1.6); Line(7, 6, 23, 6, 1.6);
+                var sign = new Rectangle { Width = 15, Height = 10, Stroke = stroke, Fill = fill, StrokeThickness = 1.3 };
+                Canvas.SetLeft(sign, 8); Canvas.SetTop(sign, 7); c.Children.Add(sign);
+                Label("А", 12, 7, 8);
+            }
+            else if (code == "БР")
+            {
+                Line(3, 14, 25, 14, 2.2); Line(3, 18, 25, 18, 1.0);
+            }
+            else if (code.StartsWith("111"))
             {
                 c.Children.Add(new Polygon { Points = new PointCollection { new(14, 4), new(24, 22), new(4, 22) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 });
                 Circle(14, 16, 1.6, true);

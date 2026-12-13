@@ -81,6 +81,37 @@ namespace ExpertNormCAD.Engines
             if (c.Contains("скал"))
                 return new FieldCodeInterpretation { NormalizedCode = "61200020", LayerName = "Грунты_Скалы", NetworkType = "Грунты", Behavior = FieldFeatureBehavior.ClosedPolygonFeature };
 
+            // Дополнительные коды дорожного профиля и городской пешеходной инфраструктуры.
+            // Они уточняют семантику объекта; материал покрытия хранится отдельно.
+            if (c.Contains("пешеходный переход") || c.Contains("зебр"))
+                return new FieldCodeInterpretation { NormalizedCode = "ПЕШ_ПЕРЕХ", LayerName = "Дороги_ПешеходныеПереходы", NetworkType = "Пешеходная инфраструктура", Behavior = FieldFeatureBehavior.CoverageSurface };
+            if (c.Contains("тротуар"))
+                return new FieldCodeInterpretation { NormalizedCode = "ТР", LayerName = "НП_Тротуары", NetworkType = "Пешеходная инфраструктура", Behavior = FieldFeatureBehavior.CoverageSurface, ExtractedSemantics = c.Contains("асф") ? "1=А" : (c.Contains("плит") ? "1=Бр" : "") };
+            if (c.Contains("отмостк"))
+                return new FieldCodeInterpretation { NormalizedCode = "ОТМОСТКА", LayerName = "НП_Отмостки", NetworkType = "Пешеходная инфраструктура", Behavior = FieldFeatureBehavior.CoverageSurface };
+            if (c.Contains("пешеход") && (c.Contains("дорож") || c.Contains("троп")))
+                return new FieldCodeInterpretation { NormalizedCode = "ПЕШ_ДОР", LayerName = "НП_ПешеходныеДорожки", NetworkType = "Пешеходная инфраструктура", Behavior = FieldFeatureBehavior.CoverageSurface };
+            if (c.Contains("разделитель") && c.Contains("полос"))
+                return new FieldCodeInterpretation { NormalizedCode = "РАЗД_ПОЛОСА", LayerName = "Дороги_РазделительнаяПолоса", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.CoverageSurface };
+            if (c.Contains("обочин"))
+                return new FieldCodeInterpretation { NormalizedCode = "ОБОЧ", LayerName = "Дороги_Обочины", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.PolylineFeature };
+            if (c.Contains("кювет") || (c.Contains("придорож") && c.Contains("канав")))
+                return new FieldCodeInterpretation { NormalizedCode = "КЮВЕТ", LayerName = "Дороги_Кюветы", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.PolylineFeature };
+            if (c.Contains("лоток"))
+                return new FieldCodeInterpretation { NormalizedCode = "ЛОТОК", LayerName = "Дороги_ВодоотводныеЛотки", NetworkType = "Водоотвод", Behavior = FieldFeatureBehavior.PolylineFeature };
+            if (c.Contains("смен") && c.Contains("покрыт"))
+                return new FieldCodeInterpretation { NormalizedCode = "СМЕНА_ПОКР", LayerName = "Дороги_СменаПокрытия", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.PolylineFeature };
+            if (c.Contains("стоянк") || c.Contains("парков"))
+                return new FieldCodeInterpretation { NormalizedCode = "СТОЯНКА", LayerName = "Дороги_Стоянки", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.CoverageSurface };
+            if (c.Contains("светофор"))
+                return new FieldCodeInterpretation { NormalizedCode = "СВЕТОФОР", LayerName = "Дороги_Светофоры", NetworkType = "Дорожное движение", Behavior = FieldFeatureBehavior.PointSymbol };
+            if (c.Contains("останов"))
+                return new FieldCodeInterpretation { NormalizedCode = "ОСТАН", LayerName = "Дороги_Остановки", NetworkType = "Общественный транспорт", Behavior = FieldFeatureBehavior.PointSymbol };
+            if (c.Contains("проезж") && c.Contains("част"))
+                return new FieldCodeInterpretation { NormalizedCode = "ДОР_ПЧ", LayerName = "Дороги_ПроезжаяЧасть", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.CoverageSurface };
+            if (c.Contains("ось") && (c.Contains("дорог") || c.Contains("улиц") || c.Contains("проезд")))
+                return new FieldCodeInterpretation { NormalizedCode = "ДОР_ОСЬ", LayerName = "Улицы_Оси", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.PolylineFeature };
+
             // 8. Асфальтовый валик / лежачий полицейский (вал.асф / валик / лежач)
             if ((c.Contains("вал") && c.Contains("асф")) || c.Contains("валик") || c.Contains("лежач"))
                 return new FieldCodeInterpretation { NormalizedCode = "ВАЛ_АСФ", LayerName = "Дороги_Водоотводные_Валики", NetworkType = "Автомобильная дорога", Behavior = FieldFeatureBehavior.PolylineFeature };
