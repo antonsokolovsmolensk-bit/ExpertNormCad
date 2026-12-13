@@ -513,13 +513,13 @@ namespace ExpertNormCAD.Engines
                     // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
                     var ent = new CadPolylineEntity
                     {
-                        LayerName = $"{GuideLayerName}_STAGE_{(int)stage}",
+                        LayerName = $"{GuideLayerName}_STAGE_{(int)stage}_COLOR_{clusterId + 1}",
                         NetworkType = stage == VectorizationStage.Vegetation
-                            ? "Этап 1 — растительность"
-                            : "Этап 2 — остаточные цвета",
+                            ? $"Этап 1 — растительность / цвет {clusterId + 1}"
+                            : $"Этап 2 — остаточные цвета / группа {clusterId + 1}",
                         Material = "RASTER_RAW_CONTOUR",
-                        BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}",
-                        FieldSemantics = $"RASTER|KMEANS_LAB|STAGE={(int)stage}|CLUSTER={clusterId}",
+                        BlockName = $"{GuideBlockTag}_STAGE_{(int)stage}_COLOR_{clusterId + 1}",
+                        FieldSemantics = $"RASTER|KMEANS_LAB|STAGE={(int)stage}|COLOR_GROUP={clusterId + 1}|CLUSTER={clusterId}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
