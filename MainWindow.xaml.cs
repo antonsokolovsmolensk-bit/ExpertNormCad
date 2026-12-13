@@ -9018,6 +9018,11 @@ namespace ExpertNormCAD
 
         private void ComputeBaseElevationZ()
         {
+            if (_surfaceDtmTin != null)
+            {
+                _baseElevationZ = _surfaceDtmTin.MedianZ;
+                return;
+            }
             if (_surfaceDtmRaster != null)
             {
                 var values = _surfaceDtmRaster.Values.Cast<double>()
