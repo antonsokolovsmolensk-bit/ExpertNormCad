@@ -35,12 +35,15 @@ namespace ExpertNormCAD
         private DsmDtmBuildResult? _result;
         private SurfaceRaster? _externalReference;
         private readonly Func<IEnumerable<SurfaceObservation>>? _projectPointsProvider;
+        private readonly Action<DsmDtmBuildResult>? _onSurfacesBuilt;
 
-        public SurfaceWorkspaceWindow(Func<IEnumerable<SurfaceObservation>>? projectPointsProvider = null)
+        public SurfaceWorkspaceWindow(Func<IEnumerable<SurfaceObservation>>? projectPointsProvider = null,
+            Action<DsmDtmBuildResult>? onSurfacesBuilt = null)
         {
             InitializeComponent();
             DataContext = this;
             _projectPointsProvider = projectPointsProvider;
+            _onSurfacesBuilt = onSurfacesBuilt;
             UpdateCounts();
         }
 
@@ -210,6 +213,7 @@ namespace ExpertNormCAD
                 var progress = new Progress<string>(message => ProgressText.Text = message);
                 var result = await Task.Run(() => DsmDtmEngine.Build(snapshot, options, progress));
                 _result = result;
+                _onSurfacesBuilt?.Invoke(result);
                 ProgressText.Text = result.Dtm == null
                     ? "DSM построена. DTM не построена: недостаточно точек с явно заданным классом Ground."
                     : "DSM и DTM построены. Проверьте число выбросов и NoData перед использованием.";
