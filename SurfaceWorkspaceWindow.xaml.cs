@@ -230,8 +230,17 @@ namespace ExpertNormCAD
             }
         }
 
-        private static string Describe(SurfaceRaster? raster) =>
-            raster == null ? "нет" : $"{raster.Columns}×{raster.Rows} ячеек";
+        private static string Describe(SurfaceRaster? raster)
+        {
+            if (raster == null) return "нет";
+            var valid = raster.Values.Cast<double>()
+                .Where(z => double.IsFinite(z) && z != raster.NoDataValue).ToList();
+            double maxX = raster.XllCorner + raster.Columns * raster.CellSize;
+            double maxY = raster.YllCorner + raster.Rows * raster.CellSize;
+            string zRange = valid.Count == 0 ? "Z: нет данных" : $"Z {valid.Min():F3}…{valid.Max():F3} м";
+            return $"{raster.Columns}×{raster.Rows}; X {raster.XllCorner:F3}…{maxX:F3}; " +
+                   $"Y {raster.YllCorner:F3}…{maxY:F3}; {zRange}; шаг {raster.CellSize:G} м";
+        }
 
         private static double ReadPositive(string text, string label)
         {
