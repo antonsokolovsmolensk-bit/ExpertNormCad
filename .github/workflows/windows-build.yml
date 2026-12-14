@@ -3,10 +3,12 @@ name: Windows build
 on:
   push:
     branches:
+      - feature/vegetation-boundaries-and-passes
       - feature/robust-satellite-vectorization
   pull_request:
     branches:
       - main
+      - feature/vegetation-boundaries-and-passes
       - feature/robust-satellite-vectorization
   workflow_dispatch:
 
