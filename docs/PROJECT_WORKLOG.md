@@ -914,3 +914,14 @@ https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/pull/25
 **Статус**
 
 Код добавлен в feature-ветку и PR #26; сборка, CI и запуск приложения ещё не подтверждены. PR остаётся draft, не сливать в main до проверки. Следующий шаг — проверить компиляцию Windows workflow, устранить ошибки, затем протестировать STAC-поиск на реальной области и диагностической выгрузке дорог/крыш.
+
+
+
+### 2026-12-15 — Результат Windows CI и тестовая сборка Sentinel-2
+
+- Windows workflow run: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/actions/runs/49337075479
+- Проверенный кодовый commit: `8ab51ece004f91ef83b320e3502ae162df82cb92`.
+- Все шаги завершились успешно: Setup .NET 10, Restore, Build, Publish self-contained Windows package, Upload artifact.
+- Создан тестовый артефакт `ExpertNormCAD-TestBuild-win-x64`, artifact ID `16780943077`, размер 487,366,306 байт; SHA-256 `8865a0ec9711d17f0c1716fb6ad29089cc1f04ab0b479669a024ed88d7fea083`; срок хранения до 2026-12-28 UTC.
+- Это подтверждает компиляцию и публикацию self-contained win-x64 ZIP. Это не подтверждает пользовательский запуск, авторизацию/доступность Planetary Computer из сети владельца, фактическое получение снимков и качество распознавания дорог/крыш.
+- Дальнейшие изменения этого журнала не меняют бинарный код, собранный в указанном commit. PR #26 остаётся Draft до пользовательской проверки.
