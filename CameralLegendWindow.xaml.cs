@@ -166,7 +166,10 @@ namespace ExpertNormCAD
         {
             string displayName = GetSectionDisplayName(sectionName);
             var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var sectionIcon = GostLegendIconBuilder.BuildIcon(sectionName);\n            sectionIcon.Width = 24;\n            sectionIcon.Height = 24;\n            content.Children.Add(sectionIcon);
+            var sectionIcon = GostLegendIconBuilder.BuildIcon(sectionName);
+            sectionIcon.Width = 24;
+            sectionIcon.Height = 24;
+            content.Children.Add(sectionIcon);
             content.Children.Add(new TextBlock
             {
                 Text = displayName,
