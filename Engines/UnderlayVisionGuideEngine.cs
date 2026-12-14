@@ -171,18 +171,26 @@ namespace ExpertNormCAD.Engines
 
                 if (nearPickets.Count > 0)
                 {
-                    var dominant = nearPickets
-                        .Select(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode))
-                        .GroupBy(info => info.NormalizedCode)
-                        .OrderByDescending(group => group.Count())
-                        .First().First();
-
-                    code = dominant.NormalizedCode;
-                    layer = dominant.LayerName;
-                    networkType = dominant.NetworkType;
-                    matchingPickets = nearPickets
-                        .Where(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode).NormalizedCode == code)
+                    var codeGroups = nearPickets
+                        .Select(p => new { Point = p, Info = FieldCodeDictionaryEngine.ClassifyCode(p.RawCode) })
+                        .GroupBy(x => x.Info.NormalizedCode)
+                        .OrderByDescending(g => g.Count())
                         .ToList();
+
+                    var dominant = codeGroups[0];
+                    // Не назначаем объекту код по случайному большинству смешанного коридора:
+                    // например, точки асфальта и бордюра по разные стороны дороги.
+                    bool codeIsUnambiguous = dominant.Count() >= 2 &&
+                        dominant.Count() / (double)nearPickets.Count >= 0.60;
+
+                    if (codeIsUnambiguous)
+                    {
+                        var info = dominant.First().Info;
+                        code = info.NormalizedCode;
+                        layer = info.LayerName;
+                        networkType = info.NetworkType;
+                        matchingPickets = dominant.Select(x => x.Point).ToList();
+                    }
                 }
 
                 // Геометрия не отбрасывается без пикетов. Если подходящие OTXF-точки есть,
@@ -228,12 +236,14 @@ namespace ExpertNormCAD.Engines
 
                 foreach (var point in result)
                 {
-                    var nearest = nearPickets
+                    var nearest = matchingPickets
                         .OrderBy(sp => (sp.X - point.X) * (sp.X - point.X) + (sp.Y - point.Y) * (sp.Y - point.Y))
                         .FirstOrDefault();
 
-                    double z = 0.0;
-                    if (nearest != null)
+                    // Не подменяем неизвестную высоту нулём и не берём Z от пикета
+                    // другого класса объекта. Нулевая отметка при этом остаётся допустимой.
+                    double z = double.NaN;
+                    if (nearest != null && double.IsFinite(nearest.Z))
                     {
                         double distance = Math.Sqrt(
                             (nearest.X - point.X) * (nearest.X - point.X) +
