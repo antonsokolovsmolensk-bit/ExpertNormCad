@@ -75,6 +75,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
+          Copy-Item "docs/PROJECT_CONTEXT.md" "publish-standard/PROJECT_CONTEXT.txt"
           Compress-Archive -Path "publish-standard/*" -DestinationPath "ExpertNormCAD-Standard-win-x64.zip" -CompressionLevel Optimal
           # Legacy alias required by already-installed 1.08 updater (releases/latest + ExpertNormCAD_Update.zip).
           Copy-Item "ExpertNormCAD-Standard-win-x64.zip" "ExpertNormCAD_Update.zip"
@@ -88,6 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-ocr/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in optional OCR package." }
           Get-ChildItem "publish-ocr" -Recurse -Filter "*.pdb" | Remove-Item -Force
+          Copy-Item "docs/PROJECT_CONTEXT.md" "publish-ocr/PROJECT_CONTEXT.txt"
           Compress-Archive -Path "publish-ocr/*" -DestinationPath "ExpertNormCAD-Optional-PaddleOCR-win-x64.zip" -CompressionLevel Optimal
 
       - name: Upload downloadable packages
