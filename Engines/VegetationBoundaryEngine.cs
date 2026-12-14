@@ -22,8 +22,12 @@ namespace ExpertNormCAD.Engines
 
         public sealed class Settings
         {
-            /// <summary>Minimum retained connected component area in square map units (normally m²).</summary>
-            public double MinimumAreaSquareMeters { get; set; } = 1.0;
+            /// <summary>Detached fragments below this area are noise and are discarded.</summary>
+            public double MinimumDetachedAreaSquareMeters { get; set; } = 5.0;
+            /// <summary>Large vegetation masses at/above this area are retained as one outer polygon.</summary>
+            public double MainMassAreaSquareMeters { get; set; } = 50.0;
+            /// <summary>Visible internal gaps at/above this area are retained as separate polygons.</summary>
+            public double MinimumInternalFragmentAreaSquareMeters { get; set; } = 10.0;
             /// <summary>Douglas-Peucker tolerance in map units. Zero disables simplification.</summary>
             public double SimplificationToleranceMeters { get; set; } = 0.03;
         }
@@ -47,7 +51,9 @@ namespace ExpertNormCAD.Engines
         {
             if (sourceContours == null) throw new ArgumentNullException(nameof(sourceContours));
             settings ??= new Settings();
-            if (settings.MinimumAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MinimumAreaSquareMeters));
+            if (settings.MinimumDetachedAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MinimumDetachedAreaSquareMeters));
+            if (settings.MainMassAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MainMassAreaSquareMeters));
+            if (settings.MinimumInternalFragmentAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MinimumInternalFragmentAreaSquareMeters));
             if (settings.SimplificationToleranceMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.SimplificationToleranceMeters));
 
             var inputs = sourceContours
@@ -55,7 +61,7 @@ namespace ExpertNormCAD.Engines
                 .ToList();
             var output = new List<CadPolylineEntity>();
             var counts = new Dictionary<VegetationGroup, int>();
-            int removedSmall = 0, removedInner = 0;
+            int removedSmall = 0, removedInner = 0, retainedInternal = 0;
 
             if (inputs.Count == 0)
                 return new BuildResult(output, 0, 0, 0, 0, counts, "Нет входных растительных контуров.");
@@ -100,20 +106,47 @@ namespace ExpertNormCAD.Engines
 
                 if (!hasGeometry) continue;
                 var rings = ExtractRings(union, originX, originY);
-                var outerRings = rings
-                    .Where(r => !rings.Any(other => other.Area > r.Area + 1e-8 && Contains(other.Points, r.Points[0])))
-                    .OrderByDescending(r => r.Area)
-                    .ToList();
-
-                removedInner += Math.Max(0, rings.Count - outerRings.Count);
-                foreach (var ring in outerRings)
+                // Determine nesting depth. Even depths are vegetation islands; odd depths are
+                // internal clearings/fragmentation. A significant internal break is kept as
+                // its own closed CAD polygon; tiny gaps are filled by omitting their ring.
+                var orderedRings = rings.OrderByDescending(r => r.Area).ToList();
+                var depthByRing = new Dictionary<Ring, int>();
+                foreach (var ring in orderedRings)
                 {
-                    if (ring.Area < settings.MinimumAreaSquareMeters)
+                    int depth = orderedRings.Count(parent =>
+                        parent.Area > ring.Area + 1e-8 && Contains(parent.Points, ring.Points[0]));
+                    depthByRing[ring] = depth;
+                }
+
+                foreach (var ring in orderedRings)
+                {
+                    int depth = depthByRing[ring];
+                    bool isInternalFragment = depth % 2 == 1;
+                    if (isInternalFragment)
+                    {
+                        if (ring.Area < settings.MinimumInternalFragmentAreaSquareMeters)
+                        {
+                            removedInner++;
+                            continue; // small internal holes are filled into the main mass
+                        }
+                        retainedInternal++;
+                        AddBoundary(ring, group, true);
+                        continue;
+                    }
+
+                    if (ring.Area < settings.MinimumDetachedAreaSquareMeters)
                     {
                         removedSmall++;
                         continue;
                     }
 
+                    // A connected mass of 50 m² or more remains one outer polygon.
+                    // Smaller independent patches are still retained when >= 5 m².
+                    AddBoundary(ring, group, false);
+                }
+
+                void AddBoundary(Ring ring, VegetationGroup ringGroup, bool internalFragment)
+                {
                     var simplified = settings.SimplificationToleranceMeters > 0
                         ? SimplifyClosed(ring.Points, settings.SimplificationToleranceMeters)
                         : ring.Points;
@@ -121,10 +154,15 @@ namespace ExpertNormCAD.Engines
 
                     var entity = new CadPolylineEntity
                     {
-                        LayerName = LayerFor(group),
-                        Material = MaterialFor(group),
-                        NetworkType = "Растительность / внешняя граница",
-                        IsVisible = true
+                        LayerName = internalFragment ? LayerForInternal(group) : LayerFor(group),
+                        Material = internalFragment ? MaterialForInternal(group) : MaterialFor(group),
+                        NetworkType = internalFragment
+                            ? "Растительность / внутреннее дробление (отдельный полигон)"
+                            : "Растительность / внешний массив",
+                        BlockName = "VEGETATION_PROTECTED",
+                        FieldSemantics = $"VEGETATION_LOCKED=1;GROUP={group};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)}",
+                        IsVisible = true,
+                        IsUserEdited = true
                     };
                     entity.Points.AddRange(simplified);
                     entity.Points.Add(simplified[0]);
@@ -133,9 +171,10 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            string message = $"Границы зелени: входных контуров {inputs.Count}, итоговых {output.Count}; " +
-                             $"удалено мелких участков (< {settings.MinimumAreaSquareMeters:0.##} м²): {removedSmall}; " +
-                             $"внутренних колец: {removedInner}.";
+            string message = $"Границы зелени после 4-го прохода: входных контуров {inputs.Count}, итоговых {output.Count}; " +
+                             $"отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² удалены: {removedSmall}; " +
+                             $"внутренние разрывы от {settings.MinimumInternalFragmentAreaSquareMeters:0.##} м² сохранены отдельными полигонами: {retainedInternal}; " +
+                             $"мелкие внутренние разрывы заполнены: {removedInner}. Массивы от {settings.MainMassAreaSquareMeters:0.##} м² формируются единым внешним полигоном.";
             return new BuildResult(output, inputs.Count, output.Count, removedSmall, removedInner, counts, message);
         }
 
@@ -166,6 +205,9 @@ namespace ExpertNormCAD.Engines
             VegetationGroup.Shrubs => "ЗЕЛ_КУСТАРНИК",
             _ => "ЗЕЛ_НЕОПР"
         };
+
+        private static string LayerForInternal(VegetationGroup group) => LayerFor(group) + "_ВнутреннееДробление";
+        private static string MaterialForInternal(VegetationGroup group) => MaterialFor(group) + "_ВНУТР";
 
         private static List<(double X, double Y)> Normalize(IEnumerable<(double X, double Y)> source, double ox, double oy)
         {
