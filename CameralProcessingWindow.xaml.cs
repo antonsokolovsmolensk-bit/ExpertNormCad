@@ -282,9 +282,12 @@ namespace ExpertNormCAD
             SyncCamSatelliteStageVisibilityControls();
 
             // Сохраняем выбранный в главном окне источник спутника, не переключаем провайдера при открытии камеральки.
+            var providerTag = GeoAndRasterEngine.IsSatelliteEnabled
+                ? GeoAndRasterEngine.CurrentProvider.ToString()
+                : "NONE";
             var providerItem = CmbCamSatelliteProvider.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => string.Equals(item.Tag?.ToString(),
-                    GeoAndRasterEngine.CurrentProvider.ToString(), StringComparison.OrdinalIgnoreCase));
+                    providerTag, StringComparison.OrdinalIgnoreCase));
             if (providerItem != null)
                 CmbCamSatelliteProvider.SelectedItem = providerItem;
 
