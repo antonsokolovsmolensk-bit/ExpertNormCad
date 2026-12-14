@@ -1338,12 +1338,18 @@ namespace ExpertNormCAD
 
             double minE = sourcePoints.Min(p => p.X), maxE = sourcePoints.Max(p => p.X);
             double minN = sourcePoints.Min(p => p.Y), maxN = sourcePoints.Max(p => p.Y);
+            // Ручные сдвиги подложки относятся только к совмещению растра,
+            // а не к координатам проекта для STAC-поиска. Компенсируем их перед
+            // обратным преобразованием, чтобы bbox не зависел от выбранного провайдера.
+            var providerShift = GeoAndRasterEngine.GetCurrentProviderShift();
+            double correctionE = GeoAndRasterEngine.MskParams.UserShiftE + providerShift.ShiftE;
+            double correctionN = GeoAndRasterEngine.MskParams.UserShiftN + providerShift.ShiftN;
             var corners = new[]
             {
-                GeoAndRasterEngine.Msk25ToWgs84(minE, minN),
-                GeoAndRasterEngine.Msk25ToWgs84(minE, maxN),
-                GeoAndRasterEngine.Msk25ToWgs84(maxE, minN),
-                GeoAndRasterEngine.Msk25ToWgs84(maxE, maxN)
+                GeoAndRasterEngine.Msk25ToWgs84(minE + correctionE, minN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(minE + correctionE, maxN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE + correctionE, minN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE + correctionE, maxN + correctionN)
             };
             double west = corners.Min(p => p.Lon), east = corners.Max(p => p.Lon);
             double south = corners.Min(p => p.Lat), north = corners.Max(p => p.Lat);
