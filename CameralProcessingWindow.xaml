@@ -202,6 +202,7 @@
                                     <ComboBoxItem Content="Z20" Tag="20"/>
                                     <ComboBoxItem Content="Z21" Tag="21"/>
                                 </ComboBox>
+                                <Button x:Name="BtnCamSetSatelliteBoundary" Content="▭ Обвести область" Click="BtnCamSetSatelliteBoundary_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Нажмите, затем укажите на карте два противоположных угла прямоугольной области; после этого можно скачивать тайлы."/>
                                 <Button x:Name="BtnCamDownloadSatellite" Content="⬇ Скачать область" Click="BtnCamDownloadSatellite_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                                 <Button x:Name="BtnCamProbeSatelliteZoom" Content="🔬 Проверить Z21–23" Click="BtnCamProbeSatelliteZoom_Click"
                                         Background="#0F766E" Foreground="White" Padding="8,4" Margin="0,0,5,0"
