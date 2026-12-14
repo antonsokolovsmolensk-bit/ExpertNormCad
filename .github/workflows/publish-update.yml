@@ -1,13 +1,19 @@
 name: Publish ExpertNormCAD update
 on:
   push:
-    branches: [feature/robust-satellite-vectorization]
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Версия релиза без префикса v"
+        required: true
+        default: "1.10.13"
+        type: string
 permissions:
   contents: write
 jobs:
   publish:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - name: Checkout tested commit
@@ -22,8 +28,8 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_TYPE -eq "branch") { $version = "1.0.${{ github.run_number }}" }
-          else { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
+          if ($env:GITHUB_REF_TYPE -eq "tag") { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
+          else { $version = "${{ inputs.release_version }}" }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Publish self-contained Windows package and delta
         shell: pwsh
