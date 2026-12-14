@@ -82,7 +82,8 @@ namespace ExpertNormCAD.Engines
             var output = new List<ClassifiedObject>();
             foreach (var contour in sourceContours)
             {
-                if (contour == null || contour.Points.Count < 3) continue;
+                if (contour == null || contour.Points.Count < 3 ||
+                    VegetationBoundaryEngine.IsProtectedVegetation(contour)) continue;
                 var features = featureProvider?.Invoke(contour) ?? BuildGeometryFeatures(contour);
                 output.Add(new ClassifiedObject(contour, features, Score(features, settings)));
             }
