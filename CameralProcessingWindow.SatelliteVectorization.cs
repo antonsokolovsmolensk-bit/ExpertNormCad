@@ -298,8 +298,8 @@ namespace ExpertNormCAD
                     () => UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
                         minE, minN, maxE, maxN, _project, surveyPoints, GeoAndRasterEngine.Msk25ToWgs84));
                 if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = true;
-                if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = false;
-                TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Выделите только явно ложные контуры и пометьте их как шум перед вторым проходом.";
+                // Не выключаем предыдущие этапы: оператор должен сравнивать их по цветам.
+                TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Первый проход показан своим штатным цветом. Выделите только явно ложные контуры и пометьте их как шум перед вторым проходом.";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamExcludeNoise, "Первый проход создан. Выберите только явно ложные контуры, затем пометьте их как шум.", TxtCamSatelliteGuide);
             }
@@ -358,10 +358,11 @@ namespace ExpertNormCAD
                     "Этап 2: сегментация пикселей и исключение подтверждённых помех выполняются в фоне…",
                     () => UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
                         minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84));
-                if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
                 if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
+                // Первый проход остаётся видимым: оранжевый второй результат накладывается
+                // поверх него, но не заменяет его, чтобы разницу можно было сравнить прямо на карте.
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
-                    " Первый проход сохранён, но скрыт для просмотра чистого результата второго прохода. Переключите его видимость, если нужно сравнить.";
+                    " Первый и второй проходы оставлены видимыми одновременно и различаются цветом. При необходимости любой этап можно скрыть отдельным переключателем.";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamReviewQueue, "Второй проход создал цветовые фрагменты. Откройте очередь и выберите контур для ручной проверки.", TxtCamSatelliteGuide);
             }
