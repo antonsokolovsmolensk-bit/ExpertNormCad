@@ -22,7 +22,7 @@ internal static class Program
 
             return args[0].ToLowerInvariant() switch
             {
-                "init" when args.Length == 3 => Initialize(args[1], args[2]),
+                "init" when args.Length == 2 => Initialize(args[1]),
                 "issue" when args.Length == 3 => Issue(args[1], args[2]),
                 _ => UsageError()
             };
@@ -34,12 +34,8 @@ internal static class Program
         }
     }
 
-    private static int Initialize(string appSourceDirectory, string secureKeyDirectory)
+    private static int Initialize(string secureKeyDirectory)
     {
-        string coreDirectory = Path.Combine(Path.GetFullPath(appSourceDirectory), "Core");
-        if (!Directory.Exists(coreDirectory))
-            throw new DirectoryNotFoundException("Не найдена папка Core в исходниках ExpertNormCAD.");
-
         Directory.CreateDirectory(secureKeyDirectory);
         string privateKeyPath = Path.Combine(secureKeyDirectory, "issuer-private-key.json");
         if (File.Exists(privateKeyPath))
@@ -77,15 +73,15 @@ internal static class Program
         File.WriteAllText(privateKeyPath, JsonSerializer.Serialize(vault, JsonOptions), new UTF8Encoding(false));
 
         string publicPem = PemEncoding.WriteString("PUBLIC KEY", publicBytes);
-        string publicKeyPath = Path.Combine(coreDirectory, "license-public-key.pem");
+        string publicKeyPath = Path.Combine(Path.GetFullPath(secureKeyDirectory), "license-public-key.pem");
         File.WriteAllText(publicKeyPath, publicPem, new UTF8Encoding(false));
 
         Console.WriteLine();
         Console.WriteLine("Ключ администратора создан.");
         Console.WriteLine("Закрытый ключ (зашифрован): " + privateKeyPath);
-        Console.WriteLine("Открытый ключ встроится в следующую сборку: " + publicKeyPath);
+        Console.WriteLine("Открытый ключ для встраивания в ExpertNormCAD: " + publicKeyPath);
         Console.WriteLine("Сделайте резервную копию issuer-private-key.json и храните её отдельно.");
-        Console.WriteLine("Теперь соберите ExpertNormCAD из этих исходников. Не передавайте файл закрытого ключа пользователям.");
+        Console.WriteLine("Передайте разработчику только license-public-key.pem для встраивания в сборку. Закрытый ключ никому не отправляйте.");
         return 0;
     }
 
@@ -166,7 +162,7 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("Первичная настройка: LicenseIssuer init <папка-исходников-ExpertNormCAD> <защищённая-папка-администратора>");
+        Console.WriteLine("Первичная настройка: LicenseIssuer init <защищённая-папка-администратора>");
         Console.WriteLine("Выдать лицензию:     LicenseIssuer issue <защищённая-папка-администратора> <код-оборудования>");
     }
 
