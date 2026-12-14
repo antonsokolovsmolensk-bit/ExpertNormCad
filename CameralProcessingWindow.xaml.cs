@@ -327,30 +327,38 @@ namespace ExpertNormCAD
 
         private void BtnToolPolyline_Click(object sender, RoutedEventArgs e)
         {
-            _draftPts.Clear();
-            _activeTool = _activeTool == CameralTool.Polyline ? CameralTool.None : CameralTool.Polyline;
+            bool enable = _activeTool != CameralTool.Polyline || _isPolygonMode;
+            ClearAllModes();
+            if (enable) _activeTool = CameralTool.Polyline;
+            UpdateLegacyToolButtonStates();
             TxtCameralStatus.Text = _activeTool == CameralTool.Polyline
                 ? $"Полилиния [{_activePreset.Code}]: кликайте точки на плане, правый клик — завершить."
-                : "Инструмент полилинии выключен.";
+                : "Режим выбора: рисование полилинии выключено.";
             CameralCanvas.InvalidateVisual();
         }
 
         private void BtnToolRect90_Click(object sender, RoutedEventArgs e)
         {
-            _draftPts.Clear();
-            _activeTool = _activeTool == CameralTool.Rect90 ? CameralTool.None : CameralTool.Rect90;
+            bool enable = _activeTool != CameralTool.Rect90;
+            ClearAllModes();
+            if (enable) _activeTool = CameralTool.Rect90;
+            UpdateLegacyToolButtonStates();
             TxtCameralStatus.Text = _activeTool == CameralTool.Rect90
                 ? $"Дом / контур 90° [{_activePreset.Code}]: укажите 2 угла фасада, затем ширину здания (3-й клик)."
-                : "Режим 90° выключен.";
+                : "Режим 90° выключен; активен выбор.";
             CameralCanvas.InvalidateVisual();
         }
 
         private void BtnToolSnap_Click(object sender, RoutedEventArgs e)
         {
-            _activeTool = _activeTool == CameralTool.SnapGap ? CameralTool.None : CameralTool.SnapGap;
+            bool enable = _activeTool != CameralTool.SnapGap;
+            ClearAllModes();
+            if (enable) _activeTool = CameralTool.SnapGap;
+            UpdateLegacyToolButtonStates();
             TxtCameralStatus.Text = _activeTool == CameralTool.SnapGap
                 ? "Стыковка разрыва: кликните по линии, чтобы примагнитить её конец к ближайшему узлу."
-                : "Режим стыковки выключен.";
+                : "Режим стыковки выключен; активен выбор.";
+            CameralCanvas.InvalidateVisual();
         }
 
         /// <summary>
