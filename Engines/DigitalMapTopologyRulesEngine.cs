@@ -44,9 +44,9 @@ namespace ExpertNormCAD.Engines
                        $"• Связано дождеприёмников с колодцами: {StormOutletsLinked}\n" +
                        $"• Согласовано примыканий бордюров: {CurbJunctionsSnapped}\n" +
                        $"• Подтянуто покрытий к границам: {CoveragesStretched}; лестниц: {StairsAttached}\n" +
-                       $"• Распознано дорожных полотен (Космос + пикеты): {SatelliteRoadsDetected}\n"
+                       $"• Распознано дорожных полотен (Космос + пикеты): {SatelliteRoadsDetected}\n" +
                        $"• Выделено контуров растительности/газонов по космосу: {SatelliteVegetationDetected}\n" +
-                       $"• Выровнено контуров зданий (90°, замкнуто): {BuildingsRegularized}\n" +
+                       $"• Замкнуто контуров зданий: {BuildingsRegularized}\n" +
                        $"• Привязано концов сетей к люкам/колодцам: {NetworksSnappedToWells}\n" +
                        $"• Обрезано линий рельефа по домам и дорогам: {ReliefSegmentsClipped}\n" +
                        $"• Исправлено микро-изломов и дублей вершин: {DuplicatesAndSelfIntersectionsFixed}" +
