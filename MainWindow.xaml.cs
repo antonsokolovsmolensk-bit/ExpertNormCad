@@ -5929,9 +5929,19 @@ namespace ExpertNormCAD
 
             if (dlg.ShowDialog() == true)
             {
+                var issues = Engines.DigitalMapInterchangeEngine.ValidateExchange(_project);
+                if (issues.Count > 0)
+                {
+                    string report = "Перед экспортом обнаружены замечания:\n\n" +
+                        string.Join("\n", issues.Select(x => "• " + x)) +
+                        "\n\nПродолжить экспорт? Неизвестные высоты будут явно помечены в семантических данных.";
+                    if (MessageBox.Show(report, "Проверка цифровой карты", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                        return;
+                }
                 string msg = Engines.CameralGostExportEngine.ExportToDxfOrDwg(dlg.FileName, _project);
                 TxtStatus.Text = msg;
-                MessageBox.Show(msg, "Экспорт в AutoCAD завершён");
+                MessageBox.Show(msg, "Экспорт в AutoCAD завершён", MessageBoxButton.OK,
+                    issues.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
             }
         }
 
