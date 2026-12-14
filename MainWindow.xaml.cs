@@ -459,11 +459,20 @@ namespace ExpertNormCAD
         {
             if (sender is Button btn && btn.Tag is LoadedSourceFile src)
             {
+                int linkedEntities = _project.CadEntities.Count(ent =>
+                    string.Equals(ent.SourceFileName, src.FileName, StringComparison.OrdinalIgnoreCase));
+                var answer = MessageBox.Show(this,
+                    $"Исключить источник «{src.FileName}» из текущего проекта вместе со связанными объектами?\n\n" +
+                    $"Связанных CAD-объектов: {linkedEntities:N0}.\n" +
+                    "Оригинальный файл на диске не удаляется. Это действие изменит состав текущего проекта.",
+                    "Подтверждение удаления источника", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (answer != MessageBoxResult.Yes) return;
+
                 _project.RemoveSourceFileCompletely(src.FileName);
                 RefreshAllViews();
-            UiSpotlightHighlighter.Highlight(BtnRunAudit, "Папка загружена! Нажмите «Аудит» или «Word» для проверки комплекта", TxtNextStep);
-            UiSpotlightHighlighter.Highlight(BtnExportWord);
-                TxtStatus.Text = $"Файл «{src.FileName}» и его объекты удалены из проекта.";
+                UiSpotlightHighlighter.Highlight(BtnRunAudit, "Источник удалён из проекта. При необходимости загрузите его снова.", TxtNextStep);
+                UiSpotlightHighlighter.Highlight(BtnExportWord);
+                TxtStatus.Text = $"Источник «{src.FileName}» и связанные объекты удалены из текущего проекта; файл на диске сохранён.";
             }
         }
 
@@ -10688,12 +10697,35 @@ namespace ExpertNormCAD
                     canvas.DrawLine(cx - m * 0.7f, cy - m * 0.7f, cx + m * 0.7f, cy + m * 0.7f, motifStroke);
                     canvas.DrawLine(cx + m * 0.7f, cy - m * 0.7f, cx - m * 0.7f, cy + m * 0.7f, motifStroke);
                     break;
-                default: // Фирменный силуэт Тадж-Махала.
-                    canvas.DrawRect(new SKRect(cx - m * 0.66f, cy + m * 0.15f, cx + m * 0.66f, cy + m * 0.58f), motifFill);
-                    canvas.DrawCircle(cx, cy + m * 0.08f, m * 0.36f, motifFill);
-                    canvas.DrawRect(new SKRect(cx - m * 0.82f, cy - m * 0.05f, cx - m * 0.65f, cy + m * 0.62f), motifFill);
-                    canvas.DrawRect(new SKRect(cx + m * 0.65f, cy - m * 0.05f, cx + m * 0.82f, cy + m * 0.62f), motifFill);
-                    canvas.DrawLine(cx - m * 0.9f, cy + m * 0.62f, cx + m * 0.9f, cy + m * 0.62f, motifStroke);
+                default: // Более узнаваемый силуэт Тадж-Махала: центральный купол, портал и четыре минарета.
+                    canvas.DrawRect(new SKRect(cx - m * 0.66f, cy + m * 0.12f, cx + m * 0.66f, cy + m * 0.58f), motifFill);
+                    canvas.DrawRect(new SKRect(cx - m * 0.78f, cy + m * 0.48f, cx + m * 0.78f, cy + m * 0.64f), motifFill);
+                    using (var mainDome = new SKPath())
+                    {
+                        mainDome.MoveTo(cx - m * 0.40f, cy + m * 0.16f);
+                        mainDome.CubicTo(cx - m * 0.42f, cy - m * 0.10f, cx - m * 0.17f, cy - m * 0.43f, cx, cy - m * 0.47f);
+                        mainDome.CubicTo(cx + m * 0.17f, cy - m * 0.43f, cx + m * 0.42f, cy - m * 0.10f, cx + m * 0.40f, cy + m * 0.16f);
+                        mainDome.Close();
+                        canvas.DrawPath(mainDome, motifFill);
+                        canvas.DrawPath(mainDome, motifStroke);
+                    }
+                    canvas.DrawLine(cx, cy - m * 0.47f, cx, cy - m * 0.68f, motifStroke);
+                    canvas.DrawCircle(cx, cy - m * 0.70f, m * 0.035f, motifFill);
+                    // Четыре тонких минарета с небольшими куполами.
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        foreach (float offset in new[] { 0.70f, 0.91f })
+                        {
+                            float tx = cx + side * m * offset;
+                            canvas.DrawRect(new SKRect(tx - m * 0.045f, cy - m * 0.02f, tx + m * 0.045f, cy + m * 0.62f), motifFill);
+                            canvas.DrawCircle(tx, cy - m * 0.06f, m * 0.075f, motifFill);
+                            canvas.DrawLine(tx, cy - m * 0.12f, tx, cy - m * 0.22f, motifStroke);
+                        }
+                    }
+                    // Малые купола по сторонам центрального купола.
+                    canvas.DrawCircle(cx - m * 0.48f, cy + m * 0.02f, m * 0.15f, motifFill);
+                    canvas.DrawCircle(cx + m * 0.48f, cy + m * 0.02f, m * 0.15f, motifFill);
+                    canvas.DrawLine(cx - m * 0.98f, cy + m * 0.64f, cx + m * 0.98f, cy + m * 0.64f, motifStroke);
                     break;
             }
 
