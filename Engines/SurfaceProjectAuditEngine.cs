@@ -16,15 +16,20 @@ namespace ExpertNormCAD.Engines
         private static bool HasUsablePointElevation(CadPolylineEntity entity)
         {
             if (!entity.IsSurveyPoint || entity.Points?.Count != 1 || entity.PointZ?.Count != 1) return false;
+            // Do not impose an arbitrary elevation ceiling: valid projects may use
+            // local engineering datums or elevations above 800 m.
             double z = entity.PointZ[0];
-            if (!double.IsFinite(z) || z >= 800.0) return false;
-            return entity.PointZIsExplicit.Count > 0 && entity.PointZIsExplicit[0];
+            return double.IsFinite(z) &&
+                   entity.PointZIsExplicit.Count > 0 && entity.PointZIsExplicit[0];
         }
 
+        // Match the exact imported measurement, consistently with the surface
+        // workspace. Micrometre rounding can falsely match distinct survey points.
         private static (long X, long Y, long Z) PointKey(double x, double y, double z) =>
-            ((long)Math.Round(x * 1_000_000.0),
-             (long)Math.Round(y * 1_000_000.0),
-             (long)Math.Round(z * 1_000_000.0));
+            (Bits(x), Bits(y), Bits(z));
+
+        private static long Bits(double value) =>
+            BitConverter.DoubleToInt64Bits(value == 0d ? 0d : value);
 
         private static bool TrySampleDtm(DsmDtmBuildResult result, double x, double y, out double z)
         {
