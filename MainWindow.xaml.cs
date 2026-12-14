@@ -7876,6 +7876,56 @@ namespace ExpertNormCAD
             };
             panel.Children.Add(sliderOpacity);
 
+            // Навигационный образ 3D Orbit настраивается здесь же, рядом с выбором фоновой картинки.
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Навигация 3D Orbit — внешний образ миниатюры",
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 8, 0, 4)
+            });
+            var cmbOrbitStyle = new ComboBox
+            {
+                Width = 260,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Тадж-Махал (фирменный)", Tag = "TajMahal" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Земля", Tag = "Earth" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Рельефный участок", Tag = "Terrain" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Человек", Tag = "Human" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Компас / минималистичный", Tag = "Compass" });
+            foreach (ComboBoxItem item in cmbOrbitStyle.Items)
+                if (string.Equals(item.Tag as string, cfg.OrbitNavigationStyle, StringComparison.OrdinalIgnoreCase))
+                    cmbOrbitStyle.SelectedItem = item;
+            if (cmbOrbitStyle.SelectedItem == null) cmbOrbitStyle.SelectedIndex = 0;
+            panel.Children.Add(cmbOrbitStyle);
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Размер миниатюры Orbit",
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 4, 0, 2)
+            });
+            var sliderOrbitScale = new Slider
+            {
+                Minimum = 0.75,
+                Maximum = 1.35,
+                Value = Math.Clamp(cfg.OrbitNavigationScale, 0.75, 1.35),
+                Width = 260,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                TickFrequency = 0.05,
+                IsSnapToTickEnabled = false,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            panel.Children.Add(sliderOrbitScale);
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Образ меняет только навигационный индикатор. Камера, координаты и геометрия проекта остаются общими и неизменными.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
             var btnApply = new Button
             {
                 Content = "Применить",
@@ -7891,6 +7941,9 @@ namespace ExpertNormCAD
                 cfg.BackgroundImagePath = pathBox.Text ?? string.Empty;
                 cfg.BackgroundImageAlignment = cmbAlign.SelectedIndex == 0 ? "Left" : cmbAlign.SelectedIndex == 2 ? "Right" : "Center";
                 cfg.BackgroundImageOpacity = sliderOpacity.Value;
+                if (cmbOrbitStyle.SelectedItem is ComboBoxItem orbitItem && orbitItem.Tag is string orbitStyle)
+                    cfg.OrbitNavigationStyle = orbitStyle;
+                cfg.OrbitNavigationScale = sliderOrbitScale.Value;
                 AppSettingsManager.Save();
                 ApplyAppearance();
                 dlg.Close();
