@@ -335,7 +335,7 @@ namespace ExpertNormCAD.Engines
         };
 
         private static string LayerForInternal(VegetationGroup group) => LayerFor(group) + "_ВнутреннееДробление";
-        private static string LayerForSmallReview(VegetationGroup group) => LayerFor(group) + "_ПроверкаМелких";
+        private static string LayerForSmallReview(VegetationGroup group) => "Спутник_Зелень_ПроверкаМелких";
         private static string MaterialForInternal(VegetationGroup group) => MaterialFor(group) + "_ВНУТР";
 
         private static List<(double X, double Y)> Normalize(IEnumerable<(double X, double Y)> source, double ox, double oy)
