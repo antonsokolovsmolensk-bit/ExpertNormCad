@@ -137,13 +137,13 @@ namespace ExpertNormCAD
             content.Children.Add(new TextBlock
             {
                 Text = subGroupName,
-                FontSize = 9,
+                FontSize = 7.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.WhiteSmoke,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(3, 0, 0, 0),
-                MaxWidth = 92,
+                MaxWidth = 62,
                 MaxHeight = 24
             });
             var btn = new Button
@@ -173,19 +173,19 @@ namespace ExpertNormCAD
             content.Children.Add(new TextBlock
             {
                 Text = displayName,
-                FontSize = 7.5,
+                FontSize = 9,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(3, 0, 0, 0),
-                MaxWidth = 62,
+                MaxWidth = 96,
                 MaxHeight = 24
             });
             var btn = new Button
             {
-                Width = 92,
-                Height = 29,
+                Width = 136,
+                Height = 42,
                 Margin = new Thickness(1.5),
                 Padding = new Thickness(2, 1, 2, 1),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
