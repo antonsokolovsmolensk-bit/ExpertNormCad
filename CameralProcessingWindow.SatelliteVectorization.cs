@@ -38,6 +38,21 @@ namespace ExpertNormCAD
             }
         }
 
+        private void FocusSatelliteEntity(CadPolylineEntity entity)
+        {
+            if (entity?.Points == null || entity.Points.Count == 0) return;
+            double minX = entity.Points.Min(p => p.X), maxX = entity.Points.Max(p => p.X);
+            double minY = entity.Points.Min(p => p.Y), maxY = entity.Points.Max(p => p.Y);
+            double spanX = Math.Max(2.0, maxX - minX), spanY = Math.Max(2.0, maxY - minY);
+            double width = Math.Max(100.0, CameralCanvas.ActualWidth);
+            double height = Math.Max(100.0, CameralCanvas.ActualHeight);
+            _zoom = (float)Math.Clamp(Math.Min(width * 0.62 / spanX, height * 0.62 / spanY), 0.08, 80.0);
+            double centerX = (minX + maxX) * 0.5, centerY = (minY + maxY) * 0.5;
+            _panX = (float)(width * 0.5 - centerX * _zoom);
+            _panY = (float)(height * 0.5 + centerY * _zoom);
+            _sceneCacheDirty = true;
+        }
+
         private bool TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)
         {
             minE = minN = maxE = maxN = 0;
@@ -423,10 +438,14 @@ namespace ExpertNormCAD
                 }
                 PushCameralUndoState("Выбор контура для ручной проверки этапа 3");
                 UnderlayVisionGuideEngine.MarkSecondPassGuidesForReview(_project, new[] { entity });
+                // Выбранный элемент всегда показываем: включаем слой этапа 2 и
+                // автоматически центрируем/масштабируем вид на конкретном контуре.
+                if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
+                ApplyCamSatelliteStageVisibility();
                 SetSelectionBatch(new[] { entity }, false);
                 _selectedEnt = entity;
                 _cameralSelectedEntity = entity;
-                _sceneCacheDirty = true;
+                FocusSatelliteEntity(entity);
                 dlg.DialogResult = true;
                 dlg.Close();
             };
