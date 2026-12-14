@@ -28,6 +28,12 @@ namespace ExpertNormCAD.Engines
             public double MainMassAreaSquareMeters { get; set; } = 50.0;
             /// <summary>Visible internal gaps at/above this area are retained as separate polygons.</summary>
             public double MinimumInternalFragmentAreaSquareMeters { get; set; } = 10.0;
+            /// <summary>Maximum gap between major components of the same class that may be bridged by a straight connector.</summary>
+            public double MaximumGapBridgeMeters { get; set; } = 10.0;
+            /// <summary>Only bridge gaps between substantial masses; small isolated objects remain independent.</summary>
+            public double MinimumBridgeMassAreaSquareMeters { get; set; } = 50.0;
+            /// <summary>Width of the connector seam used to make the straight bridge topologically continuous.</summary>
+            public double BridgeConnectorWidthMeters { get; set; } = 0.05;
             /// <summary>Douglas-Peucker tolerance in map units. Zero disables simplification.</summary>
             public double SimplificationToleranceMeters { get; set; } = 0.03;
         }
@@ -54,6 +60,9 @@ namespace ExpertNormCAD.Engines
             if (settings.MinimumDetachedAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MinimumDetachedAreaSquareMeters));
             if (settings.MainMassAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MainMassAreaSquareMeters));
             if (settings.MinimumInternalFragmentAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MinimumInternalFragmentAreaSquareMeters));
+            if (settings.MaximumGapBridgeMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MaximumGapBridgeMeters));
+            if (settings.MinimumBridgeMassAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MinimumBridgeMassAreaSquareMeters));
+            if (settings.BridgeConnectorWidthMeters <= 0) throw new ArgumentOutOfRangeException(nameof(settings.BridgeConnectorWidthMeters));
             if (settings.SimplificationToleranceMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.SimplificationToleranceMeters));
 
             var inputs = sourceContours
@@ -105,6 +114,11 @@ namespace ExpertNormCAD.Engines
                 }
 
                 if (!hasGeometry) continue;
+
+                // Repair short breaks between substantial masses of the SAME semantic class.
+                // A thin straight connector makes the union topologically continuous without
+                // smoothing away the surrounding boundary or joining different vegetation classes.
+                int bridgedGaps = BridgeMajorMassGaps(union, groupInputs, originX, originY, settings);
                 var rings = ExtractRings(union, originX, originY);
                 // Determine nesting depth. Even depths are vegetation islands; odd depths are
                 // internal clearings/fragmentation. A significant internal break is kept as
@@ -173,11 +187,104 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            string message = $"Границы зелени после 4-го прохода: входных контуров {inputs.Count}, итоговых {output.Count}; " +
+            string message = $"Границы зелени: входных контуров {inputs.Count}, итоговых {output.Count}; " +
+                             $"прямых соединений крупных массивов с разрывом до {settings.MaximumGapBridgeMeters:0.##} м: " +
+                             $"{(settings.MaximumGapBridgeMeters > 0 ? "выполнена проверка" : "отключено")}; " +
                              $"отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² удалены: {removedSmall}; " +
                              $"внутренние разрывы от {settings.MinimumInternalFragmentAreaSquareMeters:0.##} м² сохранены отдельными полигонами: {retainedInternal}; " +
                              $"мелкие внутренние разрывы заполнены: {removedInner}. Массивы от {settings.MainMassAreaSquareMeters:0.##} м² формируются единым внешним полигоном.";
             return new BuildResult(output, inputs.Count, output.Count, removedSmall, removedInner, counts, message);
+        }
+
+        private static int BridgeMajorMassGaps(SKPath union, List<CadPolylineEntity> groupInputs,
+            double originX, double originY, Settings settings)
+        {
+            if (settings.MaximumGapBridgeMeters <= 0 || groupInputs.Count < 2) return 0;
+
+            var masses = groupInputs.Select(e => Normalize(e.Points, originX, originY))
+                .Where(p => p.Count >= 3)
+                .Select(p => new
+                {
+                    Points = p,
+                    Area = Math.Abs(SignedArea(p)),
+                    MinX = p.Min(v => v.X), MaxX = p.Max(v => v.X),
+                    MinY = p.Min(v => v.Y), MaxY = p.Max(v => v.Y)
+                })
+                .Where(x => x.Area >= settings.MinimumBridgeMassAreaSquareMeters)
+                .OrderBy(x => x.MinX).ToList();
+
+            int bridged = 0;
+            double maxGap = settings.MaximumGapBridgeMeters;
+            for (int i = 0; i < masses.Count; i++)
+            {
+                var a = masses[i];
+                for (int j = i + 1; j < masses.Count && masses[j].MinX <= a.MaxX + maxGap; j++)
+                {
+                    var b = masses[j];
+                    if (b.MinY > a.MaxY + maxGap || b.MaxY < a.MinY - maxGap) continue;
+                    if (a.MaxX < b.MinX && b.MinX - a.MaxX > maxGap) continue;
+                    if (b.MaxX < a.MinX && a.MinX - b.MaxX > maxGap) continue;
+
+                    var closest = FindClosestBoundaryPoints(a.Points, b.Points);
+                    double dx = closest.B.X - closest.A.X, dy = closest.B.Y - closest.A.Y;
+                    double distance = Math.Sqrt(dx * dx + dy * dy);
+                    if (distance <= 1e-4 || distance > maxGap) continue;
+
+                    double half = settings.BridgeConnectorWidthMeters * 0.5;
+                    double nx = -dy / distance * half, ny = dx / distance * half;
+                    using var connector = new SKPath { FillType = SKPathFillType.Winding };
+                    connector.MoveTo((float)(closest.A.X + nx), (float)(closest.A.Y + ny));
+                    connector.LineTo((float)(closest.B.X + nx), (float)(closest.B.Y + ny));
+                    connector.LineTo((float)(closest.B.X - nx), (float)(closest.B.Y - ny));
+                    connector.LineTo((float)(closest.A.X - nx), (float)(closest.A.Y - ny));
+                    connector.Close();
+
+                    using var merged = new SKPath();
+                    if (union.Op(connector, SKPathOp.Union, merged))
+                    {
+                        union.Reset();
+                        union.AddPath(merged);
+                        bridged++;
+                    }
+                }
+            }
+            return bridged;
+        }
+
+        private static ((double X, double Y) A, (double X, double Y) B) FindClosestBoundaryPoints(
+            List<(double X, double Y)> a, List<(double X, double Y)> b)
+        {
+            double best = double.PositiveInfinity;
+            (double X, double Y) bestA = default, bestB = default;
+            for (int i = 0; i < a.Count; i++)
+            {
+                var p = a[i];
+                for (int j = 0; j < b.Count; j++)
+                {
+                    var q = ClosestPointOnSegment(p, b[j], b[(j + 1) % b.Count]);
+                    Update(p, q);
+                    var r = ClosestPointOnSegment(b[j], a[i], a[(i + 1) % a.Count]);
+                    Update(r, b[j]);
+                }
+            }
+            return (bestA, bestB);
+
+            void Update((double X, double Y) p, (double X, double Y) q)
+            {
+                double dx = q.X - p.X, dy = q.Y - p.Y;
+                double d = dx * dx + dy * dy;
+                if (d < best) { best = d; bestA = p; bestB = q; }
+            }
+        }
+
+        private static (double X, double Y) ClosestPointOnSegment(
+            (double X, double Y) p, (double X, double Y) a, (double X, double Y) b)
+        {
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            double length2 = dx * dx + dy * dy;
+            if (length2 <= 1e-16) return a;
+            double t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / length2, 0.0, 1.0);
+            return (a.X + t * dx, a.Y + t * dy);
         }
 
         /// <summary>Marks a generated vegetation polygon as protected from later vectorization/classification.</summary>
