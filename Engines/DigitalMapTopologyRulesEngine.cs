@@ -94,8 +94,7 @@ namespace ExpertNormCAD.Engines
             // к подпорным стенкам (<= 1.8 м), бордюрам (<= 2.5 м) или нижним отметкам
             SnapAllNearbyNodesAndSlopes(project);
 
-            // Шаг 9. Гарантируем, что у каждого объекта в каждой вершине прописана реальная высота Z
-            // (с пикета или интерполяцией по рельефу)
+            // Шаг 9. Заполняем Z только при наличии локальной полевой опоры; неизвестные высоты остаются NaN.
             EnsureAllEntitiesHaveElevationZ(project);
 
             project.RebuildLayerStatesFromEntities();
@@ -750,7 +749,7 @@ namespace ExpertNormCAD.Engines
             return (stretched, stairsAttached);
         }
 
-        /// <summary>Гарантирует, что у каждой вершины каждого объекта есть реальная высота Z.</summary>
+        /// <summary>Дополняет отсутствующие Z только по локальным полевым данным; неизвестные отметки не подменяются нулём.</summary>
         /// <summary>
         /// 1) Стягивает любые примыкания и близкие концы/узлы в радиусе &lt;= 0.30 м в одну общую точку;
         /// 2) Дотягивает концы откосов до подпорной стенки (&lt;= 1.8 м) или нижнего бордюра/точки (&lt;= 2.5 м).
@@ -828,7 +827,7 @@ namespace ExpertNormCAD.Engines
                 .Where(p => double.IsFinite(p.Z) && Math.Abs(p.Z) < 1000.0)
                 .ToList();
 
-            foreach (var slope in autoEntities.Where(e => e.Material is "31200010" or "ПОДОШ"))
+            foreach (var slope in autoEntities.Where(e => SmartGeometryEngine.NormalizeCode(e.Material) == "SLOPE"))
             {
                 int[] ends = { 0, slope.Points.Count - 1 };
                 foreach (int idx in ends)
