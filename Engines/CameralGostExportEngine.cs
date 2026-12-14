@@ -96,19 +96,20 @@ namespace ExpertNormCAD.Engines
                 entitiesToExport.Add(ent);
             }
 
-            var layerMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["0"] = "0" };
-            var layerColorMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["0"] = 7 };
+            var layerMap = new Dictionary<CadPolylineEntity, string>();
+            var layerColorMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var layerDashedMap = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var ent in entitiesToExport)
             {
-                string rawLayer = string.IsNullOrWhiteSpace(ent.LayerName) ? "0" : ent.LayerName;
-                string cleanLyr = SanitizeDxfSymbolName(rawLayer);
-                layerMap[rawLayer] = cleanLyr;
-
+                string sourceLayer = string.IsNullOrWhiteSpace(ent.LayerName) ? "0" : ent.LayerName;
                 var obj = CameralClassifierEngineV2.FindByCode(ent.Material);
-                bool isProj = ent.WorkStatus == EngineeringWorkStatus.Projected || rawLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase);
-                int aci = isProj ? 1 : (obj != null ? HexToNearestAcadColor(obj.HexColor) : ResolveAcadColorIndex(rawLayer));
+                string exportLayer = ResolveDxfLayerName(ent, obj, sourceLayer);
+                string cleanLyr = SanitizeDxfSymbolName(exportLayer);
+                layerMap[ent] = cleanLyr;
+
+                bool isProj = ent.WorkStatus == EngineeringWorkStatus.Projected || exportLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase);
+                int aci = isProj ? 1 : (obj != null ? HexToNearestAcadColor(obj.HexColor) : ResolveAcadColorIndex(exportLayer));
                 layerColorMap[cleanLyr] = aci;
                 if (obj?.IsDashed == true) layerDashedMap[cleanLyr] = true;
             }
@@ -188,7 +189,7 @@ namespace ExpertNormCAD.Engines
             {
                 var obj = CameralClassifierEngineV2.FindByCode(ent.Material);
                 string rawLayer = string.IsNullOrWhiteSpace(ent.LayerName) ? "0" : ent.LayerName;
-                string layer = layerMap.TryGetValue(rawLayer, out var mapped) ? mapped : SanitizeDxfSymbolName(rawLayer);
+                string layer = layerMap.TryGetValue(ent, out var mapped) ? mapped : SanitizeDxfSymbolName(rawLayer);
 
                 bool isProj = ent.WorkStatus == EngineeringWorkStatus.Projected || rawLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase);
                 int aci = isProj ? 1 : (obj != null ? HexToNearestAcadColor(obj.HexColor) : ResolveAcadColorIndex(rawLayer));
@@ -326,6 +327,14 @@ namespace ExpertNormCAD.Engines
             }
 
             return $"Экспорт в DXF с оформлением ГОСТ выполнен ({exportedCount} объектов): {dxfPath}";
+        }
+
+        private static string ResolveDxfLayerName(CadPolylineEntity entity, ObjClassifierItem? item, string sourceLayer)
+        {
+            string layer = !string.IsNullOrWhiteSpace(item?.LayerName) ? item.LayerName : sourceLayer;
+            if (entity.WorkStatus == EngineeringWorkStatus.Projected && !layer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase))
+                layer += "_Проект";
+            return string.IsNullOrWhiteSpace(layer) ? "0" : layer;
         }
 
         private static string BuildDxfHandle(CadPolylineEntity entity)
