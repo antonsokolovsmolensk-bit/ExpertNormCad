@@ -320,7 +320,8 @@ namespace ExpertNormCAD.Engines
         /// Привязка наземной модели к чертежу: сначала по GPS камер (если он есть у кадров),
         /// затем уточнение по опорным точкам съёмки (люки, углы, бордюры) медианой остатков.
         /// </summary>
-        private static (bool Ok, string Message, int Registered, int Points) TieSessionToDrawing(\n            GroundSession session, string txtDir, IReadOnlyDictionary<string, FieldMediaItem> imageToSource)
+        private static (bool Ok, string Message, int Registered, int Points) TieSessionToDrawing(
+            GroundSession session, string txtDir, IReadOnlyDictionary<string, FieldMediaItem> imageToSource)
         {
             string imgsFile = Path.Combine(txtDir, "images.txt");
             string ptsFile = Path.Combine(txtDir, "points3D.txt");
