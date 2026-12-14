@@ -106,7 +106,7 @@ namespace ExpertNormCAD
                 _floatingPalette = new CameralToolPaletteWindow { Owner = this };
                 var workArea = SystemParameters.WorkArea;
                 _floatingPalette.Left = Math.Max(workArea.Left, Math.Min(this.Left + 24, workArea.Right - 420));
-                _floatingPalette.Top = Math.Max(workArea.Top, Math.Min(this.Top + this.ActualHeight - 190, workArea.Bottom - 190));
+                _floatingPalette.Top = Math.Max(workArea.Top, Math.Min(this.Top + this.ActualHeight - 220, workArea.Bottom - 220));
                 _floatingPalette.ToolSelected += OnFloatingToolSelected;
                 _floatingPalette.MenuCommandTriggered += OnFloatingMenuCommand;
                 _floatingPalette.Show();
