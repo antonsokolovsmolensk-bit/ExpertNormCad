@@ -38,7 +38,8 @@ namespace ExpertNormCAD.Engines
             var includedNames = new HashSet<string>(includedFiles.Select(Path.GetFileName).Where(v => !string.IsNullOrWhiteSpace(v))!, StringComparer.OrdinalIgnoreCase);
             bool SourceIncluded(string? source) => includedFiles.Count == 0 || string.IsNullOrWhiteSpace(source) ||
                 includedFiles.Contains(source) || includedNames.Contains(Path.GetFileName(source));
-            var entities = project.CadEntities.Where(e => e.IsVisible && e.Points.Count > 0 &&
+            int invalidGeometrySkipped = project.CadEntities.Count(e => e.IsVisible && e.Points.Count > 0 && e.Points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y)));
+            var entities = project.CadEntities.Where(e => e.IsVisible && e.Points.Count > 0 && e.Points.All(p => double.IsFinite(p.X) && double.IsFinite(p.Y)) &&
                 (visibleLayers.Count == 0 || visibleLayers.Contains(e.LayerName) || e.IsUserEdited) &&
                 (SourceIncluded(e.SourceFileName) || e.IsUserEdited)).ToList();
             var labels = project.TextLabels.Where(t => t.IsVisible && !string.IsNullOrWhiteSpace(t.Text) &&
@@ -157,7 +158,7 @@ namespace ExpertNormCAD.Engines
             zWriter.Flush();
             string metadataPath = Path.ChangeExtension(mifPath, ".metadata.xml");
             WriteMetadataXml(metadataPath, project, count, ValidateExchange(project), zPath);
-            return $"MapInfo MIF/MID экспортирован: {count} объектов. Файлы: {mifPath}, {midPath}, {zPath} и {metadataPath}. " +
+            return $"MapInfo MIF/MID экспортирован: {count} объектов; пропущено объектов с некорректными XY: {invalidGeometrySkipped}. Файлы: {mifPath}, {midPath}, {zPath} и {metadataPath}. " +
                    (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
                        ? "Внимание: система координат не задана — записаны плоские координаты в метрах (NonEarth); геопривязка не подтверждена."
                        : "Система координат сохранена без преобразования.");
