@@ -490,7 +490,7 @@ namespace ExpertNormCAD.Engines
             int added = 0;
             int matchedSurveyPoints = 0;
             int contoursSeen = 0;
-            int smallContoursRetained = 0;
+            int smallContoursFiltered = 0;
             double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
@@ -527,10 +527,15 @@ namespace ExpertNormCAD.Engines
                 {
                     contoursSeen++;
                     if (contour.Length < 3) continue;
-                    bool isSmallContour = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2 < 0.25;
+                    double contourAreaM2 = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2;
+                    if (contourAreaM2 < 0.25)
+                    {
+                        // Микрофрагменты остаются в исходном растре, но не материализуются
+                        // в сотни тысяч тяжёлых CAD-полилиний. Полевые точки и растр не меняются.
+                        smallContoursFiltered++;
+                        continue;
+                    }
 
-                    // Небольшое упрощение в пикселях. Фрагменты любого размера сохраняются;
-                    // площадь менее 0,25 м² только учитывается в отчёте, но не служит причиной удаления.
                     var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
                     if (approx.Length < 3) approx = contour;
 
@@ -589,7 +594,7 @@ namespace ExpertNormCAD.Engines
 
                     project.CadEntities.Add(ent);
                     added++;
-                    if (isSmallContour) smallContoursRetained++;
+
                 }
             }
 
@@ -599,7 +604,7 @@ namespace ExpertNormCAD.Engines
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"кандидатов {added}; привязано вершин к полевым точкам {matchedSurveyPoints}; " +
                 $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
-                $"фрагментов менее 0,25 м² сохранено {smallContoursRetained}; прозрачных пикселей мозаики исключено {transparentPixels}.";
+                $"микрофрагментов менее 0,25 м² пропущено {smallContoursFiltered}; прозрачных пикселей мозаики исключено {transparentPixels}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, matchedSurveyPoints, 0, 0, summary);
         }
@@ -909,7 +914,14 @@ namespace ExpertNormCAD.Engines
                 {
                     contoursSeen++;
                     if (contour.Length < 3) continue;
-                    bool isSmallContour = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2 < 0.25;
+                    double contourAreaM2 = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2;
+                    if (contourAreaM2 < 0.25)
+                    {
+                        // Микрофрагменты не создают очередь из сотен тысяч ручных задач;
+                        // первый проход и исходный растр остаются неизменными.
+                        smallContoursFiltered++;
+                        continue;
+                    }
                     var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
                     if (approx.Length < 3) approx = contour;
                     var poly = new List<Point2D>(approx.Length + 1);
@@ -961,7 +973,7 @@ namespace ExpertNormCAD.Engines
                 $"исключено оператором: {manualExclusions.Count}; автоматически исключено вероятной зелени: {autoGreenExclusions.Count} " +
                 $"(всего масок первого уровня {exclusions.Count}, {manualExcludedPixels:N0} пикселей); " +
                 $"прозрачных пикселей мозаики пропущено: {transparentPixels:N0}; " +
-                $"фрагментов менее 0,25 м² сохранено: {smallContoursRetained:N0}; " +
+                $"микрофрагментов менее 0,25 м² пропущено: {smallContoursFiltered:N0}; " +
                 $"общая маска исключений {excludedPixels:N0} пикселей; исходный растр сохранён; " +
                 $"просмотрено контуров {contoursSeen}. Классификация выполнена по каждому исходному пикселю; уменьшенная выборка используется только для обучения цветовых центров. Это связные цветовые фрагменты, а не число готовых объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
