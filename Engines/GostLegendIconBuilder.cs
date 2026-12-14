@@ -27,7 +27,7 @@ namespace ExpertNormCAD.Engines
                 root.Contains("раст") ? "#4ADE80" :
                 root.Contains("границ") ? "#E879F9" : "#60A5FA"));
 
-            void Add(Shape shape, double x, double y)
+            void Add(UIElement shape, double x, double y)
             {
                 Canvas.SetLeft(shape, x); Canvas.SetTop(shape, y); c.Children.Add(shape);
             }
@@ -65,8 +65,8 @@ namespace ExpertNormCAD.Engines
                 Rect(1, 10, 5, 9, true); Rect(7, 5, 6, 14, true); Rect(14, 8, 5, 11, true);
                 for (int x = 3; x <= 16; x += 5)
                 {
-                    Line(x, 8, x, 8, 1.4);
-                    Line(x, 12, x, 12, 1.4);
+                    Rect(x, 8, 1.4, 1.4, true);
+                    Rect(x, 12, 1.4, 1.4, true);
                 }
                 Line(0, 19, 20, 19, 1.2);
             }
