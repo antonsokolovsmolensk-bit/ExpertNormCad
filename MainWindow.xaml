@@ -531,7 +531,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <ComboBox x:Name="Cmb3DPalette" Width="112" Height="22" FontSize="11" Margin="0,0,5,0" SelectionChanged="Cmb3DPalette_SelectionChanged">
                                         <ComboBoxItem Content="Инженерный макет" Tag="Maket" IsSelected="True"/>
                                         <ComboBoxItem Content="Строгий CAD" Tag="Cad"/>
-                                        <ComboBoxItem Content="Космос (Текстура)" Tag="Satellite"/>
+                                        <ComboBoxItem Content="Ортофото / спутник (текстура)" Tag="Satellite"/>
                                     </ComboBox>
                                     <TextBlock Text="Грунт:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
                                     <Slider x:Name="Slider3DGroundAlpha" Minimum="30" Maximum="255" Value="215" Width="55" VerticalAlignment="Center" Margin="0,0,5,0" ToolTip="Прозрачность земли (Рентген сетей)" ValueChanged="Slider3DGroundAlpha_ValueChanged"/>
