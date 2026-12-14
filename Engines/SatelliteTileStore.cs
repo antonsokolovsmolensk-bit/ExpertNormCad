@@ -123,7 +123,7 @@ namespace ExpertNormCAD.Engines
 
         private static void ValidateZoom(int zoom)
         {
-            if (zoom < 0 || zoom > 21) throw new ArgumentOutOfRangeException(nameof(zoom));
+            if (zoom < 0 || zoom > 23) throw new ArgumentOutOfRangeException(nameof(zoom), "Допустимый уровень: 0–23.");
         }
     }
 }
