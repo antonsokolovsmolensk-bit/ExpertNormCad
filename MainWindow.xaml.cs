@@ -10325,7 +10325,11 @@ namespace ExpertNormCAD
             using var gridFill = new SKPaint { Color = new SKColor(28, 35, 46, _groundAlpha3D), Style = SKPaintStyle.Fill, IsAntialias = true };
 
             using var surfacePath = new SKPath();
-            if (displayTin != null && displayTin.TriangleCount > 0)
+            if (displayTin != null && displayTin.TriangleCount > 0 && _showHypsometric && _palette3D != "Satellite")
+            {
+                DrawHypsometricTin(canvas, displayTin, _baseElevationZ, _groundAlpha3D, false);
+            }
+            else if (displayTin != null && displayTin.TriangleCount > 0)
             {
                 var tinPoints = displayTin.Points;
                 var triangleIndices = displayTin.TriangleIndices;
