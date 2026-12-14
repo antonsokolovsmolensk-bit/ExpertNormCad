@@ -131,7 +131,9 @@ namespace ExpertNormCAD.Engines
                 // GitHub /releases/latest исключает prerelease. Нам нужны и проверочные релизы,
                 // иначе 1.09-rc1 опубликован, но приложение его никогда не увидит.
                 JsonElement release = releases.EnumerateArray().FirstOrDefault(x =>
-                    (!x.TryGetProperty("draft", out var draftEl) || !draftEl.GetBoolean()));
+                    (!x.TryGetProperty("draft", out var draftEl) || !draftEl.GetBoolean()) &&
+                    (!x.TryGetProperty("tag_name", out var tagEl) ||
+                     !(tagEl.GetString() ?? string.Empty).StartsWith("control-", StringComparison.OrdinalIgnoreCase)));
                 if (release.ValueKind == JsonValueKind.Undefined)
                     return (false, null, "На GitHub пока нет опубликованных релизов ExpertNormCAD.");
 
