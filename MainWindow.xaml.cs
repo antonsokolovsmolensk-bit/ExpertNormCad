@@ -59,6 +59,7 @@ namespace ExpertNormCAD
         private enum CanvasToolMode { None, DrawPolyline, EditNodes, SetBoundaryPolygon, TrimEntity, BoxSelect, LassoSelect }
         private CanvasToolMode _toolMode = CanvasToolMode.None;
         private readonly List<(double X, double Y)> _draftPoints = new();
+        private bool _isStage3ManualDrawMode;
         private (double X, double Y) _currentMouseWorld;
         private int _draggedVertexIndex = -1;
         private (double X, double Y, string SnapType)? _activeSnapPoint;
@@ -735,6 +736,397 @@ namespace ExpertNormCAD
             CadCanvas?.InvalidateVisual();
             TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен в 0.00 м.";
         }
+
+        private async void BtnDownloadSatelliteArea_Click(object sender, RoutedEventArgs e)
+        {
+            if (_project.ProjectBoundaryPolygon == null || _project.ProjectBoundaryPolygon.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница». Нужен замкнутый контур минимум из трёх точек.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int zoom = 21;
+            if (CmbSatelliteDownloadZoom.SelectedItem is ComboBoxItem levelItem &&
+                int.TryParse(levelItem.Tag?.ToString(), out int selectedZoom))
+                zoom = selectedZoom;
+
+            var wgs = _project.ProjectBoundaryPolygon
+                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.X, p.Y))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878)
+                .ToList();
+
+            if (wgs.Count < 3)
+            {
+                MessageBox.Show(this, "Не удалось преобразовать границу проекта в WGS-84.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            double minLat = wgs.Min(p => p.Lat), maxLat = wgs.Max(p => p.Lat);
+            double minLon = wgs.Min(p => p.Lon), maxLon = wgs.Max(p => p.Lon);
+
+            BtnDownloadSatelliteArea.IsEnabled = false;
+            CmbSatelliteProvider.IsEnabled = false;
+            CmbSatelliteDownloadZoom.IsEnabled = false;
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.Minimum = 0;
+            OverlayProgressBar.Maximum = 1;
+            OverlayProgressBar.Value = 0;
+            TxtOverlayTitle.Text = $"Подготовка полной области Z{zoom}";
+            TxtOverlayDetail.Text = $"Источник: {GeoAndRasterEngine.CurrentProvider}. Рассчитываем все тайлы границы проекта...";
+
+            try
+            {
+                var progress = new Progress<SatelliteRegionDownloadProgress>(p =>
+                {
+                    OverlayProgressBar.Maximum = Math.Max(1, p.TotalTiles);
+                    OverlayProgressBar.Value = p.CompletedTiles;
+                    TxtOverlayTitle.Text = $"Загрузка спутниковых тайлов Z{p.Zoom}: {p.CompletedTiles:N0}/{p.TotalTiles:N0}";
+                    TxtOverlayDetail.Text = $"Доступно: {p.AvailableTiles:N0}; не получено: {p.FailedTiles:N0}. Источник: {GeoAndRasterEngine.CurrentProvider}.";
+                });
+
+                var result = await GeoAndRasterEngine.DownloadSatelliteRegionAsync(
+                    minLat, minLon, maxLat, maxLon, zoom, progress);
+
+                TxtStatus.Text = $"Область Z{result.Zoom}: получено {result.AvailableTiles:N0} из {result.TotalTiles:N0} тайлов; " +
+                                 $"не получено {result.FailedTiles:N0}. Манифест: {result.ManifestPath}";
+                if (result.FailedTiles > 0)
+                    MessageBox.Show(this,
+                        $"Загрузка завершена не полностью.\nПолучено: {result.AvailableTiles:N0} из {result.TotalTiles:N0}.\n" +
+                        $"Отсутствуют/недоступны: {result.FailedTiles:N0}.\n\nСписок всех тайлов сохранён в манифесте:\n{result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(this,
+                        $"Полная область Z{result.Zoom} загружена.\nТайлов: {result.AvailableTiles:N0}.\n\n" +
+                        $"Кэш: {result.CacheDirectory}\nМанифест: {result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                CadCanvas?.InvalidateVisual();
+            }
+            catch (OperationCanceledException)
+            {
+                TxtStatus.Text = "Загрузка спутниковой области отменена.";
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка загрузки спутниковой области: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Ошибка загрузки спутниковой области",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                CmbSatelliteProvider.IsEnabled = true;
+                CmbSatelliteDownloadZoom.IsEnabled = true;
+                BtnDownloadSatelliteArea.IsEnabled = true;
+            }
+        }
+
+        private void BtnVectorizeSatelliteArea_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Векторизация спутника", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+
+            try
+            {
+                if (CameralVisionEngine.SurveyPoints.Count == 0)
+                    CameralVisionEngine.ExtractPointsFromProject(_project);
+
+                var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                    minE, minN, maxE, maxN, _project,
+                    CameralVisionEngine.SurveyPoints,
+                    GeoAndRasterEngine.Msk25ToWgs84);
+
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+
+                if (result.ContoursDetected == 0)
+                    MessageBox.Show(this, result.Summary, "Векторизация спутника",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                else
+                    MessageBox.Show(this,
+                        $"По локальному спутниковому кэшу создано кандидатов: {result.ContoursDetected}.\n" +
+                        $"Использован уровень: Z{result.UsedZoom}.\n" +
+                        "Контуры оставлены во временном слое для просмотра; автоматическое принятие и шумоподавление не выполняются.",
+                        "Векторизация спутника", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка векторизации спутника",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnRegisterNoiseExclusions_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            int registered = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, selected);
+            if (registered == 0)
+            {
+                MessageBox.Show(this,
+                    "Выделите контуры первого прохода (временные или принятые RASTER_RAW_CONTOUR), которые подтверждены как всплески/шум. Реальные объекты не отмечайте.",
+                    "Исключения первого уровня", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            TxtStatus.Text = $"Для второго уровня сохранено исключений первого прохода: {registered}. Исходные контуры оставлены в проекте.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnRestoreNoiseExclusions_Click(object sender, RoutedEventArgs e)
+        {
+            int restored = UnderlayVisionGuideEngine.RestoreFirstPassNoiseExclusions(_project);
+            TxtStatus.Text = restored > 0
+                ? $"Отменено исключений первого уровня: {restored}. Исходные контуры снова доступны обычному отображению."
+                : "Нет помеченных исключений первого уровня для восстановления.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnSecondPassSatellite_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Второй уровень", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+
+            try
+            {
+                var result = UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+                MessageBox.Show(this,
+                    result.Summary + "\\n\\nПервый проход повторно не запускался. Если шумовые области были подтверждены, их маска исключила эти пиксели и при обучении кластеров, и перед поиском контуров. При отсутствии исключений второй проход обработал весь растр. Исходные контуры и спутниковые тайлы сохранены.",
+                    "Второй уровень", MessageBoxButton.OK,
+                    result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка второго уровня",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnStage4Vegetation_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Четвёртый этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+            try
+            {
+                PushUndo("Поиск кандидатов растительности — этап 4");
+                var result = UnderlayVisionGuideEngine.ExtractVegetationCandidatesFromFirstPassCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+                MessageBox.Show(this,
+                    result.Summary + "\\n\\nЭтап 4 не удаляет контуры первого прохода и не меняет принятую геометрию этапов 2/3. Найденные зоны — только кандидаты растительности; проверьте и подтвердите их вручную.",
+                    "Четвёртый этап 2D", MessageBoxButton.OK,
+                    result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка четвёртого этапа",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnConfirmVegetation_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+            if (selected.Count == 0)
+            {
+                MessageBox.Show(this, "Выделите кандидатов растительности, которые проверены и готовы к принятию.",
+                    "Подтверждение зелени", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Подтверждение зелёных зон этапа 4");
+            int confirmed = UnderlayVisionGuideEngine.ConfirmStage4VegetationCandidates(_project, selected);
+            TxtStatus.Text = confirmed > 0
+                ? $"Подтверждено зелёных зон 2D: {confirmed}. Исходные контуры первого прохода сохранены."
+                : "В выделении нет временных кандидатов растительности четвёртого этапа.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnStage3Review_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            if (selected.Count == 0)
+            {
+                var pending = _project.CadEntities
+                    .Where(e => string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                                ((e.FieldSemantics ?? string.Empty).Contains("STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal) ||
+                                 (e.FieldSemantics ?? string.Empty).Contains("STAGE3=MANUAL_REVIEW", StringComparison.Ordinal)))
+                    .ToList();
+                if (pending.Count == 0)
+                {
+                    MessageBox.Show(this,
+                        "Очередь проверки пуста. Сначала выполните второй проход по спутниковому растру.",
+                        "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var reviewWindow = new Window
+                {
+                    Title = "Очередь ручной проверки — 2D-векторизация",
+                    Width = 620,
+                    Height = 480,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Owner = this,
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                    Foreground = System.Windows.Media.Brushes.White
+                };
+                var root = new DockPanel { Margin = new Thickness(12) };
+                var list = new ListBox
+                {
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 36, 48)),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 65, 81))
+                };
+                for (int i = 0; i < pending.Count; i++)
+                {
+                    var ent = pending[i];
+                    string semantics = ent.FieldSemantics ?? string.Empty;
+                    string cluster = semantics.Contains("CLUSTER=", StringComparison.Ordinal)
+                        ? semantics.Substring(semantics.IndexOf("CLUSTER=", StringComparison.Ordinal))
+                            .Split('|')[0]
+                        : "кластер не указан";
+                    list.Items.Add(new ListBoxItem
+                    {
+                        Tag = ent,
+                        Padding = new Thickness(8),
+                        Content = $"{i + 1}. {ent.NetworkType} | вершин: {ent.Points.Count} | {cluster}"
+                    });
+                }
+
+                var selectButton = new Button
+                {
+                    Content = "Выбрать контур и перейти к доводке",
+                    Padding = new Thickness(12, 7, 12, 7),
+                    Margin = new Thickness(0, 8, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Background = System.Windows.Media.Brushes.SeaGreen,
+                    Foreground = System.Windows.Media.Brushes.White,
+                    FontWeight = FontWeights.SemiBold
+                };
+                selectButton.Click += (_, _) =>
+                {
+                    if (list.SelectedItem is not ListBoxItem item || item.Tag is not CadPolylineEntity entity)
+                    {
+                        MessageBox.Show(reviewWindow, "Выберите контур из очереди.", "Проверка 2D",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    _selectedEntity = entity;
+                    _selectionSet.Clear();
+                    _selectionSet.Add(entity);
+                    ShowEntityBanner(entity);
+                    CadCanvas?.InvalidateVisual();
+                    reviewWindow.DialogResult = true;
+                    reviewWindow.Close();
+                };
+                DockPanel.SetDock(selectButton, Dock.Bottom);
+                root.Children.Add(selectButton);
+                root.Children.Add(list);
+                reviewWindow.Content = root;
+                if (reviewWindow.ShowDialog() == true)
+                    BtnStage3Review_Click(sender, e);
+                return;
+            }
+
+            PushUndo("Отметить контуры второго прохода для проверки");
+            int marked = UnderlayVisionGuideEngine.MarkSecondPassGuidesForReview(_project, selected);
+            if (marked == 0)
+            {
+                MessageBox.Show(this,
+                    "В выделении нет кандидатов второго прохода. Третий этап принимает контуры RASTER_STAGE2_RAW_CONTOUR.",
+                    "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            _toolMode = CanvasToolMode.EditNodes;
+            _draggedVertexIndex = -1;
+            _activeSnapPoint = null;
+            if (BtnToggleNodeEdit != null) BtnToggleNodeEdit.Content = "🧲 Узлы: ВКЛ";
+            TxtStatus.Text =
+                $"Для ручной проверки отмечено контуров: {marked}. " +
+                "Используйте «Узлы» для правки вершин, «Обрезку» для снятия крайнего сегмента, " +
+                "«Ручной 2D-контур» для дорисовки закрытых помехами участков. Новая геометрия остаётся в 2D и не запускает CMM.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnDrawStage3Contour_Click(object sender, RoutedEventArgs e)
+        {
+            _draftPoints.Clear();
+            _isStage3ManualDrawMode = true;
+            _toolMode = CanvasToolMode.DrawPolyline;
+            TxtStatus.Text =
+                "Ручная 2D-дорисовка этапа 3: кликайте по узлам контура; правый клик завершает линию. " +
+                "Создаётся отдельная 2D-геометрия, не проектная трасса и не 3D/CMM.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnConfirmStage2_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            if (selected.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Выделите контуры второго прохода, которые вы уже проверили и довели вручную.",
+                    "Подтверждение 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Подтверждение проверенных контуров второго прохода");
+            int confirmed = UnderlayVisionGuideEngine.ConfirmSecondPassGuides(_project, selected);
+            TxtStatus.Text = confirmed > 0
+                ? $"Подтверждено проверенных 2D-контуров: {confirmed}. Геометрия сохранена отдельно от исходного первого прохода."
+                : "В выделении нет подходящих контуров второго прохода.";
+            CadCanvas?.InvalidateVisual();
+        }
+
 
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
         {
