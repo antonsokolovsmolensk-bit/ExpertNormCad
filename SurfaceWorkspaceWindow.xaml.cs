@@ -428,11 +428,20 @@ namespace ExpertNormCAD
         private static string Describe(SurfaceRaster? raster)
         {
             if (raster == null) return "нет";
-            var valid = raster.Values.Cast<double>()
-                .Where(z => double.IsFinite(z) && z != raster.NoDataValue).ToList();
+            // Не материализуем миллионы ячеек в List<double>: это удваивало
+            // пиковую память при выводе сводки крупных DSM/DTM.
+            double minZ = double.PositiveInfinity, maxZ = double.NegativeInfinity;
+            long validCount = 0;
+            foreach (double z in raster.Values)
+            {
+                if (!double.IsFinite(z) || z == raster.NoDataValue) continue;
+                if (z < minZ) minZ = z;
+                if (z > maxZ) maxZ = z;
+                validCount++;
+            }
             double maxX = raster.XllCorner + raster.Columns * raster.CellSize;
             double maxY = raster.YllCorner + raster.Rows * raster.CellSize;
-            string zRange = valid.Count == 0 ? "Z: нет данных" : $"Z {valid.Min():F3}…{valid.Max():F3} м";
+            string zRange = validCount == 0 ? "Z: нет данных" : $"Z {minZ:F3}…{maxZ:F3} м";
             return $"{raster.Columns}×{raster.Rows}; X {raster.XllCorner:F3}…{maxX:F3}; " +
                    $"Y {raster.YllCorner:F3}…{maxY:F3}; {zRange}; шаг {raster.CellSize:G} м";
         }
