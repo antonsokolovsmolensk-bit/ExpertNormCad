@@ -991,13 +991,14 @@ namespace ExpertNormCAD.Parsers
         {
             try
             {
+                if (ExpertNormCAD.Engines.FastDxfReader.IsBinaryDxf(path)) return;
                 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
                 var byHandle = project.CadEntities.Skip(startIndex)
                     .Where(e => !string.IsNullOrWhiteSpace(e.HandleId))
                     .GroupBy(e => e.HandleId, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
                 if (byHandle.Count == 0) return;
-                var lines = File.ReadAllLines(path, Encoding.GetEncoding(1251));
+                using var reader = new StreamReader(path, Encoding.GetEncoding(1251), true);
                 string handle = string.Empty;
                 bool inApp = false;
                 var data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1024,10 +1025,13 @@ namespace ExpertNormCAD.Parsers
                     }
                     handle = string.Empty; inApp = false; data.Clear();
                 }
-                for (int i = 0; i + 1 < lines.Length; i += 2)
+                string? codeLine;
+                while ((codeLine = reader.ReadLine()) != null)
                 {
-                    if (!int.TryParse(lines[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int code)) continue;
-                    string value = lines[i + 1].Trim();
+                    string? valueLine = reader.ReadLine();
+                    if (valueLine == null) break;
+                    if (!int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int code)) continue;
+                    string value = valueLine.Trim();
                     if (code == 0) { Apply(); }
                     else if (code == 5) handle = value;
                     else if (code == 1001) inApp = value.Equals("EXPERTNORMCAD", StringComparison.OrdinalIgnoreCase);
