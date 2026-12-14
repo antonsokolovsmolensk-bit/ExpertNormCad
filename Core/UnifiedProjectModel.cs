@@ -77,6 +77,9 @@ namespace ExpertNormCAD.Core
         public int MapScaleDenominator { get; set; } = 500;
         /// <summary>Высота сечения рельефа в метрах; 0 означает не задано.</summary>
         public double ContourIntervalMeters { get; set; } = 0.0;
+        public string SurveyDate { get; set; } = string.Empty;
+        public string SurveyMethod { get; set; } = string.Empty;
+        public string SurveyOrganization { get; set; } = string.Empty;
         public string ServerSyncFolder { get; set; } = string.Empty;
         public string Region { get; set; } = "г. Владивосток / Приморский край";
         public double FrostDepthMeters { get; set; } = 1.65;
@@ -262,6 +265,11 @@ namespace ExpertNormCAD.Core
 
         public string Material { get; set; } = string.Empty;
         public string HandleId { get; set; } = string.Empty;
+        /// <summary>Внешний код объекта из импортированной ГИС/САПР; не подменяет Material.</summary>
+        public string ExternalCode { get; set; } = string.Empty;
+        public string ExternalCodeSystem { get; set; } = string.Empty;
+        public string NormativeSymbolNumber { get; set; } = string.Empty;
+        public string NormativeSource { get; set; } = string.Empty;
         /// <summary>True only for a source CAD POINT entity; excludes one-vertex helper geometry from DTM/DSM.</summary>
         public bool IsSurveyPoint { get; set; }
         public string LayerName { get; set; } = string.Empty;
