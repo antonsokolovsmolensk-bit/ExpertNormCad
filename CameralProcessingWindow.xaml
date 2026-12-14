@@ -69,11 +69,11 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Content="⇄ Панель" Click="BtnToggleSidebarSide_Click" Background="#334155" Foreground="White" FontSize="11" Padding="6,2" Margin="0,0,4,0" ToolTip="Перенести левую панель фотосъёмок/рекомендаций на правую сторону окна и обратно"/>
                     <Button x:Name="BtnNewCameralMap" Content="🆕 Новая карта" Click="BtnNewCameralMap_Click" Background="#0369A1" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2" Margin="0,0,4,0" ToolTip="Создать чистый лист карты в МСК-25"/>
-                    <ToggleButton x:Name="TglDigitizeWorkspace" Content="🗺 Цифровая карта" IsChecked="True"
+                    <ToggleButton x:Name="TglDigitizeWorkspace" Content="🗺 Цифровая карта" IsChecked="False"
                                   Height="23" FontSize="11" Padding="6,0" Margin="0,0,4,0"
                                   Background="#1E293B" Foreground="#38BDF8" BorderBrush="#38BDF8"
                                   FontWeight="SemiBold"
-                                  ToolTip="Легенда 1:500 и пульт инструментов открываются автоматически; нажмите, чтобы скрыть или вернуть"
+                                  ToolTip="Открыть или скрыть легенду 1:500 и пульт цифровой карты"
                                   Checked="TglDigitizeWorkspace_Changed" Unchecked="TglDigitizeWorkspace_Changed"/>
                     <Button x:Name="BtnExportGostDirect" Content="📤 Экспорт DWG"
                                 Height="23" FontSize="11" Padding="6,0" Margin="0,0,4,0"
@@ -178,7 +178,7 @@
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>
-                            <CheckBox x:Name="ChkShowPhotoMesh" Content="Фото 360°/БПЛА" IsChecked="True" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                            <CheckBox x:Name="ChkShowPhotoMesh" Content="Фото 360°/БПЛА" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,0,2"/>
                             <!-- Скрытые кнопки: на них ссылаются методы вставки новых кнопок и панель -->
                             <Button x:Name="BtnCamMovePoint" Content="🧲 Двигать точку" Click="BtnCamMovePoint_Click" Visibility="Collapsed"/>
                             <Button x:Name="BtnCamMoveBatch" Content="🧲 Весь трек" Click="BtnCamMoveBatch_Click" Visibility="Collapsed"/>
