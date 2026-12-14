@@ -137,20 +137,21 @@ namespace ExpertNormCAD
             content.Children.Add(new TextBlock
             {
                 Text = subGroupName,
-                FontSize = 11,
+                FontSize = 7.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.WhiteSmoke,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(9, 0, 0, 0),
-                MaxWidth = 155
+                Margin = new Thickness(3, 0, 0, 0),
+                MaxWidth = 62,
+                MaxHeight = 24
             });
             var btn = new Button
             {
-                Width = 225,
-                Height = 72,
-                Margin = new Thickness(4),
-                Padding = new Thickness(8, 5, 8, 5),
+                Width = 92,
+                Height = 29,
+                Margin = new Thickness(1.5),
+                Padding = new Thickness(2, 1, 2, 1),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
                 BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3B82F6")),
                 BorderThickness = new Thickness(1),
@@ -169,20 +170,21 @@ namespace ExpertNormCAD
             content.Children.Add(new TextBlock
             {
                 Text = displayName,
-                FontSize = 11.5,
+                FontSize = 7.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0),
-                MaxWidth = 175
+                Margin = new Thickness(3, 0, 0, 0),
+                MaxWidth = 62,
+                MaxHeight = 24
             });
             var btn = new Button
             {
-                Width = 270,
-                Height = 82,
-                Margin = new Thickness(5),
-                Padding = new Thickness(9, 6, 9, 6),
+                Width = 92,
+                Height = 29,
+                Margin = new Thickness(1.5),
+                Padding = new Thickness(2, 1, 2, 1),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
                 BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB")),
                 BorderThickness = new Thickness(1),
