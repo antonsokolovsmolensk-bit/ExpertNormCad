@@ -270,6 +270,14 @@ namespace ExpertNormCAD
                         return;
                     }
                 }
+                else if (ke.Key == System.Windows.Input.Key.Escape && _geometryPickMode)
+                {
+                    _geometryPickMode = false;
+                    TxtCameralStatus.Text = "Выделение геометрии отменено.";
+                    CameralCanvas?.InvalidateVisual();
+                    ke.Handled = true;
+                    return;
+                }
                 else if (ke.Key == System.Windows.Input.Key.Escape && _cameralSelectedEntity != null)
                 {
                     _cameralSelectedEntity = null;
@@ -279,6 +287,7 @@ namespace ExpertNormCAD
             };
             _project = project;
             _onProjectUpdated = onProjectUpdated;
+            EnsureGeometryFlightJournal();
             SyncCamSatelliteStageVisibilityControls();
 
             // Сохраняем выбранный в главном окне источник спутника, не переключаем провайдера при открытии камеральки.
@@ -1621,6 +1630,26 @@ namespace ExpertNormCAD
             CameralCanvas.InvalidateVisual();
         }
 
+        private static bool IsPointInsideFilledEntity(CadPolylineEntity entity, double x, double y)
+        {
+            bool inside = false;
+            var pts = entity.Points;
+            int count = pts.Count;
+            if (count > 1 && Math.Abs(pts[0].X - pts[count - 1].X) < 1e-8 &&
+                Math.Abs(pts[0].Y - pts[count - 1].Y) < 1e-8) count--;
+            if (count < 3) return false;
+
+            for (int i = 0, j = count - 1; i < count; j = i++)
+            {
+                var a = pts[i];
+                var b = pts[j];
+                bool crosses = ((a.Y > y) != (b.Y > y)) &&
+                    (x < (b.X - a.X) * (y - a.Y) / ((b.Y - a.Y) == 0 ? 1e-20 : (b.Y - a.Y)) + a.X);
+                if (crosses) inside = !inside;
+            }
+            return inside;
+        }
+
         private void CameralCanvas_MouseDown(object sender, MouseButtonEventArgs e)
         {
             _lastTrackClickCount = e.ClickCount;
@@ -1848,6 +1877,34 @@ namespace ExpertNormCAD
             }
             // Завершение карандаша / прямоугольника / окружности — до проверки «это клик или протяжка»
             double mwx = (pos.X - _panX) / _zoom, mwy = -(pos.Y - _panY) / _zoom;
+            if (e.ChangedButton == MouseButton.Left && _geometryPickMode)
+            {
+                var pickedFill = _project.CadEntities.LastOrDefault(ent =>
+                    ent.IsVisible && ent.Points.Count >= 4 &&
+                    !VegetationBoundaryEngine.IsProtectedVegetation(ent) &&
+                    IsVegetationSourceContour(ent) && IsPointInsideFilledEntity(ent, mwx, mwy));
+                _geometryPickMode = false;
+                if (pickedFill != null)
+                {
+                    _selectedEnt = pickedFill;
+                    RecordGeometryFlightJournal("Выделение геометрии / успешно",
+                        "Выбрать залитую область растительности щелчком внутри неё.",
+                        $"Выбран существующий контур: слой «{pickedFill.LayerName}», материал «{pickedFill.Material}», вершин: {pickedFill.Points.Count}.",
+                        "Можно запустить «Очистить и замкнуть». Это выбор готового векторного контура, не извлечение из пикселей растра.",
+                        "🟢 Выбрано");
+                }
+                else
+                {
+                    RecordGeometryFlightJournal("Выделение геометрии / не найдено",
+                        "Выбрать залитую область растительности щелчком внутри неё.",
+                        "В точке щелчка подходящий векторный контур растительности не найден.",
+                        "Проверить, что заливка уже преобразована в CAD-контур и принадлежит слою растительности.",
+                        "🟡 Не найдено");
+                    TxtCameralStatus.Text = "В этой точке не найден залитый контур растительности. Повторите выбор внутри заливки.";
+                }
+                CameralCanvas.InvalidateVisual();
+                return;
+            }
             if (_isQuickEditMode && HandleQuickEditMouseUp(e.ChangedButton))
             {
                 CameralCanvas.InvalidateVisual();
