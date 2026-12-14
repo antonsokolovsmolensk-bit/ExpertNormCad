@@ -1016,7 +1016,7 @@ namespace ExpertNormCAD
             _satelliteVectorizationWizard?.SetStatus(TxtStatus.Text);
         }
 
-        private void BtnVectorizeSatelliteArea_Click(object sender, RoutedEventArgs e)
+        private async void BtnVectorizeSatelliteArea_Click(object sender, RoutedEventArgs e)
         {
             var boundary = _project.ProjectBoundaryPolygon;
             if (boundary == null || boundary.Count < 3)
@@ -1030,20 +1030,70 @@ namespace ExpertNormCAD
             double maxE = boundary.Max(p => p.X);
             double minN = boundary.Min(p => p.Y);
             double maxN = boundary.Max(p => p.Y);
+            double spanE = maxE - minE;
+            double spanN = maxN - minN;
+            double shortSpan = Math.Min(spanE, spanN);
+            double longSpan = Math.Max(spanE, spanN);
+            double aspect = longSpan / Math.Max(0.001, shortSpan);
+
+            // Очень узкая рамка часто означает, что вместо границы участка выбрана
+            // одна линия/узкий фрагмент. Не запрещаем коридорную съёмку, но просим подтверждение.
+            if (shortSpan < 5.0 && aspect > 20.0)
+            {
+                var confirm = MessageBox.Show(this,
+                    $"Граница для первого прохода выглядит очень узкой и вытянутой:\n" +
+                    $"по E: {spanE:F2} м; по N: {spanN:F2} м; отношение сторон: {aspect:F1}:1.\n\n" +
+                    "Это действительно коридор такой ширины? Если нет, отмените операцию и проверьте границу проекта.\n\n" +
+                    "Продолжить обработку этой области?",
+                    "Проверка границы спутниковой обработки",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (confirm != MessageBoxResult.Yes) return;
+            }
+
+            bool hasCreatedLayer = false;
+            BtnVectorizeSatelliteArea.IsEnabled = false;
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.IsIndeterminate = true;
+            TxtOverlayTitle.Text = "Первый проход: анализ спутниковой области";
+            TxtOverlayDetail.Text = "Подготовка локального растра и поиск контуров. Исходные CAD-объекты не изменяются.";
 
             try
             {
-                PushUndo("Первый проход спутниковой 2D-векторизации");
                 if (CameralVisionEngine.SurveyPoints.Count == 0)
                     CameralVisionEngine.ExtractPointsFromProject(_project);
 
-                var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
-                    minE, minN, maxE, maxN, _project,
-                    CameralVisionEngine.SurveyPoints,
-                    GeoAndRasterEngine.Msk25ToWgs84);
+                // Копируем пикеты на UI-потоке. В фоне анализируем отдельную временную модель,
+                // чтобы не менять рабочий CAD-проект во время отрисовки.
+                var surveyPoints = CameralVisionEngine.SurveyPoints.ToList();
+                var analysis = await Task.Run(() =>
+                {
+                    var temporaryProject = new UnifiedProjectModel();
+                    var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                        minE, minN, maxE, maxN, temporaryProject,
+                        surveyPoints, GeoAndRasterEngine.Msk25ToWgs84);
+                    var candidates = temporaryProject.CadEntities.ToList();
+                    return (Result: result, Candidates: candidates);
+                });
+
+                var result = analysis.Result;
+                // Заменяем только временные кандидаты первого прохода и только после
+                // успешной сегментации. Исходная геометрия, принятые контуры и XYZ остаются нетронутыми.
+                if (result.Summary.StartsWith("Векторизация открытого растра", StringComparison.Ordinal))
+                {
+                    UnderlayVisionGuideEngine.ClearGuides(_project);
+                    _project.CadEntities.AddRange(analysis.Candidates);
+                    _project.RebuildLayerStatesFromEntities();
+                    var guideLayer = _project.LayerStates.FirstOrDefault(
+                        l => string.Equals(l.LayerName, UnderlayVisionGuideEngine.GuideLayerName,
+                            StringComparison.OrdinalIgnoreCase));
+                    if (guideLayer != null) guideLayer.IsVisible = true;
+                    FilterLayersList();
+                    hasCreatedLayer = true;
+                }
 
                 TxtStatus.Text = result.Summary;
                 CadCanvas?.InvalidateVisual();
+                _satelliteVectorizationWizard?.SetStatus(result.Summary);
 
                 if (result.ContoursDetected == 0)
                     MessageBox.Show(this, result.Summary, "Векторизация спутника",
@@ -1052,13 +1102,19 @@ namespace ExpertNormCAD
                     MessageBox.Show(this,
                         $"По локальному спутниковому кэшу создано кандидатов: {result.ContoursDetected}.\n" +
                         $"Использован уровень: Z{result.UsedZoom}.\n" +
-                        "Контуры оставлены во временном слое для просмотра; автоматическое принятие и шумоподавление не выполняются.",
+                        "Контуры добавлены во временный видимый слой для проверки. Исходные CAD-объекты и точки не менялись.",
                         "Векторизация спутника", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, "Ошибка векторизации спутника",
                     MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                BtnVectorizeSatelliteArea.IsEnabled = true;
+                if (!hasCreatedLayer) CadCanvas?.InvalidateVisual();
             }
         }
 
