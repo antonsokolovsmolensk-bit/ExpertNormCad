@@ -46,58 +46,101 @@ namespace ExpertNormCAD
         }
         private void DrawHypsometricTin(SKCanvas canvas, TerrainSurface tin, double zOffset, byte alpha, bool drawLegend)
         {
+            static List<(double X, double Y, double Z)> ClipHeight(
+                List<(double X, double Y, double Z)> polygon, double level, bool keepAbove)
+            {
+                var output = new List<(double X, double Y, double Z)>(6);
+                if (polygon.Count == 0) return output;
+                var previous = polygon[polygon.Count - 1];
+                bool previousInside = keepAbove ? previous.Z >= level : previous.Z <= level;
+                foreach (var current in polygon)
+                {
+                    bool currentInside = keepAbove ? current.Z >= level : current.Z <= level;
+                    if (currentInside != previousInside)
+                    {
+                        double dz = current.Z - previous.Z;
+                        if (Math.Abs(dz) > 1e-12)
+                        {
+                            double t = Math.Clamp((level - previous.Z) / dz, 0.0, 1.0);
+                            output.Add((
+                                previous.X + (current.X - previous.X) * t,
+                                previous.Y + (current.Y - previous.Y) * t,
+                                level));
+                        }
+                    }
+                    if (currentInside) output.Add(current);
+                    previous = current;
+                    previousInside = currentInside;
+                }
+                return output;
+            }
+
             var indices = tin.TriangleIndices;
             var points = tin.Points;
-            var bands = new System.Collections.Generic.Dictionary<int, SKPath>();
+            var paths = new System.Collections.Generic.Dictionary<int, SKPath>();
+            double step = Math.Clamp(_hypsometricIntervalM, 0.05, 1000.0);
+            int firstBand = (int)Math.Floor(tin.MinZ / step);
+
             for (int i = 0; i + 2 < indices.Count; i += 3)
             {
                 int ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
                 if ((uint)ia >= (uint)points.Count || (uint)ib >= (uint)points.Count || (uint)ic >= (uint)points.Count) continue;
-                var a = points[ia]; var b = points[ib]; var c = points[ic];
-                int band = HypsometricColorEngine.GetBandIndex((a.Z + b.Z + c.Z) / 3.0, tin.MinZ, tin.MaxZ, _hypsometricIntervalM);
-                if (!bands.TryGetValue(band, out var path)) bands[band] = path = new SKPath();
-                var sa = WorldToScreen(a.X, a.Y, a.Z - zOffset);
-                var sb = WorldToScreen(b.X, b.Y, b.Z - zOffset);
-                var sc = WorldToScreen(c.X, c.Y, c.Z - zOffset);
-                path.MoveTo(sa.SX, sa.SY); path.LineTo(sb.SX, sb.SY); path.LineTo(sc.SX, sc.SY); path.Close();
+                var a = points[ia]; var b = points[ib]; var d = points[ic];
+                int lowBand = (int)Math.Floor(Math.Min(a.Z, Math.Min(b.Z, d.Z)) / step);
+                int highBand = (int)Math.Floor(Math.Max(a.Z, Math.Max(b.Z, d.Z)) / step);
+
+                for (int actualBand = lowBand; actualBand <= highBand; actualBand++)
+                {
+                    double low = actualBand * step, high = (actualBand + 1) * step;
+                    var polygon = new List<(double X, double Y, double Z)>(3)
+                    {
+                        (a.X, a.Y, a.Z), (b.X, b.Y, b.Z), (d.X, d.Y, d.Z)
+                    };
+                    polygon = ClipHeight(polygon, low, true);
+                    polygon = ClipHeight(polygon, high, false);
+                    if (polygon.Count < 3) continue;
+
+                    int band = actualBand - firstBand;
+                    if (!paths.TryGetValue(band, out var path)) paths[band] = path = new SKPath();
+                    for (int p = 0; p < polygon.Count; p++)
+                    {
+                        var v = polygon[p];
+                        var screen = WorldToScreen(v.X, v.Y, v.Z - zOffset);
+                        if (p == 0) path.MoveTo(screen.SX, screen.SY);
+                        else path.LineTo(screen.SX, screen.SY);
+                    }
+                    path.Close();
+                }
             }
-            foreach (var pair in bands)
+
+            foreach (var pair in paths)
             {
-                using var paint = new SKPaint { Color = HypsometricColorEngine.GetBandColor(pair.Key, tin.MinZ, tin.MaxZ, _hypsometricIntervalM, _hypsometricPalette, alpha), Style = SKPaintStyle.Fill, IsAntialias = false };
+                using var paint = new SKPaint
+                {
+                    Color = HypsometricColorEngine.GetBandColor(pair.Key, tin.MinZ, tin.MaxZ, step, _hypsometricPalette, alpha),
+                    Style = SKPaintStyle.Fill, IsAntialias = false
+                };
                 canvas.DrawPath(pair.Value, paint);
                 pair.Value.Dispose();
             }
+
             if (!drawLegend) return;
             using var bg = new SKPaint { Color = new SKColor(15, 23, 42, 220), Style = SKPaintStyle.Fill };
             using var txt = new SKPaint { Color = SKColors.White, IsAntialias = true };
             using var font = new SKFont(SKTypeface.Default, 11);
             float x = 14, y = 24, sw = 18, sh = 10;
             canvas.DrawRoundRect(new SKRect(x - 7, y - 15, x + 250, y + 34), 5, 5, bg);
-            canvas.DrawText("ВЫСОТА · шаг " + _hypsometricIntervalM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " м", x, y, font, txt);
-            int count = Math.Clamp((int)(Math.Floor(tin.MaxZ / _hypsometricIntervalM) - Math.Floor(tin.MinZ / _hypsometricIntervalM) + 1), 1, 10);
-            for (int k = 0; k < count; k++)
+            canvas.DrawText("ВЫСОТА · шаг " + step.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " м", x, y, font, txt);
+            int totalBands = Math.Max(1, (int)(Math.Floor(tin.MaxZ / step) - Math.Floor(tin.MinZ / step) + 1));
+            int swatches = Math.Min(10, totalBands);
+            for (int k = 0; k < swatches; k++)
             {
-                using var swatch = new SKPaint { Color = HypsometricColorEngine.GetBandColor(k, tin.MinZ, tin.MaxZ, _hypsometricIntervalM, _hypsometricPalette, 255) };
+                int representativeBand = swatches == 1 ? 0 : (int)Math.Round(k * (totalBands - 1.0) / (swatches - 1));
+                using var swatch = new SKPaint { Color = HypsometricColorEngine.GetBandColor(representativeBand, tin.MinZ, tin.MaxZ, step, _hypsometricPalette, 255) };
                 canvas.DrawRect(x + k * (sw + 2), y + 7, sw, sh, swatch);
             }
-            canvas.DrawText(tin.MinZ.ToString("F2") + " — " + tin.MaxZ.ToString("F2") + " м", x + count * (sw + 2) + 5, y + 16, font, txt);
+            canvas.DrawText(tin.MinZ.ToString("F2") + " — " + tin.MaxZ.ToString("F2") + " м", x + swatches * (sw + 2) + 5, y + 16, font, txt);
         }
-
-
-        private static string SurfaceSourceLayerKey(string? source)
-        {
-            string value = (source ?? string.Empty).Trim();
-            int separator = value.LastIndexOf('|');
-            if (separator >= 0) value = value[(separator + 1)..].Trim();
-            return value.ToUpperInvariant();
-        }
-
-        private static (long X, long Y, long Z, string Layer) SurfaceObservationKey(
-            double x, double y, double z, string? source) =>
-            ((long)Math.Round(x * 1_000_000.0),
-             (long)Math.Round(y * 1_000_000.0),
-             (long)Math.Round(z * 1_000_000.0),
-             SurfaceSourceLayerKey(source));
 
         /// <summary>
         /// Rebuilds the session surface model after opening an existing project.
