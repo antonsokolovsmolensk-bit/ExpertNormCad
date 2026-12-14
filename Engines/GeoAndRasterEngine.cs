@@ -74,7 +74,7 @@ namespace ExpertNormCAD.Engines
         public double HeightConstA { get; set; } = 26.8036678800253;
     }
 
-    public static class GeoAndRasterEngine
+    public static partial class GeoAndRasterEngine
     {
         private static readonly ConcurrentDictionary<string, SKBitmap?> BitmapCache = new();
         private static readonly ConcurrentDictionary<string, double> RasterScaleCache = new();
