@@ -373,7 +373,7 @@ namespace ExpertNormCAD.Engines
             double minY = points.Min(p => p.Y), maxY = points.Max(p => p.Y);
             double cellSize = o.CellSize;
             // Обменный растр DSM/DTM ограничен 2 млн ячеек на поверхность,
-            // чтобы два double[,] не занимали до ~128 МБ одновременно.
+            // Два массива double[,] при максимальном размере занимают около 32 МБ суммарно.
             // Исходные XYZ и точные TIN остаются без прореживания.
             const long MaxRasterCells = 2_000_000;
             double x0, y0, colsValue, rowsValue;
