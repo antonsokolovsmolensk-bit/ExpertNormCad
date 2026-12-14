@@ -273,6 +273,8 @@ namespace ExpertNormCAD.Core
         /// <summary>True only for a source CAD POINT entity; excludes one-vertex helper geometry from DTM/DSM.</summary>
         public bool IsSurveyPoint { get; set; }
         public string LayerName { get; set; } = string.Empty;
+        /// <summary>Исходный слой импортированного файла; LayerName хранит нормализованный слой проекта.</summary>
+        public string OriginalLayerName { get; set; } = string.Empty;
         public string SourceFileName { get; set; } = string.Empty;
         public string NetworkType { get; set; } = "Прочие объекты / Контуры";
 
