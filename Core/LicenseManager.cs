@@ -63,6 +63,8 @@ namespace ExpertNormCAD.Core
             }
         }
 
+        public static bool IsLicenseSystemProvisioned => !string.IsNullOrWhiteSpace(GetPublicKeyPem());
+
         public static bool IsActivated => ValidateKey(GetHardwareId(), SavedKey);
 
         /// <summary>Короткий код оборудования для передачи администратору.</summary>
