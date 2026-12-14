@@ -31,8 +31,17 @@ namespace ExpertNormCAD.Engines
             string mifPath = Path.ChangeExtension(targetPath, ".mif");
             string midPath = Path.ChangeExtension(targetPath, ".mid");
             var inv = CultureInfo.InvariantCulture;
-            var entities = project.CadEntities.Where(e => e.IsVisible && e.Points.Count > 0).ToList();
-            var labels = project.TextLabels.Where(t => t.IsVisible && !string.IsNullOrWhiteSpace(t.Text)).ToList();
+            var visibleLayers = new HashSet<string>(project.LayerStates.Where(l => l.IsVisible).Select(l => l.LayerName), StringComparer.OrdinalIgnoreCase);
+            var includedFiles = new HashSet<string>(project.SourceFiles.Where(sf => sf.IsIncluded)
+                .Select(sf => sf.FilePath ?? sf.FileName ?? string.Empty).Where(v => !string.IsNullOrWhiteSpace(v)), StringComparer.OrdinalIgnoreCase);
+            var includedNames = new HashSet<string>(includedFiles.Select(Path.GetFileName).Where(v => !string.IsNullOrWhiteSpace(v))!, StringComparer.OrdinalIgnoreCase);
+            bool SourceIncluded(string? source) => includedFiles.Count == 0 || string.IsNullOrWhiteSpace(source) ||
+                includedFiles.Contains(source) || includedNames.Contains(Path.GetFileName(source));
+            var entities = project.CadEntities.Where(e => e.IsVisible && e.Points.Count > 0 &&
+                (visibleLayers.Count == 0 || visibleLayers.Contains(e.LayerName) || e.IsUserEdited) &&
+                (SourceIncluded(e.SourceFileName) || e.IsUserEdited)).ToList();
+            var labels = project.TextLabels.Where(t => t.IsVisible && !string.IsNullOrWhiteSpace(t.Text) &&
+                (visibleLayers.Count == 0 || visibleLayers.Contains(t.LayerName)) && SourceIncluded(t.SourceFile)).ToList();
 
             using var mif = new StreamWriter(mifPath, false, Encoding.GetEncoding(1251));
             using var mid = new StreamWriter(midPath, false, Encoding.GetEncoding(1251));
@@ -118,8 +127,8 @@ namespace ExpertNormCAD.Engines
                 string normSource = !string.IsNullOrWhiteSpace(e.NormativeSource) ? e.NormativeSource : (obj?.NormativeReference ?? "");
                 WriteMid(mid, id, e.Material, name, mapInfoLayer, e.BlockName, e.FieldSemantics,
                     e.WorkStatus.ToString(), e.BalanceHolder, zs, F(e.DiameterMm), F(e.SlopePermille),
-                    F(e.InvertDepthM), e.SourceFileName, obj?.NormativeSymbolNumber ?? "", e.ExternalCode,
-                    e.ExternalCodeSystem, e.NormativeSource, project.VerticalCoordinateSystem, sourceLayer, "", "");
+                    F(e.InvertDepthM), e.SourceFileName, normSymbol, e.ExternalCode,
+                    e.ExternalCodeSystem, normSource, project.VerticalCoordinateSystem, sourceLayer, "", "");
                 count++;
             }
 
