@@ -2,6 +2,7 @@ using SkiaSharp;
 using ExpertNormCAD.Core;
 using ExpertNormCAD.Engines;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -10,6 +11,19 @@ namespace ExpertNormCAD
 {
     public partial class MainWindow
     {
+        // Exact IEEE-754 identity avoids merging distinct surveyed XYZ observations.
+        // Normalize signed zero because -0.0 and +0.0 represent the same coordinate.
+        private static string SurfaceObservationKey(double x, double y, double z, string? source)
+        {
+            static long Bits(double value) => BitConverter.DoubleToInt64Bits(value == 0d ? 0d : value);
+            string semanticSource = (source ?? string.Empty).Trim().ToUpperInvariant();
+            return string.Concat(
+                Bits(x).ToString("X16", System.Globalization.CultureInfo.InvariantCulture), ":",
+                Bits(y).ToString("X16", System.Globalization.CultureInfo.InvariantCulture), ":",
+                Bits(z).ToString("X16", System.Globalization.CultureInfo.InvariantCulture), ":",
+                semanticSource);
+        }
+
         private readonly ProjectSurfaceModel _projectSurfaceModel = new();
         private DsmDtmBuildResult? _lastSurfaceBuildResult;
         private string _surface3DDisplayMode = "DTM";
