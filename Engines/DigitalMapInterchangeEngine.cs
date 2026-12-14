@@ -212,12 +212,14 @@ namespace ExpertNormCAD.Engines
                     if (line.Contains("Multiple", StringComparison.OrdinalIgnoreCase))
                     {
                         int parts = count;
+                        var multi = new Feature { Kind = "Pline" };
                         for (int p = 0; p < parts && i + 1 < lines.Length; p++)
                         {
                             int vertices = ReadCountLine(lines, ref i);
                             var ring = ReadPoints(lines, ref i, vertices);
-                            if (ring.Count >= 2) { var f = new Feature { Kind = "Pline" }; f.Rings.Add(ring); features.Add(f); }
+                            if (ring.Count >= 2) multi.Rings.Add(ring);
                         }
+                        if (multi.Rings.Count > 0) features.Add(multi);
                     }
                     else
                     {
@@ -313,6 +315,41 @@ namespace ExpertNormCAD.Engines
                 while (e.PointZ.Count < e.Points.Count) { e.PointZ.Add(double.NaN); e.PointZIsExplicit.Add(false); }
                 project.CadEntities.Add(e);
                 added++;
+                if (f.Kind == "Pline" && f.Rings.Count > 1)
+                {
+                    for (int partIndex = 1; partIndex < f.Rings.Count; partIndex++)
+                    {
+                        var part = new CadPolylineEntity
+                        {
+                            HandleId = e.HandleId + "_P" + (partIndex + 1).ToString(CultureInfo.InvariantCulture),
+                            Material = e.Material,
+                            ExternalCode = e.ExternalCode,
+                            ExternalCodeSystem = e.ExternalCodeSystem,
+                            NormativeSymbolNumber = e.NormativeSymbolNumber,
+                            NormativeSource = e.NormativeSource,
+                            LayerName = e.LayerName,
+                            OriginalLayerName = e.OriginalLayerName,
+                            BlockName = e.BlockName,
+                            FieldSemantics = (e.FieldSemantics + ";MIF_MULTIPART_PART=" + (partIndex + 1)).Trim(';'),
+                            BalanceHolder = e.BalanceHolder,
+                            WorkStatus = e.WorkStatus,
+                            SourceFileName = e.SourceFileName,
+                            DiameterMm = e.DiameterMm,
+                            SlopePermille = e.SlopePermille,
+                            InvertDepthM = e.InvertDepthM,
+                            NetworkType = e.NetworkType,
+                            IsEngineeringNetwork = e.IsEngineeringNetwork
+                        };
+                        foreach (var point in f.Rings[partIndex]) part.Points.Add(point);
+                        for (int zi = 0; zi < part.Points.Count; zi++)
+                        {
+                            part.PointZ.Add(double.NaN);
+                            part.PointZIsExplicit.Add(false);
+                        }
+                        project.CadEntities.Add(part);
+                        added++;
+                    }
+                }
             }
 
             ImportElevationSidecar(mifPath, project, startEntityIndex);
