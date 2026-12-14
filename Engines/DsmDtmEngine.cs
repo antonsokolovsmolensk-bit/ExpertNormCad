@@ -346,8 +346,10 @@ namespace ExpertNormCAD.Engines
                     var triangles = Delaunay.Build(tinPoints);
                     if (triangles.Count > 0)
                     {
+                        // DTM уже имеет отдельный SurfaceRaster (dtm). Не строим вторую
+                        // регулярную DEM-сетку внутри TIN: для 3D отрисовываются исходные
+                        // треугольники, а повторная сетка дублировала бы память до 4 млн ячеек.
                         dtmTin = new TerrainSurface(tinPoints, triangles);
-                        dtmTin.BuildDem(options.CellSize);
                     }
                 }
                 else progress?.Report("После проверки совпадающих XY осталось меньше трёх опорных точек Ground.");
