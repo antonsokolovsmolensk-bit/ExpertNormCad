@@ -4477,7 +4477,7 @@ namespace ExpertNormCAD
             Grid.SetRow(header, 0);
             root.Children.Add(header);
 
-            var grid = new DataGrid
+            grid = new DataGrid
             {
                 ItemsSource = parameters,
                 AutoGenerateColumns = false,
@@ -8309,7 +8309,7 @@ namespace ExpertNormCAD
             DockPanel.SetDock(top, Dock.Top);
             dock.Children.Add(top);
 
-            var grid = new DataGrid
+            grid = new DataGrid
             {
                 ItemsSource = _project.RevisionLog,
                 AutoGenerateColumns = false,
@@ -10221,7 +10221,7 @@ namespace ExpertNormCAD
             headerStyle.Setters.Add(new Setter(Control.BorderBrushProperty, new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(71, 85, 105))));
             headerStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
 
-            var grid = new DataGrid
+            grid = new DataGrid
             {
                 ItemsSource = sortedItems,
                 AutoGenerateColumns = false,
