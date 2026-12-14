@@ -333,7 +333,8 @@ namespace ExpertNormCAD.Engines
         {
             string layer = !string.IsNullOrWhiteSpace(item?.DxfLayerName) ? item.DxfLayerName :
                 (!string.IsNullOrWhiteSpace(item?.LayerName) ? item.LayerName : sourceLayer);
-            if (entity.WorkStatus == EngineeringWorkStatus.Projected && !layer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase))
+            if ((entity.WorkStatus == EngineeringWorkStatus.Projected || sourceLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase)) &&
+                !layer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase))
                 layer += "_Проект";
             return string.IsNullOrWhiteSpace(layer) ? "0" : layer;
         }
