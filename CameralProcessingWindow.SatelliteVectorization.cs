@@ -202,16 +202,13 @@ namespace ExpertNormCAD
             try
             {
                 var result = await GeoAndRasterEngine.ProbeSatelliteZoomLevelsAsync(locations);
+                // Результат проверки остаётся в строке состояния вкладки.
+                // Модальное окно здесь блокировало рабочую область и не требовало отдельного подтверждения.
                 TxtCamSatelliteGuide.Text = result.Summary;
-                MessageBox.Show(this, result.Summary, "Проверка реальной детализации спутника",
-                    MessageBoxButton.OK,
-                    result.Transitions.Any(t => t.Verdict == "Есть прирост детализации")
-                        ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {
                 TxtCamSatelliteGuide.Text = "Проверка детализации не выполнена: " + ex.Message;
-                MessageBox.Show(this, ex.Message, "Проверка Z21–Z23", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
