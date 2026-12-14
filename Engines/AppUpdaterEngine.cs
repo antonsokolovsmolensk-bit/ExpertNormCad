@@ -436,8 +436,8 @@ namespace ExpertNormCAD.Engines
                 sb.AppendLine($"if exist \"{target}\" del /F /Q \"{target}\"");
             }
             sb.AppendLine("echo Update completed successfully >> %LOG%");
+            sb.AppendLine($"echo Previous application backup retained at {backupDir} >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
-            sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
             sb.AppendLine("del \"%~f0\"");
             sb.AppendLine("exit /b 0");

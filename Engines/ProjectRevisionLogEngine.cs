@@ -40,7 +40,7 @@ namespace ExpertNormCAD.Engines
                 r.AppendChild(new Text(text) { Space = SpaceProcessingModeValues.Preserve });
             }
 
-            AddTitle("ВЕДОМОСТЬ ВНЕСЁННЫХ ИЗМЕНЕНИЙ И ЖУРНАЛ ПРАВОК ПРОЕКТА (ГОСТ Р 21.101)", true, 26);
+            AddTitle("БОРТОВОЙ ЖУРНАЛ ПРОЕКТА ExpertNormCAD", true, 26);
             AddTitle($"Объект: {projectName} | Дата выгрузки: {DateTime.Now:dd.MM.yyyy HH:mm} | Записей: {entries.Count}", false, 20);
 
             var table = new Table();
@@ -73,12 +73,12 @@ namespace ExpertNormCAD.Engines
 
             var hdr = new TableRow();
             hdr.Append(
-                Cell("Изм.", true, "E2E8F0"),
+                Cell("№", true, "E2E8F0"),
                 Cell("Дата", true, "E2E8F0"),
-                Cell("Том / Узел", true, "E2E8F0"),
-                Cell("Было (исходное)", true, "E2E8F0"),
-                Cell("Стало (исправлено)", true, "E2E8F0"),
-                Cell("Основание правки", true, "E2E8F0"),
+                Cell("Направление / инструмент", true, "E2E8F0"),
+                Cell("Что хотим получить", true, "E2E8F0"),
+                Cell("Фактический результат", true, "E2E8F0"),
+                Cell("Что не получилось / следующий шаг", true, "E2E8F0"),
                 Cell("Статус", true, "E2E8F0"));
             table.AppendChild(hdr);
 
