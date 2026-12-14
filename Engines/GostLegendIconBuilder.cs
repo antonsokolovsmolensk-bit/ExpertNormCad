@@ -165,9 +165,32 @@ namespace ExpertNormCAD.Engines
                 Line(1, 11, 19, 11, 1.5); for (int x = 3; x <= 17; x += 4) Line(x, 5, x, 17, 1.3);
             }
             else if (key.Contains("подпис")) { var t = new TextBlock { Text = "А", Foreground = color, FontWeight = FontWeights.Bold, FontSize = 16 }; Add(t, 3, 1); Line(2, 18, 18, 18, 1); }
+            // Корневые разделы получают разные узнаваемые пиктограммы.
+            // Не используем декоративную схему «квадрат с кружком» для всех категорий.
+            else if (root.Contains("опор")) 
+            {
+                Line(10, 1, 10, 19, 1.4); Line(2, 7, 18, 7, 1.4);
+                Line(10, 7, 3, 18, 1.2); Line(10, 7, 17, 18, 1.2);
+                Poly(new[] { new Point(10, 2), new Point(13, 7), new Point(10, 12), new Point(7, 7) });
+            }
+            else if (root.Contains("рельеф"))
+            {
+                c.Children.Add(new Polyline { Points = new PointCollection { new(1,6), new(5,3), new(9,6), new(13,3), new(19,6) }, Stroke = color, StrokeThickness = 1.5 });
+                c.Children.Add(new Polyline { Points = new PointCollection { new(1,12), new(5,9), new(9,12), new(13,9), new(19,12) }, Stroke = color, StrokeThickness = 1.5 });
+                c.Children.Add(new Polyline { Points = new PointCollection { new(1,18), new(5,15), new(9,18), new(13,15), new(19,18) }, Stroke = color, StrokeThickness = 1.5 });
+            }
+            else if (root.Contains("гидр")) { Poly(new[] { new Point(1,7), new Point(5,3), new Point(16,4), new Point(19,10), new Point(15,17), new Point(4,16) }, true); Wave(8); Wave(13); }
+            else if (root.Contains("насел")) City();
+            else if (root.Contains("пром")) Factory();
+            else if (root.Contains("дорож")) Road();
+            else if (root.Contains("раст")) { Line(10, 18, 10, 8, 1.8); Line(10, 12, 5, 8, 1.5); Line(10, 14, 15, 9, 1.5); Poly(new[] { new Point(10,1), new Point(4,9), new Point(16,9) }, true); }
+            else if (root.Contains("границ")) { Line(1, 12, 19, 12, 1.6); for (int x = 3; x <= 17; x += 4) { Line(x, 5, x, 18, 1.4); } }
+            else if (root.Contains("подпис")) { var t = new TextBlock { Text = "А", Foreground = color, FontWeight = FontWeights.Bold, FontSize = 16 }; Add(t, 3, 1); Line(2, 18, 18, 18, 1); }
             else
             {
-                Rect(2, 5, 16, 13); Circle(10, 11, 3);
+                // «Прочие объекты»: ромб с перекрестием, а не круг внутри рамки.
+                Poly(new[] { new Point(10,1), new Point(19,10), new Point(10,19), new Point(1,10) });
+                Line(5, 10, 15, 10, 1.4); Line(10, 5, 10, 15, 1.4);
             }
 
             return c;
