@@ -70,7 +70,7 @@ namespace ExpertNormCAD
                         p.Source));
 
                 var cadPoints = _project.CadEntities
-                    .Where(entity => entity != null && entity.Points.Count == 1 && entity.PointZ.Count == 1)
+                    .Where(entity => entity != null && entity.IsSurveyPoint && entity.Points.Count == 1 && entity.PointZ.Count == 1)
                     .SelectMany(entity =>
                     {
                         int count = Math.Min(entity.Points.Count, entity.PointZ.Count);
