@@ -377,24 +377,66 @@
                         Background="#FF17243A" BorderBrush="#38BDF8" BorderThickness="1.5"
                         CornerRadius="18">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="🤖" FontSize="54" HorizontalAlignment="Center"
-                                   RenderTransformOrigin="0.5,0.5">
-                            <TextBlock.RenderTransform>
-                                <RotateTransform x:Name="SatelliteMascotRotate" Angle="0"/>
-                            </TextBlock.RenderTransform>
-                            <TextBlock.Triggers>
+                        <Canvas Width="132" Height="128" HorizontalAlignment="Center">
+                            <!-- Tiny antenna and softly rounded metal head -->
+                            <Line X1="66" Y1="7" X2="66" Y2="16" Stroke="#94A3B8" StrokeThickness="3"/>
+                            <Ellipse Canvas.Left="60" Canvas.Top="1" Width="12" Height="12"
+                                     Fill="#38BDF8" Stroke="#BAE6FD" StrokeThickness="1.5"/>
+                            <Rectangle Canvas.Left="33" Canvas.Top="16" Width="66" Height="51"
+                                       RadiusX="15" RadiusY="15" Fill="#CBD5E1"
+                                       Stroke="#F8FAFC" StrokeThickness="2"/>
+                            <Rectangle Canvas.Left="39" Canvas.Top="22" Width="54" Height="39"
+                                       RadiusX="10" RadiusY="10" Fill="#26364D"/>
+                            <!-- shy eyes and a tiny blush -->
+                            <Ellipse Canvas.Left="49" Canvas.Top="34" Width="7" Height="9" Fill="#E0F2FE"/>
+                            <Ellipse Canvas.Left="77" Canvas.Top="34" Width="7" Height="9" Fill="#E0F2FE"/>
+                            <Ellipse Canvas.Left="47" Canvas.Top="48" Width="8" Height="5" Fill="#F9A8D4" Opacity="0.75"/>
+                            <Ellipse Canvas.Left="78" Canvas.Top="48" Width="8" Height="5" Fill="#F9A8D4" Opacity="0.75"/>
+                            <!-- unmistakable polished steel moustache -->
+                            <Path Canvas.Left="45" Canvas.Top="43"
+                                  Data="M 0,4 C 8,-3 17,-2 22,4 C 17,12 8,12 0,4 Z M 22,4 C 28,-2 38,-3 46,4 C 38,12 28,12 22,4 Z"
+                                  Fill="#94A3B8" Stroke="#F8FAFC" StrokeThickness="1.4"
+                                  StrokeLineJoin="Round"/>
+                            <Line X1="66" Y1="57" X2="66" Y2="63" Stroke="#64748B" StrokeThickness="2"/>
+                            <!-- compact body -->
+                            <Rectangle Canvas.Left="43" Canvas.Top="68" Width="46" Height="33"
+                                       RadiusX="9" RadiusY="9" Fill="#64748B"
+                                       Stroke="#CBD5E1" StrokeThickness="2"/>
+                            <Rectangle Canvas.Left="55" Canvas.Top="76" Width="22" Height="11"
+                                       RadiusX="3" RadiusY="3" Fill="#0F172A"
+                                       Stroke="#38BDF8" StrokeThickness="1"/>
+                            <Ellipse Canvas.Left="63" Canvas.Top="79" Width="6" Height="5" Fill="#34D399"/>
+                            <!-- planted leg -->
+                            <Rectangle Canvas.Left="49" Canvas.Top="98" Width="7" Height="19"
+                                       RadiusX="3" RadiusY="3" Fill="#94A3B8"/>
+                            <Ellipse Canvas.Left="43" Canvas.Top="113" Width="22" Height="8"
+                                     Fill="#CBD5E1" Stroke="#F8FAFC" StrokeThickness="1"/>
+                            <!-- shy toe-tapping leg: pivots at the hip -->
+                            <Canvas Canvas.Left="72" Canvas.Top="97" Width="34" Height="27"
+                                    RenderTransformOrigin="0.18,0.08">
+                                <Canvas.RenderTransform>
+                                    <RotateTransform x:Name="SatelliteMascotFoot" Angle="-4"/>
+                                </Canvas.RenderTransform>
+                                <Rectangle Canvas.Left="3" Canvas.Top="0" Width="7" Height="18"
+                                           RadiusX="3" RadiusY="3" Fill="#94A3B8"/>
+                                <Ellipse Canvas.Left="0" Canvas.Top="14" Width="24" Height="9"
+                                         Fill="#CBD5E1" Stroke="#F8FAFC" StrokeThickness="1"/>
+                            </Canvas>
+                            <TextBlock Canvas.Left="6" Canvas.Top="101" Text="· · ·"
+                                       FontSize="16" Foreground="#64748B"/>
+                            <Canvas.Triggers>
                                 <EventTrigger RoutedEvent="FrameworkElement.Loaded">
                                     <BeginStoryboard>
                                         <Storyboard RepeatBehavior="Forever">
-                                            <DoubleAnimation Storyboard.TargetName="SatelliteMascotRotate"
+                                            <DoubleAnimation Storyboard.TargetName="SatelliteMascotFoot"
                                                              Storyboard.TargetProperty="Angle"
-                                                             From="-12" To="12" Duration="0:0:0.65"
+                                                             From="-5" To="24" Duration="0:0:0.72"
                                                              AutoReverse="True"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </EventTrigger>
-                            </TextBlock.Triggers>
-                        </TextBlock>
+                            </Canvas.Triggers>
+                        </Canvas>
                         <TextBlock Text="Спутниковое зрение работает"
                                    FontSize="18" FontWeight="SemiBold" Foreground="#F8FAFC"
                                    HorizontalAlignment="Center" Margin="0,12,0,6"/>
