@@ -76,7 +76,6 @@ namespace ExpertNormCAD.Engines
             ClassificationSettings? settings = null)
         {
             if (sourceContours == null) throw new ArgumentNullException(nameof(sourceContours));
-            if (featureProvider == null) throw new ArgumentNullException(nameof(featureProvider));
             settings ??= new ClassificationSettings();
 
             var output = new List<ClassifiedObject>();
