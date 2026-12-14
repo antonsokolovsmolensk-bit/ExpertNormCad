@@ -626,7 +626,7 @@ namespace ExpertNormCAD.Engines
             IProgress<SatelliteRegionDownloadProgress>? progress = null,
             CancellationToken cancellationToken = default)
         {
-            if (zoom < 0 || zoom > 21) throw new ArgumentOutOfRangeException(nameof(zoom), "Допустимый уровень: 0–21.");
+            if (zoom < 0 || zoom > 23) throw new ArgumentOutOfRangeException(nameof(zoom), "Допустимый уровень: 0–23.");
             if (!double.IsFinite(minLat) || !double.IsFinite(maxLat) ||
                 !double.IsFinite(minLon) || !double.IsFinite(maxLon) ||
                 minLat > maxLat || minLon > maxLon ||
@@ -643,7 +643,11 @@ namespace ExpertNormCAD.Engines
             int x1 = Math.Clamp((int)Math.Floor(Math.Max(a.TileX, b.TileX)), 0, maxTile);
             int y0 = Math.Clamp((int)Math.Floor(Math.Min(a.TileY, b.TileY)), 0, maxTile);
             int y1 = Math.Clamp((int)Math.Floor(Math.Max(a.TileY, b.TileY)), 0, maxTile);
-            int total = checked((x1 - x0 + 1) * (y1 - y0 + 1));
+            long totalLong = (long)(x1 - x0 + 1) * (y1 - y0 + 1);
+            const long maxRegionTiles = 30000;
+            if (totalLong > maxRegionTiles)
+                throw new InvalidOperationException($"Область на Z{zoom} содержит {totalLong:N0} тайлов. Для защиты от случайной многогигабайтной загрузки разделите её на участки (лимит одного задания — {maxRegionTiles:N0} тайлов).");
+            int total = checked((int)totalLong);
 
             var tileStore = new SatelliteTileStore(TileCacheFolder);
             string providerFolder = tileStore.GetZoomDirectory(provider, zoom);
@@ -784,9 +788,9 @@ namespace ExpertNormCAD.Engines
                 if (bitmaps.TryGetValue(key, out var cached)) return cached;
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Для Z20/Z21 используем именно скачанные пользователем тайлы, если они есть.
+                // Для Z20–Z23 используем скачанные пользователем тайлы, если они есть.
                 // Это проверяет реальный локальный кэш, а не только свежий ответ сервера.
-                if (zoom <= 21)
+                if (zoom <= 23)
                 {
                     string cachedPath = tileStore.GetTilePath(provider, zoom, x, y);
                     if (File.Exists(cachedPath))
