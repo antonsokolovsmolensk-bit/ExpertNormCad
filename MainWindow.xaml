@@ -517,6 +517,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <Border Grid.Row="2" x:Name="Toolbar3D" Background="#E61E293B" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="6,4" Margin="0,4,0,0" Visibility="Collapsed">
                                 <WrapPanel Orientation="Horizontal">
                                     <TextBlock Text="3D: " Foreground="#93C5FD" FontWeight="Bold" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <Button Content="Построить DTM / DSM" Style="{StaticResource AccentGreenButton}" Padding="7,2" FontSize="11" Margin="0,0,5,0" Click="BtnOpenSurfaceWorkspace_Click" ToolTip="Открыть построение поверхности: импорт XYZ → классификация Ground / AboveGround → построение TIN и растра → отображение в 3D."/>
                                     <Button Content="Сверху" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DTop_Click"/>
                                     <Button Content="ЮЗ" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DIsoSW_Click"/>
                                     <Button Content="ЮВ" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DIsoSE_Click"/>
