@@ -231,7 +231,9 @@ namespace ExpertNormCAD
             bool VisibleFor(params string[] materials)
             {
                 var group = _project.CadEntities.Where(e => materials.Contains(e.Material ?? string.Empty)).ToList();
-                return group.Count > 0 && group.All(e => e.IsVisible);
+                // A stage checkbox means at least one item in this stage is visible.
+                // Using All() made a mixed layer look unchecked while visible entities remained on the map.
+                return group.Any(e => e.IsVisible);
             }
 
             _isSyncingCamSatelliteStageVisibility = true;
