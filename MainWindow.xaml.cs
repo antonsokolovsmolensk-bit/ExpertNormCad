@@ -3531,7 +3531,7 @@ namespace ExpertNormCAD
                     btnDownloadControlBuild.IsEnabled = true;
 
                     var answer = MessageBox.Show(
-                        $"Найдена свежая контрольная сборка {latestControlBuild.Tag}.\n\n{latestControlBuild.Notes}\n\nСкачать её и автоматически заменить текущие файлы программы? Перед заменой текущая папка будет сохранена резервной копией. Проектные данные не затрагиваются.",
+                        $"Найдена свежая контрольная сборка {latestControlBuild.Tag}.\n\n{latestControlBuild.Notes}\n\nСкачать её и автоматически заменить текущие файлы программы? Перед заменой установщик подготовит временную резервную копию и восстановит файлы при сбое. Проектные данные не входят в пакет программы.",
                         "Контрольная сборка ExpertNormCAD",
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Question);
