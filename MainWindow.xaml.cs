@@ -857,10 +857,13 @@ namespace ExpertNormCAD
             GeoAndRasterEngine.MskParams.UserShiftN = 0.0;
             _project.SatelliteCalibrationShiftE = 0.0;
             _project.SatelliteCalibrationShiftN = 0.0;
-            PersistActiveProjectAfterSatelliteCalibration();
+            bool persisted = PersistActiveProjectAfterSatelliteCalibration();
             Invalidate3DTerrainTexture();
             CadCanvas?.InvalidateVisual();
-            TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) для текущего проекта сброшен в 0.00 м.";
+            if (persisted)
+                TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен и сохранён в активном проекте.";
+            else if (!string.IsNullOrWhiteSpace(_currentProjectFilePath))
+                TxtStatus.Text = "Сдвиг спутника сброшен в сеансе, но файл проекта не удалось сохранить. Проверьте доступ к файлу.";
         }
 
         private async void BtnDownloadSatelliteArea_Click(object sender, RoutedEventArgs e)
