@@ -968,7 +968,7 @@ namespace ExpertNormCAD.Engines
         public static CachedSatelliteRasterResult BuildCachedSatelliteRasterForMskBox(
             double minE, double minN, double maxE, double maxN,
             Func<double, double, (double Lat, double Lon)> mskToWgs84,
-            int maxZoom = 21, int minZoom = 14)
+            int maxZoom = 23, int minZoom = 14)
         {
             if (mskToWgs84 == null) throw new ArgumentNullException(nameof(mskToWgs84));
             if (!double.IsFinite(minE) || !double.IsFinite(minN) ||
@@ -1004,7 +1004,7 @@ namespace ExpertNormCAD.Engines
             int highestMissing = 0;
             int highestTotal = 0;
             bool highestLevelRecorded = false;
-            int firstZoom = Math.Clamp(maxZoom, 0, 21);
+            int firstZoom = Math.Clamp(maxZoom, 0, 23);
             int lastZoom = Math.Clamp(minZoom, 0, firstZoom);
 
             for (int zoom = firstZoom; zoom >= lastZoom; zoom--)
@@ -1017,7 +1017,7 @@ namespace ExpertNormCAD.Engines
                 int x1 = Math.Clamp((int)Math.Floor(tileSamples.Max(p => p.TileX)), 0, matrixMax);
                 int y0 = Math.Clamp((int)Math.Floor(tileSamples.Min(p => p.TileY)), 0, matrixMax);
                 int y1 = Math.Clamp((int)Math.Floor(tileSamples.Max(p => p.TileY)), 0, matrixMax);
-                int total = checked((x1 - x0 + 1) * (y1 - y0 + 1));
+                long totalLong = (long)(x1 - x0 + 1) * (y1 - y0 + 1);\n                int total = totalLong > int.MaxValue ? int.MaxValue : (int)totalLong;
                 // Сохраняем диагностику именно для максимального запрошенного уровня,
                 // а не затираем её результатами последующих fallback-уровней.
                 if (!highestLevelRecorded)
@@ -1027,7 +1027,7 @@ namespace ExpertNormCAD.Engines
                 }
 
                 // Защита от случайного выделения области размером в сотни тысяч тайлов.
-                if (total <= 0 || total > 4096)
+                if (total <= 0 || total > 30000)
                 {
                     if (zoom == firstZoom) highestMissing = total;
                     continue;
