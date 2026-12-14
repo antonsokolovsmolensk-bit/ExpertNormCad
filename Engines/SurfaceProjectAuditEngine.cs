@@ -15,10 +15,10 @@ namespace ExpertNormCAD.Engines
     {
         private static bool HasUsablePointElevation(CadPolylineEntity entity)
         {
-            if (entity.Points?.Count != 1 || entity.PointZ?.Count != 1) return false;
+            if (!entity.IsSurveyPoint || entity.Points?.Count != 1 || entity.PointZ?.Count != 1) return false;
             double z = entity.PointZ[0];
             if (!double.IsFinite(z) || z >= 800.0) return false;
-            return z > 0.5 || (z >= 0.0 && entity.PointZIsExplicit.Count > 0 && entity.PointZIsExplicit[0]);
+            return entity.PointZIsExplicit.Count > 0 && entity.PointZIsExplicit[0];
         }
 
         private static (long X, long Y, long Z) PointKey(double x, double y, double z) =>
