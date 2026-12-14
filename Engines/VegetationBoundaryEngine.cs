@@ -70,7 +70,7 @@ namespace ExpertNormCAD.Engines
                 .ToList();
             var output = new List<CadPolylineEntity>();
             var counts = new Dictionary<VegetationGroup, int>();
-            int removedSmall = 0, removedInner = 0, retainedInternal = 0;
+            int removedSmall = 0, removedInner = 0, retainedInternal = 0, totalBridgedGaps = 0;
 
             if (inputs.Count == 0)
                 return new BuildResult(output, 0, 0, 0, 0, counts, "Нет входных растительных контуров.");
@@ -118,7 +118,7 @@ namespace ExpertNormCAD.Engines
                 // Repair short breaks between substantial masses of the SAME semantic class.
                 // A thin straight connector makes the union topologically continuous without
                 // smoothing away the surrounding boundary or joining different vegetation classes.
-                int bridgedGaps = BridgeMajorMassGaps(union, groupInputs, originX, originY, settings);
+                totalBridgedGaps += BridgeMajorMassGaps(union, groupInputs, originX, originY, settings);
                 var rings = ExtractRings(union, originX, originY);
                 // Determine nesting depth. Even depths are vegetation islands; odd depths are
                 // internal clearings/fragmentation. A significant internal break is kept as
@@ -188,8 +188,7 @@ namespace ExpertNormCAD.Engines
             }
 
             string message = $"Границы зелени: входных контуров {inputs.Count}, итоговых {output.Count}; " +
-                             $"прямых соединений крупных массивов с разрывом до {settings.MaximumGapBridgeMeters:0.##} м: " +
-                             $"{(settings.MaximumGapBridgeMeters > 0 ? "выполнена проверка" : "отключено")}; " +
+                             $"прямых соединений крупных массивов с разрывом до {settings.MaximumGapBridgeMeters:0.##} м: {totalBridgedGaps}; " +
                              $"отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² удалены: {removedSmall}; " +
                              $"внутренние разрывы от {settings.MinimumInternalFragmentAreaSquareMeters:0.##} м² сохранены отдельными полигонами: {retainedInternal}; " +
                              $"мелкие внутренние разрывы заполнены: {removedInner}. Массивы от {settings.MainMassAreaSquareMeters:0.##} м² формируются единым внешним полигоном.";
