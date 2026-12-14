@@ -92,6 +92,19 @@ jobs:
           Copy-Item "docs/PROJECT_CONTEXT.md" "publish-ocr/PROJECT_CONTEXT.txt"
           Compress-Archive -Path "publish-ocr/*" -DestinationPath "ExpertNormCAD-Optional-PaddleOCR-win-x64.zip" -CompressionLevel Optimal
 
+      # Bootstrap build is needed once on the owner's PC to create the key pair in the integrated Settings UI.
+      # It is an Actions artifact only; no public release is created until the matching public PEM is embedded.
+      - name: Upload bootstrap package for first license setup
+        if: hashFiles('Core/license-public-key.pem') == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExpertNormCAD-LicenseBootstrap-win-x64
+          path: |
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload downloadable packages
         if: hashFiles('Core/license-public-key.pem') != ''
         uses: actions/upload-artifact@v4
