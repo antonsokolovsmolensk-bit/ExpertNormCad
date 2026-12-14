@@ -112,6 +112,8 @@ namespace ExpertNormCAD.Engines
                     ? (e.PointZ.Count > 0 && double.IsFinite(e.PointZ[0]) ? F(e.PointZ[0]) : "")
                     : string.Join(";", Enumerable.Range(0, e.Points.Count)
                         .Select(i => i < e.PointZ.Count && double.IsFinite(e.PointZ[i]) ? F(e.PointZ[i]) : ""));
+                string normSymbol = !string.IsNullOrWhiteSpace(e.NormativeSymbolNumber) ? e.NormativeSymbolNumber : (obj?.NormativeSymbolNumber ?? "");
+                string normSource = !string.IsNullOrWhiteSpace(e.NormativeSource) ? e.NormativeSource : (obj?.NormativeReference ?? "");
                 WriteMid(mid, id, e.Material, name, mapInfoLayer, e.BlockName, e.FieldSemantics,
                     e.WorkStatus.ToString(), e.BalanceHolder, zs, F(e.DiameterMm), F(e.SlopePermille),
                     F(e.InvertDepthM), e.SourceFileName, obj?.NormativeSymbolNumber ?? "", e.ExternalCode,
@@ -367,7 +369,7 @@ namespace ExpertNormCAD.Engines
         private static void WriteMid(StreamWriter w, params string[] fields)
             => w.WriteLine(string.Join(",", fields.Select((v, i) => i is 9 or 10 or 11 or 19 or 20
                 ? (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ? F(n) : "")
-                : "\"" + (v ?? "").Replace("\"", "\"\"") + "\"")));
+                : "\"" + (v ?? "").Replace("\r", " ").Replace("\n", " ").Replace("\"", "\"\"") + "\"")));
 
         private static string MifEscape(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
 
