@@ -1,4 +1,4 @@
-name: Windows build and release
+name: Windows build and artifacts
 
 on:
   push:
@@ -76,12 +76,12 @@ jobs:
 
       - name: Build standard edition
         shell: pwsh
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:InformationalVersion="$env:BUILD_VERSION"
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
 
       - name: Publish standard edition
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:InformationalVersion="$env:BUILD_VERSION"
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -95,7 +95,7 @@ jobs:
         run: |
           dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:InformationalVersion="$env:BUILD_VERSION"
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-ocr/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in optional OCR package." }
           Get-ChildItem "publish-ocr" -Recurse -Filter "*.pdb" | Remove-Item -Force
