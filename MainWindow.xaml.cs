@@ -8258,9 +8258,9 @@ namespace ExpertNormCAD
         {
             var dlg = new Window
             {
-                Title = $"📋 Журнал правок и ведомость изменений (ГОСТ Р 21.101) — {_project.ProjectName}",
-                Width = 960,
-                Height = 560,
+                Title = $"📓 Бортовой журнал ExpertNormCAD — {_project.ProjectName}",
+                Width = 1180,
+                Height = 650,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
                 Background = new SolidColorBrush(Color.FromRgb(20, 24, 31)),
@@ -8269,27 +8269,34 @@ namespace ExpertNormCAD
 
             var dock = new DockPanel { Margin = new Thickness(12) };
             var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-
-            var btnAdd = new Button { Content = "➕ Добавить запись правки", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0), Background = Brushes.RoyalBlue, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
+            var hint = new TextBlock
+            {
+                Text = "Фиксируем: что хотим получить → что реально сделано → что не получилось / следующий шаг. Записи хранятся внутри файла проекта.",
+                Foreground = Brushes.LightSkyBlue,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            var btnAdd = new Button { Content = "➕ Добавить запись журнала", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0), Background = Brushes.RoyalBlue, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
             btnAdd.Click += (_, _) =>
             {
                 _project.RevisionLog.Add(new ProjectRevisionEntry
                 {
-                    RevisionNumber = _project.RevisionLog.Count + 1,
+                    RevisionNumber = _project.RevisionLog.Count == 0 ? 1 : _project.RevisionLog.Max(x => x.RevisionNumber) + 1,
                     Timestamp = DateTime.Now,
-                    SectionOrNode = "ТКР / РО",
-                    BeforeValue = "Исходное значение",
-                    AfterValue = "Скорректировано",
-                    Reason = "Устранение замечания экспертизы",
-                    Status = "🟢 Устранено"
+                    SectionOrNode = "ЭкспертНормКАД / новый этап",
+                    BeforeValue = "Что требуется получить",
+                    AfterValue = "Пока не проверено",
+                    Reason = "Заполнить фактический результат и следующий шаг",
+                    Status = "🟡 В работе"
                 });
-                RefreshAllViews();
+                grid.Items.Refresh();
+                grid.ScrollIntoView(_project.RevisionLog.Last());
             };
 
-            var btnDocx = new Button { Content = "📄 Выгрузить Ведомость изменений (.docx)", Padding = new Thickness(10, 5, 10, 5), Background = Brushes.SeaGreen, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
+            var btnDocx = new Button { Content = "📄 Выгрузить журнал (.docx)", Padding = new Thickness(10, 5, 10, 5), Background = Brushes.SeaGreen, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
             btnDocx.Click += (_, _) =>
             {
-                var save = new SaveFileDialog { Filter = "Word (*.docx)|*.docx", FileName = $"Ведомость_изменений_{SafeFileName(_project.ProjectName)}.docx" };
+                var save = new SaveFileDialog { Filter = "Word (*.docx)|*.docx", FileName = $"Бортовой_журнал_{SafeFileName(_project.ProjectName)}.docx" };
                 if (save.ShowDialog() != true) return;
                 ProjectRevisionLogEngine.ExportRevisionSheetDocx(save.FileName, _project.ProjectName, _project.RevisionLog);
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(save.FileName) { UseShellExecute = true });
@@ -8297,6 +8304,7 @@ namespace ExpertNormCAD
 
             top.Children.Add(btnAdd);
             top.Children.Add(btnDocx);
+            top.Children.Add(hint);
             DockPanel.SetDock(top, Dock.Top);
             dock.Children.Add(top);
 
@@ -8305,21 +8313,31 @@ namespace ExpertNormCAD
                 ItemsSource = _project.RevisionLog,
                 AutoGenerateColumns = false,
                 CanUserAddRows = true,
+                CanUserDeleteRows = true,
+                IsReadOnly = false,
                 Background = new SolidColorBrush(Color.FromRgb(30, 36, 48)),
                 Foreground = Brushes.White,
                 RowBackground = new SolidColorBrush(Color.FromRgb(30, 36, 48)),
-                AlternatingRowBackground = new SolidColorBrush(Color.FromRgb(37, 44, 59))
+                AlternatingRowBackground = new SolidColorBrush(Color.FromRgb(37, 44, 59)),
+                GridLinesVisibility = DataGridGridLinesVisibility.Horizontal
             };
-            grid.Columns.Add(new DataGridTextColumn { Header = "Изм.", Binding = new Binding("RevisionNumber"), Width = 50 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Дата", Binding = new Binding("Timestamp") { StringFormat = "dd.MM.yyyy HH:mm" }, Width = 120 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Том / Узел", Binding = new Binding("SectionOrNode"), Width = 160 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Было", Binding = new Binding("BeforeValue"), Width = 180 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Стало", Binding = new Binding("AfterValue"), Width = 180 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Основание", Binding = new Binding("Reason"), Width = 200 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Статус", Binding = new Binding("Status"), Width = 110 });
+            grid.Columns.Add(new DataGridTextColumn { Header = "№", Binding = new Binding("RevisionNumber"), Width = 45, IsReadOnly = true });
+            grid.Columns.Add(new DataGridTextColumn { Header = "Дата / время", Binding = new Binding("Timestamp") { StringFormat = "dd.MM.yyyy HH:mm" }, Width = 125, IsReadOnly = true });
+            grid.Columns.Add(new DataGridTextColumn { Header = "Направление / инструмент", Binding = new Binding("SectionOrNode") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 190 });
+            grid.Columns.Add(new DataGridTextColumn { Header = "Что хотим получить", Binding = new Binding("BeforeValue") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+            grid.Columns.Add(new DataGridTextColumn { Header = "Фактический результат", Binding = new Binding("AfterValue") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+            grid.Columns.Add(new DataGridTextColumn { Header = "Что не получилось / следующий шаг", Binding = new Binding("Reason") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+            grid.Columns.Add(new DataGridTextColumn { Header = "Статус", Binding = new Binding("Status") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 145 });
 
             dock.Children.Add(grid);
             dlg.Content = dock;
+            dlg.Closed += (_, _) =>
+            {
+                for (int i = 0; i < _project.RevisionLog.Count; i++)
+                    if (_project.RevisionLog[i].RevisionNumber <= 0)
+                        _project.RevisionLog[i].RevisionNumber = i + 1;
+                SessionBlackBoxLogger.Log("Бортовой журнал", $"Открыт/изменён журнал проекта; записей: {_project.RevisionLog.Count}.");
+            };
             dlg.ShowDialog();
         }
 
