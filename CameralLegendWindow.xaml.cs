@@ -137,13 +137,13 @@ namespace ExpertNormCAD
             content.Children.Add(new TextBlock
             {
                 Text = subGroupName,
-                FontSize = 7.5,
+                FontSize = 9,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.WhiteSmoke,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(3, 0, 0, 0),
-                MaxWidth = 62,
+                MaxWidth = 92,
                 MaxHeight = 24
             });
             var btn = new Button
@@ -166,7 +166,7 @@ namespace ExpertNormCAD
         {
             string displayName = GetSectionDisplayName(sectionName);
             var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            content.Children.Add(GostLegendIconBuilder.BuildIcon(sectionName));
+            var sectionIcon = GostLegendIconBuilder.BuildIcon(sectionName);\n            sectionIcon.Width = 24;\n            sectionIcon.Height = 24;\n            content.Children.Add(sectionIcon);
             content.Children.Add(new TextBlock
             {
                 Text = displayName,
