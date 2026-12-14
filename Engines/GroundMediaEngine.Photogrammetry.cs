@@ -253,6 +253,10 @@ namespace ExpertNormCAD.Engines
                 Directory.CreateDirectory(txtDir);
 
                 onProgress?.Invoke($"Подготовка {wide.Count} кадров наземной съёмки...");
+                // COLMAP получает новые последовательные имена g_0001.jpg и т.п.
+                // Номер такого файла не связан с номером исходного GOPR/GP/IMG-файла.
+                // Сохраняем точное соответствие, чтобы геопривязка не подбирала чужой кадр по цифрам имени.
+                var imageToSource = new Dictionary<string, FieldMediaItem>(StringComparer.OrdinalIgnoreCase);
                 int idx = 1;
                 foreach (var item in wide)
                 {
@@ -265,10 +269,15 @@ namespace ExpertNormCAD.Engines
 
                     using var img = SKImage.FromBitmap(resized);
                     using var data = img.Encode(SKEncodedImageFormat.Jpeg, 92);
-                    using var fs = File.Create(Path.Combine(imgDir, $"g_{idx:D4}.jpg"));
-                    data.SaveTo(fs);
+                    string outputName = $"g_{idx:D4}.jpg";
+                    using (var fs = File.Create(Path.Combine(imgDir, outputName)))
+                        data.SaveTo(fs);
+                    imageToSource[outputName] = item;
                     idx++;
                 }
+
+                if (imageToSource.Count < 3)
+                    return (false, $"После декодирования пригодно только {imageToSource.Count} кадров; для фотограмметрии нужно минимум 3.");
 
                 onProgress?.Invoke("COLMAP [1/3]: поиск признаков (рыбий глаз OPENCV_FISHEYE)...");
                 var r1 = RunColmap(exePath, $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\"" +
@@ -293,7 +302,7 @@ namespace ExpertNormCAD.Engines
                 RunColmap(exePath, $"model_converter --input_path \"{modelDir}\" --output_path \"{txtDir}\" --output_type TXT");
 
                 LastOutputFolder = workDir;
-                var (tieOk, tieMsg, registered, points) = TieSessionToDrawing(session, txtDir);
+                var (tieOk, tieMsg, registered, points) = TieSessionToDrawing(session, txtDir, imageToSource);
                 LastRegisteredImages = registered;
                 LastSparsePoints = points;
                 LastTieReport = tieMsg;
@@ -311,7 +320,7 @@ namespace ExpertNormCAD.Engines
         /// Привязка наземной модели к чертежу: сначала по GPS камер (если он есть у кадров),
         /// затем уточнение по опорным точкам съёмки (люки, углы, бордюры) медианой остатков.
         /// </summary>
-        private static (bool Ok, string Message, int Registered, int Points) TieSessionToDrawing(GroundSession session, string txtDir)
+        private static (bool Ok, string Message, int Registered, int Points) TieSessionToDrawing(\n            GroundSession session, string txtDir, IReadOnlyDictionary<string, FieldMediaItem> imageToSource)
         {
             string imgsFile = Path.Combine(txtDir, "images.txt");
             string ptsFile = Path.Combine(txtDir, "points3D.txt");
@@ -326,10 +335,9 @@ namespace ExpertNormCAD.Engines
             var gps = new Dictionary<string, (double E, double N)>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, cx, cy, cz) in cams)
             {
-                int num = ParseFrameNumber(name);
-                var item = session.Frames.FirstOrDefault(f => ParseFrameNumber(Path.GetFileName(f.FilePath)) == num);
-                if (item == null) continue;
-                if (Math.Abs(item.MskX) > 1.0 && Math.Abs(item.MskY) > 1.0)
+                string imageName = Path.GetFileName(name);
+                if (!imageToSource.TryGetValue(imageName, out var item)) continue;
+                if (Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
                     gps[name] = (item.MskX, item.MskY);
             }
 
