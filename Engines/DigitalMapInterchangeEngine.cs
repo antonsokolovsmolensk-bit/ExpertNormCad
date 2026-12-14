@@ -168,6 +168,7 @@ namespace ExpertNormCAD.Engines
             }
             if (dataLine < 0) throw new InvalidDataException("В MIF не найден раздел Data.");
 
+            int startEntityIndex = project.CadEntities.Count;
             var features = new List<Feature>();
             for (int i = dataLine; i < lines.Length; i++)
             {
@@ -299,11 +300,36 @@ namespace ExpertNormCAD.Engines
                 int vd = columns.FindIndex(c => c.Equals("EN_VDATUM", StringComparison.OrdinalIgnoreCase));
                 if (vd >= 0 && vd < first.Count && !string.IsNullOrWhiteSpace(first[vd])) project.VerticalCoordinateSystem = first[vd];
             }
+            int unmatchedExternal = project.CadEntities.Skip(startEntityIndex)
+                .Count(e => !string.IsNullOrWhiteSpace(e.ExternalCode) && string.IsNullOrWhiteSpace(e.Material));
+            if (unmatchedExternal > 0)
+            {
+                project.AuditResults.Add(new AuditIssueAndImprovement
+                {
+                    Severity = IssueSeverity.Warning,
+                    Category = IssueCategory.NormativesAndText,
+                    Location = Path.GetFileName(mifPath),
+                    NormativeReference = "Таблица явного сопоставления внешних кодов MapInfo с каталогом ExpertNormCAD",
+                    ProblemDescription = $"Не сопоставлено внешних кодов MapInfo: {unmatchedExternal}. Исходные коды сохранены; автоматическая переклассификация по сходству названий не выполнялась.",
+                    ProposedImprovement = "Добавить точное соответствие кода и системы кодирования после проверки классификатора источника."
+                });
+            }
+            if (string.IsNullOrWhiteSpace(coordSys))
+            {
+                project.AuditResults.Add(new AuditIssueAndImprovement
+                {
+                    Severity = IssueSeverity.Warning,
+                    Category = IssueCategory.NormativesAndText,
+                    Location = Path.GetFileName(mifPath),
+                    ProblemDescription = "В импортированном MIF не указана система координат. Числовые координаты сохранены без преобразования.",
+                    ProposedImprovement = "Уточнить систему координат по исходному проекту/метаданным."
+                });
+            }
             project.SourceFiles.Add(new LoadedSourceFile
             {
                 FilePath = mifPath, FileName = Path.GetFileName(mifPath), FormatType = "MapInfo MIF/MID",
                 DetectedDiscipline = "ГИС MapInfo",
-                Summary = $"Загружено объектов: {added}. Система координат: " +
+                Summary = $"Загружено объектов: {added}; внешних кодов без сопоставления: {unmatchedExternal}. Система координат: " +
                     (string.IsNullOrWhiteSpace(coordSys) ? "не указана" : coordSys) +
                     (rows.Length < features.Count ? $". В MID отсутствуют строки для {features.Count - rows.Length} объектов." : "")
             });
