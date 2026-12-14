@@ -158,9 +158,11 @@ namespace ExpertNormCAD.Engines
                         Material = internalFragment ? MaterialForInternal(group) : MaterialFor(group),
                         NetworkType = internalFragment
                             ? "Растительность / внутреннее дробление (отдельный полигон)"
-                            : "Растительность / внешний массив",
+                            : (ring.Area >= settings.MainMassAreaSquareMeters
+                                ? "Растительность / основной массив >= 50 м²"
+                                : "Растительность / отдельный массив 5–50 м²"),
                         BlockName = "VEGETATION_PROTECTED",
-                        FieldSemantics = $"VEGETATION_LOCKED=1;GROUP={group};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)}",
+                        FieldSemantics = $"VEGETATION_LOCKED=1;GROUP={group};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)};MAIN_MASS={(ring.Area >= settings.MainMassAreaSquareMeters && !internalFragment ? 1 : 0)}",
                         IsVisible = true,
                         IsUserEdited = true
                     };
