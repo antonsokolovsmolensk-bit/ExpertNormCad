@@ -170,6 +170,14 @@ namespace ExpertNormCAD.Engines
             AddPair(3, "txt");
             AddPair(4, "");
             AddPair(0, "ENDTAB");
+
+            AddPair(0, "TABLE");
+            AddPair(2, "APPID");
+            AddPair(70, "1");
+            AddPair(0, "APPID");
+            AddPair(2, "EXPERTNORMCAD");
+            AddPair(70, "0");
+            AddPair(0, "ENDTAB");
             AddPair(0, "ENDSEC");
             // 3. ENTITIES: цвета (62), толщины (40/41), пунктир (6), знаки ГОСТ, засечки и заполнение полигонов
             AddPair(0, "SECTION");
@@ -209,18 +217,22 @@ namespace ExpertNormCAD.Engines
                     if (!IsValidCoord(p.X, p.Y)) continue;
 
                     double z = (ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0])) ? ent.PointZ[0] : 0.0;
-                    EmitGostPointToDxf(AddPair, layer, aci, widthM, p.X, p.Y, z, obj?.Code ?? "", scaleK, inv);
+                    bool zKnown = ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0]);
+                    EmitGostPointToDxf(AddPair, layer, aci, widthM, p.X, p.Y, z, obj?.Code ?? "", scaleK, inv, ent, zKnown);
                     exportedCount++;
                     continue;
                 }
 
                 var validPts = new List<(double X, double Y, double Z)>(ent.Points.Count);
+                var validZMask = new List<bool>(ent.Points.Count);
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
                     var pt = ent.Points[i];
                     if (!IsValidCoord(pt.X, pt.Y)) continue;
-                    double z = (i < ent.PointZ.Count && double.IsFinite(ent.PointZ[i])) ? ent.PointZ[i] : 0.0;
+                    bool zKnown = i < ent.PointZ.Count && double.IsFinite(ent.PointZ[i]);
+                    double z = zKnown ? ent.PointZ[i] : 0.0;
                     validPts.Add((pt.X, pt.Y, z));
+                    validZMask.Add(zKnown);
                 }
                 if (validPts.Count < 2) continue;
 
@@ -252,6 +264,7 @@ namespace ExpertNormCAD.Engines
                 int polyFlags = (isClosed ? 1 : 0) | (has3dZ ? 8 : 0); // 8 = 3D-полилиния AutoCAD/Civil 3D, 9 = замкнутая 3D-полилиния
 
                 AddPair(70, polyFlags.ToString(inv));
+                EmitDxfXData(AddPair, ent, string.Concat(validZMask.Take(vCount).Select(v => v ? "1" : "0")));
 
                 for (int i = 0; i < vCount; i++)
                 {
@@ -314,6 +327,24 @@ namespace ExpertNormCAD.Engines
             return $"Экспорт в DXF с оформлением ГОСТ выполнен ({exportedCount} объектов): {dxfPath}";
         }
 
+        private static void EmitDxfXData(Action<int, string> add, CadPolylineEntity entity, string zMask)
+        {
+            static string Clip(string value)
+            {
+                value = (value ?? string.Empty).Replace("\r", " ").Replace("\n", " ");
+                return value.Length > 240 ? value.Substring(0, 240) : value;
+            }
+            add(1001, "EXPERTNORMCAD");
+            add(1000, "EN_CODE=" + Clip(entity.Material));
+            add(1000, "EN_ID=" + Clip(entity.HandleId));
+            add(1000, "EN_LAYER=" + Clip(entity.LayerName));
+            add(1000, "EN_BLOCK=" + Clip(entity.BlockName));
+            add(1000, "EN_FIELD=" + Clip(entity.FieldSemantics));
+            add(1000, "EN_STATUS=" + entity.WorkStatus.ToString());
+            add(1000, "EN_HOLDER=" + Clip(entity.BalanceHolder));
+            add(1000, "EN_Z_MASK=" + Clip(zMask));
+        }
+
         private static void EmitDxfLine(Action<int, string> add, string layer, int aci, double x1, double y1, double x2, double y2, CultureInfo inv)
         {
             add(0, "LINE"); add(8, layer); add(62, aci.ToString(inv));
@@ -335,10 +366,11 @@ namespace ExpertNormCAD.Engines
             add(40, h.ToString("F3", inv)); add(1, text);
         }
 
-        private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv)
+        private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv, CadPolylineEntity entity, bool zKnown)
         {
             add(0, "POINT"); add(8, layer); add(62, aci.ToString(inv));
             add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, z.ToString("F3", inv));
+            EmitDxfXData(add, entity, zKnown ? "1" : "0");
 
             if (code.StartsWith("111"))
             {
