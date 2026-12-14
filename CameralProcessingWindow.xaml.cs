@@ -1251,8 +1251,15 @@ namespace ExpertNormCAD
                 SKColor baseCol = (preset.Code == "БР" && !ent.LayerName.Contains("Дороги_Бордюры"))
                 ? new SKColor(226, 232, 240, 225)
                 : preset.PreviewColor;
+
+                // Второй спутниковый проход должен визуально отличаться от первого.
+                // Цвет первого прохода не меняем, чтобы сохранить привычный вид.
+                if (string.Equals(ent.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal))
+                    baseCol = new SKColor(249, 115, 22, 245);
+
                 entPaint.Color = ent == _selectedEnt ? SKColors.Yellow : baseCol;
-                entPaint.StrokeWidth = ent == _selectedEnt ? 3.8f : 1.8f;
+                entPaint.StrokeWidth = ent == _selectedEnt ? 3.8f :
+                    string.Equals(ent.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) ? 2.4f : 1.8f;
                 sharedPath.Rewind();
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
