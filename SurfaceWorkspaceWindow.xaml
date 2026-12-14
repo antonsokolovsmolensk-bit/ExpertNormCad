@@ -1,0 +1,147 @@
+<Window x:Class="ExpertNormCAD.SurfaceWorkspaceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Поверхность DSM / DTM" Width="1180" Height="820"
+        MinWidth="980" MinHeight="650" WindowStartupLocation="CenterOwner"
+        Background="#101722" Foreground="#F3F4F6">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#26364A"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="#45617F"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#182536"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="#45617F"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="MinWidth" Value="70"/>
+        </Style>
+        <Style TargetType="DataGrid">
+            <Setter Property="Background" Value="#141E2B"/>
+            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="RowBackground" Value="#192536"/>
+            <Setter Property="AlternatingRowBackground" Value="#202F42"/>
+            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="CanUserAddRows" Value="False"/>
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="РАБОЧАЯ ПОВЕРХНОСТЬ DSM / DTM" FontSize="20" FontWeight="Bold" Foreground="#7DD3FC"/>
+            <TextBlock Margin="0,4,0,0" TextWrapping="Wrap"
+                       Text="Соберите высотные наблюдения из текущего проекта и файлов XYZ/CSV. Проверьте классы точек, постройте DSM (верхнюю поверхность) и DTM (только явно отмеченный грунт). Оригинальные данные проекта не изменяются."/>
+            <TextBlock Margin="0,4,0,0" Foreground="#FBBF24" TextWrapping="Wrap"
+                       Text="Важно: спутниковая подложка даёт изображение, а не отметки высот. Внешний DEM можно загрузить как отдельную контрольную поверхность; автоматическое смешивание запрещено до проверки системы координат и высотного датума."/>
+        </StackPanel>
+
+        <DockPanel Grid.Row="1" LastChildFill="True" Margin="0,0,0,8">
+            <WrapPanel DockPanel.Dock="Top">
+                <Button Content="＋ Точки из текущего проекта" Click="AddProjectPoints_Click"
+                        ToolTip="Добавить копию вершин DXF/DWG с ненулевой Z. Класс каждой точки изначально Unknown."/>
+                <Button Content="＋ XYZ / CSV" Click="ImportPoints_Click"
+                        ToolTip="Добавить файл с колонками X, Y, Z и необязательным классом; исходный файл не изменяется."/>
+                <Button Content="Внешняя сетка (.ASC)" Click="ImportDem_Click"
+                        ToolTip="Загрузить ESRI ASCII Grid как отдельную контрольную поверхность без автоматического объединения."/>
+                <Button Content="Построить DSM / DTM" Background="#1D4ED8" BorderBrush="#60A5FA"
+                        FontWeight="Bold" Click="Build_Click"
+                        ToolTip="Проверить локальные выбросы, построить DSM и DTM только по классифицированному грунту."/>
+                <Button Content="Экспорт DSM" Click="ExportDsm_Click" ToolTip="Сохранить DSM в ESRI ASCII Grid (.asc)."/>
+                <Button Content="Экспорт DTM" Click="ExportDtm_Click" ToolTip="Сохранить DTM в ESRI ASCII Grid (.asc)."/>
+                <Button Content="Экспорт выбросов CSV" Click="ExportOutliers_Click" ToolTip="Сохранить подозрительные точки отдельно; исходные точки не удаляются."/>
+            </WrapPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="#17283B" BorderBrush="#35516D" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="75"/>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="75"/>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="75"/>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="75"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Ячейка, м" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBox x:Name="CellSizeBox" Grid.Column="1" Text="1.0" ToolTip="Размер ячейки выходного растра в метрах."/>
+                    <TextBlock Grid.Column="2" Text="Радиус поиска, м" VerticalAlignment="Center" Margin="10,0,5,0"/>
+                    <TextBox x:Name="SearchRadiusBox" Grid.Column="3" Text="3.0" ToolTip="Радиус влияния наблюдений на ячейку."/>
+                    <TextBlock Grid.Column="4" Text="Радиус выброса, м" VerticalAlignment="Center" Margin="10,0,5,0"/>
+                    <TextBox x:Name="SpikeRadiusBox" Grid.Column="5" Text="2.0" ToolTip="Радиус поиска соседей того же класса."/>
+                    <TextBlock Grid.Column="6" Text="Порог Z, м" VerticalAlignment="Center" Margin="10,0,5,0"/>
+                    <TextBox x:Name="SpikeThresholdBox" Grid.Column="7" Text="3.0" ToolTip="Разница отметки с локальной медианой для пометки выброса."/>
+                    <TextBlock Grid.Column="8" Text="Неизвестные точки входят в DSM, но не в DTM. Для DTM явно назначьте класс «Ground»."
+                               Foreground="#FBBF24" TextWrapping="Wrap" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                </Grid>
+            </Border>
+
+            <DataGrid x:Name="PointsGrid" Grid.Row="1" ItemsSource="{Binding Rows}"
+                      SelectionMode="Extended" SelectionUnit="FullRow" IsReadOnly="False">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="X" Binding="{Binding X, StringFormat=F3}" Width="115" IsReadOnly="True"/>
+                    <DataGridTextColumn Header="Y" Binding="{Binding Y, StringFormat=F3}" Width="115" IsReadOnly="True"/>
+                    <DataGridTextColumn Header="Z" Binding="{Binding Z, StringFormat=F3}" Width="90" IsReadOnly="True"/>
+                    <DataGridTemplateColumn Header="Класс точки" Width="155">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate><TextBlock Text="{Binding Class}" VerticalAlignment="Center" Margin="5,2"/></DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                        <DataGridTemplateColumn.CellEditingTemplate>
+                            <DataTemplate>
+                                <ComboBox ItemsSource="{Binding DataContext.ClassOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                          SelectedItem="{Binding Class, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          Padding="3,1"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellEditingTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Источник / слой" Binding="{Binding Source}" Width="*" IsReadOnly="True"/>
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <Border Grid.Row="2" Background="#17283B" BorderBrush="#35516D" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,8,0,0">
+                <StackPanel>
+                    <WrapPanel>
+                        <Button Content="Автокласс по слоям" Click="AutoClassifyBySource_Click"
+                                ToolTip="Осторожно назначить очевидные классы по имени слоя. Бордюры, подпорные стенки и неоднозначные слои останутся Unknown."/>
+                        <Button Content="Выделенные → Ground" Click="ClassifyGround_Click"
+                                ToolTip="Явно пометить выбранные точки как грунт; они смогут участвовать в DTM."/>
+                        <Button Content="Выделенные → AboveGround" Click="ClassifyAbove_Click"
+                                ToolTip="Пометить выбранные точки как здания, растительность или другие надземные объекты."/>
+                        <Button Content="Выделенные → Unknown" Click="ClassifyUnknown_Click"
+                                ToolTip="Снять классификацию; Unknown не будет использоваться в DTM."/>
+                        <Button Content="Удалить из набора" Click="RemoveSelected_Click"
+                                ToolTip="Удалить только из временного набора этого окна, не из исходного DXF/DWG."/>
+                    </WrapPanel>
+                    <TextBlock x:Name="ExternalDemInfo" Foreground="#93C5FD" TextWrapping="Wrap"
+                               Text="Внешняя высотная поверхность не загружена."/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="3" Background="#0B1220" BorderBrush="#26384D" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,9,0,0">
+            <StackPanel>
+                <TextBlock x:Name="ProgressText" Text="Шаг 1: добавьте точки из проекта или XYZ/CSV. Проверьте систему координат XY и высотную систему Z."
+                           Foreground="#7DD3FC" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="SummaryText" Margin="0,5,0,0" Text="Точек: 0 | Ground: 0 | AboveGround: 0 | Unknown: 0 | DSM: не построена | DTM: не построена"
+                           TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
