@@ -9,6 +9,7 @@ namespace ExpertNormCAD
     public partial class CameralProcessingWindow
     {
         private bool _geometryPickMode;
+        private bool _geometryJournalChanged;
 
         private void EnsureGeometryFlightJournal()
         {
@@ -76,6 +77,12 @@ namespace ExpertNormCAD
                 "Восстановлены окно Surface Workspace, движок DsmDtmEngine, классификация точек и переключение отображения DTM/DSM; расчёты проектирования используют DTM.",
                 "Проверить на реальном облаке XYZ, что крыши/кроны попадают в DSM, грунт — в DTM, а исходные точки и CAD-геометрия не изменяются.",
                 "🟡 Реализовано в коде; требуется проверка на данных проекта");
+
+            if (_geometryJournalChanged)
+            {
+                _geometryJournalChanged = false;
+                _onProjectUpdated?.Invoke();
+            }
         }
 
         private void AddGeometryFlightJournal(string section, string goal, string result, string nextStep, string status)
@@ -95,7 +102,7 @@ namespace ExpertNormCAD
                 Status = status
             });
             SessionBlackBoxLogger.Log("Бортовой журнал", $"{section}: {status}. {result}");
-            _onProjectUpdated?.Invoke();
+            _geometryJournalChanged = true;
         }
 
         private void RecordGeometryFlightJournal(string section, string goal, string result, string nextStep, string status)
