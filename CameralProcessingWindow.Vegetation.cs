@@ -14,8 +14,10 @@ namespace ExpertNormCAD
         /// </summary>
         private void BtnBuildVegetationBoundaries_Click(object sender, RoutedEventArgs e)
         {
+            // Protected results are never fed back as fresh input on a later pass.
             var candidates = _project.CadEntities
                 .Where(IsVegetationSourceContour)
+                .Where(e => !VegetationBoundaryEngine.IsProtectedVegetation(e))
                 .ToList();
 
             if (candidates.Count == 0)
@@ -31,7 +33,9 @@ namespace ExpertNormCAD
                 var result = VegetationBoundaryEngine.Build(candidates,
                     new VegetationBoundaryEngine.Settings
                     {
-                        MinimumAreaSquareMeters = 1.0,
+                        MinimumDetachedAreaSquareMeters = 5.0,
+                        MainMassAreaSquareMeters = 50.0,
+                        MinimumInternalFragmentAreaSquareMeters = 10.0,
                         SimplificationToleranceMeters = 0.03
                     });
 
