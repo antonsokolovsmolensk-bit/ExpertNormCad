@@ -44,6 +44,22 @@ jobs:
       - name: Build administrator license issuer
         run: dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release
 
+      - name: Publish administrator license issuer
+        shell: pwsh
+        run: |
+          dotnet publish tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-license-issuer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "tools/LicenseIssuer/README.md" "publish-license-issuer/README.txt"
+          Compress-Archive -Path "publish-license-issuer/*" -DestinationPath "LicenseIssuer-win-x64.zip" -CompressionLevel Optimal
+
+      - name: Upload administrator utility
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExpertNormCAD-LicenseIssuer-win-x64
+          path: LicenseIssuer-win-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Restore standard edition
         run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
