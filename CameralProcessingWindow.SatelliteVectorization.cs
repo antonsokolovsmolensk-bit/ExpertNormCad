@@ -21,7 +21,7 @@ namespace ExpertNormCAD
             var boundary = _project.ProjectBoundaryPolygon;
             if (boundary == null || boundary.Count < 3)
             {
-                TxtCamSatelliteGuide.Text = "Сначала задайте замкнутую границу объекта в главном окне. Без неё программа не знает, какую область скачивать и векторизовать.";
+                TxtCamSatelliteGuide.Text = "Сначала нажмите «Обвести область», затем укажите два противоположных угла прямоугольника прямо на этой карте.";
                 return false;
             }
             minE = boundary.Min(p => p.X);
@@ -29,6 +29,18 @@ namespace ExpertNormCAD
             minN = boundary.Min(p => p.Y);
             maxN = boundary.Max(p => p.Y);
             return maxE > minE && maxN > minN;
+        }
+
+        private void BtnCamSetSatelliteBoundary_Click(object sender, RoutedEventArgs e)
+        {
+            _satelliteBoundaryDrawMode = !_satelliteBoundaryDrawMode;
+            _satelliteBoundaryFirstCorner = null;
+            BtnCamSetSatelliteBoundary.Content = _satelliteBoundaryDrawMode
+                ? "1) Укажите угол…"
+                : (_project.ProjectBoundaryPolygon.Count >= 3 ? "▭ Область задана ✓" : "▭ Обвести область");
+            TxtCamSatelliteGuide.Text = _satelliteBoundaryDrawMode
+                ? "Выделение области: щёлкните ЛКМ по первому углу прямоугольника, затем по противоположному. ПКМ — отмена. Средняя кнопка/пробел — панорамирование."
+                : "Выделение области выключено.";
         }
 
         private void CmbCamSatelliteProvider_SelectionChanged(object sender, SelectionChangedEventArgs e)
