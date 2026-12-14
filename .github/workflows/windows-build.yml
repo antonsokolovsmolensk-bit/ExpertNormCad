@@ -50,6 +50,8 @@ jobs:
           dotnet publish tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-license-issuer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "tools/LicenseIssuer/README.md" "publish-license-issuer/README.txt"
+          Copy-Item "tools/LicenseIssuer/01-create-admin-key.bat" "publish-license-issuer/01-create-admin-key.bat"
+          Copy-Item "tools/LicenseIssuer/02-issue-license.bat" "publish-license-issuer/02-issue-license.bat"
           Compress-Archive -Path "publish-license-issuer/*" -DestinationPath "LicenseIssuer-win-x64.zip" -CompressionLevel Optimal
 
       - name: Upload administrator utility
