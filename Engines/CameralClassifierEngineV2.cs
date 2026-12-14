@@ -171,6 +171,22 @@ namespace ExpertNormCAD.Engines
 
         private static readonly List<ObjClassifierItem> _catalog = BuildFullGostCatalog();
 
+        private static readonly string MappingOverridesPath = Path.Combine(ConfigDir, "digital_map_mappings.json");
+
+        private sealed class MappingOverrideRecord
+        {
+            public string Code { get; set; } = "";
+            public string NormativeSymbolNumber { get; set; } = "";
+            public string NormativeStatus { get; set; } = "Unverified";
+            public string NormativeReference { get; set; } = "";
+            public string NormativeScaleTag { get; set; } = "";
+            public string DxfLayerName { get; set; } = "";
+            public string MapInfoLayerName { get; set; } = "";
+            public Dictionary<string, string> ExternalCodeMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        static CameralClassifierEngineV2() => LoadMappingOverrides();
+
         public static IReadOnlyList<ObjClassifierItem> Catalog => _catalog;
 
         public static CameralEditorSettingsV2 LoadSettings()
@@ -243,6 +259,111 @@ namespace ExpertNormCAD.Engines
             var matches = _catalog.Where(item => item.ExternalCodeMappings.TryGetValue(codeSystem.Trim(), out var value) &&
                 string.Equals(value, externalCode.Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
             return matches.Count == 1 ? matches[0] : null;
+        }
+
+        private static void LoadMappingOverrides()
+        {
+            try
+            {
+                if (!File.Exists(MappingOverridesPath)) return;
+                var records = JsonSerializer.Deserialize<List<MappingOverrideRecord>>(File.ReadAllText(MappingOverridesPath)) ?? new();
+                foreach (var record in records)
+                {
+                    var item = FindByCode(record.Code);
+                    if (item == null) continue;
+                    item.NormativeSymbolNumber = record.NormativeSymbolNumber ?? "";
+                    item.NormativeStatus = record.NormativeStatus ?? "Unverified";
+                    item.NormativeReference = record.NormativeReference ?? "";
+                    item.NormativeScaleTag = record.NormativeScaleTag ?? "";
+                    item.DxfLayerName = record.DxfLayerName ?? "";
+                    item.MapInfoLayerName = record.MapInfoLayerName ?? "";
+                    item.ExternalCodeMappings = new Dictionary<string, string>(
+                        record.ExternalCodeMappings ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+                }
+            }
+            catch { }
+        }
+
+        private static void SaveMappingOverrides()
+        {
+            try
+            {
+                Directory.CreateDirectory(ConfigDir);
+                var records = _catalog.Where(item =>
+                    !string.IsNullOrWhiteSpace(item.NormativeSymbolNumber) ||
+                    !string.IsNullOrWhiteSpace(item.NormativeReference) ||
+                    !string.IsNullOrWhiteSpace(item.DxfLayerName) ||
+                    !string.IsNullOrWhiteSpace(item.MapInfoLayerName) ||
+                    item.ExternalCodeMappings.Count > 0)
+                    .Select(item => new MappingOverrideRecord
+                    {
+                        Code = item.Code,
+                        NormativeSymbolNumber = item.NormativeSymbolNumber,
+                        NormativeStatus = item.NormativeStatus,
+                        NormativeReference = item.NormativeReference,
+                        NormativeScaleTag = item.NormativeScaleTag,
+                        DxfLayerName = item.DxfLayerName,
+                        MapInfoLayerName = item.MapInfoLayerName,
+                        ExternalCodeMappings = new Dictionary<string, string>(item.ExternalCodeMappings, StringComparer.OrdinalIgnoreCase)
+                    }).ToList();
+                File.WriteAllText(MappingOverridesPath, JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { }
+        }
+
+        public static string SetNormativeMapping(string internalCode, string symbolNumber, string reference, string scaleTag, bool confirmedFromSource)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            if (confirmedFromSource && (string.IsNullOrWhiteSpace(symbolNumber) ||
+                string.IsNullOrWhiteSpace(reference) || string.IsNullOrWhiteSpace(scaleTag)))
+                return "Для подтверждения нужны номер знака, нормативный источник и масштаб.";
+            item.NormativeSymbolNumber = (symbolNumber ?? "").Trim();
+            item.NormativeReference = (reference ?? "").Trim();
+            item.NormativeScaleTag = (scaleTag ?? "").Trim();
+            item.NormativeStatus = confirmedFromSource ? "Verified" :
+                (string.IsNullOrWhiteSpace(item.NormativeSymbolNumber) ? "Unverified" : "PendingVerification");
+            SaveMappingOverrides();
+            return confirmedFromSource
+                ? $"Соответствие {item.Code} подтверждено и сохранено."
+                : $"Черновое соответствие {item.Code} сохранено без статуса подтверждения.";
+        }
+
+        public static string SetExternalCodeMapping(string internalCode, string codeSystem, string externalCode)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            if (string.IsNullOrWhiteSpace(codeSystem) || string.IsNullOrWhiteSpace(externalCode))
+                return "Укажите систему кодирования и внешний код.";
+            string system = codeSystem.Trim();
+            string value = externalCode.Trim();
+            var conflict = _catalog.FirstOrDefault(x => !ReferenceEquals(x, item) &&
+                x.ExternalCodeMappings.TryGetValue(system, out var existing) &&
+                string.Equals(existing, value, StringComparison.OrdinalIgnoreCase));
+            if (conflict != null)
+                return $"Конфликт: {system}/{value} уже назначен внутреннему коду {conflict.Code}.";
+            item.ExternalCodeMappings[system] = value;
+            SaveMappingOverrides();
+            return $"Внешний код {system}/{value} связан с {item.Code}.";
+        }
+
+        public static string RemoveExternalCodeMapping(string internalCode, string codeSystem)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            item.ExternalCodeMappings.Remove(codeSystem ?? "");
+            SaveMappingOverrides();
+            return $"Сопоставление системы {codeSystem} для {item.Code} удалено.";
+        }
+
+        public static string SetExportLayerNames(string internalCode, string dxfLayerName, string mapInfoLayerName)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            item.DxfLayerName = (dxfLayerName ?? "").Trim();
+            item.MapInfoLayerName = (mapInfoLayerName ?? "").Trim();
+            SaveMappingOverrides();
+            return $"Слои экспорта для {item.Code} сохранены.";
         }
 
         public static void MarkUsed(ObjClassifierItem? item)
