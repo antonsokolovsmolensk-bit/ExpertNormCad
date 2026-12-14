@@ -1,13 +1,19 @@
 name: Publish ExpertNormCAD update
 on:
   push:
-    branches: [feature/robust-satellite-vectorization]
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Версия релиза без префикса v"
+        required: true
+        default: "1.10.13"
+        type: string
 permissions:
   contents: write
 jobs:
   publish:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - name: Checkout tested commit
