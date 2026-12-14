@@ -22,8 +22,10 @@ namespace ExpertNormCAD.Engines
 
         public sealed class Settings
         {
-            /// <summary>Detached fragments below this area are noise and are discarded.</summary>
+            /// <summary>Area below which a detached fragment is routed to review, not silently deleted.</summary>
             public double MinimumDetachedAreaSquareMeters { get; set; } = 5.0;
+            /// <summary>Keep sub-threshold detached vegetation as reversible review candidates.</summary>
+            public bool PreserveSmallDetachedAsReview { get; set; } = true;
             /// <summary>Large vegetation masses at/above this area are retained as one outer polygon.</summary>
             public double MainMassAreaSquareMeters { get; set; } = 50.0;
             /// <summary>Visible internal gaps at/above this area are retained as separate polygons.</summary>
@@ -64,7 +66,7 @@ namespace ExpertNormCAD.Engines
                 .ToList();
             var output = new List<CadPolylineEntity>();
             var counts = new Dictionary<VegetationGroup, int>();
-            int removedSmall = 0, removedInner = 0, retainedInternal = 0, totalRepairedNotches = 0;
+            int removedSmall = 0, retainedSmallForReview = 0, removedInner = 0, retainedInternal = 0, totalRepairedNotches = 0;
 
             if (inputs.Count == 0)
                 return new BuildResult(output, 0, 0, 0, 0, counts, "Нет входных растительных контуров.");
@@ -143,16 +145,26 @@ namespace ExpertNormCAD.Engines
 
                     if (ring.Area < settings.MinimumDetachedAreaSquareMeters)
                     {
-                        removedSmall++;
+                        if (settings.PreserveSmallDetachedAsReview)
+                        {
+                            // Small objects may be real individual trees/shrubs. Preserve their
+                            // geometry in a separate review layer instead of treating area as proof of noise.
+                            AddBoundary(ring, group, false, reviewOnly: true);
+                            retainedSmallForReview++;
+                        }
+                        else
+                        {
+                            removedSmall++;
+                        }
                         continue;
                     }
 
-                    // A connected mass of 50 m² or more remains one outer polygon.
-                    // Smaller independent patches are still retained when >= 5 m².
+                    // A connected mass at/above MainMassAreaSquareMeters remains one outer polygon.
+                    // Smaller independent patches are retained when they pass the configured threshold.
                     AddBoundary(ring, group, false);
                 }
 
-                void AddBoundary(Ring ring, VegetationGroup ringGroup, bool internalFragment)
+                void AddBoundary(Ring ring, VegetationGroup ringGroup, bool internalFragment, bool reviewOnly = false)
                 {
                     var simplified = settings.SimplificationToleranceMeters > 0
                         ? SimplifyClosed(ring.Points, settings.SimplificationToleranceMeters)
@@ -161,15 +173,19 @@ namespace ExpertNormCAD.Engines
 
                     var entity = new CadPolylineEntity
                     {
-                        LayerName = internalFragment ? LayerForInternal(group) : LayerFor(group),
-                        Material = internalFragment ? MaterialForInternal(group) : MaterialFor(group),
-                        NetworkType = internalFragment
-                            ? "Растительность / внутреннее дробление (отдельный полигон)"
-                            : (ring.Area >= settings.MainMassAreaSquareMeters
-                                ? "Растительность / основной массив >= 50 м²"
-                                : "Растительность / отдельный массив 5–50 м²"),
-                        BlockName = "VEGETATION_PROTECTED",
-                        FieldSemantics = $"VEGETATION_LOCKED=1;GROUP={group};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)};MAIN_MASS={(ring.Area >= settings.MainMassAreaSquareMeters && !internalFragment ? 1 : 0)}",
+                        LayerName = reviewOnly ? LayerForSmallReview(group) :
+                            (internalFragment ? LayerForInternal(group) : LayerFor(group)),
+                        Material = reviewOnly ? "ЗЕЛ_ПРОВЕРКА_МЕЛКИХ" :
+                            (internalFragment ? MaterialForInternal(group) : MaterialFor(group)),
+                        NetworkType = reviewOnly
+                            ? "Растительность / малый самостоятельный фрагмент — проверить"
+                            : internalFragment
+                                ? "Растительность / внутреннее дробление (отдельный полигон)"
+                                : (ring.Area >= settings.MainMassAreaSquareMeters
+                                    ? "Растительность / основной массив"
+                                    : "Растительность / отдельный массив"),
+                        BlockName = reviewOnly ? "VEGETATION_REVIEW" : "VEGETATION_PROTECTED",
+                        FieldSemantics = $"VEGETATION_LOCKED={(reviewOnly ? 0 : 1)};VEGETATION_REVIEW={(reviewOnly ? 1 : 0)};GROUP={group};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)};MAIN_MASS={(ring.Area >= settings.MainMassAreaSquareMeters && !internalFragment ? 1 : 0)};REVIEW_REASON={(reviewOnly ? "BELOW_AREA_THRESHOLD_NOT_PROVEN_NOISE" : "NONE")}",
                         IsVisible = true,
                         IsUserEdited = true
                     };
@@ -182,7 +198,8 @@ namespace ExpertNormCAD.Engines
 
             string message = $"Границы зелени: входных контуров {inputs.Count}, итоговых {output.Count}; " +
                              $"коротких вогнутых дефектов границы, заменённых прямой до {settings.MaximumBoundaryRepairMeters:0.##} м: {totalRepairedNotches}; " +
-                             $"отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² удалены: {removedSmall}; " +
+                             $"малые отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² сохранены для проверки: {retainedSmallForReview}; " +
+                             $"малые фрагменты, удалённые только при отключённом режиме сохранения: {removedSmall}; " +
                              $"внутренние разрывы от {settings.MinimumInternalFragmentAreaSquareMeters:0.##} м² сохранены отдельными полигонами: {retainedInternal}; " +
                              $"мелкие внутренние разрывы заполнены: {removedInner}. Массивы от {settings.MainMassAreaSquareMeters:0.##} м² формируются единым внешним полигоном.";
             return new BuildResult(output, inputs.Count, output.Count, removedSmall, removedInner, counts, message);
@@ -272,7 +289,9 @@ namespace ExpertNormCAD.Engines
         public static bool IsProtectedVegetation(CadPolylineEntity? entity) =>
             entity != null &&
             (string.Equals(entity.BlockName, "VEGETATION_PROTECTED", StringComparison.OrdinalIgnoreCase) ||
-             (entity.FieldSemantics ?? string.Empty).Contains("VEGETATION_LOCKED=1", StringComparison.OrdinalIgnoreCase));
+             string.Equals(entity.BlockName, "VEGETATION_REVIEW", StringComparison.OrdinalIgnoreCase) ||
+             (entity.FieldSemantics ?? string.Empty).Contains("VEGETATION_LOCKED=1", StringComparison.OrdinalIgnoreCase) ||
+             (entity.FieldSemantics ?? string.Empty).Contains("VEGETATION_REVIEW=1", StringComparison.OrdinalIgnoreCase));
 
         /// <summary>Tests whether a map coordinate lies inside any protected vegetation polygon.</summary>
         public static bool IsInsideProtectedVegetation(IEnumerable<CadPolylineEntity> entities, double x, double y)
@@ -316,6 +335,7 @@ namespace ExpertNormCAD.Engines
         };
 
         private static string LayerForInternal(VegetationGroup group) => LayerFor(group) + "_ВнутреннееДробление";
+        private static string LayerForSmallReview(VegetationGroup group) => LayerFor(group) + "_ПроверкаМелких";
         private static string MaterialForInternal(VegetationGroup group) => MaterialFor(group) + "_ВНУТР";
 
         private static List<(double X, double Y)> Normalize(IEnumerable<(double X, double Y)> source, double ox, double oy)
