@@ -4212,7 +4212,7 @@ namespace ExpertNormCAD
                 CohesionKpa = Math.Round(s.CohesionDesign_TPerM2 * 9.81, 1)
             }).ToList();
 
-            var grid = new DataGrid
+            grid = new DataGrid
             {
                 ItemsSource = layers,
                 AutoGenerateColumns = false,
