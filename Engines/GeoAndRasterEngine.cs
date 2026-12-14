@@ -1017,7 +1017,8 @@ namespace ExpertNormCAD.Engines
                 int x1 = Math.Clamp((int)Math.Floor(tileSamples.Max(p => p.TileX)), 0, matrixMax);
                 int y0 = Math.Clamp((int)Math.Floor(tileSamples.Min(p => p.TileY)), 0, matrixMax);
                 int y1 = Math.Clamp((int)Math.Floor(tileSamples.Max(p => p.TileY)), 0, matrixMax);
-                long totalLong = (long)(x1 - x0 + 1) * (y1 - y0 + 1);\n                int total = totalLong > int.MaxValue ? int.MaxValue : (int)totalLong;
+                long totalLong = (long)(x1 - x0 + 1) * (y1 - y0 + 1);
+                int total = totalLong > int.MaxValue ? int.MaxValue : (int)totalLong;
                 // Сохраняем диагностику именно для максимального запрошенного уровня,
                 // а не затираем её результатами последующих fallback-уровней.
                 if (!highestLevelRecorded)
