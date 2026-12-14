@@ -10212,7 +10212,7 @@ namespace ExpertNormCAD
 
             canvas.Restore();
             if (_project.Is3DViewMode)
-                Draw3DOrientationGizmo(canvas, e.Info.Width - 75f, 115f, 46f);
+                Draw3DOrientationGizmo(canvas, e.Info.Width - 75f, 115f, (float)Get3DOrbitRadius());
         }
 
 
@@ -10425,6 +10425,9 @@ namespace ExpertNormCAD
             }
         }
 
+
+        private double Get3DOrbitRadius() =>
+            46.0 * Math.Clamp(AppSettingsManager.Current.OrbitNavigationScale, 0.75, 1.35);
 
         private void Draw3DOrientationGizmo(SKCanvas canvas, float cx, float cy, float radius)
         {
@@ -10673,7 +10676,7 @@ namespace ExpertNormCAD
                 return;
             }
 
-            if (_project.Is3DViewMode && e.LeftButton == MouseButtonState.Pressed && Hypot2D(pos.X - (CadCanvas.ActualWidth * sx - 75.0), pos.Y - 115.0) <= 64.0)
+            if (_project.Is3DViewMode && e.LeftButton == MouseButtonState.Pressed && Hypot2D(pos.X - (CadCanvas.ActualWidth * sx - 75.0), pos.Y - 115.0) <= Get3DOrbitRadius() + 18.0)
             {
                 _isDraggingGizmo = true;
                 CadCanvas.CaptureMouse();
