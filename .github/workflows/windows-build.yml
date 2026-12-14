@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/robust-satellite-vectorization
+      - feature/additive-imagery-providers-and-road-roof-diagnostics
   pull_request:
     branches:
       - main
