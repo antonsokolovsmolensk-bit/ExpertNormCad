@@ -198,7 +198,7 @@ namespace ExpertNormCAD.Engines
 
             string message = $"Границы зелени: входных контуров {inputs.Count}, итоговых {output.Count}; " +
                              $"коротких вогнутых дефектов границы, заменённых прямой до {settings.MaximumBoundaryRepairMeters:0.##} м: {totalRepairedNotches}; " +
-                             $"малые отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² сохранены для проверки: {retainedSmallForReview}; " +
+                             $"малые отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² сохранены в слое «Спутник_Зелень_ПроверкаМелких»: {retainedSmallForReview}; " +
                              $"малые фрагменты, удалённые только при отключённом режиме сохранения: {removedSmall}; " +
                              $"внутренние разрывы от {settings.MinimumInternalFragmentAreaSquareMeters:0.##} м² сохранены отдельными полигонами: {retainedInternal}; " +
                              $"мелкие внутренние разрывы заполнены: {removedInner}. Массивы от {settings.MainMassAreaSquareMeters:0.##} м² формируются единым внешним полигоном.";
