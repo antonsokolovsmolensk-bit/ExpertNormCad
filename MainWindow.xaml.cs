@@ -250,6 +250,9 @@ namespace ExpertNormCAD
 
         private void SyncProjectSettings()
         {
+            // Сдвиг спутника принадлежит проекту, а не общему профилю компьютера.
+            _project.SatelliteCalibrationShiftE = GeoAndRasterEngine.MskParams.UserShiftE;
+            _project.SatelliteCalibrationShiftN = GeoAndRasterEngine.MskParams.UserShiftN;
             _project.Region = CmbRegionPreset?.Text?.Trim() ?? TxtRegion.Text.Trim();
             if (double.TryParse(TxtFrostDepth.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out double fd))
                 _project.FrostDepthMeters = fd;
@@ -813,10 +816,14 @@ namespace ExpertNormCAD
 
         private void BtnResetSatelliteShift_Click(object sender, RoutedEventArgs e)
         {
-            GeoAndRasterEngine.ResetCurrentProviderShift();
+            // Сбрасываем калибровку только активного проекта; не записываем её в общий профиль.
+            GeoAndRasterEngine.MskParams.UserShiftE = 0.0;
+            GeoAndRasterEngine.MskParams.UserShiftN = 0.0;
+            _project.SatelliteCalibrationShiftE = 0.0;
+            _project.SatelliteCalibrationShiftN = 0.0;
             Invalidate3DTerrainTexture();
             CadCanvas?.InvalidateVisual();
-            TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен в 0.00 м.";
+            TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) для текущего проекта сброшен в 0.00 м.";
         }
 
         private async void BtnDownloadSatelliteArea_Click(object sender, RoutedEventArgs e)
@@ -2975,6 +2982,11 @@ namespace ExpertNormCAD
             _project.SnowLoadKPa = loaded.SnowLoadKPa;
             _project.WindPressureKPa = loaded.WindPressureKPa;
             _project.ServerSyncFolder = loaded.ServerSyncFolder;
+            _project.SatelliteCalibrationShiftE = loaded.SatelliteCalibrationShiftE;
+            _project.SatelliteCalibrationShiftN = loaded.SatelliteCalibrationShiftN;
+            // В активном сеансе преобразование координат использует сдвиг открытого проекта.
+            GeoAndRasterEngine.MskParams.UserShiftE = _project.SatelliteCalibrationShiftE;
+            GeoAndRasterEngine.MskParams.UserShiftN = _project.SatelliteCalibrationShiftN;
             if (loaded.SenderHeader != null) _project.SenderHeader = loaded.SenderHeader;
 
             _project.ProjectBoundaryPolygon.Clear();
@@ -10787,7 +10799,8 @@ namespace ExpertNormCAD
 
                     GeoAndRasterEngine.MskParams.UserShiftE += deltaE;
                     GeoAndRasterEngine.MskParams.UserShiftN += deltaN;
-                    GeoAndRasterEngine.SaveMskParams(GeoAndRasterEngine.MskParams);
+                    _project.SatelliteCalibrationShiftE = GeoAndRasterEngine.MskParams.UserShiftE;
+                    _project.SatelliteCalibrationShiftN = GeoAndRasterEngine.MskParams.UserShiftN;
 
                     _calibrateStep = 0;
                     BtnCalibrateSatellite.Content = "Привязать";
