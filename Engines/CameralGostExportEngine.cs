@@ -62,7 +62,7 @@ namespace ExpertNormCAD.Engines
 
             var labelsToExport = project.TextLabels.Where(label =>
                 label.IsVisible &&
-                (visibleLayers.Count == 0 || visibleLayers.Contains(label.LayerName ?? "0")) &&
+                (visibleLayers.Count == 0 || visibleLayers.Contains(string.IsNullOrWhiteSpace(label.LayerName) ? "0" : label.LayerName)) &&
                 (!onlyIncludedSources || includedFiles.Count == 0 || string.IsNullOrWhiteSpace(label.SourceFile) ||
                  includedFiles.Contains(label.SourceFile) || includedNames.Contains(Path.GetFileName(label.SourceFile))))
                 .ToList();
@@ -414,7 +414,7 @@ namespace ExpertNormCAD.Engines
         {
             add(0, "TEXT"); add(8, layer); add(7, "STANDARD"); add(62, aci.ToString(inv));
             add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, z.ToString("F3", inv));
-            add(40, h.ToString("F3", inv)); add(1, text); add(50, rotationDeg.ToString("F3", inv));
+            add(40, h.ToString("F3", inv)); add(1, SanitizeDxfText(text)); add(50, rotationDeg.ToString("F3", inv));
         }
 
         private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv, CadPolylineEntity entity, bool zKnown, ObjClassifierItem? item)
