@@ -373,7 +373,7 @@
             <Grid x:Name="SatelliteBusyOverlay" Grid.Column="2" Visibility="Collapsed"
                   Panel.ZIndex="20" Background="#F20B1220" IsHitTestVisible="True">
                 <Border HorizontalAlignment="Center" VerticalAlignment="Center"
-                        Width="390" MaxWidth="90%" Padding="28,24"
+                        Width="390" Padding="28,24"
                         Background="#FF17243A" BorderBrush="#38BDF8" BorderThickness="1.5"
                         CornerRadius="18">
                     <StackPanel HorizontalAlignment="Center">
