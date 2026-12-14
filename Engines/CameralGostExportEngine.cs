@@ -34,11 +34,11 @@ namespace ExpertNormCAD.Engines
                 lines.Add(value ?? string.Empty);
             }
 
-            // 1. HEADER (AC1009 — полная совместимость с АРГО, AutoCAD, nanoCAD)
+            // 1. HEADER (AC1015 / AutoCAD 2000: поддержка APPID и XDATA для семантического round-trip)
             AddPair(0, "SECTION");
             AddPair(2, "HEADER");
             AddPair(9, "$ACADVER");
-            AddPair(1, "AC1009");
+            AddPair(1, "AC1015");
             AddPair(9, "$DWGCODEPAGE");
             AddPair(3, "ANSI_1251");
             AddPair(9, "$INSUNITS");
@@ -321,12 +321,12 @@ namespace ExpertNormCAD.Engines
                     try { Directory.Delete(tmpIn, true); } catch { }
 
                     if (File.Exists(targetPath))
-                        return $"Экспорт в AutoCAD DWG с оформлением ГОСТ выполнен ({exportedCount} объектов): {targetPath}";
+                        return $"Экспорт в AutoCAD DWG выполнен ({exportedCount} объектов): {targetPath}";
                 }
-                return $"Сохранено в DXF с цветами, толщинами и знаками ГОСТ (АРГО / AutoCAD, {exportedCount} объектов): {dxfPath}";
+                return $"Сохранено в DXF с цветами, толщинами, условными знаками и семантическими XDATA (АРГО / AutoCAD, {exportedCount} объектов): {dxfPath}";
             }
 
-            return $"Экспорт в DXF с оформлением ГОСТ выполнен ({exportedCount} объектов): {dxfPath}";
+            return $"Экспорт в DXF выполнен; нормативные соответствия проверяются отдельно ({exportedCount} объектов): {dxfPath}";
         }
 
         private static string ResolveDxfLayerName(CadPolylineEntity entity, ObjClassifierItem? item, string sourceLayer)
