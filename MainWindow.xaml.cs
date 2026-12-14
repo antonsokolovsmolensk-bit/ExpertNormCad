@@ -1321,6 +1321,70 @@ namespace ExpertNormCAD
                     CadCanvas.InvalidateVisual();
             }
         }
+        private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
+        {
+            var options = new PlanetarySearchOptionsWindow { Owner = this };
+            if (options.ShowDialog() != true) return;
+
+            var sourcePoints = _project.ProjectBoundaryPolygon.Count >= 3
+                ? _project.ProjectBoundaryPolygon.ToList()
+                : _project.CadEntities.SelectMany(entity => entity.Points).ToList();
+            if (sourcePoints.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта или загрузите CAD-геометрию. По ней будет рассчитана область поиска снимков.",
+                    "Planetary Computer", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = sourcePoints.Min(p => p.X), maxE = sourcePoints.Max(p => p.X);
+            double minN = sourcePoints.Min(p => p.Y), maxN = sourcePoints.Max(p => p.Y);
+            var corners = new[]
+            {
+                GeoAndRasterEngine.Msk25ToWgs84(minE, minN),
+                GeoAndRasterEngine.Msk25ToWgs84(minE, maxN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE, minN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE, maxN)
+            };
+            double west = corners.Min(p => p.Lon), east = corners.Max(p => p.Lon);
+            double south = corners.Min(p => p.Lat), north = corners.Max(p => p.Lat);
+
+            try
+            {
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = true;
+                TxtOverlayTitle.Text = "Поиск Sentinel-2 и сборка мозаики...";
+                TxtOverlayDetail.Text = $"WGS-84: {west:F5}, {south:F5} — {east:F5}, {north:F5}";
+                var result = await PlanetaryComputerSearchEngine.SearchAndRegisterAsync(
+                    west, south, east, north, options.FromDate, options.ToDate, options.MaxCloudCover);
+
+                AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate = result.TileTemplate;
+                AppSettingsManager.Save();
+                GeoAndRasterEngine.CurrentProvider = SatelliteProvider.PlanetaryComputer;
+                GeoAndRasterEngine.IsSatelliteEnabled = true;
+                foreach (var item in CmbSatelliteProvider.Items)
+                    if (item is ComboBoxItem combo && string.Equals(combo.Tag as string, "PlanetaryComputer", StringComparison.Ordinal))
+                    { CmbSatelliteProvider.SelectedItem = combo; break; }
+                _terrainTextureCache.Clear();
+                CadCanvas?.InvalidateVisual();
+                TxtStatus.Text = $"Planetary Computer: найдено сцен Sentinel-2 — {result.MatchingScenes}; мозаика подключена.";
+                string preview = string.Join(Environment.NewLine, result.Scenes.Take(5).Select(s =>
+                    $"{s.Acquired?.ToString("yyyy-MM-dd") ?? "дата неизвестна"} | облачность {s.CloudCover?.ToString("F1") ?? "—"}% | {s.Id}"));
+                MessageBox.Show(this,
+                    $"Найдено сцен: {result.MatchingScenes}. Мозаика автоматически зарегистрирована и подключена как подложка.\n\nПервые сцены:\n{preview}",
+                    "Sentinel-2 подключён", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Не удалось получить снимки Planetary Computer",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                TxtStatus.Text = "Planetary Computer: поиск/регистрация не завершились.";
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+
         private void BtnLoadOrtho_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Title = "Выберите файл ортофотоплана (.Tif / .Tiff / .Jpg / .Png)", Filter = "Все файлы|*.*" };
