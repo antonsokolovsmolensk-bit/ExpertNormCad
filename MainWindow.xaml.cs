@@ -10132,18 +10132,9 @@ namespace ExpertNormCAD
             }
             if (!hasModelBounds)
             {
-                var pts = _project.CadEntities
-                    .SelectMany(e => e.Points)
-                    .Where(p => Math.Abs(p.X) > 10000.0 && Math.Abs(p.Y) > 10000.0)
-                    .ToList();
-                if (pts.Count < 3)
-                {
-                    using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), TextSize = 15, IsAntialias = true };
-                    canvas.DrawText("DTM не построена. Откройте «DSM / DTM» и выполните построение.", 24, 82, missingPaint);
-                    return;
-                }
-                minE = pts.Min(p => p.X) - 20.0; maxE = pts.Max(p => p.X) + 20.0;
-                minN = pts.Min(p => p.Y) - 20.0; maxN = pts.Max(p => p.Y) + 20.0;
+                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), TextSize = 15, IsAntialias = true };
+                canvas.DrawText("DTM не построена. Откройте «DSM / DTM» и выполните построение.", 24, 82, missingPaint);
+                return;
             }
 
             // Рисуем фактические грани TIN напрямую. Ранее поверхность пересэмплировалась
