@@ -471,7 +471,7 @@ namespace ExpertNormCAD.Engines
                             IsUserEdited = true
                         };
                         pipe.Points.Add((inl.X, inl.Y)); pipe.PointZ.Add(inl.Z);
-                        pipe.Points.Add(targetWell.Value); pipe.PointZ.Add(InterpolateZFromSurvey(targetWell.Value.X, targetWell.Value.Y, inl.Z));
+                        pipe.Points.Add(targetWell.Value); pipe.PointZ.Add(InterpolateZFromSurvey(targetWell.Value.X, targetWell.Value.Y));
 
                         project.CadEntities.Add(pipe);
                         linkedInlets++;
@@ -722,7 +722,7 @@ namespace ExpertNormCAD.Engines
                     {
                         double zA = Math.Abs(pA.Z) > 0.5 ? pA.Z : InterpolateZFromSurvey(pA.X, pA.Y);
                         double zB = Math.Abs(pB.Z) > 0.5 ? pB.Z : InterpolateZFromSurvey(pB.X, pB.Y);
-                        double zW = InterpolateZFromSurvey(projA.Value.X, projA.Value.Y, zA + 0.45);
+                        double zW = InterpolateZFromSurvey(projA.Value.X, projA.Value.Y);
 
                         var stairPoly = new CadPolylineEntity
                         {
