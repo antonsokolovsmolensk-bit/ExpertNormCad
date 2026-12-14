@@ -10126,14 +10126,16 @@ namespace ExpertNormCAD
             }
             if (useDsm && !hasModelBounds)
             {
-                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), TextSize = 15, IsAntialias = true };
-                canvas.DrawText("DSM ещё не построена. Откройте «DSM / DTM».", 24, 82, missingPaint);
+                using var missingFont = new SKFont(SKTypeface.Default, 15f);
+                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), IsAntialias = true };
+                canvas.DrawText("DSM ещё не построена. Откройте «DSM / DTM».", 24, 82, SKTextAlign.Left, missingFont, missingPaint);
                 return;
             }
             if (!hasModelBounds)
             {
-                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), TextSize = 15, IsAntialias = true };
-                canvas.DrawText("DTM не построена. Откройте «DSM / DTM» и выполните построение.", 24, 82, missingPaint);
+                using var missingFont = new SKFont(SKTypeface.Default, 15f);
+                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), IsAntialias = true };
+                canvas.DrawText("DTM не построена. Откройте «DSM / DTM» и выполните построение.", 24, 82, SKTextAlign.Left, missingFont, missingPaint);
                 return;
             }
 
