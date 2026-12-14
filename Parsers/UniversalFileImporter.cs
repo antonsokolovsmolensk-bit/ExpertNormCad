@@ -1012,6 +1012,10 @@ namespace ExpertNormCAD.Parsers
                         if (data.TryGetValue("EN_FIELD", out v)) entity.FieldSemantics = v;
                         if (data.TryGetValue("EN_STATUS", out v) && Enum.TryParse(v, true, out EngineeringWorkStatus status)) entity.WorkStatus = status;
                         if (data.TryGetValue("EN_HOLDER", out v)) entity.BalanceHolder = v;
+                        if (data.TryGetValue("EN_EXT_CODE", out v)) entity.ExternalCode = v;
+                        if (data.TryGetValue("EN_CODE_SYS", out v)) entity.ExternalCodeSystem = v;
+                        if (data.TryGetValue("EN_NORM", out v)) entity.NormativeSymbolNumber = v;
+                        if (data.TryGetValue("EN_NORM_SRC", out v)) entity.NormativeSource = v;
                         if (data.TryGetValue("EN_Z_MASK", out v))
                         {
                             entity.PointZIsExplicit.Clear();
