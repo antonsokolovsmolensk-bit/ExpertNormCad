@@ -1932,6 +1932,13 @@ namespace ExpertNormCAD
         }
 
         private void Btn3DTop_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 0; CadCanvas.InvalidateVisual(); }
+        private void Btn3DOrbit_Click(object sender, RoutedEventArgs e)
+        {
+            _yaw3D = 35;
+            _pitch3D = 55;
+            TxtStatus.Text = "3D Orbit: обзорный ракурс включён. Свободно вращайте модель перетаскиванием круглого индикатора ORBIT справа вверху 3D-окна или удерживая среднюю/правую кнопку мыши.";
+            CadCanvas.InvalidateVisual();
+        }
         private void Btn3DIsoSW_Click(object sender, RoutedEventArgs e) { _yaw3D = 35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
         private void Btn3DIsoSE_Click(object sender, RoutedEventArgs e) { _yaw3D = -35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
         private void Btn3DSide_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 82; CadCanvas.InvalidateVisual(); }
@@ -10397,10 +10404,20 @@ namespace ExpertNormCAD
 
         private void Draw3DOrientationGizmo(SKCanvas canvas, float cx, float cy, float radius)
         {
+            // Внешний образ настраивается отдельно; оси всегда показывают фактическую камеру.
+            string orbitStyle = AppSettingsManager.Current.OrbitNavigationStyle ?? "TajMahal";
+            SKColor[] sphereColors = orbitStyle switch
+            {
+                "Earth" => new[] { new SKColor(34, 139, 190, 245), new SKColor(12, 72, 116, 248), new SKColor(2, 20, 42, 252) },
+                "Terrain" => new[] { new SKColor(117, 153, 111, 245), new SKColor(57, 91, 73, 248), new SKColor(18, 38, 35, 252) },
+                "Human" => new[] { new SKColor(125, 139, 166, 245), new SKColor(59, 73, 101, 248), new SKColor(17, 24, 39, 252) },
+                "Compass" => new[] { new SKColor(100, 116, 139, 245), new SKColor(38, 52, 72, 248), new SKColor(10, 17, 31, 252) },
+                _ => new[] { new SKColor(178, 153, 120, 245), new SKColor(93, 73, 62, 248), new SKColor(25, 22, 27, 252) }
+            };
             using var sphereShader = SKShader.CreateRadialGradient(
                 new SKPoint(cx - radius * 0.32f, cy - radius * 0.32f),
                 radius * 1.35f,
-                new[] { new SKColor(56, 72, 98, 240), new SKColor(15, 23, 42, 245), new SKColor(2, 6, 23, 252) },
+                sphereColors,
                 new[] { 0.0f, 0.62f, 1.0f },
                 SKShaderTileMode.Clamp);
             using var spherePaint = new SKPaint { Shader = sphereShader, Style = SKPaintStyle.Fill, IsAntialias = true };
@@ -10409,6 +10426,51 @@ namespace ExpertNormCAD
 
             canvas.DrawCircle(cx, cy, radius, spherePaint);
             canvas.DrawCircle(cx, cy, radius, rimPaint);
+
+            // Миниатюра темы рисуется под осями и не влияет на геометрию или камеру.
+            using var motifStroke = new SKPaint { Color = new SKColor(241, 245, 249, 205), StrokeWidth = 1.65f, Style = SKPaintStyle.Stroke, IsAntialias = true };
+            using var motifFill = new SKPaint { Color = new SKColor(226, 232, 240, 190), Style = SKPaintStyle.Fill, IsAntialias = true };
+            float m = radius * 0.43f;
+            switch (orbitStyle)
+            {
+                case "Earth":
+                    canvas.DrawOval(new SKRect(cx - m, cy - m * 0.42f, cx + m, cy + m * 0.42f), motifStroke);
+                    canvas.DrawOval(new SKRect(cx - m * 0.42f, cy - m, cx + m * 0.42f, cy + m), motifStroke);
+                    canvas.DrawLine(cx - m * 0.92f, cy, cx + m * 0.92f, cy, motifStroke);
+                    canvas.DrawCircle(cx - m * 0.18f, cy - m * 0.18f, m * 0.22f, motifFill);
+                    break;
+                case "Terrain":
+                    using (var ridge = new SKPath())
+                    {
+                        ridge.MoveTo(cx - m, cy + m * 0.55f); ridge.LineTo(cx - m * 0.28f, cy - m * 0.35f);
+                        ridge.LineTo(cx + m * 0.05f, cy + m * 0.05f); ridge.LineTo(cx + m * 0.48f, cy - m * 0.55f);
+                        ridge.LineTo(cx + m, cy + m * 0.55f);
+                        canvas.DrawPath(ridge, motifStroke);
+                    }
+                    canvas.DrawOval(new SKRect(cx - m * 0.85f, cy + m * 0.22f, cx + m * 0.85f, cy + m * 0.58f), motifStroke);
+                    break;
+                case "Human":
+                    canvas.DrawCircle(cx, cy - m * 0.48f, m * 0.2f, motifFill);
+                    canvas.DrawLine(cx, cy - m * 0.22f, cx, cy + m * 0.45f, motifStroke);
+                    canvas.DrawLine(cx, cy - m * 0.02f, cx - m * 0.48f, cy + m * 0.22f, motifStroke);
+                    canvas.DrawLine(cx, cy - m * 0.02f, cx + m * 0.48f, cy + m * 0.22f, motifStroke);
+                    canvas.DrawLine(cx, cy + m * 0.42f, cx - m * 0.32f, cy + m * 0.82f, motifStroke);
+                    canvas.DrawLine(cx, cy + m * 0.42f, cx + m * 0.32f, cy + m * 0.82f, motifStroke);
+                    break;
+                case "Compass":
+                    canvas.DrawLine(cx, cy - m, cx, cy + m, motifStroke);
+                    canvas.DrawLine(cx - m, cy, cx + m, cy, motifStroke);
+                    canvas.DrawLine(cx - m * 0.7f, cy - m * 0.7f, cx + m * 0.7f, cy + m * 0.7f, motifStroke);
+                    canvas.DrawLine(cx + m * 0.7f, cy - m * 0.7f, cx - m * 0.7f, cy + m * 0.7f, motifStroke);
+                    break;
+                default: // Фирменный силуэт Тадж-Махала.
+                    canvas.DrawRect(new SKRect(cx - m * 0.66f, cy + m * 0.15f, cx + m * 0.66f, cy + m * 0.58f), motifFill);
+                    canvas.DrawCircle(cx, cy + m * 0.08f, m * 0.36f, motifFill);
+                    canvas.DrawRect(new SKRect(cx - m * 0.82f, cy - m * 0.05f, cx - m * 0.65f, cy + m * 0.62f), motifFill);
+                    canvas.DrawRect(new SKRect(cx + m * 0.65f, cy - m * 0.05f, cx + m * 0.82f, cy + m * 0.62f), motifFill);
+                    canvas.DrawLine(cx - m * 0.9f, cy + m * 0.62f, cx + m * 0.9f, cy + m * 0.62f, motifStroke);
+                    break;
+            }
 
             double yaw = _yaw3D * Math.PI / 180.0;
             double pitch = _pitch3D * Math.PI / 180.0;
@@ -10449,6 +10511,9 @@ namespace ExpertNormCAD
             canvas.DrawText("В", pE.X + 4, pE.Y + 3, SKTextAlign.Left, font, txt);
             canvas.DrawText("С", pN.X + 4, pN.Y + 3, SKTextAlign.Left, font, txt);
             canvas.DrawText("Z", pZ.X + 4, pZ.Y + 3, SKTextAlign.Left, font, txt);
+            using var orbitLabelFont = new SKFont(SKTypeface.Default, 9.5f);
+            using var orbitLabelPaint = new SKPaint { Color = new SKColor(226, 232, 240, 235), IsAntialias = true };
+            canvas.DrawText("ORBIT · drag", cx, cy + radius + 13f, SKTextAlign.Center, orbitLabelFont, orbitLabelPaint);
         }
 
         private void DrawSatelliteLayer(SKCanvas canvas, int width, int height)
