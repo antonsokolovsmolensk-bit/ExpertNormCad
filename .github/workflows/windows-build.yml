@@ -32,7 +32,7 @@ jobs:
       - name: Set unique test build version
         shell: pwsh
         run: |
-          $version = "1.0.${{ github.run_number }}"
+          $version = "1.10.${{ github.run_number }}"
           "BUILD_VERSION=$version" >> $env:GITHUB_ENV
           "BUILD_VERSION=$version" | Set-Content -Path build-info.txt -Encoding utf8
 
@@ -40,12 +40,12 @@ jobs:
         run: dotnet restore ExpertNormCAD.csproj
 
       - name: Build
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0"
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:EnablePaddleOcr=false
 
       - name: Publish self-contained Windows package
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" --output publish
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:EnablePaddleOcr=false --output publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) {
             throw "ExpertNormCAD.exe was not found in the publish directory."
