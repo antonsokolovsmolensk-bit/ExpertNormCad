@@ -69,6 +69,14 @@ namespace ExpertNormCAD.Core
     public sealed class UnifiedProjectModel
     {
         public string ProjectName { get; set; } = "Новый проект";
+        /// <summary>Точная строка CoordSys из MapInfo MIF; координаты не преобразуются автоматически.</summary>
+        public string MapInfoCoordSys { get; set; } = string.Empty;
+        /// <summary>Система высот проекта (например, Балтийская 1977); пусто означает неизвестно.</summary>
+        public string VerticalCoordinateSystem { get; set; } = string.Empty;
+        /// <summary>Знаменатель масштаба цифрового инженерно-топографического плана.</summary>
+        public int MapScaleDenominator { get; set; } = 500;
+        /// <summary>Высота сечения рельефа в метрах; 0 означает не задано.</summary>
+        public double ContourIntervalMeters { get; set; } = 0.0;
         public string ServerSyncFolder { get; set; } = string.Empty;
         public string Region { get; set; } = "г. Владивосток / Приморский край";
         public double FrostDepthMeters { get; set; } = 1.65;
