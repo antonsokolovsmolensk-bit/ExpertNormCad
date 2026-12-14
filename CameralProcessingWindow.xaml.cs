@@ -78,6 +78,8 @@ namespace ExpertNormCAD
 
         private int _photoSnapStep;
         private (double X, double Y) _photoSnapPt1;
+        private bool _satelliteBoundaryDrawMode;
+        private (double X, double Y)? _satelliteBoundaryFirstCorner;
 
         public CameralProcessingWindow(UnifiedProjectModel project, Action? onProjectUpdated = null)
         {
@@ -1511,6 +1513,54 @@ namespace ExpertNormCAD
             _lastTrackClickCount = e.ClickCount;
             _mouseDown = GetSkiaMousePos(e);
             _lastMouse = _mouseDown;
+
+            if (_satelliteBoundaryDrawMode)
+            {
+                if (e.ChangedButton == MouseButton.Right)
+                {
+                    _satelliteBoundaryDrawMode = false;
+                    _satelliteBoundaryFirstCorner = null;
+                    BtnCamSetSatelliteBoundary.Content = "▭ Обвести область";
+                    TxtCamSatelliteGuide.Text = "Выделение области отменено. Граница проекта не изменена.";
+                    e.Handled = true;
+                    return;
+                }
+                if (e.ChangedButton == MouseButton.Left)
+                {
+                    double bx = (_mouseDown.X - _panX) / _zoom;
+                    double by = -(_mouseDown.Y - _panY) / _zoom;
+                    if (_satelliteBoundaryFirstCorner == null)
+                    {
+                        _satelliteBoundaryFirstCorner = (bx, by);
+                        TxtCamSatelliteGuide.Text = $"Первый угол: E={bx:F2}, N={by:F2}. Теперь укажите противоположный угол прямоугольника.";
+                    }
+                    else
+                    {
+                        var a = _satelliteBoundaryFirstCorner.Value;
+                        double minE = Math.Min(a.X, bx), maxE = Math.Max(a.X, bx);
+                        double minN = Math.Min(a.Y, by), maxN = Math.Max(a.Y, by);
+                        if (maxE - minE < 0.5 || maxN - minN < 0.5)
+                        {
+                            TxtCamSatelliteGuide.Text = "Область слишком мала. Укажите противоположный угол дальше от первой точки.";
+                        }
+                        else
+                        {
+                            _project.ProjectBoundaryPolygon.Clear();
+                            _project.ProjectBoundaryPolygon.AddRange(new[]
+                            {
+                                (minE, minN), (maxE, minN), (maxE, maxN), (minE, maxN), (minE, minN)
+                            });
+                            _satelliteBoundaryDrawMode = false;
+                            _satelliteBoundaryFirstCorner = null;
+                            BtnCamSetSatelliteBoundary.Content = "▭ Область задана ✓";
+                            TxtCamSatelliteGuide.Text = $"Область задана: {maxE-minE:F1} × {maxN-minN:F1} м. Теперь нажмите «Скачать область».";
+                            _onProjectUpdated?.Invoke();
+                        }
+                    }
+                    e.Handled = true;
+                    return;
+                }
+            }
 
             // Зажатое колёсико (средняя кнопка) или Пробел+ЛКМ — сдвиг карты ВСЕГДА, даже при активном карандаше
             if (e.MiddleButton == MouseButtonState.Pressed ||
