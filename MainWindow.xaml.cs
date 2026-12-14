@@ -2079,7 +2079,7 @@ namespace ExpertNormCAD
             };
 
             var root = new DockPanel { Margin = new Thickness(12) };
-            grid = new DataGrid
+            var grid = new DataGrid
             {
                 ItemsSource = _project.Boreholes,
                 AutoGenerateColumns = false,
@@ -4212,7 +4212,7 @@ namespace ExpertNormCAD
                 CohesionKpa = Math.Round(s.CohesionDesign_TPerM2 * 9.81, 1)
             }).ToList();
 
-            grid = new DataGrid
+            var grid = new DataGrid
             {
                 ItemsSource = layers,
                 AutoGenerateColumns = false,
@@ -4477,7 +4477,7 @@ namespace ExpertNormCAD
             Grid.SetRow(header, 0);
             root.Children.Add(header);
 
-            grid = new DataGrid
+            var grid = new DataGrid
             {
                 ItemsSource = parameters,
                 AutoGenerateColumns = false,
@@ -10221,7 +10221,7 @@ namespace ExpertNormCAD
             headerStyle.Setters.Add(new Setter(Control.BorderBrushProperty, new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(71, 85, 105))));
             headerStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
 
-            grid = new DataGrid
+            var grid = new DataGrid
             {
                 ItemsSource = sortedItems,
                 AutoGenerateColumns = false,
