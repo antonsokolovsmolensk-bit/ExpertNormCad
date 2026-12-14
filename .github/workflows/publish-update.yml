@@ -1,8 +1,8 @@
 name: Publish ExpertNormCAD update
 on:
   push:
-    branches: [feature/vegetation-boundaries-and-passes]
     tags: ["v*.*.*"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
