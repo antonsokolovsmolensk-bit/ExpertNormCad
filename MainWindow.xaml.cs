@@ -5935,6 +5935,42 @@ namespace ExpertNormCAD
             }
         }
 
+        private void BtnExportMapInfo_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Экспорт цифровой карты в MapInfo",
+                Filter = "MapInfo Interchange (*.mif)|*.mif",
+                FileName = "Цифровая_карта_ExpertNormCAD.mif",
+                AddExtension = true
+            };
+            if (dlg.ShowDialog() != true) return;
+
+            var issues = Engines.DigitalMapInterchangeEngine.ValidateExchange(_project);
+            if (issues.Count > 0)
+            {
+                string report = "Перед экспортом обнаружены замечания:\n\n" +
+                    string.Join("\n", issues.Select(x => "• " + x)) +
+                    "\n\nПродолжить экспорт с сохранением исходных координат и признаков неизвестных данных?";
+                if (MessageBox.Show(report, "Проверка цифровой карты", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    return;
+            }
+
+            try
+            {
+                string msg = Engines.DigitalMapInterchangeEngine.ExportMapInfo(dlg.FileName, _project);
+                TxtStatus.Text = msg;
+                MessageBox.Show(msg, "Экспорт MapInfo завершён", MessageBoxButton.OK,
+                    issues.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                string msg = "Ошибка экспорта MapInfo: " + ex.Message;
+                TxtStatus.Text = msg;
+                MessageBox.Show(msg, "Экспорт MapInfo", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void BtnExportNewRoadProject_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFolderDialog { Title = "Выберите папку для выгрузки нового проекта (DXF/DWG и PDF)" };
