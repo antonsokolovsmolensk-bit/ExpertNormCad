@@ -913,6 +913,7 @@ namespace ExpertNormCAD.Parsers
                         }
                         else if (ent is ACadSharp.Entities.Point pt)
                         {
+                            poly.IsSurveyPoint = true;
                             var p = xf.Apply(pt.Location.X, pt.Location.Y, pt.Location.Z);
                             poly.Points.Add((p.X, p.Y));
                             poly.PointZ.Add(p.Z);
