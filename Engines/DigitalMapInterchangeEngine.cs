@@ -1,0 +1,350 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using ExpertNormCAD.Core;
+
+namespace ExpertNormCAD.Engines
+{
+    /// <summary>
+    /// Единый обменный слой ExpertNormCAD для MapInfo MIF/MID.
+    /// Внутренний код ExpertNormCAD хранится отдельно от нормативного кода/обозначения.
+    /// Координаты не преобразуются: система координат переносится как метаданные.
+    /// </summary>
+    public static class DigitalMapInterchangeEngine
+    {
+        private sealed class Feature
+        {
+            public string Kind = "";
+            public List<List<(double X, double Y)>> Rings = new();
+            public double X, Y, X2, Y2;
+            public string Text = "";
+        }
+
+        public static string ExportMapInfo(string targetPath, UnifiedProjectModel project)
+        {
+            string mifPath = Path.ChangeExtension(targetPath, ".mif");
+            string midPath = Path.ChangeExtension(targetPath, ".mid");
+            var inv = CultureInfo.InvariantCulture;
+            var entities = project.CadEntities.Where(e => e.IsVisible && e.Points.Count > 0).ToList();
+            var labels = project.TextLabels.Where(t => t.IsVisible && !string.IsNullOrWhiteSpace(t.Text)).ToList();
+
+            using var mif = new StreamWriter(mifPath, false, Encoding.GetEncoding(1251));
+            using var mid = new StreamWriter(midPath, false, Encoding.GetEncoding(1251));
+            mif.WriteLine("Version 300");
+            mif.WriteLine("Charset \"WindowsCyrillic\"");
+            mif.WriteLine("Delimiter \",\"");
+            mif.WriteLine("CoordSys " + (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
+                ? "NonEarth Units \"m\"" : project.MapInfoCoordSys.Trim()));
+            mif.WriteLine("Columns 14");
+            mif.WriteLine("  EN_ID Char(64)");
+            mif.WriteLine("  EN_CODE Char(32)");
+            mif.WriteLine("  EN_NAME Char(254)");
+            mif.WriteLine("  EN_LAYER Char(254)");
+            mif.WriteLine("  EN_BLOCK Char(254)");
+            mif.WriteLine("  EN_FIELD Char(254)");
+            mif.WriteLine("  EN_STATUS Char(24)");
+            mif.WriteLine("  EN_HOLDER Char(254)");
+            mif.WriteLine("  EN_ZS Char(254)");
+            mif.WriteLine("  EN_DIAM Float");
+            mif.WriteLine("  EN_SLOPE Float");
+            mif.WriteLine("  EN_DEPTH Float");
+            mif.WriteLine("  EN_SOURCE Char(254)");
+            mif.WriteLine("  EN_NORM Char(254)");
+            mif.WriteLine("Data");
+
+            int count = 0;
+            foreach (var e in entities)
+            {
+                var obj = FindCatalogItem(e.Material);
+                string id = string.IsNullOrWhiteSpace(e.HandleId) ? "ENC_" + count.ToString(inv) : e.HandleId;
+                string name = obj?.Name ?? e.NetworkType ?? "Объект без классификации";
+                bool isPoint = e.Points.Count == 1 || obj?.GeomKind == ObjGeometryKind.Point;
+                bool closed = e.Points.Count >= 3 &&
+                    Math.Abs(e.Points[0].X - e.Points[^1].X) < 0.001 &&
+                    Math.Abs(e.Points[0].Y - e.Points[^1].Y) < 0.001;
+                if (isPoint)
+                {
+                    var p = e.Points[0];
+                    mif.WriteLine($"Point {F(p.X)} {F(p.Y)}");
+                    mif.WriteLine("  Symbol (35, 0, 10)");
+                }
+                else if (closed || obj?.GeomKind is ObjGeometryKind.Polygon or ObjGeometryKind.Rect90)
+                {
+                    var pts = e.Points.ToList();
+                    if (pts.Count > 2 && (Math.Abs(pts[0].X - pts[^1].X) > 0.001 || Math.Abs(pts[0].Y - pts[^1].Y) > 0.001))
+                        pts.Add(pts[0]);
+                    mif.WriteLine("Region 1");
+                    mif.WriteLine("  " + pts.Count.ToString(inv));
+                    foreach (var p in pts) mif.WriteLine($"  {F(p.X)} {F(p.Y)}");
+                    mif.WriteLine("  Pen (1, 2, 0)");
+                    mif.WriteLine("  Brush (2, 0, 16777215)");
+                }
+                else if (e.Points.Count == 2)
+                {
+                    mif.WriteLine($"Line {F(e.Points[0].X)} {F(e.Points[0].Y)} {F(e.Points[1].X)} {F(e.Points[1].Y)}");
+                    mif.WriteLine("  Pen (1, 2, 0)");
+                }
+                else
+                {
+                    mif.WriteLine($"Pline {e.Points.Count}");
+                    foreach (var p in e.Points) mif.WriteLine($"  {F(p.X)} {F(p.Y)}");
+                    mif.WriteLine("  Pen (1, 2, 0)");
+                }
+
+                string zs = string.Join(";", Enumerable.Range(0, e.Points.Count)
+                    .Select(i => i < e.PointZ.Count && double.IsFinite(e.PointZ[i]) ? F(e.PointZ[i]) : ""));
+                WriteMid(mid, id, e.Material, name, e.LayerName, e.BlockName, e.FieldSemantics,
+                    e.WorkStatus.ToString(), e.BalanceHolder, zs, F(e.DiameterMm), F(e.SlopePermille),
+                    F(e.InvertDepthM), e.SourceFileName, obj?.NormativeSymbolNumber ?? "");
+                count++;
+            }
+
+            foreach (var t in labels)
+            {
+                mif.WriteLine($"Text \"{MifEscape(t.Text)}\" {F(t.X)} {F(t.Y)} {F(t.X)} {F(t.Y)}");
+                mif.WriteLine("  Font (\"Arial\", 0, 10, 0)");
+                WriteMid(mid, "TXT_" + count.ToString(inv), "99100010", "Подпись", t.LayerName,
+                    t.Text, "", "Existing", "", F(t.Z), "", "", "", t.SourceFile, "");
+                count++;
+            }
+
+            return $"MapInfo MIF/MID экспортирован: {count} объектов. Файлы: {mifPath} и {midPath}. " +
+                   (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
+                       ? "Внимание: система координат не задана — записаны плоские координаты в метрах (NonEarth); геопривязка не подтверждена."
+                       : "Система координат сохранена без преобразования.");
+        }
+
+        public static int ImportMapInfo(string mifPath, UnifiedProjectModel project)
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            string[] lines = File.ReadAllLines(mifPath, Encoding.GetEncoding(1251));
+            string midPath = Path.ChangeExtension(mifPath, ".mid");
+            var columns = new List<string>();
+            string coordSys = "";
+            int dataLine = -1;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.StartsWith("CoordSys", StringComparison.OrdinalIgnoreCase)) coordSys = line.Substring(8).Trim();
+                if (line.StartsWith("Columns", StringComparison.OrdinalIgnoreCase))
+                {
+                    int n = 0;
+                    int.TryParse(line.Substring(7).Trim(), out n);
+                    for (int c = 0; c < n && i + 1 < lines.Length; c++)
+                    {
+                        string def = lines[++i].Trim();
+                        var m = Regex.Match(def, @"^([A-Za-z_][A-Za-z0-9_]*)");
+                        columns.Add(m.Success ? m.Groups[1].Value : "FIELD" + c);
+                    }
+                }
+                if (line.Equals("Data", StringComparison.OrdinalIgnoreCase)) { dataLine = i + 1; break; }
+            }
+            if (dataLine < 0) throw new InvalidDataException("В MIF не найден раздел Data.");
+
+            var features = new List<Feature>();
+            for (int i = dataLine; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                if (line.StartsWith("Point ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var n = Numbers(line);
+                    if (n.Count >= 2) features.Add(new Feature { Kind = "Point", X = n[0], Y = n[1] });
+                }
+                else if (line.StartsWith("Line ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var n = Numbers(line);
+                    if (n.Count >= 4) features.Add(new Feature { Kind = "Line", Rings = { new() { (n[0], n[1]), (n[2], n[3]) } } });
+                }
+                else if (line.StartsWith("Pline", StringComparison.OrdinalIgnoreCase))
+                {
+                    int count = ReadTrailingInt(line);
+                    if (line.Contains("Multiple", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int parts = count;
+                        for (int p = 0; p < parts && i + 1 < lines.Length; p++)
+                        {
+                            int vertices = ReadCountLine(lines, ref i);
+                            var ring = ReadPoints(lines, ref i, vertices);
+                            if (ring.Count >= 2) { var f = new Feature { Kind = "Pline" }; f.Rings.Add(ring); features.Add(f); }
+                        }
+                    }
+                    else
+                    {
+                        var ring = ReadPoints(lines, ref i, count);
+                        if (ring.Count >= 2) { var f = new Feature { Kind = "Pline" }; f.Rings.Add(ring); features.Add(f); }
+                    }
+                }
+                else if (line.StartsWith("Region ", StringComparison.OrdinalIgnoreCase))
+                {
+                    int rings = ReadTrailingInt(line);
+                    var f = new Feature { Kind = "Region" };
+                    for (int r = 0; r < rings && i + 1 < lines.Length; r++)
+                    {
+                        int vertices = ReadCountLine(lines, ref i);
+                        var ring = ReadPoints(lines, ref i, vertices);
+                        if (ring.Count >= 3) f.Rings.Add(ring);
+                    }
+                    if (f.Rings.Count > 0) features.Add(f);
+                }
+                else if (line.StartsWith("Text ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var m = Regex.Match(line, "^Text\\s+\"(?<t>(?:[^\"\\\\]|\\\\.)*)\"\\s+(?<x>-?[0-9.Ee+]+)\\s+(?<y>-?[0-9.Ee+]+)");
+                    if (m.Success && double.TryParse(m.Groups["x"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) &&
+                        double.TryParse(m.Groups["y"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
+                        features.Add(new Feature { Kind = "Text", Text = m.Groups["t"].Value.Replace("\\\"", "\""), X = x, Y = y });
+                }
+            }
+
+            var rows = File.Exists(midPath) ? File.ReadAllLines(midPath, Encoding.GetEncoding(1251)) : Array.Empty<string>();
+            int added = 0;
+            for (int i = 0; i < features.Count; i++)
+            {
+                var f = features[i];
+                var values = i < rows.Length ? ParseCsv(rows[i]) : new List<string>();
+                string Get(string name)
+                {
+                    int ix = columns.FindIndex(c => c.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    return ix >= 0 && ix < values.Count ? values[ix] : "";
+                }
+                if (f.Kind == "Text")
+                {
+                    project.TextLabels.Add(new CadTextLabel
+                    {
+                        Text = string.IsNullOrWhiteSpace(Get("EN_BLOCK")) ? f.Text : Get("EN_BLOCK"),
+                        X = f.X, Y = f.Y, LayerName = Get("EN_LAYER"), SourceFile = Path.GetFileName(mifPath)
+                    });
+                    added++;
+                    continue;
+                }
+
+                var e = new CadPolylineEntity
+                {
+                    HandleId = string.IsNullOrWhiteSpace(Get("EN_ID")) ? "MIF_" + (i + 1).ToString(CultureInfo.InvariantCulture) : Get("EN_ID"),
+                    Material = Get("EN_CODE"),
+                    LayerName = string.IsNullOrWhiteSpace(Get("EN_LAYER")) ? Path.GetFileNameWithoutExtension(mifPath) : Get("EN_LAYER"),
+                    BlockName = Get("EN_BLOCK"),
+                    FieldSemantics = Get("EN_FIELD"),
+                    BalanceHolder = string.IsNullOrWhiteSpace(Get("EN_HOLDER")) ? "Не определён" : Get("EN_HOLDER"),
+                    SourceFileName = Path.GetFileName(mifPath)
+                };
+                if (Enum.TryParse(Get("EN_STATUS"), true, out EngineeringWorkStatus status)) e.WorkStatus = status;
+                if (double.TryParse(Get("EN_DIAM"), NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) e.DiameterMm = d;
+                if (double.TryParse(Get("EN_SLOPE"), NumberStyles.Float, CultureInfo.InvariantCulture, out double sl)) e.SlopePermille = sl;
+                if (double.TryParse(Get("EN_DEPTH"), NumberStyles.Float, CultureInfo.InvariantCulture, out double dep)) e.InvertDepthM = dep;
+
+                if (f.Kind == "Point") e.Points.Add((f.X, f.Y));
+                else if (f.Rings.Count > 0)
+                {
+                    foreach (var p in f.Rings[0]) e.Points.Add(p);
+                    if (f.Kind == "Region" && f.Rings.Count > 1)
+                        e.FieldSemantics = (e.FieldSemantics + ";MIF_INNER_RINGS=" + (f.Rings.Count - 1)).Trim(';');
+                }
+                foreach (var z in Get("EN_ZS").Split(';'))
+                {
+                    if (double.TryParse(z, NumberStyles.Float, CultureInfo.InvariantCulture, out double zv))
+                    { e.PointZ.Add(zv); e.PointZIsExplicit.Add(true); }
+                    else { e.PointZ.Add(double.NaN); e.PointZIsExplicit.Add(false); }
+                }
+                if (e.PointZ.Count == 0 && f.Kind == "Point") { e.PointZ.Add(double.NaN); e.PointZIsExplicit.Add(false); }
+                project.CadEntities.Add(e);
+                added++;
+            }
+
+            if (!string.IsNullOrWhiteSpace(coordSys)) project.MapInfoCoordSys = coordSys;
+            project.SourceFiles.Add(new LoadedSourceFile
+            {
+                FilePath = mifPath, FileName = Path.GetFileName(mifPath), FormatType = "MapInfo MIF/MID",
+                DetectedDiscipline = "ГИС MapInfo",
+                Summary = $"Загружено объектов: {added}. Система координат: " +
+                    (string.IsNullOrWhiteSpace(coordSys) ? "не указана" : coordSys) +
+                    (rows.Length < features.Count ? $". В MID отсутствуют строки для {features.Count - rows.Length} объектов." : "")
+            });
+            return added;
+        }
+
+        public static List<string> ValidateExchange(UnifiedProjectModel project)
+        {
+            var issues = new List<string>();
+            if (string.IsNullOrWhiteSpace(project.MapInfoCoordSys))
+                issues.Add("Не задана система координат/проекция. Обмен сохранит числовые координаты, но геопривязка MapInfo не подтверждена.");
+            int unknown = 0, invalid = 0, missingZ = 0;
+            foreach (var e in project.CadEntities.Where(x => x.IsVisible))
+            {
+                if (e.Points.Count == 0 || e.Points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y))) invalid++;
+                if (string.IsNullOrWhiteSpace(e.Material) || FindCatalogItem(e.Material) == null) unknown++;
+                if (e.PointZ.Count == 0 || e.PointZ.Any(z => !double.IsFinite(z))) missingZ++;
+            }
+            if (invalid > 0) issues.Add($"Объекты с пустой/некорректной метрикой: {invalid}.");
+            if (unknown > 0) issues.Add($"Объекты без подтверждённого сопоставления внутреннему каталогу: {unknown}. Их коды сохраняются, но нормативный знак не подтверждён.");
+            if (missingZ > 0) issues.Add($"Объекты с отсутствующими высотами: {missingZ}. Отсутствующие Z нельзя трактовать как отметку 0.00.");
+            return issues;
+        }
+
+        private static ObjClassifierItem? FindCatalogItem(string code)
+            => string.IsNullOrWhiteSpace(code) ? null : CameralClassifierEngineV2.FindByCode(code);
+
+        private static string F(double v) => double.IsFinite(v) ? v.ToString("0.########", CultureInfo.InvariantCulture) : "";
+
+        private static void WriteMid(StreamWriter w, params string[] fields)
+            => w.WriteLine(string.Join(",", fields.Select(v => "\"" + (v ?? "").Replace("\"", "\"\"") + "\"")));
+
+        private static string MifEscape(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
+
+        private static List<double> Numbers(string line)
+            => Regex.Matches(line, @"[-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][-+]?\d+)?")
+                .Select(m => double.TryParse(m.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : double.NaN)
+                .Where(double.IsFinite).ToList();
+
+        private static int ReadTrailingInt(string line)
+        {
+            var m = Regex.Match(line, @"(\d+)\s*$");
+            return m.Success && int.TryParse(m.Groups[1].Value, out int n) ? Math.Clamp(n, 0, 1000000) : 0;
+        }
+
+        private static int ReadCountLine(string[] lines, ref int i)
+        {
+            while (i + 1 < lines.Length)
+            {
+                string s = lines[++i].Trim();
+                if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) return Math.Clamp(n, 0, 1000000);
+            }
+            return 0;
+        }
+
+        private static List<(double X, double Y)> ReadPoints(string[] lines, ref int i, int count)
+        {
+            var result = new List<(double X, double Y)>();
+            for (int k = 0; k < count && i + 1 < lines.Length; k++)
+            {
+                var n = Numbers(lines[++i]);
+                if (n.Count >= 2) result.Add((n[0], n[1]));
+            }
+            return result;
+        }
+
+        private static List<string> ParseCsv(string line)
+        {
+            var result = new List<string>();
+            var b = new StringBuilder();
+            bool quoted = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (c == '"')
+                {
+                    if (quoted && i + 1 < line.Length && line[i + 1] == '"') { b.Append('"'); i++; }
+                    else quoted = !quoted;
+                }
+                else if (c == ',' && !quoted) { result.Add(b.ToString()); b.Clear(); }
+                else b.Append(c);
+            }
+            result.Add(b.ToString());
+            return result;
+        }
+    }
+}
