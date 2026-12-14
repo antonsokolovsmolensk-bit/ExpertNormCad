@@ -759,7 +759,9 @@ namespace ExpertNormCAD
             _cached3DTerrainTexture = null;
             _cached3DTerrainTextureKey = key;
 
-            const int textureSize = 128;
+            // 256 px keeps the 3D ortho legible while bounding synchronous paint-time sampling.
+            // The former 128 px bitmap blurred the whole project footprint into one small patch.
+            const int textureSize = 256;
             var bitmap = new SKBitmap(new SKImageInfo(textureSize, textureSize, SKColorType.Bgra8888, SKAlphaType.Premul));
             int valid = 0;
             for (int py = 0; py < textureSize; py++)
@@ -888,6 +890,9 @@ namespace ExpertNormCAD
                         $"Кэш: {result.CacheDirectory}\nМанифест: {result.ManifestPath}",
                         "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
 
+                // Satellite tiles may have arrived after the previous 3D texture was cached.
+                // Force the terrain texture to be rebuilt from the newly completed tile mosaic.
+                Invalidate3DTerrainTexture();
                 CadCanvas?.InvalidateVisual();
             }
             catch (OperationCanceledException)
@@ -9569,7 +9574,7 @@ namespace ExpertNormCAD
                 Draw3DGroundSurface(canvas);
 
             // Слой 2: плотное 3D-облако фасадов, опор и кранов из наземной съёмки
-            if (_project.Is3DViewMode && GroundOrthophotoEngine.LastDense3DPoints.Count > 0)
+            if (_project.Is3DViewMode && _view3DMode == "All" && GroundOrthophotoEngine.LastDense3DPoints.Count > 0)
             {
                 using var densePaint = new SKPaint { Style = SKPaintStyle.Fill, IsAntialias = false };
                 int denseStep = Math.Max(1, GroundOrthophotoEngine.LastDense3DPoints.Count / 35000);
@@ -9836,7 +9841,9 @@ namespace ExpertNormCAD
             }
 
 
-            if (ChkShowGroundMedia?.IsChecked == true && FieldMediaEngine.LoadedMedia.Count > 0)
+            if (ChkShowGroundMedia?.IsChecked == true &&
+                (!_project.Is3DViewMode || _view3DMode == "All") &&
+                FieldMediaEngine.LoadedMedia.Count > 0)
             {
                 using var gpPaint = new SKPaint { Color = new SKColor(245, 158, 11), Style = SKPaintStyle.Fill, IsAntialias = true };
                 using var dronePaint = new SKPaint { Color = new SKColor(56, 189, 248), Style = SKPaintStyle.Fill, IsAntialias = true };
@@ -10093,7 +10100,7 @@ namespace ExpertNormCAD
                 var terrainTexture = GetOrBuild3DTerrainTexture(minE, minN, maxE, maxN);
                 if (terrainTexture != null)
                 {
-                    const int texCols = 64, texRows = 64;
+                    const int texCols = 128, texRows = 128;
                     double texStepE = (maxE - minE) / texCols;
                     double texStepN = (maxN - minN) / texRows;
                     var vertices = new List<SKPoint>((texCols + 1) * (texRows + 1));
