@@ -87,20 +87,6 @@ jobs:
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
           Copy-Item "docs/PROJECT_CONTEXT.md" "publish-standard/PROJECT_CONTEXT.txt"
           Compress-Archive -Path "publish-standard/*" -DestinationPath "ExpertNormCAD-Standard-win-x64.zip" -CompressionLevel Optimal
-          # Legacy alias required by already-installed 1.08 updater (releases/latest + ExpertNormCAD_Update.zip).
-          Copy-Item "ExpertNormCAD-Standard-win-x64.zip" "ExpertNormCAD_Update.zip"
-
-      - name: Publish optional PaddleOCR edition
-        shell: pwsh
-        run: |
-          dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=true
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "publish-ocr/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in optional OCR package." }
-          Get-ChildItem "publish-ocr" -Recurse -Filter "*.pdb" | Remove-Item -Force
-          Copy-Item "docs/PROJECT_CONTEXT.md" "publish-ocr/PROJECT_CONTEXT.txt"
-          Compress-Archive -Path "publish-ocr/*" -DestinationPath "ExpertNormCAD-Optional-PaddleOCR-win-x64.zip" -CompressionLevel Optimal
 
       # Bootstrap build is needed once on the owner's PC to create the key pair in the integrated Settings UI.
       # It is an Actions artifact only; no public release is created until the matching public PEM is embedded.
@@ -111,7 +97,6 @@ jobs:
           name: ExpertNormCAD-LicenseBootstrap-win-x64
           path: |
             ExpertNormCAD-Standard-win-x64.zip
-            ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -122,8 +107,6 @@ jobs:
           name: ExpertNormCAD-win-x64
           path: |
             ExpertNormCAD-Standard-win-x64.zip
-            ExpertNormCAD_Update.zip
-            ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
           if-no-files-found: error
           retention-days: 14
 
