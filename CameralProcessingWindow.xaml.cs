@@ -1252,14 +1252,19 @@ namespace ExpertNormCAD
                 ? new SKColor(226, 232, 240, 225)
                 : preset.PreviewColor;
 
-                // Второй спутниковый проход должен визуально отличаться от первого.
-                // Цвет первого прохода не меняем, чтобы сохранить привычный вид.
-                if (string.Equals(ent.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal))
-                    baseCol = new SKColor(249, 115, 22, 245);
+                // Результаты разных прогонов должны различаться и оставаться видимыми одновременно.
+                // Первый проход сохраняет штатный цвет материала; последующие получают отдельные цвета.
+                string material = ent.Material ?? string.Empty;
+                bool isStage2 = string.Equals(material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal);
+                bool isStage3 = string.Equals(material, "RASTER_STAGE3_MANUAL_CONTOUR", StringComparison.Ordinal);
+                bool isStage4 = material is "RASTER_STAGE4_VEGETATION_CANDIDATE" or "RASTER_STAGE4_VEGETATION_ACCEPTED";
+                if (isStage2) baseCol = new SKColor(249, 115, 22, 245);       // 2-й проход — оранжевый
+                else if (isStage3) baseCol = new SKColor(56, 189, 248, 250);  // 3-й этап — голубой
+                else if (isStage4) baseCol = new SKColor(163, 230, 53, 245);  // растительность — лаймовый
 
                 entPaint.Color = ent == _selectedEnt ? SKColors.Yellow : baseCol;
                 entPaint.StrokeWidth = ent == _selectedEnt ? 3.8f :
-                    string.Equals(ent.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) ? 2.4f : 1.8f;
+                    isStage2 || isStage3 || isStage4 ? 2.4f : 1.8f;
                 sharedPath.Rewind();
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
