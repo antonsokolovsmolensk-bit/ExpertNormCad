@@ -23,6 +23,18 @@
             <Setter Property="Foreground" Value="#F8FAFC"/>
             <Setter Property="Padding" Value="6,4"/>
         </Style>
+        <Style x:Key="SatelliteComboBoxItemStyle" TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="#0F172A"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Style.Triggers>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter Property="Background" Value="#1D4ED8"/>
+                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
 
         <Style TargetType="ContextMenu">
             <Setter Property="Background" Value="#0F172A"/>
@@ -190,7 +202,10 @@
                         <StackPanel Margin="4,3,4,3">
                             <WrapPanel Margin="0,0,0,3">
                                 <ComboBox x:Name="CmbCamSatelliteProvider" Width="145" Margin="0,0,5,0" VerticalContentAlignment="Center"
-                                          SelectionChanged="CmbCamSatelliteProvider_SelectionChanged" ToolTip="Источник спутниковой подложки и кэша">
+                                          Foreground="#F8FAFC" Background="#0F172A"
+                                          ItemContainerStyle="{StaticResource SatelliteComboBoxItemStyle}"
+                                          SelectionChanged="CmbCamSatelliteProvider_SelectionChanged" ToolTip="Источник спутниковой подложки и кэша; «Без спутника» отключает подложку">
+                                    <ComboBoxItem Content="Без спутника" Tag="NONE"/>
                                     <ComboBoxItem Content="Яндекс Спутник" Tag="YandexSatellite"/>
                                     <ComboBoxItem Content="Яндекс Гибрид" Tag="YandexHybrid"/>
                                     <ComboBoxItem Content="Google Спутник" Tag="GoogleSatellite"/>
@@ -199,6 +214,8 @@
                                     <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                 </ComboBox>
                                 <ComboBox x:Name="CmbCamSatelliteZoom" Width="62" Margin="0,0,5,0" SelectedIndex="2"
+                                          Foreground="#F8FAFC" Background="#0F172A"
+                                          ItemContainerStyle="{StaticResource SatelliteComboBoxItemStyle}"
                                           ToolTip="Доступны уровни Z17–Z23; перед полной загрузкой проверьте реальную детализацию Z22/Z23">
                                     <ComboBoxItem Content="Z17" Tag="17"/>
                                     <ComboBoxItem Content="Z20" Tag="20"/>
