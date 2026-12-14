@@ -60,6 +60,13 @@ namespace ExpertNormCAD.Engines
                 project.LayerStates.Where(l => l.IsVisible).Select(l => l.LayerName),
                 StringComparer.OrdinalIgnoreCase);
 
+            var labelsToExport = project.TextLabels.Where(label =>
+                label.IsVisible &&
+                (visibleLayers.Count == 0 || visibleLayers.Contains(label.LayerName ?? "0")) &&
+                (!onlyIncludedSources || includedFiles.Count == 0 || string.IsNullOrWhiteSpace(label.SourceFile) ||
+                 includedFiles.Contains(label.SourceFile) || includedNames.Contains(Path.GetFileName(label.SourceFile))))
+                .ToList();
+
             var entitiesToExport = new List<CadPolylineEntity>();
             foreach (var ent in project.CadEntities)
             {
@@ -114,6 +121,15 @@ namespace ExpertNormCAD.Engines
                 if (obj?.IsDashed == true) layerDashedMap[cleanLyr] = true;
             }
 
+            var labelLayerMap = new Dictionary<CadTextLabel, string>();
+            foreach (var label in labelsToExport)
+            {
+                string sourceLayer = string.IsNullOrWhiteSpace(label.LayerName) ? "0" : label.LayerName;
+                string cleanLayer = SanitizeDxfSymbolName(sourceLayer);
+                labelLayerMap[label] = cleanLayer;
+                if (!layerColorMap.ContainsKey(cleanLayer)) layerColorMap[cleanLayer] = ResolveAcadColorIndex(sourceLayer);
+            }
+
             // 2. TABLES: LTYPE (CONTINUOUS + DASHED), LAYER, STYLE
             AddPair(0, "SECTION");
             AddPair(2, "TABLES");
@@ -141,7 +157,7 @@ namespace ExpertNormCAD.Engines
             AddPair(49, (-0.8 * scaleK).ToString("F2", inv));
             AddPair(0, "ENDTAB");
 
-            var uniqueCleanLayers = new[] { "0" }.Concat(layerMap.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var uniqueCleanLayers = new[] { "0" }.Concat(layerMap.Values).Concat(labelLayerMap.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             AddPair(0, "TABLE");
             AddPair(2, "LAYER");
             AddPair(70, uniqueCleanLayers.Count.ToString(inv));
@@ -204,7 +220,8 @@ namespace ExpertNormCAD.Engines
                     string txt = SanitizeDxfText((ent.BlockName ?? "").Replace("9=", ""));
                     if (string.IsNullOrWhiteSpace(txt)) txt = "Подпись";
 
-                    EmitDxfText(AddPair, layer, aci, p.X, p.Y, 1.2 * scaleK, txt, inv);
+                    double textZ = ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0]) ? ent.PointZ[0] : 0.0;
+                    EmitDxfText(AddPair, layer, aci, p.X, p.Y, 1.2 * scaleK, txt, inv, textZ);
                     exportedCount++;
                     continue;
                 }
@@ -295,6 +312,17 @@ namespace ExpertNormCAD.Engines
                 exportedCount++;
             }
 
+            foreach (var label in labelsToExport)
+            {
+                if (!IsValidCoord(label.X, label.Y)) continue;
+                string labelLayer = labelLayerMap[label];
+                int labelColor = layerColorMap.TryGetValue(labelLayer, out int c) ? c : 7;
+                double height = double.IsFinite(label.Height) && label.Height > 0 ? label.Height : 1.2 * scaleK;
+                double z = double.IsFinite(label.Z) ? label.Z : 0.0;
+                EmitDxfText(AddPair, labelLayer, labelColor, label.X, label.Y, height, label.Text, inv, z, label.RotationDeg);
+                exportedCount++;
+            }
+
             AddPair(0, "ENDSEC");
             AddPair(0, "EOF");
 
@@ -382,11 +410,11 @@ namespace ExpertNormCAD.Engines
             add(40, r.ToString("F3", inv));
         }
 
-        private static void EmitDxfText(Action<int, string> add, string layer, int aci, double x, double y, double h, string text, CultureInfo inv)
+        private static void EmitDxfText(Action<int, string> add, string layer, int aci, double x, double y, double h, string text, CultureInfo inv, double z = 0.0, double rotationDeg = 0.0)
         {
             add(0, "TEXT"); add(8, layer); add(7, "STANDARD"); add(62, aci.ToString(inv));
-            add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, "0.000");
-            add(40, h.ToString("F3", inv)); add(1, text);
+            add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, z.ToString("F3", inv));
+            add(40, h.ToString("F3", inv)); add(1, text); add(50, rotationDeg.ToString("F3", inv));
         }
 
         private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv, CadPolylineEntity entity, bool zKnown, ObjClassifierItem? item)
@@ -428,7 +456,7 @@ namespace ExpertNormCAD.Engines
             }
 
             if (Math.Abs(z) > 1e-3)
-                EmitDxfText(add, layer, aci, x + 0.7 * k, y + 0.2 * k, 0.9 * k, z.ToString("0.00", inv), inv);
+                EmitDxfText(add, layer, aci, x + 0.7 * k, y + 0.2 * k, 0.9 * k, z.ToString("0.00", inv), inv, z);
         }
 
         private static void EmitLineDecorationsToDxf(Action<int, string> add, string layer, int aci, List<(double X, double Y, double Z)> pts, string code, double k, CultureInfo inv)
