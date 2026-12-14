@@ -1054,6 +1054,14 @@ namespace ExpertNormCAD.Parsers
             if (File.Exists(mifPath))
             {
                 ImportMapInfoMifFile(mifPath, project);
+                var importedSource = project.SourceFiles.LastOrDefault(sf => string.Equals(sf.FilePath, mifPath, StringComparison.OrdinalIgnoreCase));
+                if (importedSource != null)
+                {
+                    importedSource.FilePath = path;
+                    importedSource.FileName = Path.GetFileName(path);
+                    importedSource.FormatType = "MapInfo TAB + MIF/MID";
+                    importedSource.Summary += " Геометрия прочитана из парного MIF/MID.";
+                }
                 return;
             }
 
