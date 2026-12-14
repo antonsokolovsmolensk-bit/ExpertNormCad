@@ -3657,6 +3657,8 @@ namespace ExpertNormCAD
                 Foreground = System.Windows.Media.Brushes.White
             };
             var adminConfirmLabel = new TextBlock { Text = "Повторите секретное слово (только при первом создании):", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) };
+            adminConfirm.Visibility = LicenseAdminService.IsInitialized ? Visibility.Collapsed : Visibility.Visible;
+            adminConfirmLabel.Visibility = LicenseAdminService.IsInitialized ? Visibility.Collapsed : Visibility.Visible;
             adminPanel.Children.Add(adminConfirmLabel);
             adminPanel.Children.Add(adminConfirm);
             var adminHwid = new TextBox
