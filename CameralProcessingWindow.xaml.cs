@@ -80,6 +80,7 @@ namespace ExpertNormCAD
         private (double X, double Y) _photoSnapPt1;
         private bool _satelliteBoundaryDrawMode;
         private (double X, double Y)? _satelliteBoundaryFirstCorner;
+        private (double X, double Y)? _satelliteBoundaryCurrentCorner;
         private bool _cameralSidebarOnRight;
 
         public CameralProcessingWindow(UnifiedProjectModel project, Action? onProjectUpdated = null)
@@ -1451,6 +1452,58 @@ namespace ExpertNormCAD
                     baseElevationZ: 0.0,
                     worldToScreen: (wx, wy, _) => worldToScreen(wx, wy));
             }
+
+            // Always show the committed download boundary; while drawing, show a live preview rectangle.
+            var boundary = _project.ProjectBoundaryPolygon;
+            bool hasBoundary = boundary != null && boundary.Count >= 4;
+            bool showPreview = _satelliteBoundaryDrawMode &&
+                               _satelliteBoundaryFirstCorner.HasValue &&
+                               _satelliteBoundaryCurrentCorner.HasValue;
+            if (hasBoundary || showPreview)
+            {
+                using var boundaryPath = new SKPath();
+                if (showPreview)
+                {
+                    var a = _satelliteBoundaryFirstCorner!.Value;
+                    var b = _satelliteBoundaryCurrentCorner!.Value;
+                    var p0 = worldToScreen(a.X, a.Y);
+                    var p1 = worldToScreen(b.X, a.Y);
+                    var p2 = worldToScreen(b.X, b.Y);
+                    var p3 = worldToScreen(a.X, b.Y);
+                    boundaryPath.MoveTo(p0.SX, p0.SY);
+                    boundaryPath.LineTo(p1.SX, p1.SY);
+                    boundaryPath.LineTo(p2.SX, p2.SY);
+                    boundaryPath.LineTo(p3.SX, p3.SY);
+                    boundaryPath.Close();
+                }
+                else
+                {
+                    for (int i = 0; i < boundary.Count; i++)
+                    {
+                        var p = worldToScreen(boundary[i].X, boundary[i].Y);
+                        if (i == 0) boundaryPath.MoveTo(p.SX, p.SY);
+                        else boundaryPath.LineTo(p.SX, p.SY);
+                    }
+                    boundaryPath.Close();
+                }
+
+                using var boundaryFill = new SKPaint
+                {
+                    Color = showPreview ? new SKColor(14, 165, 233, 38) : new SKColor(34, 197, 94, 28),
+                    Style = SKPaintStyle.Fill,
+                    IsAntialias = true
+                };
+                using var boundaryStroke = new SKPaint
+                {
+                    Color = showPreview ? new SKColor(56, 189, 248, 245) : new SKColor(74, 222, 128, 245),
+                    StrokeWidth = 2.5f,
+                    Style = SKPaintStyle.Stroke,
+                    IsAntialias = true,
+                    PathEffect = showPreview ? SKPathEffect.CreateDash(new[] { 9f, 5f }, 0f) : null
+                };
+                canvas.DrawPath(boundaryPath, boundaryFill);
+                canvas.DrawPath(boundaryPath, boundaryStroke);
+            }
 }
 
         private void CameralCanvas_KeyDown(object sender, KeyEventArgs e)
@@ -1565,7 +1618,9 @@ namespace ExpertNormCAD
                     if (_satelliteBoundaryFirstCorner == null)
                     {
                         _satelliteBoundaryFirstCorner = (bx, by);
-                        TxtCamSatelliteGuide.Text = $"Первый угол: E={bx:F2}, N={by:F2}. Теперь укажите противоположный угол прямоугольника.";
+                        _satelliteBoundaryCurrentCorner = (bx, by);
+                        TxtCamSatelliteGuide.Text = $"Первый угол: E={bx:F2}, N={by:F2}. Перемещайте курсор: рамка покажет область. Щёлкните по противоположному углу.";
+                        CameralCanvas.InvalidateVisual();
                     }
                     else
                     {
@@ -1585,6 +1640,7 @@ namespace ExpertNormCAD
                             });
                             _satelliteBoundaryDrawMode = false;
                             _satelliteBoundaryFirstCorner = null;
+                            _satelliteBoundaryCurrentCorner = null;
                             BtnCamSetSatelliteBoundary.Content = "▭ Область задана ✓";
                             TxtCamSatelliteGuide.Text = $"Область задана: {maxE-minE:F1} × {maxN-minN:F1} м. Теперь нажмите «Скачать область».";
                             _onProjectUpdated?.Invoke();
@@ -1650,6 +1706,13 @@ namespace ExpertNormCAD
         {
             var pos = GetSkiaMousePos(e);
             double wx = (pos.X - _panX) / _zoom, wy = -(pos.Y - _panY) / _zoom;
+
+            // Live preview of the satellite download rectangle while the second corner is being chosen.
+            if (_satelliteBoundaryDrawMode && _satelliteBoundaryFirstCorner != null)
+            {
+                _satelliteBoundaryCurrentCorner = (wx, wy);
+                CameralCanvas.InvalidateVisual();
+            }
 
             if (_isPanning && (Math.Abs(pos.X - _mouseDown.X) > 2.0 || Math.Abs(pos.Y - _mouseDown.Y) > 2.0))
             {
