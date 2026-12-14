@@ -254,6 +254,8 @@ namespace ExpertNormCAD.Core
 
         public string Material { get; set; } = string.Empty;
         public string HandleId { get; set; } = string.Empty;
+        /// <summary>True only for a source CAD POINT entity; excludes one-vertex helper geometry from DTM/DSM.</summary>
+        public bool IsSurveyPoint { get; set; }
         public string LayerName { get; set; } = string.Empty;
         public string SourceFileName { get; set; } = string.Empty;
         public string NetworkType { get; set; } = "Прочие объекты / Контуры";
