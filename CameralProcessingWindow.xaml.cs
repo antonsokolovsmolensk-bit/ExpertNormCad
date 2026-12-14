@@ -1606,7 +1606,9 @@ namespace ExpertNormCAD
                 {
                     _satelliteBoundaryDrawMode = false;
                     _satelliteBoundaryFirstCorner = null;
-                    BtnCamSetSatelliteBoundary.Content = "▭ Обвести область";
+                    _satelliteBoundaryCurrentCorner = null;
+                    BtnCamSetSatelliteBoundary.Content = _project.ProjectBoundaryPolygon.Count >= 3 ? "▭ Область задана ✓" : "▭ Обвести область";
+                    CameralCanvas.InvalidateVisual();
                     TxtCamSatelliteGuide.Text = "Выделение области отменено. Граница проекта не изменена.";
                     e.Handled = true;
                     return;
