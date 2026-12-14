@@ -85,6 +85,8 @@ namespace ExpertNormCAD
         private readonly Dictionary<(int GX, int GY), double> _terrainGrid = new();
         private readonly Dictionary<(int GX, int GY), SKColor> _terrainTextureCache = new();
         private SatelliteProvider _cachedTextureProvider;
+        private SKBitmap? _cached3DTerrainTexture;
+        private string _cached3DTerrainTextureKey = string.Empty;
 
        
                 private async Task CheckForGitHubUpdatesOnStartupAsync()
@@ -733,12 +735,70 @@ namespace ExpertNormCAD
                 TxtAuditPageInfo.Text = $"Стр. {_auditPageIndex + 1} из {totalPages}";
         }
 
+        private void Invalidate3DTerrainTexture()
+        {
+            _terrainTextureCache.Clear();
+            _cached3DTerrainTexture?.Dispose();
+            _cached3DTerrainTexture = null;
+            _cached3DTerrainTextureKey = string.Empty;
+        }
+
+        private SKBitmap? GetOrBuild3DTerrainTexture(double minE, double minN, double maxE, double maxN)
+        {
+            var visibleOrthos = _project.Orthophotos.Where(o => o.IsVisible && !string.IsNullOrWhiteSpace(o.FilePath)).ToList();
+            string orthoKey = string.Join("|", visibleOrthos.Select(o =>
+            {
+                try { var info = new FileInfo(o.FilePath); return $"{o.FilePath}:{info.Length}:{info.LastWriteTimeUtc.Ticks}"; }
+                catch { return o.FilePath; }
+            }));
+            string key = $"{GeoAndRasterEngine.CurrentProvider}|{minE:R}|{minN:R}|{maxE:R}|{maxN:R}|{orthoKey}";
+            if (_cached3DTerrainTexture != null && key == _cached3DTerrainTextureKey)
+                return _cached3DTerrainTexture;
+
+            _cached3DTerrainTexture?.Dispose();
+            _cached3DTerrainTexture = null;
+            _cached3DTerrainTextureKey = key;
+
+            const int textureSize = 128;
+            var bitmap = new SKBitmap(new SKImageInfo(textureSize, textureSize, SKColorType.Bgra8888, SKAlphaType.Premul));
+            int valid = 0;
+            for (int py = 0; py < textureSize; py++)
+            {
+                double northing = maxN - (py + 0.5) / textureSize * (maxN - minN);
+                for (int px = 0; px < textureSize; px++)
+                {
+                    double easting = minE + (px + 0.5) / textureSize * (maxE - minE);
+                    var color = GeoAndRasterEngine.SampleTerrainColorAtMsk25(easting, northing, visibleOrthos);
+                    if (color.HasValue)
+                    {
+                        bitmap.SetPixel(px, py, color.Value.WithAlpha(255));
+                        valid++;
+                    }
+                    else
+                    {
+                        bitmap.SetPixel(px, py, SKColors.Transparent);
+                    }
+                }
+            }
+
+            // Do not cache an empty/black texture: a later tile arrival must be able to trigger a rebuild.
+            if (valid < textureSize * textureSize / 100)
+            {
+                bitmap.Dispose();
+                _cached3DTerrainTextureKey = string.Empty;
+                return null;
+            }
+
+            _cached3DTerrainTexture = bitmap;
+            return bitmap;
+        }
+
         private void Cmb3DPalette_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (Cmb3DPalette?.SelectedItem is ComboBoxItem item && item.Tag is string tag)
             {
                 _palette3D = tag;
-                _terrainTextureCache.Clear();
+                Invalidate3DTerrainTexture();
                 CadCanvas?.InvalidateVisual();
             }
         }
@@ -752,7 +812,7 @@ namespace ExpertNormCAD
         private void BtnResetSatelliteShift_Click(object sender, RoutedEventArgs e)
         {
             GeoAndRasterEngine.ResetCurrentProviderShift();
-            _terrainTextureCache.Clear();
+            Invalidate3DTerrainTexture();
             CadCanvas?.InvalidateVisual();
             TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен в 0.00 м.";
         }
@@ -1878,7 +1938,7 @@ namespace ExpertNormCAD
                 // «— не показывать —» гасит подложку сразу в обоих окнах
                 GeoAndRasterEngine.IsSatelliteEnabled = !string.Equals(tag, "None", StringComparison.OrdinalIgnoreCase);
 
-                _terrainTextureCache.Clear();
+                Invalidate3DTerrainTexture();
                 if (CadCanvas != null)
                     CadCanvas.InvalidateVisual();
             }
@@ -1897,7 +1957,7 @@ namespace ExpertNormCAD
                 if (ortho != null)
                 {
                     _project.Orthophotos.Add(ortho);
-                    _terrainTextureCache.Clear();
+                    Invalidate3DTerrainTexture();
                     FitPlanToScreen(includeOrtho: true);
                     TxtStatus.Text = $"Ортофотоплан «{ortho.Name}» загружен.";
                     CadCanvas.InvalidateVisual();
@@ -2971,7 +3031,7 @@ namespace ExpertNormCAD
             _project.ReportSections.Clear();
             _project.ReportSections.AddRange(loaded.ReportSections);
 
-            _terrainTextureCache.Clear();
+            Invalidate3DTerrainTexture();
             _selectedEntity = null;
             _selectionSet.Clear();
             SelectionInfoBanner.Visibility = Visibility.Collapsed;
@@ -10025,6 +10085,57 @@ namespace ExpertNormCAD
             }
             canvas.DrawPath(surfacePath, gridFill);
 
+            // 2. Спутниковая/ортофототекстура на том же рельефном mesh.
+            // Используем геопривязанные ортофото прежде спутникового тайлового кэша;
+            // mesh покрывает всю область поверхности, а не один выбранный фрагмент.
+            if (_palette3D == "Satellite")
+            {
+                var terrainTexture = GetOrBuild3DTerrainTexture(minE, minN, maxE, maxN);
+                if (terrainTexture != null)
+                {
+                    const int texCols = 64, texRows = 64;
+                    double texStepE = (maxE - minE) / texCols;
+                    double texStepN = (maxN - minN) / texRows;
+                    var vertices = new List<SKPoint>((texCols + 1) * (texRows + 1));
+                    var texCoords = new List<SKPoint>((texCols + 1) * (texRows + 1));
+                    var indices = new List<ushort>(texCols * texRows * 6);
+
+                    for (int iy = 0; iy <= texRows; iy++)
+                    {
+                        for (int ix = 0; ix <= texCols; ix++)
+                        {
+                            double x = minE + ix * texStepE;
+                            double y = maxN - iy * texStepN;
+                            double z = SampleTerrainGridZ(x, y) - _baseElevationZ;
+                            var screen = WorldToScreen(x, y, z);
+                            vertices.Add(new SKPoint(screen.SX, screen.SY));
+                            texCoords.Add(new SKPoint(
+                                (float)ix / texCols * terrainTexture.Width,
+                                (float)iy / texRows * terrainTexture.Height));
+                        }
+                    }
+
+                    for (int iy = 0; iy < texRows; iy++)
+                    {
+                        for (int ix = 0; ix < texCols; ix++)
+                        {
+                            ushort i00 = (ushort)(iy * (texCols + 1) + ix);
+                            ushort i10 = (ushort)(i00 + 1);
+                            ushort i01 = (ushort)(i00 + texCols + 1);
+                            ushort i11 = (ushort)(i01 + 1);
+                            indices.Add(i00); indices.Add(i10); indices.Add(i11);
+                            indices.Add(i00); indices.Add(i11); indices.Add(i01);
+                        }
+                    }
+
+                    using var satelliteShader = SKShader.CreateBitmap(
+                        terrainTexture, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
+                    using var satellitePaint = new SKPaint { Shader = satelliteShader, IsAntialias = true };
+                    canvas.DrawVertices(SKVertexMode.Triangles, vertices.ToArray(),
+                        texCoords.ToArray(), null, indices.ToArray(), satellitePaint);
+                }
+            }
+
             // 2. Реальная фототекстура местности из кадров БПЛА, натянутая на 3D-склон
             if (PhotogrammetryEngine.HighResTerrainTexture != null)
             {
@@ -10611,7 +10722,7 @@ namespace ExpertNormCAD
 
                     _calibrateStep = 0;
                     BtnCalibrateSatellite.Content = "Привязать";
-                    _terrainTextureCache.Clear();
+                    Invalidate3DTerrainTexture();
                     CadCanvas.InvalidateVisual();
 
                     TxtStatus.Text = $"Привязка сохранена: ΔE={GeoAndRasterEngine.MskParams.UserShiftE:F2} м, " +
