@@ -9,6 +9,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(EnablePaddleOcr)' == 'true'">
+    <DefineConstants>$(DefineConstants);PADDLE_OCR</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="ACadSharp" Version="3.8.35" />
     <PackageReference Include="ClosedXML" Version="0.105.1" />
@@ -19,9 +23,6 @@
     <PackageReference Include="SharpCompress" Version="0.48.0" />
     <PackageReference Include="SkiaSharp" Version="4.157.0" />
     <PackageReference Include="SkiaSharp.Views.WPF" Version="4.157.0" />
-    <PackageReference Include="Sdcb.PaddleOCR" Version="3.0.1" />
-    <PackageReference Include="Sdcb.PaddleOCR.Models.Local" Version="3.0.1" />
-    <PackageReference Include="Sdcb.PaddleInference.runtime.win64.mkl" Version="3.0.0.36" />
   </ItemGroup>
 
   <ItemGroup>
