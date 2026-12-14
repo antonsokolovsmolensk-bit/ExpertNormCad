@@ -22,6 +22,10 @@ namespace ExpertNormCAD.Core
         public string BackgroundImagePath { get; set; } = string.Empty;
         public string BackgroundImageAlignment { get; set; } = "Center";
         public double BackgroundImageOpacity { get; set; } = 0.35;
+        /// <summary>Навигационный образ компактного 3D Orbit: TajMahal, Earth, Terrain, Human, Compass.</summary>
+        public string OrbitNavigationStyle { get; set; } = "TajMahal";
+        /// <summary>Размер навигационного индикатора в процентах от стандартного.</summary>
+        public double OrbitNavigationScale { get; set; } = 1.0;
         public string CustomSatelliteUrlTemplate { get; set; } = string.Empty;
         public string UpdatesFolder { get; set; } = string.Empty;
         public string SatelliteApiKey { get; set; } = string.Empty;
