@@ -3452,6 +3452,19 @@ namespace ExpertNormCAD
             btnAppearanceInSettings.Click += (_, _) => BtnAppearance_Click(this, new RoutedEventArgs());
             sp.Children.Add(btnAppearanceInSettings);
 
+            var btnTrainingInSettings = new Button
+            {
+                Content = "🎓 Ознакомительный курс и подсказки по этапам",
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.Teal,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                ToolTip = "Открыть краткий курс по XYZ, ЦММ, DTM/DSM, TIN, спутниковой геометрии и 2D/3D-сверке"
+            };
+            btnTrainingInSettings.Click += (_, _) => OpenTrainingGuide();
+            sp.Children.Add(btnTrainingInSettings);
+
             var btnUploadDiagnosticsInSettings = new Button
             {
                 Content = "☁️ Отправить диагностику в GitHub",
@@ -7810,6 +7823,27 @@ namespace ExpertNormCAD
         {
             var win = new ReinforcedConcreteWindow(_project) { Owner = this };
             win.Show();
+        }
+
+        private void BtnTrainingGuide_Click(object sender, RoutedEventArgs e)
+        {
+            OpenTrainingGuide();
+        }
+
+        private void OpenTrainingGuide(string? topicHint = null)
+        {
+            var guide = new TrainingGuideWindow(topicHint) { Owner = this };
+            guide.ShowDialog();
+        }
+
+        private void BtnTrainingSurfaceHelp_Click(object sender, RoutedEventArgs e)
+        {
+            OpenTrainingGuide("DTM, DSM");
+        }
+
+        private void BtnTrainingTerrainHelp_Click(object sender, RoutedEventArgs e)
+        {
+            OpenTrainingGuide("Полевые точки XYZ");
         }
 
         private void BtnWorkflowNavigator_Click(object sender, RoutedEventArgs e)
