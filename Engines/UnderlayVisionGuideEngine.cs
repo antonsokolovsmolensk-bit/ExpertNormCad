@@ -400,6 +400,26 @@ namespace ExpertNormCAD.Engines
                 fallbackCleanCanvasBitmap, snapToSurveyRadiusM: 4.0);
         }
 
+        // OpenCV держит несколько полноразмерных Mat и масок одновременно.
+        // Не запускаем тяжёлый проход, если прогнозируемый пик памяти превышает
+        // доступный бюджет CLR: лучше попросить уменьшить рамку, чем уронить CAD.
+        private static bool TryEnsureVisionMemoryBudget(int width, int height, out string warning)
+        {
+            long pixels = checked((long)width * height);
+            long estimatedBytes = checked(pixels * 24L + 256L * 1024 * 1024);
+            long availableBytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+            long managedBytes = GC.GetTotalMemory(false);
+            if (availableBytes > 0 && availableBytes - managedBytes < estimatedBytes)
+            {
+                double requiredGb = estimatedBytes / 1024d / 1024d / 1024d;
+                double availableGb = Math.Max(0, availableBytes - managedBytes) / 1024d / 1024d / 1024d;
+                warning = $"Анализ растра безопасно остановлен до выделения больших буферов: для участка {width:N0}×{height:N0} ориентировочно требуется до {requiredGb:F1} ГБ, доступный бюджет CLR сейчас около {availableGb:F1} ГБ. Уменьшите рамку или освободите память и повторите. Исходные тайлы, точки и геометрия не изменены.";
+                return false;
+            }
+            warning = string.Empty;
+            return true;
+        }
+
         /// <summary>
         /// Первичная векторизация собранного геопривязанного спутникового растра в рамке.
         /// Возвращает временные контуры для проверки; классификация и посадка на OTXF выполняются отдельно.
@@ -426,6 +446,8 @@ namespace ExpertNormCAD.Engines
             double spanN = Math.Max(0.001, maxN - minN);
             int imgW = rasterBox.Width;
             int imgH = rasterBox.Height;
+            if (!TryEnsureVisionMemoryBudget(imgW, imgH, out string memoryWarning))
+                return new UnderlayAnalysisResult(0, 0, 0, 0, memoryWarning);
 
             // Пиксельные координаты относятся к центрам пикселей, а не к их внешним границам.
             (double WX, double WY) PixelToMsk(double px, double py) =>
@@ -792,6 +814,8 @@ namespace ExpertNormCAD.Engines
 
             int imgW = sourceRaster.Width;
             int imgH = sourceRaster.Height;
+            if (!TryEnsureVisionMemoryBudget(imgW, imgH, out string memoryWarning))
+                return new UnderlayAnalysisResult(0, 0, 0, 0, memoryWarning);
             (double WX, double WY) PixelToMsk(double px, double py) =>
                 (minE + ((px + 0.5) / imgW) * spanE,
                  maxN - ((py + 0.5) / imgH) * spanN);
