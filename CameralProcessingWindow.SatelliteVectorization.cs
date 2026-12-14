@@ -14,6 +14,29 @@ namespace ExpertNormCAD
     public partial class CameralProcessingWindow
     {
         private SatelliteVectorizationWizardWindow? _camSatelliteWizard;
+        private bool _isSatelliteStageRunning;
+
+        // Длительная обработка пикселей выполняется вне UI-потока. Во время изменения
+        // проектной коллекции карта скрыта, чтобы отрисовка не перечисляла List параллельно.
+        private async Task<T> RunSatelliteStageInBackgroundAsync<T>(string status, Func<T> operation)
+        {
+            if (_isSatelliteStageRunning)
+                throw new InvalidOperationException("Предыдущий этап спутниковой обработки ещё выполняется.");
+
+            _isSatelliteStageRunning = true;
+            var previousVisibility = CameralCanvas.Visibility;
+            CameralCanvas.Visibility = Visibility.Collapsed;
+            TxtCamSatelliteGuide.Text = status;
+            try
+            {
+                return await Task.Run(operation);
+            }
+            finally
+            {
+                CameralCanvas.Visibility = previousVisibility;
+                _isSatelliteStageRunning = false;
+            }
+        }
 
         private bool TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)
         {
@@ -226,17 +249,20 @@ namespace ExpertNormCAD
             }
         }
 
-        private void BtnCamFirstPass_Click(object sender, RoutedEventArgs e)
+        private async void BtnCamFirstPass_Click(object sender, RoutedEventArgs e)
         {
+            if (_isSatelliteStageRunning) return;
             if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
             try
             {
                 PushCameralUndoState("Первый проход спутниковой 2D-векторизации");
                 if (CameralVisionEngine.SurveyPoints.Count == 0)
                     CameralVisionEngine.ExtractPointsFromProject(_project);
-                var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
-                    minE, minN, maxE, maxN, _project,
-                    CameralVisionEngine.SurveyPoints, GeoAndRasterEngine.Msk25ToWgs84);
+                var surveyPoints = CameralVisionEngine.SurveyPoints.ToList();
+                var result = await RunSatelliteStageInBackgroundAsync(
+                    "Этап 1: анализ спутниковой мозаики выполняется в фоновом потоке. Карта временно скрыта, программа остаётся отзывчивой…",
+                    () => UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                        minE, minN, maxE, maxN, _project, surveyPoints, GeoAndRasterEngine.Msk25ToWgs84));
                 if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = true;
                 if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = false;
                 TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Выделите только явно ложные контуры и пометьте их как шум перед вторым проходом.";
@@ -287,14 +313,17 @@ namespace ExpertNormCAD
             RefreshSatelliteCamScene();
         }
 
-        private void BtnCamSecondPass_Click(object sender, RoutedEventArgs e)
+        private async void BtnCamSecondPass_Click(object sender, RoutedEventArgs e)
         {
+            if (_isSatelliteStageRunning) return;
             if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
             try
             {
                 PushCameralUndoState("Второй проход спутниковой 2D-векторизации");
-                var result = UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
-                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                var result = await RunSatelliteStageInBackgroundAsync(
+                    "Этап 2: сегментация пикселей и исключение подтверждённых помех выполняются в фоне…",
+                    () => UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
+                        minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84));
                 if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
                 if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
@@ -311,24 +340,25 @@ namespace ExpertNormCAD
 
         private void BtnCamReviewQueue_Click(object sender, RoutedEventArgs e)
         {
-            var pendingQuery = _project.CadEntities.Where(e =>
+            // Снимок ссылок строится один раз. В окно попадает только одна страница,
+            // но оператор может листать всю очередь, не создавая миллион UI-элементов.
+            var pending = _project.CadEntities.Where(e =>
                 string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
                 string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) &&
-                e.Points.Count >= 3);
-            int pendingTotal = pendingQuery.Count();
-            // Не строим ListBox на сотнях тысяч элементов: первая страница содержит
-            // не более 200 кандидатов. Полная геометрия остаётся в проекте.
-            var pending = pendingQuery.Take(200).ToList();
-            if (pendingTotal == 0)
+                e.Points.Count >= 3).ToList();
+            if (pending.Count == 0)
             {
                 TxtCamSatelliteGuide.Text = "Очередь пуста: сначала выполните второй проход и проверьте, что он создал кандидатов.";
                 return;
             }
 
+            const int pageSize = 200;
+            int page = 0;
+            int pageCount = (pending.Count + pageSize - 1) / pageSize;
             var dlg = new Window
             {
-                Title = $"Очередь проверки этапа 3 — показаны {pending.Count:N0} из {pendingTotal:N0}",
-                Width = 650, Height = 520, MinWidth = 500, MinHeight = 350,
+                Title = $"Очередь проверки этапа 3 — {pending.Count:N0} кандидатов",
+                Width = 700, Height = 560, MinWidth = 540, MinHeight = 380,
                 Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
                 Foreground = Brushes.White
@@ -340,44 +370,54 @@ namespace ExpertNormCAD
                 Foreground = Brushes.White,
                 BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105))
             };
-            for (int i = 0; i < pending.Count; i++)
-            {
-                var entity = pending[i];
-                double twiceArea = 0.0;
-                for (int p = 0; p < entity.Points.Count; p++)
-                {
-                    var a = entity.Points[p];
-                    var b = entity.Points[(p + 1) % entity.Points.Count];
-                    twiceArea += a.X * b.Y - b.X * a.Y;
-                }
-                double area = Math.Abs(twiceArea) * 0.5;
-                double centerE = entity.Points.Average(p => p.X);
-                double centerN = entity.Points.Average(p => p.Y);
-                list.Items.Add(new ListBoxItem
-                {
-                    Tag = entity,
-                    Content = $"#{i + 1:000}  {area:F1} м²  ·  {entity.Points.Count} вершин  ·  E {centerE:F1}  N {centerN:F1}",
-                    Padding = new Thickness(6, 4, 6, 4)
-                });
-            }
-            VirtualizingPanel.SetIsVirtualizing(list, true);
-            ScrollViewer.SetCanContentScroll(list, true);
-
+            var footer = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
+            var pageLabel = new TextBlock { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) };
+            var previous = new Button { Content = "← Назад", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 0) };
+            var next = new Button { Content = "Далее →", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 12, 0) };
             var choose = new Button
             {
                 Content = "Выбрать контур и включить правку",
                 Padding = new Thickness(12, 7, 12, 7),
-                Margin = new Thickness(0, 8, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Right,
                 Background = Brushes.SeaGreen,
                 Foreground = Brushes.White
             };
+            void RefreshPage()
+            {
+                list.Items.Clear();
+                int start = page * pageSize;
+                int end = Math.Min(pending.Count, start + pageSize);
+                for (int i = start; i < end; i++)
+                {
+                    var entity = pending[i];
+                    double twiceArea = 0.0;
+                    for (int p = 0; p < entity.Points.Count; p++)
+                    {
+                        var a = entity.Points[p];
+                        var b = entity.Points[(p + 1) % entity.Points.Count];
+                        twiceArea += a.X * b.Y - b.X * a.Y;
+                    }
+                    double area = Math.Abs(twiceArea) * 0.5;
+                    double centerE = entity.Points.Average(p => p.X);
+                    double centerN = entity.Points.Average(p => p.Y);
+                    list.Items.Add(new ListBoxItem
+                    {
+                        Tag = entity,
+                        Content = $"#{i + 1:N0}  {area:F1} м²  ·  {entity.Points.Count} вершин  ·  E {centerE:F1}  N {centerN:F1}",
+                        Padding = new Thickness(6, 4, 6, 4)
+                    });
+                }
+                pageLabel.Text = $"Страница {page + 1:N0} из {pageCount:N0} · показаны {start + 1:N0}–{end:N0} из {pending.Count:N0}";
+                previous.IsEnabled = page > 0;
+                next.IsEnabled = page + 1 < pageCount;
+            }
+            previous.Click += (_, _) => { if (page > 0) { page--; RefreshPage(); } };
+            next.Click += (_, _) => { if (page + 1 < pageCount) { page++; RefreshPage(); } };
             choose.Click += (_, _) =>
             {
                 if (list.SelectedItem is not ListBoxItem selectedItem ||
                     selectedItem.Tag is not CadPolylineEntity entity)
                 {
-                    MessageBox.Show(dlg, "Выберите контур из очереди.", "Этап 3",
+                    MessageBox.Show(dlg, "Выберите контур из текущей страницы очереди.", "Этап 3",
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -390,10 +430,18 @@ namespace ExpertNormCAD
                 dlg.DialogResult = true;
                 dlg.Close();
             };
-            DockPanel.SetDock(choose, Dock.Bottom);
-            root.Children.Add(choose);
+            DockPanel.SetDock(footer, Dock.Bottom);
+            DockPanel.SetDock(choose, Dock.Right);
+            footer.Children.Add(previous);
+            footer.Children.Add(next);
+            footer.Children.Add(pageLabel);
+            footer.Children.Add(choose);
+            root.Children.Add(footer);
             root.Children.Add(list);
             dlg.Content = root;
+            VirtualizingPanel.SetIsVirtualizing(list, true);
+            ScrollViewer.SetCanContentScroll(list, true);
+            RefreshPage();
             if (dlg.ShowDialog() == true)
             {
                 if (!_isQuickEditMode) BtnCamQuickEdit_Click(this, new RoutedEventArgs());
@@ -429,14 +477,17 @@ namespace ExpertNormCAD
             RefreshSatelliteCamScene();
         }
 
-        private void BtnCamStage4_Click(object sender, RoutedEventArgs e)
+        private async void BtnCamStage4_Click(object sender, RoutedEventArgs e)
         {
+            if (_isSatelliteStageRunning) return;
             if (!TryGetSatelliteBounds(out double minE, out double minN, out double maxE, out double maxN)) return;
             try
             {
                 PushCameralUndoState("Кандидаты растительности — этап 4");
-                var result = UnderlayVisionGuideEngine.ExtractVegetationCandidatesFromFirstPassCache(
-                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                var result = await RunSatelliteStageInBackgroundAsync(
+                    "Этап 4: проверка пикселей на признаки растительности выполняется в фоне…",
+                    () => UnderlayVisionGuideEngine.ExtractVegetationCandidatesFromFirstPassCache(
+                        minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84));
                 if (ChkCamShowStage4 != null) ChkCamShowStage4.IsChecked = true;
                 TxtCamSatelliteGuide.Text = "Этап 4 завершён. " + result.Summary +
                     " Это кандидаты по цветовой эвристике, а не готовая классификация деревьев и газонов.";
