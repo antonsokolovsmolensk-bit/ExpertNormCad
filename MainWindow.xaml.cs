@@ -2079,7 +2079,7 @@ namespace ExpertNormCAD
             };
 
             var root = new DockPanel { Margin = new Thickness(12) };
-            var grid = new DataGrid
+            grid = new DataGrid
             {
                 ItemsSource = _project.Boreholes,
                 AutoGenerateColumns = false,
@@ -8276,6 +8276,7 @@ namespace ExpertNormCAD
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 12, 0)
             };
+            DataGrid grid = null!;
             var btnAdd = new Button { Content = "➕ Добавить запись журнала", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0), Background = Brushes.RoyalBlue, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
             btnAdd.Click += (_, _) =>
             {
