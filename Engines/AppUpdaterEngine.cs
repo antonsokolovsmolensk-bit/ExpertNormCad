@@ -34,6 +34,8 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public sealed record UpdateProgress(string Stage, long BytesReceived, long? TotalBytes);
 
+    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ReleasePageUrl);
+
     public static class AppUpdaterEngine
     {
         private const string GitHubLatestReleaseApi =
@@ -212,6 +214,52 @@ namespace ExpertNormCAD.Engines
                 relativePath.Split(new[] { '/', '\\' }, StringSplitOptions.None)
                     .Any(part => part == ".." || part == "." || part.Length == 0))
                 throw new InvalidDataException($"Недопустимый путь в манифесте обновления: {relativePath}");
+        }
+
+        public static async Task<(ControlBuildInfo? Build, string StatusMessage)> GetLatestControlBuildAsync()
+        {
+            try
+            {
+                using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var response = await Http.GetAsync(GitHubLatestReleaseApi, timeout.Token);
+                response.EnsureSuccessStatusCode();
+                await using var stream = await response.Content.ReadAsStreamAsync();
+                using var doc = await JsonDocument.ParseAsync(stream);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) return (null, "GitHub вернул некорректный список контрольных сборок.");
+                foreach (var release in doc.RootElement.EnumerateArray())
+                {
+                    bool draft = release.TryGetProperty("draft", out var draftEl) && draftEl.GetBoolean();
+                    bool prerelease = release.TryGetProperty("prerelease", out var preEl) && preEl.GetBoolean();
+                    string tag = release.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+                    if (draft || !prerelease || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase)) continue;
+                    string assetUrl = string.Empty;
+                    if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var asset in assets.EnumerateArray())
+                        {
+                            string assetName = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                            if (!string.Equals(assetName, "ExpertNormCAD-Standard-win-x64.zip", StringComparison.OrdinalIgnoreCase)) continue;
+                            assetUrl = asset.TryGetProperty("browser_download_url", out var urlEl) ? urlEl.GetString() ?? string.Empty : string.Empty; break;
+                        }
+                    }
+                    if (!Uri.TryCreate(assetUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    string name = release.TryGetProperty("name", out var titleEl) ? titleEl.GetString() ?? tag : tag;
+                    string date = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                    string notes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
+                    string page = release.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty;
+                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page), $"Найдена контрольная сборка {tag}.");
+                }
+                return (null, "Опубликованных контрольных сборок пока нет. Они появятся после успешной сборки ветки разработки.");
+            }
+            catch (Exception ex) { return (null, $"Не удалось получить контрольные сборки: {ex.Message}"); }
+        }
+
+        public static async Task DownloadControlBuildAsync(ControlBuildInfo build, string destinationPath, IProgress<UpdateProgress>? progress = null)
+        {
+            if (build == null) throw new ArgumentNullException(nameof(build));
+            if (!Uri.TryCreate(build.DownloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Ссылка контрольной сборки не прошла проверку безопасности.");
+            await DownloadFileWithProgressAsync(build.DownloadUrl, destinationPath, progress, "Скачиваем контрольную сборку…");
         }
 
         private static async Task DownloadFileWithProgressAsync(
