@@ -12,13 +12,17 @@ namespace ExpertNormCAD.Engines
         {
             if (!double.IsFinite(z) || !double.IsFinite(minZ) || !double.IsFinite(maxZ)) return 0;
             interval = double.IsFinite(interval) ? Math.Clamp(interval, 0.05, 1000.0) : 0.5;
-            int bands = Math.Max(1, (int)Math.Ceiling(Math.Max(interval, maxZ - minZ) / interval));
-            return Math.Clamp((int)Math.Floor((z - minZ) / interval), 0, bands - 1);
+            int firstBand = (int)Math.Floor(minZ / interval);
+            int lastBand = (int)Math.Floor(maxZ / interval);
+            int bands = Math.Max(1, lastBand - firstBand + 1);
+            return Math.Clamp((int)Math.Floor(z / interval) - firstBand, 0, bands - 1);
         }
         public static SKColor GetBandColor(int band, double minZ, double maxZ, double interval, string? palette = null, byte alpha = 175)
         {
             interval = Math.Clamp(double.IsFinite(interval) ? interval : 0.5, 0.05, 1000.0);
-            int bands = Math.Max(1, (int)Math.Ceiling(Math.Max(interval, maxZ - minZ) / interval));
+            int firstBand = (int)Math.Floor(minZ / interval);
+            int lastBand = (int)Math.Floor(maxZ / interval);
+            int bands = Math.Max(1, lastBand - firstBand + 1);
             double t = (Math.Clamp(band, 0, bands - 1) + 0.5) / bands;
             SKColor[] stops = palette switch { "Blue" => Blue, "Neutral" => Neutral, _ => Topographic };
             double scaled = t * (stops.Length - 1);
