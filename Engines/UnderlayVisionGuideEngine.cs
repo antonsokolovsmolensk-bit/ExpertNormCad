@@ -19,6 +19,55 @@ namespace ExpertNormCAD.Engines
             int UsedZoom,
             string Summary);
 
+        // Пространственный индекс полевых пикетов: сопоставление каждой вершины
+        // ищет соседей только в 3×3 ячейках вместо полного перебора всего каталога.
+        private sealed class SurveyPointSpatialIndex
+        {
+            private readonly double _cellSize;
+            private readonly Dictionary<(long X, long Y), List<FieldSurveyPoint>> _buckets = new();
+
+            public SurveyPointSpatialIndex(IEnumerable<FieldSurveyPoint> points, double radius)
+            {
+                _cellSize = Math.Max(0.1, radius);
+                foreach (var point in points)
+                {
+                    if (point == null || point.IsOutlier ||
+                        !double.IsFinite(point.X) || !double.IsFinite(point.Y)) continue;
+                    var key = ((long)Math.Floor(point.X / _cellSize),
+                               (long)Math.Floor(point.Y / _cellSize));
+                    if (!_buckets.TryGetValue(key, out var bucket))
+                        _buckets[key] = bucket = new List<FieldSurveyPoint>();
+                    bucket.Add(point);
+                }
+            }
+
+            public bool TryFindNearest(double x, double y, double radius,
+                HashSet<FieldSurveyPoint> used, out FieldSurveyPoint? nearest)
+            {
+                nearest = null;
+                double bestDistance2 = radius * radius;
+                long bx = (long)Math.Floor(x / _cellSize);
+                long by = (long)Math.Floor(y / _cellSize);
+                for (long dy = -1; dy <= 1; dy++)
+                for (long dx = -1; dx <= 1; dx++)
+                {
+                    if (!_buckets.TryGetValue((bx + dx, by + dy), out var bucket)) continue;
+                    foreach (var point in bucket)
+                    {
+                        if (used.Contains(point)) continue;
+                        double ex = point.X - x, ny = point.Y - y;
+                        double distance2 = ex * ex + ny * ny;
+                        if (distance2 <= bestDistance2)
+                        {
+                            bestDistance2 = distance2;
+                            nearest = point;
+                        }
+                    }
+                }
+                return nearest != null;
+            }
+        }
+
         /// <summary>
         /// Загружает чистые тайлы космоса (зум 21 с автооткатом на 20/19/18 при отсутствии 21-го)
         /// по координатам МСК-25, выделяет контуры в цвете без зелени и подтягивает их к пикетам.
@@ -70,7 +119,7 @@ namespace ExpertNormCAD.Engines
 
         private static List<(double X, double Y)> FitContourToSurveyPoints(
             List<(double X, double Y)> contour,
-            List<FieldSurveyPoint> surveyPts,
+            SurveyPointSpatialIndex surveyIndex,
             bool isClosedBuilding,
             double maxSnapDist,
             out int matchedAnchors)
@@ -79,9 +128,7 @@ namespace ExpertNormCAD.Engines
             matchedAnchors = 0;
             if (res.Count < 2 || !double.IsFinite(maxSnapDist) || maxSnapDist <= 0) return res;
 
-            surveyPts = surveyPts.Where(p => p != null && !p.IsOutlier &&
-                double.IsFinite(p.X) && double.IsFinite(p.Y)).ToList();
-            if (surveyPts.Count == 0) return res;
+            if (surveyIndex == null) return res;
             bool isClosed = res.Count > 2 &&
                 Math.Abs(res[0].X - res[^1].X) <= 1e-6 &&
                 Math.Abs(res[0].Y - res[^1].Y) <= 1e-6;
@@ -93,17 +140,10 @@ namespace ExpertNormCAD.Engines
             for (int i = 0; i < vertexCount; i++)
             {
                 var v = new Point2D(res[i].X, res[i].Y);
-                var best = surveyPts
-                    .Where(p => !usedPts.Contains(p))
-                    .Select(p => (Pt: p, Dist: SmartGeometryEngine.Distance(v, new Point2D(p.X, p.Y))))
-                    .Where(x => x.Dist <= maxSnapDist)
-                    .OrderBy(x => x.Dist)
-                    .FirstOrDefault();
-
-                if (best.Pt != null)
+                if (surveyIndex.TryFindNearest(v.X, v.Y, maxSnapDist, usedPts, out var best) && best != null)
                 {
-                    usedPts.Add(best.Pt);
-                    anchors.Add((i, v, new Point2D(best.Pt.X, best.Pt.Y)));
+                    usedPts.Add(best);
+                    anchors.Add((i, v, new Point2D(best.X, best.Y)));
                 }
             }
 
@@ -487,6 +527,7 @@ namespace ExpertNormCAD.Engines
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
+            var surveyIndex = new SurveyPointSpatialIndex(surveyPoints, snapToSurveyRadiusM);
             int added = 0;
             int matchedSurveyPoints = 0;
             int contoursSeen = 0;
@@ -568,7 +609,7 @@ namespace ExpertNormCAD.Engines
                     // only contour vertices within the configured snap radius are adjusted.
                     var fitted = FitContourToSurveyPoints(
                         poly.Select(p => (p.X, p.Y)).ToList(),
-                        surveyPoints.ToList(), false, snapToSurveyRadiusM,
+                        surveyIndex, false, snapToSurveyRadiusM,
                         out int matchedOnContour);
                     matchedSurveyPoints += matchedOnContour;
                     poly = fitted.Select(p => new Point2D(p.X, p.Y)).ToList();
