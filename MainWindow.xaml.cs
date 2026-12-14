@@ -2747,8 +2747,9 @@ namespace ExpertNormCAD
             sp.Children.Add(btnUploadDiagnosticsInSettings);
 
             var tbPhoto3D = AddField("Путь к движку 3D-реконструкции (COLMAP.bat или Meshroom_batch.exe):", cfg.PhotogrammetryExePath);
-            var tbSatUrl = AddField("Свой шаблон URL спутника ({z}, {x}, {y}, {quadkey}):", cfg.CustomSatelliteUrlTemplate);
-            var tbSatKey = AddField("API-ключ / Токен спутникового провайдера:", cfg.SatelliteApiKey);
+            var tbSatUrl = AddField("Свой XYZ URL ({z}, {x}, {y}, {quadkey}, {key}):", cfg.CustomSatelliteUrlTemplate);
+            var tbPlanetaryUrl = AddField("Planetary Computer — шаблон XYZ из TileJSON ({z}, {x}, {y}):", cfg.PlanetaryComputerTileUrlTemplate);
+            var tbSatKey = AddField("API-ключ MapTiler / пользовательского источника:", cfg.SatelliteApiKey);
             var tbTablets = AddField("Корневая папка дежурных планшетов Администрации:", cfg.AdminTabletsRootFolder);
             var tbMedia = AddField("Корневой архив фото GoPro / Insta360 / БПЛА:", cfg.FieldMediaRootFolder);
             var tbCompany = AddField("Наименование организации (для бланков писем):", cfg.CompanyName);
@@ -2777,6 +2778,7 @@ namespace ExpertNormCAD
                 if (cmbLang.SelectedItem is ComboBoxItem li && li.Tag is string lTag) cfg.Language = lTag;
                 cfg.PhotogrammetryExePath = tbPhoto3D.Text.Trim();
                 cfg.CustomSatelliteUrlTemplate = tbSatUrl.Text.Trim();
+                cfg.PlanetaryComputerTileUrlTemplate = tbPlanetaryUrl.Text.Trim();
                 cfg.SatelliteApiKey = tbSatKey.Text.Trim();
                 // Папка обновлений уже сохраняется при обзоре/проверке; здесь только переносим в профиль
                 cfg.UpdatesFolder = AppSettingsManager.Current.UpdatesFolder ?? cfg.UpdatesFolder;
