@@ -87,7 +87,7 @@ namespace ExpertNormCAD.Engines
             // Источник — только постоянный кэш выбранного провайдера.
             // Открытый экранный bitmap намеренно не используется, сетевых запросов нет.
             var cached = GeoAndRasterEngine.BuildCachedSatelliteRasterForMskBox(
-                minE, minN, maxE, maxN, mskToWgs84, maxZoom: 21, minZoom: 14);
+                minE, minN, maxE, maxN, mskToWgs84, maxZoom: 23, minZoom: 14);
             if (cached.Bitmap == null)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, cached.Summary);
 
