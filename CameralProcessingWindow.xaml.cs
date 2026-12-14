@@ -259,6 +259,14 @@ namespace ExpertNormCAD
                         return;
                     }
                 }
+                else if (ke.Key == System.Windows.Input.Key.Escape && _geometryPickMode)
+                {
+                    _geometryPickMode = false;
+                    TxtCameralStatus.Text = "Выделение геометрии отменено.";
+                    CameralCanvas?.InvalidateVisual();
+                    ke.Handled = true;
+                    return;
+                }
                 else if (ke.Key == System.Windows.Input.Key.Escape && _cameralSelectedEntity != null)
                 {
                     _cameralSelectedEntity = null;
