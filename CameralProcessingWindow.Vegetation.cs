@@ -8,6 +8,58 @@ namespace ExpertNormCAD
 {
     public partial class CameralProcessingWindow
     {
+        private bool _geometryPickMode;
+
+        private void BtnSelectGeometry_Click(object sender, RoutedEventArgs e)
+        {
+            _geometryPickMode = !_geometryPickMode;
+            TxtCameralStatus.Text = _geometryPickMode
+                ? "Выделение геометрии: щёлкните ЛКМ ВНУТРИ залитого контура растительности. Esc — отмена."
+                : "Выделение геометрии выключено.";
+        }
+
+        private void BtnBuildSelectedGeometry_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedEnt == null || !IsVegetationSourceContour(_selectedEnt))
+            {
+                MessageBox.Show("Сначала включите «Выделить геометрию» и щёлкните внутри залитого контура растительности.",
+                    "Очистить и замкнуть", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                var result = VegetationBoundaryEngine.Build(new[] { _selectedEnt }, new VegetationBoundaryEngine.Settings
+                {
+                    MinimumDetachedAreaSquareMeters = 5.0,
+                    MainMassAreaSquareMeters = 50.0,
+                    MinimumInternalFragmentAreaSquareMeters = 5.0,
+                    MaximumGapBridgeMeters = 10.0,
+                    MinimumBridgeMassAreaSquareMeters = 50.0,
+                    BridgeConnectorWidthMeters = 0.05,
+                    SimplificationToleranceMeters = 0.03
+                });
+                if (result.Boundaries.Count == 0)
+                {
+                    MessageBox.Show(result.Message, "Очистить и замкнуть", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                PushCameralUndoState("Очистка и замыкание выбранной геометрии");
+                _project.CadEntities.AddRange(result.Boundaries);
+                _project.RebuildLayerStatesFromEntities();
+                _sceneCacheDirty = true;
+                CameralCanvas?.InvalidateVisual();
+                _onProjectUpdated?.Invoke();
+                TxtCameralStatus.Text = result.Message;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Не удалось обработать выбранную геометрию. Исходный контур сохранён.\n\n" + ex.Message,
+                    "Ошибка обработки", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         /// <summary>
         /// Explicit final operation after raster/vector passes. Only already identified vegetation
         /// contours are consumed; unrelated buildings, roads and other CAD geometry are untouched.
