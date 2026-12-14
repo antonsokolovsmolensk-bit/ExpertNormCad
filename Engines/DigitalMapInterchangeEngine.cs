@@ -30,6 +30,7 @@ namespace ExpertNormCAD.Engines
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             string mifPath = Path.ChangeExtension(targetPath, ".mif");
             string midPath = Path.ChangeExtension(targetPath, ".mid");
+            string zPath = Path.ChangeExtension(targetPath, ".z.csv");
             var inv = CultureInfo.InvariantCulture;
             var visibleLayers = new HashSet<string>(project.LayerStates.Where(l => l.IsVisible).Select(l => l.LayerName), StringComparer.OrdinalIgnoreCase);
             var includedFiles = new HashSet<string>(project.SourceFiles.Where(sf => sf.IsIncluded)
@@ -45,6 +46,8 @@ namespace ExpertNormCAD.Engines
 
             using var mif = new StreamWriter(mifPath, false, Encoding.GetEncoding(1251));
             using var mid = new StreamWriter(midPath, false, Encoding.GetEncoding(1251));
+            using var zWriter = new StreamWriter(zPath, false, new UTF8Encoding(true));
+            zWriter.WriteLine("EN_ID,VERTEX_INDEX,Z,IS_EXPLICIT");
             mif.WriteLine("Version 300");
             mif.WriteLine("Charset \"WindowsCyrillic\"");
             mif.WriteLine("Delimiter \",\"");
@@ -80,6 +83,14 @@ namespace ExpertNormCAD.Engines
                 var obj = FindCatalogItem(e.Material);
                 string id = string.IsNullOrWhiteSpace(e.HandleId) ? "ENC_" + count.ToString(inv) : e.HandleId;
                 string name = obj?.Name ?? e.NetworkType ?? "Объект без классификации";
+                int zCount = IsPointGeometry(e) ? 1 : e.Points.Count;
+                for (int zi = 0; zi < zCount; zi++)
+                {
+                    bool zKnown = zi < e.PointZ.Count && double.IsFinite(e.PointZ[zi]) &&
+                        (zi >= e.PointZIsExplicit.Count || e.PointZIsExplicit[zi]);
+                    string zValue = zKnown ? F(e.PointZ[zi]) : "";
+                    zWriter.WriteLine(CsvField(id) + "," + zi.ToString(inv) + "," + zValue + "," + (zKnown ? "1" : "0"));
+                }
                 string sourceLayer = string.IsNullOrWhiteSpace(e.OriginalLayerName) ? e.LayerName : e.OriginalLayerName;
                 string mapInfoLayer = !string.IsNullOrWhiteSpace(obj?.MapInfoLayerName) ? obj.MapInfoLayerName :
                     (!string.IsNullOrWhiteSpace(obj?.LayerName) ? obj.LayerName : e.LayerName);
@@ -123,6 +134,7 @@ namespace ExpertNormCAD.Engines
                     ? (e.PointZ.Count > 0 && double.IsFinite(e.PointZ[0]) ? F(e.PointZ[0]) : "")
                     : string.Join(";", Enumerable.Range(0, e.Points.Count)
                         .Select(i => i < e.PointZ.Count && double.IsFinite(e.PointZ[i]) ? F(e.PointZ[i]) : ""));
+                if (zs.Length > 240) zs = ""; // полная Z-последовательность хранится в отдельном sidecar CSV
                 string normSymbol = !string.IsNullOrWhiteSpace(e.NormativeSymbolNumber) ? e.NormativeSymbolNumber : (obj?.NormativeSymbolNumber ?? "");
                 string normSource = !string.IsNullOrWhiteSpace(e.NormativeSource) ? e.NormativeSource : (obj?.NormativeReference ?? "");
                 WriteMid(mid, id, e.Material, name, mapInfoLayer, e.BlockName, e.FieldSemantics,
@@ -142,9 +154,10 @@ namespace ExpertNormCAD.Engines
                 count++;
             }
 
+            zWriter.Flush();
             string metadataPath = Path.ChangeExtension(mifPath, ".metadata.xml");
-            WriteMetadataXml(metadataPath, project, count, ValidateExchange(project));
-            return $"MapInfo MIF/MID экспортирован: {count} объектов. Файлы: {mifPath}, {midPath} и {metadataPath}. " +
+            WriteMetadataXml(metadataPath, project, count, ValidateExchange(project), zPath);
+            return $"MapInfo MIF/MID экспортирован: {count} объектов. Файлы: {mifPath}, {midPath}, {zPath} и {metadataPath}. " +
                    (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
                        ? "Внимание: система координат не задана — записаны плоские координаты в метрах (NonEarth); геопривязка не подтверждена."
                        : "Система координат сохранена без преобразования.");
@@ -302,6 +315,7 @@ namespace ExpertNormCAD.Engines
                 added++;
             }
 
+            ImportElevationSidecar(mifPath, project, startEntityIndex);
             if (!string.IsNullOrWhiteSpace(coordSys)) project.MapInfoCoordSys = coordSys;
             if (columns.Contains("EN_VDATUM", StringComparer.OrdinalIgnoreCase) && rows.Length > 0)
             {
@@ -366,7 +380,45 @@ namespace ExpertNormCAD.Engines
             return issues;
         }
 
-        private static void WriteMetadataXml(string path, UnifiedProjectModel project, int objectCount, List<string> warnings)
+        private static bool IsPointGeometry(CadPolylineEntity entity)
+        {
+            var item = FindCatalogItem(entity.Material);
+            return entity.Points.Count == 1 || item?.GeomKind == ObjGeometryKind.Point;
+        }
+
+        private static string CsvField(string value)
+            => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
+
+        private static void ImportElevationSidecar(string mifPath, UnifiedProjectModel project, int startEntityIndex)
+        {
+            string path = Path.ChangeExtension(mifPath, ".z.csv");
+            if (!File.Exists(path)) return;
+            var zValues = new Dictionary<(string Id, int Index), (double Z, bool Explicit)>();
+            foreach (var line in File.ReadLines(path, Encoding.UTF8).Skip(1))
+            {
+                var fields = ParseCsv(line);
+                if (fields.Count < 4 || !int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+                    continue;
+                double z = double.NaN;
+                bool known = fields[3] == "1" && double.TryParse(fields[2], NumberStyles.Float, CultureInfo.InvariantCulture, out z);
+                zValues[(fields[0], index)] = (known ? z : double.NaN, known);
+            }
+            foreach (var entity in project.CadEntities.Skip(startEntityIndex))
+            {
+                for (int i = 0; i < entity.Points.Count; i++)
+                {
+                    if (zValues.TryGetValue((entity.HandleId, i), out var value))
+                    {
+                        while (entity.PointZ.Count <= i) entity.PointZ.Add(double.NaN);
+                        while (entity.PointZIsExplicit.Count <= i) entity.PointZIsExplicit.Add(false);
+                        entity.PointZ[i] = value.Z;
+                        entity.PointZIsExplicit[i] = value.Explicit;
+                    }
+                }
+            }
+        }
+
+        private static void WriteMetadataXml(string path, UnifiedProjectModel project, int objectCount, List<string> warnings, string zSidecarPath)
         {
             var doc = new XDocument(
                 new XDeclaration("1.0", "utf-8", "yes"),
@@ -380,7 +432,8 @@ namespace ExpertNormCAD.Engines
                         new XElement("SurveyDate", project.SurveyDate),
                         new XElement("SurveyMethod", project.SurveyMethod),
                         new XElement("SurveyOrganization", project.SurveyOrganization),
-                        new XElement("ObjectCount", objectCount)),
+                        new XElement("ObjectCount", objectCount),
+                        new XElement("ElevationSidecar", Path.GetFileName(zSidecarPath))),
                     new XElement("NormativeBasis",
                         new XElement("Reference", "СП 317.1325800.2017, пункты 5.3.3.5–5.3.3.6 (цифровой инженерно-топографический план и топологические связи)"),
                         new XElement("Reference", "ГОСТ Р 52440-2005 (цифровые модели местности)"),
