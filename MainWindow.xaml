@@ -434,10 +434,12 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
                                     </ComboBox>
                                     <ComboBox x:Name="CmbSatelliteDownloadZoom" Width="58" Margin="0,0,3,0" Visibility="Collapsed"
-                                              ToolTip="Уровень детализации для полной загрузки области">
+                                              ToolTip="Уровень детализации для полной загрузки области (до Z23)">
                                         <ComboBoxItem Content="Z17" Tag="17"/>
                                         <ComboBoxItem Content="Z20" Tag="20"/>
                                         <ComboBoxItem Content="Z21" Tag="21" IsSelected="True"/>
+                                        <ComboBoxItem Content="Z22" Tag="22"/>
+                                        <ComboBoxItem Content="Z23" Tag="23"/>
                                     </ComboBox>
                                     <Button x:Name="BtnDownloadSatelliteArea" Content="⬇ Область"
                                             Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
