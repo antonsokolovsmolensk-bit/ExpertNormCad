@@ -1916,9 +1916,14 @@ namespace ExpertNormCAD
             if (sender is Button btn && btn.Tag is string mode)
             {
                 _view3DMode = mode;
+                bool hasDtm = _projectSurfaceModel.DtmTin != null || _projectSurfaceModel.DtmRaster != null ||
+                              _terrainResult?.Surface != null;
+                bool hasDsm = _projectSurfaceModel.DsmTin != null || _projectSurfaceModel.DsmRaster != null;
                 TxtStatus.Text = mode switch
                 {
-                    "Surface" => "3D: только ЦММ и ортофотоплан.",
+                    "Surface" when !hasDtm && !hasDsm =>
+                        "Режим ЦММ выбран, но поверхность ещё не построена. Откройте «DSM / DTM», выполните «Автокласс по слоям», проверьте Ground и нажмите «Построить DSM / DTM».",
+                    "Surface" => $"3D: только ЦММ и ортофотоплан. DTM: {(hasDtm ? "есть" : "нет")}; DSM: {(hasDsm ? "есть" : "нет")}.",
                     "Plan" => "3D: только чертёж DXF/DWG.",
                     _ => "3D: полная модель — рельеф, ортофото, сети и здания."
                 };
@@ -10110,23 +10115,41 @@ namespace ExpertNormCAD
         private void Draw3DGroundSurfaceBody(SKCanvas canvas)
         {
             bool useDsm = string.Equals(_surface3DDisplayMode, "DSM", StringComparison.OrdinalIgnoreCase);
+            TerrainSurface? displayTin = useDsm ? _projectSurfaceModel.DsmTin : _projectSurfaceModel.DtmTin;
+            if (!useDsm && displayTin == null) displayTin = _terrainResult?.Surface;
             bool hasModelBounds = _projectSurfaceModel.TryGetBounds(useDsm, out double minE, out double minN, out double maxE, out double maxN);
-            if (useDsm && !hasModelBounds) return;
+            if (displayTin != null)
+            {
+                minE = displayTin.MinX; minN = displayTin.MinY;
+                maxE = displayTin.MaxX; maxN = displayTin.MaxY;
+                hasModelBounds = maxE > minE && maxN > minN;
+            }
+            if (useDsm && !hasModelBounds)
+            {
+                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), TextSize = 15, IsAntialias = true };
+                canvas.DrawText("DSM ещё не построена. Откройте «DSM / DTM».", 24, 82, missingPaint);
+                return;
+            }
             if (!hasModelBounds)
             {
                 var pts = _project.CadEntities
                     .SelectMany(e => e.Points)
                     .Where(p => Math.Abs(p.X) > 10000.0 && Math.Abs(p.Y) > 10000.0)
                     .ToList();
-                if (pts.Count < 3) return;
+                if (pts.Count < 3)
+                {
+                    using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), TextSize = 15, IsAntialias = true };
+                    canvas.DrawText("DTM не построена. Откройте «DSM / DTM» и выполните построение.", 24, 82, missingPaint);
+                    return;
+                }
                 minE = pts.Min(p => p.X) - 20.0; maxE = pts.Max(p => p.X) + 20.0;
                 minN = pts.Min(p => p.Y) - 20.0; maxN = pts.Max(p => p.Y) + 20.0;
             }
 
-            // 1. Сплошная рельефная поверхность участка по отметкам DXF.
-            //    Раньше это была сетка 28×28, и каждая клетка рисовалась отдельно со своей обводкой —
-            //    отсюда «плитка» и швы. Теперь все клетки идут одним контуром без обводки (единое полотно),
-            //    а шаг сетки считается по фактическому размеру участка (~8 м на клетку).
+            // Рисуем фактические грани TIN напрямую. Ранее поверхность пересэмплировалась
+            // в прямоугольную сетку, и каждая ячейка отбрасывалась, если хотя бы один угол
+            // лежал вне выпуклой оболочки TIN. На разреженной/непрямоугольной съёмке это
+            // могло удалить почти все ячейки и визуально оставить 3D пустым.
             double spanE = Math.Max(1.0, maxE - minE), spanN = Math.Max(1.0, maxN - minN);
             int cols = Math.Clamp((int)Math.Round(spanE / 8.0), 24, 96);
             int rows = Math.Clamp((int)Math.Round(spanN / 8.0), 24, 96);
@@ -10134,38 +10157,60 @@ namespace ExpertNormCAD
             using var gridFill = new SKPaint { Color = new SKColor(28, 35, 46, _groundAlpha3D), Style = SKPaintStyle.Fill, IsAntialias = true };
 
             using var surfacePath = new SKPath();
-            for (int ix = 0; ix < cols; ix++)
+            if (displayTin != null && displayTin.TriangleCount > 0)
             {
-                for (int iy = 0; iy < rows; iy++)
+                var tinPoints = displayTin.Points;
+                var triangleIndices = displayTin.TriangleIndices;
+                for (int i = 0; i + 2 < triangleIndices.Count; i += 3)
                 {
-                    double e0 = minE + ix * dE, e1 = e0 + dE;
-                    double n0 = minN + iy * dN, n1 = n0 + dN;
-                    double z00, z10, z11, z01;
-                    bool v00, v10, v11, v01;
-                    if (hasModelBounds)
-                    {
-                        v00 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n0, out z00);
-                        v10 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n0, out z10);
-                        v11 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n1, out z11);
-                        v01 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n1, out z01);
-                    }
-                    else
-                    {
-                        v00 = TrySampleLegacySurface(e0, n0, out z00);
-                        v10 = TrySampleLegacySurface(e1, n0, out z10);
-                        v11 = TrySampleLegacySurface(e1, n1, out z11);
-                        v01 = TrySampleLegacySurface(e0, n1, out z01);
-                    }
-                    if (!(v00 && v10 && v11 && v01)) continue;
-                    var s00 = WorldToScreen(e0, n0, z00 - _baseElevationZ);
-                    var s10 = WorldToScreen(e1, n0, z10 - _baseElevationZ);
-                    var s11 = WorldToScreen(e1, n1, z11 - _baseElevationZ);
-                    var s01 = WorldToScreen(e0, n1, z01 - _baseElevationZ);
-                    surfacePath.MoveTo(s00.SX, s00.SY);
-                    surfacePath.LineTo(s10.SX, s10.SY);
-                    surfacePath.LineTo(s11.SX, s11.SY);
-                    surfacePath.LineTo(s01.SX, s01.SY);
+                    int ia = triangleIndices[i], ib = triangleIndices[i + 1], ic = triangleIndices[i + 2];
+                    if ((uint)ia >= (uint)tinPoints.Count || (uint)ib >= (uint)tinPoints.Count || (uint)ic >= (uint)tinPoints.Count)
+                        continue;
+                    var a = tinPoints[ia]; var b = tinPoints[ib]; var c = tinPoints[ic];
+                    var sa = WorldToScreen(a.X, a.Y, a.Z - _baseElevationZ);
+                    var sb = WorldToScreen(b.X, b.Y, b.Z - _baseElevationZ);
+                    var sc = WorldToScreen(c.X, c.Y, c.Z - _baseElevationZ);
+                    surfacePath.MoveTo(sa.SX, sa.SY);
+                    surfacePath.LineTo(sb.SX, sb.SY);
+                    surfacePath.LineTo(sc.SX, sc.SY);
                     surfacePath.Close();
+                }
+            }
+            else
+            {
+                for (int ix = 0; ix < cols; ix++)
+                {
+                    for (int iy = 0; iy < rows; iy++)
+                    {
+                        double e0 = minE + ix * dE, e1 = e0 + dE;
+                        double n0 = minN + iy * dN, n1 = n0 + dN;
+                        double z00, z10, z11, z01;
+                        bool v00, v10, v11, v01;
+                        if (hasModelBounds)
+                        {
+                            v00 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n0, out z00);
+                            v10 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n0, out z10);
+                            v11 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n1, out z11);
+                            v01 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n1, out z01);
+                        }
+                        else
+                        {
+                            v00 = TrySampleLegacySurface(e0, n0, out z00);
+                            v10 = TrySampleLegacySurface(e1, n0, out z10);
+                            v11 = TrySampleLegacySurface(e1, n1, out z11);
+                            v01 = TrySampleLegacySurface(e0, n1, out z01);
+                        }
+                        if (!(v00 && v10 && v11 && v01)) continue;
+                        var s00 = WorldToScreen(e0, n0, z00 - _baseElevationZ);
+                        var s10 = WorldToScreen(e1, n0, z10 - _baseElevationZ);
+                        var s11 = WorldToScreen(e1, n1, z11 - _baseElevationZ);
+                        var s01 = WorldToScreen(e0, n1, z01 - _baseElevationZ);
+                        surfacePath.MoveTo(s00.SX, s00.SY);
+                        surfacePath.LineTo(s10.SX, s10.SY);
+                        surfacePath.LineTo(s11.SX, s11.SY);
+                        surfacePath.LineTo(s01.SX, s01.SY);
+                        surfacePath.Close();
+                    }
                 }
             }
             canvas.DrawPath(surfacePath, gridFill);
