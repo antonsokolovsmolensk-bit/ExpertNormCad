@@ -10327,7 +10327,7 @@ namespace ExpertNormCAD
             using var surfacePath = new SKPath();
             if (displayTin != null && displayTin.TriangleCount > 0 && _showHypsometric && _palette3D != "Satellite")
             {
-                DrawHypsometricTin(canvas, displayTin, _baseElevationZ, _groundAlpha3D, false);
+                DrawHypsometricTin(canvas, displayTin, _baseElevationZ, _groundAlpha3D, true);
             }
             else if (displayTin != null && displayTin.TriangleCount > 0)
             {
