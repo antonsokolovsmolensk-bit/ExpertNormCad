@@ -3523,6 +3523,95 @@ namespace ExpertNormCAD
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var sp = new StackPanel { Margin = new Thickness(16) };
 
+            // Лицензия должна быть доступна пользователю непосредственно из общих настроек.
+            var licensePanel = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 14),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(34, 39, 48))
+            };
+            licensePanel.Children.Add(new TextBlock
+            {
+                Text = "🔐 Лицензия ExpertNormCAD",
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(10, 9, 10, 5)
+            });
+            licensePanel.Children.Add(new TextBlock
+            {
+                Text = LicenseManager.IsActivated
+                    ? "Статус: лицензия активирована"
+                    : (LicenseManager.IsLicenseSystemProvisioned
+                        ? "Статус: требуется активация"
+                        : "Статус: система проверки лицензии ещё не настроена (нет открытого ключа проверки в сборке)"),
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = LicenseManager.IsActivated
+                    ? System.Windows.Media.Brushes.LightGreen
+                    : System.Windows.Media.Brushes.Khaki,
+                Margin = new Thickness(10, 0, 10, 8)
+            });
+            var hardwareCodeBox = new TextBox
+            {
+                Text = LicenseManager.GetHardwareId(),
+                IsReadOnly = true,
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+                Padding = new Thickness(7),
+                Margin = new Thickness(10, 0, 10, 7),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            licensePanel.Children.Add(new TextBlock
+            {
+                Text = "Код оборудования для выпуска персональной лицензии:",
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(10, 0, 10, 3)
+            });
+            licensePanel.Children.Add(hardwareCodeBox);
+            var licenseActions = new WrapPanel { Margin = new Thickness(10, 0, 10, 9) };
+            var copyHardwareCode = new Button
+            {
+                Content = "Копировать код оборудования",
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            copyHardwareCode.Click += (_, _) =>
+            {
+                Clipboard.SetText(LicenseManager.GetHardwareId());
+                MessageBox.Show("Код оборудования скопирован.", "ExpertNormCAD",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            var openLicenseActivation = new Button
+            {
+                Content = LicenseManager.IsActivated ? "Просмотреть / заменить ключ" : "Ввести лицензионный ключ",
+                Padding = new Thickness(10, 6, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(37, 99, 235)),
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold
+            };
+            openLicenseActivation.Click += (_, _) =>
+            {
+                if (!LicenseManager.IsLicenseSystemProvisioned)
+                {
+                    MessageBox.Show(
+                        "В этой сборке пока отсутствует открытый ключ проверки лицензий. " +
+                        "Код оборудования можно скопировать, но выданный ключ не активируется, " +
+                        "пока разработчик не встроит соответствующий открытый ключ и не выпустит обновление.",
+                        "Лицензирование ещё не настроено",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                LicenseManager.ShowActivationDialog(dlg);
+                UpdateLicenseBadge();
+                dlg.Close();
+            };
+            licenseActions.Children.Add(copyHardwareCode);
+            licenseActions.Children.Add(openLicenseActivation);
+            licensePanel.Children.Add(licenseActions);
+            sp.Children.Add(licensePanel);
+
             TextBox AddField(string label, string val)
             {
                 sp.Children.Add(new TextBlock { Text = label, Foreground = System.Windows.Media.Brushes.LightSkyBlue, FontSize = 11, Margin = new Thickness(0, 6, 0, 2) });
