@@ -74,6 +74,8 @@ namespace ExpertNormCAD.Engines
                 string sourceLayer = string.IsNullOrWhiteSpace(e.OriginalLayerName) ? e.LayerName : e.OriginalLayerName;
                 string mapInfoLayer = !string.IsNullOrWhiteSpace(obj?.MapInfoLayerName) ? obj.MapInfoLayerName :
                     (!string.IsNullOrWhiteSpace(obj?.LayerName) ? obj.LayerName : e.LayerName);
+                if ((e.WorkStatus == EngineeringWorkStatus.Projected || sourceLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase)) &&
+                    !mapInfoLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase)) mapInfoLayer += "_Проект";
                 bool isPoint = e.Points.Count == 1 || obj?.GeomKind == ObjGeometryKind.Point;
                 bool closed = e.Points.Count >= 3 &&
                     Math.Abs(e.Points[0].X - e.Points[^1].X) < 0.001 &&
