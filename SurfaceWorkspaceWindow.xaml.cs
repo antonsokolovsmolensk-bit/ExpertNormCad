@@ -419,6 +419,8 @@ namespace ExpertNormCAD
                     $"Ground: {result.GroundPointCount:N0} | AboveGround: {result.AboveGroundPointCount:N0} | " +
                     $"Unknown: {result.UnclassifiedPointCount:N0} | Выбросов: {result.SuspectedOutliers.Count:N0} | " +
                     $"Конфликтных XY Ground: {result.GroundTinConflictingLocations:N0} | " +
+                    $"Площадь охвата TIN Ground: {result.GroundTinAreaM2:N0} м²; плотность: {(result.GroundPointsPerHectare > 0 ? result.GroundPointsPerHectare.ToString("N1", CultureInfo.CurrentCulture) + " точек/га" : "не рассчитана")}; " +
+                    $"заполнение рамки: {result.GroundHullFillRatio:P1} | " +
                     $"{tinSummary} | DSM: {Describe(result.Dsm)} | DTM: {Describe(result.Dtm)}";
             }
             catch (Exception ex)
