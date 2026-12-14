@@ -576,6 +576,11 @@ namespace ExpertNormCAD.Engines
 
             return provider switch
             {
+                // Если новый источник не настроен, не подменяем его незаметно ArcGIS.
+                SatelliteProvider.MapTilerSatellite => adaptedUrl ?? string.Empty,
+                SatelliteProvider.PlanetaryComputer => adaptedUrl ?? string.Empty,
+                SatelliteProvider.CustomXYZ => adaptedUrl ?? string.Empty,
+
                 // У Яндекса публичный слой подписей недоступен: запрос l=skl возвращает ту же
                 // картинку, что и спутник. Поэтому подписи для гибрида берём со слоя ArcGIS.
                 SatelliteProvider.YandexSatellite => labelsLayer
