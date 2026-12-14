@@ -62,6 +62,7 @@
                         ToolTip="Проверить локальные выбросы, построить DSM и DTM только по классифицированному грунту."/>
                 <Button Content="Экспорт DSM" Click="ExportDsm_Click" ToolTip="Сохранить DSM в ESRI ASCII Grid (.asc)."/>
                 <Button Content="Экспорт DTM" Click="ExportDtm_Click" ToolTip="Сохранить DTM в ESRI ASCII Grid (.asc)."/>
+                <Button Content="Экспорт всех XYZ / CSV" Click="ExportPoints_Click" ToolTip="Выгрузить весь рабочий набор точек с точными координатами, классом и источником; выбросы также остаются в полном наборе."/>
                 <Button Content="Экспорт выбросов CSV" Click="ExportOutliers_Click" ToolTip="Сохранить подозрительные точки отдельно; исходные точки не удаляются."/>
             </WrapPanel>
         </DockPanel>
