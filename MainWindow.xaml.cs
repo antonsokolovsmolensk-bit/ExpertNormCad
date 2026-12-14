@@ -8334,6 +8334,8 @@ namespace ExpertNormCAD
             dlg.Content = dock;
             dlg.Closed += (_, _) =>
             {
+                grid.CommitEdit(DataGridEditingUnit.Cell, true);
+                grid.CommitEdit(DataGridEditingUnit.Row, true);
                 for (int i = 0; i < _project.RevisionLog.Count; i++)
                     if (_project.RevisionLog[i].RevisionNumber <= 0)
                         _project.RevisionLog[i].RevisionNumber = i + 1;
