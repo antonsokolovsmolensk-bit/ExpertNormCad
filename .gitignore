@@ -37,6 +37,9 @@ MediaIndex/
 road_fix/
 staging/
 
+# administrator signing key material (never commit)
+**/issuer-private-key.json
+
 # local file backups
 *.bak*
 
