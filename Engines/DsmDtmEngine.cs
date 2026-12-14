@@ -290,7 +290,7 @@ namespace ExpertNormCAD.Engines
                 .GroupBy(p => ((long)Math.Round(p.X * 1000.0), (long)Math.Round(p.Y * 1000.0)))
                 .Select(g => g.OrderByDescending(p => p.Z).First())
                 .ToList();
-            SurfaceRaster? dsm = dsmSurfacePoints.Count > 0 ? BuildGrid(dsmSurfacePoints, options) : null;
+            SurfaceRaster? dsm = dsmSurfacePoints.Count > 0 ? BuildGrid(dsmSurfacePoints, options, progress, "DSM") : null;
             TerrainSurface? dsmTin = null;
             if (dsmSurfacePoints.Count >= 3)
             {
@@ -337,7 +337,7 @@ namespace ExpertNormCAD.Engines
                 if (surfaceGround.Count >= 3)
                 {
                     progress?.Report("Построение DTM: растр обмена и TIN точной геометрии...");
-                    dtm = BuildGrid(surfaceGround, options);
+                    dtm = BuildGrid(surfaceGround, options, progress, "DTM");
                     var tinPoints = surfaceGround
                         .Select(p => new TerrainPoint(p.X, p.Y, p.Z, "Ground", p.Source))
                         .ToList();
@@ -364,26 +364,51 @@ namespace ExpertNormCAD.Engines
             };
         }
 
-        private static SurfaceRaster BuildGrid(IReadOnlyList<SurfaceObservation> points, SurfaceGridOptions o)
+        private static SurfaceRaster BuildGrid(IReadOnlyList<SurfaceObservation> points,
+            SurfaceGridOptions o, IProgress<string>? progress, string surfaceName)
         {
             double minX = points.Min(p => p.X), maxX = points.Max(p => p.X);
             double minY = points.Min(p => p.Y), maxY = points.Max(p => p.Y);
-            double x0 = Math.Floor(minX / o.CellSize) * o.CellSize;
-            double y0 = Math.Floor(minY / o.CellSize) * o.CellSize;
-            int cols = Math.Max(1, checked((int)Math.Ceiling((maxX - x0) / o.CellSize)));
-            int rows = Math.Max(1, checked((int)Math.Ceiling((maxY - y0) / o.CellSize)));
-            var grid = new SurfaceRaster(cols, rows, x0, y0, o.CellSize);
-            double radius2 = o.SearchRadius * o.SearchRadius;
+            double cellSize = o.CellSize;
+            const long MaxRasterCells = 8_000_000;
+            double x0, y0, colsValue, rowsValue;
+            while (true)
+            {
+                x0 = Math.Floor(minX / cellSize) * cellSize;
+                y0 = Math.Floor(minY / cellSize) * cellSize;
+                colsValue = Math.Max(1.0, Math.Ceiling((maxX - x0) / cellSize));
+                rowsValue = Math.Max(1.0, Math.Ceiling((maxY - y0) / cellSize));
+                if (!double.IsFinite(colsValue) || !double.IsFinite(rowsValue) ||
+                    colsValue > int.MaxValue || rowsValue > int.MaxValue)
+                    throw new InvalidDataException($"{surfaceName}: габариты растра выходят за допустимый диапазон координат.");
+                double cellCount = colsValue * rowsValue;
+                if (cellCount <= MaxRasterCells) break;
+
+                // Разрешение обменного растра адаптируется к площади проекта.
+                // Исходные XYZ и точный TIN не прореживаются и не изменяются.
+                double nextCellSize = cellSize * Math.Sqrt(cellCount / MaxRasterCells) * 1.01;
+                if (!double.IsFinite(nextCellSize) || nextCellSize <= cellSize)
+                    throw new InvalidDataException($"{surfaceName}: невозможно безопасно подобрать размер растра.");
+                cellSize = nextCellSize;
+            }
+
+            int cols = (int)colsValue, rows = (int)rowsValue;
+            if (cellSize > o.CellSize * 1.001)
+                progress?.Report($"{surfaceName}: площадь проекта требует более компактного обменного растра; шаг увеличен с {o.CellSize:G} до {cellSize:G} м. Точность TIN по исходным точкам не уменьшается.");
+
+            var grid = new SurfaceRaster(cols, rows, x0, y0, cellSize);
+            double searchRadius = Math.Max(o.SearchRadius, cellSize * 1.5);
+            double radius2 = searchRadius * searchRadius;
             // Spatial buckets avoid scanning the complete point cloud for every raster cell.
-            var buckets = points.GroupBy(p => ((int)Math.Floor(p.X / o.SearchRadius), (int)Math.Floor(p.Y / o.SearchRadius)))
+            var buckets = points.GroupBy(p => ((long)Math.Floor(p.X / searchRadius), (long)Math.Floor(p.Y / searchRadius)))
                 .ToDictionary(g => g.Key, g => g.ToArray());
             for (int r = 0; r < rows; r++)
             {
-                double y = y0 + (rows - r - 0.5) * o.CellSize;
+                double y = y0 + (rows - r - 0.5) * cellSize;
                 for (int c = 0; c < cols; c++)
                 {
-                    double x = x0 + (c + 0.5) * o.CellSize;
-                    int bx = (int)Math.Floor(x / o.SearchRadius), by = (int)Math.Floor(y / o.SearchRadius);
+                    double x = x0 + (c + 0.5) * cellSize;
+                    long bx = (long)Math.Floor(x / searchRadius), by = (long)Math.Floor(y / searchRadius);
                     double sum = 0, weights = 0;
                     for (int dy = -1; dy <= 1; dy++)
                     for (int dx = -1; dx <= 1; dx++)
