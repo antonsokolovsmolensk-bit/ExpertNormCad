@@ -27,6 +27,67 @@ namespace ExpertNormCAD
              (long)Math.Round(z * 1_000_000.0),
              SurfaceSourceLayerKey(source));
 
+        /// <summary>
+        /// Rebuilds the session surface model after opening an existing project.
+        /// Only previously classified observations are reused; Unknown points are never
+        /// silently promoted to Ground. Original CAD entities and XYZ remain untouched.
+        /// </summary>
+        private async Task RestoreLoadedSurfaceModelAsync()
+        {
+            var observations = _project.SurfaceObservations
+                .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z))
+                .Select(p => new SurfaceObservation(
+                    p.X, p.Y, p.Z,
+                    Enum.TryParse<SurfacePointClass>(p.ClassName, true, out var cls)
+                        ? cls : SurfacePointClass.Unknown,
+                    p.Source))
+                .ToList();
+
+            _projectSurfaceModel.Clear();
+            _lastSurfaceBuildResult = null;
+            if (observations.Count < 3)
+            {
+                ComputeBaseElevationZ();
+                CadCanvas?.InvalidateVisual();
+                TxtStatus.Text = "Проект открыт. Для автоматической высотной реконструкции пока недостаточно сохранённых XYZ-наблюдений.";
+                return;
+            }
+
+            try
+            {
+                int cellSize = Math.Clamp(AppSettingsManager.Current.TerrainStep3DMeters, 1, 100);
+                var result = await Task.Run(() => DsmDtmEngine.Build(
+                    observations,
+                    new SurfaceGridOptions(
+                        CellSize: cellSize,
+                        SearchRadius: Math.Max(3.0, cellSize * 2.0),
+                        SpikeRadius: 2.0,
+                        SpikeThreshold: 3.0,
+                        MinimumNeighbours: 3)));
+
+                _lastSurfaceBuildResult = result;
+                _projectSurfaceModel.Apply(result);
+                ComputeBaseElevationZ();
+                CadCanvas?.InvalidateVisual();
+
+                string dtmState = result.DtmTin != null
+                    ? $"DTM TIN: {result.DtmTin.TriangleCount:N0} треугольников"
+                    : "DTM не построена: в сохранённых наблюдениях нет минимум трёх проверенных точек Ground";
+                string dsmState = result.DsmTin != null
+                    ? $"DSM TIN: {result.DsmTin.TriangleCount:N0} треугольников"
+                    : "DSM TIN пока недоступна";
+                TxtStatus.Text = $"3D-поверхности восстановлены при открытии проекта. {dtmState}; {dsmState}. Исходные CAD XYZ не изменялись.";
+            }
+            catch (Exception ex)
+            {
+                _projectSurfaceModel.Clear();
+                _lastSurfaceBuildResult = null;
+                ComputeBaseElevationZ();
+                TxtStatus.Text = "Проект открыт; автоматическое восстановление 3D-поверхности не выполнено: " + ex.Message;
+                SessionBlackBoxLogger.LogError("Восстановление 3D-поверхности", "Ошибка при открытии сохранённого проекта", ex);
+            }
+        }
+
         private void PersistSurfaceObservations(System.Collections.Generic.IReadOnlyList<SurfaceObservation> observations)
         {
             // Merge rather than replace: removing a row in the workspace is explicitly temporary.
