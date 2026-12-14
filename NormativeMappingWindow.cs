@@ -79,9 +79,8 @@ namespace ExpertNormCAD
             AddRow(panel, "Система кодирования (например, MapInfo: имя классификатора заказчика)", _codeSystem);
             AddRow(panel, "Внешний код объекта", _externalCode);
 
-            _confirmed.Content = "Я сверил номер, содержание знака, источник и масштаб по первоисточнику; разрешаю статус Verified.";
+            _confirmed.Content = new TextBlock { Text = "Я сверил номер, содержание знака, источник и масштаб по первоисточнику; разрешаю статус Verified.", TextWrapping = TextWrapping.Wrap };
             _confirmed.Margin = new Thickness(0, 10, 0, 12);
-            _confirmed.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(_confirmed);
 
             _status.TextWrapping = TextWrapping.Wrap;
