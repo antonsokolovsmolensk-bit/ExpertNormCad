@@ -940,6 +940,8 @@ namespace ExpertNormCAD.Parsers
                 }
             }
 
+            if (ext == ".dxf") ApplyExpertNormDxfMetadata(path, project, addedStart);
+
             int textChars = 0;
             for (int i = labelsStart; i < project.TextLabels.Count; i++)
                 textChars += project.TextLabels[i].Text?.Length ?? 0;
@@ -985,6 +987,59 @@ namespace ExpertNormCAD.Parsers
             return ExpertNormCAD.Engines.FastDxfReader.Read(path, project, ClassifyLayer, DetectHolderByNetwork, EnrichNetworkSpecsFromText);
         }
 
+        private static void ApplyExpertNormDxfMetadata(string path, UnifiedProjectModel project, int startIndex)
+        {
+            try
+            {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                var byHandle = project.CadEntities.Skip(startIndex)
+                    .Where(e => !string.IsNullOrWhiteSpace(e.HandleId))
+                    .GroupBy(e => e.HandleId, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                if (byHandle.Count == 0) return;
+                var lines = File.ReadAllLines(path, Encoding.GetEncoding(1251));
+                string handle = string.Empty;
+                bool inApp = false;
+                var data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                void Apply()
+                {
+                    if (inApp && byHandle.TryGetValue(handle, out var entity))
+                    {
+                        if (data.TryGetValue("EN_CODE", out var v)) entity.Material = v;
+                        if (data.TryGetValue("EN_ID", out v)) entity.HandleId = v;
+                        if (data.TryGetValue("EN_LAYER", out v)) entity.LayerName = v;
+                        if (data.TryGetValue("EN_BLOCK", out v)) entity.BlockName = v;
+                        if (data.TryGetValue("EN_FIELD", out v)) entity.FieldSemantics = v;
+                        if (data.TryGetValue("EN_STATUS", out v) && Enum.TryParse(v, true, out EngineeringWorkStatus status)) entity.WorkStatus = status;
+                        if (data.TryGetValue("EN_HOLDER", out v)) entity.BalanceHolder = v;
+                        if (data.TryGetValue("EN_Z_MASK", out v))
+                        {
+                            entity.PointZIsExplicit.Clear();
+                            foreach (char c in v) entity.PointZIsExplicit.Add(c == '1');
+                        }
+                    }
+                    handle = string.Empty; inApp = false; data.Clear();
+                }
+                for (int i = 0; i + 1 < lines.Length; i += 2)
+                {
+                    if (!int.TryParse(lines[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int code)) continue;
+                    string value = lines[i + 1].Trim();
+                    if (code == 0) { Apply(); }
+                    else if (code == 5) handle = value;
+                    else if (code == 1001) inApp = value.Equals("EXPERTNORMCAD", StringComparison.OrdinalIgnoreCase);
+                    else if (inApp && code == 1000)
+                    {
+                        int split = value.IndexOf('=');
+                        if (split > 0) data[value.Substring(0, split)] = value.Substring(split + 1);
+                    }
+                }
+                Apply();
+            }
+            catch (Exception ex)
+            {
+                ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("DXF XDATA", "Не удалось восстановить семантику ExpertNormCAD: " + ex.Message);
+            }
+        }
         private static void ImportMapInfoTabFile(string path, UnifiedProjectModel project)
         {
             string mifPath = Path.ChangeExtension(path, ".mif");
