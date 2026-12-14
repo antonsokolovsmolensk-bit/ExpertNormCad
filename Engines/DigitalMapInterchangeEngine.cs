@@ -41,7 +41,7 @@ namespace ExpertNormCAD.Engines
             mif.WriteLine("Delimiter \",\"");
             mif.WriteLine("CoordSys " + (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
                 ? "NonEarth Units \"m\"" : project.MapInfoCoordSys.Trim()));
-            mif.WriteLine("Columns 18");
+            mif.WriteLine("Columns 19");
             mif.WriteLine("  EN_ID Char(64)");
             mif.WriteLine("  EN_CODE Char(32)");
             mif.WriteLine("  EN_NAME Char(254)");
@@ -60,6 +60,7 @@ namespace ExpertNormCAD.Engines
             mif.WriteLine("  EN_CODE_SYS Char(128)");
             mif.WriteLine("  EN_NORM_SRC Char(254)");
             mif.WriteLine("  EN_VDATUM Char(128)");
+            mif.WriteLine("  EN_SOURCE_LAYER Char(254)");
             mif.WriteLine("Data");
 
             int count = 0;
@@ -68,6 +69,8 @@ namespace ExpertNormCAD.Engines
                 var obj = FindCatalogItem(e.Material);
                 string id = string.IsNullOrWhiteSpace(e.HandleId) ? "ENC_" + count.ToString(inv) : e.HandleId;
                 string name = obj?.Name ?? e.NetworkType ?? "Объект без классификации";
+                string sourceLayer = string.IsNullOrWhiteSpace(e.OriginalLayerName) ? e.LayerName : e.OriginalLayerName;
+                string mapInfoLayer = !string.IsNullOrWhiteSpace(obj?.LayerName) ? obj.LayerName : e.LayerName;
                 bool isPoint = e.Points.Count == 1 || obj?.GeomKind == ObjGeometryKind.Point;
                 bool closed = e.Points.Count >= 3 &&
                     Math.Abs(e.Points[0].X - e.Points[^1].X) < 0.001 &&
@@ -104,7 +107,7 @@ namespace ExpertNormCAD.Engines
 
                 string zs = string.Join(";", Enumerable.Range(0, e.Points.Count)
                     .Select(i => i < e.PointZ.Count && double.IsFinite(e.PointZ[i]) ? F(e.PointZ[i]) : ""));
-                WriteMid(mid, id, e.Material, name, e.LayerName, e.BlockName, e.FieldSemantics,
+                WriteMid(mid, id, e.Material, name, mapInfoLayer, e.BlockName, e.FieldSemantics,
                     e.WorkStatus.ToString(), e.BalanceHolder, zs, F(e.DiameterMm), F(e.SlopePermille),
                     F(e.InvertDepthM), e.SourceFileName, obj?.NormativeSymbolNumber ?? "");
                 count++;
@@ -115,7 +118,7 @@ namespace ExpertNormCAD.Engines
                 mif.WriteLine($"Text \"{MifEscape(t.Text)}\" {F(t.X)} {F(t.Y)} {F(t.X)} {F(t.Y)}");
                 mif.WriteLine("  Font (\"Arial\", 0, 10, 0)");
                 WriteMid(mid, "TXT_" + count.ToString(inv), "99100010", "Подпись", t.LayerName,
-                    t.Text, "", "Existing", "", F(t.Z), "", "", "", t.SourceFile, "", "", "", "", project.VerticalCoordinateSystem);
+                    t.Text, "", "Existing", "", F(t.Z), "", "", "", t.SourceFile, "", "", "", "", project.VerticalCoordinateSystem, t.LayerName);
                 count++;
             }
 
@@ -240,6 +243,7 @@ namespace ExpertNormCAD.Engines
                     NormativeSymbolNumber = FirstValue(Get("EN_NORM"), Get("SYMBOL_NO")),
                     NormativeSource = FirstValue(Get("EN_NORM_SRC"), Get("NORMATIVE")),
                     LayerName = string.IsNullOrWhiteSpace(Get("EN_LAYER")) ? Path.GetFileNameWithoutExtension(mifPath) : Get("EN_LAYER"),
+                    OriginalLayerName = Get("EN_SOURCE_LAYER"),
                     BlockName = Get("EN_BLOCK"),
                     FieldSemantics = Get("EN_FIELD"),
                     BalanceHolder = string.IsNullOrWhiteSpace(Get("EN_HOLDER")) ? "Не определён" : Get("EN_HOLDER"),
