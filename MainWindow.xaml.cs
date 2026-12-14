@@ -1059,6 +1059,16 @@ namespace ExpertNormCAD
 
             try
             {
+                // Первый проход создаёт плоские 2D-контуры. В 3D спутниковая подложка
+                // скрывается, а режим Surface может скрыть сами векторные кандидаты.
+                // Поэтому переводим рабочее окно в плановый 2D-вид до начала анализа.
+                if (_project.Is3DViewMode)
+                {
+                    _project.Is3DViewMode = false;
+                    BtnToggle3D.Content = "3D: ВЫКЛ";
+                    Toolbar3D.Visibility = Visibility.Collapsed;
+                }
+
                 if (CameralVisionEngine.SurveyPoints.Count == 0)
                     CameralVisionEngine.ExtractPointsFromProject(_project);
 
@@ -1088,6 +1098,10 @@ namespace ExpertNormCAD
                             StringComparison.OrdinalIgnoreCase));
                     if (guideLayer != null) guideLayer.IsVisible = true;
                     FilterLayersList();
+                    // Показываем именно обработанную область, с небольшим полем вокруг узкого коридора.
+                    double viewMargin = Math.Max(10.0, shortSpan * 0.5);
+                    FitBoundsToScreen(minE - viewMargin, minN - viewMargin,
+                        maxE + viewMargin, maxN + viewMargin);
                     hasCreatedLayer = true;
                 }
 
