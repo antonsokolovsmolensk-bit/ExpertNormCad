@@ -103,11 +103,15 @@ namespace ExpertNormCAD.Engines
             w.WriteLine($"yllcorner {YllCorner.ToString("R", CultureInfo.InvariantCulture)}");
             w.WriteLine($"cellsize {CellSize.ToString("R", CultureInfo.InvariantCulture)}");
             w.WriteLine($"NODATA_value {NoDataValue.ToString("R", CultureInfo.InvariantCulture)}");
+            // Stream values directly: avoid allocating a second string array for every raster row.
             for (int r = 0; r < Rows; r++)
             {
-                var row = new string[Columns];
-                for (int c = 0; c < Columns; c++) row[c] = Values[r, c].ToString("R", CultureInfo.InvariantCulture);
-                w.WriteLine(string.Join(" ", row));
+                for (int c = 0; c < Columns; c++)
+                {
+                    if (c > 0) w.Write(' ');
+                    w.Write(Values[r, c].ToString("R", CultureInfo.InvariantCulture));
+                }
+                w.WriteLine();
             }
         }
     }
