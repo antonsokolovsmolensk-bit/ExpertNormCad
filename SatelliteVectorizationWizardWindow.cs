@@ -14,21 +14,21 @@ namespace ExpertNormCAD
         public SatelliteVectorizationWizardWindow()
         {
             Title = "Помощник — спутниковая 2D-векторизация";
-            Width = 760;
-            Height = 820;
-            MinWidth = 640;
-            MinHeight = 620;
+            Width = 590;
+            Height = 620;
+            MinWidth = 480;
+            MinHeight = 440;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = new SolidColorBrush(Color.FromRgb(15, 23, 42));
             Foreground = Brushes.White;
             FontFamily = new FontFamily("Segoe UI");
 
-            var root = new DockPanel { Margin = new Thickness(14) };
+            var root = new DockPanel { Margin = new Thickness(10) };
             var header = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             header.Children.Add(new TextBlock
             {
                 Text = "Спутниковая векторизация — понятный порядок работы",
-                FontSize = 21,
+                FontSize = 17,
                 FontWeight = FontWeights.Bold,
                 Foreground = Brushes.White,
                 TextWrapping = TextWrapping.Wrap
