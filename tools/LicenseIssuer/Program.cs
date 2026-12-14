@@ -36,8 +36,14 @@ internal static class Program
 
     private static int Initialize(string secureKeyDirectory)
     {
-        Directory.CreateDirectory(secureKeyDirectory);
-        string privateKeyPath = Path.Combine(secureKeyDirectory, "issuer-private-key.json");
+        string fullKeyDirectory = Path.GetFullPath(secureKeyDirectory);
+        for (DirectoryInfo? current = new DirectoryInfo(fullKeyDirectory); current != null; current = current.Parent)
+        {
+            if (Directory.Exists(Path.Combine(current.FullName, ".git")))
+                throw new InvalidOperationException("Для закрытого ключа выберите папку вне Git-репозитория.");
+        }
+        Directory.CreateDirectory(fullKeyDirectory);
+        string privateKeyPath = Path.Combine(fullKeyDirectory, "issuer-private-key.json");
         if (File.Exists(privateKeyPath))
             throw new InvalidOperationException("Ключ администратора уже существует. Инициализация остановлена, чтобы не заменить его.");
 
@@ -73,7 +79,7 @@ internal static class Program
         File.WriteAllText(privateKeyPath, JsonSerializer.Serialize(vault, JsonOptions), new UTF8Encoding(false));
 
         string publicPem = PemEncoding.WriteString("PUBLIC KEY", publicBytes);
-        string publicKeyPath = Path.Combine(Path.GetFullPath(secureKeyDirectory), "license-public-key.pem");
+        string publicKeyPath = Path.Combine(fullKeyDirectory, "license-public-key.pem");
         File.WriteAllText(publicKeyPath, publicPem, new UTF8Encoding(false));
 
         Console.WriteLine();
