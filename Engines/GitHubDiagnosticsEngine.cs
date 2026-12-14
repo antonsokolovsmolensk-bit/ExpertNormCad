@@ -25,7 +25,7 @@ namespace ExpertNormCAD.Engines
         public static string CreatePackage(
             string reportPath,
             string outputDirectory,
-            string? projectSnapshotJson,
+            string? projectSnapshotPath,
             IEnumerable<string>? attachments,
             IDictionary<string, string> projectSummary)
         {
@@ -47,7 +47,7 @@ namespace ExpertNormCAD.Engines
                 processArchitecture = Environment.Is64BitProcess ? "x64" : "x86",
                 framework = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
                 projectSummary,
-                includesProjectSnapshot = !string.IsNullOrWhiteSpace(projectSnapshotJson),
+                includesProjectSnapshot = !string.IsNullOrWhiteSpace(projectSnapshotPath) && File.Exists(projectSnapshotPath),
                 attachmentCount = attachments?.Count(File.Exists) ?? 0
             };
             File.WriteAllText(Path.Combine(work, "manifest.json"),
@@ -62,8 +62,8 @@ namespace ExpertNormCAD.Engines
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase);
             File.WriteAllLines(Path.Combine(work, "runtime-structure.txt"), runtimeFiles, new UTF8Encoding(false));
 
-            if (!string.IsNullOrWhiteSpace(projectSnapshotJson))
-                File.WriteAllText(Path.Combine(work, "project-snapshot.json"), projectSnapshotJson, new UTF8Encoding(false));
+            if (!string.IsNullOrWhiteSpace(projectSnapshotPath) && File.Exists(projectSnapshotPath))
+                File.Copy(projectSnapshotPath, Path.Combine(work, "project-snapshot.json"), false);
 
             string attachmentsDir = Path.Combine(work, "user-exports");
             foreach (string file in (attachments ?? Array.Empty<string>()).Where(File.Exists))
