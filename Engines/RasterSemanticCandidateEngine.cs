@@ -46,21 +46,28 @@ namespace ExpertNormCAD.Engines
                     double aspect = longSide / shortSide;
                     double rectangularity = area / Math.Max(1.0, width * height);
 
-                    if (roads < maxPerClass && aspect >= 3.5 && longSide >= 18.0 &&
-                        rectangularity >= 0.30)
+                    double perimeter = Math.Max(1.0, Cv2.ArcLength(contour, true));
+                    double compactness = (4.0 * Math.PI * area) / (perimeter * perimeter);
+                    bool roadLike = area >= 60.0 && aspect >= 4.2 && longSide >= 30.0 &&
+                                    shortSide >= 3.0 && shortSide <= 60.0 &&
+                                    rectangularity >= 0.22 && compactness <= 0.68;
+                    bool roofLike = area >= 80.0 && rectangularity >= 0.68 &&
+                                    aspect <= 5.5 && shortSide >= 5.0 && compactness >= 0.18;
+
+                    // Один компонент получает один основной класс: вытянутая крыша
+                    // не должна одновременно дублироваться как дорога.
+                    if (roads < maxPerClass && roadLike)
                     {
                         AddPolygon(contour, "ROAD", "Кандидат дорожного покрытия — проверить",
                             "VISION_ROAD_CANDIDATES", clusterId, area, aspect,
-                            pixelToMsk, project, stageId);
+                            pixelToMsk, project, stageId, compactness);
                         roads++;
                     }
-
-                    if (roofs < maxPerClass && area >= 30.0 && rectangularity >= 0.70 &&
-                        aspect <= 10.0 && shortSide >= 4.0)
+                    else if (roofs < maxPerClass && roofLike)
                     {
                         AddPolygon(contour, "ROOF", "Кандидат крыши — проверить",
                             "VISION_ROOF_CANDIDATES", clusterId, area, aspect,
-                            pixelToMsk, project, stageId);
+                            pixelToMsk, project, stageId, compactness);
                         roofs++;
                     }
 
@@ -68,7 +75,7 @@ namespace ExpertNormCAD.Engines
                     {
                         AddPolygon(contour, "LARGE_AREA", "Крупная однородная площадь — назначить класс",
                             "VISION_LARGE_AREA_REVIEW", clusterId, area, aspect,
-                            pixelToMsk, project, stageId);
+                            pixelToMsk, project, stageId, compactness);
                         largeAreas++;
                     }
                 }
@@ -81,7 +88,7 @@ namespace ExpertNormCAD.Engines
             Point[] contour, string semantic, string title, string layer,
             int clusterId, double area, double aspect,
             Func<double, double, (double WX, double WY)> pixelToMsk,
-            UnifiedProjectModel project, int stageId)
+            UnifiedProjectModel project, int stageId, double compactness)
         {
             var entity = new CadPolylineEntity
             {
@@ -89,7 +96,7 @@ namespace ExpertNormCAD.Engines
                 NetworkType = title,
                 Material = "RASTER_SEMANTIC_CANDIDATE",
                 BlockName = $"VISION_SEMANTIC_STAGE_{stageId}_{semantic}",
-                FieldSemantics = $"RASTER|SEMANTIC_CANDIDATE|CLASS={semantic}|STAGE={stageId}|CLUSTER={clusterId}|AREA_PX={area:F1}|ASPECT={aspect:F2}|REVIEW_REQUIRED=1",
+                FieldSemantics = $"RASTER|SEMANTIC_CANDIDATE|CLASS={semantic}|STAGE={stageId}|CLUSTER={clusterId}|AREA_PX={area:F1}|ASPECT={aspect:F2}|COMPACTNESS={compactness:F3}|HOLES_NOT_MODELED=1|REVIEW_REQUIRED=1",
                 WorkStatus = EngineeringWorkStatus.Existing,
                 IsVisible = true
             };
