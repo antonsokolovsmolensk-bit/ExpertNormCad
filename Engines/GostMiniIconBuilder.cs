@@ -240,9 +240,11 @@ namespace ExpertNormCAD.Engines
             }
             else if (code.StartsWith("311"))
             {
-                var pl = new Polyline { Points = new PointCollection { new(2, 20), new(10, 11), new(19, 16), new(26, 7) }, Stroke = stroke, StrokeThickness = code == "31100010" ? 2.4 : 1.3 };
-                if (item.IsDashed) pl.StrokeDashArray = new DoubleCollection { 3, 2 };
-                c.Children.Add(pl);
+                c.Children.Add(new Polyline { Points = new PointCollection { new(2,7), new(7,5), new(12,7), new(18,5), new(26,7) }, Stroke = stroke, StrokeThickness = code == "31100010" ? 2.4 : 1.2 });
+                c.Children.Add(new Polyline { Points = new PointCollection { new(2,14), new(7,12), new(12,14), new(18,12), new(26,14) }, Stroke = stroke, StrokeThickness = code == "31100010" ? 2.4 : 1.2 });
+                c.Children.Add(new Polyline { Points = new PointCollection { new(2,21), new(7,19), new(12,21), new(18,19), new(26,21) }, Stroke = stroke, StrokeThickness = code == "31100010" ? 2.4 : 1.2 });
+                if (item.IsDashed)
+                    foreach (var contour in c.Children.OfType<Polyline>()) contour.StrokeDashArray = new DoubleCollection { 3, 2 };
             }
             else if (code.StartsWith("312"))
             {
@@ -285,6 +287,13 @@ namespace ExpertNormCAD.Engines
                 for (int i = 0; i < 5; i++) Line(4 + i * 4, 22 - i * 3, 8 + i * 4, 22 - i * 3, 1.5);
                 Line(4, 22, 4, 7, 1.2); Line(24, 10, 24, 22, 1.2);
             }
+            else if (code == "71400040")
+            {
+                var station = new Rectangle { Width = 18, Height = 13, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(station, 5); Canvas.SetTop(station, 10); c.Children.Add(station);
+                Line(8, 10, 8, 6, 1.2); Line(20, 10, 20, 6, 1.2);
+                c.Children.Add(new Polygon { Points = new PointCollection { new(16,2), new(11,11), new(15,11), new(12,18), new(20,8), new(16,8) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.0 });
+            }
             else if (code.StartsWith("421") || code.StartsWith("812"))
             {
                 Line(5, 2, 5, 26, 2.0);
@@ -316,12 +325,26 @@ namespace ExpertNormCAD.Engines
                 Line(3, 4, 25, 4, 1.2); Line(4, 5, 8, 18, 2.2); Line(8, 18, 22, 18, 2.2); Line(22, 18, 25, 5, 2.2);
                 Line(2, 21, 8, 19, 1.2); Line(8, 19, 14, 21, 1.2); Line(14, 21, 20, 19, 1.2); Line(20, 19, 26, 21, 1.2);
             }
-            else if (code.StartsWith("931"))
+            else if (code == "93100010")
             {
                 var r = new Rectangle { Width = 20, Height = 13, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
                 Canvas.SetLeft(r, 4); Canvas.SetTop(r, 12); c.Children.Add(r);
                 Line(4, 12, 9, 7, 1.5); Line(9, 7, 14, 12, 1.5); Line(14, 12, 19, 7, 1.5); Line(19, 7, 24, 12, 1.5);
                 Line(8, 12, 8, 4, 1.5); Line(22, 12, 22, 4, 1.5);
+            }
+            else if (code == "93100020")
+            {
+                var tank = new Rectangle { Width = 13, Height = 15, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(tank, 7.5); Canvas.SetTop(tank, 8); c.Children.Add(tank);
+                c.Children.Add(new Ellipse { Width = 13, Height = 4, Stroke = stroke, Fill = fill, StrokeThickness = 1.2, Margin = new Thickness(0) });
+                Canvas.SetLeft(c.Children[^1], 7.5); Canvas.SetTop(c.Children[^1], 6);
+                Line(9, 23, 9, 25); Line(19, 23, 19, 25);
+            }
+            else if (code == "93100030")
+            {
+                Line(4, 24, 4, 4, 1.6); Line(4, 5, 25, 5, 1.6); Line(22, 5, 22, 22, 1.6);
+                Line(4, 5, 12, 12, 1.1); Line(12, 12, 22, 5, 1.1);
+                Line(19, 22, 25, 22, 1.2); Line(22, 22, 22, 25, 1.2);
             }
             else if (code.StartsWith("514"))
             {
