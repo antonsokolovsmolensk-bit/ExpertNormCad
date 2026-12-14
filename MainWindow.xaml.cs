@@ -9826,6 +9826,8 @@ namespace ExpertNormCAD
                 return;
             }
 
+            if (!_project.Is3DViewMode) Draw2DHypsometricSurface(canvas);
+
             if (_project.Is3DViewMode && _view3DMode != "Plan")
                 Draw3DGroundSurface(canvas);
 
