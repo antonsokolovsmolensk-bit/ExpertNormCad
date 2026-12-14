@@ -26,6 +26,7 @@ namespace ExpertNormCAD.Engines
 
         public static string ExportMapInfo(string targetPath, UnifiedProjectModel project)
         {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             string mifPath = Path.ChangeExtension(targetPath, ".mif");
             string midPath = Path.ChangeExtension(targetPath, ".mid");
             var inv = CultureInfo.InvariantCulture;
