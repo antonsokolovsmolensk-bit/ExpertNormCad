@@ -1147,52 +1147,81 @@ namespace ExpertNormCAD.Engines
             out (double Lat, double Lon, double Alt, double Heading) result)
         {
             result = (0, 0, 0, 0);
-            GpsTrackSample? bestBefore = null;
-            GpsTrackSample? bestAfter = null;
 
-            foreach (var trk in tracks)
+            // Never interpolate between different files/sessions: their time ranges can overlap
+            // while their routes are geographically unrelated.
+            const double maxBracketSeconds = 30.0;
+            const double maxNearestSeconds = 5.0;
+            double bestTimeDistance = double.MaxValue;
+            (double Lat, double Lon, double Alt, double Heading) best = default;
+            bool found = false;
+
+            foreach (var track in tracks)
             {
-                for (int i = 0; i < trk.Samples.Count; i++)
+                if (track?.Samples == null || track.Samples.Count == 0) continue;
+                GpsTrackSample? before = null;
+                GpsTrackSample? after = null;
+
+                foreach (var sample in track.Samples)
                 {
-                    var s = trk.Samples[i];
-                    if (s.TimestampUtc <= targetUtc)
+                    if (sample == null ||
+                        !double.IsFinite(sample.Lat) || !double.IsFinite(sample.Lon) ||
+                        Math.Abs(sample.Lat) < 0.1 || Math.Abs(sample.Lon) < 0.1)
+                        continue;
+
+                    if (sample.TimestampUtc <= targetUtc)
                     {
-                        if (bestBefore == null || s.TimestampUtc > bestBefore.TimestampUtc)
-                            bestBefore = s;
+                        if (before == null || sample.TimestampUtc > before.TimestampUtc)
+                            before = sample;
                     }
-                    else
+                    else if (after == null || sample.TimestampUtc < after.TimestampUtc)
                     {
-                        if (bestAfter == null || s.TimestampUtc < bestAfter.TimestampUtc)
-                            bestAfter = s;
+                        after = sample;
                     }
+                }
+
+                if (before != null && after != null)
+                {
+                    double span = (after.TimestampUtc - before.TimestampUtc).TotalSeconds;
+                    if (span > 0 && span <= maxBracketSeconds)
+                    {
+                        double t = Math.Clamp((targetUtc - before.TimestampUtc).TotalSeconds / span, 0.0, 1.0);
+                        double distance = Math.Min(
+                            Math.Abs((targetUtc - before.TimestampUtc).TotalSeconds),
+                            Math.Abs((after.TimestampUtc - targetUtc).TotalSeconds));
+                        if (distance < bestTimeDistance)
+                        {
+                            bestTimeDistance = distance;
+                            best = (
+                                before.Lat + (after.Lat - before.Lat) * t,
+                                before.Lon + (after.Lon - before.Lon) * t,
+                                before.AltitudeM + (after.AltitudeM - before.AltitudeM) * t,
+                                before.HeadingDeg
+                            );
+                            found = true;
+                        }
+                        continue;
+                    }
+                }
+
+                // If a track does not bracket the frame closely enough, allow only a very
+                // nearby sample from that same track; do not carry a stale GPS position forward.
+                var nearest = before == null ? after : after == null ? before :
+                    Math.Abs((before.TimestampUtc - targetUtc).TotalSeconds) <=
+                    Math.Abs((after.TimestampUtc - targetUtc).TotalSeconds) ? before : after;
+                if (nearest == null) continue;
+                double nearestDistance = Math.Abs((nearest.TimestampUtc - targetUtc).TotalSeconds);
+                if (nearestDistance <= maxNearestSeconds && nearestDistance < bestTimeDistance)
+                {
+                    bestTimeDistance = nearestDistance;
+                    best = (nearest.Lat, nearest.Lon, nearest.AltitudeM, nearest.HeadingDeg);
+                    found = true;
                 }
             }
 
-            if (bestBefore == null && bestAfter == null) return false;
-
-            if (bestBefore != null && bestAfter != null)
-            {
-                double span = (bestAfter.TimestampUtc - bestBefore.TimestampUtc).TotalSeconds;
-                if (span > 0 && span <= 120.0)
-                {
-                    double t = (targetUtc - bestBefore.TimestampUtc).TotalSeconds / span;
-                    result = (
-                        bestBefore.Lat + (bestAfter.Lat - bestBefore.Lat) * t,
-                        bestBefore.Lon + (bestAfter.Lon - bestBefore.Lon) * t,
-                        bestBefore.AltitudeM + (bestAfter.AltitudeM - bestBefore.AltitudeM) * t,
-                        bestBefore.HeadingDeg
-                    );
-                    return true;
-                }
-            }
-
-            var nearest = bestBefore ?? bestAfter!;
-            if (Math.Abs((nearest.TimestampUtc - targetUtc).TotalSeconds) <= 60.0)
-            {
-                result = (nearest.Lat, nearest.Lon, nearest.AltitudeM, nearest.HeadingDeg);
-                return true;
-            }
-            return false;
+            if (!found) return false;
+            result = best;
+            return true;
         }
 
         public static GroundTrackRecord? ParseGpxTrack(string gpxPath)
