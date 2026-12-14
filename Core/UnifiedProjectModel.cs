@@ -69,6 +69,9 @@ namespace ExpertNormCAD.Core
     public sealed class UnifiedProjectModel
     {
         public string ProjectName { get; set; } = "Новый проект";
+        /// <summary>Сдвиг спутниковой подложки, сохранённый в конкретном проекте (метры МСК-25).</summary>
+        public double SatelliteCalibrationShiftE { get; set; }
+        public double SatelliteCalibrationShiftN { get; set; }
         /// <summary>Точная строка CoordSys из MapInfo MIF; координаты не преобразуются автоматически.</summary>
         public string MapInfoCoordSys { get; set; } = string.Empty;
         /// <summary>Система высот проекта (например, Балтийская 1977); пусто означает неизвестно.</summary>
