@@ -3622,6 +3622,144 @@ namespace ExpertNormCAD
             licensePanel.Children.Add(licenseActions);
             sp.Children.Add(licensePanel);
 
+            // Нижний административный блок: генератор ключей находится в тех же общих настройках.
+            var adminPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 14),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(29, 34, 43))
+            };
+            adminPanel.Children.Add(new TextBlock
+            {
+                Text = "🛠 Администратор — выпуск лицензий",
+                FontSize = 14, FontWeight = FontWeights.Bold,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(10, 9, 10, 5)
+            });
+            adminPanel.Children.Add(new TextBlock
+            {
+                Text = "Этот блок предназначен владельцу программы. При первой настройке создаётся пара подписи: закрытая часть остаётся зашифрованной на этом компьютере, открытая часть сохраняется отдельно для встраивания в сборку. Для каждого выпуска требуется секретное слово.",
+                TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(10, 0, 10, 8)
+            });
+            var adminPassword = new PasswordBox
+            {
+                Padding = new Thickness(7), Margin = new Thickness(10, 0, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            adminPanel.Children.Add(new TextBlock { Text = "Секретное слово администратора:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) });
+            adminPanel.Children.Add(adminPassword);
+            var adminConfirm = new PasswordBox
+            {
+                Padding = new Thickness(7), Margin = new Thickness(10, 0, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            var adminConfirmLabel = new TextBlock { Text = "Повторите секретное слово (только при первом создании):", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) };
+            adminPanel.Children.Add(adminConfirmLabel);
+            adminPanel.Children.Add(adminConfirm);
+            var adminHwid = new TextBox
+            {
+                Text = LicenseManager.GetHardwareId(), Padding = new Thickness(7),
+                Margin = new Thickness(10, 0, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            adminPanel.Children.Add(new TextBlock { Text = "HWID получателя лицензии (можно заменить на код другого компьютера):", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) });
+            adminPanel.Children.Add(adminHwid);
+            var adminStatus = new TextBlock
+            {
+                Text = LicenseAdminService.IsInitialized
+                    ? "Хранилище администратора найдено на этом компьютере."
+                    : "Ключевая пара ещё не создана. Сначала выполните первичную настройку.",
+                TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.Khaki,
+                Margin = new Thickness(10, 0, 10, 7)
+            };
+            adminPanel.Children.Add(adminStatus);
+            var adminOutput = new TextBox
+            {
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                MinHeight = 76, Padding = new Thickness(7), Margin = new Thickness(10, 0, 10, 7),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.LightGreen,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            adminPanel.Children.Add(new TextBlock { Text = "Готовый лицензионный ключ:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) });
+            adminPanel.Children.Add(adminOutput);
+            var adminButtons = new WrapPanel { Margin = new Thickness(10, 0, 10, 10) };
+            var setupAdmin = new Button
+            {
+                Content = LicenseAdminService.IsInitialized ? "Ключевая пара создана" : "Создать ключевую пару",
+                IsEnabled = !LicenseAdminService.IsInitialized,
+                Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            setupAdmin.Click += (_, _) =>
+            {
+                try
+                {
+                    string publicPath = LicenseAdminService.Initialize(adminPassword.Password, adminConfirm.Password);
+                    adminPassword.Clear(); adminConfirm.Clear();
+                    adminConfirm.Visibility = Visibility.Collapsed;
+                    adminConfirmLabel.Visibility = Visibility.Collapsed;
+                    setupAdmin.IsEnabled = false;
+                    adminStatus.Text = "Ключевая пара создана. Закрытый ключ зашифрован и оставлен на этом компьютере. Открытый PEM: " + publicPath;
+                    adminStatus.Foreground = System.Windows.Media.Brushes.LightGreen;
+                    MessageBox.Show(
+                        "Первичная настройка завершена. Закрытый ключ не отправляйте и не помещайте в репозиторий.\n\nОткрытый файл для встраивания в ExpertNormCAD:\n" + publicPath,
+                        "Администраторская пара создана", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Не удалось создать ключевую пару", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            var issueAdmin = new Button
+            {
+                Content = "Сгенерировать ключ", Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(37, 99, 235)),
+                Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.SemiBold
+            };
+            issueAdmin.Click += (_, _) =>
+            {
+                try
+                {
+                    string token = LicenseAdminService.Issue(adminHwid.Text, adminPassword.Password);
+                    adminOutput.Text = token;
+                    adminPassword.Clear();
+                    adminStatus.Text = "Ключ создан на 3 календарных месяца. Получатель должен активировать его в ExpertNormCAD на компьютере с указанным HWID.";
+                    adminStatus.Foreground = System.Windows.Media.Brushes.LightGreen;
+                    if (!LicenseManager.IsLicenseSystemProvisioned)
+                        adminStatus.Text += " ВНИМАНИЕ: открытый PEM ещё не встроен в эту сборку, поэтому активация в текущей версии пока не пройдёт.";
+                }
+                catch (Exception ex)
+                {
+                    adminPassword.Clear();
+                    MessageBox.Show(ex.Message, "Не удалось выпустить лицензию", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            var copyIssued = new Button
+            {
+                Content = "Копировать ключ", Padding = new Thickness(10, 6, 10, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            copyIssued.Click += (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(adminOutput.Text)) return;
+                Clipboard.SetText(adminOutput.Text);
+                MessageBox.Show("Лицензионный ключ скопирован.", "ExpertNormCAD",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            adminButtons.Children.Add(setupAdmin);
+            adminButtons.Children.Add(issueAdmin);
+            adminButtons.Children.Add(copyIssued);
+            adminPanel.Children.Add(adminButtons);
+            sp.Children.Add(adminPanel);
+
             TextBox AddField(string label, string val)
             {
                 sp.Children.Add(new TextBlock { Text = label, Foreground = System.Windows.Media.Brushes.LightSkyBlue, FontSize = 11, Margin = new Thickness(0, 6, 0, 2) });
