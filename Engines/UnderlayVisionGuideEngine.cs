@@ -498,11 +498,19 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            // Дополнительный семантический проход: исходные контуры не изменяются.
+            // Создаются отдельные проверочные слои дорог, крыш и крупных однородных площадей.
+            var semantic = RasterSemanticCandidateEngine.AddCandidates(
+                labelsFull, clusterCount, PixelToMsk, project, stageId: 1);
+            int semanticAdded = semantic.Roads + semantic.Roofs + semantic.LargeAreas;
+            added += semanticAdded;
+
             if (added > 0) project.RebuildLayerStatesFromEntities();
 
             string summary =
                 $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
+                $"кандидатов {added}; исходных контуров {contoursSeen}; кластеров Lab/K-means {clusterCount}; " +
+                $"дополнительные гипотезы: дороги {semantic.Roads}, крыши {semantic.Roofs}, крупные площади {semantic.LargeAreas}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
