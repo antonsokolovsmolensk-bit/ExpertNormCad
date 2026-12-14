@@ -141,7 +141,7 @@ namespace ExpertNormCAD.Engines
                 if (code == "ЛЕСТН") { for (double y = 7; y <= 22; y += 4) Line(5, y, 23, y, 1.4); }
                 else { Line(7, 4, 7, 24, 1.6); Line(7, 5, 24, 5, 1.6); var board = new Rectangle { Width = 14, Height = 10, Stroke = stroke, Fill = fill }; Canvas.SetLeft(board, 9); Canvas.SetTop(board, 7); c.Children.Add(board); }
             }
-            else if (code == "МОЛНИЕОТВОД" || code == "НАСОС" || code == "КОЛОНКА" || code == "71400020")
+            else if (code == "МОЛНИЕОТВОД" || code == "НАСОС" || code == "КОЛОНКА")
             {
                 Circle(14, 7, 4, false, 1.5); Line(14, 11, 14, 25, 1.6); Line(8, 25, 20, 25, 1.2);
                 if (code == "МОЛНИЕОТВОД")
