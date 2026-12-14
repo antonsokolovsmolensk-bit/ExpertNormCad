@@ -203,16 +203,24 @@ namespace ExpertNormCAD
 
         private void BtnToggleSurface3D_Click(object sender, RoutedEventArgs e)
         {
-            _surface3DDisplayMode = string.Equals(_surface3DDisplayMode, "DTM", StringComparison.OrdinalIgnoreCase)
+            string targetMode = string.Equals(_surface3DDisplayMode, "DTM", StringComparison.OrdinalIgnoreCase)
                 ? "DSM" : "DTM";
-            if (_surface3DDisplayMode == "DSM" &&
-                _projectSurfaceModel.DsmTin == null && _projectSurfaceModel.DsmRaster == null)
+            bool available = targetMode == "DSM"
+                ? _projectSurfaceModel.DsmTin != null || _projectSurfaceModel.DsmRaster != null
+                : _projectSurfaceModel.DtmTin != null || _projectSurfaceModel.DtmRaster != null ||
+                  _terrainResult?.Surface != null;
+            if (!available)
             {
-                _surface3DDisplayMode = "DTM";
-                TxtStatus.Text = "DSM ещё не построена. Откройте «DSM / DTM», загрузите высотные точки и выполните построение.";
+                TxtStatus.Text = targetMode == "DTM"
+                    ? "DTM отсутствует: в «DSM / DTM» нажмите «Автокласс по слоям», проверьте точки Ground и затем «Построить DSM / DTM»."
+                    : "DSM отсутствует: откройте «DSM / DTM» и нажмите «Построить DSM / DTM».";
+                return;
             }
+
+            _surface3DDisplayMode = targetMode;
             if (BtnToggleSurface3D != null)
                 BtnToggleSurface3D.Content = $"Поверхность: {_surface3DDisplayMode}";
+            TxtStatus.Text = $"В 3D отображается {_surface3DDisplayMode}.";
             CadCanvas?.InvalidateVisual();
         }
     }
