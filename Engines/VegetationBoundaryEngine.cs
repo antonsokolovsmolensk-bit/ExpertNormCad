@@ -1,0 +1,292 @@
+using ExpertNormCAD.Core;
+using SkiaSharp;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ExpertNormCAD.Engines
+{
+    /// <summary>
+    /// Builds clean outer CAD boundaries from vegetation polygons.
+    /// This is a post-processing operation: it does not classify pixels or run a satellite pass.
+    /// </summary>
+    public static class VegetationBoundaryEngine
+    {
+        public enum VegetationGroup
+        {
+            Grass,
+            Trees,
+            Shrubs,
+            Uncertain
+        }
+
+        public sealed class Settings
+        {
+            /// <summary>Minimum retained connected component area in square map units (normally m²).</summary>
+            public double MinimumAreaSquareMeters { get; set; } = 1.0;
+            /// <summary>Douglas-Peucker tolerance in map units. Zero disables simplification.</summary>
+            public double SimplificationToleranceMeters { get; set; } = 0.03;
+        }
+
+        public sealed record BuildResult(
+            IReadOnlyList<CadPolylineEntity> Boundaries,
+            int InputContours,
+            int OutputContours,
+            int RemovedSmallComponents,
+            int RemovedInteriorRings,
+            IReadOnlyDictionary<VegetationGroup, int> GroupCounts,
+            string Message);
+
+        private sealed record Ring(List<(double X, double Y)> Points, double Area);
+
+        /// <summary>
+        /// Unions contours within each semantic vegetation group only. Different groups never merge.
+        /// Inner rings are discarded; disconnected outer components remain separate polylines.
+        /// </summary>
+        public static BuildResult Build(IEnumerable<CadPolylineEntity> sourceContours, Settings? settings = null)
+        {
+            if (sourceContours == null) throw new ArgumentNullException(nameof(sourceContours));
+            settings ??= new Settings();
+            if (settings.MinimumAreaSquareMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.MinimumAreaSquareMeters));
+            if (settings.SimplificationToleranceMeters < 0) throw new ArgumentOutOfRangeException(nameof(settings.SimplificationToleranceMeters));
+
+            var inputs = sourceContours
+                .Where(e => e != null && e.Points.Count >= 3)
+                .ToList();
+            var output = new List<CadPolylineEntity>();
+            var counts = new Dictionary<VegetationGroup, int>();
+            int removedSmall = 0, removedInner = 0;
+
+            if (inputs.Count == 0)
+                return new BuildResult(output, 0, 0, 0, 0, counts, "Нет входных растительных контуров.");
+
+            // Shift projected coordinates close to zero before converting to SKPoint (float).
+            // This avoids losing centimetre-level precision in large national-grid coordinates.
+            double originX = inputs.SelectMany(e => e.Points).Min(p => p.X);
+            double originY = inputs.SelectMany(e => e.Points).Min(p => p.Y);
+
+            foreach (VegetationGroup group in Enum.GetValues<VegetationGroup>())
+            {
+                var groupInputs = inputs.Where(e => DetectGroup(e) == group).ToList();
+                if (groupInputs.Count == 0) continue;
+
+                using var union = new SKPath();
+                bool hasGeometry = false;
+                foreach (var entity in groupInputs)
+                {
+                    var points = Normalize(entity.Points, originX, originY);
+                    if (points.Count < 3 || Math.Abs(SignedArea(points)) <= 1e-8) continue;
+
+                    using var polygon = new SKPath { FillType = SKPathFillType.Winding };
+                    polygon.MoveTo((float)points[0].X, (float)points[0].Y);
+                    for (int i = 1; i < points.Count; i++)
+                        polygon.LineTo((float)points[i].X, (float)points[i].Y);
+                    polygon.Close();
+
+                    if (!hasGeometry)
+                    {
+                        union.AddPath(polygon);
+                        hasGeometry = true;
+                    }
+                    else
+                    {
+                        using var merged = new SKPath();
+                        if (!SKPath.Op(union, polygon, SKPathOp.Union, merged))
+                            throw new InvalidOperationException("Не удалось выполнить геометрическое объединение растительных контуров.");
+                        union.Reset();
+                        union.AddPath(merged);
+                    }
+                }
+
+                if (!hasGeometry) continue;
+                var rings = ExtractRings(union, originX, originY);
+                var outerRings = rings
+                    .Where(r => !rings.Any(other => other.Area > r.Area + 1e-8 && Contains(other.Points, r.Points[0])))
+                    .OrderByDescending(r => r.Area)
+                    .ToList();
+
+                removedInner += Math.Max(0, rings.Count - outerRings.Count);
+                foreach (var ring in outerRings)
+                {
+                    if (ring.Area < settings.MinimumAreaSquareMeters)
+                    {
+                        removedSmall++;
+                        continue;
+                    }
+
+                    var simplified = settings.SimplificationToleranceMeters > 0
+                        ? SimplifyClosed(ring.Points, settings.SimplificationToleranceMeters)
+                        : ring.Points;
+                    if (simplified.Count < 3) simplified = ring.Points;
+
+                    var entity = new CadPolylineEntity
+                    {
+                        LayerName = LayerFor(group),
+                        Material = MaterialFor(group),
+                        NetworkType = "Растительность / внешняя граница",
+                        IsVisible = true
+                    };
+                    entity.Points.AddRange(simplified);
+                    entity.Points.Add(simplified[0]);
+                    output.Add(entity);
+                    counts[group] = counts.TryGetValue(group, out int n) ? n + 1 : 1;
+                }
+            }
+
+            string message = $"Границы зелени: входных контуров {inputs.Count}, итоговых {output.Count}; " +
+                             $"удалено мелких участков (< {settings.MinimumAreaSquareMeters:0.##} м²): {removedSmall}; " +
+                             $"внутренних колец: {removedInner}.";
+            return new BuildResult(output, inputs.Count, output.Count, removedSmall, removedInner, counts, message);
+        }
+
+        private static VegetationGroup DetectGroup(CadPolylineEntity entity)
+        {
+            string tag = (entity.Material + " " + entity.LayerName + " " + entity.NetworkType + " " + entity.BlockName).ToLowerInvariant();
+            if (ContainsAny(tag, "трава", "газон", "grass", "lawn")) return VegetationGroup.Grass;
+            if (ContainsAny(tag, "дерев", "крон", "tree", "wood")) return VegetationGroup.Trees;
+            if (ContainsAny(tag, "кустар", "shr ub", "shrub", "bush")) return VegetationGroup.Shrubs;
+            return VegetationGroup.Uncertain;
+        }
+
+        private static bool ContainsAny(string value, params string[] terms) =>
+            terms.Any(term => value.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+        private static string LayerFor(VegetationGroup group) => group switch
+        {
+            VegetationGroup.Grass => "Спутник_Зелень_Трава",
+            VegetationGroup.Trees => "Спутник_Зелень_Деревья",
+            VegetationGroup.Shrubs => "Спутник_Зелень_Кустарник",
+            _ => "Спутник_Зелень_Неопределённая"
+        };
+
+        private static string MaterialFor(VegetationGroup group) => group switch
+        {
+            VegetationGroup.Grass => "ЗЕЛ_ТРАВА",
+            VegetationGroup.Trees => "ЗЕЛ_ДЕРЕВЬЯ",
+            VegetationGroup.Shrubs => "ЗЕЛ_КУСТАРНИК",
+            _ => "ЗЕЛ_НЕОПР"
+        };
+
+        private static List<(double X, double Y)> Normalize(IEnumerable<(double X, double Y)> source, double ox, double oy)
+        {
+            var points = source.Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y))
+                .Select(p => (X: p.X - ox, Y: p.Y - oy)).ToList();
+            if (points.Count > 1 && DistanceSquared(points[0], points[^1]) < 1e-12) points.RemoveAt(points.Count - 1);
+            return points;
+        }
+
+        private static List<Ring> ExtractRings(SKPath path, double ox, double oy)
+        {
+            var result = new List<Ring>();
+            using var iterator = path.CreateIterator(false);
+            var buffer = new SKPoint[4];
+            var current = new List<(double X, double Y)>();
+            SKPathVerb verb;
+            while ((verb = iterator.Next(buffer)) != SKPathVerb.Done)
+            {
+                if (verb == SKPathVerb.Move)
+                {
+                    AddRing();
+                    current.Add((buffer[0].X + ox, buffer[0].Y + oy));
+                }
+                else if (verb == SKPathVerb.Line)
+                {
+                    current.Add((buffer[0].X + ox, buffer[0].Y + oy));
+                }
+                else if (verb == SKPathVerb.Close)
+                {
+                    AddRing();
+                }
+            }
+            AddRing();
+            return result;
+
+            void AddRing()
+            {
+                if (current.Count >= 3)
+                {
+                    if (DistanceSquared(current[0], current[^1]) < 1e-10) current.RemoveAt(current.Count - 1);
+                    double area = Math.Abs(SignedArea(current));
+                    if (area > 1e-8) result.Add(new Ring(current, area));
+                }
+                current = new List<(double X, double Y)>();
+            }
+        }
+
+        private static List<(double X, double Y)> SimplifyClosed(List<(double X, double Y)> points, double tolerance)
+        {
+            if (points.Count <= 4) return new List<(double X, double Y)>(points);
+            var open = new List<(double X, double Y)>(points) { points[0] };
+            var simplified = SimplifyOpen(open, tolerance);
+            if (simplified.Count > 1 && DistanceSquared(simplified[0], simplified[^1]) < 1e-10)
+                simplified.RemoveAt(simplified.Count - 1);
+            return simplified.Count >= 3 ? simplified : new List<(double X, double Y)>(points);
+        }
+
+        private static List<(double X, double Y)> SimplifyOpen(List<(double X, double Y)> points, double tolerance)
+        {
+            var keep = new bool[points.Count];
+            keep[0] = keep[^1] = true;
+            var stack = new Stack<(int Start, int End)>();
+            stack.Push((0, points.Count - 1));
+            double tol2 = tolerance * tolerance;
+            while (stack.Count > 0)
+            {
+                var (start, end) = stack.Pop();
+                double max = tol2;
+                int index = -1;
+                for (int i = start + 1; i < end; i++)
+                {
+                    double d = DistanceToSegmentSquared(points[i], points[start], points[end]);
+                    if (d > max) { max = d; index = i; }
+                }
+                if (index >= 0)
+                {
+                    keep[index] = true;
+                    stack.Push((start, index));
+                    stack.Push((index, end));
+                }
+            }
+            return points.Where((_, i) => keep[i]).ToList();
+        }
+
+        private static bool Contains(List<(double X, double Y)> polygon, (double X, double Y) point)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                var a = polygon[i]; var b = polygon[j];
+                if ((a.Y > point.Y) != (b.Y > point.Y) &&
+                    point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X)
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        private static double SignedArea(IReadOnlyList<(double X, double Y)> points)
+        {
+            double sum = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                var a = points[i]; var b = points[(i + 1) % points.Count];
+                sum += a.X * b.Y - b.X * a.Y;
+            }
+            return sum * 0.5;
+        }
+
+        private static double DistanceSquared((double X, double Y) a, (double X, double Y) b)
+        {
+            double dx = a.X - b.X, dy = a.Y - b.Y;
+            return dx * dx + dy * dy;
+        }
+
+        private static double DistanceToSegmentSquared((double X, double Y) p, (double X, double Y) a, (double X, double Y) b)
+        {
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            double length = dx * dx + dy * dy;
+            if (length < 1e-16) return DistanceSquared(p, a);
+            double t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / length, 0, 1);
+            return DistanceSquared(p, (a.X + t * dx, a.Y + t * dy));
+        }
+    }
+}
