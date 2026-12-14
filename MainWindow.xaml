@@ -281,7 +281,12 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <DockPanel Grid.Row="0">
-                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <Button x:Name="BtnToggleRegionClimate" Content="Регион / климат ▸" DockPanel.Dock="Top"
+                            Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left"
+                            Padding="7,4" Margin="0,0,0,6" FontSize="10.5"
+                            ToolTip="Показать или скрыть региональные параметры аудита. Выбранные значения сохраняются."
+                            Click="BtnToggleRegionClimate_Click"/>
+                    <StackPanel x:Name="RegionClimatePanel" DockPanel.Dock="Top" Margin="0,0,0,8" Visibility="Collapsed">
                         <TextBlock Text="РЕГИОН И КЛИМАТ (АВТОПЕРЕСЧЁТ)" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,5"/>
                         <ComboBox x:Name="CmbRegionPreset" IsEditable="True" Text="г. Владивосток / Приморский край"
                                   Margin="0,0,0,6" SelectionChanged="CmbRegionPreset_SelectionChanged">
@@ -317,8 +322,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 
                     <DockPanel DockPanel.Dock="Top" Margin="0,2,0,6">
                         <TextBlock Text="ИСТОЧНИКИ ПРОЕКТА" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" VerticalAlignment="Center" DockPanel.Dock="Left"/>
-                        <Button x:Name="BtnWatchServerFolder" Content="🔄 Сервер" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10"
-                                DockPanel.Dock="Right" ToolTip="Подключить папку объекта на сервере (автослежение)" Click="BtnWatchServerFolder_Click"/>
+                        <Button x:Name="BtnWatchServerFolder" Content="Следить за папкой" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10"
+                                DockPanel.Dock="Right" ToolTip="Выбрать локальную или общую сетевую папку и автоматически подхватывать новые файлы. Это наблюдение за папкой, а не поиск в закрытом серверном каталоге." Click="BtnWatchServerFolder_Click"/>
                     </DockPanel>
 
 
@@ -532,16 +537,70 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <Button x:Name="BtnToggleSurface3D" Content="Поверхность: DTM" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,4,0" Click="BtnToggleSurface3D_Click" ToolTip="Переключить отображение модели грунта DTM и верхней поверхности DSM. Расчёты трасс и отметки оснований объектов продолжают использовать DTM."/>
                                     <Button Content="План" Tag="Plan" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DViewMode_Click" ToolTip="Только чертёж DXF/DWG без рельефа"/>
                                     <Button Content="Разрез" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DSide_Click"/>
-                                    <Button Content="Z ×1" Tag="1" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DZScale_Click"/>
-                                    <Button Content="Z ×4" Tag="4" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DZScale_Click"/>
-                                    <Button Content="Z ×10" Tag="10" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DZScale_Click"/>
+                                    <TextBlock Text="Z ×" Foreground="#93C5FD" FontWeight="Bold" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <ComboBox x:Name="Cmb3DZScale" Width="76" Height="22" FontSize="11" Margin="0,0,5,0"
+                                              SelectedIndex="12" SelectionChanged="Cmb3DZScale_SelectionChanged"
+                                              ToolTip="Коэффициент вертикального преувеличения рельефа. 50 значений от ×0,1 до ×150; это не масштаб приближения камеры.">
+                                        <ComboBoxItem Content="×0.1" Tag="0.1"/>
+                                        <ComboBoxItem Content="×0.15" Tag="0.15"/>
+                                        <ComboBoxItem Content="×0.2" Tag="0.2"/>
+                                        <ComboBoxItem Content="×0.25" Tag="0.25"/>
+                                        <ComboBoxItem Content="×0.3" Tag="0.3"/>
+                                        <ComboBoxItem Content="×0.4" Tag="0.4"/>
+                                        <ComboBoxItem Content="×0.5" Tag="0.5"/>
+                                        <ComboBoxItem Content="×0.6" Tag="0.6"/>
+                                        <ComboBoxItem Content="×0.7" Tag="0.7"/>
+                                        <ComboBoxItem Content="×0.75" Tag="0.75"/>
+                                        <ComboBoxItem Content="×0.8" Tag="0.8"/>
+                                        <ComboBoxItem Content="×0.9" Tag="0.9"/>
+                                        <ComboBoxItem Content="×1" Tag="1" IsSelected="True"/>
+                                        <ComboBoxItem Content="×1.1" Tag="1.1"/>
+                                        <ComboBoxItem Content="×1.2" Tag="1.2"/>
+                                        <ComboBoxItem Content="×1.25" Tag="1.25"/>
+                                        <ComboBoxItem Content="×1.3" Tag="1.3"/>
+                                        <ComboBoxItem Content="×1.4" Tag="1.4"/>
+                                        <ComboBoxItem Content="×1.5" Tag="1.5"/>
+                                        <ComboBoxItem Content="×1.6" Tag="1.6"/>
+                                        <ComboBoxItem Content="×1.75" Tag="1.75"/>
+                                        <ComboBoxItem Content="×1.8" Tag="1.8"/>
+                                        <ComboBoxItem Content="×2" Tag="2"/>
+                                        <ComboBoxItem Content="×2.25" Tag="2.25"/>
+                                        <ComboBoxItem Content="×2.5" Tag="2.5"/>
+                                        <ComboBoxItem Content="×2.75" Tag="2.75"/>
+                                        <ComboBoxItem Content="×3" Tag="3"/>
+                                        <ComboBoxItem Content="×3.5" Tag="3.5"/>
+                                        <ComboBoxItem Content="×4" Tag="4"/>
+                                        <ComboBoxItem Content="×4.5" Tag="4.5"/>
+                                        <ComboBoxItem Content="×5" Tag="5"/>
+                                        <ComboBoxItem Content="×6" Tag="6"/>
+                                        <ComboBoxItem Content="×7" Tag="7"/>
+                                        <ComboBoxItem Content="×8" Tag="8"/>
+                                        <ComboBoxItem Content="×9" Tag="9"/>
+                                        <ComboBoxItem Content="×1" Tag="10"/>
+                                        <ComboBoxItem Content="×12" Tag="12"/>
+                                        <ComboBoxItem Content="×14" Tag="14"/>
+                                        <ComboBoxItem Content="×16" Tag="16"/>
+                                        <ComboBoxItem Content="×18" Tag="18"/>
+                                        <ComboBoxItem Content="×2" Tag="20"/>
+                                        <ComboBoxItem Content="×25" Tag="25"/>
+                                        <ComboBoxItem Content="×3" Tag="30"/>
+                                        <ComboBoxItem Content="×35" Tag="35"/>
+                                        <ComboBoxItem Content="×4" Tag="40"/>
+                                        <ComboBoxItem Content="×5" Tag="50"/>
+                                        <ComboBoxItem Content="×6" Tag="60"/>
+                                        <ComboBoxItem Content="×75" Tag="75"/>
+                                        <ComboBoxItem Content="×1" Tag="100"/>
+                                        <ComboBoxItem Content="×15" Tag="150"/>
+                                    </ComboBox>
                                     <ComboBox x:Name="Cmb3DPalette" Width="112" Height="22" FontSize="11" Margin="0,0,5,0" SelectionChanged="Cmb3DPalette_SelectionChanged">
                                         <ComboBoxItem Content="Инженерный макет" Tag="Maket" IsSelected="True"/>
                                         <ComboBoxItem Content="Строгий CAD" Tag="Cad"/>
                                         <ComboBoxItem Content="Ортофото / спутник (текстура)" Tag="Satellite"/>
                                     </ComboBox>
-                                    <TextBlock Text="Грунт:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
-                                    <Slider x:Name="Slider3DGroundAlpha" Minimum="30" Maximum="255" Value="215" Width="55" VerticalAlignment="Center" Margin="0,0,5,0" ToolTip="Прозрачность земли (Рентген сетей)" ValueChanged="Slider3DGroundAlpha_ValueChanged"/>
+                                    <TextBlock Text="Прозрачность грунта:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <Slider x:Name="Slider3DGroundAlpha" Minimum="30" Maximum="255" Value="215" Width="55" VerticalAlignment="Center" Margin="0,0,5,0"
+                                            ToolTip="Прозрачность поверхности DTM/DSM: уменьшите значение, чтобы лучше видеть инженерные сети сквозь грунт."
+                                            ValueChanged="Slider3DGroundAlpha_ValueChanged"/>
                                     <TextBlock Text="Стены:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
                                     <Slider x:Name="Slider3DOpacity" Minimum="60" Maximum="255" Value="245" Width="55" VerticalAlignment="Center" Margin="0,0,5,0" ValueChanged="Slider3DOpacity_ValueChanged"/>
                                 </WrapPanel>
@@ -662,6 +721,14 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             </StackPanel>
                         </Border>
 
+                        <skia:SKElement x:Name="OrbitGizmoOverlay" Width="124" Height="124"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,150,18,0"
+                                        Visibility="Collapsed" Panel.ZIndex="100"
+                                        PaintSurface="OrbitGizmoOverlay_PaintSurface"
+                                        MouseLeftButtonDown="OrbitGizmoOverlay_MouseLeftButtonDown"
+                                        MouseMove="OrbitGizmoOverlay_MouseMove"
+                                        MouseLeftButtonUp="OrbitGizmoOverlay_MouseLeftButtonUp"
+                                        ToolTip="ORBIT: перетащите миниатюру, чтобы вращать 3D-камеру."/>
                         <Border x:Name="BusyOverlay" Background="#CC0F1115" Visibility="Collapsed">
                             <Border Background="#1E293B" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="12" Padding="24,18" HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="360">
                                 <StackPanel HorizontalAlignment="Center">
