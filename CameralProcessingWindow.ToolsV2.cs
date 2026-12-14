@@ -729,7 +729,8 @@ namespace ExpertNormCAD
             {
                 _selectedObjItem = item;
                 CameralClassifierEngineV2.MarkUsed(item);
-                ActivateTool("NewObj");
+                // Choosing a legend symbol selects its classification only; drawing must be an explicit action.
+                ActivateTool("Select");
                 UpdateActiveObjBadge();
                 RebuildBottomLegend();
             };
