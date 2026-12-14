@@ -25,14 +25,20 @@ namespace ExpertNormCAD
 
             _isSatelliteStageRunning = true;
             var previousVisibility = CameralCanvas.Visibility;
+            var previousOverlayVisibility = SatelliteBusyOverlay.Visibility;
             CameralCanvas.Visibility = Visibility.Collapsed;
             TxtCamSatelliteGuide.Text = status;
+            TxtSatelliteBusyStatus.Text = status;
+            SatelliteBusyOverlay.Visibility = Visibility.Visible;
             try
             {
+                // Yield once so WPF can paint the animated progress screen before CPU-heavy work starts.
+                await Task.Yield();
                 return await Task.Run(operation);
             }
             finally
             {
+                SatelliteBusyOverlay.Visibility = previousOverlayVisibility;
                 CameralCanvas.Visibility = previousVisibility;
                 _isSatelliteStageRunning = false;
             }
