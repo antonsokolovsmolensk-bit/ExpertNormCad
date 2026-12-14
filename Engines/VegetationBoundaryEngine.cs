@@ -91,7 +91,7 @@ namespace ExpertNormCAD.Engines
                     else
                     {
                         using var merged = new SKPath();
-                        if (!SKPath.Op(union, polygon, SKPathOp.Union, merged))
+                        if (!union.Op(polygon, SKPathOp.Union, merged))
                             throw new InvalidOperationException("Не удалось выполнить геометрическое объединение растительных контуров.");
                         union.Reset();
                         union.AddPath(merged);
@@ -144,7 +144,7 @@ namespace ExpertNormCAD.Engines
             string tag = (entity.Material + " " + entity.LayerName + " " + entity.NetworkType + " " + entity.BlockName).ToLowerInvariant();
             if (ContainsAny(tag, "трава", "газон", "grass", "lawn")) return VegetationGroup.Grass;
             if (ContainsAny(tag, "дерев", "крон", "tree", "wood")) return VegetationGroup.Trees;
-            if (ContainsAny(tag, "кустар", "shr ub", "shrub", "bush")) return VegetationGroup.Shrubs;
+            if (ContainsAny(tag, "кустар", "shrub", "bush")) return VegetationGroup.Shrubs;
             return VegetationGroup.Uncertain;
         }
 
@@ -191,7 +191,7 @@ namespace ExpertNormCAD.Engines
                 }
                 else if (verb == SKPathVerb.Line)
                 {
-                    current.Add((buffer[0].X + ox, buffer[0].Y + oy));
+                    current.Add((buffer[1].X + ox, buffer[1].Y + oy));
                 }
                 else if (verb == SKPathVerb.Close)
                 {
