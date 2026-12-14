@@ -95,6 +95,8 @@ namespace ExpertNormCAD.Engines
 
         public IReadOnlyList<TerrainPoint> Points { get; }
         public int TriangleCount => _tri.Length / 3;
+        /// <summary>Индексы вершин треугольников TIN в исходном порядке.</summary>
+        public IReadOnlyList<int> TriangleIndices => _tri;
         public double MinX => _minX;
         public double MinY => _minY;
         public double MaxX => _maxX;
