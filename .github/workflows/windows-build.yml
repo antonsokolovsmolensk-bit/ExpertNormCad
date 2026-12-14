@@ -41,6 +41,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Build administrator license issuer
+        run: dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release
+
       - name: Restore standard edition
         run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
