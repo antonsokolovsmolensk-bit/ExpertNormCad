@@ -413,6 +413,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                               FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="2,0,5,0"
                                               Checked="ChkShowAdminTablets_Changed" Unchecked="ChkShowAdminTablets_Changed"/>
                                     <Button x:Name="BtnToggle3D" Content="3D: ВЫКЛ" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggle3D_Click"/>
+                                    <Button x:Name="BtnOpenSurfaceWorkspace" Content="DSM / DTM" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnOpenSurfaceWorkspace_Click" ToolTip="Раздельная проверка и построение DSM/DTM по высотным точкам проекта."/>
                                     <Button x:Name="BtnMoveMediaPoint" Content="🧲 Двигать точку" Click="BtnMoveMediaPoint_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: захватить точку съёмки и перетащить/кликнуть на место по чертежу"/>
                                     <Button x:Name="BtnMoveMediaBatch" Content="🧲 Весь трек" Click="BtnMoveMediaBatch_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: сдвинуть весь массив съёмок объекта по 2 точкам"/>
                                     <Button x:Name="BtnCalibrateSatellite" Content="Привязать" Style="{StaticResource ModernButton}" Padding="6,4" FontSize="11" Margin="0,0,2,0" Click="BtnCalibrateSatellite_Click"/>
@@ -428,6 +429,52 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
                                     </ComboBox>
+                                    <ComboBox x:Name="CmbSatelliteDownloadZoom" Width="58" Margin="0,0,3,0"
+                                              ToolTip="Уровень детализации для полной загрузки области">
+                                        <ComboBoxItem Content="Z17" Tag="17"/>
+                                        <ComboBoxItem Content="Z20" Tag="20"/>
+                                        <ComboBoxItem Content="Z21" Tag="21" IsSelected="True"/>
+                                    </ComboBox>
+                                    <Button x:Name="BtnDownloadSatelliteArea" Content="⬇ Область"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Скачать все тайлы выбранного уровня внутри заданной границы проекта"
+                                            Click="BtnDownloadSatelliteArea_Click"/>
+                                    <Button x:Name="BtnVectorizeSatelliteArea" Content="✳ Первый проход"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Векторизовать область по максимальному полностью сохранённому уровню локального кэша; без сетевой загрузки"
+                                            Click="BtnVectorizeSatelliteArea_Click"/>
+                                    <Button x:Name="BtnRegisterNoiseExclusions" Content="− Пометить шум"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Пометить выделенные контуры первого прохода как исключения для второго уровня"
+                                            Click="BtnRegisterNoiseExclusions_Click"/>
+                                    <Button x:Name="BtnRestoreNoiseExclusions" Content="↶ Вернуть пометки"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Отменить пометку исключения первого уровня"
+                                            Click="BtnRestoreNoiseExclusions_Click"/>
+                                    <Button x:Name="BtnSecondPassSatellite" Content="Ⅱ Второй проход"
+                                            Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Векторизовать по локальному кэшу, исключив подтверждённые всплески первого уровня"
+                                            Click="BtnSecondPassSatellite_Click"/>
+                                    <Button x:Name="BtnStage3Review" Content="Ⅲ Проверка 2D"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Отметить выделенные контуры второго прохода для ручной проверки и доводки"
+                                            Click="BtnStage3Review_Click"/>
+                                    <Button x:Name="BtnDrawStage3Contour" Content="✏ Дорисовать 2D"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Дорисовать участок вручную как отдельную 2D-геометрию, без запуска проектирования или CMM"
+                                            Click="BtnDrawStage3Contour_Click"/>
+                                    <Button x:Name="BtnConfirmStage2" Content="✓ Подтвердить 2D"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Подтвердить выделенные контуры после ручной доводки"
+                                            Click="BtnConfirmStage2_Click"/>
+                                    <Button x:Name="BtnStage4Vegetation" Content="Ⅳ Найти зелень"
+                                            Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Сопоставить контуры первого прохода с принятой геометрией этапов 2/3 и найти кандидатов растительности"
+                                            Click="BtnStage4Vegetation_Click"/>
+                                    <Button x:Name="BtnConfirmVegetation" Content="✓ Подтвердить зелень"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Подтвердить выделенные кандидаты растительности четвёртого этапа"
+                                            Click="BtnConfirmVegetation_Click"/>
                                     <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
                                     <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
                                     <Button x:Name="BtnCrossSection" Content="📏 Разрез" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Провести поперечник по 2 точкам и посмотреть реальный разрез земли и труб" Click="BtnCrossSection_Click"/>
