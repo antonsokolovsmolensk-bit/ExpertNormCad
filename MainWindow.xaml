@@ -683,6 +683,9 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Button Content="🌈 Гипсометрия: ВКЛ" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnToggleHypsometric_Click" ToolTip="Цветовые диапазоны высот по DTM; исходные XYZ и TIN не изменяются"/>
+                            <Button Content="Шаг: 0,5 м" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnHypsometricStep_Click" ToolTip="Шаг классов: 0,5 / 1 / 2 / 5 м"/>
+                            <Button Content="Палитра: топо" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnHypsometricPalette_Click" ToolTip="Топографическая, синяя или нейтральная шкала"/>
                             <Button Content="🏔 Построить ЦММ" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnBuildTerrain_Click" ToolTip="Облако точек с Z → фильтр выбросов → TIN Делоне → горизонтали 0,5/1/5 м → сетка отметок"/>
                     <Button Content="ⓘ" Width="24" Padding="2" Margin="0,0,6,0" Style="{StaticResource ModernButton}" Click="BtnTrainingTerrainHelp_Click" ToolTip="Что такое полевые XYZ, как проверить высоты и подготовить данные к TIN"/>
                             <Button Content="📐 Горизонтали в DXF" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportDxf_Click" ToolTip="Выгрузить построенные горизонтали полилиниями с высотой отметки"/>
