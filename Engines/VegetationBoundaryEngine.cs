@@ -45,7 +45,7 @@ namespace ExpertNormCAD.Engines
 
         /// <summary>
         /// Unions contours within each semantic vegetation group only. Different groups never merge.
-        /// Inner rings are discarded; disconnected outer components remain separate polylines.
+        /// Small isolated fragments are removed, while significant inner breaks remain separate locked polygons.
         /// </summary>
         public static BuildResult Build(IEnumerable<CadPolylineEntity> sourceContours, Settings? settings = null)
         {
@@ -176,6 +176,25 @@ namespace ExpertNormCAD.Engines
                              $"внутренние разрывы от {settings.MinimumInternalFragmentAreaSquareMeters:0.##} м² сохранены отдельными полигонами: {retainedInternal}; " +
                              $"мелкие внутренние разрывы заполнены: {removedInner}. Массивы от {settings.MainMassAreaSquareMeters:0.##} м² формируются единым внешним полигоном.";
             return new BuildResult(output, inputs.Count, output.Count, removedSmall, removedInner, counts, message);
+        }
+
+        /// <summary>Marks a generated vegetation polygon as protected from later vectorization/classification.</summary>
+        public static bool IsProtectedVegetation(CadPolylineEntity? entity) =>
+            entity != null &&
+            (string.Equals(entity.BlockName, "VEGETATION_PROTECTED", StringComparison.OrdinalIgnoreCase) ||
+             (entity.FieldSemantics ?? string.Empty).Contains("VEGETATION_LOCKED=1", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Tests whether a map coordinate lies inside any protected vegetation polygon.</summary>
+        public static bool IsInsideProtectedVegetation(IEnumerable<CadPolylineEntity> entities, double x, double y)
+        {
+            if (entities == null) return false;
+            foreach (var entity in entities)
+            {
+                if (!IsProtectedVegetation(entity) || entity.Points.Count < 3) continue;
+                var polygon = entity.Points.Select(p => (X: p.X, Y: p.Y)).ToList();
+                if (Contains(polygon, (x, y))) return true;
+            }
+            return false;
         }
 
         private static VegetationGroup DetectGroup(CadPolylineEntity entity)
