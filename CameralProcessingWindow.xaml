@@ -67,6 +67,7 @@
                 <!-- Верхний служебный ряд -->
                 <DockPanel Margin="0,0,0,3">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="⇄ Панель" Click="BtnToggleSidebarSide_Click" Background="#334155" Foreground="White" FontSize="11" Padding="6,2" Margin="0,0,4,0" ToolTip="Перенести левую панель фотосъёмок/рекомендаций на правую сторону окна и обратно"/>
                     <Button x:Name="BtnNewCameralMap" Content="🆕 Новая карта" Click="BtnNewCameralMap_Click" Background="#0369A1" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2" Margin="0,0,4,0" ToolTip="Создать чистый лист карты в МСК-25"/>
                     <ToggleButton x:Name="TglDigitizeWorkspace" Content="🗺 Цифровая карта" IsChecked="True"
                                   Height="23" FontSize="11" Padding="6,0" Margin="0,0,4,0"
@@ -299,10 +300,10 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftCameralSidebarCol" Width="280" MinWidth="180" MaxWidth="520"/>
                 <ColumnDefinition Width="8"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="RightCameralCanvasCol" Width="*" MinWidth="180" MaxWidth="520"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="#161A22" BorderBrush="#2D3748" BorderThickness="0,0,1,0" Padding="8">
+            <Border x:Name="BdPhotoSidebar" Grid.Column="0" Background="#161A22" BorderBrush="#2D3748" BorderThickness="0,0,1,0" Padding="8">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Top" Visibility="Collapsed">
                         <WrapPanel>
