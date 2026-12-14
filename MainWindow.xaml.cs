@@ -3297,11 +3297,29 @@ namespace ExpertNormCAD
                     "ExpertNormCAD", "Diagnostics");
                 Directory.CreateDirectory(outDir);
                 string reportPath = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
-                string? snapshot = includeProject == MessageBoxResult.Yes
-                    ? JsonSerializer.Serialize(_project, new JsonSerializerOptions { IncludeFields = true, WriteIndented = false })
-                    : null;
+                string? snapshotPath = null;
+                if (includeProject == MessageBoxResult.Yes)
+                {
+                    // Не сериализуем сотни тысяч CAD-объектов в одну гигантскую строку:
+                    // потоковая запись ограничивает дополнительную память и снижает риск OOM.
+                    snapshotPath = Path.Combine(outDir, "project-snapshot-" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".json");
+                    await using var snapshotStream = new FileStream(snapshotPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                        1024 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    await JsonSerializer.SerializeAsync(snapshotStream, _project,
+                        new JsonSerializerOptions { IncludeFields = true, WriteIndented = false });
+                    await snapshotStream.FlushAsync();
+                }
 
-                string zipPath = GitHubDiagnosticsEngine.CreatePackage(reportPath, outDir, snapshot, attachments, state);
+                string zipPath;
+                try
+                {
+                    zipPath = GitHubDiagnosticsEngine.CreatePackage(reportPath, outDir, snapshotPath, attachments, state);
+                }
+                finally
+                {
+                    if (snapshotPath != null && File.Exists(snapshotPath))
+                        File.Delete(snapshotPath);
+                }
                 long sizeMb = new FileInfo(zipPath).Length / (1024 * 1024);
                 string packageContents =
                     "Архив: " + Path.GetFileName(zipPath) + $" ({sizeMb} МБ)\n\n" +
