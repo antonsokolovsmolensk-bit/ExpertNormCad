@@ -311,11 +311,15 @@ namespace ExpertNormCAD
 
         private void BtnCamReviewQueue_Click(object sender, RoutedEventArgs e)
         {
-            var pending = _project.CadEntities.Where(e =>
+            var pendingQuery = _project.CadEntities.Where(e =>
                 string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
                 string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) &&
-                e.Points.Count >= 3).ToList();
-            if (pending.Count == 0)
+                e.Points.Count >= 3);
+            int pendingTotal = pendingQuery.Count();
+            // Не строим ListBox на сотнях тысяч элементов: первая страница содержит
+            // не более 200 кандидатов. Полная геометрия остаётся в проекте.
+            var pending = pendingQuery.Take(200).ToList();
+            if (pendingTotal == 0)
             {
                 TxtCamSatelliteGuide.Text = "Очередь пуста: сначала выполните второй проход и проверьте, что он создал кандидатов.";
                 return;
@@ -323,7 +327,7 @@ namespace ExpertNormCAD
 
             var dlg = new Window
             {
-                Title = $"Очередь проверки этапа 3 — {pending.Count:N0} кандидатов",
+                Title = $"Очередь проверки этапа 3 — показаны {pending.Count:N0} из {pendingTotal:N0}",
                 Width = 650, Height = 520, MinWidth = 500, MinHeight = 350,
                 Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
@@ -332,12 +336,30 @@ namespace ExpertNormCAD
             var root = new DockPanel { Margin = new Thickness(12) };
             var list = new ListBox
             {
-                ItemsSource = pending,
-                DisplayMemberPath = "NetworkType",
                 Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
                 Foreground = Brushes.White,
                 BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105))
             };
+            for (int i = 0; i < pending.Count; i++)
+            {
+                var entity = pending[i];
+                double twiceArea = 0.0;
+                for (int p = 0; p < entity.Points.Count; p++)
+                {
+                    var a = entity.Points[p];
+                    var b = entity.Points[(p + 1) % entity.Points.Count];
+                    twiceArea += a.X * b.Y - b.X * a.Y;
+                }
+                double area = Math.Abs(twiceArea) * 0.5;
+                double centerE = entity.Points.Average(p => p.X);
+                double centerN = entity.Points.Average(p => p.Y);
+                list.Items.Add(new ListBoxItem
+                {
+                    Tag = entity,
+                    Content = $"#{i + 1:000}  {area:F1} м²  ·  {entity.Points.Count} вершин  ·  E {centerE:F1}  N {centerN:F1}",
+                    Padding = new Thickness(6, 4, 6, 4)
+                });
+            }
             VirtualizingPanel.SetIsVirtualizing(list, true);
             ScrollViewer.SetCanContentScroll(list, true);
 
@@ -352,7 +374,8 @@ namespace ExpertNormCAD
             };
             choose.Click += (_, _) =>
             {
-                if (list.SelectedItem is not CadPolylineEntity entity)
+                if (list.SelectedItem is not ListBoxItem selectedItem ||
+                    selectedItem.Tag is not CadPolylineEntity entity)
                 {
                     MessageBox.Show(dlg, "Выберите контур из очереди.", "Этап 3",
                         MessageBoxButton.OK, MessageBoxImage.Information);
