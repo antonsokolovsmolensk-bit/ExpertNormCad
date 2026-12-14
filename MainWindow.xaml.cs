@@ -3551,6 +3551,16 @@ namespace ExpertNormCAD
                     : System.Windows.Media.Brushes.Khaki,
                 Margin = new Thickness(10, 0, 10, 8)
             });
+            if (LicenseManager.GetLicenseExpiryUtc() is DateTimeOffset licenseExpiryUtc)
+            {
+                licensePanel.Children.Add(new TextBlock
+                {
+                    Text = $"Срок действия до (UTC): {licenseExpiryUtc:dd.MM.yyyy HH:mm}",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = System.Windows.Media.Brushes.LightGreen,
+                    Margin = new Thickness(10, 0, 10, 8)
+                });
+            }
             var hardwareCodeBox = new TextBox
             {
                 Text = LicenseManager.GetHardwareId(),
