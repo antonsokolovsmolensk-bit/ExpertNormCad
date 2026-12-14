@@ -298,7 +298,7 @@
         <!-- Основная рабочая область -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftCameralSidebarCol" Width="280" MinWidth="180" MaxWidth="520"/>
+                <ColumnDefinition x:Name="LeftCameralSidebarCol" Width="280" MinWidth="180"/>
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition x:Name="RightCameralCanvasCol" Width="*" MinWidth="180" MaxWidth="520"/>
             </Grid.ColumnDefinitions>
