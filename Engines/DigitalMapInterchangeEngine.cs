@@ -114,7 +114,8 @@ namespace ExpertNormCAD.Engines
                         .Select(i => i < e.PointZ.Count && double.IsFinite(e.PointZ[i]) ? F(e.PointZ[i]) : ""));
                 WriteMid(mid, id, e.Material, name, mapInfoLayer, e.BlockName, e.FieldSemantics,
                     e.WorkStatus.ToString(), e.BalanceHolder, zs, F(e.DiameterMm), F(e.SlopePermille),
-                    F(e.InvertDepthM), e.SourceFileName, obj?.NormativeSymbolNumber ?? "");
+                    F(e.InvertDepthM), e.SourceFileName, obj?.NormativeSymbolNumber ?? "", e.ExternalCode,
+                    e.ExternalCodeSystem, e.NormativeSource, project.VerticalCoordinateSystem, sourceLayer, "", "");
                 count++;
             }
 
