@@ -708,6 +708,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 <Button Content="✏️ Редактор трассы/профиля" Style="{StaticResource PrimaryButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRoadEditor_Click"/>
                                 <Button Content="🔀 Перекладка сетей" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRelocationWindow_Click"/>
                                 <Button Content="📦 Экспорт DXF / DWG / PDF" Style="{StaticResource AccentGreenButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportGostCad_Click"/>
+                                <Button Content="🗺 Экспорт MapInfo (MIF/MID)" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportMapInfo_Click"/>
                                 <Button Content="📤 Экспорт проекта (DXF/PDF)" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportProjectRoad_Click"/>
                                 <Button Content="📐 Коридор по границе" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnCorridorFromBoundary_Click"/>
                                 <Button Content="📄 Проектные документы" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnDesignDocs_Click"/>
