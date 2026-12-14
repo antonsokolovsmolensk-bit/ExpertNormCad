@@ -97,7 +97,7 @@ namespace ExpertNormCAD.Engines
             }
 
             var layerMap = new Dictionary<CadPolylineEntity, string>();
-            var layerColorMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var layerColorMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["0"] = 7 };
             var layerDashedMap = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var ent in entitiesToExport)
@@ -141,7 +141,7 @@ namespace ExpertNormCAD.Engines
             AddPair(49, (-0.8 * scaleK).ToString("F2", inv));
             AddPair(0, "ENDTAB");
 
-            var uniqueCleanLayers = layerMap.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var uniqueCleanLayers = new[] { "0" }.Concat(layerMap.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             AddPair(0, "TABLE");
             AddPair(2, "LAYER");
             AddPair(70, uniqueCleanLayers.Count.ToString(inv));
