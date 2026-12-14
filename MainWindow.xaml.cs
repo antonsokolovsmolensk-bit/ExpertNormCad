@@ -25,6 +25,8 @@ namespace ExpertNormCAD
     public partial class MainWindow : Window
     {
         private readonly UnifiedProjectModel _project = new();
+        // Путь активного файла нужен для немедленного сохранения калибровки спутника.
+        private string? _currentProjectFilePath;
         private CameralProcessingWindow? _cameralProcessingWindow;
         private NormativeDatabase _normDb;
         private FileSystemWatcher? _serverWatcher;
@@ -262,6 +264,29 @@ namespace ExpertNormCAD
                 _project.RainIntensityQ20 = q20;
             if (TxtSeismic != null && double.TryParse(TxtSeismic.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out double seis))
                 _project.SeismicIntensityPoints = seis;
+        }
+
+        /// <summary>Сохраняет привязку спутника в активный файл проекта сразу после изменения.</summary>
+        private bool PersistActiveProjectAfterSatelliteCalibration()
+        {
+            SyncProjectSettings();
+            if (string.IsNullOrWhiteSpace(_currentProjectFilePath))
+            {
+                TxtStatus.Text = "Привязка применена в текущем сеансе, но проект ещё не сохранён в файл. Сохраните проект (.encproj), чтобы привязка пережила перезапуск.";
+                return false;
+            }
+
+            try
+            {
+                AppSettingsManager.SaveProjectToFile(_currentProjectFilePath, _project);
+                TxtStatus.Text = $"Привязка спутника автоматически сохранена в проект: ΔE={_project.SatelliteCalibrationShiftE:F2} м, ΔN={_project.SatelliteCalibrationShiftN:F2} м.";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Не удалось сохранить привязку спутника в файл проекта: " + ex.Message;
+                return false;
+            }
         }
 
         private void BtnToggleRegionClimate_Click(object sender, RoutedEventArgs e)
@@ -832,6 +857,7 @@ namespace ExpertNormCAD
             GeoAndRasterEngine.MskParams.UserShiftN = 0.0;
             _project.SatelliteCalibrationShiftE = 0.0;
             _project.SatelliteCalibrationShiftN = 0.0;
+            PersistActiveProjectAfterSatelliteCalibration();
             Invalidate3DTerrainTexture();
             CadCanvas?.InvalidateVisual();
             TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) для текущего проекта сброшен в 0.00 м.";
@@ -3013,6 +3039,7 @@ namespace ExpertNormCAD
             if (dlg.ShowDialog() == true)
             {
                 AppSettingsManager.SaveProjectToFile(dlg.FileName, _project);
+                _currentProjectFilePath = Path.GetFullPath(dlg.FileName);
                 RefreshRecentProjectsCombo();
                 TxtStatus.Text = $"Проект сохранён: {dlg.FileName}";
             }
@@ -3085,6 +3112,7 @@ namespace ExpertNormCAD
                 return;
             }
 
+            _currentProjectFilePath = Path.GetFullPath(path);
             _project.ProjectName = loaded.ProjectName;
             _project.Region = loaded.Region;
             _project.FrostDepthMeters = loaded.FrostDepthMeters;
@@ -11489,8 +11517,10 @@ namespace ExpertNormCAD
                     Invalidate3DTerrainTexture();
                     CadCanvas.InvalidateVisual();
 
-                    TxtStatus.Text = $"Привязка сохранена: ΔE={GeoAndRasterEngine.MskParams.UserShiftE:F2} м, " +
-                                     $"ΔN={GeoAndRasterEngine.MskParams.UserShiftN:F2} м — спутник и съёмка смещены вместе.";
+                    PersistActiveProjectAfterSatelliteCalibration();
+                    if (string.IsNullOrWhiteSpace(_currentProjectFilePath))
+                        TxtStatus.Text = $"Привязка применена: ΔE={GeoAndRasterEngine.MskParams.UserShiftE:F2} м, " +
+                                         $"ΔN={GeoAndRasterEngine.MskParams.UserShiftN:F2} м. Для сохранения после перезапуска сначала сохраните проект.";
                     return;
                 }
                 if (_project.CadEntities.Count > 0) SelectEntityAtScreenPoint((float)pos.X, (float)pos.Y);
