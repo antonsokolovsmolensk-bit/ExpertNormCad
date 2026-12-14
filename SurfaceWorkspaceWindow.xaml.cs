@@ -73,13 +73,16 @@ namespace ExpertNormCAD
             // A repeated export or duplicate POINT on another layer must not increase
             // the weight of an identical measured XYZ. Different Z at the same XY remains
             // a separate observation and is handled by the surface conflict checks.
-            var seen = new HashSet<(double X, double Y, double Z)>(
-                Rows.Select(p => (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6))));
+            // Use exact IEEE-754 identity: rounding to micrometres could merge two
+            // distinct measured observations. Normalize signed zero only.
+            static long Bits(double value) => BitConverter.DoubleToInt64Bits(value == 0d ? 0d : value);
+            var seen = new HashSet<(long X, long Y, long Z)>(
+                Rows.Select(p => (Bits(p.X), Bits(p.Y), Bits(p.Z))));
             int added = 0;
             foreach (var p in observations)
             {
                 if (!double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)) continue;
-                var key = (Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6));
+                var key = (Bits(p.X), Bits(p.Y), Bits(p.Z));
                 if (!seen.Add(key)) continue;
                 var row = new SurfaceObservationRow
                 {
@@ -490,6 +493,45 @@ namespace ExpertNormCAD
 
         private void ExportDsm_Click(object sender, RoutedEventArgs e) => ExportRaster(_result?.Dsm, "Экспорт DSM", "DSM.asc");
         private void ExportDtm_Click(object sender, RoutedEventArgs e) => ExportRaster(_result?.Dtm, "Экспорт DTM", "DTM.asc");
+
+        private void ExportPoints_Click(object sender, RoutedEventArgs e)
+        {
+            if (Rows.Count == 0)
+            {
+                MessageBox.Show("Рабочий набор XYZ пуст. Сначала добавьте точки из проекта или файла XYZ/CSV.",
+                    "Экспорт XYZ", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var dlg = new SaveFileDialog
+            {
+                Title = "Экспорт полного набора полевых точек",
+                Filter = "CSV (*.csv)|*.csv",
+                FileName = "Survey_XYZ.csv",
+                AddExtension = true
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            try
+            {
+                using var writer = new StreamWriter(dlg.FileName, false, new System.Text.UTF8Encoding(true));
+                writer.WriteLine("X;Y;Z;Class;Source");
+                static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
+                foreach (var row in Rows)
+                {
+                    writer.WriteLine(
+                        $"{row.X.ToString("R", CultureInfo.InvariantCulture)};" +
+                        $"{row.Y.ToString("R", CultureInfo.InvariantCulture)};" +
+                        $"{row.Z.ToString("R", CultureInfo.InvariantCulture)};" +
+                        $"{row.Class};{Csv(row.Source)}");
+                }
+                ProgressText.Text = $"Полный набор XYZ экспортирован: {Rows.Count:N0} точек. Исходные координаты и классы сохранены.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Ошибка экспорта XYZ", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
 
         private void ExportOutliers_Click(object sender, RoutedEventArgs e)
         {
