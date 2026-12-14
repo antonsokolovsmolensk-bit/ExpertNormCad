@@ -2012,17 +2012,18 @@ namespace ExpertNormCAD
             }
         }
 
-        private void Btn3DTop_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 0; CadCanvas.InvalidateVisual(); }
+        private void Btn3DTop_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 0; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
         private void Btn3DOrbit_Click(object sender, RoutedEventArgs e)
         {
             _yaw3D = 35;
             _pitch3D = 55;
-            TxtStatus.Text = "3D Orbit: обзорный ракурс включён. Свободно вращайте модель перетаскиванием круглого индикатора ORBIT справа вверху 3D-окна или удерживая среднюю/правую кнопку мыши.";
+            TxtStatus.Text = "3D Orbit: обзорный ракурс включён. Перетаскивайте отдельный индикатор ORBIT в правой верхней части карты; также доступно вращение средней/правой кнопкой мыши.";
             CadCanvas.InvalidateVisual();
+            OrbitGizmoOverlay?.InvalidateVisual();
         }
-        private void Btn3DIsoSW_Click(object sender, RoutedEventArgs e) { _yaw3D = 35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
-        private void Btn3DIsoSE_Click(object sender, RoutedEventArgs e) { _yaw3D = -35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
-        private void Btn3DSide_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 82; CadCanvas.InvalidateVisual(); }
+        private void Btn3DIsoSW_Click(object sender, RoutedEventArgs e) { _yaw3D = 35; _pitch3D = 55; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
+        private void Btn3DIsoSE_Click(object sender, RoutedEventArgs e) { _yaw3D = -35; _pitch3D = 55; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
+        private void Btn3DSide_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 82; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
 
         private void Cmb3DZScale_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
@@ -10588,7 +10589,7 @@ namespace ExpertNormCAD
         private double Get3DOrbitRadius() =>
             46.0 * Math.Clamp(AppSettingsManager.Current.OrbitNavigationScale, 0.75, 1.35);
 
-        private void OrbitGizmoOverlay_PaintSurface(object sender, SkiaSharp.Views.Desktop.SKPaintSurfaceEventArgs e)
+        private void OrbitGizmoOverlay_PaintSurface(object sender, SKPaintSurfaceEventArgs e)
         {
             var canvas = e.Surface.Canvas;
             canvas.Clear(SKColors.Transparent);
@@ -10873,12 +10874,7 @@ namespace ExpertNormCAD
                 return;
             }
 
-            if (_project.Is3DViewMode && e.LeftButton == MouseButtonState.Pressed && Hypot2D(pos.X - (CadCanvas.ActualWidth * sx - 75.0), pos.Y - 115.0) <= Get3DOrbitRadius() + 18.0)
-            {
-                _isDraggingGizmo = true;
-                CadCanvas.CaptureMouse();
-                return;
-            }
+            // ORBIT теперь обрабатывается отдельным верхним WPF-слоем OrbitGizmoOverlay.
 
             if (!_project.Is3DViewMode && e.LeftButton == MouseButtonState.Pressed && _toolMode == CanvasToolMode.EditNodes && _selectedEntity != null)
             {
