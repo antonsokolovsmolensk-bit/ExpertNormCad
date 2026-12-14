@@ -80,6 +80,7 @@ namespace ExpertNormCAD
         private (double X, double Y) _photoSnapPt1;
         private bool _satelliteBoundaryDrawMode;
         private (double X, double Y)? _satelliteBoundaryFirstCorner;
+        private bool _cameralSidebarOnRight;
 
         public CameralProcessingWindow(UnifiedProjectModel project, Action? onProjectUpdated = null)
         {
@@ -1506,6 +1507,30 @@ namespace ExpertNormCAD
             TxtCameralStatus.Text = on
                 ? "Перенос массива съёмок выключен."
                 : "Режим «Весь трек»: ЛКМ по любой точке съёмки, затем ЛКМ по месту — сдвинется вся съёмка объекта.";
+        }
+
+        private void BtnToggleSidebarSide_Click(object sender, RoutedEventArgs e)
+        {
+            _cameralSidebarOnRight = !_cameralSidebarOnRight;
+            if (_cameralSidebarOnRight)
+            {
+                LeftCameralSidebarCol.Width = new GridLength(1, GridUnitType.Star);
+                RightCameralCanvasCol.Width = new GridLength(280);
+                Grid.SetColumn(BdPhotoSidebar, 2);
+                Grid.SetColumn(BdStepHint, 0);
+                Grid.SetColumn(CameralCanvas, 0);
+                TxtCameralStatus.Text = "Боковая панель перенесена вправо. Синюю разделительную полосу можно перетаскивать.";
+            }
+            else
+            {
+                LeftCameralSidebarCol.Width = new GridLength(280);
+                RightCameralCanvasCol.Width = new GridLength(1, GridUnitType.Star);
+                Grid.SetColumn(BdPhotoSidebar, 0);
+                Grid.SetColumn(BdStepHint, 2);
+                Grid.SetColumn(CameralCanvas, 2);
+                TxtCameralStatus.Text = "Боковая панель возвращена влево. Синюю разделительную полосу можно перетаскивать.";
+            }
+            CameralCanvas.InvalidateVisual();
         }
 
         private void CameralCanvas_MouseDown(object sender, MouseButtonEventArgs e)
