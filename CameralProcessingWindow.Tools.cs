@@ -343,6 +343,8 @@ namespace ExpertNormCAD
                     !_isPointSignMode && !_isRadiusDotMode && !_isRadiusDeleteMode ? active : idle;
             if (BtnToolPolyline != null)
                 BtnToolPolyline.Background = _activeTool == CameralTool.Polyline && !_isPolygonMode ? active : idle;
+            if (BtnToolStraightLine != null)
+                BtnToolStraightLine.Background = _activeTool == CameralTool.StraightLine ? active : idle;
             if (BtnToolPolygon != null)
                 BtnToolPolygon.Background = _activeTool == CameralTool.Polyline && _isPolygonMode ? active : idle;
             if (BtnToolRect90 != null)

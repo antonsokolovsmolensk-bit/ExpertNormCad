@@ -68,7 +68,7 @@ namespace ExpertNormCAD
         private Point _mouseDown;
         private bool _isPanning;
 
-        private enum CameralTool { None, Polyline, Rect90, SnapGap }
+        private enum CameralTool { None, StraightLine, Polyline, Rect90, SnapGap }
         private CameralTool _activeTool = CameralTool.None;
         private CameralCodePreset _activePreset;
         private readonly List<(double X, double Y)> _draftPts = new();
@@ -335,6 +335,18 @@ namespace ExpertNormCAD
             TxtCameralStatus.Text = _activeTool == CameralTool.Polyline
                 ? $"Полилиния [{_activePreset.Code}]: кликайте точки на плане, правый клик — завершить."
                 : "Режим выбора: рисование полилинии выключено.";
+            CameralCanvas.InvalidateVisual();
+        }
+
+        private void BtnToolStraightLine_Click(object sender, RoutedEventArgs e)
+        {
+            bool enable = _activeTool != CameralTool.StraightLine;
+            ClearAllModes();
+            if (enable) _activeTool = CameralTool.StraightLine;
+            UpdateLegacyToolButtonStates();
+            TxtCameralStatus.Text = _activeTool == CameralTool.StraightLine
+                ? $"Отрезок [{_activePreset.Code}]: укажите начало и конец двумя кликами. Привязка к узлам работает."
+                : "Режим отрезка выключен; активен выбор.";
             CameralCanvas.InvalidateVisual();
         }
 
@@ -2063,6 +2075,16 @@ namespace ExpertNormCAD
                 }
             }
 
+            if (e.ChangedButton == MouseButton.Right && _activeTool == CameralTool.StraightLine)
+            {
+                _draftPts.Clear();
+                _activeTool = CameralTool.None;
+                UpdateLegacyToolButtonStates();
+                TxtCameralStatus.Text = "Построение отрезка отменено. Геометрия проекта не изменена.";
+                CameralCanvas.InvalidateVisual();
+                return;
+            }
+
             if (e.ChangedButton == MouseButton.Right && _activeTool == CameralTool.Polyline && _draftPts.Count >= 2)
             {
                 CommitDrawnEntity(_draftPts);
@@ -2121,6 +2143,34 @@ namespace ExpertNormCAD
                     _onProjectUpdated?.Invoke();
                     return;
                 }
+                if (_activeTool == CameralTool.StraightLine)
+                {
+                    if (_draftPts.Count == 0)
+                    {
+                        _draftPts.Add(_cursorWorld);
+                        TxtCameralStatus.Text = $"Начало отрезка задано: E={_cursorWorld.X:F2}; N={_cursorWorld.Y:F2}. Укажите конечную точку.";
+                        CameralCanvas.InvalidateVisual();
+                        return;
+                    }
+
+                    var start = _draftPts[0];
+                    var end = _cursorWorld;
+                    double dx = end.X - start.X;
+                    double dy = end.Y - start.Y;
+                    if (Math.Sqrt(dx * dx + dy * dy) < 0.001)
+                    {
+                        TxtCameralStatus.Text = "Конечная точка слишком близко к начальной. Укажите другую точку или ПКМ для отмены.";
+                        return;
+                    }
+
+                    CommitDrawnEntity(new List<(double X, double Y)> { start, end });
+                    _draftPts.Clear();
+                    _activeTool = CameralTool.None;
+                    UpdateLegacyToolButtonStates();
+                    CameralCanvas.InvalidateVisual();
+                    return;
+                }
+
                 if (_activeTool == CameralTool.Polyline)
                 {
                     _draftPts.Add(_cursorWorld);
