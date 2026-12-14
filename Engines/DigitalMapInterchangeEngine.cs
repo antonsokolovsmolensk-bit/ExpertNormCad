@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using ExpertNormCAD.Core;
 
 namespace ExpertNormCAD.Engines
@@ -40,7 +41,7 @@ namespace ExpertNormCAD.Engines
             mif.WriteLine("Delimiter \",\"");
             mif.WriteLine("CoordSys " + (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
                 ? "NonEarth Units \"m\"" : project.MapInfoCoordSys.Trim()));
-            mif.WriteLine("Columns 14");
+            mif.WriteLine("Columns 18");
             mif.WriteLine("  EN_ID Char(64)");
             mif.WriteLine("  EN_CODE Char(32)");
             mif.WriteLine("  EN_NAME Char(254)");
@@ -55,6 +56,10 @@ namespace ExpertNormCAD.Engines
             mif.WriteLine("  EN_DEPTH Float");
             mif.WriteLine("  EN_SOURCE Char(254)");
             mif.WriteLine("  EN_NORM Char(254)");
+            mif.WriteLine("  EN_EXT_CODE Char(64)");
+            mif.WriteLine("  EN_CODE_SYS Char(128)");
+            mif.WriteLine("  EN_NORM_SRC Char(254)");
+            mif.WriteLine("  EN_VDATUM Char(128)");
             mif.WriteLine("Data");
 
             int count = 0;
@@ -109,11 +114,13 @@ namespace ExpertNormCAD.Engines
                 mif.WriteLine($"Text \"{MifEscape(t.Text)}\" {F(t.X)} {F(t.Y)} {F(t.X)} {F(t.Y)}");
                 mif.WriteLine("  Font (\"Arial\", 0, 10, 0)");
                 WriteMid(mid, "TXT_" + count.ToString(inv), "99100010", "Подпись", t.LayerName,
-                    t.Text, "", "Existing", "", F(t.Z), "", "", "", t.SourceFile, "");
+                    t.Text, "", "Existing", "", F(t.Z), "", "", "", t.SourceFile, "", "", "", "", project.VerticalCoordinateSystem);
                 count++;
             }
 
-            return $"MapInfo MIF/MID экспортирован: {count} объектов. Файлы: {mifPath} и {midPath}. " +
+            string metadataPath = Path.ChangeExtension(mifPath, ".metadata.xml");
+            WriteMetadataXml(metadataPath, project, count, ValidateExchange(project));
+            return $"MapInfo MIF/MID экспортирован: {count} объектов. Файлы: {mifPath}, {midPath} и {metadataPath}. " +
                    (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
                        ? "Внимание: система координат не задана — записаны плоские координаты в метрах (NonEarth); геопривязка не подтверждена."
                        : "Система координат сохранена без преобразования.");
@@ -227,6 +234,10 @@ namespace ExpertNormCAD.Engines
                 {
                     HandleId = string.IsNullOrWhiteSpace(Get("EN_ID")) ? "MIF_" + (i + 1).ToString(CultureInfo.InvariantCulture) : Get("EN_ID"),
                     Material = Get("EN_CODE"),
+                    ExternalCode = Get("EN_EXT_CODE"),
+                    ExternalCodeSystem = Get("EN_CODE_SYS"),
+                    NormativeSymbolNumber = Get("EN_NORM"),
+                    NormativeSource = Get("EN_NORM_SRC"),
                     LayerName = string.IsNullOrWhiteSpace(Get("EN_LAYER")) ? Path.GetFileNameWithoutExtension(mifPath) : Get("EN_LAYER"),
                     BlockName = Get("EN_BLOCK"),
                     FieldSemantics = Get("EN_FIELD"),
@@ -257,6 +268,12 @@ namespace ExpertNormCAD.Engines
             }
 
             if (!string.IsNullOrWhiteSpace(coordSys)) project.MapInfoCoordSys = coordSys;
+            if (columns.Contains("EN_VDATUM", StringComparer.OrdinalIgnoreCase) && rows.Length > 0)
+            {
+                var first = ParseCsv(rows[0]);
+                int vd = columns.FindIndex(c => c.Equals("EN_VDATUM", StringComparison.OrdinalIgnoreCase));
+                if (vd >= 0 && vd < first.Count && !string.IsNullOrWhiteSpace(first[vd])) project.VerticalCoordinateSystem = first[vd];
+            }
             project.SourceFiles.Add(new LoadedSourceFile
             {
                 FilePath = mifPath, FileName = Path.GetFileName(mifPath), FormatType = "MapInfo MIF/MID",
@@ -284,6 +301,32 @@ namespace ExpertNormCAD.Engines
             if (unknown > 0) issues.Add($"Объекты без подтверждённого сопоставления внутреннему каталогу: {unknown}. Их коды сохраняются, но нормативный знак не подтверждён.");
             if (missingZ > 0) issues.Add($"Объекты с отсутствующими высотами: {missingZ}. Отсутствующие Z нельзя трактовать как отметку 0.00.");
             return issues;
+        }
+
+        private static void WriteMetadataXml(string path, UnifiedProjectModel project, int objectCount, List<string> warnings)
+        {
+            var doc = new XDocument(
+                new XDeclaration("1.0", "windows-1251", "yes"),
+                new XElement("ExpertNormCADDigitalProduct", new XAttribute("schemaVersion", "1.0"),
+                    new XElement("Product",
+                        new XElement("Name", project.ProjectName),
+                        new XElement("ScaleDenominator", project.MapScaleDenominator),
+                        new XElement("ContourIntervalMeters", F(project.ContourIntervalMeters)),
+                        new XElement("HorizontalCoordinateSystem", project.MapInfoCoordSys),
+                        new XElement("VerticalCoordinateSystem", project.VerticalCoordinateSystem),
+                        new XElement("SurveyDate", project.SurveyDate),
+                        new XElement("SurveyMethod", project.SurveyMethod),
+                        new XElement("SurveyOrganization", project.SurveyOrganization),
+                        new XElement("ObjectCount", objectCount)),
+                    new XElement("NormativeBasis",
+                        new XElement("Reference", "СП 317.1325800.2017, пункты 5.3.3.5–5.3.3.6 (цифровой инженерно-топографический план и топологические связи)"),
+                        new XElement("Reference", "ГОСТ Р 52440-2005 (цифровые модели местности)"),
+                        new XElement("Reference", "Каталог условных топографических знаков для масштабов 1:5000, 1:2000, 1:1000 и 1:500; конкретное соответствие знаков проверяется отдельно")),
+                    new XElement("Sources", project.SourceFiles.Select(src =>
+                        new XElement("Source", new XAttribute("name", src.FileName), new XAttribute("format", src.FormatType),
+                            new XAttribute("included", src.IsIncluded), src.Summary))),
+                    new XElement("QualityCheck", warnings.Select(w => new XElement("Warning", w)))));
+            doc.Save(path);
         }
 
         private static ObjClassifierItem? FindCatalogItem(string code)
