@@ -36,6 +36,20 @@
             </Style.Triggers>
         </Style>
 
+        <Style x:Key="DirectionContentTabControlStyle" TargetType="{x:Type TabControl}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type TabControl}">
+                        <Grid ClipToBounds="True" KeyboardNavigation.TabNavigation="Local">
+                            <ContentPresenter x:Name="PART_SelectedContentHost"
+                                              ContentSource="SelectedContent"
+                                              Margin="{TemplateBinding Padding}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style TargetType="ContextMenu">
             <Setter Property="Background" Value="#0F172A"/>
             <Setter Property="Foreground" Value="#F8FAFC"/>
@@ -94,13 +108,30 @@
                                 Click="BtnExportGostDirect_Click"/>
                     <Button x:Name="BtnApplyToMain" Content="💾 Передать в окно 1" Click="BtnApplyToMain_Click" Background="#D97706" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2"/>
                     </StackPanel>
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Направление:" Foreground="#CBD5E1" FontSize="11"
+                                   VerticalAlignment="Center" Margin="2,0,6,0"/>
+                        <ComboBox x:Name="CmbCameralDirection" Width="190" Height="24"
+                                  SelectedIndex="0"
+                                  SelectedIndex="{Binding SelectedIndex, ElementName=CameralDirectionsTabs, Mode=TwoWay}"
+                                  Background="#0F172A" Foreground="#F8FAFC"
+                                  ToolTip="Выберите рабочее направление">
+                            <ComboBoxItem Content="1. Объект"/>
+                            <ComboBoxItem Content="2. Точки и метрика"/>
+                            <ComboBoxItem Content="3. Рельеф и сети"/>
+                            <ComboBoxItem Content="4. Контроль и выборка"/>
+                            <ComboBoxItem Content="5. Фото и GoPro"/>
+                            <ComboBoxItem Content="6. Спутник 2D"/>
+                        </ComboBox>
+                    </StackPanel>
                 </DockPanel>
 
                 <!-- Ряд инструментов оцифровки: WrapPanel переносит кнопки, ничего не обрезается -->
                 <WrapPanel x:Name="TopToolsPanel" Margin="0,0,0,3"/>
 
                 <!-- Лента вкладок во всю длину окна -->
-                <TabControl Background="Transparent" BorderThickness="0">
+                <TabControl x:Name="CameralDirectionsTabs" Style="{StaticResource DirectionContentTabControlStyle}"
+                            Background="Transparent" BorderThickness="0">
                     <TabItem Header="1. Объект">
                         <WrapPanel Margin="2,4,2,2">
                             <Button x:Name="BtnToolSelect" Content="↖ Выбор" Click="BtnToolSelect_Click" Background="#2563EB" ToolTip="Активный режим по умолчанию: выбрать объект и посмотреть его сведения; ничего не рисует" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
