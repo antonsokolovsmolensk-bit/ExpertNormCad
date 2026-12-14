@@ -72,9 +72,12 @@ namespace ExpertNormCAD.Engines
             }
             void House()
             {
-                Rect(4, 9, 12, 9, true);
-                Poly(new[] { new Point(3,9), new Point(10,3), new Point(17,9) });
-                Rect(8, 13, 3, 5);
+                // План здания сверху: прямоугольный контур и внутренние оси.
+                // Без декоративной наклонной крыши — она похожа на посторонний знак.
+                Rect(3, 3, 14, 14);
+                Line(10, 3, 10, 17, 1.0);
+                Line(3, 10, 17, 10, 1.0);
+                Rect(8, 8, 4, 4, true);
             }
             void Road()
             {
