@@ -251,6 +251,7 @@ namespace ExpertNormCAD.Engines
                 if (vCount < 2) continue;
 
                 AddPair(0, "POLYLINE");
+                AddPair(5, BuildDxfHandle(ent));
                 AddPair(8, layer);
                 AddPair(6, ltype);
                 AddPair(62, aci.ToString(inv));
@@ -327,6 +328,13 @@ namespace ExpertNormCAD.Engines
             return $"Экспорт в DXF с оформлением ГОСТ выполнен ({exportedCount} объектов): {dxfPath}";
         }
 
+        private static string BuildDxfHandle(CadPolylineEntity entity)
+        {
+            var key = entity.HandleId + "|" + entity.SourceFileName + "|" + entity.Material + "|" +
+                string.Join(";", entity.Points.Select(p => p.X.ToString("R", CultureInfo.InvariantCulture) + "," + p.Y.ToString("R", CultureInfo.InvariantCulture)));
+            var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key));
+            return Convert.ToHexString(hash.AsSpan(0, 6));
+        }
         private static void EmitDxfXData(Action<int, string> add, CadPolylineEntity entity, string zMask)
         {
             static string Clip(string value)
@@ -368,7 +376,7 @@ namespace ExpertNormCAD.Engines
 
         private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv, CadPolylineEntity entity, bool zKnown)
         {
-            add(0, "POINT"); add(8, layer); add(62, aci.ToString(inv));
+            add(0, "POINT"); add(5, BuildDxfHandle(entity)); add(8, layer); add(62, aci.ToString(inv));
             add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, z.ToString("F3", inv));
             EmitDxfXData(add, entity, zKnown ? "1" : "0");
 
