@@ -9,6 +9,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 
@@ -476,7 +477,8 @@ namespace ExpertNormCAD.Engines
             // Для Planetary Computer новая дата/область создаёт другую мозаику.
             // Разделяем кэш по шаблону, чтобы старые тайлы не выдавались за новый снимок.
             string cacheVariant = provider == SatelliteProvider.PlanetaryComputer
-                ? "_" + Math.Abs((AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate ?? string.Empty).GetHashCode()).ToString("X8")
+                ? "_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate ?? string.Empty)))[..8]
                 : string.Empty;
             string providerFolder = Path.Combine(TileCacheFolder, provider + cacheVariant);
             Directory.CreateDirectory(providerFolder);
