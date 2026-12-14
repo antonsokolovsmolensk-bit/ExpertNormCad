@@ -58,11 +58,18 @@ namespace ExpertNormCAD.Engines
                 if (code == "ГРП") { var b = new Rectangle { Width = 13, Height = 12, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 }; Canvas.SetLeft(b, 7.5); Canvas.SetTop(b, 8); c.Children.Add(b); Label("ГРП", 8, 1, 7); }
                 else { Circle(14, 14, 2.2, true, 1.0); }
             }
-            else if (code.StartsWith("КАБЕЛЬ_") || code == "ВЛ_СЕТЬ" || code == "ВЛ_СВЯЗЬ" || code == "71100030")
+            else if (code == "ВЛ_СЕТЬ" || code == "ВЛ_СВЯЗЬ")
             {
-                Line(2, 14, 26, 14, 1.7, true);
-                if (code == "КАБЕЛЬ_СВЯЗЬ" || code == "ВЛ_СВЯЗЬ") { Circle(7, 14, 2, true); Circle(21, 14, 2, true); }
-                else { Line(14, 8, 14, 20, 1.1); }
+                Line(4, 5, 4, 25, 1.6); Line(24, 5, 24, 25, 1.6);
+                Line(1, 7, 8, 7, 1.4); Line(20, 7, 27, 7, 1.4);
+                c.Children.Add(new Polyline { Points = new PointCollection { new(4,7), new(9,13), new(14,15), new(19,13), new(24,7) }, Stroke = stroke, StrokeThickness = 1.6 });
+                Circle(9, 13, 1.3, true); Circle(19, 13, 1.3, true);
+            }
+            else if (code.StartsWith("КАБЕЛЬ_") || code == "71100030")
+            {
+                Line(2, 5, 26, 5, 1.1, true); Circle(14, 16, 4.2, false, 1.6); Circle(14, 16, 1.7, true, 1.0);
+                if (code == "КАБЕЛЬ_СИЛ") Label("⚡", 18, 8, 8);
+                else { Circle(9, 16, 1.1, true, 0.8); Circle(19, 16, 1.1, true, 0.8); }
             }
             else if (code == "УЛ_МАГ_ОСЬ" || code == "УЛ_МЕСТ_ОСЬ" || code == "ПРОЕЗД_ДВОР")
             {
@@ -243,6 +250,41 @@ namespace ExpertNormCAD.Engines
                 for (double x = 6; x <= 22; x += 4)
                     Line(x, 10, x, (x % 8 == 0) ? 18 : 14, 1.2);
             }
+            else if (code.StartsWith("401"))
+            {
+                c.Children.Add(new Polygon { Points = new PointCollection { new(3,8), new(8,3), new(20,5), new(25,11), new(20,22), new(6,23), new(2,15) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 3, 1.5 } });
+                Circle(14, 13, 2.2, true);
+            }
+            else if (code.StartsWith("402"))
+            {
+                var block = new Rectangle { Width = 24, Height = 18, Stroke = stroke, Fill = fill, StrokeThickness = 1.2 };
+                Canvas.SetLeft(block, 2); Canvas.SetTop(block, 5); c.Children.Add(block);
+                foreach (var p in new[] { (X:5.0,Y:8.0), (X:15.0,Y:8.0), (X:5.0,Y:15.0), (X:15.0,Y:15.0) })
+                {
+                    var house = new Rectangle { Width = 6, Height = 4, Stroke = stroke, Fill = Brushes.Transparent, StrokeThickness = 1.1 };
+                    Canvas.SetLeft(house, p.X); Canvas.SetTop(house, p.Y); c.Children.Add(house);
+                }
+                Line(13, 5, 13, 23, 1.0, true);
+            }
+            else if (code.StartsWith("403"))
+            {
+                var block = new Rectangle { Width = 24, Height = 18, Stroke = stroke, Fill = fill, StrokeThickness = 1.2 };
+                Canvas.SetLeft(block, 2); Canvas.SetTop(block, 5); c.Children.Add(block);
+                Line(2, 14, 26, 14, 1.1); Line(14, 5, 14, 23, 1.1);
+            }
+            else if (code.StartsWith("411") || code.StartsWith("412"))
+            {
+                var building = new Rectangle { Width = 18, Height = 13, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
+                Canvas.SetLeft(building, 5); Canvas.SetTop(building, 11); c.Children.Add(building);
+                Line(4, 11, 14, 3, 1.5); Line(14, 3, 24, 11, 1.5);
+                if (code.StartsWith("412")) { Line(8, 11, 8, 24, 1.0); Line(18, 11, 18, 24, 1.0); }
+                else { var door = new Rectangle { Width = 4, Height = 6, Stroke = stroke, Fill = Brushes.Transparent }; Canvas.SetLeft(door, 12); Canvas.SetTop(door, 18); c.Children.Add(door); }
+            }
+            else if (code.StartsWith("413"))
+            {
+                for (int i = 0; i < 5; i++) Line(4 + i * 4, 22 - i * 3, 8 + i * 4, 22 - i * 3, 1.5);
+                Line(4, 22, 4, 7, 1.2); Line(24, 10, 24, 22, 1.2);
+            }
             else if (code.StartsWith("421") || code.StartsWith("812"))
             {
                 Line(5, 2, 5, 26, 2.0);
@@ -257,15 +299,22 @@ namespace ExpertNormCAD.Engines
             }
             else if (code.StartsWith("511"))
             {
-                var r = new Rectangle { Width = 22, Height = 16, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 };
-                Canvas.SetLeft(r, 3); Canvas.SetTop(r, 6); c.Children.Add(r);
-                Line(5, 11, 10, 9, 1.0); Line(10, 9, 15, 11, 1.0); Line(15, 11, 21, 9, 1.0);
-                Line(5, 17, 10, 15, 1.0); Line(10, 15, 15, 17, 1.0); Line(15, 17, 21, 15, 1.0);
+                // Площадной водный объект: замкнутая акватория с неровной береговой линией.
+                c.Children.Add(new Polygon { Points = new PointCollection { new(3,9), new(7,4), new(18,3), new(25,9), new(22,18), new(15,23), new(5,20), new(2,14) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 });
+                Line(6, 10, 11, 8, 1.0); Line(11, 8, 16, 10, 1.0); Line(16, 10, 21, 8, 1.0);
+                Line(5, 16, 10, 14, 1.0); Line(10, 14, 15, 16, 1.0); Line(15, 16, 20, 14, 1.0);
             }
             else if (code.StartsWith("512"))
             {
-                Line(3, 10, 9, 8, 1.5); Line(9, 8, 15, 10, 1.5); Line(15, 10, 21, 8, 1.5);
-                Line(6, 18, 12, 16, 1.5); Line(12, 16, 18, 18, 1.5); Line(18, 18, 25, 16, 1.5);
+                // Линейный водоток — извилистая линия, не площадная заливка.
+                c.Children.Add(new Polyline { Points = new PointCollection { new(2,8), new(7,5), new(12,9), new(17,6), new(24,10) }, Stroke = stroke, StrokeThickness = 2.0, StrokeLineJoin = PenLineJoin.Round });
+                c.Children.Add(new Polyline { Points = new PointCollection { new(2,16), new(7,13), new(12,17), new(17,14), new(24,18) }, Stroke = stroke, StrokeThickness = 1.2, StrokeLineJoin = PenLineJoin.Round });
+            }
+            else if (code.StartsWith("513"))
+            {
+                // Гидротехническое сооружение: тело плотины и вода ниже по течению.
+                Line(3, 4, 25, 4, 1.2); Line(4, 5, 8, 18, 2.2); Line(8, 18, 22, 18, 2.2); Line(22, 18, 25, 5, 2.2);
+                Line(2, 21, 8, 19, 1.2); Line(8, 19, 14, 21, 1.2); Line(14, 21, 20, 19, 1.2); Line(20, 19, 26, 21, 1.2);
             }
             else if (code.StartsWith("931"))
             {
@@ -274,11 +323,22 @@ namespace ExpertNormCAD.Engines
                 Line(4, 12, 9, 7, 1.5); Line(9, 7, 14, 12, 1.5); Line(14, 12, 19, 7, 1.5); Line(19, 7, 24, 12, 1.5);
                 Line(8, 12, 8, 4, 1.5); Line(22, 12, 22, 4, 1.5);
             }
-            else if (code.StartsWith("932") || code.StartsWith("514"))
+            else if (code.StartsWith("514"))
             {
-                Circle(14, 10, 5, false, 1.5);
-                Line(14, 15, 14, 25, 1.5);
-                Line(8, 25, 20, 25, 1.2);
+                Line(3, 17, 25, 17, 1.2); Circle(14, 10, 3, false, 1.4);
+                Line(14, 13, 14, 17, 1.4); Line(8, 20, 12, 18, 1.1); Line(12, 18, 16, 20, 1.1); Line(16, 20, 21, 18, 1.1);
+            }
+            else if (code == "93200010")
+            {
+                Line(14, 3, 7, 25, 1.5); Line(14, 3, 21, 25, 1.5); Line(7, 25, 21, 25, 1.2);
+                Line(9, 18, 19, 18, 1.2); Line(11, 12, 17, 12, 1.2); Circle(14, 3, 2.2, false, 1.2);
+            }
+            else if (code == "93200020")
+            {
+                var b = new Rectangle { Width = 20, Height = 12, Stroke = stroke, Fill = fill, StrokeThickness = 1.4 };
+                Canvas.SetLeft(b, 4); Canvas.SetTop(b, 10); c.Children.Add(b);
+                c.Children.Add(new Polygon { Points = new PointCollection { new(3,10), new(14,3), new(25,10) }, Stroke = stroke, Fill = Brushes.Transparent, StrokeThickness = 1.4 });
+                Line(11, 14, 17, 14, 1.2); Line(11, 14, 11, 22, 1.2); Line(17, 14, 17, 22, 1.2);
             }
             else if (code.StartsWith("813"))
             {
@@ -300,16 +360,30 @@ namespace ExpertNormCAD.Engines
             }
             else if (code == "71400020")
             {
-                Circle(14, 14, 5, false, 1.6);
-                Line(5, 14, 23, 14, 1.4);
-                Line(14, 6, 14, 22, 1.2);
+                Line(14, 5, 14, 26, 1.8); Line(5, 8, 23, 8, 1.6);
+                Line(8, 8, 8, 11, 1.1); Line(20, 8, 20, 11, 1.1); Line(9, 26, 19, 26, 1.2);
+                c.Children.Add(new Polygon { Points = new PointCollection { new(18,2), new(13,10), new(17,10), new(12,17), new(21,7), new(17,7) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.0 });
+            }
+            else if (code.StartsWith("713"))
+            {
+                Line(4, 5, 4, 25, 1.6); Line(24, 5, 24, 25, 1.6);
+                Line(1, 7, 8, 7, 1.4); Line(20, 7, 27, 7, 1.4);
+                c.Children.Add(new Polyline { Points = new PointCollection { new(4,7), new(9,13), new(14,15), new(19,13), new(24,7) }, Stroke = stroke, StrokeThickness = 1.6 });
+                Circle(9, 13, 1.3, true); Circle(19, 13, 1.3, true);
             }
             else if (code.StartsWith("711") || code.StartsWith("712"))
             {
+                bool cable = code.StartsWith("712");
                 string letter = code switch { "71100010" => "В", "71100020" => "К", "71100030" => "КЛ", "71100040" => "Т", "71100050" => "Г", "71200010" => "Э", _ => "С" };
-                Line(2, 14, 9, 14, 1.6, true);
-                Line(19, 14, 26, 14, 1.6, true);
-                Label(letter, 10, 7, 9.0);
+                Line(2, 5, 26, 5, 1.1, true); Line(2, 9, 26, 9, 0.8); Line(2, 23, 26, 23, 0.8);
+                if (cable)
+                {
+                    Circle(14, 16, 4.2, false, 1.6); Circle(14, 16, 1.7, true, 1.0);
+                    if (letter == "Э") c.Children.Add(new Polygon { Points = new PointCollection { new(19,10), new(16,16), new(19,16), new(15,22), new(22,14), new(19,14) }, Stroke = stroke, Fill = fill, StrokeThickness = 1.0 });
+                    else { Circle(10, 16, 1.1, true, 0.8); Circle(18, 16, 1.1, true, 0.8); }
+                }
+                else { Circle(14, 16, 5.2, false, 1.7); Circle(14, 16, 2.3, false, 1.0); }
+                Label(letter, 2, 10, 7.0);
             }
             else if (code.StartsWith("611"))
             {
