@@ -37,6 +37,8 @@ namespace ExpertNormCAD
         private bool _isPanning;
         private bool _isRotating3D;
         private bool _isDraggingGizmo;
+        private bool _isDraggingOrbitOverlay;
+        private Point _lastOrbitOverlayPosition;
         private double _yaw3D = 35.0;
         private double _pitch3D = 55.0;
         private double _sceneCenterX;
@@ -260,6 +262,13 @@ namespace ExpertNormCAD
                 _project.RainIntensityQ20 = q20;
             if (TxtSeismic != null && double.TryParse(TxtSeismic.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out double seis))
                 _project.SeismicIntensityPoints = seis;
+        }
+
+        private void BtnToggleRegionClimate_Click(object sender, RoutedEventArgs e)
+        {
+            bool show = RegionClimatePanel.Visibility != Visibility.Visible;
+            RegionClimatePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            BtnToggleRegionClimate.Content = show ? "Регион / климат ▾" : "Регион / климат ▸";
         }
 
         private void CmbRegionPreset_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1968,6 +1977,8 @@ namespace ExpertNormCAD
             _project.Is3DViewMode = !_project.Is3DViewMode;
             BtnToggle3D.Content = _project.Is3DViewMode ? "3D: ВКЛ" : "3D: ВЫКЛ";
             Toolbar3D.Visibility = _project.Is3DViewMode ? Visibility.Visible : Visibility.Collapsed;
+            OrbitGizmoOverlay.Visibility = _project.Is3DViewMode ? Visibility.Visible : Visibility.Collapsed;
+            OrbitGizmoOverlay.InvalidateVisual();
 
             double zc = _project.Is3DViewMode ? (SampleTerrainGridZ(wcx, wcy) - _baseElevationZ) : 0.0;
             var (px, py) = _project.Is3DViewMode
@@ -2012,6 +2023,21 @@ namespace ExpertNormCAD
         private void Btn3DIsoSW_Click(object sender, RoutedEventArgs e) { _yaw3D = 35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
         private void Btn3DIsoSE_Click(object sender, RoutedEventArgs e) { _yaw3D = -35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
         private void Btn3DSide_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 82; CadCanvas.InvalidateVisual(); }
+
+        private void Cmb3DZScale_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (Cmb3DZScale?.SelectedItem is ComboBoxItem item &&
+                item.Tag is string tag &&
+                double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double z) &&
+                z > 0)
+            {
+                _project.VerticalExaggeration3D = z;
+                CadCanvas?.InvalidateVisual();
+                OrbitGizmoOverlay?.InvalidateVisual();
+                if (TxtStatus != null)
+                    TxtStatus.Text = $"Вертикальное преувеличение рельефа: Z × {z.ToString("0.##", CultureInfo.InvariantCulture)}.";
+            }
+        }
 
         private void Btn3DZScale_Click(object sender, RoutedEventArgs e)
         {
@@ -10341,8 +10367,7 @@ namespace ExpertNormCAD
                 DrawSelectionOverlay(canvas);
 
             canvas.Restore();
-            if (_project.Is3DViewMode)
-                Draw3DOrientationGizmo(canvas, e.Info.Width - 75f, 115f, (float)Get3DOrbitRadius());
+            // Индикатор ORBIT вынесен в отдельный WPF-слой поверх панелей карты.
         }
 
 
@@ -10562,6 +10587,44 @@ namespace ExpertNormCAD
 
         private double Get3DOrbitRadius() =>
             46.0 * Math.Clamp(AppSettingsManager.Current.OrbitNavigationScale, 0.75, 1.35);
+
+        private void OrbitGizmoOverlay_PaintSurface(object sender, SkiaSharp.Views.Desktop.SKPaintSurfaceEventArgs e)
+        {
+            var canvas = e.Surface.Canvas;
+            canvas.Clear(SKColors.Transparent);
+            if (!_project.Is3DViewMode) return;
+            float radius = Math.Min(e.Info.Width, e.Info.Height) * 0.37f;
+            Draw3DOrientationGizmo(canvas, e.Info.Width * 0.5f, e.Info.Height * 0.5f, radius);
+        }
+
+        private void OrbitGizmoOverlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!_project.Is3DViewMode) return;
+            _isDraggingOrbitOverlay = true;
+            _lastOrbitOverlayPosition = e.GetPosition(OrbitGizmoOverlay);
+            OrbitGizmoOverlay.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void OrbitGizmoOverlay_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isDraggingOrbitOverlay || e.LeftButton != MouseButtonState.Pressed) return;
+            Point current = e.GetPosition(OrbitGizmoOverlay);
+            _yaw3D += (current.X - _lastOrbitOverlayPosition.X) * 0.75;
+            _pitch3D = Math.Clamp(_pitch3D + (current.Y - _lastOrbitOverlayPosition.Y) * 0.65, -88.0, 88.0);
+            _lastOrbitOverlayPosition = current;
+            CadCanvas?.InvalidateVisual();
+            OrbitGizmoOverlay.InvalidateVisual();
+            e.Handled = true;
+        }
+
+        private void OrbitGizmoOverlay_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isDraggingOrbitOverlay) return;
+            _isDraggingOrbitOverlay = false;
+            OrbitGizmoOverlay.ReleaseMouseCapture();
+            e.Handled = true;
+        }
 
         private void Draw3DOrientationGizmo(SKCanvas canvas, float cx, float cy, float radius)
         {
@@ -10910,6 +10973,7 @@ namespace ExpertNormCAD
                 _pitch3D = Math.Clamp(_pitch3D + (pos.Y - _lastMousePos.Y) * 0.45, -88.0, 88.0);
                 _lastMousePos = pos;
                 CadCanvas.InvalidateVisual();
+                OrbitGizmoOverlay?.InvalidateVisual();
             }
             else if (_isPanning)
             {
