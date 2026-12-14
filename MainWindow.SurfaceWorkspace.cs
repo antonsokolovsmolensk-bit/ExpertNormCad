@@ -74,7 +74,7 @@ namespace ExpertNormCAD
             float x = 14, y = 24, sw = 18, sh = 10;
             canvas.DrawRoundRect(new SKRect(x - 7, y - 15, x + 250, y + 34), 5, 5, bg);
             canvas.DrawText("ВЫСОТА · шаг " + _hypsometricIntervalM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " м", x, y, font, txt);
-            int count = Math.Clamp((int)Math.Ceiling((tin.MaxZ - tin.MinZ) / _hypsometricIntervalM), 1, 10);
+            int count = Math.Clamp((int)(Math.Floor(tin.MaxZ / _hypsometricIntervalM) - Math.Floor(tin.MinZ / _hypsometricIntervalM) + 1), 1, 10);
             for (int k = 0; k < count; k++)
             {
                 using var swatch = new SKPaint { Color = HypsometricColorEngine.GetBandColor(k, tin.MinZ, tin.MaxZ, _hypsometricIntervalM, _hypsometricPalette, 255) };
