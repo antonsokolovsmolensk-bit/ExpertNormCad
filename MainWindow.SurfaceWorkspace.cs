@@ -12,6 +12,76 @@ namespace ExpertNormCAD
         private readonly ProjectSurfaceModel _projectSurfaceModel = new();
         private DsmDtmBuildResult? _lastSurfaceBuildResult;
         private string _surface3DDisplayMode = "DTM";
+        private bool _showHypsometric = true;
+        private double _hypsometricIntervalM = 0.5;
+        private string _hypsometricPalette = "Topographic";
+        private void BtnToggleHypsometric_Click(object sender, RoutedEventArgs e)
+        {
+            _showHypsometric = !_showHypsometric;
+            if (sender is System.Windows.Controls.Button b) b.Content = _showHypsometric ? "🌈 Гипсометрия: ВКЛ" : "🌈 Гипсометрия: ВЫКЛ";
+            TxtStatus.Text = _showHypsometric ? "Гипсометрическая окраска включена; исходные XYZ и TIN не изменяются." : "Гипсометрическая окраска выключена.";
+            CadCanvas?.InvalidateVisual();
+        }
+        private void BtnHypsometricStep_Click(object sender, RoutedEventArgs e)
+        {
+            _hypsometricIntervalM = _hypsometricIntervalM switch { 0.5 => 1.0, 1.0 => 2.0, 2.0 => 5.0, _ => 0.5 };
+            if (sender is System.Windows.Controls.Button b) b.Content = "Шаг: " + _hypsometricIntervalM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " м";
+            TxtStatus.Text = "Шаг цветовых классов: " + _hypsometricIntervalM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " м.";
+            CadCanvas?.InvalidateVisual();
+        }
+        private void BtnHypsometricPalette_Click(object sender, RoutedEventArgs e)
+        {
+            _hypsometricPalette = _hypsometricPalette switch { "Topographic" => "Blue", "Blue" => "Neutral", _ => "Topographic" };
+            string name = _hypsometricPalette == "Blue" ? "синяя" : _hypsometricPalette == "Neutral" ? "нейтральная" : "топографическая";
+            if (sender is System.Windows.Controls.Button b) b.Content = "Палитра: " + name;
+            TxtStatus.Text = "Палитра гипсометрии: " + name;
+            CadCanvas?.InvalidateVisual();
+        }
+        private void Draw2DHypsometricSurface(SKCanvas canvas)
+        {
+            if (!_showHypsometric || _project.Is3DViewMode) return;
+            var tin = _projectSurfaceModel.DtmTin ?? _terrainResult?.Surface;
+            if (tin != null && tin.TriangleCount > 0) DrawHypsometricTin(canvas, tin, 0, 165, true);
+        }
+        private void DrawHypsometricTin(SKCanvas canvas, TerrainSurface tin, double zOffset, byte alpha, bool drawLegend)
+        {
+            var indices = tin.TriangleIndices;
+            var points = tin.Points;
+            var bands = new System.Collections.Generic.Dictionary<int, SKPath>();
+            for (int i = 0; i + 2 < indices.Count; i += 3)
+            {
+                int ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+                if ((uint)ia >= (uint)points.Count || (uint)ib >= (uint)points.Count || (uint)ic >= (uint)points.Count) continue;
+                var a = points[ia]; var b = points[ib]; var c = points[ic];
+                int band = HypsometricColorEngine.GetBandIndex((a.Z + b.Z + c.Z) / 3.0, tin.MinZ, tin.MaxZ, _hypsometricIntervalM);
+                if (!bands.TryGetValue(band, out var path)) bands[band] = path = new SKPath();
+                var sa = WorldToScreen(a.X, a.Y, a.Z - zOffset);
+                var sb = WorldToScreen(b.X, b.Y, b.Z - zOffset);
+                var sc = WorldToScreen(c.X, c.Y, c.Z - zOffset);
+                path.MoveTo(sa.SX, sa.SY); path.LineTo(sb.SX, sb.SY); path.LineTo(sc.SX, sc.SY); path.Close();
+            }
+            foreach (var pair in bands)
+            {
+                using var paint = new SKPaint { Color = HypsometricColorEngine.GetBandColor(pair.Key, tin.MinZ, tin.MaxZ, _hypsometricIntervalM, _hypsometricPalette, alpha), Style = SKPaintStyle.Fill, IsAntialias = false };
+                canvas.DrawPath(pair.Value, paint);
+                pair.Value.Dispose();
+            }
+            if (!drawLegend) return;
+            using var bg = new SKPaint { Color = new SKColor(15, 23, 42, 220), Style = SKPaintStyle.Fill };
+            using var txt = new SKPaint { Color = SKColors.White, IsAntialias = true };
+            using var font = new SKFont(SKTypeface.Default, 11);
+            float x = 14, y = 24, sw = 18, sh = 10;
+            canvas.DrawRoundRect(new SKRect(x - 7, y - 15, x + 250, y + 34), 5, 5, bg);
+            canvas.DrawText("ВЫСОТА · шаг " + _hypsometricIntervalM.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " м", x, y, font, txt);
+            int count = Math.Clamp((int)Math.Ceiling((tin.MaxZ - tin.MinZ) / _hypsometricIntervalM), 1, 10);
+            for (int k = 0; k < count; k++)
+            {
+                using var swatch = new SKPaint { Color = HypsometricColorEngine.GetBandColor(k, tin.MinZ, tin.MaxZ, _hypsometricIntervalM, _hypsometricPalette, 255) };
+                canvas.DrawRect(x + k * (sw + 2), y + 7, sw, sh, swatch);
+            }
+            canvas.DrawText(tin.MinZ.ToString("F2") + " — " + tin.MaxZ.ToString("F2") + " м", x + count * (sw + 2) + 5, y + 16, font, txt);
+        }
+
 
         private static string SurfaceSourceLayerKey(string? source)
         {
