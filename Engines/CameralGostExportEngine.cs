@@ -219,7 +219,7 @@ namespace ExpertNormCAD.Engines
 
                     double z = (ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0])) ? ent.PointZ[0] : 0.0;
                     bool zKnown = ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0]) && (ent.PointZIsExplicit.Count == 0 || ent.PointZIsExplicit[0]);
-                    EmitGostPointToDxf(AddPair, layer, aci, widthM, p.X, p.Y, z, obj?.Code ?? "", scaleK, inv, ent, zKnown);
+                    EmitGostPointToDxf(AddPair, layer, aci, widthM, p.X, p.Y, z, obj?.Code ?? "", scaleK, inv, ent, zKnown, obj);
                     exportedCount++;
                     continue;
                 }
@@ -266,7 +266,7 @@ namespace ExpertNormCAD.Engines
                 int polyFlags = (isClosed ? 1 : 0) | (has3dZ ? 8 : 0); // 8 = 3D-полилиния AutoCAD/Civil 3D, 9 = замкнутая 3D-полилиния
 
                 AddPair(70, polyFlags.ToString(inv));
-                EmitDxfXData(AddPair, ent, string.Concat(validZMask.Take(vCount).Select(v => v ? "1" : "0")));
+                EmitDxfXData(AddPair, ent, string.Concat(validZMask.Take(vCount).Select(v => v ? "1" : "0")), obj);
 
                 for (int i = 0; i < vCount; i++)
                 {
@@ -345,7 +345,7 @@ namespace ExpertNormCAD.Engines
             var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key));
             return Convert.ToHexString(hash.AsSpan(0, 6));
         }
-        private static void EmitDxfXData(Action<int, string> add, CadPolylineEntity entity, string zMask)
+        private static void EmitDxfXData(Action<int, string> add, CadPolylineEntity entity, string zMask, ObjClassifierItem? item)
         {
             static string Clip(string value)
             {
@@ -362,8 +362,8 @@ namespace ExpertNormCAD.Engines
             add(1000, "EN_HOLDER=" + Clip(entity.BalanceHolder));
             add(1000, "EN_EXT_CODE=" + Clip(entity.ExternalCode));
             add(1000, "EN_CODE_SYS=" + Clip(entity.ExternalCodeSystem));
-            add(1000, "EN_NORM=" + Clip(entity.NormativeSymbolNumber));
-            add(1000, "EN_NORM_SRC=" + Clip(entity.NormativeSource));
+            add(1000, "EN_NORM=" + Clip(!string.IsNullOrWhiteSpace(entity.NormativeSymbolNumber) ? entity.NormativeSymbolNumber : (item?.NormativeSymbolNumber ?? "")));
+            add(1000, "EN_NORM_SRC=" + Clip(!string.IsNullOrWhiteSpace(entity.NormativeSource) ? entity.NormativeSource : (item?.NormativeReference ?? "")));
             add(1000, "EN_Z_MASK=" + Clip(zMask));
         }
 
@@ -388,11 +388,11 @@ namespace ExpertNormCAD.Engines
             add(40, h.ToString("F3", inv)); add(1, text);
         }
 
-        private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv, CadPolylineEntity entity, bool zKnown)
+        private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv, CadPolylineEntity entity, bool zKnown, ObjClassifierItem? item)
         {
             add(0, "POINT"); add(5, BuildDxfHandle(entity)); add(8, layer); add(62, aci.ToString(inv));
             add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, z.ToString("F3", inv));
-            EmitDxfXData(add, entity, zKnown ? "1" : "0");
+            EmitDxfXData(add, entity, zKnown ? "1" : "0", item);
 
             if (code.StartsWith("111"))
             {
