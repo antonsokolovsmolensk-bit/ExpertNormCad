@@ -895,7 +895,7 @@ namespace ExpertNormCAD.Engines
 
             int added = 0;
             int contoursSeen = 0;
-            int smallContoursRetained = 0;
+            int smallContoursFiltered = 0;
             double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
@@ -963,7 +963,6 @@ namespace ExpertNormCAD.Engines
                     }
                     project.CadEntities.Add(entity);
                     added++;
-                    if (isSmallContour) smallContoursRetained++;
                 }
             }
 
