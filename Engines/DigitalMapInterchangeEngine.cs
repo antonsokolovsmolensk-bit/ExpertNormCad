@@ -75,6 +75,7 @@ namespace ExpertNormCAD.Engines
                 if (isPoint)
                 {
                     var p = e.Points[0];
+                    if (e.Points.Count >= 2) p = ((e.Points[0].X + e.Points[1].X) * 0.5, (e.Points[0].Y + e.Points[1].Y) * 0.5);
                     mif.WriteLine($"Point {F(p.X)} {F(p.Y)}");
                     mif.WriteLine("  Symbol (35, 0, 10)");
                 }
@@ -234,10 +235,10 @@ namespace ExpertNormCAD.Engines
                 {
                     HandleId = string.IsNullOrWhiteSpace(Get("EN_ID")) ? "MIF_" + (i + 1).ToString(CultureInfo.InvariantCulture) : Get("EN_ID"),
                     Material = Get("EN_CODE"),
-                    ExternalCode = Get("EN_EXT_CODE"),
-                    ExternalCodeSystem = Get("EN_CODE_SYS"),
-                    NormativeSymbolNumber = Get("EN_NORM"),
-                    NormativeSource = Get("EN_NORM_SRC"),
+                    ExternalCode = FirstValue(Get("EN_EXT_CODE"), Get("CODE"), Get("KOD"), Get("OBJECT_CODE")),
+                    ExternalCodeSystem = FirstValue(Get("EN_CODE_SYS"), "MapInfo"),
+                    NormativeSymbolNumber = FirstValue(Get("EN_NORM"), Get("SYMBOL_NO")),
+                    NormativeSource = FirstValue(Get("EN_NORM_SRC"), Get("NORMATIVE")),
                     LayerName = string.IsNullOrWhiteSpace(Get("EN_LAYER")) ? Path.GetFileNameWithoutExtension(mifPath) : Get("EN_LAYER"),
                     BlockName = Get("EN_BLOCK"),
                     FieldSemantics = Get("EN_FIELD"),
@@ -262,7 +263,7 @@ namespace ExpertNormCAD.Engines
                     { e.PointZ.Add(zv); e.PointZIsExplicit.Add(true); }
                     else { e.PointZ.Add(double.NaN); e.PointZIsExplicit.Add(false); }
                 }
-                if (e.PointZ.Count == 0 && f.Kind == "Point") { e.PointZ.Add(double.NaN); e.PointZIsExplicit.Add(false); }
+                while (e.PointZ.Count < e.Points.Count) { e.PointZ.Add(double.NaN); e.PointZIsExplicit.Add(false); }
                 project.CadEntities.Add(e);
                 added++;
             }
@@ -295,7 +296,7 @@ namespace ExpertNormCAD.Engines
             {
                 if (e.Points.Count == 0 || e.Points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y))) invalid++;
                 if (string.IsNullOrWhiteSpace(e.Material) || FindCatalogItem(e.Material) == null) unknown++;
-                if (e.PointZ.Count == 0 || e.PointZ.Any(z => !double.IsFinite(z))) missingZ++;
+                if (e.PointZ.Count < e.Points.Count || e.PointZ.Take(e.Points.Count).Any(z => !double.IsFinite(z))) missingZ++;
             }
             if (invalid > 0) issues.Add($"Объекты с пустой/некорректной метрикой: {invalid}.");
             if (unknown > 0) issues.Add($"Объекты без подтверждённого сопоставления внутреннему каталогу: {unknown}. Их коды сохраняются, но нормативный знак не подтверждён.");
@@ -306,7 +307,7 @@ namespace ExpertNormCAD.Engines
         private static void WriteMetadataXml(string path, UnifiedProjectModel project, int objectCount, List<string> warnings)
         {
             var doc = new XDocument(
-                new XDeclaration("1.0", "windows-1251", "yes"),
+                new XDeclaration("1.0", "utf-8", "yes"),
                 new XElement("ExpertNormCADDigitalProduct", new XAttribute("schemaVersion", "1.0"),
                     new XElement("Product",
                         new XElement("Name", project.ProjectName),
@@ -329,13 +330,17 @@ namespace ExpertNormCAD.Engines
             doc.Save(path);
         }
 
+        private static string FirstValue(params string[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
+
         private static ObjClassifierItem? FindCatalogItem(string code)
             => string.IsNullOrWhiteSpace(code) ? null : CameralClassifierEngineV2.FindByCode(code);
 
         private static string F(double v) => double.IsFinite(v) ? v.ToString("0.########", CultureInfo.InvariantCulture) : "";
 
         private static void WriteMid(StreamWriter w, params string[] fields)
-            => w.WriteLine(string.Join(",", fields.Select(v => "\"" + (v ?? "").Replace("\"", "\"\"") + "\"")));
+            => w.WriteLine(string.Join(",", fields.Select((v, i) => i is 9 or 10 or 11
+                ? (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ? F(n) : "")
+                : "\"" + (v ?? "").Replace("\"", "\"\"") + "\"")));
 
         private static string MifEscape(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
 
