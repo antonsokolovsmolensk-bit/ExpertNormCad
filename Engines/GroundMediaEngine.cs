@@ -223,61 +223,73 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            // 2. Разбираем видео GoPro / Insta360 (.mp4, .360) и фото/панорамы (.jpg, .jpeg, .insp)
+            // 2. Сначала разбираем все видео текущего импорта. Их GPMF-треки нужны
+            // для интерполяции координат обычных фото, у которых нет собственного GPS EXIF.
             var mediaFiles = allFiles.Except(gpxCsvFiles, StringComparer.OrdinalIgnoreCase).ToList();
-            int done = 0;
+            var sessionTracks = new List<GroundTrackRecord>(externalTracks);
+            var videoFiles = mediaFiles.Where(file =>
+            {
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                return ext is ".mp4" or ".360" or ".insv";
+            }).ToList();
+            var photoFiles = mediaFiles.Where(file =>
+            {
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                return ext is ".jpg" or ".jpeg" or ".insp";
+            }).ToList();
 
-            foreach (var file in mediaFiles)
+            int done = 0;
+            foreach (var file in videoFiles)
             {
                 done++;
-                if (done % 5 == 0 || done == mediaFiles.Count)
-                    progress?.Report((done, mediaFiles.Count, Path.GetFileName(file)));
+                if (done % 5 == 0 || done == videoFiles.Count)
+                    progress?.Report((done, videoFiles.Count + photoFiles.Count, Path.GetFileName(file)));
 
-                string ext = Path.GetExtension(file).ToLowerInvariant();
-                if (ext is ".mp4" or ".360" or ".insv")
-                {
-                    var track = ExtractGpmfTrackFromMp4(file);
-                    if (track != null && track.Samples.Count >= 2)
-                    {
-                        AddOrReplaceTrack(track);
-                        summary.TracksAdded++;
-                        summary.TrackPointsTotal += track.Samples.Count;
+                var track = ExtractGpmfTrackFromMp4(file);
+                if (track == null || track.Samples.Count < 2) continue;
 
-                        // Создаём опорные точки обзора вдоль видео каждые ~25 м для быстрого перехода по маршруту
-                        double nextKeyDist = 0;
-                        foreach (var s in track.Samples)
-                        {
-                            if (s.CumulativeDistM < nextKeyDist) continue;
-                            nextKeyDist += 25.0;
-                            AddOrReplacePanorama(new GroundPanoramaFrame
-                            {
-                                FilePath = file,
-                                FileName = $"{Path.GetFileName(file)} @ {TimeSpan.FromSeconds(s.VideoOffsetSec):mm\\:ss}",
-                                CameraModel = ext == ".360" ? "GoPro MAX / 360° Видео" : "GoPro Hero (GPMF Видео)",
-                                IsEquirectangular360 = false,
-                                CapturedAtUtc = s.TimestampUtc,
-                                Lat = s.Lat,
-                                Lon = s.Lon,
-                                AltitudeM = s.AltitudeM,
-                                MskE = s.MskE,
-                                MskN = s.MskN,
-                                PoseHeadingDeg = s.HeadingDeg,
-                                LinkedVideoPath = file,
-                                LinkedVideoSec = s.VideoOffsetSec
-                            });
-                        }
-                    }
-                }
-                else if (ext is ".jpg" or ".jpeg" or ".insp")
+                AddOrReplaceTrack(track);
+                sessionTracks.Add(track);
+                summary.TracksAdded++;
+                summary.TrackPointsTotal += track.Samples.Count;
+
+                // Создаём опорные точки обзора вдоль видео каждые ~25 м для быстрого перехода по маршруту
+                double nextKeyDist = 0;
+                foreach (var sample in track.Samples)
                 {
-                    var frame = ReadPanoramaOrPhotoMetadata(file, externalTracks);
-                    if (frame != null)
+                    if (sample.CumulativeDistM < nextKeyDist) continue;
+                    nextKeyDist += 25.0;
+                    AddOrReplacePanorama(new GroundPanoramaFrame
                     {
-                        AddOrReplacePanorama(frame);
-                        if (frame.IsEquirectangular360) summary.PanoramasAdded++;
-                        else summary.RegularPhotosAdded++;
-                    }
+                        FilePath = file,
+                        FileName = $"{Path.GetFileName(file)} @ {TimeSpan.FromSeconds(sample.VideoOffsetSec):mm\\:ss}",
+                        CameraModel = Path.GetExtension(file).Equals(".360", StringComparison.OrdinalIgnoreCase)
+                            ? "GoPro MAX / 360° Видео" : "GoPro Hero (GPMF Видео)",
+                        IsEquirectangular360 = false,
+                        CapturedAtUtc = sample.TimestampUtc,
+                        Lat = sample.Lat,
+                        Lon = sample.Lon,
+                        AltitudeM = sample.AltitudeM,
+                        MskE = sample.MskE,
+                        MskN = sample.MskN,
+                        PoseHeadingDeg = sample.HeadingDeg,
+                        LinkedVideoPath = file,
+                        LinkedVideoSec = sample.VideoOffsetSec
+                    });
                 }
+            }
+
+            foreach (var file in photoFiles)
+            {
+                done++;
+                if (done % 5 == 0 || done == videoFiles.Count + photoFiles.Count)
+                    progress?.Report((done, videoFiles.Count + photoFiles.Count, Path.GetFileName(file)));
+
+                var frame = ReadPanoramaOrPhotoMetadata(file, sessionTracks);
+                if (frame == null) continue;
+                AddOrReplacePanorama(frame);
+                if (frame.IsEquirectangular360) summary.PanoramasAdded++;
+                else summary.RegularPhotosAdded++;
             }
 
             // 3. Пересчёт координат МСК-25 с учётом системного сдвига GPS и привязка к пикетажу трассы
