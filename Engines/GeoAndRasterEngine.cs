@@ -22,7 +22,10 @@ namespace ExpertNormCAD.Engines
         YandexHybrid,
         ArcGisSatellite,
         BingSatellite,
-        OpenStreetMap
+        OpenStreetMap,
+        MapTilerSatellite,
+        PlanetaryComputer,
+        CustomXYZ
     }
 
     public sealed class Msk25VladivostokPrinVlvsParams
@@ -561,6 +564,15 @@ namespace ExpertNormCAD.Engines
         {
             int serverIdx = Math.Abs(x + y) % 4;
             provider = BaseProvider(provider);
+
+            // Новые источники подключаются отдельным адаптером. Старые провайдеры
+            // и их URL не меняются; пользовательские ключи остаются в локальных настройках.
+            var adaptedUrl = SatelliteProviderAdapters.TryBuildTileUrl(
+                provider, z, x, y,
+                AppSettingsManager.Current.CustomSatelliteUrlTemplate,
+                AppSettingsManager.Current.SatelliteApiKey,
+                AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate);
+            if (!string.IsNullOrWhiteSpace(adaptedUrl)) return adaptedUrl;
 
             return provider switch
             {
