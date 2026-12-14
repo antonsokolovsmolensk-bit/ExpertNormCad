@@ -1,7 +1,7 @@
 name: Publish ExpertNormCAD update
 on:
   push:
-    branches: [feature/robust-satellite-vectorization]
+    branches: [feature/vegetation-boundaries-and-passes]
     tags: ["v*.*.*"]
 permissions:
   contents: write
@@ -22,7 +22,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_TYPE -eq "branch") { $version = "1.0.${{ github.run_number }}" }
+          if ($env:GITHUB_REF_TYPE -eq "branch") { $version = "1.10.${{ github.run_number }}" }
           else { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Publish self-contained Windows package and delta
@@ -32,7 +32,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.version.outputs.version }}"
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$version -p:AssemblyVersion="$version.0" -p:FileVersion="$version.0" --output publish
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$version -p:AssemblyVersion="$version.0" -p:FileVersion="$version.0" -p:EnablePaddleOcr=false --output publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in publish." }
           Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_Update.zip" -CompressionLevel Optimal
