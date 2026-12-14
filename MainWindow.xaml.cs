@@ -3217,7 +3217,15 @@ namespace ExpertNormCAD
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
                     ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
-                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
+                    ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
+                    ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
+                    ["Ground_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Ground", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["AboveGround_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "AboveGround", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["Unknown_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Unknown", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["DTM_TIN_вершин"] = (_projectSurfaceModel.DtmTin?.Points.Count ?? 0).ToString(),
+                    ["DTM_TIN_треугольников"] = (_projectSurfaceModel.DtmTin?.TriangleCount ?? 0).ToString(),
+                    ["DSM_TIN_вершин"] = (_projectSurfaceModel.DsmTin?.Points.Count ?? 0).ToString(),
+                    ["DSM_TIN_треугольников"] = (_projectSurfaceModel.DsmTin?.TriangleCount ?? 0).ToString()
                 };
 
                 SessionBlackBoxLogger.Log("Лог", $"Полная выгрузка лога запрошена в: {targetFile}");
@@ -3250,7 +3258,15 @@ namespace ExpertNormCAD
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
                     ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
-                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
+                    ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
+                    ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
+                    ["Ground_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Ground", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["AboveGround_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "AboveGround", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["Unknown_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Unknown", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["DTM_TIN_вершин"] = (_projectSurfaceModel.DtmTin?.Points.Count ?? 0).ToString(),
+                    ["DTM_TIN_треугольников"] = (_projectSurfaceModel.DtmTin?.TriangleCount ?? 0).ToString(),
+                    ["DSM_TIN_вершин"] = (_projectSurfaceModel.DsmTin?.Points.Count ?? 0).ToString(),
+                    ["DSM_TIN_треугольников"] = (_projectSurfaceModel.DsmTin?.TriangleCount ?? 0).ToString()
                 };
 
                 var includeProject = MessageBox.Show(
@@ -7543,7 +7559,15 @@ namespace ExpertNormCAD
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
                     ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
-                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
+                    ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
+                    ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
+                    ["Ground_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Ground", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["AboveGround_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "AboveGround", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["Unknown_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Unknown", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["DTM_TIN_вершин"] = (_projectSurfaceModel.DtmTin?.Points.Count ?? 0).ToString(),
+                    ["DTM_TIN_треугольников"] = (_projectSurfaceModel.DtmTin?.TriangleCount ?? 0).ToString(),
+                    ["DSM_TIN_вершин"] = (_projectSurfaceModel.DsmTin?.Points.Count ?? 0).ToString(),
+                    ["DSM_TIN_треугольников"] = (_projectSurfaceModel.DsmTin?.TriangleCount ?? 0).ToString()
                 };
                 string outDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs");
                 string mdFile = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
