@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -336,8 +337,8 @@ namespace ExpertNormCAD.Engines
             {
                 var tank = new Rectangle { Width = 13, Height = 15, Stroke = stroke, Fill = fill, StrokeThickness = 1.5 };
                 Canvas.SetLeft(tank, 7.5); Canvas.SetTop(tank, 8); c.Children.Add(tank);
-                c.Children.Add(new Ellipse { Width = 13, Height = 4, Stroke = stroke, Fill = fill, StrokeThickness = 1.2, Margin = new Thickness(0) });
-                Canvas.SetLeft(c.Children[^1], 7.5); Canvas.SetTop(c.Children[^1], 6);
+                var tankCap = new Ellipse { Width = 13, Height = 4, Stroke = stroke, Fill = fill, StrokeThickness = 1.2 };
+                Canvas.SetLeft(tankCap, 7.5); Canvas.SetTop(tankCap, 6); c.Children.Add(tankCap);
                 Line(9, 23, 9, 25); Line(19, 23, 19, 25);
             }
             else if (code == "93100030")
