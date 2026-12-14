@@ -2921,6 +2921,11 @@ namespace ExpertNormCAD
             _project.CadEntities.Clear();
             _project.CadEntities.AddRange(loaded.CadEntities);
 
+            // Restore the classified survey observations as well as CAD geometry.
+            // These are the persisted inputs required to reconstruct DTM/DSM on reopen.
+            _project.SurfaceObservations.Clear();
+            _project.SurfaceObservations.AddRange(loaded.SurfaceObservations);
+
             _project.TextLabels.Clear();
             _project.TextLabels.AddRange(loaded.TextLabels);
 
@@ -2977,6 +2982,8 @@ namespace ExpertNormCAD
             RefreshAllViews();
             TxtStatus.Text = $"Открыт проект «{_project.ProjectName}» (объектов: {_project.CadEntities.Count}, подписей: {_project.TextLabels.Count}, смет: {_project.EstimateItems.Count}).";
 
+            // Rebuild derived 3D surfaces from persisted, classified observations in the background.
+            _ = RestoreLoadedSurfaceModelAsync();
             _ = AutoPopulateMatchedMaterialsForProjectAsync();
         }
 
