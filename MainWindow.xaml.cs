@@ -2982,6 +2982,10 @@ namespace ExpertNormCAD
             _project.SnowLoadKPa = loaded.SnowLoadKPa;
             _project.WindPressureKPa = loaded.WindPressureKPa;
             _project.ServerSyncFolder = loaded.ServerSyncFolder;
+            _project.Is3DViewMode = loaded.Is3DViewMode;
+            _project.VerticalExaggeration3D = loaded.VerticalExaggeration3D;
+            if (BtnToggle3D != null) BtnToggle3D.Content = _project.Is3DViewMode ? "3D: ВКЛ" : "3D: ВЫКЛ";
+            if (Toolbar3D != null) Toolbar3D.Visibility = _project.Is3DViewMode ? Visibility.Visible : Visibility.Collapsed;
             _project.SatelliteCalibrationShiftE = loaded.SatelliteCalibrationShiftE;
             _project.SatelliteCalibrationShiftN = loaded.SatelliteCalibrationShiftN;
             // В активном сеансе преобразование координат использует сдвиг открытого проекта.
