@@ -18,6 +18,12 @@ namespace ExpertNormCAD.Engines
     {
         public sealed class QuarterBuildReport
         {
+            public int RasterContoursApplied;
+            public int ParallelEdgesRestored;
+            public int StormOutletsLinked;
+            public int CurbJunctionsSnapped;
+            public int CoveragesStretched;
+            public int StairsAttached;
             public int SatelliteRoadsDetected;
             public int SatelliteVegetationDetected;
             public int BuildingsRegularized;
@@ -33,7 +39,12 @@ namespace ExpertNormCAD.Engines
                     : string.Empty;
 
                 return $"Сборка квартала по правилам ГОСТ и космоснимку завершена:\n" +
-                       $"• Распознано дорожных полотен (Космос + пикеты): {SatelliteRoadsDetected}\n" +
+                       $"• Принятых растровых контуров, перенесённых на OTXF/рабочие слои: {RasterContoursApplied}\n" +
+                       $"• Восстановлено параллельных граней ливнёвки/стенок: {ParallelEdgesRestored}\n" +
+                       $"• Связано дождеприёмников с колодцами: {StormOutletsLinked}\n" +
+                       $"• Согласовано примыканий бордюров: {CurbJunctionsSnapped}\n" +
+                       $"• Подтянуто покрытий к границам: {CoveragesStretched}; лестниц: {StairsAttached}\n" +
+                       $"• Распознано дорожных полотен (Космос + пикеты): {SatelliteRoadsDetected}\n"
                        $"• Выделено контуров растительности/газонов по космосу: {SatelliteVegetationDetected}\n" +
                        $"• Выровнено контуров зданий (90°, замкнуто): {BuildingsRegularized}\n" +
                        $"• Привязано концов сетей к люкам/колодцам: {NetworksSnappedToWells}\n" +
@@ -47,6 +58,11 @@ namespace ExpertNormCAD.Engines
         {
             var rep = new QuarterBuildReport();
             if (project == null) return rep;
+
+            // Включаем в городскую сборку только те пиксельные контуры, которые пользователь
+            // явно принял на предыдущих этапах. Сырые/временные маски не попадают в чертёж.
+            rep.RasterContoursApplied = UnderlayVisionGuideEngine.ApplyRasterContoursToSurveyPoints(
+                project, CameralVisionEngine.SurveyPoints);
 
             // Шаг 1. Автоматическая векторизация крыш/газонов с космоснимка ОТКЛЮЧЕНА:
             // она давала ложные гигантские контуры поверх крыш. Дороги и зелень оцифровываются вручную/по пикетам.
@@ -78,14 +94,19 @@ namespace ExpertNormCAD.Engines
             // Шаг 4. Коридорная геометрия — ТОЛЬКО узкие сооружения:
             //   лоток ливнёвки ЛИВН (ширина <= 0.45 м), подпорная стенка ПОД_СТ (толщина <= 1.2 м)
             //   и одиночные дождеприёмники (выпуск к колодцу). Бордюры БР не трогаются — лишних углов не будет.
-            ApplyCorridorAndObstacleRules(project);
+            var corridorResult = ApplyCorridorAndObstacleRules(project);
+            rep.ParallelEdgesRestored = corridorResult.ParallelEdgesRestored;
+            rep.StormOutletsLinked = corridorResult.StormOutletsLinked;
+            rep.CurbJunctionsSnapped = corridorResult.CurbJunctionsSnapped;
 
             // Шаг 5. Единое асфальтовое покрытие + проверка «зимнего пересорта» (дор.грун среди асф)
             var mixupWarnings = BuildUnifiedAsphaltAndCheckWinterMixups(project);
             rep.FieldCodeWarnings.AddRange(mixupWarnings);
 
             // Шаг 6. Примыкания: крыльца/лестницы — перпендикулярами к стене дома
-            SnapCoveragesAndStairsToBoundaries(project);
+            var attachmentResult = SnapCoveragesAndStairsToBoundaries(project);
+            rep.CoveragesStretched = attachmentResult.CoveragesStretched;
+            rep.StairsAttached = attachmentResult.StairsAttached;
 
             // Шаг 7. Правило ГОСТ: рельеф и горизонтали обрываются на контурах домов и дорожных покрытий
             rep.ReliefSegmentsClipped = CameralVisionEngine.ClipReliefLinesByBuildingsAndRoads(project);
