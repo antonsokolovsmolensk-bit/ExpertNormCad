@@ -92,11 +92,23 @@ namespace ExpertNormCAD
         private void CmbCamSatelliteProvider_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (CmbCamSatelliteProvider?.SelectedItem is not ComboBoxItem item ||
-                item.Tag is not string tag ||
-                !Enum.TryParse<SatelliteProvider>(tag, out var provider))
+                item.Tag is not string tag)
                 return;
-            GeoAndRasterEngine.CurrentProvider = provider;
-            GeoAndRasterEngine.IsSatelliteEnabled = true;
+
+            if (string.Equals(tag, "NONE", StringComparison.OrdinalIgnoreCase))
+            {
+                GeoAndRasterEngine.IsSatelliteEnabled = false;
+            }
+            else if (Enum.TryParse<SatelliteProvider>(tag, out var provider))
+            {
+                GeoAndRasterEngine.CurrentProvider = provider;
+                GeoAndRasterEngine.IsSatelliteEnabled = true;
+            }
+            else
+            {
+                return;
+            }
+
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
