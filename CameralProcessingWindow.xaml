@@ -368,6 +368,48 @@
                             MouseMove="CameralCanvas_MouseMove"
                             MouseUp="CameralCanvas_MouseUp"
                             MouseWheel="CameralCanvas_MouseWheel"/>
+
+            <!-- Friendly progress screen shown while background raster analysis safely owns the project collection. -->
+            <Grid x:Name="SatelliteBusyOverlay" Grid.Column="2" Visibility="Collapsed"
+                  Panel.ZIndex="20" Background="#F20B1220" IsHitTestVisible="True">
+                <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Width="390" MaxWidth="90%" Padding="28,24"
+                        Background="#FF17243A" BorderBrush="#38BDF8" BorderThickness="1.5"
+                        CornerRadius="18">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="🤖" FontSize="54" HorizontalAlignment="Center"
+                                   RenderTransformOrigin="0.5,0.5">
+                            <TextBlock.RenderTransform>
+                                <RotateTransform x:Name="SatelliteMascotRotate" Angle="0"/>
+                            </TextBlock.RenderTransform>
+                            <TextBlock.Triggers>
+                                <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+                                    <BeginStoryboard>
+                                        <Storyboard RepeatBehavior="Forever">
+                                            <DoubleAnimation Storyboard.TargetName="SatelliteMascotRotate"
+                                                             Storyboard.TargetProperty="Angle"
+                                                             From="-12" To="12" Duration="0:0:0.65"
+                                                             AutoReverse="True"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </EventTrigger>
+                            </TextBlock.Triggers>
+                        </TextBlock>
+                        <TextBlock Text="Спутниковое зрение работает"
+                                   FontSize="18" FontWeight="SemiBold" Foreground="#F8FAFC"
+                                   HorizontalAlignment="Center" Margin="0,12,0,6"/>
+                        <TextBlock x:Name="TxtSatelliteBusyStatus"
+                                   Text="Анализирую мозаику и ищу контуры…"
+                                   FontSize="12" Foreground="#BAE6FD" TextWrapping="Wrap"
+                                   TextAlignment="Center" Margin="0,0,0,16"/>
+                        <ProgressBar Width="280" Height="9" IsIndeterminate="True"
+                                     Foreground="#38BDF8" Background="#26364D"/>
+                        <TextBlock Text="Это может занять время — исходные точки и геометрия сохраняются."
+                                   FontSize="10" Foreground="#94A3B8"
+                                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- Нижняя Легенда OBJ (отдельная строка) -->
