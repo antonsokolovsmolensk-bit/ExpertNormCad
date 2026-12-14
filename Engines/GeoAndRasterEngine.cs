@@ -473,9 +473,14 @@ namespace ExpertNormCAD.Engines
             // уже начатый запрос не должен положить тайл другого провайдера в текущий кэш.
             var provider = CurrentProvider;
             var baseProvider = BaseProvider(provider);
-            string providerFolder = Path.Combine(TileCacheFolder, provider.ToString());
+            // Для Planetary Computer новая дата/область создаёт другую мозаику.
+            // Разделяем кэш по шаблону, чтобы старые тайлы не выдавались за новый снимок.
+            string cacheVariant = provider == SatelliteProvider.PlanetaryComputer
+                ? "_" + Math.Abs((AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate ?? string.Empty).GetHashCode()).ToString("X8")
+                : string.Empty;
+            string providerFolder = Path.Combine(TileCacheFolder, provider + cacheVariant);
             Directory.CreateDirectory(providerFolder);
-            string key = $"{provider}{z}{x}_{y}";
+            string key = $"{provider}{cacheVariant}{z}{x}_{y}";
             if (BitmapCache.TryGetValue(key, out var cached) && cached != null) return cached;
 
             // Новые тайлы сохраняются как PNG (именно в PNG они кодируются ниже).
