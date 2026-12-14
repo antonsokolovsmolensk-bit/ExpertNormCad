@@ -31,6 +31,12 @@ namespace ExpertNormCAD.Engines
         public string DefaultSemantics { get; set; } = "";
         public string CatalogOrigin { get; set; } = "Внутренний идентификатор каталога ExpertNormCAD; нормативный номер не подтверждён";
         public string NormativeSymbolNumber { get; set; } = "";
+        public string NormativeStatus { get; set; } = "Unverified";
+        public string NormativeReference { get; set; } = "";
+        public string NormativeScaleTag { get; set; } = "";
+        public string DxfLayerName { get; set; } = "";
+        public string MapInfoLayerName { get; set; } = "";
+        public Dictionary<string, string> ExternalCodeMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public int UsageCount { get; set; }
 
         public string DisplayLabel => $"{Code} · {Name}";
@@ -228,6 +234,15 @@ namespace ExpertNormCAD.Engines
         {
             if (string.IsNullOrWhiteSpace(code)) return null;
             return _catalog.FirstOrDefault(x => string.Equals(x.Code, code.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Точное сопоставление внешнего кода по явно заданной системе кодирования; без эвристик.</summary>
+        public static ObjClassifierItem? FindByExternalCode(string? externalCode, string? codeSystem)
+        {
+            if (string.IsNullOrWhiteSpace(externalCode) || string.IsNullOrWhiteSpace(codeSystem)) return null;
+            var matches = _catalog.Where(item => item.ExternalCodeMappings.TryGetValue(codeSystem.Trim(), out var value) &&
+                string.Equals(value, externalCode.Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            return matches.Count == 1 ? matches[0] : null;
         }
 
         public static void MarkUsed(ObjClassifierItem? item)
