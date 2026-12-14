@@ -85,7 +85,7 @@ jobs:
           retention-days: 14
 
       - name: Publish control build (prerelease)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && hashFiles('Core/license-public-key.pem') != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: control-${{ github.run_number }}
