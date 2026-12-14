@@ -1,6 +1,7 @@
 name: Publish ExpertNormCAD update
 on:
   push:
+    branches: [feature/cmm-integrated-dtm-dsm]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
@@ -13,7 +14,7 @@ permissions:
   contents: write
 jobs:
   publish:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && contains(github.event.head_commit.message, 'release:'))
     runs-on: windows-latest
     steps:
       - name: Checkout tested commit
@@ -29,7 +30,12 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_TYPE -eq "tag") { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
-          else { $version = "${{ inputs.release_version }}" }
+          elseif ("${{ github.event_name }}" -eq "workflow_dispatch") { $version = "${{ inputs.release_version }}" }
+          else {
+            $releaseMessage = "${{ github.event.head_commit.message }}"
+            if ($releaseMessage -match 'release:(\d+\.\d+\.\d+)') { $version = $Matches[1] }
+            else { throw "Release commit message must contain release:x.y.z." }
+          }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Publish self-contained Windows package and delta
         shell: pwsh
