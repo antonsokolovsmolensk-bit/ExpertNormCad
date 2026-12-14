@@ -302,7 +302,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftCameralSidebarCol" Width="280" MinWidth="180"/>
                 <ColumnDefinition Width="8"/>
-                <ColumnDefinition x:Name="RightCameralCanvasCol" Width="*" MinWidth="180" MaxWidth="520"/>
+                <ColumnDefinition x:Name="RightCameralCanvasCol" Width="*" MinWidth="360"/>
             </Grid.ColumnDefinitions>
 
             <Border x:Name="BdPhotoSidebar" Grid.Column="0" Background="#161A22" BorderBrush="#2D3748" BorderThickness="0,0,1,0" Padding="8">
