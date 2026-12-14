@@ -217,7 +217,7 @@ namespace ExpertNormCAD.Engines
                     if (!IsValidCoord(p.X, p.Y)) continue;
 
                     double z = (ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0])) ? ent.PointZ[0] : 0.0;
-                    bool zKnown = ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0]);
+                    bool zKnown = ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0]) && (ent.PointZIsExplicit.Count == 0 || ent.PointZIsExplicit[0]);
                     EmitGostPointToDxf(AddPair, layer, aci, widthM, p.X, p.Y, z, obj?.Code ?? "", scaleK, inv, ent, zKnown);
                     exportedCount++;
                     continue;
@@ -229,7 +229,7 @@ namespace ExpertNormCAD.Engines
                 {
                     var pt = ent.Points[i];
                     if (!IsValidCoord(pt.X, pt.Y)) continue;
-                    bool zKnown = i < ent.PointZ.Count && double.IsFinite(ent.PointZ[i]);
+                    bool zKnown = i < ent.PointZ.Count && double.IsFinite(ent.PointZ[i]) && (i >= ent.PointZIsExplicit.Count || ent.PointZIsExplicit[i]);
                     double z = zKnown ? ent.PointZ[i] : 0.0;
                     validPts.Add((pt.X, pt.Y, z));
                     validZMask.Add(zKnown);
