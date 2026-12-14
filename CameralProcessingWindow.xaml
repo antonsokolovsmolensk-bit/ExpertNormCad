@@ -91,9 +91,9 @@
                 <TabControl Background="Transparent" BorderThickness="0">
                     <TabItem Header="1. Объект">
                         <WrapPanel Margin="2,4,2,2">
-                            <Button x:Name="BtnToolSelect" Content="↖ Выбор" Click="BtnToolSelect_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolPolyline" Content="╱ Полилиния (new)" Click="BtnToolPolyline_Click" Background="#2563EB" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolPolygon" Content="⬠ Полигон (+fill)" Click="BtnToolPolygon_Click" Background="#2563EB" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolSelect" Content="↖ Выбор" Click="BtnToolSelect_Click" Background="#2563EB" ToolTip="Активный режим по умолчанию: выбрать объект и посмотреть его сведения; ничего не рисует" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolPolyline" Content="╱ Полилиния (new)" Click="BtnToolPolyline_Click" Background="#334155" ToolTip="Включает рисование линии; до явного нажатия точки только выбираются" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolPolygon" Content="⬠ Полигон (+fill)" Click="BtnToolPolygon_Click" Background="#334155" ToolTip="Включает рисование замкнутого контура; до явного нажатия точки только выбираются" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnToolRect90" Content="▭ Дом 90°" Click="BtnToolRect90_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnToolPoint" Content="📍 Точечный знак" Click="BtnToolPoint_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnToolSnap" Content="🧲 Стыковать разрыв (JOIN)" Click="BtnToolSnap_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
