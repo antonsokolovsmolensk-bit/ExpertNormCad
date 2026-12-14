@@ -427,6 +427,9 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="Bing Спутник" Tag="BingSatellite"/>
                                         <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
+                                        <ComboBoxItem Content="MapTiler Спутник" Tag="MapTilerSatellite"/>
+                                        <ComboBoxItem Content="Planetary Computer / Sentinel-2" Tag="PlanetaryComputer"/>
+                                        <ComboBoxItem Content="Свой XYZ-источник" Tag="CustomXYZ"/>
                                     </ComboBox>
                                     <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
                                     <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
