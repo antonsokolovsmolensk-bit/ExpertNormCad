@@ -38,9 +38,10 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.version.outputs.version }}"
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$version -p:AssemblyVersion="$version.0" -p:FileVersion="$version.0" --output publish
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$version -p:EnablePaddleOcr=false -p:AssemblyVersion="$($version).0" -p:FileVersion="$($version).0" -p:InformationalVersion="$version" --output publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in publish." }
+          Get-ChildItem "publish" -Recurse -Filter "*.pdb" | Remove-Item -Force
           Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_Update.zip" -CompressionLevel Optimal
 
           $current = @{}
