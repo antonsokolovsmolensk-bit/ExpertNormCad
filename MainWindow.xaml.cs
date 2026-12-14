@@ -10008,7 +10008,13 @@ namespace ExpertNormCAD
                 if (_project.Is3DViewMode && _view3DMode == "Surface") continue;
                 if (_project.Is3DViewMode && isBuilding) continue;
 
-                if (!ent.IsEngineeringNetwork && !ent.IsProposedOptimization && ent != _selectedEntity && ++drawnCount > maxRenderEntities)
+                // Временные контуры машинного зрения должны отображаться даже в проектах
+                // с сотнями тысяч CAD-объектов: общий лимит обычной геометрии не применяется к ним.
+                bool isRasterGuideCandidate =
+                    string.Equals(ent.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                    string.Equals(ent.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal);
+                if (!ent.IsEngineeringNetwork && !ent.IsProposedOptimization &&
+                    ent != _selectedEntity && !isRasterGuideCandidate && ++drawnCount > maxRenderEntities)
                     continue;
 
                 SKColor strokeColor = ent == _selectedEntity ? SKColors.White : GetPdfStandardNetworkColor(ent);
