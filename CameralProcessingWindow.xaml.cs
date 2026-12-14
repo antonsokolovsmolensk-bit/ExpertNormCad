@@ -1488,6 +1488,26 @@ namespace ExpertNormCAD
                 : "Режим «Весь трек»: ЛКМ по любой точке съёмки, затем ЛКМ по месту — сдвинется вся съёмка объекта.";
         }
 
+        private static bool IsPointInsideFilledEntity(CadPolylineEntity entity, double x, double y)
+        {
+            bool inside = false;
+            var pts = entity.Points;
+            int count = pts.Count;
+            if (count > 1 && Math.Abs(pts[0].X - pts[count - 1].X) < 1e-8 &&
+                Math.Abs(pts[0].Y - pts[count - 1].Y) < 1e-8) count--;
+            if (count < 3) return false;
+
+            for (int i = 0, j = count - 1; i < count; j = i++)
+            {
+                var a = pts[i];
+                var b = pts[j];
+                bool crosses = ((a.Y > y) != (b.Y > y)) &&
+                    (x < (b.X - a.X) * (y - a.Y) / ((b.Y - a.Y) == 0 ? 1e-20 : (b.Y - a.Y)) + a.X);
+                if (crosses) inside = !inside;
+            }
+            return inside;
+        }
+
         private void CameralCanvas_MouseDown(object sender, MouseButtonEventArgs e)
         {
             _lastTrackClickCount = e.ClickCount;
@@ -1645,8 +1665,29 @@ namespace ExpertNormCAD
                     return;
                 }
             }
-            // Завершение карандаша / прямоугольника / окружности — до проверки «это клик или протяжка»
+            // Dedicated pick mode: select an already filled vegetation polygon by clicking inside it.
             double mwx = (pos.X - _panX) / _zoom, mwy = -(pos.Y - _panY) / _zoom;
+            if (e.ChangedButton == MouseButton.Left && _geometryPickMode)
+            {
+                var pickedFill = _project.CadEntities.LastOrDefault(ent =>
+                    ent.IsVisible && ent.Points.Count >= 4 &&
+                    !VegetationBoundaryEngine.IsProtectedVegetation(ent) &&
+                    IsVegetationSourceContour(ent) && IsPointInsideFilledEntity(ent, mwx, mwy));
+                _geometryPickMode = false;
+                if (pickedFill != null)
+                {
+                    _selectedEnt = pickedFill;
+                    TxtCameralStatus.Text = $"Выбрана залитая геометрия: {pickedFill.LayerName} / {pickedFill.Material}. Теперь нажмите «Очистить и замкнуть».";
+                }
+                else
+                {
+                    TxtCameralStatus.Text = "В этой точке не найден залитый контур растительности. Повторите выбор внутри заливки.";
+                }
+                CameralCanvas.InvalidateVisual();
+                return;
+            }
+
+            // Завершение карандаша / прямоугольника / окружности — до проверки «это клик или протяжка»
             if (HandleMetricToolMouseUp(mwx, mwy, e.ChangedButton)) return;
 
             bool isClick = Math.Sqrt(Math.Pow(pos.X - _mouseDown.X, 2) + Math.Pow(pos.Y - _mouseDown.Y, 2)) < 5.0;
