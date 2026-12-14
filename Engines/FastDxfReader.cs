@@ -59,6 +59,7 @@ namespace ExpertNormCAD.Engines
                 var (netType, isEng) = classify(layer);
                 var poly = new CadPolylineEntity
                 {
+                    IsSurveyPoint = isPoint,
                     HandleId = $"DXF_{count + 1}",
                     LayerName = layer,
                     SourceFileName = fileName,
