@@ -219,17 +219,17 @@ namespace ExpertNormCAD
         {
             _selectedObjItem = item;
             _isProjectDesignActive = isProjectDesign;
-            ActivateTool("NewObj");
-            _floatingPalette?.SetActiveToolHighlight("NewObj");
+
+            // Выбор условного знака не должен сам запускать черчение.
+            // Пользователь отдельно включает инструмент «New» после выбора кода.
+            ActivateTool("Select");
+            _floatingPalette?.SetActiveToolHighlight("Select");
 
             string layer = isProjectDesign ? $"{item.LayerName}_Проект" : item.LayerName;
-
-            TxtCameralStatus.Text = $"Рисование [{item.Code} · {item.Name}] → слой [{layer}]";
+            TxtCameralStatus.Text = $"Код выбран [{item.Code} · {item.Name}] → слой [{layer}]. Для начала рисования отдельно включите «New».";
 
             if (TxtStepHint != null)
-                TxtStepHint.Text = isProjectDesign
-                    ? $"ПРОЕКТ (СП): [{item.Code} · {item.Name}] → проектный слой [{layer}]"
-                    : $"Рисование [{item.Code} · {item.Name}] → слой ГОСТ [{layer}]";
+                TxtStepHint.Text = $"Выбран знак [{item.Code} · {item.Name}]. Сейчас активен режим «Выбор»: щелчок по карте показывает объект, ничего не рисует.";
         }
 
         private void BtnExportGostDirect_Click(object sender, RoutedEventArgs e)
@@ -756,6 +756,7 @@ namespace ExpertNormCAD
             _isPointSignMode = false;
             _isRadiusDotMode = false;
             _isRadiusDeleteMode = false;
+            _isPolygonMode = false;
             _photoSnapStep = 0;
 
             _draftPoints.Clear();
