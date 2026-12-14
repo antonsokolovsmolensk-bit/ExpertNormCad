@@ -87,7 +87,10 @@ namespace ExpertNormCAD
                     {
                         MinimumDetachedAreaSquareMeters = 5.0,
                         MainMassAreaSquareMeters = 50.0,
-                        MinimumInternalFragmentAreaSquareMeters = 10.0,
+                        MinimumInternalFragmentAreaSquareMeters = 5.0,
+                        MaximumGapBridgeMeters = 10.0,
+                        MinimumBridgeMassAreaSquareMeters = 50.0,
+                        BridgeConnectorWidthMeters = 0.05,
                         SimplificationToleranceMeters = 0.03
                     });
 
