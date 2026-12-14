@@ -14,16 +14,17 @@ on:
       - main
       - feature/robust-satellite-vectorization
       - feature/private-diagnostics-upload
+      - feature/cmm-integrated-dtm-dsm
   workflow_dispatch:
     inputs:
       release_version:
-        description: "Версия релиза без префикса v (например, 1.09.0)"
+        description: "Версия релиза без префикса v (например, 1.10.13)"
         required: true
-        default: "1.09.0"
+        default: "1.10.13"
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -35,6 +36,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set build version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
+          elseif ("${{ github.event_name }}" -eq "workflow_dispatch") { $version = "${{ inputs.release_version }}" }
+          else { $version = "1.10.${{ github.run_number }}" }
+          "BUILD_VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -66,12 +75,13 @@ jobs:
         run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
       - name: Build standard edition
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09.0
+        shell: pwsh
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:InformationalVersion="$env:BUILD_VERSION"
 
       - name: Publish standard edition
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09.0
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:InformationalVersion="$env:BUILD_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -85,7 +95,7 @@ jobs:
         run: |
           dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=1.09.0 -p:AssemblyVersion=1.9.0.0 -p:FileVersion=1.9.0.0 -p:InformationalVersion=1.09.0
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-ocr -p:EnablePaddleOcr=true -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:InformationalVersion="$env:BUILD_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-ocr/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in optional OCR package." }
           Get-ChildItem "publish-ocr" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -117,30 +127,3 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish control build (prerelease)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && hashFiles('Core/license-public-key.pem') != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: control-${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: ExpertNormCAD контрольная сборка #${{ github.run_number }}
-          prerelease: true
-          generate_release_notes: true
-          files: |
-            ExpertNormCAD-Standard-win-x64.zip
-            ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
-
-      - name: Publish GitHub Release
-        if: hashFiles('Core/license-public-key.pem') != '' && ((github.event_name == 'workflow_dispatch' && inputs.release_version != '') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && contains(github.event.head_commit.message, 'release:')))
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.release_version) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || 'v1.09.0' }}
-          target_commitish: ${{ github.sha }}
-          name: ExpertNormCAD ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.09.0' }}
-          prerelease: false
-          generate_release_notes: true
-          overwrite_files: true
-          files: |
-            ExpertNormCAD-Standard-win-x64.zip
-            ExpertNormCAD_Update.zip
-            ExpertNormCAD-Optional-PaddleOCR-win-x64.zip
