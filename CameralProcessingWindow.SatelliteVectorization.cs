@@ -73,6 +73,8 @@ namespace ExpertNormCAD
         {
             _satelliteBoundaryDrawMode = !_satelliteBoundaryDrawMode;
             _satelliteBoundaryFirstCorner = null;
+            _satelliteBoundaryCurrentCorner = null;
+            CameralCanvas?.InvalidateVisual();
             BtnCamSetSatelliteBoundary.Content = _satelliteBoundaryDrawMode
                 ? "1) Укажите угол…"
                 : (_project.ProjectBoundaryPolygon.Count >= 3 ? "▭ Область задана ✓" : "▭ Обвести область");
