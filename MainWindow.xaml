@@ -253,6 +253,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnOpenFiles" Content="+ Файлы" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFiles_Click"/>
                     <Button x:Name="BtnWorkflowNavigator" Content="🧭" Background="#0F766E" Foreground="White" FontWeight="Bold" Padding="3,2" Margin="0,2,4,2" Click="BtnWorkflowNavigator_Click"
                             ToolTip="Навигатор по этапам работы (пошаговый маршрут проекта)" Width="22" Height="22"/>
+                    <Button x:Name="BtnTrainingGuide" Content="🎓 Обучение" Background="#155E75" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
+                            Click="BtnTrainingGuide_Click" ToolTip="Ознакомительный курс: назначение инструментов, пошаговая работа, схемы и контроль результата"/>
                     <Button x:Name="BtnRunAudit" Content="Аудит" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" Click="BtnRunAudit_Click"/>
                     <Button x:Name="BtnObjectWizard" Content="🧾 По ТЗ" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разобрать ТЗ и посчитать смету ПИР" Click="BtnObjectWizard_Click"/>
                     <Button x:Name="BtnNormLibrary" Content="📚 Нормативы" Background="#0E7490" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Справочник СП и ГОСТ + пакет ПД" Click="BtnNormLibrary_Click"/>
