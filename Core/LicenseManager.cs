@@ -67,6 +67,25 @@ namespace ExpertNormCAD.Core
 
         public static bool IsActivated => ValidateKey(GetHardwareId(), SavedKey);
 
+        /// <summary>Дата окончания действующей лицензии (UTC); null, если лицензия не подтверждена.</summary>
+        public static DateTimeOffset? GetLicenseExpiryUtc()
+        {
+            string token = SavedKey;
+            if (!ValidateKey(GetHardwareId(), token)) return null;
+
+            try
+            {
+                string[] parts = token.Trim().Split('.');
+                if (parts.Length != 2) return null;
+                LicensePayload? payload = JsonSerializer.Deserialize<LicensePayload>(FromBase64Url(parts[0]));
+                return payload?.ExpiresUtc;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         /// <summary>Короткий код оборудования для передачи администратору.</summary>
         public static string GetHardwareId()
         {
