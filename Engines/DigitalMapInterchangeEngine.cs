@@ -41,7 +41,7 @@ namespace ExpertNormCAD.Engines
             mif.WriteLine("Delimiter \",\"");
             mif.WriteLine("CoordSys " + (string.IsNullOrWhiteSpace(project.MapInfoCoordSys)
                 ? "NonEarth Units \"m\"" : project.MapInfoCoordSys.Trim()));
-            mif.WriteLine("Columns 19");
+            mif.WriteLine("Columns 21");
             mif.WriteLine("  EN_ID Char(64)");
             mif.WriteLine("  EN_CODE Char(32)");
             mif.WriteLine("  EN_NAME Char(254)");
@@ -61,6 +61,8 @@ namespace ExpertNormCAD.Engines
             mif.WriteLine("  EN_NORM_SRC Char(254)");
             mif.WriteLine("  EN_VDATUM Char(128)");
             mif.WriteLine("  EN_SOURCE_LAYER Char(254)");
+            mif.WriteLine("  EN_TEXT_H Float");
+            mif.WriteLine("  EN_TEXT_ROT Float");
             mif.WriteLine("Data");
 
             int count = 0;
@@ -120,8 +122,9 @@ namespace ExpertNormCAD.Engines
             {
                 mif.WriteLine($"Text \"{MifEscape(t.Text)}\" {F(t.X)} {F(t.Y)} {F(t.X)} {F(t.Y)}");
                 mif.WriteLine("  Font (\"Arial\", 0, 10, 0)");
+                mif.WriteLine("  Angle " + F(t.RotationDeg));
                 WriteMid(mid, "TXT_" + count.ToString(inv), "99100010", "Подпись", t.LayerName,
-                    t.Text, "", "Existing", "", F(t.Z), "", "", "", t.SourceFile, "", "", "", "", project.VerticalCoordinateSystem, t.LayerName);
+                    t.Text, "", "Existing", "", F(t.Z), "", "", "", t.SourceFile, "", "", "", "", project.VerticalCoordinateSystem, t.LayerName, F(t.Height), F(t.RotationDeg));
                 count++;
             }
 
@@ -228,10 +231,14 @@ namespace ExpertNormCAD.Engines
                 }
                 if (f.Kind == "Text")
                 {
+                    double.TryParse(Get("EN_ZS"), NumberStyles.Float, CultureInfo.InvariantCulture, out double textZ);
+                    double.TryParse(Get("EN_TEXT_H"), NumberStyles.Float, CultureInfo.InvariantCulture, out double textHeight);
+                    double.TryParse(Get("EN_TEXT_ROT"), NumberStyles.Float, CultureInfo.InvariantCulture, out double textRotation);
                     project.TextLabels.Add(new CadTextLabel
                     {
                         Text = string.IsNullOrWhiteSpace(Get("EN_BLOCK")) ? f.Text : Get("EN_BLOCK"),
-                        X = f.X, Y = f.Y, LayerName = Get("EN_LAYER"), SourceFile = Path.GetFileName(mifPath)
+                        X = f.X, Y = f.Y, Z = textZ, Height = textHeight, RotationDeg = textRotation,
+                        LayerName = Get("EN_LAYER"), SourceFile = Path.GetFileName(mifPath)
                     });
                     added++;
                     continue;
@@ -341,6 +348,10 @@ namespace ExpertNormCAD.Engines
                     new XElement("Sources", project.SourceFiles.Select(src =>
                         new XElement("Source", new XAttribute("name", src.FileName), new XAttribute("format", src.FormatType),
                             new XAttribute("included", src.IsIncluded), src.Summary))),
+                    new XElement("ClassifierMappings", project.CadEntities.Select(e => e.Material).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.OrdinalIgnoreCase).Select(code => FindCatalogItem(code)).Where(item => item != null).Select(item =>
+                        new XElement("ObjectClass", new XAttribute("internalCode", item!.Code), new XAttribute("normativeStatus", item.NormativeStatus),
+                            new XElement("Name", item.Name), new XElement("NormativeSymbolNumber", item.NormativeSymbolNumber),
+                            new XElement("NormativeReference", item.NormativeReference), new XElement("CatalogOrigin", item.CatalogOrigin)))),
                     new XElement("QualityCheck", warnings.Select(w => new XElement("Warning", w)))));
             doc.Save(path);
         }
@@ -353,7 +364,7 @@ namespace ExpertNormCAD.Engines
         private static string F(double v) => double.IsFinite(v) ? v.ToString("0.########", CultureInfo.InvariantCulture) : "";
 
         private static void WriteMid(StreamWriter w, params string[] fields)
-            => w.WriteLine(string.Join(",", fields.Select((v, i) => i is 9 or 10 or 11
+            => w.WriteLine(string.Join(",", fields.Select((v, i) => i is 9 or 10 or 11 or 19 or 20
                 ? (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ? F(n) : "")
                 : "\"" + (v ?? "").Replace("\"", "\"\"") + "\"")));
 
