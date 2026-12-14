@@ -5945,6 +5945,12 @@ namespace ExpertNormCAD
             }
         }
 
+        private void BtnOpenNormativeMappings_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new NormativeMappingWindow(this);
+            window.ShowDialog();
+        }
+
         private void BtnExportMapInfo_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Microsoft.Win32.SaveFileDialog
