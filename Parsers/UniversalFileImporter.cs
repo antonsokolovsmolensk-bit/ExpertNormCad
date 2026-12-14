@@ -1006,78 +1006,9 @@ namespace ExpertNormCAD.Parsers
 
         private static void ImportMapInfoMifFile(string path, UnifiedProjectModel project)
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            string[] lines = File.ReadAllLines(path, Encoding.GetEncoding(1251));
-            string layerBaseName = Path.GetFileNameWithoutExtension(path);
-            var (detectedType, isEng) = ClassifyLayer(layerBaseName);
-            int added = 0;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string line = lines[i].Trim();
-                if (line.StartsWith("Line ", StringComparison.OrdinalIgnoreCase))
-                {
-                    var nums = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (nums.Length >= 5)
-                    {
-                        var poly = new CadPolylineEntity
-                        {
-                            HandleId = $"MIF_{added + 1}",
-                            LayerName = layerBaseName,
-                            NetworkType = detectedType,
-                            IsEngineeringNetwork = isEng,
-                            BalanceHolder = DetectHolderByNetwork(detectedType)
-                        };
-                        poly.Points.Add((ParseDoubleSafe(nums.ElementAt(1)), ParseDoubleSafe(nums.ElementAt(2))));
-                        poly.Points.Add((ParseDoubleSafe(nums.ElementAt(3)), ParseDoubleSafe(nums.ElementAt(4))));
-                        project.CadEntities.Add(poly);
-                        added++;
-                    }
-                }
-                else if (line.StartsWith("Pline", StringComparison.OrdinalIgnoreCase))
-                {
-                    var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                    int vertexCount = 0;
-                    if (parts.Length >= 2 && int.TryParse(parts.ElementAt(1), out int vc))
-                        vertexCount = vc;
-                    else if (i + 1 < lines.Length && int.TryParse(lines[i + 1].Trim(), out int vcNext))
-                    {
-                        vertexCount = vcNext;
-                        i++;
-                    }
-                    if (vertexCount >= 2)
-                    {
-                        var poly = new CadPolylineEntity
-                        {
-                            HandleId = $"MIF_{added + 1}",
-                            LayerName = layerBaseName,
-                            NetworkType = detectedType,
-                            IsEngineeringNetwork = isEng,
-                            BalanceHolder = DetectHolderByNetwork(detectedType)
-                        };
-                        for (int k = 0; k < vertexCount && i + 1 < lines.Length; k++)
-                        {
-                            i++;
-                            var coords = lines[i].Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                            if (coords.Length >= 2)
-                                poly.Points.Add((ParseDoubleSafe(coords.ElementAt(0)), ParseDoubleSafe(coords.ElementAt(1))));
-                        }
-                        if (poly.Points.Count >= 2)
-                        {
-                            project.CadEntities.Add(poly);
-                            added++;
-                        }
-                    }
-                }
-            }
-            project.SourceFiles.Add(new LoadedSourceFile
-            {
-                FilePath = path,
-                FileName = Path.GetFileName(path),
-                FormatType = "MapInfo MIF",
-                DetectedDiscipline = $"ГИС MapInfo ({detectedType})",
-                Summary = $"Загружено объектов из MapInfo: {added}"
-            });
+            Engines.DigitalMapInterchangeEngine.ImportMapInfo(path, project);
         }
+
         private sealed class PdfCachePayload
         {
             public PdfCachePayload() { }
