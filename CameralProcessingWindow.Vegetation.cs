@@ -95,6 +95,7 @@ namespace ExpertNormCAD
                 Status = status
             });
             SessionBlackBoxLogger.Log("Бортовой журнал", $"{section}: {status}. {result}");
+            _onProjectUpdated?.Invoke();
         }
 
         private void RecordGeometryFlightJournal(string section, string goal, string result, string nextStep, string status)
@@ -111,6 +112,7 @@ namespace ExpertNormCAD
                 Status = status
             });
             SessionBlackBoxLogger.Log("Бортовой журнал", $"{section}: {status}. {result}");
+            _onProjectUpdated?.Invoke();
         }
 
         private void BtnSelectGeometry_Click(object sender, RoutedEventArgs e)
