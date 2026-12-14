@@ -350,6 +350,10 @@ namespace ExpertNormCAD.Engines
             add(1000, "EN_FIELD=" + Clip(entity.FieldSemantics));
             add(1000, "EN_STATUS=" + entity.WorkStatus.ToString());
             add(1000, "EN_HOLDER=" + Clip(entity.BalanceHolder));
+            add(1000, "EN_EXT_CODE=" + Clip(entity.ExternalCode));
+            add(1000, "EN_CODE_SYS=" + Clip(entity.ExternalCodeSystem));
+            add(1000, "EN_NORM=" + Clip(entity.NormativeSymbolNumber));
+            add(1000, "EN_NORM_SRC=" + Clip(entity.NormativeSource));
             add(1000, "EN_Z_MASK=" + Clip(zMask));
         }
 
