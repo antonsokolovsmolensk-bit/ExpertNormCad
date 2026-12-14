@@ -297,8 +297,8 @@
         <!-- Основная рабочая область -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftCameralSidebarCol" Width="320" MinWidth="220" MaxWidth="620"/>
-                <ColumnDefinition Width="4"/>
+                <ColumnDefinition x:Name="LeftCameralSidebarCol" Width="280" MinWidth="180" MaxWidth="520"/>
+                <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
@@ -349,8 +349,9 @@
                 </DockPanel>
             </Border>
 
-            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                          Background="#1E293B" Cursor="SizeWE" ToolTip="Потяните влево/вправо для изменения ширины панели"/>
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="#2563EB" Cursor="SizeWE" ShowsPreview="False"
+                          ToolTip="Потяните синюю вертикальную полосу влево или вправо: изменится ширина левой панели и обзор карты."/>
 
             <Border x:Name="BdStepHint" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Top"
                     Margin="10" Background="#CC0F172A" BorderBrush="#334155" BorderThickness="1"
