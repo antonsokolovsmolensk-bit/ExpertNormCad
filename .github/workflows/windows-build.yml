@@ -37,7 +37,7 @@ jobs:
           "BUILD_VERSION=$version" | Set-Content -Path build-info.txt -Encoding utf8
 
       - name: Restore
-        run: dotnet restore ExpertNormCAD.csproj
+        run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
       - name: Build
         run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:EnablePaddleOcr=false
