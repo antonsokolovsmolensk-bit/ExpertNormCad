@@ -144,6 +144,15 @@ namespace ExpertNormCAD.Engines
         public TerrainSurface? DtmTin { get; private set; }
         public IReadOnlyList<SurfaceObservation> SourceObservations { get; private set; } = Array.Empty<SurfaceObservation>();
 
+        public void Clear()
+        {
+            DsmRaster = null;
+            DtmRaster = null;
+            DsmTin = null;
+            DtmTin = null;
+            SourceObservations = Array.Empty<SurfaceObservation>();
+        }
+
         public void Apply(DsmDtmBuildResult result)
         {
             if (result.Dsm != null) DsmRaster = result.Dsm;
