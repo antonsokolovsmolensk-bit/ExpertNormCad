@@ -1,0 +1,244 @@
+using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
+using System;
+using System.Linq;
+using System.Windows;
+
+namespace ExpertNormCAD
+{
+    public partial class CameralProcessingWindow
+    {
+        private bool _geometryPickMode;
+
+        private void EnsureGeometryFlightJournal()
+        {
+            AddGeometryFlightJournal(
+                "ЭкспертНормКАД / Спутниковая геометрия — цель",
+                "Получать CAD-геометрию по цветовым заливкам спутникового изображения; сохранять отдельные классы (трава, деревья, здания и прочее), не соединять разные классы.",
+                "Требование зафиксировано в бортовом журнале проекта.",
+                "Нужна прямая сегментация растра по цвету и векторизация границ; текущая версия работает с уже имеющимися векторными контурами.",
+                "🟡 Требование / в работе");
+
+            AddGeometryFlightJournal(
+                "ЭкспертНормКАД / Выделение геометрии — итерация 1",
+                "Сделать отдельный инструмент выбора уже залитой геометрии.",
+                "Реализован режим «Выделить геометрию»: выбор существующего контура растительности щелчком внутри заливки; Esc отменяет режим.",
+                "Пока выбираются только существующие векторные контуры растительности, а не произвольные цветные пиксельные области.",
+                "🟢 Реализовано частично");
+
+            AddGeometryFlightJournal(
+                "ЭкспертНормКАД / Очистка и замыкание — итерация 1",
+                "Убирать мелкие внутренние дефекты и получать чистую замкнутую геометрию.",
+                "Реализован инструмент «Очистить и замкнуть»: фильтр мелких фрагментов 5 м², заполнение внутренних отверстий менее 5 м², попытка заменить короткие вогнутые дефекты прямой хордой до 10 м. Исходный контур сохраняется.",
+                "Алгоритм требует проверки на реальных скриншотах и диагностических выгрузках; это не универсальный растровый векторизатор.",
+                "🟢 Реализовано; требуется полевая проверка");
+
+            AddGeometryFlightJournal(
+                "ЭкспертНормКАД / Сборка Windows — 14.12.2026",
+                "Собрать Windows-версию с инструментами геометрии и бортовым журналом.",
+                "GitHub Actions: сборка и публикация self-contained win-x64 пакета прошли успешно; проверенный коммит 17a6d3d, run 49288771007.",
+                "Установить тестовую сборку, проверить кнопки на реальном спутниковом снимке и приложить диагностический скриншот; CI не заменяет визуальную проверку.",
+                "🟢 Сборка успешна; ожидает проверки в программе");
+
+            AddGeometryFlightJournal(
+                "ЭкспертНормКАД / Проверка тестовой сборки 17a6d3db",
+                "Собрать автономную Windows-версию после изменений инструментов геометрии и бортового журнала.",
+                "GitHub Actions: Restore, Build, Publish self-contained Windows package и Upload downloadable test package завершились успешно 14.12.2026. Артефакт: ExpertNormCAD-TestBuild-win-x64.",
+                "Это тестовая сборка ветки feature/vegetation-boundaries-and-passes; перед включением в main требуется проверка на реальных диагностических данных и скриншотах.",
+                "🟢 Сборка успешна; ожидает пользовательской проверки");
+
+            AddGeometryFlightJournal(
+                "ЭкспертНормКАД / Цветовая сегментация и маска шума",
+                "Разделять цветовые классы, выбирать фрагмент/группу/класс, подсвечивать результат и обратимо исключать подтверждённый шум.",
+                "Требования описаны в Issue #20.",
+                "Код цветовой сегментации, полигонализации растровых масок, выбора классов и обратимой маски шума ещё не реализован.",
+                "🔴 Не реализовано / следующий этап");
+        }
+
+        private void AddGeometryFlightJournal(string section, string goal, string result, string nextStep, string status)
+        {
+            if (_project.RevisionLog.Any(x => string.Equals(x.SectionOrNode, section, StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            int nextNumber = _project.RevisionLog.Count == 0 ? 1 : _project.RevisionLog.Max(x => x.RevisionNumber) + 1;
+            _project.RevisionLog.Add(new ProjectRevisionEntry
+            {
+                RevisionNumber = nextNumber,
+                Timestamp = DateTime.Now,
+                SectionOrNode = section,
+                BeforeValue = goal,
+                AfterValue = result,
+                Reason = nextStep,
+                Status = status
+            });
+            SessionBlackBoxLogger.Log("Бортовой журнал", $"{section}: {status}. {result}");
+        }
+
+        private void RecordGeometryFlightJournal(string section, string goal, string result, string nextStep, string status)
+        {
+            int nextNumber = _project.RevisionLog.Count == 0 ? 1 : _project.RevisionLog.Max(x => x.RevisionNumber) + 1;
+            _project.RevisionLog.Add(new ProjectRevisionEntry
+            {
+                RevisionNumber = nextNumber,
+                Timestamp = DateTime.Now,
+                SectionOrNode = section,
+                BeforeValue = goal,
+                AfterValue = result,
+                Reason = nextStep,
+                Status = status
+            });
+            SessionBlackBoxLogger.Log("Бортовой журнал", $"{section}: {status}. {result}");
+        }
+
+        private void BtnSelectGeometry_Click(object sender, RoutedEventArgs e)
+        {
+            _geometryPickMode = !_geometryPickMode;
+            TxtCameralStatus.Text = _geometryPickMode
+                ? "Выделение геометрии: щёлкните ЛКМ ВНУТРИ залитого контура растительности. Esc — отмена."
+                : "Выделение геометрии выключено.";
+        }
+
+        private void BtnBuildSelectedGeometry_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedEnt == null || !IsVegetationSourceContour(_selectedEnt))
+            {
+                RecordGeometryFlightJournal("Выделение геометрии", "Выбрать залитую область растительности щелчком внутри неё.",
+                    "Обработка не запущена: подходящий контур не выбран.", "Включить выбор и щёлкнуть внутри существующего векторного контура растительности.",
+                    "🟡 Ожидает выбора");
+                MessageBox.Show("Сначала включите «Выделить геометрию» и щёлкните внутри залитого контура растительности.",
+                    "Очистить и замкнуть", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                var result = VegetationBoundaryEngine.Build(new[] { _selectedEnt }, new VegetationBoundaryEngine.Settings
+                {
+                    MinimumDetachedAreaSquareMeters = 5.0,
+                    MainMassAreaSquareMeters = 50.0,
+                    MinimumInternalFragmentAreaSquareMeters = 5.0,
+                    MaximumBoundaryRepairMeters = 10.0,
+                    SimplificationToleranceMeters = 0.03
+                });
+                if (result.Boundaries.Count == 0)
+                {
+                    RecordGeometryFlightJournal("Очистить и замкнуть / выбранный контур",
+                        "Построить очищенную замкнутую геометрию из выбранного контура.",
+                        "Готовые границы не получены: " + result.Message,
+                        "Проверить исходную заливку, площадь и форму контура.",
+                        "🟡 Не получен результат");
+                    MessageBox.Show(result.Message, "Очистить и замкнуть", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                PushCameralUndoState("Очистка и замыкание выбранной геометрии");
+                _project.CadEntities.AddRange(result.Boundaries);
+                RecordGeometryFlightJournal("Очистить и замкнуть / выбранный контур",
+                    "Построить очищенную замкнутую геометрию из выбранного контура.",
+                    $"Создано производных замкнутых контуров: {result.Boundaries.Count}. {result.Message}",
+                    "Проверить результат на спутниковом снимке; исходная геометрия оставлена.",
+                    "🟢 Выполнено; требуется визуальная проверка");
+                _project.RebuildLayerStatesFromEntities();
+                _sceneCacheDirty = true;
+                CameralCanvas?.InvalidateVisual();
+                _onProjectUpdated?.Invoke();
+                TxtCameralStatus.Text = result.Message;
+            }
+            catch (Exception ex)
+            {
+                RecordGeometryFlightJournal("Очистить и замкнуть / ошибка",
+                    "Обработать выбранную геометрию без потери исходника.",
+                    "Ошибка обработки: " + ex.Message,
+                    "Разобрать исключение по диагностическому отчёту; исходный контур сохранён.",
+                    "🔴 Ошибка");
+                MessageBox.Show("Не удалось обработать выбранную геометрию. Исходный контур сохранён.\n\n" + ex.Message,
+                    "Ошибка обработки", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>
+        /// Explicit final operation after raster/vector passes. Only already identified vegetation
+        /// contours are consumed; unrelated buildings, roads and other CAD geometry are untouched.
+        /// </summary>
+        private void BtnBuildVegetationBoundaries_Click(object sender, RoutedEventArgs e)
+        {
+            // Protected results are never fed back as fresh input on a later pass.
+            var candidates = _project.CadEntities
+                .Where(IsVegetationSourceContour)
+                .Where(e => !VegetationBoundaryEngine.IsProtectedVegetation(e))
+                .ToList();
+
+            if (candidates.Count == 0)
+            {
+                RecordGeometryFlightJournal("Сформировать зелень / нет входных данных",
+                    "Построить итоговые контуры зелёных массивов.",
+                    "Операция не выполнена: входные векторные контуры растительности не найдены.",
+                    "Сначала выполнить проходы классификации и получить контуры в слоях растительности/зелени.",
+                    "🟡 Ожидает входной геометрии");
+                MessageBox.Show(
+                    "Не найдены входные контуры растительности. Сначала выполните проходы обработки и убедитесь, что их результат записан в слой «Растительность» / «Зелень».",
+                    "Формирование зелени", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                var result = VegetationBoundaryEngine.Build(candidates,
+                    new VegetationBoundaryEngine.Settings
+                    {
+                        MinimumDetachedAreaSquareMeters = 5.0,
+                        MainMassAreaSquareMeters = 50.0,
+                        MinimumInternalFragmentAreaSquareMeters = 5.0,
+                        MaximumBoundaryRepairMeters = 10.0,
+                        SimplificationToleranceMeters = 0.03
+                    });
+
+                if (result.Boundaries.Count == 0)
+                {
+                    MessageBox.Show(result.Message, "Формирование зелени", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                PushCameralUndoState("Формирование внешних границ зелени");
+
+                // Re-running the operation replaces only its own derived layers.
+                _project.CadEntities.RemoveAll(e =>
+                    e.LayerName.StartsWith("Спутник_Зелень_", StringComparison.OrdinalIgnoreCase));
+
+                _project.CadEntities.AddRange(result.Boundaries);
+                RecordGeometryFlightJournal("Сформировать зелень / пакетная обработка",
+                    "Сформировать отдельные замкнутые контуры зелёных массивов по классам.",
+                    $"Входных контуров: {result.InputContours}; создано итоговых: {result.OutputContours}. {result.Message}",
+                    "Проверить разделение травы/деревьев и корректность границ на скриншоте.",
+                    "🟢 Выполнено; требуется визуальная проверка");
+                _project.RebuildLayerStatesFromEntities();
+                _sceneCacheDirty = true;
+                CameralCanvas?.InvalidateVisual();
+                _onProjectUpdated?.Invoke();
+
+                MessageBox.Show(result.Message, "Формирование зелени — готово",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Не удалось сформировать границы зелени. Исходные контуры не изменены.\n\n" + ex.Message,
+                    "Ошибка формирования зелени", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private static bool IsVegetationSourceContour(CadPolylineEntity entity)
+        {
+            string tag = entity.LayerName + " " + entity.Material + " " + entity.NetworkType + " " + entity.BlockName;
+            return tag.Contains("раститель", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("зелень", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("vegetation", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("green", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("grass", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("tree", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("shrub", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("газон", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("дерев", StringComparison.OrdinalIgnoreCase) ||
+                   tag.Contains("кустар", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}
