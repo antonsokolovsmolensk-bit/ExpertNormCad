@@ -459,15 +459,8 @@ namespace ExpertNormCAD
         {
             if (sender is Button btn && btn.Tag is LoadedSourceFile src)
             {
-                int linkedEntities = _project.CadEntities.Count(ent =>
-                    string.Equals(ent.SourceFileName, src.FileName, StringComparison.OrdinalIgnoreCase));
-                var answer = MessageBox.Show(this,
-                    $"Исключить источник «{src.FileName}» из текущего проекта вместе со связанными объектами?\n\n" +
-                    $"Связанных CAD-объектов: {linkedEntities:N0}.\n" +
-                    "Оригинальный файл на диске не удаляется. Это действие изменит состав текущего проекта.",
-                    "Подтверждение удаления источника", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-                if (answer != MessageBoxResult.Yes) return;
-
+                // Нажатие на крестик уже является явным действием пользователя.
+                // Убираем повторное подтверждение, чтобы исключать источники по одному без лишних окон.
                 _project.RemoveSourceFileCompletely(src.FileName);
                 RefreshAllViews();
                 UiSpotlightHighlighter.Highlight(BtnRunAudit, "Источник удалён из проекта. При необходимости загрузите его снова.", TxtNextStep);
