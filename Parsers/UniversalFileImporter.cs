@@ -949,7 +949,29 @@ namespace ExpertNormCAD.Parsers
             if (isBulkFolderImport && (ext == ".dwg" || ext == ".dxf") && project.CadEntities.Count > addedStart)
             {
                 var fileEntities = project.CadEntities.GetRange(addedStart, project.CadEntities.Count - addedStart);
-                if (!TryFilterMskPlanEntities(fileEntities, textChars, true, out var validPlanEntities))
+
+                // Survey POINT entities are source measurements, not drawing-sheet clutter.
+                // Keep them even when a folder import's plan-sheet heuristic rejects the
+                // surrounding CAD geometry (or the file contains fewer than 15 entities).
+                // This is intentionally lossless: CRS/domain validation happens downstream.
+                var surveyPointEntities = fileEntities
+                    .Where(entity => entity.IsSurveyPoint &&
+                                     entity.Points.Count == 1 &&
+                                     entity.PointZ.Count == 1)
+                    .ToList();
+                var planEntities = fileEntities
+                    .Where(entity => !entity.IsSurveyPoint)
+                    .ToList();
+
+                var validPlanEntities = new List<CadPolylineEntity>();
+                if (planEntities.Count > 0)
+                    TryFilterMskPlanEntities(planEntities, textChars, true, out validPlanEntities);
+
+                var retainedEntities = new List<CadPolylineEntity>(validPlanEntities.Count + surveyPointEntities.Count);
+                retainedEntities.AddRange(validPlanEntities);
+                retainedEntities.AddRange(surveyPointEntities);
+
+                if (retainedEntities.Count == 0)
                 {
                     project.CadEntities.RemoveRange(addedStart, project.CadEntities.Count - addedStart);
                     if (project.TextLabels.Count > labelsStart)
@@ -958,11 +980,12 @@ namespace ExpertNormCAD.Parsers
                     ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Импорт CAD", $"Отсеян мелкий/пустой лист (<200 ед. нагрузки): {fileName}");
                     return;
                 }
-                if (validPlanEntities.Count != fileEntities.Count)
+
+                if (retainedEntities.Count != fileEntities.Count)
                 {
                     project.CadEntities.RemoveRange(addedStart, project.CadEntities.Count - addedStart);
-                    project.CadEntities.AddRange(validPlanEntities);
-                    addedEntities = validPlanEntities.Count;
+                    project.CadEntities.AddRange(retainedEntities);
+                    addedEntities = retainedEntities.Count;
                 }
             }
 
