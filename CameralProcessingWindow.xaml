@@ -112,7 +112,6 @@
                         <TextBlock Text="Направление:" Foreground="#CBD5E1" FontSize="11"
                                    VerticalAlignment="Center" Margin="2,0,6,0"/>
                         <ComboBox x:Name="CmbCameralDirection" Width="190" Height="24"
-                                  SelectedIndex="0"
                                   SelectedIndex="{Binding SelectedIndex, ElementName=CameralDirectionsTabs, Mode=TwoWay}"
                                   Background="#0F172A" Foreground="#F8FAFC"
                                   ToolTip="Выберите рабочее направление">
@@ -130,7 +129,8 @@
                 <WrapPanel x:Name="TopToolsPanel" Margin="0,0,0,3"/>
 
                 <!-- Лента вкладок во всю длину окна -->
-                <TabControl x:Name="CameralDirectionsTabs" Style="{StaticResource DirectionContentTabControlStyle}"
+                <TabControl x:Name="CameralDirectionsTabs" SelectedIndex="0"
+                            Style="{StaticResource DirectionContentTabControlStyle}"
                             Background="Transparent" BorderThickness="0">
                     <TabItem Header="1. Объект">
                         <WrapPanel Margin="2,4,2,2">
