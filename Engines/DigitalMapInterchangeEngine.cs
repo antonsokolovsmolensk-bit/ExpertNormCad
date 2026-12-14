@@ -70,7 +70,8 @@ namespace ExpertNormCAD.Engines
                 string id = string.IsNullOrWhiteSpace(e.HandleId) ? "ENC_" + count.ToString(inv) : e.HandleId;
                 string name = obj?.Name ?? e.NetworkType ?? "Объект без классификации";
                 string sourceLayer = string.IsNullOrWhiteSpace(e.OriginalLayerName) ? e.LayerName : e.OriginalLayerName;
-                string mapInfoLayer = !string.IsNullOrWhiteSpace(obj?.LayerName) ? obj.LayerName : e.LayerName;
+                string mapInfoLayer = !string.IsNullOrWhiteSpace(obj?.MapInfoLayerName) ? obj.MapInfoLayerName :
+                    (!string.IsNullOrWhiteSpace(obj?.LayerName) ? obj.LayerName : e.LayerName);
                 bool isPoint = e.Points.Count == 1 || obj?.GeomKind == ObjGeometryKind.Point;
                 bool closed = e.Points.Count >= 3 &&
                     Math.Abs(e.Points[0].X - e.Points[^1].X) < 0.001 &&
@@ -105,8 +106,10 @@ namespace ExpertNormCAD.Engines
                     mif.WriteLine("  Pen (1, 2, 0)");
                 }
 
-                string zs = string.Join(";", Enumerable.Range(0, e.Points.Count)
-                    .Select(i => i < e.PointZ.Count && double.IsFinite(e.PointZ[i]) ? F(e.PointZ[i]) : ""));
+                string zs = isPoint
+                    ? (e.PointZ.Count > 0 && double.IsFinite(e.PointZ[0]) ? F(e.PointZ[0]) : "")
+                    : string.Join(";", Enumerable.Range(0, e.Points.Count)
+                        .Select(i => i < e.PointZ.Count && double.IsFinite(e.PointZ[i]) ? F(e.PointZ[i]) : ""));
                 WriteMid(mid, id, e.Material, name, mapInfoLayer, e.BlockName, e.FieldSemantics,
                     e.WorkStatus.ToString(), e.BalanceHolder, zs, F(e.DiameterMm), F(e.SlopePermille),
                     F(e.InvertDepthM), e.SourceFileName, obj?.NormativeSymbolNumber ?? "");
@@ -253,6 +256,11 @@ namespace ExpertNormCAD.Engines
                 if (double.TryParse(Get("EN_DIAM"), NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) e.DiameterMm = d;
                 if (double.TryParse(Get("EN_SLOPE"), NumberStyles.Float, CultureInfo.InvariantCulture, out double sl)) e.SlopePermille = sl;
                 if (double.TryParse(Get("EN_DEPTH"), NumberStyles.Float, CultureInfo.InvariantCulture, out double dep)) e.InvertDepthM = dep;
+                if (string.IsNullOrWhiteSpace(e.Material))
+                {
+                    var mapped = CameralClassifierEngineV2.FindByExternalCode(e.ExternalCode, e.ExternalCodeSystem);
+                    if (mapped != null) e.Material = mapped.Code;
+                }
 
                 if (f.Kind == "Point") e.Points.Add((f.X, f.Y));
                 else if (f.Rings.Count > 0)
@@ -295,15 +303,18 @@ namespace ExpertNormCAD.Engines
             var issues = new List<string>();
             if (string.IsNullOrWhiteSpace(project.MapInfoCoordSys))
                 issues.Add("Не задана система координат/проекция. Обмен сохранит числовые координаты, но геопривязка MapInfo не подтверждена.");
-            int unknown = 0, invalid = 0, missingZ = 0;
+            int unknown = 0, unverifiedNormative = 0, invalid = 0, missingZ = 0;
             foreach (var e in project.CadEntities.Where(x => x.IsVisible))
             {
                 if (e.Points.Count == 0 || e.Points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y))) invalid++;
-                if (string.IsNullOrWhiteSpace(e.Material) || FindCatalogItem(e.Material) == null) unknown++;
+                var item = FindCatalogItem(e.Material);
+                if (string.IsNullOrWhiteSpace(e.Material) || item == null) unknown++;
+                else if (!string.Equals(item.NormativeStatus, "Verified", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(item.NormativeSymbolNumber)) unverifiedNormative++;
                 if (e.PointZ.Count < e.Points.Count || e.PointZ.Take(e.Points.Count).Any(z => !double.IsFinite(z))) missingZ++;
             }
             if (invalid > 0) issues.Add($"Объекты с пустой/некорректной метрикой: {invalid}.");
-            if (unknown > 0) issues.Add($"Объекты без подтверждённого сопоставления внутреннему каталогу: {unknown}. Их коды сохраняются, но нормативный знак не подтверждён.");
+            if (unknown > 0) issues.Add($"Объекты без сопоставления внутреннему каталогу: {unknown}. Их исходные коды и семантика сохраняются без автоматической переклассификации.");
+            if (unverifiedNormative > 0) issues.Add($"Объекты с внутренним кодом, но без подтверждённого нормативного номера/источника: {unverifiedNormative}. Графическое оформление нельзя считать официально подтверждённым.");
             if (missingZ > 0) issues.Add($"Объекты с отсутствующими высотами: {missingZ}. Отсутствующие Z нельзя трактовать как отметку 0.00.");
             return issues;
         }
