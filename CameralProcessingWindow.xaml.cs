@@ -1209,7 +1209,7 @@ namespace ExpertNormCAD
                 ? new SKColor(226, 232, 240, 225)
                 : preset.PreviewColor;
                 entPaint.Color = ent == _selectedEnt ? SKColors.Yellow : baseCol;
-                entPaint.StrokeWidth = ent == _selectedEnt ? 3.8f : 1.8f;
+                entPaint.StrokeWidth = ent == _selectedEnt ? 3.8f : (ent.LayerName.StartsWith("Спутник_Зелень_", StringComparison.OrdinalIgnoreCase) ? 0.9f : 1.8f);
                 sharedPath.Rewind();
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
