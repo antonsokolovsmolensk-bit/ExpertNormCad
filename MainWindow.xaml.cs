@@ -3024,7 +3024,7 @@ namespace ExpertNormCAD
                     var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
                     updateWindow.Show();
                     var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
-                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(folder, check.Manifest, updateProgress);
+                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest, updateProgress);
                     updateWindow.Close();
                     if (!inst.Ok) MessageBox.Show(inst.Message, "Ошибка обновления");
                 }
