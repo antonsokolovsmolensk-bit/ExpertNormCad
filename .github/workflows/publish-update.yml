@@ -1,7 +1,6 @@
 name: Publish ExpertNormCAD update
 on:
   push:
-    branches: [feature/robust-satellite-vectorization]
     tags: ["v*.*.*"]
 permissions:
   contents: write
@@ -32,9 +31,11 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.version.outputs.version }}"
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$version -p:AssemblyVersion="$version.0" -p:FileVersion="$version.0" --output publish
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:EnablePaddleOcr=true -p:Version=$version -p:AssemblyVersion="$version.0" -p:FileVersion="$version.0" --output publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in publish." }
+          @{ Channel="stable"; Version=$version; Commit="${{ github.sha }}"; PublishedAt=(Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json -Depth 4 | Set-Content -Path "publish/control-build.json" -Encoding utf8
+
           Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_Update.zip" -CompressionLevel Optimal
 
           $current = @{}
