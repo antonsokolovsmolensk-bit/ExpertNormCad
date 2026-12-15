@@ -374,7 +374,7 @@ namespace ExpertNormCAD.Engines
                 var manifest = new AppUpdateManifest
                 {
                     Version = selectedTag,
-                    ReleaseDate = selectedPublishedAt,
+                    ReleaseDate = selectedPublishedUtc.ToString("dd.MM.yyyy HH:mm:ss 'UTC'"),
                     Notes = string.IsNullOrWhiteSpace(selectedNotes)
                         ? "Контрольная сборка ExpertNormCAD + ScanMergeCAD."
                         : selectedNotes,
