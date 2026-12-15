@@ -6916,6 +6916,19 @@ namespace ExpertNormCAD
             AddSectionButton("📘 Инструкция", HelpContent.Manual);
             AddSectionButton("🌐 Ссылки", HelpContent.Links);
 
+            var btnVideoTour = MakeTopBtn("🎬 Видеообзор", System.Windows.Media.Brushes.MediumPurple,
+                "Открыть короткий обзор семи направлений ExpertNormCAD");
+            btnVideoTour.Click += (_, _) =>
+            {
+                string videoPath = Path.Combine(AppContext.BaseDirectory, "ExpertNormCAD-Overview.mp4");
+                if (File.Exists(videoPath))
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(videoPath) { UseShellExecute = true });
+                else
+                    MessageBox.Show("Видеообзор не найден. Установите актуальный пакет ExpertNormCAD с файлом ExpertNormCAD-Overview.mp4.",
+                        "Видеообзор ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            searchRow.Children.Add(btnVideoTour);
+
             var btnHarvest = MakeTopBtn("📦 Собрать пакет ПД", System.Windows.Media.Brushes.DarkCyan, "Быстрый разбор папки ПД (без зависаний, отсев .sig и старых изм.)");
             btnHarvest.Click += (s, args) =>
             {
