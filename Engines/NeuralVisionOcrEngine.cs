@@ -531,6 +531,7 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+#if PADDLE_OCR
         private static string ExtractWithPaddleAndOpenCv(PaddleOcrAll paddle, string pdfPath, int maxPages, CancellationToken ct)
         {
             var sb = new StringBuilder();
@@ -646,6 +647,8 @@ namespace ExpertNormCAD.Engines
 
             return sb.ToString();
         }
+
+#endif
 
         private static string ExtractHighDpiWindowsOcr(string pdfPath, int maxPages, CancellationToken ct)
         {
