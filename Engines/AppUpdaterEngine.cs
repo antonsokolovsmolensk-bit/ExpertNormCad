@@ -282,7 +282,8 @@ namespace ExpertNormCAD.Engines
                     publishedUtc = publishedUtc.ToUniversalTime();
 
                     long buildNumber = -1;
-                    long.TryParse(tag.Substring("control-".Length), out buildNumber);
+                    if (!long.TryParse(tag.Substring("control-".Length), out buildNumber))
+                        buildNumber = -1;
 
                     string packageUrl = string.Empty;
                     string packageName = string.Empty;
