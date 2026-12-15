@@ -20,11 +20,9 @@ namespace FrankenPlan
                 ["BtnSave"] = "💾 Сохранить весь план...",
                 ["BtnExportSingleSheet"] = "📤 Вынести лист",
                 ["BtnClear"] = "Очистить",
-                ["BtnLoadCad"] = "📂 Открыть DWG или DXF...",
                 ["ChkCadLandscape"] = "Альбомная ориентация (горизонтально)",
                 ["ChkCadAutoLabels"] = "🏷 Авторазнос подписей и выноски",
                 ["ChkCadFullPlan"] = "📐 Накрыть 100% чертежа (без обрезки по красной границе)",
-                ["BtnLoadSatellite"] = "🛰 Подгрузить космос под чертёж",
                 ["BtnCadPan"] = "✋ Лапка",
                 ["BtnMaskRect"] = "▭ Квадрат",
                 ["BtnMaskFreehand"] = "✏️ Контур",
@@ -92,11 +90,9 @@ namespace FrankenPlan
                 ["BtnSave"] = "💾 Захаваць увесь план...",
                 ["BtnExportSingleSheet"] = "📤 Вынесці аркуш",
                 ["BtnClear"] = "Ачысціць",
-                ["BtnLoadCad"] = "📂 Адкрыць DWG або DXF...",
                 ["ChkCadLandscape"] = "Альбомная арыентацыя (гарызантальна)",
                 ["ChkCadAutoLabels"] = "🏷 Аўтаразнос подпісаў і вынаскі",
                 ["ChkCadFullPlan"] = "📐 Накрыць 100% чарцяжа (без абрэзкі па чырвонай мяжы)",
-                ["BtnLoadSatellite"] = "🛰 Падгрузіць космаздымак пад чарцёж",
                 ["BtnCadPan"] = "✋ Лапка",
                 ["BtnMaskRect"] = "▭ Квадрат",
                 ["BtnMaskFreehand"] = "✏️ Контур",
@@ -165,11 +161,9 @@ namespace FrankenPlan
                 ["BtnSave"] = "💾 Save Full Plan...",
                 ["BtnExportSingleSheet"] = "📤 Export Sheet",
                 ["BtnClear"] = "Clear",
-                ["BtnLoadCad"] = "📂 Open DWG or DXF...",
                 ["ChkCadLandscape"] = "Landscape Orientation (Horizontal)",
                 ["ChkCadAutoLabels"] = "🏷 Auto-Deconflict Labels & Leaders",
                 ["ChkCadFullPlan"] = "📐 Cover 100% of Drawing (Ignore Red Boundary)",
-                ["BtnLoadSatellite"] = "🛰 Load Satellite Underlay",
                 ["BtnCadPan"] = "✋ Pan",
                 ["BtnMaskRect"] = "▭ Box",
                 ["BtnMaskFreehand"] = "✏️ Lasso",
@@ -238,11 +232,9 @@ namespace FrankenPlan
                 ["BtnSave"] = "💾 保存完整图纸...",
                 ["BtnExportSingleSheet"] = "📤 导出单页",
                 ["BtnClear"] = "清空",
-                ["BtnLoadCad"] = "📂 打开 DWG 或 DXF...",
                 ["ChkCadLandscape"] = "横向布局 (水平方向)",
                 ["ChkCadAutoLabels"] = "🏷 注记自动避让与引线",
                 ["ChkCadFullPlan"] = "📐 覆盖100%全图（不按红线裁剪）",
-                ["BtnLoadSatellite"] = "🛰 加载卫星底图",
                 ["BtnCadPan"] = "✋ 抓手",
                 ["BtnMaskRect"] = "▭ 矩形",
                 ["BtnMaskFreehand"] = "✏️ 自由框选",
@@ -333,14 +325,12 @@ namespace FrankenPlan
             win.BtnSave.Content = m["BtnSave"];
             win.BtnExportSingleSheet.Content = m["BtnExportSingleSheet"];
             win.BtnClear.Content = m["BtnClear"];
-            win.BtnLoadCad.Content = m["BtnLoadCad"];
             win.ChkCadLandscape.Content = m["ChkCadLandscape"];
             win.ChkCadAutoLabels.Content = m["ChkCadAutoLabels"];
             win.ChkCadFullPlan.Content = m["ChkCadFullPlan"];
             win.ChkCadTaxation.Content = m["ChkCadTaxation"];
             win.BtnLoadTaxationTable.Content = m["BtnLoadTaxation"];
 
-            win.BtnLoadSatellite.Content = m["BtnLoadSatellite"];
             win.BtnCadPan.Content = m["BtnCadPan"];
             win.BtnMaskRect.Content = m["BtnMaskRect"];
             win.BtnMaskFreehand.Content = m["BtnMaskFreehand"];
