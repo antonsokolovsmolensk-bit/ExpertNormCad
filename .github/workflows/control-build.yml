@@ -40,6 +40,9 @@ jobs:
           dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:EnablePaddleOcr=false --output publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in publish." }
+          dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish/ScanMergeCAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish/ScanMergeCAD/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found in publish/ScanMergeCAD." }
           @{
             Channel = "control"
             BuildNumber = [long]"${{ github.run_id }}"
