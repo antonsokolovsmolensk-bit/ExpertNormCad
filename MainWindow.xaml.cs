@@ -2931,6 +2931,26 @@ namespace ExpertNormCAD
                 AppSettingsManager.Current.UpdatesFolder = targetFolder;
                 AppSettingsManager.Save();
 
+                string expectedZip = System.IO.Path.Combine(targetFolder,
+                    System.IO.Path.GetFileName(check.Manifest.PackageFileName));
+                if (System.IO.File.Exists(expectedZip))
+                {
+                    MessageBox.Show(
+                        "Эта контрольная сборка уже скачана:\n" + expectedZip +
+                        "\n\nПовторно скачивать её не нужно. Открою папку с архивом.",
+                        "Контрольная сборка уже есть",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    try
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                            "explorer.exe", "/select,\"" + expectedZip + "\"")
+                        { UseShellExecute = true });
+                    }
+                    catch { }
+                    return;
+                }
+
                 var ask = MessageBox.Show(
                     check.StatusMessage + "\nДата публикации: " + check.Manifest.ReleaseDate +
                     "\n\n" + check.Manifest.Notes +
