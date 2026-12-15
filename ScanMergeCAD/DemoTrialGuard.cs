@@ -1,12 +1,9 @@
 namespace FrankenPlan
 {
-    /// <summary>
-    /// Legacy ScanMergeCAD trial guard disabled: licensing is now shared with ExpertNormCAD.
-    /// </summary>
+    /// <summary>Отдельный trial ScanMergeCAD отключён: действует только единая лицензия ExpertNormCAD.</summary>
     public static class DemoTrialGuard
     {
-        public const bool IsDemoEdition = false;
+        public static bool IsDemoEdition => false;
         public static bool CheckAndActivateTrial() => LicenseManager.IsActivated;
-        public static string GetRemainingTimeLabel() => string.Empty;
     }
 }
