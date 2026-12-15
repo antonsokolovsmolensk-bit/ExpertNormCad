@@ -208,14 +208,14 @@ namespace ExpertNormCAD.Engines
                 string selectedUrl = string.Empty;
                 string selectedNotes = string.Empty;
                 string selectedDate = string.Empty;
-                int selectedBuild = -1;
+                long selectedBuild = -1;
 
                 foreach (var release in doc.RootElement.EnumerateArray())
                 {
                     bool prerelease = release.TryGetProperty("prerelease", out var preEl) && preEl.ValueKind == JsonValueKind.True;
                     string tag = release.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
                     if (!prerelease || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase) ||
-                        !int.TryParse(tag.Substring("control-".Length), out int buildNumber))
+                        !long.TryParse(tag.Substring("control-".Length), out long buildNumber))
                         continue;
 
                     string standardUrl = string.Empty;
@@ -254,7 +254,7 @@ namespace ExpertNormCAD.Engines
                 if (selectedBuild < 0)
                     return (false, null, "Свежая контрольная сборка пока не опубликована. Дождитесь успешного завершения Windows build.");
 
-                int installedBuild = -1;
+                long installedBuild = -1;
                 string markerPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "control-build.json");
                 try
                 {
@@ -264,7 +264,7 @@ namespace ExpertNormCAD.Engines
                         var root = marker.RootElement;
                         string channel = root.TryGetProperty("Channel", out var channelEl) ? channelEl.GetString() ?? string.Empty : string.Empty;
                         if (channel.Equals("control", StringComparison.OrdinalIgnoreCase) &&
-                            root.TryGetProperty("BuildNumber", out var numberEl) && numberEl.TryGetInt32(out int parsed))
+                            root.TryGetProperty("BuildNumber", out var numberEl) && numberEl.TryGetInt64(out long parsed))
                             installedBuild = parsed;
                     }
                 }
