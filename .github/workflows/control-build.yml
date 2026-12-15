@@ -43,30 +43,34 @@ jobs:
           dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish/ScanMergeCAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ScanMergeCAD/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found in publish/ScanMergeCAD." }
-          dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish/ScanMergeCAD
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "publish/ScanMergeCAD/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found in publish/ScanMergeCAD." }
+          $builtAtUtc = (Get-Date).ToUniversalTime()
+          $buildTimestamp = $builtAtUtc.ToString("yyyy-MM-dd_HH-mm-ss") + "Z"
+          $buildDisplayUtc = $builtAtUtc.ToString("dd.MM.yyyy HH:mm:ss") + " UTC"
+          $zipName = "ExpertNormCAD-Control-$buildTimestamp-win-x64.zip"
           @{
             Channel = "control"
             BuildNumber = [long]"${{ github.run_id }}"
             WorkflowRun = ${{ github.run_number }}
+            BuildTimestampUtc = $builtAtUtc.ToString("o")
+            BuildDisplayUtc = $buildDisplayUtc
+            PackageFileName = $zipName
             Commit = "${{ github.sha }}"
             Branch = "${{ github.ref_name }}"
-            BuiltAt = (Get-Date).ToUniversalTime().ToString("o")
+            BuiltAt = $builtAtUtc.ToString("o")
             OcrEngine = "Windows.Media.Ocr"
           } | ConvertTo-Json -Depth 4 | Set-Content -Path "publish/control-build.json" -Encoding utf8
-          Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD-Standard-win-x64.zip" -CompressionLevel Optimal
+          Compress-Archive -Path "publish/*" -DestinationPath $zipName -CompressionLevel Optimal
 
       - name: Publish as a separate prerelease channel
         uses: softprops/action-gh-release@v2
         with:
           tag_name: control-${{ github.run_id }}
-          name: ExpertNormCAD контрольная сборка #${{ github.run_number }}
+          name: ExpertNormCAD контрольная сборка — ${{ github.run_started_at }}
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
           generate_release_notes: true
           files: |
-            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Control-*.zip
             publish/control-build.json
           fail_on_unmatched_files: true
