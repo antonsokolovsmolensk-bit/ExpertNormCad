@@ -228,6 +228,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         <ComboBoxItem Content="4. Объект по ТЗ (ПИР)" Tag="Pir"/>
                         <ComboBoxItem Content="5. Администрирование и сервер" Tag="Admin"/>
                         <ComboBoxItem Content="6. Камеральная обработка" Tag="Cameral"/>
+                        <ComboBoxItem Content="7. ScanMergeCAD" Tag="ScanMerge"/>
                     </ComboBox>
                 </StackPanel>
 
@@ -257,7 +258,6 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnNormLibrary" Content="📚 Нормативы" Background="#0E7490" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Справочник СП и ГОСТ + пакет ПД" Click="BtnNormLibrary_Click"/>
                     <Button x:Name="BtnExportWord" Content="🚦 Отчёт (DOCX / XLSX)" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сводный отчёт со Светофором в Word и Excel + окно исправлений" Click="BtnExportDocx_Click"/>
                     <Button x:Name="BtnProjectBlocks" Content="🗂 Блоки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разделить загруженные схемы на 7 логических блоков" Click="BtnProjectBlocks_Click"/>
-                    <Button x:Name="BtnRevisionLog" Content="📋 Правки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Журнал правок и ведомость изменений (ГОСТ Р 21.101)" Click="BtnRevisionLog_Click"/>
                     <Button x:Name="BtnAppSettings" Content="⚙️" Background="#252B36" Foreground="White" Padding="6,4" Margin="0,2,0,2" ToolTip="Настройки" Click="BtnAppSettings_Click"/>
                 </WrapPanel>
 

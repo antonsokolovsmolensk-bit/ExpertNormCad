@@ -5,6 +5,7 @@ on:
     branches:
       - feature/robust-satellite-vectorization
       - feature/additive-imagery-providers-and-road-roof-diagnostics
+      - feature/integrate-scanmergecad-module-7
   pull_request:
     branches:
       - main
@@ -44,6 +45,9 @@ jobs:
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) {
             throw "ExpertNormCAD.exe was not found in the publish directory."
           }
+          dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish/ScanMergeCAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish/ScanMergeCAD/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found in publish/ScanMergeCAD." }
           Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_TestBuild_win-x64.zip" -CompressionLevel Optimal
 
       - name: Upload downloadable test package

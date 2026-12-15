@@ -1,7 +1,6 @@
-﻿using Microsoft.Win32;
+﻿using ExpertNormCAD.Shared;
 using System;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -13,7 +12,6 @@ namespace ExpertNormCAD.Core
 {
     public static class LicenseManager
     {
-        private const string MasterSecret = "EXPERTNORMCAD_INTERKARTO_GORYNYCH_2026";
         public const string MasterPhrase = "GORYNYCH-MASTER";
 
         private static readonly string LicenseFilePath = Path.Combine(
@@ -58,41 +56,13 @@ namespace ExpertNormCAD.Core
 
         public static bool IsActivated => ValidateKey(GetHardwareId(), SavedKey);
 
-        public static string GetHardwareId()
-        {
-            try
-            {
-                string raw = Environment.MachineName + "|" + Environment.ProcessorCount + "|";
-                using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
-                string? guid = key?.GetValue("MachineGuid")?.ToString();
-                raw += !string.IsNullOrWhiteSpace(guid) ? guid : Environment.UserName;
+        public static string GetHardwareId() => LicenseTokenValidator.GetHardwareId();
 
-                byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
-                string hex = Convert.ToHexString(hash);
-                return $"ENC-{hex[..4]}-{hex[4..8]}-{hex[8..12]}";
-            }
-            catch
-            {
-                return "ENC-0000-0000-0000";
-            }
-        }
+        public static string GenerateKeyForHardwareId(string hwid) =>
+            LicenseTokenValidator.GenerateKeyForHardwareId(hwid);
 
-        public static string GenerateKeyForHardwareId(string hwid)
-        {
-            string cleanHwid = (hwid ?? string.Empty).Trim().ToUpperInvariant();
-            using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(MasterSecret));
-            byte[] sig = hmac.ComputeHash(Encoding.UTF8.GetBytes(cleanHwid));
-            string hex = Convert.ToHexString(sig);
-            return $"{hex[..4]}-{hex[4..8]}-{hex[8..12]}-{hex[12..16]}";
-        }
-
-        public static bool ValidateKey(string hwid, string? key)
-        {
-            if (string.IsNullOrWhiteSpace(key)) return false;
-            string expected = GenerateKeyForHardwareId(hwid);
-            string actual = key.Trim().ToUpperInvariant();
-            return string.Equals(expected, actual, StringComparison.Ordinal);
-        }
+        public static bool ValidateKey(string hwid, string? key) =>
+            LicenseTokenValidator.ValidateKey(hwid, key);
 
         public static bool ShowActivationDialog(Window? owner = null)
         {
@@ -175,7 +145,7 @@ namespace ExpertNormCAD.Core
 
             root.Children.Add(new TextBlock
             {
-                Text = "Лицензионный ключ (или мастер-код):",
+                Text = "Лицензионный ключ ExpertNormCAD (3 календарных месяца с даты выдачи):",
                 FontSize = 12,
                 Foreground = Brushes.LightGray
             });

@@ -2,12 +2,14 @@
 using ExpertNormCAD.Core;
 using ExpertNormCAD.Engines;
 using ExpertNormCAD.Parsers;
+using ExpertNormCAD.Shared;
 using Microsoft.Win32;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -3780,11 +3782,119 @@ namespace ExpertNormCAD
                 return;
             }
 
+            if (tag == "ScanMerge")
+            {
+                CmbWorkModule.SelectedIndex = 0;
+                HighlightWorkflowStep(tag);
+                _ = LaunchScanMergeCADAsync();
+                return;
+            }
+
             if (tag == "Audit") MainTabs.SelectedItem = TabMapMain;
             else if (tag == "Roads") MainTabs.SelectedItem = TabRoadsBridges;
             else if (tag == "Concrete") MainTabs.SelectedItem = TabStructures;
             else if (tag == "Pir") MainTabs.SelectedItem = TabTenderPir;
             HighlightWorkflowStep(tag);
+        }
+
+        private async Task LaunchScanMergeCADAsync()
+        {
+            if (!LicenseManager.IsActivated && !LicenseManager.ShowActivationDialog(this))
+                return;
+
+            string scanMergeDir = Path.Combine(AppContext.BaseDirectory, "ScanMergeCAD");
+            string scanMergeExe = Path.Combine(scanMergeDir, "ScanMergeCAD.exe");
+            if (!File.Exists(scanMergeExe))
+            {
+                MessageBox.Show("ScanMergeCAD отсутствует в этой сборке. Проверьте состав контрольного ZIP.",
+                    "ScanMergeCAD", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var cadSource = _project.SourceFiles
+                .Where(file => file.IsIncluded &&
+                    (string.Equals(Path.GetExtension(file.FilePath), ".dwg", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(Path.GetExtension(file.FilePath), ".dxf", StringComparison.OrdinalIgnoreCase)) &&
+                    File.Exists(file.FilePath))
+                .OrderByDescending(file => file.LoadedAt)
+                .FirstOrDefault();
+
+            if (cadSource == null)
+            {
+                MessageBox.Show("Сначала загрузите основной DWG/DXF в ExpertNormCAD. ScanMergeCAD получит этот же файл автоматически — повторный выбор не потребуется.",
+                    "Нет исходного чертежа", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            bool hasExplicitBoundary = _project.ProjectBoundaryPolygon.Count >= 3;
+            var boundsPoints = hasExplicitBoundary
+                ? _project.ProjectBoundaryPolygon.Select(point => (point.X, point.Y)).ToList()
+                : _project.CadEntities.Where(entity => entity.IsVisible)
+                    .SelectMany(entity => entity.Points)
+                    .Select(point => (point.X, point.Y))
+                    .ToList();
+
+            if (boundsPoints.Count < 3)
+            {
+                MessageBox.Show("В открытом проекте не найдены координаты границы или геометрии для расчёта области передачи.",
+                    "Нет границ проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minX = boundsPoints.Min(point => point.X);
+            double minY = boundsPoints.Min(point => point.Y);
+            double maxX = boundsPoints.Max(point => point.X);
+            double maxY = boundsPoints.Max(point => point.Y);
+            // Только реально заданный замкнутый контур передаём как внешнюю границу.
+            // Если его нет, ScanMergeCAD использует собственные правила поиска границы в DWG/DXF.
+            var transferBoundary = hasExplicitBoundary
+                ? _project.ProjectBoundaryPolygon.Select(point => new ScanMergeBoundaryPoint { X = point.X, Y = point.Y }).ToList()
+                : new List<ScanMergeBoundaryPoint>();
+
+            int zoom = 18;
+            if (GeoAndRasterEngine.IsSatelliteEnabled)
+            {
+                var center = GeoAndRasterEngine.Msk25ToWgs84((minX + maxX) * 0.5, (minY + maxY) * 0.5);
+                if (!double.IsNaN(center.Lat))
+                {
+                    double metersPerPixel = 1.0 / Math.Max(0.0001, _zoom);
+                    zoom = Math.Clamp((int)Math.Round(Math.Log2(
+                        156543.03392 * Math.Cos(center.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 20);
+                }
+            }
+
+            try
+            {
+                StartBusy("Передача проекта в ScanMergeCAD",
+                    "Копируем исходный чертёж и получаем спутниковые тайлы текущего провайдера ExpertNormCAD...");
+                string manifestPath = await ScanMergeTransferEngine.CreateJobAsync(
+                    cadSource.FilePath,
+                    _project.ProjectName,
+                    minX, minY, maxX, maxY,
+                    transferBoundary,
+                    GeoAndRasterEngine.IsSatelliteEnabled,
+                    zoom);
+
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = scanMergeExe,
+                    WorkingDirectory = scanMergeDir,
+                    UseShellExecute = true
+                };
+                startInfo.ArgumentList.Add("--job");
+                startInfo.ArgumentList.Add(manifestPath);
+                Process.Start(startInfo);
+                TxtStatus.Text = "ScanMergeCAD запущена с чертежом и спутниковой подложкой из главного окна.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось передать проект в ScanMergeCAD:\n{ex.Message}",
+                    "ScanMergeCAD", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void BtnCancelBusyOperation_Click(object sender, RoutedEventArgs e)
@@ -6737,6 +6847,12 @@ namespace ExpertNormCAD
         }
 
         /// <summary>Библиотека нормативов: офлайн-поиск по требованиям и переход в онлайн-базу.</summary>
+        private sealed class NormSearchItem
+        {
+            public string Header { get; set; } = string.Empty;
+            public string Details { get; set; } = string.Empty;
+        }
+
         private void BtnNormLibrary_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Window
@@ -6792,13 +6908,26 @@ namespace ExpertNormCAD
             void AddSectionButton(string caption, IReadOnlyList<LibrarySection> sections)
             {
                 var b = MakeTopBtn(caption, sectionBg);
-                b.Click += (_, _) => ShowTextWindow(caption, string.Join("\n\n", sections.Select(s => s.Title + "\n" + s.Text)), 900, 640);
+                b.Click += (_, _) => ShowLibrarySectionsWindow(caption, sections);
                 searchRow.Children.Add(b);
             }
 
             AddSectionButton("ℹ️ О программе", HelpContent.About);
             AddSectionButton("📘 Инструкция", HelpContent.Manual);
             AddSectionButton("🌐 Ссылки", HelpContent.Links);
+
+            var btnVideoTour = MakeTopBtn("🎬 Видеообзор", System.Windows.Media.Brushes.MediumPurple,
+                "Открыть короткий обзор семи направлений ExpertNormCAD");
+            btnVideoTour.Click += (_, _) =>
+            {
+                string videoPath = Path.Combine(AppContext.BaseDirectory, "ExpertNormCAD-Overview.mp4");
+                if (File.Exists(videoPath))
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(videoPath) { UseShellExecute = true });
+                else
+                    MessageBox.Show("Видеообзор не найден. Установите актуальный пакет ExpertNormCAD с файлом ExpertNormCAD-Overview.mp4.",
+                        "Видеообзор ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            searchRow.Children.Add(btnVideoTour);
 
             var btnHarvest = MakeTopBtn("📦 Собрать пакет ПД", System.Windows.Media.Brushes.DarkCyan, "Быстрый разбор папки ПД (без зависаний, отсев .sig и старых изм.)");
             btnHarvest.Click += (s, args) =>
@@ -6838,10 +6967,7 @@ namespace ExpertNormCAD
                 try { count = NormsFolderIndex.Load(out rep); }
                 finally { StopBusy(); }
 
-                MessageBox.Show(count > 0
-                        ? $"Загружено документов: {count}.\nПапка: {NormsFolderIndex.FolderPath}\n\nТеперь поиск идёт и по этим текстам."
-                        : $"В папке пока нет документов.\nПоложите нужные СП/ГОСТ (PDF, TXT, MD) в папку:\n{NormsFolderIndex.FolderPath}",
-                    "Локальная база нормативов");
+                MessageBox.Show(rep, count > 0 ? "Локальная база нормативов — загружено" : "Локальная база нормативов — нет документов");
             };
             searchRow.Children.Add(btnLoadNorms);
 
@@ -6896,27 +7022,34 @@ namespace ExpertNormCAD
 
             void RunSearch()
             {
-                var results = NormLibrary.Search(tbQuery.Text);
+                var results = NormLibrary.Search(tbQuery.Text)
+                    .Select(entry => new NormSearchItem
+                    {
+                        Header = entry.Header,
+                        Details = $"{entry.Code}\\n{entry.Title}\\nРаздел: {entry.Section}\\n\\n{entry.Text}\\n\\nКлючевые слова: {entry.Keywords}"
+                    }).ToList();
+
+                if (!string.IsNullOrWhiteSpace(tbQuery.Text))
+                {
+                    results.AddRange(NormsFolderIndex.Search(tbQuery.Text).Select(match => new NormSearchItem
+                    {
+                        Header = $"📄 {match.Doc.Title} — локальный файл ({match.Hits})",
+                        Details = $"Локальный документ: {match.Doc.FileName}\\nСовпадений: {match.Hits}\\n\\n{match.Snippet}"
+                    }));
+                }
+
                 list.ItemsSource = results;
-                list.DisplayMemberPath = "Header";
+                list.DisplayMemberPath = nameof(NormSearchItem.Header);
                 if (results.Count > 0)
-                {
                     list.SelectedIndex = 0;
-                }
                 else
-                {
-                    details.Text = "По данному запросу в локальной базе записей нет. Нажмите «🌐 Онлайн (PDF/Минстрой)» или положите нужный PDF в папку Norms.";
-                }
+                    details.Text = "По запросу ничего не найдено. Проверьте шифр/слова, загрузите документы из папки Norms или откройте онлайн-поиск.";
             }
 
             list.SelectionChanged += (_, _) =>
             {
-                if (list.SelectedItem is NormEntry entry)
-                {
-                    details.Text =
-                        $"{entry.Code}\n{entry.Title}\nРаздел: {entry.Section}\n\n{entry.Text}\n\n" +
-                        $"Ключевые слова: {entry.Keywords}";
-                }
+                if (list.SelectedItem is NormSearchItem item)
+                    details.Text = item.Details;
             };
 
             btnFind.Click += (_, _) => RunSearch();
@@ -6927,7 +7060,7 @@ namespace ExpertNormCAD
                 string rawQ = list.SelectedItem is NormEntry entry
                     ? $"{entry.Code} {entry.Title}"
                     : (string.IsNullOrWhiteSpace(tbQuery.Text) ? "СП 35.13330 СП 34.13330 СП 42.13330 действующая редакция" : tbQuery.Text.Trim());
-                string url = "https://yandex.ru" + Uri.EscapeDataString(rawQ + " действующая редакция pdf");
+                string url = "https://yandex.ru/search/?text=" + Uri.EscapeDataString(rawQ + " действующая редакция pdf");
                 try
                 {
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
@@ -6939,6 +7072,7 @@ namespace ExpertNormCAD
             };
 
             dlg.Content = root;
+            try { NormsFolderIndex.Load(out _); } catch { /* поиск по встроенному каталогу остаётся доступен */ }
             RunSearch();
             dlg.ShowDialog();
         }
@@ -7125,6 +7259,124 @@ namespace ExpertNormCAD
         {
             foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
             return string.IsNullOrWhiteSpace(s) ? "Объект" : s;
+        }
+
+        private void ShowLibrarySectionsWindow(string title, IReadOnlyList<LibrarySection> sections)
+        {
+            var dlg = new Window
+            {
+                Title = title,
+                Width = 1040,
+                Height = 760,
+                MinWidth = 760,
+                MinHeight = 520,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Background = new SolidColorBrush(Color.FromRgb(8, 15, 28)),
+                Foreground = Brushes.White
+            };
+
+            var root = new Grid { Margin = new Thickness(18) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var hero = new Border
+            {
+                CornerRadius = new CornerRadius(18),
+                Padding = new Thickness(24, 20, 24, 20),
+                Margin = new Thickness(0, 0, 0, 14),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(46, 155, 201)),
+                Background = new LinearGradientBrush(
+                    Color.FromRgb(14, 54, 91), Color.FromRgb(23, 35, 67),
+                    new Point(0, 0), new Point(1, 1))
+            };
+            var heroStack = new StackPanel();
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = "EXPERTNORMCAD  •  ИНЖЕНЕРНАЯ ПЛАТФОРМА",
+                Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = title,
+                Foreground = Brushes.White,
+                FontSize = 25,
+                FontWeight = FontWeights.Bold,
+                TextWrapping = TextWrapping.Wrap
+            });
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = $"Семь направлений работы • редакция справки {HelpContent.ContentRevision}",
+                Foreground = new SolidColorBrush(Color.FromRgb(191, 219, 254)),
+                FontSize = 12,
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+            hero.Child = heroStack;
+            Grid.SetRow(hero, 0);
+            root.Children.Add(hero);
+
+            var cards = new StackPanel();
+            foreach (var section in sections)
+            {
+                var card = new Border
+                {
+                    CornerRadius = new CornerRadius(13),
+                    Padding = new Thickness(18, 14, 18, 16),
+                    Margin = new Thickness(0, 0, 0, 11),
+                    Background = new SolidColorBrush(Color.FromRgb(19, 31, 49)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(43, 69, 96)),
+                    BorderThickness = new Thickness(1)
+                };
+                var body = new StackPanel();
+                body.Children.Add(new TextBlock
+                {
+                    Text = section.Title,
+                    Foreground = new SolidColorBrush(Color.FromRgb(103, 210, 245)),
+                    FontSize = 16,
+                    FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 8)
+                });
+                body.Children.Add(new TextBlock
+                {
+                    Text = section.Text,
+                    Foreground = new SolidColorBrush(Color.FromRgb(226, 235, 246)),
+                    FontSize = 13,
+                    LineHeight = 20,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                card.Child = body;
+                cards.Children.Add(card);
+            }
+
+            var scroll = new ScrollViewer
+            {
+                Content = cards,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(2, 0, 8, 0)
+            };
+            Grid.SetRow(scroll, 1);
+            root.Children.Add(scroll);
+
+            var footer = new TextBlock
+            {
+                Text = "Справка встроена в приложение и обновляется вместе с его контрольными и стабильными выпусками.",
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                FontSize = 11,
+                Margin = new Thickness(2, 12, 2, 0),
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetRow(footer, 2);
+            root.Children.Add(footer);
+
+            dlg.Content = root;
+            dlg.ShowDialog();
         }
 
         private void ShowTextWindow(string title, string text, int width = 980, int height = 640)
@@ -8395,75 +8647,6 @@ namespace ExpertNormCAD
             AddBlockBtn("6. 🚧 Демонтируемые объекты и сети", l => l.WorkStatus == EngineeringWorkStatus.Dismantled);
 
             dlg.Content = sp;
-            dlg.ShowDialog();
-        }
-
-        private void BtnRevisionLog_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new Window
-            {
-                Title = $"📋 Журнал правок и ведомость изменений (ГОСТ Р 21.101) — {_project.ProjectName}",
-                Width = 960,
-                Height = 560,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                Background = new SolidColorBrush(Color.FromRgb(20, 24, 31)),
-                Foreground = Brushes.White
-            };
-
-            var dock = new DockPanel { Margin = new Thickness(12) };
-            var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-
-            var btnAdd = new Button { Content = "➕ Добавить запись правки", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0), Background = Brushes.RoyalBlue, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
-            btnAdd.Click += (_, _) =>
-            {
-                _project.RevisionLog.Add(new ProjectRevisionEntry
-                {
-                    RevisionNumber = _project.RevisionLog.Count + 1,
-                    Timestamp = DateTime.Now,
-                    SectionOrNode = "ТКР / РО",
-                    BeforeValue = "Исходное значение",
-                    AfterValue = "Скорректировано",
-                    Reason = "Устранение замечания экспертизы",
-                    Status = "🟢 Устранено"
-                });
-                RefreshAllViews();
-            };
-
-            var btnDocx = new Button { Content = "📄 Выгрузить Ведомость изменений (.docx)", Padding = new Thickness(10, 5, 10, 5), Background = Brushes.SeaGreen, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
-            btnDocx.Click += (_, _) =>
-            {
-                var save = new SaveFileDialog { Filter = "Word (*.docx)|*.docx", FileName = $"Ведомость_изменений_{SafeFileName(_project.ProjectName)}.docx" };
-                if (save.ShowDialog() != true) return;
-                ProjectRevisionLogEngine.ExportRevisionSheetDocx(save.FileName, _project.ProjectName, _project.RevisionLog);
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(save.FileName) { UseShellExecute = true });
-            };
-
-            top.Children.Add(btnAdd);
-            top.Children.Add(btnDocx);
-            DockPanel.SetDock(top, Dock.Top);
-            dock.Children.Add(top);
-
-            var grid = new DataGrid
-            {
-                ItemsSource = _project.RevisionLog,
-                AutoGenerateColumns = false,
-                CanUserAddRows = true,
-                Background = new SolidColorBrush(Color.FromRgb(30, 36, 48)),
-                Foreground = Brushes.White,
-                RowBackground = new SolidColorBrush(Color.FromRgb(30, 36, 48)),
-                AlternatingRowBackground = new SolidColorBrush(Color.FromRgb(37, 44, 59))
-            };
-            grid.Columns.Add(new DataGridTextColumn { Header = "Изм.", Binding = new Binding("RevisionNumber"), Width = 50 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Дата", Binding = new Binding("Timestamp") { StringFormat = "dd.MM.yyyy HH:mm" }, Width = 120 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Том / Узел", Binding = new Binding("SectionOrNode"), Width = 160 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Было", Binding = new Binding("BeforeValue"), Width = 180 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Стало", Binding = new Binding("AfterValue"), Width = 180 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Основание", Binding = new Binding("Reason"), Width = 200 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Статус", Binding = new Binding("Status"), Width = 110 });
-
-            dock.Children.Add(grid);
-            dlg.Content = dock;
             dlg.ShowDialog();
         }
 
