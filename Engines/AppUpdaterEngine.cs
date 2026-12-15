@@ -219,6 +219,10 @@ namespace ExpertNormCAD.Engines
                 {
                     if (archive.GetEntry("ExpertNormCAD.exe") == null)
                         throw new InvalidDataException("В архиве отсутствует ExpertNormCAD.exe в корне ZIP.");
+                    if (archive.GetEntry("ScanMergeCAD/ScanMergeCAD.exe") == null)
+                        throw new InvalidDataException("В архиве отсутствует ScanMergeCAD/ScanMergeCAD.exe. Это не полный интегрированный пакет.");
+                    if (archive.GetEntry("control-build.json") == null)
+                        throw new InvalidDataException("В архиве отсутствует control-build.json с идентификатором контрольной сборки.");
                 }
 
                 return (true, destination,
