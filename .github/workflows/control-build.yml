@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/additive-imagery-providers-and-road-roof-diagnostics
+      - feature/integrate-scanmergecad-module-7
   workflow_dispatch:
 
 permissions:
