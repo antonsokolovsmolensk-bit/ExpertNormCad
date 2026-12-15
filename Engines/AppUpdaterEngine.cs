@@ -287,24 +287,46 @@ namespace ExpertNormCAD.Engines
 
                     string packageUrl = string.Empty;
                     string packageName = string.Empty;
+                    string timestampedPackageUrl = string.Empty;
+                    string timestampedPackageName = string.Empty;
+                    string legacyPackageUrl = string.Empty;
                     string metadataUrl = string.Empty;
                     if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var asset in assets.EnumerateArray())
                         {
                             string assetName = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                            string assetUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
+                                ? urlEl.GetString() ?? string.Empty : string.Empty;
                             if (string.Equals(assetName, "control-build.json", StringComparison.OrdinalIgnoreCase))
-                                metadataUrl = asset.TryGetProperty("browser_download_url", out var metadataUrlEl) ? metadataUrlEl.GetString() ?? string.Empty : string.Empty;
+                                metadataUrl = assetUrl;
+
                             bool isTimestampedZip = assetName.StartsWith("ExpertNormCAD-Control-", StringComparison.OrdinalIgnoreCase)
                                 && assetName.EndsWith("-win-x64.zip", StringComparison.OrdinalIgnoreCase);
                             bool isLegacyZip = string.Equals(assetName, "ExpertNormCAD-Standard-win-x64.zip", StringComparison.OrdinalIgnoreCase);
-                            if (isTimestampedZip || isLegacyZip)
+                            if (isTimestampedZip)
                             {
-                                packageName = assetName;
-                                packageUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
-                                    ? urlEl.GetString() ?? string.Empty : string.Empty;
+                                timestampedPackageName = assetName;
+                                timestampedPackageUrl = assetUrl;
+                            }
+                            else if (isLegacyZip)
+                            {
+                                legacyPackageUrl = assetUrl;
                             }
                         }
+                    }
+
+                    // Новая версия предпочитает ZIP с датой/временем; старый ZIP оставлен
+                    // только для совместимости с обновляторами предыдущих выпусков.
+                    if (!string.IsNullOrWhiteSpace(timestampedPackageUrl))
+                    {
+                        packageName = timestampedPackageName;
+                        packageUrl = timestampedPackageUrl;
+                    }
+                    else
+                    {
+                        packageName = "ExpertNormCAD-Standard-win-x64.zip";
+                        packageUrl = legacyPackageUrl;
                     }
 
                     if (string.IsNullOrWhiteSpace(packageUrl) ||
