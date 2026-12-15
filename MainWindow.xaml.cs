@@ -2980,10 +2980,6 @@ namespace ExpertNormCAD
             };
             btnCheckUpdate.Click += async (_, _) =>
             {
-                string folder = tbUpdatesFolder.Text.Trim();
-                AppSettingsManager.Current.UpdatesFolder = folder;
-                AppSettingsManager.Save();
-
                 // Официальное обновление проверяет только стабильный GitHub Release.
                 // ZIP контрольных сборок и локальные version.json здесь не сравниваются с релизной версией.
                 var check = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
