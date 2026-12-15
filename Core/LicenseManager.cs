@@ -145,7 +145,7 @@ namespace ExpertNormCAD.Core
 
             root.Children.Add(new TextBlock
             {
-                Text = "Лицензионный ключ (или мастер-код):",
+                Text = "Лицензионный ключ ExpertNormCAD (3 календарных месяца с даты выдачи):",
                 FontSize = 12,
                 Foreground = Brushes.LightGray
             });
