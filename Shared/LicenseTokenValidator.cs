@@ -65,7 +65,9 @@ namespace ExpertNormCAD.Shared
             if (issued.Date > today || today > expires.Date) return false;
 
             string cleanHwid = (hwid ?? string.Empty).Trim().ToUpperInvariant();
-            string payload = $"ENC3|{cleanHwid}|{issued:yyyyMMdd}|{expires:yyyyMMdd}";
+            string issuedText = issued.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+            string expiresText = expires.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+            string payload = $"ENC3|{cleanHwid}|{issuedText}|{expiresText}";
             using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(SigningSecret));
             string expected = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload)))[..20];
             return CryptographicOperations.FixedTimeEquals(
