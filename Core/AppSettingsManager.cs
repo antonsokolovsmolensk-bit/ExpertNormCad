@@ -23,6 +23,8 @@ namespace ExpertNormCAD.Core
         public string BackgroundImageAlignment { get; set; } = "Center";
         public double BackgroundImageOpacity { get; set; } = 0.35;
         public string CustomSatelliteUrlTemplate { get; set; } = string.Empty;
+        /// <summary>XYZ-шаблон тайлов Planetary Computer (обычно URL из TileJSON STAC item/mosaic).</summary>
+        public string PlanetaryComputerTileUrlTemplate { get; set; } = string.Empty;
         public string UpdatesFolder { get; set; } = string.Empty;
         public string SatelliteApiKey { get; set; } = string.Empty;
         public string CompanyName { get; set; } = "ООО «Проектно-изыскательская компания»";

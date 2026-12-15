@@ -1,0 +1,66 @@
+name: Publish lightweight ExpertNormCAD control build
+
+on:
+  push:
+    branches:
+      - feature/additive-imagery-providers-and-road-roof-diagnostics
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: control-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  control-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore lightweight dependencies
+        run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
+
+      - name: Build lightweight configuration
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false
+
+      - name: Publish standard Windows package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:EnablePaddleOcr=false --output publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in publish." }
+          @{
+            Channel = "control"
+            BuildNumber = [long]"${{ github.run_id }}"
+            WorkflowRun = ${{ github.run_number }}
+            Commit = "${{ github.sha }}"
+            Branch = "${{ github.ref_name }}"
+            BuiltAt = (Get-Date).ToUniversalTime().ToString("o")
+            OcrEngine = "Windows.Media.Ocr"
+          } | ConvertTo-Json -Depth 4 | Set-Content -Path "publish/control-build.json" -Encoding utf8
+          Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD-Standard-win-x64.zip" -CompressionLevel Optimal
+
+      - name: Publish as a separate prerelease channel
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: control-${{ github.run_id }}
+          name: ExpertNormCAD контрольная сборка #${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          files: |
+            ExpertNormCAD-Standard-win-x64.zip
+            publish/control-build.json
+          fail_on_unmatched_files: true

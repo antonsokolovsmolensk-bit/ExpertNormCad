@@ -1321,6 +1321,76 @@ namespace ExpertNormCAD
                     CadCanvas.InvalidateVisual();
             }
         }
+        private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
+        {
+            var options = new PlanetarySearchOptionsWindow { Owner = this };
+            if (options.ShowDialog() != true) return;
+
+            var sourcePoints = _project.ProjectBoundaryPolygon.Count >= 3
+                ? _project.ProjectBoundaryPolygon.ToList()
+                : _project.CadEntities.SelectMany(entity => entity.Points).ToList();
+            if (sourcePoints.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта или загрузите CAD-геометрию. По ней будет рассчитана область поиска снимков.",
+                    "Planetary Computer", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = sourcePoints.Min(p => p.X), maxE = sourcePoints.Max(p => p.X);
+            double minN = sourcePoints.Min(p => p.Y), maxN = sourcePoints.Max(p => p.Y);
+            // Ручные сдвиги подложки относятся только к совмещению растра,
+            // а не к координатам проекта для STAC-поиска. Компенсируем их перед
+            // обратным преобразованием, чтобы bbox не зависел от выбранного провайдера.
+            var providerShift = GeoAndRasterEngine.GetCurrentProviderShift();
+            double correctionE = GeoAndRasterEngine.MskParams.UserShiftE + providerShift.ShiftE;
+            double correctionN = GeoAndRasterEngine.MskParams.UserShiftN + providerShift.ShiftN;
+            var corners = new[]
+            {
+                GeoAndRasterEngine.Msk25ToWgs84(minE + correctionE, minN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(minE + correctionE, maxN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE + correctionE, minN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE + correctionE, maxN + correctionN)
+            };
+            double west = corners.Min(p => p.Lon), east = corners.Max(p => p.Lon);
+            double south = corners.Min(p => p.Lat), north = corners.Max(p => p.Lat);
+
+            try
+            {
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = true;
+                TxtOverlayTitle.Text = "Поиск Sentinel-2 и сборка мозаики...";
+                TxtOverlayDetail.Text = $"WGS-84: {west:F5}, {south:F5} — {east:F5}, {north:F5}";
+                var result = await PlanetaryComputerSearchEngine.SearchAndRegisterAsync(
+                    west, south, east, north, options.FromDate, options.ToDate, options.MaxCloudCover);
+
+                AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate = result.TileTemplate;
+                AppSettingsManager.Save();
+                GeoAndRasterEngine.CurrentProvider = SatelliteProvider.PlanetaryComputer;
+                GeoAndRasterEngine.IsSatelliteEnabled = true;
+                foreach (var item in CmbSatelliteProvider.Items)
+                    if (item is ComboBoxItem combo && string.Equals(combo.Tag as string, "PlanetaryComputer", StringComparison.Ordinal))
+                    { CmbSatelliteProvider.SelectedItem = combo; break; }
+                _terrainTextureCache.Clear();
+                CadCanvas?.InvalidateVisual();
+                TxtStatus.Text = $"Planetary Computer: найдено сцен Sentinel-2 — {result.MatchingScenes}; мозаика подключена.";
+                string preview = string.Join(Environment.NewLine, result.Scenes.Take(5).Select(s =>
+                    $"{s.Acquired?.ToString("yyyy-MM-dd") ?? "дата неизвестна"} | облачность {s.CloudCover?.ToString("F1") ?? "—"}% | {s.Id}"));
+                MessageBox.Show(this,
+                    $"Найдено сцен: {result.MatchingScenes}. Мозаика автоматически зарегистрирована и подключена как подложка.\n\nПервые сцены:\n{preview}",
+                    "Sentinel-2 подключён", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Не удалось получить снимки Planetary Computer",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                TxtStatus.Text = "Planetary Computer: поиск/регистрация не завершились.";
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+
         private void BtnLoadOrtho_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Title = "Выберите файл ортофотоплана (.Tif / .Tiff / .Jpg / .Png)", Filter = "Все файлы|*.*" };
@@ -2747,8 +2817,9 @@ namespace ExpertNormCAD
             sp.Children.Add(btnUploadDiagnosticsInSettings);
 
             var tbPhoto3D = AddField("Путь к движку 3D-реконструкции (COLMAP.bat или Meshroom_batch.exe):", cfg.PhotogrammetryExePath);
-            var tbSatUrl = AddField("Свой шаблон URL спутника ({z}, {x}, {y}, {quadkey}):", cfg.CustomSatelliteUrlTemplate);
-            var tbSatKey = AddField("API-ключ / Токен спутникового провайдера:", cfg.SatelliteApiKey);
+            var tbSatUrl = AddField("Свой XYZ URL ({z}, {x}, {y}, {quadkey}, {key}):", cfg.CustomSatelliteUrlTemplate);
+            var tbPlanetaryUrl = AddField("Planetary Computer — шаблон XYZ из TileJSON ({z}, {x}, {y}):", cfg.PlanetaryComputerTileUrlTemplate);
+            var tbSatKey = AddField("API-ключ MapTiler / пользовательского источника:", cfg.SatelliteApiKey);
             var tbTablets = AddField("Корневая папка дежурных планшетов Администрации:", cfg.AdminTabletsRootFolder);
             var tbMedia = AddField("Корневой архив фото GoPro / Insta360 / БПЛА:", cfg.FieldMediaRootFolder);
             var tbCompany = AddField("Наименование организации (для бланков писем):", cfg.CompanyName);
@@ -2777,6 +2848,7 @@ namespace ExpertNormCAD
                 if (cmbLang.SelectedItem is ComboBoxItem li && li.Tag is string lTag) cfg.Language = lTag;
                 cfg.PhotogrammetryExePath = tbPhoto3D.Text.Trim();
                 cfg.CustomSatelliteUrlTemplate = tbSatUrl.Text.Trim();
+                cfg.PlanetaryComputerTileUrlTemplate = tbPlanetaryUrl.Text.Trim();
                 cfg.SatelliteApiKey = tbSatKey.Text.Trim();
                 // Папка обновлений уже сохраняется при обзоре/проверке; здесь только переносим в профиль
                 cfg.UpdatesFolder = AppSettingsManager.Current.UpdatesFolder ?? cfg.UpdatesFolder;
@@ -2796,7 +2868,7 @@ namespace ExpertNormCAD
             // === Обновление программы и очистка кэша ===
             sp.Children.Add(new TextBlock
             {
-                Text = @"Дополнительная папка обновлений (GitHub Releases проверяется автоматически):",
+                Text = @"Папка для сохранения ZIP контрольных сборок:",
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 10, 0, 4)
             });
@@ -2813,7 +2885,7 @@ namespace ExpertNormCAD
             var btnBrowseUpd = new Button { Content = "📂 Обзор...", Padding = new Thickness(8, 3, 8, 3) };
             btnBrowseUpd.Click += (_, _) =>
             {
-                var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Выберите папку с обновлениями ExpertNormCAD" };
+                var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Выберите папку для сохранения ZIP контрольных сборок" };
                 if (dlg.ShowDialog() == true)
                 {
                     tbUpdatesFolder.Text = dlg.FolderName;
@@ -2828,9 +2900,98 @@ namespace ExpertNormCAD
 
             var actionBtnsRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
 
+            var btnCheckControlBuild = new Button
+            {
+                Content = "⬇ Скачать свежую сборку (ZIP)",
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.Bold,
+                ToolTip = "Скачать ZIP в указанную выше папку. Установленная программа останется без изменений."
+            };
+            btnCheckControlBuild.Click += async (_, _) =>
+            {
+                var check = await AppUpdaterEngine.CheckForLatestControlBuildAsync();
+                if (!check.HasUpdate || check.Manifest == null)
+                {
+                    MessageBox.Show(check.StatusMessage, "Контрольная сборка ExpertNormCAD",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                string targetFolder = tbUpdatesFolder.Text.Trim();
+                if (string.IsNullOrWhiteSpace(targetFolder))
+                {
+                    MessageBox.Show("Укажи папку для сохранения ZIP контрольной сборки.",
+                        "Контрольная сборка ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                AppSettingsManager.Current.UpdatesFolder = targetFolder;
+                AppSettingsManager.Save();
+
+                string expectedZip = System.IO.Path.Combine(targetFolder,
+                    System.IO.Path.GetFileName(check.Manifest.PackageFileName));
+                if (System.IO.File.Exists(expectedZip))
+                {
+                    MessageBox.Show(
+                        "Эта контрольная сборка уже скачана:\n" + expectedZip +
+                        "\n\nПовторно скачивать её не нужно. Открою папку с архивом.",
+                        "Контрольная сборка уже есть",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    try
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                            "explorer.exe", "/select,\"" + expectedZip + "\"")
+                        { UseShellExecute = true });
+                    }
+                    catch { }
+                    return;
+                }
+
+                var ask = MessageBox.Show(
+                    check.StatusMessage + "\nДата публикации: " + check.Manifest.ReleaseDate +
+                    "\n\n" + check.Manifest.Notes +
+                    "\n\nZIP будет сохранён в папку:\n" + targetFolder +
+                    "\n\nТекущая установленная программа не изменится. После скачивания распакуй архив в отдельную папку и запускай ExpertNormCAD.exe оттуда.",
+                    "Скачать контрольную сборку",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (ask != MessageBoxResult.Yes)
+                    return;
+
+                var downloadWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
+                downloadWindow.Show();
+                var downloadProgress = new Progress<UpdateProgress>(downloadWindow.SetProgress);
+                var downloaded = await AppUpdaterEngine.DownloadControlBuildZipAsync(
+                    targetFolder, check.Manifest, downloadProgress);
+                downloadWindow.Close();
+
+                if (!downloaded.Ok)
+                {
+                    MessageBox.Show(downloaded.Message, "Ошибка скачивания контрольной сборки",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                MessageBox.Show(downloaded.Message, "Контрольная сборка скачана",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        "explorer.exe", "/select,\"" + downloaded.FilePath + "\"")
+                    { UseShellExecute = true });
+                }
+                catch { }
+            };
+            actionBtnsRow.Children.Add(btnCheckControlBuild);
+
             var btnCheckUpdate = new Button
             {
-                Content = "🔄 Проверить и установить обновление",
+                Content = "🔄 Обновить программу (официальный релиз)",
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 8, 6),
                 Background = System.Windows.Media.Brushes.SteelBlue,
@@ -2839,30 +3000,13 @@ namespace ExpertNormCAD
             };
             btnCheckUpdate.Click += async (_, _) =>
             {
-                string folder = tbUpdatesFolder.Text.Trim();
-                AppSettingsManager.Current.UpdatesFolder = folder;
-                AppSettingsManager.Save();
-
-                // Сначала проверяем официальный GitHub Release, затем — прежнюю локальную/сетевую папку.
-                var githubCheck = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
-                var localCheck = AppUpdaterEngine.CheckForUpdates(folder);
-                var check = githubCheck;
-
-                if (localCheck.HasUpdate && localCheck.Manifest != null &&
-                    (!githubCheck.HasUpdate || githubCheck.Manifest == null ||
-                     (Version.TryParse(localCheck.Manifest.Version, out var localVersion) &&
-                      Version.TryParse(githubCheck.Manifest.Version, out var githubVersion) &&
-                      localVersion > githubVersion)))
-                {
-                    check = localCheck;
-                }
+                // Официальное обновление проверяет только стабильный GitHub Release.
+                // ZIP контрольных сборок и локальные version.json здесь не сравниваются с релизной версией.
+                var check = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
 
                 if (!check.HasUpdate || check.Manifest == null)
                 {
-                    string status = githubCheck.StatusMessage;
-                    if (!string.IsNullOrWhiteSpace(localCheck.StatusMessage))
-                        status += "\n\nЛокальный источник: " + localCheck.StatusMessage;
-                    MessageBox.Show(status, "Обновление ExpertNormCAD",
+                    MessageBox.Show(check.StatusMessage, "Обновление ExpertNormCAD",
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -2880,7 +3024,7 @@ namespace ExpertNormCAD
                     var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
                     updateWindow.Show();
                     var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
-                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(folder, check.Manifest, updateProgress);
+                    var inst = await AppUpdaterEngine.InstallUpdateAndRestartAsync(AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest, updateProgress);
                     updateWindow.Close();
                     if (!inst.Ok) MessageBox.Show(inst.Message, "Ошибка обновления");
                 }
