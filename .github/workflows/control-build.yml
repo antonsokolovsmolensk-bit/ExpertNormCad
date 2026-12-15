@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - feature/integrate-scanmergecad-module-7
-      - feature/integrate-scanmergecad-module-7
   workflow_dispatch:
 
 permissions:
