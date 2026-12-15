@@ -13,6 +13,8 @@ namespace FrankenPlan
     /// </summary>
     public static class LicenseManager
     {
+        // Compatibility with the original layout engine; trial limits are disabled for the shared licensed app.
+        public const int DemoMaxPages = int.MaxValue;
         private const string SharedMasterSecret = "EXPERTNORMCAD_INTERKARTO_GORYNYCH_2026";
         private static readonly string SharedLicensePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
