@@ -42,14 +42,7 @@ namespace FrankenPlan
         public MainWindow()
         {
             InitializeComponent();
-            this.Title += LicenseManager.GetStatusBanner();
-            if (LicenseManager.ShowActivationDialog())
-            {
-                this.Title = "ScanMerge CAD v1.0" + LicenseManager.GetStatusBanner();
-            }
-
-            if (!LicenseManager.ValidateKey(LicenseManager.GetHardwareId(), AppSettingsManager.Current.LicenseKey))
-                this.Title += DemoTrialGuard.GetRemainingTimeLabel();
+            this.Title = "ScanMerge CAD v1.0" + LicenseManager.GetStatusBanner();
 
 
 
