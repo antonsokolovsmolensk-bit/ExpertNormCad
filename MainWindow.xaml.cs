@@ -2900,9 +2900,57 @@ namespace ExpertNormCAD
 
             var actionBtnsRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
 
+            var btnCheckControlBuild = new Button
+            {
+                Content = "⬇ Скачать и установить свежую сборку",
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.Bold,
+                ToolTip = "Последняя успешная контрольная сборка из отдельного канала; без полного официального релиза"
+            };
+            btnCheckControlBuild.Click += async (_, _) =>
+            {
+                var check = await AppUpdaterEngine.CheckForLatestControlBuildAsync();
+                if (!check.HasUpdate || check.Manifest == null)
+                {
+                    MessageBox.Show(check.StatusMessage, "Контрольная сборка ExpertNormCAD",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var ask = MessageBox.Show(
+                    check.StatusMessage + "\nДата публикации: " + check.Manifest.ReleaseDate +
+                    "\n\n" + check.Manifest.Notes +
+                    "\n\nСкачать облегчённую контрольную сборку и установить её поверх текущей программы?",
+                    "Свежая контрольная сборка",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+
+                if (ask == MessageBoxResult.Yes)
+                {
+                    var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
+                    updateWindow.Show();
+                    var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
+                    var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
+                        AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest, updateProgress);
+                    updateWindow.Close();
+                    if (!installed.Ok)
+                        MessageBox.Show(installed.Message, "Ошибка установки контрольной сборки",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                else if (ask == MessageBoxResult.No && !string.IsNullOrWhiteSpace(check.Manifest.ReleasePageUrl))
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(check.Manifest.ReleasePageUrl)
+                    { UseShellExecute = true });
+                }
+            };
+            actionBtnsRow.Children.Add(btnCheckControlBuild);
+
             var btnCheckUpdate = new Button
             {
-                Content = "🔄 Проверить и установить обновление",
+                Content = "🔄 Обновить программу (официальный релиз)",
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 8, 6),
                 Background = System.Windows.Media.Brushes.SteelBlue,
