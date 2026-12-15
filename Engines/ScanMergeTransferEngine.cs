@@ -61,10 +61,10 @@ namespace ExpertNormCAD.Engines
 
                 var geoCorners = new[]
                 {
-                    GeoAndRasterEngine.Msk25ToWgs84(minX - shiftE, minY - shiftN),
-                    GeoAndRasterEngine.Msk25ToWgs84(minX - shiftE, maxY - shiftN),
-                    GeoAndRasterEngine.Msk25ToWgs84(maxX - shiftE, minY - shiftN),
-                    GeoAndRasterEngine.Msk25ToWgs84(maxX - shiftE, maxY - shiftN)
+                    GeoAndRasterEngine.Msk25ToWgs84(minX, minY),
+                    GeoAndRasterEngine.Msk25ToWgs84(minX, maxY),
+                    GeoAndRasterEngine.Msk25ToWgs84(maxX, minY),
+                    GeoAndRasterEngine.Msk25ToWgs84(maxX, maxY)
                 };
                 if (geoCorners.Any(p => double.IsNaN(p.Lat) || double.IsNaN(p.Lon)))
                     throw new InvalidOperationException("Не удалось преобразовать границы проекта в WGS-84 для передачи спутниковой подложки.");
