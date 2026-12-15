@@ -26,6 +26,16 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Setup Python for product overview
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate product overview video
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pillow numpy imageio-ffmpeg
+          python scripts/generate_product_tour.py --output ExpertNormCAD-Overview.mp4
+          if (-not (Test-Path "ExpertNormCAD-Overview.mp4")) { throw "Product overview video was not generated." }
 
       - name: Restore lightweight dependencies
         run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
@@ -44,6 +54,7 @@ jobs:
           dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish/ScanMergeCAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ScanMergeCAD/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found in publish/ScanMergeCAD." }
+          Copy-Item -Path "ExpertNormCAD-Overview.mp4" -Destination "publish/ExpertNormCAD-Overview.mp4" -Force
           $builtAtUtc = (Get-Date).ToUniversalTime()
           $buildTimestamp = $builtAtUtc.ToString("yyyy-MM-dd_HH-mm-ss") + "Z"
           $buildDisplayUtc = $builtAtUtc.ToString("dd.MM.yyyy HH:mm:ss") + " UTC"
@@ -79,5 +90,6 @@ jobs:
           files: |
             ExpertNormCAD-Control-*.zip
             ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Overview.mp4
             publish/control-build.json
           fail_on_unmatched_files: true
