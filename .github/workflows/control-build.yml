@@ -65,7 +65,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: control-${{ github.run_id }}
-          name: ExpertNormCAD контрольная сборка — ${{ github.run_started_at }}
+          name: ExpertNormCAD контрольная сборка
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
