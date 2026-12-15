@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
+using System.Text.Json;
+using ExpertNormCAD.Shared;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -38,7 +40,7 @@ namespace FrankenPlan
         private SatelliteMaskTool _activeMaskTool = SatelliteMaskTool.None;
         private readonly List<System.Windows.Point> _draftScreenPoints = new();
 
-        public MainWindow()
+        public MainWindow(string? jobManifestPath = null)
         {
             InitializeComponent();
             this.Title = "ScanMerge CAD v1.0" + LicenseManager.GetStatusBanner();
@@ -56,8 +58,6 @@ namespace FrankenPlan
             CmbCadFormat.ItemsSource = cadFormats;
             CmbCadFormat.SelectedIndex = 0;
 
-            CmbMskZone.ItemsSource = MskZonePreset.GetPresets();
-            CmbMskZone.SelectedIndex = 0;
             string icoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scanmerge.ico");
             if (!File.Exists(icoPath))
                 icoPath = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\scanmerge.ico"));
@@ -76,6 +76,53 @@ namespace FrankenPlan
             if (CmbUiLanguage.SelectedIndex < 0) CmbUiLanguage.SelectedIndex = 0;
             LocalizationManager.ApplyToMainWindow(this, savedLang);
 
+            if (!string.IsNullOrWhiteSpace(jobManifestPath))
+                LoadJobManifest(jobManifestPath);
+            else
+                TxtStatus.Text = "Откройте ScanMergeCAD через направление №7 в ExpertNormCAD — чертёж и спутниковая подложка передаются автоматически.";
+        }
+
+        private void LoadJobManifest(string manifestPath)
+        {
+            try
+            {
+                string fullManifestPath = Path.GetFullPath(manifestPath);
+                if (!File.Exists(fullManifestPath))
+                    throw new FileNotFoundException("Пакет передачи из ExpertNormCAD не найден.", fullManifestPath);
+
+                var manifest = JsonSerializer.Deserialize<ScanMergeJobManifest>(
+                    File.ReadAllText(fullManifestPath));
+                if (manifest == null || manifest.SchemaVersion != 1)
+                    throw new InvalidDataException("Неизвестный формат пакета передачи ScanMergeCAD.");
+
+                _currentCadPath = Path.GetFullPath(manifest.CadFile ?? string.Empty);
+                if (!File.Exists(_currentCadPath))
+                    throw new FileNotFoundException("Исходный DWG/DXF из главного окна не найден.", _currentCadPath);
+
+                RecalculateCadGrid();
+                if (_currentCadPlan == null)
+                    throw new InvalidOperationException("Не удалось построить раскладку по переданному чертежу.");
+
+                if (manifest.Satellite != null)
+                {
+                    _currentCadPlan.Satellite?.Dispose();
+                    _currentCadPlan.Satellite = SatelliteOverlayEngine.LoadFromPackage(
+                        manifest.Satellite,
+                        Path.GetDirectoryName(fullManifestPath) ?? AppDomain.CurrentDomain.BaseDirectory);
+                }
+
+                TxtCadInfo.Text += Environment.NewLine + "Получено из ExpertNormCAD: " + Path.GetFileName(_currentCadPath);
+                if (_currentCadPlan.Satellite != null)
+                    TxtCadInfo.Text += Environment.NewLine + _currentCadPlan.Satellite.SourceDescription;
+                RefreshCadPreviewImage();
+                TxtStatus.Text = "Проект и подложка получены из ExpertNormCAD. Движок раскладки ScanMergeCAD готов к работе.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось принять проект из ExpertNormCAD:\n{ex.Message}",
+                    "Передача проекта", MessageBoxButton.OK, MessageBoxImage.Error);
+                TxtStatus.Text = "Не удалось загрузить переданный проект.";
+            }
         }
 
         private void SldOverlapPercent_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -779,23 +826,6 @@ namespace FrankenPlan
             }
         }
 
-        private void BtnLoadCad_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new OpenFileDialog
-            {
-                InitialDirectory = AppSettingsManager.GetValidOpenDir(),
-                Title = "Выберите чертёж AutoCAD (DWG или DXF)",
-                Filter = "Чертежи CAD|*.dwg;*.dxf|Все файлы|*.*"
-            };
-
-            if (dlg.ShowDialog() == true)
-            {
-                AppSettingsManager.RememberOpenPath(dlg.FileName);
-                _currentCadPath = dlg.FileName;
-                RecalculateCadGrid();
-            }
-        }
-
         private void CadParam_Changed(object sender, RoutedEventArgs e)
         {
             if (_sheetEditMode > 0) return;
@@ -847,76 +877,6 @@ namespace FrankenPlan
             }
         }
 
-        private async void BtnLoadSatellite_Click(object sender, RoutedEventArgs e)
-        {
-            if (_currentCadPlan == null)
-            {
-                MessageBox.Show("Сначала загрузите чертёж DWG или DXF.", "ScanMerge CAD", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            string tag = ((ComboBoxItem)CmbSatProvider.SelectedItem).Tag?.ToString() ?? "YANDEX";
-            BtnLoadSatellite.IsEnabled = false;
-
-            try
-            {
-                _currentCadPlan.Satellite?.Dispose();
-
-                if (tag == "FILE")
-                {
-                    var dlg = new OpenFileDialog
-                    {
-                        Title = "Выберите файл космоснимка (PNG / JPG / TIF)",
-                        Filter = "Изображения|*.png;*.jpg;*.jpeg;*.tif;*.tiff"
-                    };
-                    if (dlg.ShowDialog() == true)
-                    {
-                        _currentCadPlan.Satellite = SatelliteOverlayEngine.LoadWithAutoFit(
-                            dlg.FileName,
-                            _currentCadPlan.WorldMinX, _currentCadPlan.WorldMinY,
-                            _currentCadPlan.WorldMaxX, _currentCadPlan.WorldMaxY);
-                    }
-                }
-                else
-                {
-                    var zone = CmbMskZone.SelectedItem as MskZonePreset ?? MskZonePreset.GetPresets().First();
-                    SatelliteProvider provider = tag switch
-                    {
-                        "YANDEX_HYBRID" => SatelliteProvider.YandexHybrid,
-                        "GOOGLE_HYBRID" => SatelliteProvider.GoogleHybrid,
-                        "YANDEX_SCHEME" => SatelliteProvider.YandexMapScheme,
-                        "GOOGLE" => SatelliteProvider.GoogleSatellite,
-                        "ESRI" => SatelliteProvider.EsriWorldImagery,
-                        _ => SatelliteProvider.YandexSatellite
-                    };
-
-                    TxtStatus.Text = $"Скачивание космоснимка ({provider}) с пересчётом координат {zone.Name}...";
-                    _currentCadPlan.Satellite = await SatelliteOverlayEngine.DownloadFromWebAsync(
-                        provider,
-                        zone,
-                        _currentCadPlan.WorldMinX,
-                        _currentCadPlan.WorldMinY,
-                        _currentCadPlan.WorldMaxX,
-                        _currentCadPlan.WorldMaxY,
-                        _currentCadPlan.Tiles);
-                }
-
-
-            
-
-                RefreshCadPreviewImage();
-                TxtStatus.Text = "Космоснимок посажен в координаты плана! Выберите «Квадратом» или «Карандаш», чтобы обвести нужную зону.";
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Не удалось загрузить космоснимок:\n{ex.Message}", "ScanMerge CAD — Космос", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            finally
-            {
-                BtnLoadSatellite.IsEnabled = true;
-            }
-        }
-        
         private List<List<(double wx, double wy)>> _pendingMaskPolygons = new();
         private bool _isPanMode = true;
         private bool _isPanningCad = false;
@@ -1372,7 +1332,10 @@ namespace FrankenPlan
                 _pendingMaskPolygons.Add(worldPoly);
 
                 if (_currentCadPlan.Satellite == null)
-                    BtnLoadSatellite_Click(this, new RoutedEventArgs());
+                {
+                    MessageBox.Show("Спутниковая подложка ещё не передана из главного окна ExpertNormCAD.",
+                        "Нет спутниковой подложки", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
                 else
                 {
                     _currentCadPlan.Satellite.WorldMaskPolygons.Add(worldPoly);
