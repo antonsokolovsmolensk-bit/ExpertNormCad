@@ -227,7 +227,8 @@ namespace FrankenPlan
             }
             bool isMeters = (maxX - minX) < 10000 && minTextH < 20.0;
             double unitToMm = isMeters ? 1000.0 : 1.0;
-            if (!coverFullPlan && boundarySegs.Count >= 4)
+            int requiredBoundarySegments = projectBoundary != null && projectBoundary.Count >= 3 ? 3 : 4;
+            if (!coverFullPlan && boundarySegs.Count >= requiredBoundarySegments)
             {
                 double buf5m = isMeters ? 5.0 : 5000.0;
                 double bMinX = boundarySegs.Min(s => Math.Min(s.x1, s.x2)) - buf5m;
