@@ -1686,8 +1686,11 @@ namespace FrankenPlan
 
         private void BtnLicenseInfo_Click(object sender, RoutedEventArgs e)
         {
-            var win = new ActivationWindow(LicenseManager.GetHardwareId()) { Owner = this };
-            win.ShowDialog();
+            MessageBox.Show(
+                LicenseManager.IsActivated
+                    ? "ScanMergeCAD использует общую активированную лицензию ExpertNormCAD. Повторная активация не требуется."
+                    : "Лицензия не найдена. Закройте ScanMergeCAD и активируйте ExpertNormCAD. Отдельный ключ ScanMergeCAD не используется.",
+                "Общая лицензия ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 }
