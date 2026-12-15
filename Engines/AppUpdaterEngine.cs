@@ -298,7 +298,6 @@ namespace ExpertNormCAD.Engines
                                 packageName = assetName;
                                 packageUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
                                     ? urlEl.GetString() ?? string.Empty : string.Empty;
-                                break;
                             }
                         }
                     }
