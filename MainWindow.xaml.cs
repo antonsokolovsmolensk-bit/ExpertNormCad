@@ -3826,27 +3826,30 @@ namespace ExpertNormCAD
                 return;
             }
 
-            var boundaryPoints = _project.ProjectBoundaryPolygon.Count >= 3
+            bool hasExplicitBoundary = _project.ProjectBoundaryPolygon.Count >= 3;
+            var boundsPoints = hasExplicitBoundary
                 ? _project.ProjectBoundaryPolygon.Select(point => (point.X, point.Y)).ToList()
                 : _project.CadEntities.Where(entity => entity.IsVisible)
                     .SelectMany(entity => entity.Points)
                     .Select(point => (point.X, point.Y))
                     .ToList();
 
-            if (boundaryPoints.Count < 3)
+            if (boundsPoints.Count < 3)
             {
                 MessageBox.Show("В открытом проекте не найдены координаты границы или геометрии для расчёта области передачи.",
                     "Нет границ проекта", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
-            double minX = boundaryPoints.Min(point => point.X);
-            double minY = boundaryPoints.Min(point => point.Y);
-            double maxX = boundaryPoints.Max(point => point.X);
-            double maxY = boundaryPoints.Max(point => point.Y);
-            var transferBoundary = boundaryPoints
-                .Select(point => new ScanMergeBoundaryPoint { X = point.X, Y = point.Y })
-                .ToList();
+            double minX = boundsPoints.Min(point => point.X);
+            double minY = boundsPoints.Min(point => point.Y);
+            double maxX = boundsPoints.Max(point => point.X);
+            double maxY = boundsPoints.Max(point => point.Y);
+            // Только реально заданный замкнутый контур передаём как внешнюю границу.
+            // Если его нет, ScanMergeCAD использует собственные правила поиска границы в DWG/DXF.
+            var transferBoundary = hasExplicitBoundary
+                ? _project.ProjectBoundaryPolygon.Select(point => new ScanMergeBoundaryPoint { X = point.X, Y = point.Y }).ToList()
+                : new List<ScanMergeBoundaryPoint>();
 
             int zoom = 18;
             if (GeoAndRasterEngine.IsSatelliteEnabled)
