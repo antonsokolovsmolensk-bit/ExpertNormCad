@@ -556,6 +556,98 @@ namespace ExpertNormCAD.Engines
             }
             return null;
         }
+        /// <summary>
+        /// Получает тайл через тот же провайдер, кэш, повторные запросы и гибридное наложение,
+        /// что и основная карта. Используется для передачи готовой подложки в ScanMergeCAD.
+        /// </summary>
+        public static async Task<SKBitmap?> GetSatelliteTileAsync(int z, int x, int y)
+        {
+            var provider = CurrentProvider;
+            var baseProvider = BaseProvider(provider);
+            string cacheVariant = provider == SatelliteProvider.PlanetaryComputer
+                ? "_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate ?? string.Empty)))[..8]
+                : string.Empty;
+            string providerFolder = Path.Combine(TileCacheFolder, provider + cacheVariant);
+            Directory.CreateDirectory(providerFolder);
+            string key = $"{provider}{cacheVariant}{z}{x}_{y}";
+            string localPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
+            string legacyPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
+
+            if (BitmapCache.TryGetValue(key, out var cached) && cached != null)
+                return cached;
+
+            if (!PendingTiles.TryAdd(key, true))
+            {
+                for (int attempt = 0; attempt < 120; attempt++)
+                {
+                    await Task.Delay(100);
+                    if (BitmapCache.TryGetValue(key, out cached) && cached != null)
+                        return cached;
+                    if (!PendingTiles.ContainsKey(key))
+                        break;
+                }
+                if (BitmapCache.TryGetValue(key, out cached) && cached != null)
+                    return cached;
+                string existing = File.Exists(localPath) ? localPath : legacyPath;
+                if (File.Exists(existing))
+                {
+                    var fromDisk = SKBitmap.Decode(existing);
+                    if (fromDisk != null) { BitmapCache[key] = fromDisk; return fromDisk; }
+                }
+                return null;
+            }
+
+            try
+            {
+                string existing = File.Exists(localPath) ? localPath : legacyPath;
+                if (File.Exists(existing))
+                {
+                    var fromDisk = SKBitmap.Decode(existing);
+                    if (fromDisk != null) { BitmapCache[key] = fromDisk; return fromDisk; }
+                }
+
+                byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y), baseProvider);
+                var bitmap = bytes != null ? SKBitmap.Decode(bytes) : null;
+                if (bitmap == null) return null;
+
+                if (bitmap != null && IsHybridProvider(provider))
+                {
+                    byte[]? labelBytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y, true), baseProvider);
+                    using var labels = labelBytes != null ? SKBitmap.Decode(labelBytes) : null;
+                    if (labels != null)
+                    {
+                        var merged = new SKBitmap(bitmap.Width, bitmap.Height);
+                        using (var canvas = new SKCanvas(merged))
+                        {
+                            canvas.DrawBitmap(bitmap, 0, 0);
+                            canvas.DrawBitmap(labels, new SKRect(0, 0, bitmap.Width, bitmap.Height));
+                        }
+                        bitmap.Dispose();
+                        bitmap = merged;
+                    }
+                }
+
+                using (var image = SKImage.FromBitmap(bitmap))
+                using (var encoded = image.Encode(SKEncodedImageFormat.Png, 92))
+                using (var file = File.Create(localPath))
+                    encoded.SaveTo(file);
+
+                BitmapCache[key] = bitmap;
+                LastSatelliteStatus = $"ОК (z={z})";
+                return bitmap;
+            }
+            catch (Exception ex)
+            {
+                LastSatelliteStatus = ex.Message;
+                return null;
+            }
+            finally
+            {
+                PendingTiles.TryRemove(key, out _);
+            }
+        }
+
         /// <summary>Гибридные режимы: подложка + слой подписей сверху.</summary>
         private static bool IsHybridProvider(SatelliteProvider p) =>
             p == SatelliteProvider.YandexHybrid || p == SatelliteProvider.GoogleHybrid;
