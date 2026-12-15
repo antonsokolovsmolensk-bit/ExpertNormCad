@@ -251,55 +251,80 @@ namespace ExpertNormCAD.Engines
                 JsonElement selected = default;
                 string selectedTag = string.Empty;
                 string selectedUrl = string.Empty;
+                string selectedPackageName = string.Empty;
                 string selectedNotes = string.Empty;
-                string selectedDate = string.Empty;
-                long selectedBuild = -1;
+                string selectedPublishedAt = string.Empty;
+                DateTimeOffset selectedPublishedUtc = DateTimeOffset.MinValue;
+                long selectedBuildNumber = -1;
 
                 foreach (var release in doc.RootElement.EnumerateArray())
                 {
+                    bool isDraft = release.TryGetProperty("draft", out var draftEl) && draftEl.ValueKind == JsonValueKind.True;
                     bool prerelease = release.TryGetProperty("prerelease", out var preEl) && preEl.ValueKind == JsonValueKind.True;
                     string tag = release.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
-                    if (!prerelease || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase) ||
-                        !long.TryParse(tag.Substring("control-".Length), out long buildNumber))
+                    if (isDraft || !prerelease || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    string standardUrl = string.Empty;
+                    string publishedAt = release.TryGetProperty("published_at", out var publishedEl)
+                        ? publishedEl.GetString() ?? string.Empty : string.Empty;
+                    if (!DateTimeOffset.TryParse(publishedAt, out var publishedUtc))
+                    {
+                        string createdAt = release.TryGetProperty("created_at", out var createdEl)
+                            ? createdEl.GetString() ?? string.Empty : string.Empty;
+                        if (!DateTimeOffset.TryParse(createdAt, out publishedUtc))
+                            continue;
+                    }
+                    publishedUtc = publishedUtc.ToUniversalTime();
+
+                    long buildNumber = -1;
+                    long.TryParse(tag.Substring("control-".Length), out buildNumber);
+
+                    string packageUrl = string.Empty;
+                    string packageName = string.Empty;
                     if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var asset in assets.EnumerateArray())
                         {
                             string assetName = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
-                            if (string.Equals(assetName, "ExpertNormCAD-Standard-win-x64.zip", StringComparison.OrdinalIgnoreCase))
+                            bool isTimestampedZip = assetName.StartsWith("ExpertNormCAD-Control-", StringComparison.OrdinalIgnoreCase)
+                                && assetName.EndsWith("-win-x64.zip", StringComparison.OrdinalIgnoreCase);
+                            bool isLegacyZip = string.Equals(assetName, "ExpertNormCAD-Standard-win-x64.zip", StringComparison.OrdinalIgnoreCase);
+                            if (isTimestampedZip || isLegacyZip)
                             {
-                                standardUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
+                                packageName = assetName;
+                                packageUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
                                     ? urlEl.GetString() ?? string.Empty : string.Empty;
                                 break;
                             }
                         }
                     }
 
-                    if (string.IsNullOrWhiteSpace(standardUrl) ||
-                        !Uri.TryCreate(standardUrl, UriKind.Absolute, out var assetUri) ||
+                    if (string.IsNullOrWhiteSpace(packageUrl) ||
+                        !Uri.TryCreate(packageUrl, UriKind.Absolute, out var assetUri) ||
                         assetUri.Scheme != Uri.UriSchemeHttps ||
                         !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
                         !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    if (buildNumber > selectedBuild)
+                    // Сравниваем время публикации релиза, а не внутренний GitHub run_id.
+                    if (publishedUtc > selectedPublishedUtc)
                     {
-                        selected = release;
-                        selectedBuild = buildNumber;
+                        selected = release.Clone();
+                        selectedPublishedUtc = publishedUtc;
+                        selectedPublishedAt = publishedAt;
+                        selectedBuildNumber = buildNumber;
                         selectedTag = tag;
-                        selectedUrl = standardUrl;
+                        selectedUrl = packageUrl;
+                        selectedPackageName = packageName;
                         selectedNotes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
-                        selectedDate = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
                     }
                 }
 
-                if (selectedBuild < 0)
-                    return (false, null, "Свежая контрольная сборка пока не опубликована. Дождитесь успешного завершения Windows build.");
+                if (selectedPublishedUtc == DateTimeOffset.MinValue)
+                    return (false, null, "Свежая контрольная сборка пока не опубликована. Дождитесь успешного завершения контрольной сборки.");
 
-                long installedBuild = -1;
+                long installedBuildNumber = -1;
+                DateTimeOffset installedTimestampUtc = DateTimeOffset.MinValue;
                 string markerPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "control-build.json");
                 try
                 {
@@ -308,30 +333,41 @@ namespace ExpertNormCAD.Engines
                         using var marker = JsonDocument.Parse(await File.ReadAllTextAsync(markerPath));
                         var root = marker.RootElement;
                         string channel = root.TryGetProperty("Channel", out var channelEl) ? channelEl.GetString() ?? string.Empty : string.Empty;
-                        if (channel.Equals("control", StringComparison.OrdinalIgnoreCase) &&
-                            root.TryGetProperty("BuildNumber", out var numberEl) && numberEl.TryGetInt64(out long parsed))
-                            installedBuild = parsed;
+                        if (channel.Equals("control", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (root.TryGetProperty("BuildNumber", out var numberEl))
+                                numberEl.TryGetInt64(out installedBuildNumber);
+                            if (root.TryGetProperty("BuildTimestampUtc", out var timestampEl))
+                                DateTimeOffset.TryParse(timestampEl.GetString(), out installedTimestampUtc);
+                        }
                     }
                 }
                 catch { /* Отсутствующий/старый маркер не мешает первому обновлению контрольной сборки. */ }
 
+                string readableTime = selectedPublishedUtc.ToString("dd.MM.yyyy HH:mm:ss 'UTC'");
                 var manifest = new AppUpdateManifest
                 {
                     Version = selectedTag,
-                    ReleaseDate = selectedDate,
+                    ReleaseDate = selectedPublishedAt,
                     Notes = string.IsNullOrWhiteSpace(selectedNotes)
-                        ? "Свежая контрольная сборка ExpertNormCAD без дополнительного пакета PaddleOCR."
+                        ? "Контрольная сборка ExpertNormCAD + ScanMergeCAD."
                         : selectedNotes,
-                    PackageFileName = $"ExpertNormCAD-TestBuild-win-x64-{selectedTag}.zip",
+                    PackageFileName = string.IsNullOrWhiteSpace(selectedPackageName)
+                        ? $"ExpertNormCAD-Control-{selectedPublishedUtc:yyyy-MM-dd_HH-mm-ss}Z-win-x64.zip"
+                        : selectedPackageName,
                     PackageDownloadUrl = selectedUrl,
                     ReleasePageUrl = selected.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty
                 };
 
-                if (installedBuild >= selectedBuild)
-                    return (false, manifest, $"Установлена последняя контрольная сборка №{installedBuild}.");
+                bool alreadyInstalled = installedTimestampUtc != DateTimeOffset.MinValue
+                    ? installedTimestampUtc >= selectedPublishedUtc
+                    : installedBuildNumber >= 0 && selectedBuildNumber >= 0 && installedBuildNumber >= selectedBuildNumber;
+
+                if (alreadyInstalled)
+                    return (false, manifest, $"Установлена контрольная сборка от {readableTime}.");
 
                 return (true, manifest,
-                    $"Доступна контрольная сборка №{selectedBuild}. Она легче полного пакета и не содержит дополнительный PaddleOCR/MKL.");
+                    $"Доступна контрольная сборка от {readableTime}. В архив входят ExpertNormCAD и ScanMergeCAD; установленная программа не изменяется.");
             }
             catch (Exception ex)
             {
