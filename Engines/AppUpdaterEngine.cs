@@ -186,6 +186,51 @@ namespace ExpertNormCAD.Engines
 
 
         /// <summary>
+        /// Скачивает ZIP контрольной сборки в явно выбранную пользователем папку.
+        /// Не устанавливает файлы в текущий каталог приложения.
+        /// </summary>
+        public static async Task<(bool Ok, string FilePath, string Message)> DownloadControlBuildZipAsync(
+            string targetFolder,
+            AppUpdateManifest manifest,
+            IProgress<UpdateProgress>? progress = null)
+        {
+            if (string.IsNullOrWhiteSpace(targetFolder))
+                return (false, string.Empty, "Не задана папка для сохранения контрольной сборки.");
+
+            if (!Uri.TryCreate(manifest.PackageDownloadUrl, UriKind.Absolute, out var uri) ||
+                uri.Scheme != Uri.UriSchemeHttps ||
+                !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                !uri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                return (false, string.Empty, "Ссылка на контрольную сборку не прошла проверку безопасности.");
+
+            try
+            {
+                Directory.CreateDirectory(targetFolder);
+                string safeName = Path.GetFileName(manifest.PackageFileName);
+                if (string.IsNullOrWhiteSpace(safeName) || !safeName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    return (false, string.Empty, "Некорректное имя ZIP-файла контрольной сборки.");
+
+                string destination = Path.Combine(targetFolder, safeName);
+                progress?.Report(new UpdateProgress("Скачиваем ZIP контрольной сборки…", 0, null));
+                await DownloadFileWithProgressAsync(manifest.PackageDownloadUrl, destination, progress,
+                    "Скачиваем ZIP контрольной сборки…");
+
+                using (var archive = ZipFile.OpenRead(destination))
+                {
+                    if (archive.GetEntry("ExpertNormCAD.exe") == null)
+                        throw new InvalidDataException("В архиве отсутствует ExpertNormCAD.exe в корне ZIP.");
+                }
+
+                return (true, destination,
+                    $"Контрольная сборка сохранена:\n{destination}\n\nТекущая установленная программа не изменялась.");
+            }
+            catch (Exception ex)
+            {
+                return (false, string.Empty, $"Не удалось скачать или проверить ZIP контрольной сборки: {ex.Message}");
+            }
+        }
+
+        /// <summary>
         /// Ищет последнюю контрольную сборку (GitHub prerelease с тегом control-*).
         /// Этот канал не использует Releases/latest и не затрагивает официальный обновлятор.
         /// </summary>
@@ -277,7 +322,7 @@ namespace ExpertNormCAD.Engines
                     Notes = string.IsNullOrWhiteSpace(selectedNotes)
                         ? "Свежая контрольная сборка ExpertNormCAD без дополнительного пакета PaddleOCR."
                         : selectedNotes,
-                    PackageFileName = "ExpertNormCAD-Standard-win-x64.zip",
+                    PackageFileName = $"ExpertNormCAD-TestBuild-win-x64-{selectedTag}.zip",
                     PackageDownloadUrl = selectedUrl,
                     ReleasePageUrl = selected.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty
                 };
