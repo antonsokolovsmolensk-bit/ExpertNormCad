@@ -11,6 +11,13 @@ namespace FrankenPlan
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            if (!LicenseManager.IsActivated)
+            {
+                MessageBox.Show("Для запуска ScanMergeCAD активируйте ExpertNormCAD общей лицензией. Второй ключ для ScanMergeCAD не требуется.",
+                    "Общая лицензия ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Information);
+                Shutdown();
+                return;
+            }
             EnsureIconGenerated();
 
            
