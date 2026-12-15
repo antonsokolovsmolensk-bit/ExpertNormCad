@@ -2868,7 +2868,7 @@ namespace ExpertNormCAD
             // === Обновление программы и очистка кэша ===
             sp.Children.Add(new TextBlock
             {
-                Text = @"Дополнительная папка обновлений (GitHub Releases проверяется автоматически):",
+                Text = @"Папка для сохранения ZIP контрольных сборок:",
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 10, 0, 4)
             });
@@ -2885,7 +2885,7 @@ namespace ExpertNormCAD
             var btnBrowseUpd = new Button { Content = "📂 Обзор...", Padding = new Thickness(8, 3, 8, 3) };
             btnBrowseUpd.Click += (_, _) =>
             {
-                var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Выберите папку с обновлениями ExpertNormCAD" };
+                var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Выберите папку для сохранения ZIP контрольных сборок" };
                 if (dlg.ShowDialog() == true)
                 {
                     tbUpdatesFolder.Text = dlg.FolderName;
@@ -2902,13 +2902,13 @@ namespace ExpertNormCAD
 
             var btnCheckControlBuild = new Button
             {
-                Content = "⬇ Скачать и установить свежую сборку",
+                Content = "⬇ Скачать свежую сборку (ZIP)",
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 8, 6),
                 Background = System.Windows.Media.Brushes.SeaGreen,
                 Foreground = System.Windows.Media.Brushes.White,
                 FontWeight = FontWeights.Bold,
-                ToolTip = "Последняя успешная контрольная сборка из отдельного канала; без полного официального релиза"
+                ToolTip = "Скачать ZIP в указанную выше папку. Установленная программа останется без изменений."
             };
             btnCheckControlBuild.Click += async (_, _) =>
             {
@@ -2920,31 +2920,52 @@ namespace ExpertNormCAD
                     return;
                 }
 
+                string targetFolder = tbUpdatesFolder.Text.Trim();
+                if (string.IsNullOrWhiteSpace(targetFolder))
+                {
+                    MessageBox.Show("Укажи папку для сохранения ZIP контрольной сборки.",
+                        "Контрольная сборка ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                AppSettingsManager.Current.UpdatesFolder = targetFolder;
+                AppSettingsManager.Save();
+
                 var ask = MessageBox.Show(
                     check.StatusMessage + "\nДата публикации: " + check.Manifest.ReleaseDate +
                     "\n\n" + check.Manifest.Notes +
-                    "\n\nСкачать облегчённую контрольную сборку и установить её поверх текущей программы?",
-                    "Свежая контрольная сборка",
-                    MessageBoxButton.YesNoCancel,
+                    "\n\nZIP будет сохранён в папку:\n" + targetFolder +
+                    "\n\nТекущая установленная программа не изменится. После скачивания распакуй архив в отдельную папку и запускай ExpertNormCAD.exe оттуда.",
+                    "Скачать контрольную сборку",
+                    MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
 
-                if (ask == MessageBoxResult.Yes)
+                if (ask != MessageBoxResult.Yes)
+                    return;
+
+                var downloadWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
+                downloadWindow.Show();
+                var downloadProgress = new Progress<UpdateProgress>(downloadWindow.SetProgress);
+                var downloaded = await AppUpdaterEngine.DownloadControlBuildZipAsync(
+                    targetFolder, check.Manifest, downloadProgress);
+                downloadWindow.Close();
+
+                if (!downloaded.Ok)
                 {
-                    var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
-                    updateWindow.Show();
-                    var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
-                    var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
-                        AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest, updateProgress);
-                    updateWindow.Close();
-                    if (!installed.Ok)
-                        MessageBox.Show(installed.Message, "Ошибка установки контрольной сборки",
-                            MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(downloaded.Message, "Ошибка скачивания контрольной сборки",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
                 }
-                else if (ask == MessageBoxResult.No && !string.IsNullOrWhiteSpace(check.Manifest.ReleasePageUrl))
+
+                MessageBox.Show(downloaded.Message, "Контрольная сборка скачана",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                try
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(check.Manifest.ReleasePageUrl)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        "explorer.exe", "/select,\"" + downloaded.FilePath + "\"")
                     { UseShellExecute = true });
                 }
+                catch { }
             };
             actionBtnsRow.Children.Add(btnCheckControlBuild);
 
@@ -2963,26 +2984,13 @@ namespace ExpertNormCAD
                 AppSettingsManager.Current.UpdatesFolder = folder;
                 AppSettingsManager.Save();
 
-                // Сначала проверяем официальный GitHub Release, затем — прежнюю локальную/сетевую папку.
-                var githubCheck = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
-                var localCheck = AppUpdaterEngine.CheckForUpdates(folder);
-                var check = githubCheck;
-
-                if (localCheck.HasUpdate && localCheck.Manifest != null &&
-                    (!githubCheck.HasUpdate || githubCheck.Manifest == null ||
-                     (Version.TryParse(localCheck.Manifest.Version, out var localVersion) &&
-                      Version.TryParse(githubCheck.Manifest.Version, out var githubVersion) &&
-                      localVersion > githubVersion)))
-                {
-                    check = localCheck;
-                }
+                // Официальное обновление проверяет только стабильный GitHub Release.
+                // ZIP контрольных сборок и локальные version.json здесь не сравниваются с релизной версией.
+                var check = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
 
                 if (!check.HasUpdate || check.Manifest == null)
                 {
-                    string status = githubCheck.StatusMessage;
-                    if (!string.IsNullOrWhiteSpace(localCheck.StatusMessage))
-                        status += "\n\nЛокальный источник: " + localCheck.StatusMessage;
-                    MessageBox.Show(status, "Обновление ExpertNormCAD",
+                    MessageBox.Show(check.StatusMessage, "Обновление ExpertNormCAD",
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
