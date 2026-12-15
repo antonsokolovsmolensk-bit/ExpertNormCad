@@ -6847,6 +6847,12 @@ namespace ExpertNormCAD
         }
 
         /// <summary>Библиотека нормативов: офлайн-поиск по требованиям и переход в онлайн-базу.</summary>
+        private sealed class NormSearchItem
+        {
+            public string Header { get; set; } = string.Empty;
+            public string Details { get; set; } = string.Empty;
+        }
+
         private void BtnNormLibrary_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Window
@@ -6902,7 +6908,7 @@ namespace ExpertNormCAD
             void AddSectionButton(string caption, IReadOnlyList<LibrarySection> sections)
             {
                 var b = MakeTopBtn(caption, sectionBg);
-                b.Click += (_, _) => ShowTextWindow(caption, string.Join("\n\n", sections.Select(s => s.Title + "\n" + s.Text)), 900, 640);
+                b.Click += (_, _) => ShowLibrarySectionsWindow(caption, sections);
                 searchRow.Children.Add(b);
             }
 
@@ -6948,10 +6954,7 @@ namespace ExpertNormCAD
                 try { count = NormsFolderIndex.Load(out rep); }
                 finally { StopBusy(); }
 
-                MessageBox.Show(count > 0
-                        ? $"Загружено документов: {count}.\nПапка: {NormsFolderIndex.FolderPath}\n\nТеперь поиск идёт и по этим текстам."
-                        : $"В папке пока нет документов.\nПоложите нужные СП/ГОСТ (PDF, TXT, MD) в папку:\n{NormsFolderIndex.FolderPath}",
-                    "Локальная база нормативов");
+                MessageBox.Show(rep, count > 0 ? "Локальная база нормативов — загружено" : "Локальная база нормативов — нет документов");
             };
             searchRow.Children.Add(btnLoadNorms);
 
@@ -7006,27 +7009,34 @@ namespace ExpertNormCAD
 
             void RunSearch()
             {
-                var results = NormLibrary.Search(tbQuery.Text);
+                var results = NormLibrary.Search(tbQuery.Text)
+                    .Select(entry => new NormSearchItem
+                    {
+                        Header = entry.Header,
+                        Details = $"{entry.Code}\\n{entry.Title}\\nРаздел: {entry.Section}\\n\\n{entry.Text}\\n\\nКлючевые слова: {entry.Keywords}"
+                    }).ToList();
+
+                if (!string.IsNullOrWhiteSpace(tbQuery.Text))
+                {
+                    results.AddRange(NormsFolderIndex.Search(tbQuery.Text).Select(match => new NormSearchItem
+                    {
+                        Header = $"📄 {match.Doc.Title} — локальный файл ({match.Hits})",
+                        Details = $"Локальный документ: {match.Doc.FileName}\\nСовпадений: {match.Hits}\\n\\n{match.Snippet}"
+                    }));
+                }
+
                 list.ItemsSource = results;
-                list.DisplayMemberPath = "Header";
+                list.DisplayMemberPath = nameof(NormSearchItem.Header);
                 if (results.Count > 0)
-                {
                     list.SelectedIndex = 0;
-                }
                 else
-                {
-                    details.Text = "По данному запросу в локальной базе записей нет. Нажмите «🌐 Онлайн (PDF/Минстрой)» или положите нужный PDF в папку Norms.";
-                }
+                    details.Text = "По запросу ничего не найдено. Проверьте шифр/слова, загрузите документы из папки Norms или откройте онлайн-поиск.";
             }
 
             list.SelectionChanged += (_, _) =>
             {
-                if (list.SelectedItem is NormEntry entry)
-                {
-                    details.Text =
-                        $"{entry.Code}\n{entry.Title}\nРаздел: {entry.Section}\n\n{entry.Text}\n\n" +
-                        $"Ключевые слова: {entry.Keywords}";
-                }
+                if (list.SelectedItem is NormSearchItem item)
+                    details.Text = item.Details;
             };
 
             btnFind.Click += (_, _) => RunSearch();
@@ -7037,7 +7047,7 @@ namespace ExpertNormCAD
                 string rawQ = list.SelectedItem is NormEntry entry
                     ? $"{entry.Code} {entry.Title}"
                     : (string.IsNullOrWhiteSpace(tbQuery.Text) ? "СП 35.13330 СП 34.13330 СП 42.13330 действующая редакция" : tbQuery.Text.Trim());
-                string url = "https://yandex.ru" + Uri.EscapeDataString(rawQ + " действующая редакция pdf");
+                string url = "https://yandex.ru/search/?text=" + Uri.EscapeDataString(rawQ + " действующая редакция pdf");
                 try
                 {
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
@@ -7049,6 +7059,7 @@ namespace ExpertNormCAD
             };
 
             dlg.Content = root;
+            try { NormsFolderIndex.Load(out _); } catch { /* поиск по встроенному каталогу остаётся доступен */ }
             RunSearch();
             dlg.ShowDialog();
         }
@@ -7235,6 +7246,124 @@ namespace ExpertNormCAD
         {
             foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
             return string.IsNullOrWhiteSpace(s) ? "Объект" : s;
+        }
+
+        private void ShowLibrarySectionsWindow(string title, IReadOnlyList<LibrarySection> sections)
+        {
+            var dlg = new Window
+            {
+                Title = title,
+                Width = 1040,
+                Height = 760,
+                MinWidth = 760,
+                MinHeight = 520,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Background = new SolidColorBrush(Color.FromRgb(8, 15, 28)),
+                Foreground = Brushes.White
+            };
+
+            var root = new Grid { Margin = new Thickness(18) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var hero = new Border
+            {
+                CornerRadius = new CornerRadius(18),
+                Padding = new Thickness(24, 20, 24, 20),
+                Margin = new Thickness(0, 0, 0, 14),
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(46, 155, 201)),
+                Background = new LinearGradientBrush(
+                    Color.FromRgb(14, 54, 91), Color.FromRgb(23, 35, 67),
+                    new Point(0, 0), new Point(1, 1))
+            };
+            var heroStack = new StackPanel();
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = "EXPERTNORMCAD  •  ИНЖЕНЕРНАЯ ПЛАТФОРМА",
+                Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = title,
+                Foreground = Brushes.White,
+                FontSize = 25,
+                FontWeight = FontWeights.Bold,
+                TextWrapping = TextWrapping.Wrap
+            });
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = $"Семь направлений работы • редакция справки {HelpContent.ContentRevision}",
+                Foreground = new SolidColorBrush(Color.FromRgb(191, 219, 254)),
+                FontSize = 12,
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+            hero.Child = heroStack;
+            Grid.SetRow(hero, 0);
+            root.Children.Add(hero);
+
+            var cards = new StackPanel();
+            foreach (var section in sections)
+            {
+                var card = new Border
+                {
+                    CornerRadius = new CornerRadius(13),
+                    Padding = new Thickness(18, 14, 18, 16),
+                    Margin = new Thickness(0, 0, 0, 11),
+                    Background = new SolidColorBrush(Color.FromRgb(19, 31, 49)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(43, 69, 96)),
+                    BorderThickness = new Thickness(1)
+                };
+                var body = new StackPanel();
+                body.Children.Add(new TextBlock
+                {
+                    Text = section.Title,
+                    Foreground = new SolidColorBrush(Color.FromRgb(103, 210, 245)),
+                    FontSize = 16,
+                    FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 8)
+                });
+                body.Children.Add(new TextBlock
+                {
+                    Text = section.Text,
+                    Foreground = new SolidColorBrush(Color.FromRgb(226, 235, 246)),
+                    FontSize = 13,
+                    LineHeight = 20,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                card.Child = body;
+                cards.Children.Add(card);
+            }
+
+            var scroll = new ScrollViewer
+            {
+                Content = cards,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(2, 0, 8, 0)
+            };
+            Grid.SetRow(scroll, 1);
+            root.Children.Add(scroll);
+
+            var footer = new TextBlock
+            {
+                Text = "Справка встроена в приложение и обновляется вместе с его контрольными и стабильными выпусками.",
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                FontSize = 11,
+                Margin = new Thickness(2, 12, 2, 0),
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetRow(footer, 2);
+            root.Children.Add(footer);
+
+            dlg.Content = root;
+            dlg.ShowDialog();
         }
 
         private void ShowTextWindow(string title, string text, int width = 980, int height = 640)
