@@ -34,6 +34,7 @@ jobs:
         run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false
 
       - name: Publish standard Windows package
+        id: package
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -60,12 +61,13 @@ jobs:
             OcrEngine = "Windows.Media.Ocr"
           } | ConvertTo-Json -Depth 4 | Set-Content -Path "publish/control-build.json" -Encoding utf8
           Compress-Archive -Path "publish/*" -DestinationPath $zipName -CompressionLevel Optimal
+          "build_name=ExpertNormCAD контрольная сборка — $buildDisplayUtc" >> $env:GITHUB_OUTPUT
 
       - name: Publish as a separate prerelease channel
         uses: softprops/action-gh-release@v2
         with:
           tag_name: control-${{ github.run_id }}
-          name: ExpertNormCAD контрольная сборка
+          name: ${{ steps.package.outputs.build_name }}
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
