@@ -418,8 +418,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 </StatusBar.ItemsPanel>
                 <StatusBarItem DockPanel.Dock="Right" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal">
-                        <Button x:Name="BtnLicenseInfo" Content="🔑 HWID" Height="22" Padding="8,0" Margin="0,0,8,0"
-                    Click="BtnLicenseInfo_Click" ToolTip="Показать код оборудования / генератор ключей"
+                        <Button x:Name="BtnLicenseInfo" Content="🔑 Лицензия" Height="22" Padding="8,0" Margin="0,0,8,0"
+                    Click="BtnLicenseInfo_Click" ToolTip="Статус общей лицензии ExpertNormCAD; отдельный ключ ScanMergeCAD не требуется"
                     Background="#004D80" Foreground="White" BorderThickness="0" Cursor="Hand"/>
                         <TextBlock Text="🌐 Язык / Language:" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
                         <ComboBox x:Name="CmbUiLanguage" Width="125" Height="22" FontSize="11" SelectionChanged="CmbUiLanguage_SelectionChanged">
