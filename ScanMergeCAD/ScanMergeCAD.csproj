@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <Compile Include="..\\Shared\\LicenseTokenValidator.cs" Link="Shared\\LicenseTokenValidator.cs" />
+    <Compile Include="..\\Shared\\ScanMergeJobManifest.cs" Link="Shared\\ScanMergeJobManifest.cs" />
   </ItemGroup>
 
 </Project>
