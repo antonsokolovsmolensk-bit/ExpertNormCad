@@ -160,10 +160,10 @@
 
 ## Проверки и статус
 
-- Windows build run #781 на commit 40efc696e423c6176a43e8f47c15f1bc7da4f50d: успешно.
-- Control build run #67 на том же commit: успешно; опубликован prerelease с timestamped ZIP, legacy ZIP alias и control-build.json.
-- Эти CI-проверки подтверждают компиляцию/публикацию, но не интерактивный запуск всех окон и не точность расчётов.
-- Изменения справки и нормативного поиска сделаны после указанного выпуска; их новый CI-результат должен быть проверен отдельно.
+- Windows build run #792 на commit 3bcaadfef31940372a07f272028486257f6d6d17: успешно.
+- Control build run #78 на том же commit: успешно; опубликован prerelease https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-49442865848.
+- В выпуске есть timestamped ZIP (290 770 363 байта), legacy ZIP alias того же размера, control-build.json и отдельный MP4 ExpertNormCAD-Overview.mp4 (1 051 334 байта). Workflow копирует MP4 и в корень публикуемого пакета, поэтому он входит в оба ZIP.
+- CI подтвердил компиляцию обоих приложений, генерацию видео на Windows runner и публикацию пакета. Это не подтверждает интерактивный запуск всех окон на компьютере владельца и не доказывает точность расчётов.
 
 ## Приёмочный прогон перед объявлением аудита завершённым
 
