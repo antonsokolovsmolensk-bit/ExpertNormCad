@@ -22,7 +22,17 @@ namespace FrankenPlan
 
            
 
-            var mainWin = new MainWindow();
+            string? jobManifestPath = null;
+            for (int i = 0; i < e.Args.Length - 1; i++)
+            {
+                if (string.Equals(e.Args[i], "--job", StringComparison.OrdinalIgnoreCase))
+                {
+                    jobManifestPath = e.Args[i + 1];
+                    break;
+                }
+            }
+
+            var mainWin = new MainWindow(jobManifestPath);
             MainWindow = mainWin;
             mainWin.Show();
         }
