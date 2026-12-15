@@ -9,7 +9,6 @@ namespace FrankenPlan
         public string LastOpenDir { get; set; } = "";
         public string LastSaveDir { get; set; } = "";
         public string LanguageCode { get; set; } = "ru";
-        public string LicenseKey { get; set; } = "";
     }
 
     public static class AppSettingsManager
