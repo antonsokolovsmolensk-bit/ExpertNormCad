@@ -185,6 +185,115 @@ namespace ExpertNormCAD.Engines
         }
 
 
+        /// <summary>
+        /// Ищет последнюю контрольную сборку (GitHub prerelease с тегом control-*).
+        /// Этот канал не использует Releases/latest и не затрагивает официальный обновлятор.
+        /// </summary>
+        public static async Task<(bool HasUpdate, AppUpdateManifest? Manifest, string StatusMessage)> CheckForLatestControlBuildAsync()
+        {
+            const string releasesApi =
+                "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases?per_page=100";
+            try
+            {
+                using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(25));
+                using var response = await Http.GetAsync(releasesApi, timeout.Token);
+                response.EnsureSuccessStatusCode();
+                await using var stream = await response.Content.ReadAsStreamAsync();
+                using var doc = await JsonDocument.ParseAsync(stream);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                    return (false, null, "GitHub вернул некорректный список контрольных сборок.");
+
+                JsonElement selected = default;
+                string selectedTag = string.Empty;
+                string selectedUrl = string.Empty;
+                string selectedNotes = string.Empty;
+                string selectedDate = string.Empty;
+                int selectedBuild = -1;
+
+                foreach (var release in doc.RootElement.EnumerateArray())
+                {
+                    bool prerelease = release.TryGetProperty("prerelease", out var preEl) && preEl.ValueKind == JsonValueKind.True;
+                    string tag = release.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+                    if (!prerelease || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase) ||
+                        !int.TryParse(tag.Substring("control-".Length), out int buildNumber))
+                        continue;
+
+                    string standardUrl = string.Empty;
+                    if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var asset in assets.EnumerateArray())
+                        {
+                            string assetName = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                            if (string.Equals(assetName, "ExpertNormCAD-Standard-win-x64.zip", StringComparison.OrdinalIgnoreCase))
+                            {
+                                standardUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
+                                    ? urlEl.GetString() ?? string.Empty : string.Empty;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(standardUrl) ||
+                        !Uri.TryCreate(standardUrl, UriKind.Absolute, out var assetUri) ||
+                        assetUri.Scheme != Uri.UriSchemeHttps ||
+                        !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                        !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (buildNumber > selectedBuild)
+                    {
+                        selected = release;
+                        selectedBuild = buildNumber;
+                        selectedTag = tag;
+                        selectedUrl = standardUrl;
+                        selectedNotes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
+                        selectedDate = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                    }
+                }
+
+                if (selectedBuild < 0)
+                    return (false, null, "Свежая контрольная сборка пока не опубликована. Дождитесь успешного завершения Windows build.");
+
+                int installedBuild = -1;
+                string markerPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "control-build.json");
+                try
+                {
+                    if (File.Exists(markerPath))
+                    {
+                        using var marker = JsonDocument.Parse(await File.ReadAllTextAsync(markerPath));
+                        var root = marker.RootElement;
+                        string channel = root.TryGetProperty("Channel", out var channelEl) ? channelEl.GetString() ?? string.Empty : string.Empty;
+                        if (channel.Equals("control", StringComparison.OrdinalIgnoreCase) &&
+                            root.TryGetProperty("BuildNumber", out var numberEl) && numberEl.TryGetInt32(out int parsed))
+                            installedBuild = parsed;
+                    }
+                }
+                catch { /* Отсутствующий/старый маркер не мешает первому обновлению контрольной сборки. */ }
+
+                var manifest = new AppUpdateManifest
+                {
+                    Version = selectedTag,
+                    ReleaseDate = selectedDate,
+                    Notes = string.IsNullOrWhiteSpace(selectedNotes)
+                        ? "Свежая контрольная сборка ExpertNormCAD без дополнительного пакета PaddleOCR."
+                        : selectedNotes,
+                    PackageFileName = "ExpertNormCAD-Standard-win-x64.zip",
+                    PackageDownloadUrl = selectedUrl,
+                    ReleasePageUrl = selected.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty
+                };
+
+                if (installedBuild >= selectedBuild)
+                    return (false, manifest, $"Установлена последняя контрольная сборка №{installedBuild}.");
+
+                return (true, manifest,
+                    $"Доступна контрольная сборка №{selectedBuild}. Она легче полного пакета и не содержит дополнительный PaddleOCR/MKL.");
+            }
+            catch (Exception ex)
+            {
+                return (false, null, $"Не удалось проверить контрольные сборки GitHub: {ex.Message}");
+            }
+        }
+
         private static void ValidateRelativeUpdatePath(string relativePath)
         {
             if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
