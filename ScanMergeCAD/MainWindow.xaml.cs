@@ -36,6 +36,7 @@ namespace FrankenPlan
         private Dictionary<int, TaxationRecord> _taxationRecords = new();
 
         private string _currentCadPath = "";
+        private readonly List<(double X, double Y)> _externalProjectBoundary = new();
 
         private SatelliteMaskTool _activeMaskTool = SatelliteMaskTool.None;
         private readonly List<System.Windows.Point> _draftScreenPoints = new();
@@ -96,6 +97,9 @@ namespace FrankenPlan
                     throw new InvalidDataException("Неизвестный формат пакета передачи ScanMergeCAD.");
 
                 _currentCadPath = Path.GetFullPath(manifest.CadFile ?? string.Empty);
+                _externalProjectBoundary.Clear();
+                if (manifest.Boundary != null)
+                    _externalProjectBoundary.AddRange(manifest.Boundary.Select(point => (point.X, point.Y)));
                 if (!File.Exists(_currentCadPath))
                     throw new FileNotFoundException("Исходный DWG/DXF из главного окна не найден.", _currentCadPath);
 
@@ -850,7 +854,7 @@ namespace FrankenPlan
                 var prevSat = _currentCadPlan?.Satellite;
                 var prevQuestions = _currentCadPlan?.ManualQuestions ?? new List<CadAuditIssue>();
 
-                _currentCadPlan = _cadEngine.LoadAndAnalyze(_currentCadPath, fmt, isLand, forcedScale, 0.0, coverFullPlan);
+                _currentCadPlan = _cadEngine.LoadAndAnalyze(_currentCadPath, fmt, isLand, forcedScale, 0.0, coverFullPlan, _externalProjectBoundary);
                 _currentCadPlan.Satellite = prevSat;
                 _currentCadPlan.ManualQuestions = prevQuestions;
                 _currentCadPlan.EnableAutoDeconflictLabels = ChkCadAutoLabels.IsChecked == true;
