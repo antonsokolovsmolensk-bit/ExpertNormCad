@@ -48,6 +48,7 @@ jobs:
           $buildTimestamp = $builtAtUtc.ToString("yyyy-MM-dd_HH-mm-ss") + "Z"
           $buildDisplayUtc = $builtAtUtc.ToString("dd.MM.yyyy HH:mm:ss") + " UTC"
           $zipName = "ExpertNormCAD-Control-$buildTimestamp-win-x64.zip"
+          $tagName = "control-" + $builtAtUtc.ToString("yyyyMMdd-HHmmss")
           @{
             Channel = "control"
             BuildNumber = [long]"${{ github.run_id }}"
@@ -62,11 +63,12 @@ jobs:
           } | ConvertTo-Json -Depth 4 | Set-Content -Path "publish/control-build.json" -Encoding utf8
           Compress-Archive -Path "publish/*" -DestinationPath $zipName -CompressionLevel Optimal
           "build_name=ExpertNormCAD контрольная сборка — $buildDisplayUtc" >> $env:GITHUB_OUTPUT
+          "tag_name=$tagName" >> $env:GITHUB_OUTPUT
 
       - name: Publish as a separate prerelease channel
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: control-${{ github.run_id }}
+          tag_name: ${{ steps.package.outputs.tag_name }}
           name: ${{ steps.package.outputs.build_name }}
           target_commitish: ${{ github.sha }}
           prerelease: true
