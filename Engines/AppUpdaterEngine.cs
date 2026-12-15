@@ -252,6 +252,7 @@ namespace ExpertNormCAD.Engines
                 string selectedTag = string.Empty;
                 string selectedUrl = string.Empty;
                 string selectedPackageName = string.Empty;
+                string selectedMetadataUrl = string.Empty;
                 string selectedNotes = string.Empty;
                 string selectedPublishedAt = string.Empty;
                 DateTimeOffset selectedPublishedUtc = DateTimeOffset.MinValue;
@@ -281,11 +282,14 @@ namespace ExpertNormCAD.Engines
 
                     string packageUrl = string.Empty;
                     string packageName = string.Empty;
+                    string metadataUrl = string.Empty;
                     if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var asset in assets.EnumerateArray())
                         {
                             string assetName = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                            if (string.Equals(assetName, "control-build.json", StringComparison.OrdinalIgnoreCase))
+                                metadataUrl = asset.TryGetProperty("browser_download_url", out var metadataUrlEl) ? metadataUrlEl.GetString() ?? string.Empty : string.Empty;
                             bool isTimestampedZip = assetName.StartsWith("ExpertNormCAD-Control-", StringComparison.OrdinalIgnoreCase)
                                 && assetName.EndsWith("-win-x64.zip", StringComparison.OrdinalIgnoreCase);
                             bool isLegacyZip = string.Equals(assetName, "ExpertNormCAD-Standard-win-x64.zip", StringComparison.OrdinalIgnoreCase);
@@ -316,6 +320,7 @@ namespace ExpertNormCAD.Engines
                         selectedTag = tag;
                         selectedUrl = packageUrl;
                         selectedPackageName = packageName;
+                        selectedMetadataUrl = metadataUrl;
                         selectedNotes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
                     }
                 }
@@ -325,6 +330,24 @@ namespace ExpertNormCAD.Engines
 
                 long installedBuildNumber = -1;
                 DateTimeOffset installedTimestampUtc = DateTimeOffset.MinValue;
+                DateTimeOffset selectedBuildTimestampUtc = DateTimeOffset.MinValue;
+                try
+                {
+                    if (Uri.TryCreate(selectedMetadataUrl, UriKind.Absolute, out var metadataUri) &&
+                        metadataUri.Scheme == Uri.UriSchemeHttps &&
+                        metadataUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+                        metadataUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string metadataJson = await Http.GetStringAsync(metadataUri);
+                        using var metadata = JsonDocument.Parse(metadataJson);
+                        var metadataRoot = metadata.RootElement;
+                        if (metadataRoot.TryGetProperty("BuildTimestampUtc", out var buildTimeEl))
+                            DateTimeOffset.TryParse(buildTimeEl.GetString(), out selectedBuildTimestampUtc);
+                        if (selectedBuildTimestampUtc == DateTimeOffset.MinValue && metadataRoot.TryGetProperty("BuiltAt", out var builtAtEl))
+                            DateTimeOffset.TryParse(builtAtEl.GetString(), out selectedBuildTimestampUtc);
+                    }
+                }
+                catch { /* Для старых релизов используем номер сборки как резервный идентификатор. */ }
                 string markerPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "control-build.json");
                 try
                 {
@@ -359,8 +382,8 @@ namespace ExpertNormCAD.Engines
                     ReleasePageUrl = selected.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty
                 };
 
-                bool alreadyInstalled = installedTimestampUtc != DateTimeOffset.MinValue
-                    ? installedTimestampUtc >= selectedPublishedUtc
+                bool alreadyInstalled = selectedBuildTimestampUtc != DateTimeOffset.MinValue && installedTimestampUtc != DateTimeOffset.MinValue
+                    ? installedTimestampUtc >= selectedBuildTimestampUtc
                     : installedBuildNumber >= 0 && selectedBuildNumber >= 0 && installedBuildNumber >= selectedBuildNumber;
 
                 if (alreadyInstalled)
