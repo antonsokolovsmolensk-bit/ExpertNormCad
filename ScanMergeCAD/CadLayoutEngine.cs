@@ -101,7 +101,7 @@ namespace FrankenPlan
     public class CadLayoutEngine
     {
         private static readonly int[] StandardScales = { 50, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 10000 };
-        public CadLayoutPlan LoadAndAnalyze(string filePath, SheetFormatInfo format, bool landscape, int? forcedScale = null, double overlapPercent = 0.0, bool coverFullPlan = false)
+        public CadLayoutPlan LoadAndAnalyze(string filePath, SheetFormatInfo format, bool landscape, int? forcedScale = null, double overlapPercent = 0.0, bool coverFullPlan = false, IReadOnlyList<(double X, double Y)>? projectBoundary = null)
         {
             string ext = Path.GetExtension(filePath).ToLowerInvariant();
             CadDocument doc = ext == ".dwg"
@@ -189,6 +189,19 @@ namespace FrankenPlan
                         break;
                 }
             }
+            // Если ExpertNormCAD передал фактическую границу проекта, используем её
+            // вместо повторного угадывания контура по именам CAD-слоёв.
+            if (projectBoundary != null && projectBoundary.Count >= 3)
+            {
+                boundarySegs.Clear();
+                for (int i = 0; i < projectBoundary.Count; i++)
+                {
+                    var p1 = projectBoundary[i];
+                    var p2 = projectBoundary[(i + 1) % projectBoundary.Count];
+                    boundarySegs.Add((p1.X, p1.Y, p2.X, p2.Y));
+                }
+            }
+
             if (xs.Count == 0 || ys.Count == 0)
                 throw new InvalidOperationException("Чертёж пуст или не содержит поддерживаемых примитивов.");
             xs.Sort();
