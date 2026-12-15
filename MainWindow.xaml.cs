@@ -8,6 +8,7 @@ using SkiaSharp.Views.Desktop;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -3775,6 +3776,44 @@ namespace ExpertNormCAD
             if (tag == "Cameral")
             {
                 BtnOpenCameralWindow_Click(sender, e);
+                CmbWorkModule.SelectedIndex = 0;
+                HighlightWorkflowStep(tag);
+                return;
+            }
+
+            if (tag == "ScanMerge")
+            {
+                if (!LicenseManager.IsActivated && !LicenseManager.ShowActivationDialog(this))
+                {
+                    CmbWorkModule.SelectedIndex = 0;
+                    return;
+                }
+
+                string scanMergeDir = System.IO.Path.Combine(AppContext.BaseDirectory, "ScanMergeCAD");
+                string scanMergeExe = System.IO.Path.Combine(scanMergeDir, "ScanMergeCAD.exe");
+                if (!System.IO.File.Exists(scanMergeExe))
+                {
+                    MessageBox.Show("ScanMergeCAD пока не включена в этот пакет. Скачайте следующую контрольную сборку после завершения интеграции.",
+                        "ScanMergeCAD", MessageBoxButton.OK, MessageBoxImage.Information);
+                    CmbWorkModule.SelectedIndex = 0;
+                    return;
+                }
+
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = scanMergeExe,
+                        WorkingDirectory = scanMergeDir,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Не удалось запустить ScanMergeCAD: {ex.Message}", "ScanMergeCAD",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+
                 CmbWorkModule.SelectedIndex = 0;
                 HighlightWorkflowStep(tag);
                 return;
