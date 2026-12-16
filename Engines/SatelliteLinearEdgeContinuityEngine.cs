@@ -45,12 +45,14 @@ namespace ExpertNormCAD.Engines
                 string.Equals(e.BlockName, proposalBlock, StringComparison.Ordinal));
 
             string sourceBlock = "VISION_LINEAR_EDGE_STAGE_" + stageId;
-            var segments = project.CadEntities
+            var rawSegments = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_RAW_LINE", StringComparison.Ordinal) &&
                             string.Equals(e.BlockName, sourceBlock, StringComparison.Ordinal) &&
-                            e.Points.Count == 2)
+                            e.Points.Count == 2 &&
+                            Distance(e.Points[0], e.Points[1]) > 0.01)
+                .ToList();
+            var segments = rawSegments
                 .Select((e, i) => new Segment(i, e, e.Points[0], e.Points[1]))
-                .Where(s => Distance(s.A, s.B) > 0.01)
                 .ToList();
 
             if (segments.Count < 2)
