@@ -452,7 +452,10 @@ namespace ExpertNormCAD
             var nearest = pts.Where(r => double.IsFinite(r.Z))
                 .OrderBy(r => (r.X - p.X) * (r.X - p.X) + (r.Y - p.Y) * (r.Y - p.Y))
                 .FirstOrDefault();
-            return nearest == null ? double.NaN : nearest.Z;
+            if (nearest == null) return double.NaN;
+            double distanceSquared = (nearest.X - p.X) * (nearest.X - p.X) +
+                                     (nearest.Y - p.Y) * (nearest.Y - p.Y);
+            return distanceSquared <= 225.0 ? nearest.Z : double.NaN; // не дальше 15 м от подтверждённой точки
         }
 
         private void AddStageEntityFrom2D(
