@@ -107,13 +107,15 @@ namespace ExpertNormCAD.Engines
 
                     using var process = Process.Start(psi);
                     if (process == null) continue;
-                    string output = process.StandardOutput.ReadToEnd();
-                    string error = process.StandardError.ReadToEnd();
+                    var outputTask = process.StandardOutput.ReadToEndAsync();
+                    var errorTask = process.StandardError.ReadToEndAsync();
                     if (!process.WaitForExit(3000))
                     {
                         try { process.Kill(entireProcessTree: true); } catch { }
                         continue;
                     }
+                    string output = outputTask.GetAwaiter().GetResult();
+                    _ = errorTask.GetAwaiter().GetResult();
 
                     if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
                     {
