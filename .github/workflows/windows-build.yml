@@ -5,6 +5,8 @@ on:
     branches:
       - release/1.10.13
   push:
+    branches:
+      - integration/full-control-build-2026-12
     tags:
       - 'v*'
   workflow_dispatch:
