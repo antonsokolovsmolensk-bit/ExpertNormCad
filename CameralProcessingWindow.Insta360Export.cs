@@ -53,18 +53,24 @@ namespace ExpertNormCAD
             sp.Children.Add(srcRow);
 
             var selectedInputs = new List<string>();
+            var selectedTracks = new List<string>();
 
             btnPickFolder.Click += (_, _) =>
             {
                 var fd = new OpenFolderDialog { Title = "Выберите папку со снимками Insta360 (.insp)" };
                 if (fd.ShowDialog() == true)
                 {
+                    var all = Directory.EnumerateFiles(fd.FolderName, "*.*", SearchOption.AllDirectories).ToList();
                     selectedInputs.Clear();
-                    selectedInputs.AddRange(Directory.EnumerateFiles(fd.FolderName, "*.*", SearchOption.AllDirectories)
-                        .Where(f => f.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
-                                    f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
-                                    f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)));
-                    tbSrc.Text = $"{fd.FolderName} (найдено .insp: {selectedInputs.Count} шт.)";
+                    selectedTracks.Clear();
+                    selectedInputs.AddRange(all.Where(f =>
+                        f.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)));
+                    selectedTracks.AddRange(all.Where(f =>
+                        f.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)));
+                    tbSrc.Text = $"{fd.FolderName} (изображений: {selectedInputs.Count}, GPS-треков: {selectedTracks.Count})";
                     if (string.IsNullOrWhiteSpace(tbDst.Text))
                         tbDst.Text = Path.Combine(fd.FolderName, "GoPro_360_Export");
                 }
@@ -76,13 +82,20 @@ namespace ExpertNormCAD
                 {
                     Title = "Выберите снимки Insta360 (.insp)",
                     Multiselect = true,
-                    Filter = "Панорамы 360° (*.insp;*.jpg;*.jpeg)|*.insp;*.jpg;*.jpeg|Все файлы (*.*)|*.*"
+                    Filter = "Панорамы и GPS-треки (*.insp;*.jpg;*.jpeg;*.gpx;*.csv)|*.insp;*.jpg;*.jpeg;*.gpx;*.csv|Все файлы (*.*)|*.*"
                 };
                 if (ofd.ShowDialog() == true)
                 {
                     selectedInputs.Clear();
-                    selectedInputs.AddRange(ofd.FileNames);
-                    tbSrc.Text = $"Выбрано файлов: {selectedInputs.Count} шт.";
+                    selectedTracks.Clear();
+                    selectedInputs.AddRange(ofd.FileNames.Where(f =>
+                        f.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)));
+                    selectedTracks.AddRange(ofd.FileNames.Where(f =>
+                        f.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)));
+                    tbSrc.Text = $"Изображений: {selectedInputs.Count}, GPS-треков: {selectedTracks.Count}";
                     if (string.IsNullOrWhiteSpace(tbDst.Text) && selectedInputs.Count > 0)
                         tbDst.Text = Path.Combine(Path.GetDirectoryName(selectedInputs[0]) ?? "", "GoPro_360_Export");
                 }
@@ -169,6 +182,30 @@ namespace ExpertNormCAD
 
                 await Task.Run(() =>
                 {
+                    foreach (string trackPath in selectedTracks)
+                    {
+                        try
+                        {
+                            var track = trackPath.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase)
+                                ? GroundMediaEngine.ParseGpxTrack(trackPath)
+                                : GroundMediaEngine.ParseCsvTrack(trackPath);
+                            if (track != null && track.Samples.Count >= 2)
+                            {
+                                GroundMediaEngine.Tracks.RemoveAll(t =>
+                                    string.Equals(t.SourceFilePath, track.SourceFilePath, StringComparison.OrdinalIgnoreCase));
+                                GroundMediaEngine.Tracks.Add(track);
+                            }
+                            else
+                            {
+                                failures.Add($"{Path.GetFileName(trackPath)}: не удалось прочитать GPS-трек или в нём меньше двух точек.");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            failures.Add($"{Path.GetFileName(trackPath)}: {ex.GetType().Name}: {ex.Message}");
+                        }
+                    }
+
                     Parallel.ForEach(
                         selectedInputs,
                         new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount - 1) },
