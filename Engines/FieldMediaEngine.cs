@@ -216,8 +216,10 @@ namespace ExpertNormCAD.Engines
             // Если проход уже идёт — не запускаем второй: отдаём то, что уже загружено из индекса.
             // Иначе два сканирования конкурируют за диски и загрузка «уже имеющегося» стопорится.
             if (System.Threading.Interlocked.CompareExchange(ref _mediaScanInProgress, 1, 0) != 0)
-                return LoadedMedia.Count + LoadedWellVideos.Count;
+                return LoadedMedia.Count + LoadedUnlocatedMedia.Count + LoadedWellVideos.Count;
 
+            try
+            {
             CancelScanRequested = false;
             var (sessions, catalog, lastScanUtc) = LoadUnifiedIndex();
             DateTime scanStartUtc = DateTime.UtcNow;
@@ -543,9 +545,12 @@ namespace ExpertNormCAD.Engines
                 else if (item.MediaType == "ВидеоКолодца") LoadedWellVideos.Add(item);
                 else LoadedMedia.Add(item);
             }
-            return LoadedMedia.Count + LoadedWellVideos.Count;
-        
-            System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
+            return LoadedMedia.Count + LoadedUnlocatedMedia.Count + LoadedWellVideos.Count;
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
+            }
 }
 
         /// <summary>
