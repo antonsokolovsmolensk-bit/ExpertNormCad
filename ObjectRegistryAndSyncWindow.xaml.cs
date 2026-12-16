@@ -16,6 +16,7 @@ namespace ExpertNormCAD
         private readonly UnifiedProjectModel _project;
         private readonly Action<CompanyObjectCard?>? _onObjectOpenedOrUpdated;
         private List<ObjectUpdateItem> _currentUpdates = new();
+        private int _updatesRequestId;
 
         public ObjectRegistryAndSyncWindow(UnifiedProjectModel project, Action<CompanyObjectCard?>? onObjectOpenedOrUpdated = null)
         {
@@ -30,25 +31,51 @@ namespace ExpertNormCAD
             else if (ProjectAndSyncEngine.ObjectsRegistry.Count > 0)
                 LstObjects.SelectedIndex = 0;
 
-            ProjectAndSyncEngine.MatchWellsWithGoproVideos(_project);
-            GridWells.ItemsSource = ProjectAndSyncEngine.WellRevisions;
+            Loaded += async (_, _) => await LoadWellRevisionsAsync();
         }
 
-        private void LstObjects_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void LstObjects_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (LstObjects.SelectedItem is CompanyObjectCard card)
             {
                 TbObjCode.Text = card.Code;
                 TbObjName.Text = card.Name;
                 TbServerFolder.Text = card.ServerFolderPath;
-                RefreshUpdatesForCard(card);
+                await RefreshUpdatesForCardAsync(card);
             }
         }
 
-        private void RefreshUpdatesForCard(CompanyObjectCard card)
+        private async Task RefreshUpdatesForCardAsync(CompanyObjectCard card)
         {
-            _currentUpdates = ProjectAndSyncEngine.CheckForObjectUpdates(card, _project);
-            LstUpdates.ItemsSource = _currentUpdates;
+            int requestId = ++_updatesRequestId;
+            try
+            {
+                var updates = await Task.Run(() => ProjectAndSyncEngine.CheckForObjectUpdates(card, _project));
+                if (requestId != _updatesRequestId || !ReferenceEquals(LstObjects.SelectedItem, card)) return;
+                _currentUpdates = updates;
+                LstUpdates.ItemsSource = _currentUpdates;
+            }
+            catch (Exception ex)
+            {
+                if (requestId != _updatesRequestId) return;
+                _currentUpdates = new List<ObjectUpdateItem>();
+                LstUpdates.ItemsSource = _currentUpdates;
+                TbSeaPath.Text = "Ошибка проверки обновлений: " + ex.Message;
+            }
+        }
+
+        private async Task LoadWellRevisionsAsync()
+        {
+            try
+            {
+                await Task.Run(() => ProjectAndSyncEngine.MatchWellsWithGoproVideos(_project));
+                GridWells.ItemsSource = ProjectAndSyncEngine.WellRevisions.ToList();
+            }
+            catch (Exception ex)
+            {
+                GridWells.ItemsSource = new List<WellRevisionRecord>();
+                TbSeaPath.Text = "Ревизия колодцев не загружена: " + ex.Message;
+            }
         }
 
         private void BtnNewObject_Click(object sender, RoutedEventArgs e)
@@ -73,7 +100,7 @@ namespace ExpertNormCAD
             card.ServerFolderPath = TbServerFolder.Text.Trim();
             ProjectAndSyncEngine.SaveObjectsRegistry();
             LstObjects.Items.Refresh();
-            RefreshUpdatesForCard(card);
+            await RefreshUpdatesForCardAsync(card);
         }
 
         private void BtnBrowseServerFolder_Click(object sender, RoutedEventArgs e)
@@ -83,7 +110,7 @@ namespace ExpertNormCAD
                 TbServerFolder.Text = dlg.FolderName;
         }
 
-        private void BtnOpenObject_Click(object sender, RoutedEventArgs e)
+        private async void BtnOpenObject_Click(object sender, RoutedEventArgs e)
         {
             if (LstObjects.SelectedItem is not CompanyObjectCard card) return;
             ProjectAndSyncEngine.ActiveObject = card;
@@ -93,10 +120,10 @@ namespace ExpertNormCAD
             MessageBox.Show($"Активный объект переключён: [{card.Code}] {card.Name}.\nВсе вкладки (Сети, Дороги, ЖБК, ПИР, Камералка) привязаны к этому объекту.", "Реестр объектов");
         }
 
-        private void BtnCheckUpdates_Click(object sender, RoutedEventArgs e)
+        private async void BtnCheckUpdates_Click(object sender, RoutedEventArgs e)
         {
             if (LstObjects.SelectedItem is CompanyObjectCard card)
-                RefreshUpdatesForCard(card);
+                await RefreshUpdatesForCardAsync(card);
         }
 
         private void BtnApplyUpdates_Click(object sender, RoutedEventArgs e)
