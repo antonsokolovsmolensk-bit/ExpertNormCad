@@ -97,8 +97,12 @@ namespace ExpertNormCAD.Engines
                     return false;
                 }
 
-                string text = stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult();
-                return process.ExitCode == 0 || !string.IsNullOrWhiteSpace(text);
+                _ = stdout.GetAwaiter().GetResult();
+                _ = stderr.GetAwaiter().GetResult();
+                // OpenMVS CLI tools may return EXIT_FAILURE (1) for --help/no-input,
+                // while still loading all runtime DLLs correctly. Native crash/DLL
+                // failure codes are outside this accepted range.
+                return process.ExitCode is 0 or 1;
             }
             catch
             {
