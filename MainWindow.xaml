@@ -436,7 +436,11 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="Bing Спутник" Tag="BingSatellite"/>
                                         <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
+                                        <ComboBoxItem Content="MapTiler Спутник" Tag="MapTilerSatellite"/>
+                                        <ComboBoxItem Content="Planetary Computer / Sentinel-2" Tag="PlanetaryComputer"/>
+                                        <ComboBoxItem Content="Свой XYZ-источник" Tag="CustomXYZ"/>
                                     </ComboBox>
+                                    <Button x:Name="BtnSearchPlanetary" Content="Найти снимки" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Найти Sentinel-2 по границам проекта, периоду и облачности" Click="BtnSearchPlanetary_Click"/>
                                     <ComboBox x:Name="CmbSatelliteDownloadZoom" Width="58" Margin="0,0,3,0" Visibility="Collapsed"
                                               ToolTip="Уровень детализации для полной загрузки области (до Z23)">
                                         <ComboBoxItem Content="Z17" Tag="17"/>
