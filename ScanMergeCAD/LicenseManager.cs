@@ -17,6 +17,7 @@ namespace FrankenPlan
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "ExpertNormCAD", "license.dat");
 
+        public static bool IsLicenseSystemProvisioned => LicenseTokenValidator.IsPublicKeyAvailable;
         public static bool IsActivated => ValidateKey(GetHardwareId(), ReadSharedKey());
 
         public static string GetStatusBanner() =>
