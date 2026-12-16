@@ -1172,9 +1172,18 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            if (added > 0) project.RebuildLayerStatesFromEntities();
+            // После вычитания зелени и подтверждённых исключений запускаем
+            // семантический отбор крупных дорожных/кровельных областей прямо по карте пикселей.
+            // Это не создаёт CAD-объект на каждый цветовой фрагмент.
+            var semantic = RasterSemanticCandidateEngine.AddCandidates(
+                labelsFull, clusterCount, PixelToMsk, project, stageId: 2);
+            int semanticCount = semantic.Roads + semantic.Roofs + semantic.LargeAreas;
+
+            if (added > 0 || semanticCount > 0) project.RebuildLayerStatesFromEntities();
             string summary =
-                $"Второй проход: {added} кандидатов 2D; ожидают ручной проверки: {added}; " +
+                $"Второй проход: {added} диагностических цветовых фрагментов; " +
+                $"семантические объекты: дороги {semantic.Roads}, здания/крыши {semantic.Roofs}, крупные площадки {semantic.LargeAreas}; " +
+                $"проверено связных компонент {semantic.Components}; " +
                 $"исключено оператором: {manualExclusions.Count}; автоматически исключено вероятной зелени: {autoGreenExclusions.Count} " +
                 $"(всего масок первого уровня {exclusions.Count}, {manualExcludedPixels:N0} пикселей); " +
                 $"прозрачных пикселей мозаики пропущено: {transparentPixels:N0}; " +
