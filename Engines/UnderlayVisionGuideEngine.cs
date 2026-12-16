@@ -714,8 +714,11 @@ namespace ExpertNormCAD.Engines
                 ? SatelliteLinearEdgeCandidateEngine.AddReviewCandidates(
                     matBgr, labelsFull, nonGreenClusterIds, invalidMask, PixelToMsk, project, stageId: 2)
                 : new SatelliteLinearEdgeCandidateEngine.Result(0, 0, 2.0, 0, "Линейный проход не запускался.");
+            var linearContinuity = pass == RasterVectorizationPass.NonGreenContours
+                ? SatelliteLinearEdgeContinuityEngine.AddReviewProposals(project, stageId: 2)
+                : new SatelliteLinearEdgeContinuityEngine.Result(0, 0, 0, 1.5, 18.0, "Стыковка не запускалась.");
             int semanticAdded = semantic.Roads + semantic.Roofs + semantic.LargeAreas;
-            added += semanticAdded + linearEdges.Candidates;
+            added += semanticAdded + linearEdges.Candidates + linearContinuity.Proposals;
 
             if (added > 0 || archived > 0) project.RebuildLayerStatesFromEntities();
 
@@ -727,6 +730,8 @@ namespace ExpertNormCAD.Engines
                 $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; " +
                 $"семантических гипотез: дороги {semantic.Roads}, крыши {semantic.Roofs}, крупные площади {semantic.LargeAreas}; " +
                 $"линейных краевых сегментов для проверки {linearEdges.Candidates}; " +
+                $"цепочек линейной непрерывности для проверки {linearContinuity.Proposals}; " +
+                $"сегментов в цепочках {linearContinuity.SegmentsInProposals}; неоднозначных концов {linearContinuity.AmbiguousEndpoints}; " +
                 $"привязано вершин к полевым точкам {matchedSurveyPoints}; " +
                 $"кластеров Lab/K-means {clusterCount}; контуры по кластерам: {string.Join("; ", clusterDiagnostics)}; контуров просмотрено {contoursSeen}; " +
                 $"микрофрагментов менее 0,25 м² пропущено {smallContoursFiltered}; прозрачных пикселей мозаики исключено {transparentPixels}.";
@@ -1497,7 +1502,12 @@ namespace ExpertNormCAD.Engines
                 ? "RASTER_GREEN_PASS"
                 : "RASTER_NON_GREEN_PASS";
             int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, blockTag, StringComparison.Ordinal));
+                string.Equals(e.BlockName, blockTag, StringComparison.Ordinal) ||
+                (pass == RasterVectorizationPass.NonGreenContours &&
+                 ((string.Equals(e.Material, "RASTER_RAW_LINE", StringComparison.Ordinal) &&
+                   string.Equals(e.BlockName, "VISION_LINEAR_EDGE_STAGE_2", StringComparison.Ordinal)) ||
+                  (string.Equals(e.Material, "RASTER_EDGE_CHAIN_PROPOSAL", StringComparison.Ordinal) &&
+                   string.Equals(e.BlockName, "VISION_LINEAR_EDGE_CHAIN_STAGE_2", StringComparison.Ordinal)))));
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
         }
@@ -1536,7 +1546,11 @@ namespace ExpertNormCAD.Engines
                  string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal)) ||
                 (string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal) &&
                  string.Equals(e.LayerName, NonGreenLayerName, StringComparison.OrdinalIgnoreCase) &&
-                 string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal)));
+                 string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal)) ||
+                (string.Equals(e.BlockName, "VISION_LINEAR_EDGE_STAGE_2", StringComparison.Ordinal) &&
+                 string.Equals(e.Material, "RASTER_RAW_LINE", StringComparison.Ordinal)) ||
+                (string.Equals(e.BlockName, "VISION_LINEAR_EDGE_CHAIN_STAGE_2", StringComparison.Ordinal) &&
+                 string.Equals(e.Material, "RASTER_EDGE_CHAIN_PROPOSAL", StringComparison.Ordinal)));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
