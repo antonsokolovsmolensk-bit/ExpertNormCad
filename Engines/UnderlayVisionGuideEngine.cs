@@ -661,7 +661,8 @@ namespace ExpertNormCAD.Engines
                 : "контуры без зелёных участков";
             string summary =
                 $"Проход «{passTitle}»: растр {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
-                $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; $"привязано вершин к полевым точкам {matchedSurveyPoints}; " +
+                $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; " +
+                $"привязано вершин к полевым точкам {matchedSurveyPoints}; " +
                 $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
                 $"микрофрагментов менее 0,25 м² пропущено {smallContoursFiltered}; прозрачных пикселей мозаики исключено {transparentPixels}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
@@ -1456,7 +1457,9 @@ namespace ExpertNormCAD.Engines
             // Удаляем только временные кандидаты/маркеры. Принятые пользователем
             // RASTER_ACCEPTED и уже перенесённые USER_STITCHED объекты сохраняются.
             int removed = project.CadEntities.RemoveAll(e =>
-                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
+                (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
                 string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
