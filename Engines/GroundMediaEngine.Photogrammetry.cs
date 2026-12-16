@@ -49,13 +49,18 @@ namespace ExpertNormCAD.Engines
         /// <summary>Признаки наземной съёмки в пути: GoPro, Insta360, панорамы, обходы.</summary>
         public static bool LooksLikeGroundMedia(FieldMediaItem item)
         {
+            if (string.Equals(item.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (string.Equals(item.MediaType, "GoPro", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.MediaType, "Insta360", StringComparison.OrdinalIgnoreCase))
+                return true;
+
             string low = (item.FilePath ?? string.Empty).ToLowerInvariant();
             if (low.Contains("gopro") || low.Contains("insta") || low.Contains("360") ||
                 low.Contains("gsbu") || low.Contains("hero") || low.Contains("обход") ||
                 low.Contains("колод") || low.Contains("колоде"))
                 return true;
-
-            if (string.Equals(item.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase)) return false;
 
             string ext = Path.GetExtension(low);
             return VideoExtensions.Contains(ext) || low.Contains("100gopro") || low.Contains("gopro_2026");
