@@ -81,9 +81,14 @@ namespace ExpertNormCAD.Engines
                 var groupInputs = inputs.Where(e => DetectGroup(e) == group).ToList();
                 if (groupInputs.Count == 0) continue;
 
+                // Preserve the original satellite colour cluster: contours from different
+                // K-means classes must not be unioned into one vegetation mass.
+                foreach (var colorGroup in groupInputs.GroupBy(GetColorClusterKey))
+                {
+                var clusterInputs = colorGroup.ToList();
                 using var union = new SKPath();
                 bool hasGeometry = false;
-                foreach (var entity in groupInputs)
+                foreach (var entity in clusterInputs)
                 {
                     var points = Normalize(entity.Points, originX, originY);
                     if (points.Count < 3 || Math.Abs(SignedArea(points)) <= 1e-8) continue;
@@ -183,7 +188,7 @@ namespace ExpertNormCAD.Engines
                                     ? "Растительность / основной массив"
                                     : "Растительность / отдельный массив"),
                         BlockName = reviewOnly ? "VEGETATION_REVIEW" : "VEGETATION_PROTECTED",
-                        FieldSemantics = $"VEGETATION_LOCKED={(reviewOnly ? 0 : 1)};VEGETATION_REVIEW={(reviewOnly ? 1 : 0)};GROUP={group};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)};MAIN_MASS={(ring.Area >= settings.MainMassAreaSquareMeters && !internalFragment ? 1 : 0)};REVIEW_REASON={(reviewOnly ? "BELOW_AREA_THRESHOLD_NOT_PROVEN_NOISE" : "NONE")}",
+                        FieldSemantics = $"VEGETATION_LOCKED={(reviewOnly ? 0 : 1)};VEGETATION_REVIEW={(reviewOnly ? 1 : 0)};GROUP={group};SOURCE_CLUSTER={colorGroup.Key};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)};MAIN_MASS={(ring.Area >= settings.MainMassAreaSquareMeters && !internalFragment ? 1 : 0)};REVIEW_REASON={(reviewOnly ? "BELOW_AREA_THRESHOLD_NOT_PROVEN_NOISE" : "NONE")}",
                         IsVisible = true,
                         IsUserEdited = true
                     };
@@ -191,6 +196,7 @@ namespace ExpertNormCAD.Engines
                     entity.Points.Add(simplified[0]);
                     output.Add(entity);
                     counts[group] = counts.TryGetValue(group, out int n) ? n + 1 : 1;
+                }
                 }
             }
 
@@ -302,6 +308,21 @@ namespace ExpertNormCAD.Engines
                 if (Contains(polygon, (x, y))) return true;
             }
             return false;
+        }
+
+        private static string GetColorClusterKey(CadPolylineEntity entity)
+        {
+            string semantics = entity.FieldSemantics ?? string.Empty;
+            foreach (string part in semantics.Split('|', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.StartsWith("CLUSTER=", StringComparison.OrdinalIgnoreCase))
+                    return part.Substring("CLUSTER=".Length);
+            }
+
+            // Stage IV candidates do not currently carry the K-means cluster ID.
+            // Keep them in their own fallback class rather than mixing them with
+            // first-pass colour clusters.
+            return "NO_CLUSTER";
         }
 
         private static VegetationGroup DetectGroup(CadPolylineEntity entity)
