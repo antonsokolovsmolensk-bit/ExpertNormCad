@@ -29,6 +29,8 @@ namespace ExpertNormCAD.Core
         /// <summary>Размер навигационного индикатора в процентах от стандартного.</summary>
         public double OrbitNavigationScale { get; set; } = 1.0;
         public string CustomSatelliteUrlTemplate { get; set; } = string.Empty;
+        /// <summary>XYZ-шаблон тайлов Planetary Computer из TileJSON.</summary>
+        public string PlanetaryComputerTileUrlTemplate { get; set; } = string.Empty;
         public string UpdatesFolder { get; set; } = string.Empty;
         public string SatelliteApiKey { get; set; } = string.Empty;
         public string CompanyName { get; set; } = "ООО «Проектно-изыскательская компания»";
