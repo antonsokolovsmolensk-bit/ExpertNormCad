@@ -376,9 +376,7 @@ namespace ExpertNormCAD.Engines
         {
             ClearVectorizationPass(project, pass);
             int removedTemporary = project.CadEntities.RemoveAll(e =>
-                (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                 string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
-                 string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
+                string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
                 string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
             if (removedTemporary > 0) project.RebuildLayerStatesFromEntities();
 
