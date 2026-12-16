@@ -72,14 +72,14 @@ namespace ExpertNormCAD.Engines
             }
 
             var sb = new StringBuilder();
-            sb.AppendLine($"Documents loaded: {_docs.Count}");
-            sb.AppendLine($"Folder: {FolderPath}");
+            sb.AppendLine($"Загружено документов: {_docs.Count}");
+            sb.AppendLine($"Папка: {FolderPath}");
             if (errors.Count > 0)
             {
-                sb.AppendLine($"Errors: {errors.Count}");
+                sb.AppendLine($"Ошибок чтения: {errors.Count}");
                 foreach (var e in errors.Take(5)) sb.AppendLine("  • " + e);
             }
-            sb.AppendLine("Put .txt, .md or .pdf norm texts into the Norms folder and press load again.");
+            sb.AppendLine("Поддерживаются текстовые PDF, TXT, MD и CSV. PDF-сканы без текстового слоя требуют предварительного OCR.");
 
             report = sb.ToString();
             LastReport = report;
@@ -97,11 +97,13 @@ namespace ExpertNormCAD.Engines
                     sb.AppendLine(page.Text);
                     if (sb.Length > 2_000_000) break;
                 }
+                if (string.IsNullOrWhiteSpace(sb.ToString()))
+                    throw new InvalidDataException("PDF не содержит извлекаемого текстового слоя; вероятно, это скан без OCR.");
                 return sb.ToString();
             }
-            catch
+            catch (Exception ex)
             {
-                return null; // скан без текстового слоя
+                throw new InvalidDataException("Не удалось извлечь текст из PDF: " + ex.Message, ex);
             }
         }
 
