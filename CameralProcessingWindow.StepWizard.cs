@@ -16,26 +16,11 @@ namespace ExpertNormCAD
 
         private void InitStepByStepWizard()
         {
-            if (BtnNewCameralMap?.Parent is Panel topPanel &&
-                !topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamWizardNext"))
-            {
-                _btnWizardNext = new Button
-                {
-                    Name = "BtnCamWizardNext",
-                    Content = "▶ Мастер: Этап 1 (Домики)",
-                    Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
-                    Foreground = Brushes.White,
-                    FontWeight = FontWeights.Bold,
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Пошаговая оцифровка: 1) Дороги по бордюрам + дуги примыкания → 2) Тротуары (≤2.2 м) + Дома/Павильоны/Заборы → 3) Сети → 4) Рельеф/Откосы"
-                };
-                _btnWizardNext.Click += BtnCamWizardNext_Click;
-
-                int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
-                topPanel.Children.Insert(Math.Max(0, idx), _btnWizardNext);
-            }
+            _btnWizardNext = BtnCamWizardNext;
+            if (_btnWizardNext != null)
+                _btnWizardNext.Content = "▶ Мастер: этап 1 — здания";
+            if (TxtWizardStageStatus != null)
+                TxtWizardStageStatus.Text = "Готов к этапу 1: здания";
         }
 
         private void BtnCamWizardNext_Click(object sender, RoutedEventArgs e)
@@ -73,6 +58,14 @@ namespace ExpertNormCAD
 
         private void RunWizardStage(int stage)
         {
+            string stageName = stage switch
+            {
+                1 => "Здания и сооружения",
+                2 => "Дороги, бордюры, тротуары и покрытия",
+                3 => "Ограждения и инженерные сети",
+                4 => "Рельеф, откосы и характерные линии",
+                _ => "Неизвестный этап"
+            };
             string stageTag = $"AUTO_STAGE_{stage}";
             PushCameralUndoState($"Мастер оцифровки: Этап {stage}");
 
@@ -449,6 +442,8 @@ namespace ExpertNormCAD
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
+            if (TxtWizardStageStatus != null)
+                TxtWizardStageStatus.Text = $"Этап {stage}/4 «{stageName}» завершён. Добавлено объектов: {added}. Проверьте результат перед переходом дальше.";
         }
 
         private static double buildingPointsNearestZ(IReadOnlyList<FieldSurveyPoint> pts, Point2D p)
@@ -515,6 +510,14 @@ namespace ExpertNormCAD
 
         private void BtnCamCleanAuto_Click(object sender, RoutedEventArgs e)
         {
+            var confirm = MessageBox.Show(
+                "Удалить производные результаты автоматической сборки (AUTO_VISION и AUTO_STAGE_*)?\n\n" +
+                "Исходные полевые точки, исходный архив растра, принятые RASTER_ACCEPTED-контуры, ручные USER_STITCHED-объекты и исходные CAD-объекты сохраняются.",
+                "Очистка автосборки",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
             PushCameralUndoState("Очистка автосборки");
 
             int removed = _project.CadEntities.RemoveAll(en =>
@@ -529,7 +532,9 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
 
-            SetProminentTrackHint($"🧹 Очищено объектов автосборки: {removed}. Ваши контуры (USER_STITCHED) сохранены.", false);
+            string status = $"🧹 Удалено производных объектов: {removed}. Исходные точки, архив растра, принятые контуры и ручные USER_STITCHED-объекты сохранены.";
+            if (TxtWizardStageStatus != null) TxtWizardStageStatus.Text = status;
+            SetProminentTrackHint(status, false);
         }
 
         private void AddStageEntity(string layer, string netType, string code, string stageTag, bool isNet, List<FieldSurveyPoint> pts)
