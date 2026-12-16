@@ -248,6 +248,9 @@ namespace ExpertNormCAD
                     _lastVisionRaster?.Dispose();
                     _lastVisionRaster = fallbackClean?.Copy();
 
+                    PushCameralUndoState(_visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                        ? "Векторизация — проход 1: зелёные участки"
+                        : "Векторизация — проход 2: незелёные контуры");
                     var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
                         minE, minN, maxE, maxN,
                         _project,
@@ -259,6 +262,7 @@ namespace ExpertNormCAD
                     fallbackClean?.Dispose();
                     _sceneCacheDirty = true;
                     CameralCanvas?.InvalidateVisual();
+                    _onProjectUpdated?.Invoke();
                     SetProminentTrackHint($"👁 {res.Summary} Нажмите [✔ Принять] или [✖ Убрать].", false);
                     return true;
                 }
