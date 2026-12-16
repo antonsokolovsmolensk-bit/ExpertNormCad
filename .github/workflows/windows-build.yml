@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: unified-windows-build-\${{ github.ref }}
+  group: unified-windows-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,8 +43,8 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_TYPE -eq "tag") { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
-          elseif ("\${{ github.event_name }}" -eq "workflow_dispatch") { $version = "\${{ inputs.release_version }}" }
-          else { $version = "1.10.\${{ github.run_number }}" }
+          elseif ("${{ github.event_name }}" -eq "workflow_dispatch") { $version = "${{ inputs.release_version }}" }
+          else { $version = "1.10.${{ github.run_number }}" }
           "BUILD_VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Setup .NET 10
@@ -175,9 +175,9 @@ jobs:
       - name: Upload the single full control build
         uses: actions/upload-artifact@v4
         with:
-          name: ExpertNormCAD-Full-win-x64-\${{ github.run_number }}
+          name: ExpertNormCAD-Full-win-x64-${{ github.run_number }}
           path: |
-            \${{ env.FULL_PACKAGE_ZIP }}
-            \${{ env.FULL_PACKAGE_ZIP }}.sha256
+            ${{ env.FULL_PACKAGE_ZIP }}
+            ${{ env.FULL_PACKAGE_ZIP }}.sha256
           if-no-files-found: error
           retention-days: 30
