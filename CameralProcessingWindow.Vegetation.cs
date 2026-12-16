@@ -128,11 +128,40 @@ namespace ExpertNormCAD
 
         private static bool IsVegetationSourceContour(CadPolylineEntity entity)
         {
-            string tag = entity.LayerName + " " + entity.Material + " " + entity.NetworkType + " " + entity.BlockName;
+            if (entity == null) return false;
+
+            // The first-pass vectorizer writes both green and non-green contours into
+            // the same material. Never infer vegetation from the substring "green":
+            // RASTER_NON_GREEN_PASS contains it too.
+            if (string.Equals(entity.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
+            {
+                if (string.Equals(entity.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal))
+                    return true;
+
+                // Legacy guide/accepted contours are eligible only when their own
+                // semantic hint explicitly identifies them as green-like.
+                bool legacyGreenBlock =
+                    string.Equals(entity.BlockName, "VISION_GUIDE_TEMP", StringComparison.Ordinal) ||
+                    string.Equals(entity.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal);
+                return legacyGreenBlock &&
+                    (entity.FieldSemantics ?? string.Empty).Contains("HINT=GREEN_LIKE", StringComparison.Ordinal);
+            }
+
+            if (string.Equals(entity.Material, "RASTER_STAGE4_VEGETATION_CANDIDATE", StringComparison.Ordinal) ||
+                string.Equals(entity.Material, "RASTER_STAGE4_VEGETATION_ACCEPTED", StringComparison.Ordinal))
+                return true;
+
+            string tag = (entity.LayerName ?? string.Empty) + " " +
+                         (entity.Material ?? string.Empty) + " " +
+                         (entity.NetworkType ?? string.Empty) + " " +
+                         (entity.BlockName ?? string.Empty);
+            if (tag.Contains("non-green", StringComparison.OrdinalIgnoreCase) ||
+                tag.Contains("незел", StringComparison.OrdinalIgnoreCase))
+                return false;
+
             return tag.Contains("раститель", StringComparison.OrdinalIgnoreCase) ||
                    tag.Contains("зелень", StringComparison.OrdinalIgnoreCase) ||
                    tag.Contains("vegetation", StringComparison.OrdinalIgnoreCase) ||
-                   tag.Contains("green", StringComparison.OrdinalIgnoreCase) ||
                    tag.Contains("grass", StringComparison.OrdinalIgnoreCase) ||
                    tag.Contains("tree", StringComparison.OrdinalIgnoreCase) ||
                    tag.Contains("shrub", StringComparison.OrdinalIgnoreCase) ||
