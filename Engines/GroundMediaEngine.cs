@@ -246,7 +246,11 @@ namespace ExpertNormCAD.Engines
                     progress?.Report((done, videoFiles.Count + photoFiles.Count, Path.GetFileName(file)));
 
                 var track = ExtractGpmfTrackFromMp4(file);
-                if (track == null || track.Samples.Count < 2) continue;
+                if (track == null || track.Samples.Count < 2)
+                {
+                    SessionBlackBoxLogger.Log("GoPro", $"GPS-трек не извлечён из {Path.GetFileName(file)}. Для Insta360 INSv при отсутствии встроенной совместимой телеметрии загрузите парный GPX/CSV.");
+                    continue;
+                }
 
                 AddOrReplaceTrack(track);
                 sessionTracks.Add(track);
@@ -577,7 +581,9 @@ namespace ExpertNormCAD.Engines
                 {
                     SourceFilePath = mp4Path,
                     SourceFileName = Path.GetFileName(mp4Path),
-                    DeviceKind = mp4Path.EndsWith(".360", StringComparison.OrdinalIgnoreCase) ? "GoPro MAX (GPMF)" : "GoPro GPMF",
+                    DeviceKind = mp4Path.EndsWith(".insv", StringComparison.OrdinalIgnoreCase)
+                        ? "Insta360 INSv (GPS telemetry)"
+                        : mp4Path.EndsWith(".360", StringComparison.OrdinalIgnoreCase) ? "GoPro MAX (GPMF)" : "GoPro GPMF",
                     DurationSec = durationSec,
                     Samples = samples
                 };
