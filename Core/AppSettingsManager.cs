@@ -10,6 +10,8 @@ namespace ExpertNormCAD.Core
     {
         public string Language { get; set; } = "RU";
         public string PhotogrammetryExePath { get; set; } = @"C:\Tools\COLMAP\COLMAP.bat";
+        /// <summary>Необязательный путь к папке bin OpenMVS; пусто = автоматический поиск.</summary>
+        public string OpenMvsBinDirectory { get; set; } = string.Empty;
         public string AdminTabletsRootFolder { get; set; } = string.Empty;
         public string FieldMediaRootFolder { get; set; } = string.Empty;
         public string ServerProjectsFolder { get; set; } = string.Empty;

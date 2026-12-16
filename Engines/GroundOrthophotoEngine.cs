@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace ExpertNormCAD.Engines
 {
@@ -25,6 +26,7 @@ namespace ExpertNormCAD.Engines
         public static List<(double E, double N, double Z, uint ColorBgra)> LastDense3DPoints { get; } = new();
         private static volatile bool _cancelRequested;
         private static Process? _activeProcess;
+        private static CancellationTokenSource? _denseCancellation;
 
         private sealed class GroundCamMeta
         {
@@ -50,6 +52,7 @@ namespace ExpertNormCAD.Engines
         public static void CancelReconstruction()
         {
             _cancelRequested = true;
+            try { _denseCancellation?.Cancel(); } catch { }
             try
             {
                 if (_activeProcess != null && !_activeProcess.HasExited)
@@ -64,6 +67,8 @@ namespace ExpertNormCAD.Engines
             ProgressCallback? onProgress = null)
         {
             _cancelRequested = false;
+            try { _denseCancellation?.Dispose(); } catch { }
+            _denseCancellation = new CancellationTokenSource();
             if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder))
                 return (false, null, "Папка выезда GoPro / Insta360 не найдена.");
 
@@ -172,6 +177,81 @@ namespace ExpertNormCAD.Engines
                     : route[i].PoseHeadingDeg;
             }
 
+            // Основной путь: отдельная наземная фотограмметрия COLMAP.
+            // Четыре перспективных сектора каждой 360° панорамы дают перекрывающиеся pinhole-кадры.
+            string colmapExe = AppSettingsManager.Current.PhotogrammetryExePath;
+            if (string.IsNullOrWhiteSpace(colmapExe) || !File.Exists(colmapExe))
+                return (false, null, "Для плотной реконструкции GoPro укажите COLMAP.bat в Настройках. " +
+                    "Упрощённая плоская склейка не будет выдана за полноценную 3D-реконструкцию.");
+
+            string colmapRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                "ExpertNormCAD_GoPro_COLMAP",
+                $"session_{targetDay:yyyyMMdd}_{DateTime.Now:HHmmss}");
+            string colmapImages = Path.Combine(colmapRoot, "images");
+            string colmapSparse = Path.Combine(colmapRoot, "sparse");
+            string colmapTxt = Path.Combine(colmapRoot, "sparse_txt");
+            string colmapDb = Path.Combine(colmapRoot, "database.db");
+            Directory.CreateDirectory(colmapImages);
+            Directory.CreateDirectory(colmapSparse);
+            Directory.CreateDirectory(colmapTxt);
+
+            var colmapCameraPriors = new Hashtable();
+            int colmapImageIndex = 0;
+            const int sectorWidth = 1280;
+            const int sectorHeight = 960;
+            // 100° horizontal FOV: соседние сектора с шагом 90° имеют 10° перекрытия.
+            // Это даёт COLMAP реальные общие признаки на границах круговой панорамы.
+            const double sectorHorizontalFovDeg = 100.0;
+            const double sectorPitchDeg = -15.0;
+            const double assumedCameraHeightM = 2.15;
+
+            for (int i = 0; i < route.Count; i++)
+            {
+                if (_cancelRequested) return (false, null, "Реконструкция GoPro отменена.");
+                var frame = route[i];
+                onProgress?.Invoke($"Подготовка COLMAP-кадров {i + 1}/{route.Count}: {frame.FileName}");
+                using var panorama = Cv2.ImRead(frame.FilePath, ImreadModes.Color);
+                if (panorama.Empty())
+                    return (false, null, $"Не удалось декодировать исходную панораму: {frame.FileName}");
+
+                foreach (double sectorOffset in new[] { 0.0, 90.0, 180.0, 270.0 })
+                {
+                    using var view = SliceEquirectToPinhole(
+                        panorama, (headings[i] + sectorOffset) % 360.0,
+                        sectorPitchDeg, sectorHorizontalFovDeg, sectorWidth, sectorHeight);
+                    string imageName = $"p_{i + 1:D4}_s{(int)sectorOffset:D3}.jpg";
+                    string imagePath = Path.Combine(colmapImages, imageName);
+                    if (!Cv2.ImWrite(imagePath, view))
+                        return (false, null, $"Не удалось сохранить подготовленный кадр COLMAP: {imageName}");
+
+                    colmapCameraPriors[imageName] = new GroundCamMeta
+                    {
+                        FileName = imageName,
+                        MskE = frame.MskE + shiftE,
+                        MskN = frame.MskN + shiftN,
+                        Alt = assumedCameraHeightM,
+                        YawDeg = (headings[i] + sectorOffset) % 360.0,
+                        IsPanoSlice = true
+                    };
+                    colmapImageIndex++;
+                }
+            }
+
+            if (colmapImageIndex < 8)
+                return (false, null, "Для COLMAP подготовлено слишком мало перспективных кадров.");
+
+            var colmapResult = RunGroundColmapAndBakeOrtho(
+                colmapExe, colmapRoot, colmapImages, colmapSparse, colmapTxt,
+                colmapDb, colmapCameraPriors, targetDay, route.Count, project, onProgress);
+            if (!colmapResult.Success)
+                return colmapResult;
+
+            return (true, colmapResult.Ortho,
+                colmapResult.Message + "\n\nПлотное облако: " + LastDenseCloudPath);
+
+            // Legacy planar feathering implementation remains below only as historical
+            // reference during rollout; it is intentionally not used as a fallback.
             const double cameraMountOffsetRad = 0.0;
             const double halfAcrossM = 9.5;  // ширина полосы 19 м (дорога + тротуары + колодцы)
             const double halfAlongM = 5.5;   // продольный захват 11 м для плотного перекрытия
@@ -465,8 +545,10 @@ namespace ExpertNormCAD.Engines
 
             double yaw = yawDeg * Math.PI / 180.0;
             double pitch = pitchDeg * Math.PI / 180.0;
-            double tanHalfFov = Math.Tan(fovDeg * 0.5 * Math.PI / 180.0);
-            double aspect = (double)outW / outH;
+            // fovDeg задаётся по горизонтали; вертикальный FOV выводится из aspect.
+            // Это совпадает с SIMPLE_PINHOLE focal, передаваемым в COLMAP.
+            double tanHalfHorizontalFov = Math.Tan(fovDeg * 0.5 * Math.PI / 180.0);
+            double tanHalfVerticalFov = tanHalfHorizontalFov * outH / outW;
 
             double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
             double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
@@ -475,12 +557,12 @@ namespace ExpertNormCAD.Engines
 
             System.Threading.Tasks.Parallel.For(0, outH, y =>
             {
-                double ny = (1.0 - 2.0 * (y + 0.5) / outH) * tanHalfFov;
+                double ny = (1.0 - 2.0 * (y + 0.5) / outH) * tanHalfVerticalFov;
                 byte* dRow = dPtr + y * dstStep;
 
                 for (int x = 0; x < outW; x++)
                 {
-                    double nx = (2.0 * (x + 0.5) / outW - 1.0) * tanHalfFov * aspect;
+                    double nx = (2.0 * (x + 0.5) / outW - 1.0) * tanHalfHorizontalFov;
 
                     double vx = nx;
                     double vy = ny * cosPitch + sinPitch;
@@ -508,6 +590,8 @@ namespace ExpertNormCAD.Engines
             return dst;
         }
 
+        private static int sectorWidthForCalibration() => 1280;
+
         private static (bool Success, OrthophotoLayer? Ortho, string Message) RunGroundColmapAndBakeOrtho(
             string exePath, string workDir, string imgDir, string sparseDir, string txtDir, string dbPath,
             Hashtable mskCameras, DateTime targetDay, int panoCount,
@@ -516,25 +600,31 @@ namespace ExpertNormCAD.Engines
             try
             {
                 onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах...");
+                // Интринсики соответствуют горизонтальному FOV нарезанных кадров.
+                double focalPx = sectorWidthForCalibration() / (2.0 * Math.Tan(100.0 * Math.PI / 360.0));
                 var r1 = RunProcessSync(exePath,
-                    $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\" --ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1");
+                    $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
+                    $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
+                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480 --SiftExtraction.use_gpu 0");
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
 
                 WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [2/4]: связка кадров вдоль трассы и по перекрытию...");
-                RunProcessSync(exePath,
-                    $"spatial_matcher --database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120");
+                var rSpatial = RunProcessSync(exePath,
+                    $"spatial_matcher --database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120 --SiftMatching.use_gpu 0");
+                if (!rSpatial.Ok) return (false, null, $"Ошибка COLMAP spatial_matcher:\n{rSpatial.Log}");
                 var rSeq = RunProcessSync(exePath,
-                    $"sequential_matcher --database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1");
+                    $"sequential_matcher --database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1 --SiftMatching.use_gpu 0");
                 if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [3/4]: построение 3D-модели и посадка на трассу МСК-25...");
-                RunProcessSync(exePath,
+                var rMapper = RunProcessSync(exePath,
                     $"mapper --database_path \"{dbPath}\" --image_path \"{imgDir}\" --output_path \"{sparseDir}\" " +
                     "--Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
+                if (!rMapper.Ok) return (false, null, $"Ошибка COLMAP mapper:\n{rMapper.Log}");
 
                 var modelSubDir = Directory.GetDirectories(sparseDir)
                     .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
@@ -557,7 +647,8 @@ namespace ExpertNormCAD.Engines
                 var rAlign = RunProcessSync(exePath,
                     $"model_aligner --input_path \"{modelSubDir}\" --output_path \"{alignedDir}\" " +
                     $"--ref_images_path \"{refFile}\" --ref_is_gps 0 --alignment_type custom --robust_alignment_max_error 4.0");
-                string finalSparse = rAlign.Ok && File.Exists(Path.Combine(alignedDir, "images.bin")) ? alignedDir : modelSubDir;
+                bool alignmentTrusted = rAlign.Ok && File.Exists(Path.Combine(alignedDir, "images.bin"));
+                string finalSparse = alignmentTrusted ? alignedDir : modelSubDir;
 
                 RunProcessSync(exePath, $"model_converter --input_path \"{finalSparse}\" --output_path \"{txtDir}\" --output_type TXT");
 
@@ -565,25 +656,31 @@ namespace ExpertNormCAD.Engines
                 onProgress?.Invoke("Слой 1/2: построение 2D-ортоплана земли (МСК-25)...");
                 var ortho = RenderGroundOrthoInMsk25(imgDir, txtDir, mskCameras, targetDay, project);
 
-                // Слой 2: плотная 3D-реконструкция фасадов, опор и высотных объектов
+                // Слой 2: плотная MVS-реконструкция. Не выдаём локальную модель за МСК-25,
+                // если COLMAP model_aligner не подтвердил привязку к координатам камер.
+                string denseStatus;
                 if (!_cancelRequested)
                 {
                     onProgress?.Invoke("Слой 2/2: плотная 3D-реконструкция фасадов и высотных объектов...");
                     string denseDir = Path.Combine(workDir, "dense");
-                    Directory.CreateDirectory(denseDir);
-                    RunProcessSync(exePath, $"image_undistorter --image_path \"{imgDir}\" --input_path \"{finalSparse}\" --output_path \"{denseDir}\" --output_type COLMAP --max_image_size 1024");
-                    RunProcessSync(exePath, $"patch_match_stereo --workspace_path \"{denseDir}\" --workspace_format COLMAP --PatchMatchStereo.geom_consistency 0");
-                    string fusedPly = Path.Combine(denseDir, "fused.ply");
-                    RunProcessSync(exePath, $"stereo_fusion --workspace_path \"{denseDir}\" --workspace_format COLMAP --input_type photometric --output_path \"{fusedPly}\"");
-
-                    LoadDensePlyToMsk25(fusedPly, txtDir, mskCameras);
+                    var denseResult = BuildDenseCloud(exePath, imgDir, finalSparse, denseDir,
+                        alignmentTrusted, message => onProgress?.Invoke(message), _denseCancellation?.Token ?? CancellationToken.None);
+                    denseStatus = denseResult.Message;
+                    if (!denseResult.Ok)
+                        denseStatus = "Плотное облако не прошло проверку: " + denseResult.Message;
+                }
+                else
+                {
+                    denseStatus = "Плотная реконструкция отменена.";
                 }
 
                 if (ortho == null)
                     return (false, null, "Не удалось сформировать 2D-ортоплан земли GoPro.");
 
                 return (true, ortho,
-                    $"Готово! Слой 1 (2D-земля) наложен на план МСК-25; Слой 2 (3D фасады/объекты: {LastDense3DPoints.Count:N0} точек) доступен в режиме 3D: ВКЛ.");
+                    $"Готово! Слой 1 (2D-земля) наложен на план МСК-25.\n" +
+                    $"Слой 2 (плотное облако): {denseStatus}\n" +
+                    $"Точек в оперативном 3D-представлении: {LastDense3DPoints.Count:N0}.");
             }
             catch (Exception ex)
             {
@@ -629,14 +726,27 @@ namespace ExpertNormCAD.Engines
         {
             if (_cancelRequested) return (false, "Остановлено.");
 
-            var psi = new ProcessStartInfo(exePath, args)
-            {
-                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
+            bool isBatch = Path.GetExtension(exePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                           Path.GetExtension(exePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
+            var psi = isBatch
+                ? new ProcessStartInfo
+                {
+                    FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
+                    Arguments = $"/d /s /c \"\"{exePath}\" {args}\"",
+                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                }
+                : new ProcessStartInfo(exePath, args)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
 
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");

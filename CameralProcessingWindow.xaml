@@ -205,7 +205,7 @@
                             <Button x:Name="BtnAutoField" Content="🚀 Автообработка поля" Click="BtnAutoField_Click" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnGroundSessions" Content="🎥 Выезды GoPro" Click="BtnGroundSessions_Click" Background="#0F766E" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnGoProOrtho" Content="🗺 Орто-план (МСК-25)" Click="BtnGoProOrtho_Click" Background="#065F46" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnGoProOrthoColmap" Content="📐 Орто (COLMAP)" Click="BtnGoProOrthoColmap_Click" Background="#1D4ED8" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnGoProOrthoColmap" Content="📐 COLMAP — готовится" IsEnabled="False" ToolTip="Реальный конвейер COLMAP пока не подключён к этой кнопке. Доступен экспериментальный фотоплан МСК-25." Background="#374151" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnStitchPanoramas" Content="🧵 Панорамы / Сжатие" Click="BtnStitchPanoramas_Click" Background="#B45309" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnConvert360Tool" Content="🌐 Insta360 → GoPro" Click="BtnConvert360Tool_Click" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnGroundReconstruct" Content="▶ Считать GoPro" Click="BtnGroundReconstruct_Click" Background="#0E7490" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>

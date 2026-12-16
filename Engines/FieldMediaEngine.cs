@@ -430,16 +430,18 @@ namespace ExpertNormCAD.Engines
                 try
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllText(snapJson));
-                    var byName = new Dictionary<string, (double MskE, double MskN, double Heading)>(StringComparer.OrdinalIgnoreCase);
+                    var byName = new Dictionary<string, (double MskE, double MskN, double Lat, double Lon, double Heading)>(StringComparer.OrdinalIgnoreCase);
                     foreach (var el in doc.RootElement.EnumerateArray())
                     {
                         string fn = el.TryGetProperty("FileName", out var pFn) ? (pFn.GetString() ?? "") : "";
                         if (string.IsNullOrWhiteSpace(fn)) continue;
                         double me = el.TryGetProperty("MskE", out var pE) ? pE.GetDouble() : 0;
                         double mn = el.TryGetProperty("MskN", out var pN) ? pN.GetDouble() : 0;
+                        double lat = el.TryGetProperty("Lat", out var pLat) && pLat.ValueKind == JsonValueKind.Number ? pLat.GetDouble() : 0;
+                        double lon = el.TryGetProperty("Lon", out var pLon) && pLon.ValueKind == JsonValueKind.Number ? pLon.GetDouble() : 0;
                         double hd = el.TryGetProperty("HeadingDeg", out var pH) ? pH.GetDouble() : 0;
                         if (Math.Abs(me) > 1000 && Math.Abs(mn) > 1000)
-                            byName[fn] = (me, mn, hd);
+                            byName[fn] = (me, mn, lat, lon, hd);
                     }
 
                     foreach (var item in dirGroup)
@@ -448,6 +450,19 @@ namespace ExpertNormCAD.Engines
                         {
                             item.MskX = snapped.MskE - se;
                             item.MskY = snapped.MskN - sn;
+                            // Restore geographic coordinates as well as local MSK coordinates.
+                            // Older sidecars may not contain Lat/Lon; derive them from the saved MSK position.
+                            if (Math.Abs(snapped.Lat) > 0.000001 && Math.Abs(snapped.Lon) > 0.000001)
+                            {
+                                item.Lat = snapped.Lat;
+                                item.Lon = snapped.Lon;
+                            }
+                            else
+                            {
+                                var wgs = GeoAndRasterEngine.Msk25ToWgs84(snapped.MskE, snapped.MskN);
+                                item.Lat = wgs.Lat;
+                                item.Lon = wgs.Lon;
+                            }
                             item.HeadingDeg = snapped.Heading;
                         }
                     }
