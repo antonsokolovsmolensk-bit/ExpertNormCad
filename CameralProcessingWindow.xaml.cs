@@ -287,7 +287,6 @@ namespace ExpertNormCAD
             };
             _project = project;
             _onProjectUpdated = onProjectUpdated;
-            EnsureGeometryFlightJournal();
             SyncCamSatelliteStageVisibilityControls();
 
             // Сохраняем выбранный в главном окне источник спутника, не переключаем провайдера при открытии камеральки.
@@ -1887,19 +1886,11 @@ namespace ExpertNormCAD
                 if (pickedFill != null)
                 {
                     _selectedEnt = pickedFill;
-                    RecordGeometryFlightJournal("Выделение геометрии / успешно",
-                        "Выбрать залитую область растительности щелчком внутри неё.",
-                        $"Выбран существующий контур: слой «{pickedFill.LayerName}», материал «{pickedFill.Material}», вершин: {pickedFill.Points.Count}.",
-                        "Можно запустить «Очистить и замкнуть». Это выбор готового векторного контура, не извлечение из пикселей растра.",
-                        "🟢 Выбрано");
+                    
                 }
                 else
                 {
-                    RecordGeometryFlightJournal("Выделение геометрии / не найдено",
-                        "Выбрать залитую область растительности щелчком внутри неё.",
-                        "В точке щелчка подходящий векторный контур растительности не найден.",
-                        "Проверить, что заливка уже преобразована в CAD-контур и принадлежит слою растительности.",
-                        "🟡 Не найдено");
+                    
                     TxtCameralStatus.Text = "В этой точке не найден залитый контур растительности. Повторите выбор внутри заливки.";
                 }
                 CameralCanvas.InvalidateVisual();
