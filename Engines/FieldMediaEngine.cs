@@ -21,6 +21,8 @@ namespace ExpertNormCAD.Engines
         public string SurveyTitle { get; set; } = string.Empty;
         public double Lat { get; set; }
         public double Lon { get; set; }
+        // Старые записи каталога содержали только кадры с GPS, поэтому true — безопасное значение по умолчанию.
+        public bool HasCoordinates { get; set; } = true;
         public double MskX { get; set; }
         public double MskY { get; set; }
         public double AltitudeM { get; set; }
@@ -54,6 +56,9 @@ namespace ExpertNormCAD.Engines
         }
 
         public static List<FieldMediaItem> LoadedMedia { get; } = new();
+        // Фото без GPS доступны для ручной расстановки по треку, но не рисуются как точки (0,0).
+        public static List<FieldMediaItem> LoadedUnlocatedMedia { get; } = new();
+        public static IEnumerable<FieldMediaItem> AllLoadedMedia => LoadedMedia.Concat(LoadedUnlocatedMedia);
 
         /// <summary>Путь к текущему выбранному/открытому кадру (подсвечивается красным на плане).</summary>
         public static string? ActiveSelectedMediaPath { get; set; }
@@ -463,6 +468,7 @@ namespace ExpertNormCAD.Engines
                                 item.Lat = wgs.Lat;
                                 item.Lon = wgs.Lon;
                             }
+                            item.HasCoordinates = true;
                             item.HeadingDeg = snapped.Heading;
                         }
                     }
@@ -472,6 +478,7 @@ namespace ExpertNormCAD.Engines
 
 
             LoadedMedia.Clear();
+            LoadedUnlocatedMedia.Clear();
             LoadedWellVideos.Clear();
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 250.0);
 
@@ -487,6 +494,11 @@ namespace ExpertNormCAD.Engines
             {
                 foreach (var item in catalog)
                 {
+                    if (!item.HasCoordinates)
+                    {
+                        candidateItems.Add(item);
+                        continue;
+                    }
                     double e = item.MskX + GpsOffsetMsk25.ShiftE;
                     double n = item.MskY + GpsOffsetMsk25.ShiftN;
                     if (e < minE || e > maxE || n < minN || n > maxN) continue;
@@ -522,7 +534,8 @@ namespace ExpertNormCAD.Engines
 
             foreach (var item in candidateItems)
             {
-                if (item.MediaType == "ВидеоКолодца") LoadedWellVideos.Add(item);
+                if (!item.HasCoordinates) LoadedUnlocatedMedia.Add(item);
+                else if (item.MediaType == "ВидеоКолодца") LoadedWellVideos.Add(item);
                 else LoadedMedia.Add(item);
             }
             return LoadedMedia.Count + LoadedWellVideos.Count;
@@ -941,39 +954,41 @@ namespace ExpertNormCAD.Engines
                     }
                 }
 
-                if (Math.Abs(lat) > 0.1 && Math.Abs(lon) > 0.1)
+                string headText2 = Encoding.Latin1.GetString(buf, 0, read);
+                string fName = Path.GetFileName(filePath);
+
+                bool isPano360 = filePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                                 fName.StartsWith("GS__", StringComparison.OrdinalIgnoreCase) ||
+                                 fName.Contains("360", StringComparison.OrdinalIgnoreCase) ||
+                                 headText2.Contains("equirectangular", StringComparison.OrdinalIgnoreCase) ||
+                                 headText2.Contains("Insta360", StringComparison.OrdinalIgnoreCase);
+
+                bool isDrone = !isPano360 && (
+                               make.Contains("DJI", StringComparison.OrdinalIgnoreCase) ||
+                               make.Contains("Autel", StringComparison.OrdinalIgnoreCase) ||
+                               filePath.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
+                               filePath.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
+                               alt > 160.0);
+
+                bool hasCoordinates = Math.Abs(lat) > 0.1 && Math.Abs(lon) > 0.1;
+                var msk = hasCoordinates
+                    ? GeoAndRasterEngine.Wgs84ToMsk25(lat, lon)
+                    : (CadX: 0.0, CadY: 0.0);
+
+                return new FieldMediaItem
                 {
-                    var msk = GeoAndRasterEngine.Wgs84ToMsk25(lat, lon);
-                    string headText2 = Encoding.Latin1.GetString(buf, 0, read);
-                    string fName = Path.GetFileName(filePath);
-
-                    bool isPano360 = filePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
-                                     fName.StartsWith("GS__", StringComparison.OrdinalIgnoreCase) ||
-                                     fName.Contains("360", StringComparison.OrdinalIgnoreCase) ||
-                                     headText2.Contains("equirectangular", StringComparison.OrdinalIgnoreCase) ||
-                                     headText2.Contains("Insta360", StringComparison.OrdinalIgnoreCase);
-
-                    bool isDrone = !isPano360 && (
-                                   make.Contains("DJI", StringComparison.OrdinalIgnoreCase) ||
-                                   make.Contains("Autel", StringComparison.OrdinalIgnoreCase) ||
-                                   filePath.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
-                                   filePath.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
-                                   alt > 160.0);
-
-                    return new FieldMediaItem
-                    {
-                        FilePath = filePath,
-                        FileName = fName,
-                        MediaType = isPano360 ? "Insta360" : (isDrone ? "БПЛА" : "GoPro"),
-                        SurveyTitle = Path.GetFileName(Path.GetDirectoryName(filePath) ?? string.Empty),
-                        Lat = lat,
-                        Lon = lon,
-                        MskX = msk.CadX,
-                        MskY = msk.CadY,
-                        AltitudeM = alt,
-                        HeadingDeg = heading
-                    };
-                }
+                    FilePath = filePath,
+                    FileName = fName,
+                    MediaType = isPano360 ? "Insta360" : (isDrone ? "БПЛА" : "GoPro"),
+                    SurveyTitle = Path.GetFileName(Path.GetDirectoryName(filePath) ?? string.Empty),
+                    Lat = hasCoordinates ? lat : 0,
+                    Lon = hasCoordinates ? lon : 0,
+                    HasCoordinates = hasCoordinates,
+                    MskX = msk.CadX,
+                    MskY = msk.CadY,
+                    AltitudeM = alt,
+                    HeadingDeg = heading
+                };
             }
             catch { }
             return null;
