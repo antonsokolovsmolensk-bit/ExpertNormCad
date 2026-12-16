@@ -361,6 +361,47 @@ namespace ExpertNormCAD.Engines
         /// Первичная векторизация собранного геопривязанного спутникового растра в рамке.
         /// Возвращает временные контуры для проверки; классификация и посадка на OTXF выполняются отдельно.
         /// </summary>
+        /// <summary>
+        /// Выполняет оба цветовых прохода по одной и той же полной мозаике локального кэша.
+        /// Первый проход выделяет зелень, второй — все остальные классы и семантические гипотезы.
+        /// </summary>
+        public static UnderlayAnalysisResult ExtractBothPassesFromSatelliteZoom(
+            double minE,
+            double minN,
+            double maxE,
+            double maxN,
+            UnifiedProjectModel project,
+            IReadOnlyList<FieldSurveyPoint> surveyPoints,
+            Func<double, double, (double Lat, double Lon)> mskToWgs84,
+            double snapToSurveyRadiusM = 4.0)
+        {
+            var cached = GeoAndRasterEngine.BuildCachedSatelliteRasterForMskBox(
+                minE, minN, maxE, maxN, mskToWgs84, maxZoom: 23, minZoom: 14);
+            if (cached.Bitmap == null)
+                return new UnderlayAnalysisResult(0, 0, 0, 0, cached.Summary);
+
+            using var raster = cached.Bitmap;
+            var green = ExtractRoofsInsideMskBox(
+                raster, minE, minN, maxE, maxN, project, surveyPoints,
+                int.MaxValue, snapToSurveyRadiusM, RasterVectorizationPass.GreenAreas);
+            var nonGreen = ExtractRoofsInsideMskBox(
+                raster, minE, minN, maxE, maxN, project, surveyPoints,
+                int.MaxValue, snapToSurveyRadiusM, RasterVectorizationPass.NonGreenContours);
+
+            string summary =
+                $"Векторизация открытого растра: два прохода по одной мозаике Z{cached.UsedZoom}. " +
+                $"Зелёные кандидаты: {green.ContoursDetected}; незелёные контуры: {nonGreen.ContoursDetected}; " +
+                $"привязано к полевым точкам: {green.MatchedToSurveyPoints + nonGreen.MatchedToSurveyPoints}; " +
+                $"маркеров проверки: {green.ReviewMarkersCount + nonGreen.ReviewMarkersCount}. " +
+                $"Источник: {cached.Summary} Дополнительно: {nonGreen.Summary}";
+            return new UnderlayAnalysisResult(
+                green.ContoursDetected + nonGreen.ContoursDetected,
+                green.MatchedToSurveyPoints + nonGreen.MatchedToSurveyPoints,
+                green.ReviewMarkersCount + nonGreen.ReviewMarkersCount,
+                cached.UsedZoom,
+                summary);
+        }
+
         public static UnderlayAnalysisResult ExtractRoofsInsideMskBox(
             SKBitmap rasterBox,
             double minE,
