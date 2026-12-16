@@ -24,7 +24,7 @@ namespace ExpertNormCAD.Shared
         {
             try
             {
-                using RegistryKey? key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\\Microsoft\\Cryptography");
+                using RegistryKey? key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
                 string machineGuid = key?.GetValue("MachineGuid")?.ToString() ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(machineGuid))
                     machineGuid = Environment.MachineName;
