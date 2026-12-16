@@ -2,6 +2,7 @@ using ExpertNormCAD.Core;
 using ExpertNormCAD.Engines;
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace ExpertNormCAD
@@ -67,62 +68,90 @@ namespace ExpertNormCAD
         /// Explicit final operation after raster/vector passes. Only already identified vegetation
         /// contours are consumed; unrelated buildings, roads and other CAD geometry are untouched.
         /// </summary>
-        private void BtnBuildVegetationBoundaries_Click(object sender, RoutedEventArgs e)
+        private async void BtnBuildVegetationBoundaries_Click(object sender, RoutedEventArgs e)
         {
-            // Protected results are never fed back as fresh input on a later pass.
+            // Snapshot only the source geometry and metadata used by the engine.
+            // The expensive polygon union must never run on the WPF dispatcher.
             var candidates = _project.CadEntities
                 .Where(IsVegetationSourceContour)
-                .Where(e => !VegetationBoundaryEngine.IsProtectedVegetation(e))
+                .Where(entity => !VegetationBoundaryEngine.IsProtectedVegetation(entity))
                 .ToList();
 
             if (candidates.Count == 0)
             {
-                
                 MessageBox.Show(
-                    "Не найдены входные контуры растительности. Сначала выполните проходы обработки и убедитесь, что их результат записан в слой «Растительность» / «Зелень».",
+                    "Не найдены входные контуры растительности. Проверьте, что зелёный проход или этап IV создал кандидаты зелени.",
                     "Формирование зелени", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
+            var snapshot = candidates.Select(source =>
+            {
+                var copy = new CadPolylineEntity
+                {
+                    LayerName = source.LayerName,
+                    Material = source.Material,
+                    NetworkType = source.NetworkType,
+                    BlockName = source.BlockName,
+                    FieldSemantics = source.FieldSemantics
+                };
+                copy.Points.AddRange(source.Points.Select(point => (point.X, point.Y)));
+                return copy;
+            }).ToList();
+
+            if (BtnBuildVegetationBoundaries != null)
+                BtnBuildVegetationBoundaries.IsEnabled = false;
+            TxtCamSatelliteGuide.Text =
+                $"Формирование зелени: подготовлено контуров {snapshot.Count}. Геометрическое объединение выполняется в фоне; окно должно оставаться отзывчивым.";
+
             try
             {
-                var result = VegetationBoundaryEngine.Build(candidates,
-                    new VegetationBoundaryEngine.Settings
-                    {
-                        MinimumDetachedAreaSquareMeters = 5.0,
+                var settings = new VegetationBoundaryEngine.Settings
+                {
+                    MinimumDetachedAreaSquareMeters = 5.0,
                     PreserveSmallDetachedAsReview = true,
-                        MainMassAreaSquareMeters = 50.0,
-                        MinimumInternalFragmentAreaSquareMeters = 5.0,
-                        MaximumBoundaryRepairMeters = 10.0,
-                        SimplificationToleranceMeters = 0.03
-                    });
+                    MainMassAreaSquareMeters = 50.0,
+                    MinimumInternalFragmentAreaSquareMeters = 5.0,
+                    MaximumBoundaryRepairMeters = 10.0,
+                    SimplificationToleranceMeters = 0.03
+                };
+
+                var result = await Task.Run(() => VegetationBoundaryEngine.Build(snapshot, settings));
 
                 if (result.Boundaries.Count == 0)
                 {
-                    MessageBox.Show(result.Message, "Формирование зелени", MessageBoxButton.OK, MessageBoxImage.Information);
+                    TxtCamSatelliteGuide.Text = result.Message;
+                    MessageBox.Show(result.Message, "Формирование зелени",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
 
+                // Commit only after the background calculation completed successfully.
+                // Undo is captured before replacing this operation's derived layers.
                 PushCameralUndoState("Формирование внешних границ зелени");
-
-                // Re-running the operation replaces only its own derived layers.
-                _project.CadEntities.RemoveAll(e =>
-                    e.LayerName.StartsWith("Спутник_Зелень_", StringComparison.OrdinalIgnoreCase));
-
+                _project.CadEntities.RemoveAll(entity =>
+                    entity.LayerName.StartsWith("Спутник_Зелень_", StringComparison.OrdinalIgnoreCase));
                 _project.CadEntities.AddRange(result.Boundaries);
-                
+
                 _project.RebuildLayerStatesFromEntities();
                 _sceneCacheDirty = true;
                 CameralCanvas?.InvalidateVisual();
                 _onProjectUpdated?.Invoke();
 
+                TxtCamSatelliteGuide.Text = result.Message;
                 MessageBox.Show(result.Message, "Формирование зелени — готово",
                     MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
+                TxtCamSatelliteGuide.Text = "Ошибка формирования зелени: " + ex.Message;
                 MessageBox.Show("Не удалось сформировать границы зелени. Исходные контуры не изменены.\n\n" + ex.Message,
                     "Ошибка формирования зелени", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (BtnBuildVegetationBoundaries != null)
+                    BtnBuildVegetationBoundaries.IsEnabled = true;
             }
         }
 
