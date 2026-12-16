@@ -19,13 +19,15 @@ namespace ExpertNormCAD.Engines
             int clusterCount,
             Func<double, double, (double WX, double WY)> pixelToMsk,
             UnifiedProjectModel project,
-            int stageId = 1)
+            int stageId = 1,
+            IReadOnlyCollection<int>? allowedClusterIds = null)
         {
             int roads = 0, roofs = 0, largeAreas = 0, components = 0;
             const int maxPerClass = 1200;
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
+                if (allowedClusterIds != null && !allowedClusterIds.Contains(clusterId)) continue;
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
                 Cv2.FindContours(mask, out Point[][] contours, out _,
