@@ -171,3 +171,68 @@
 **Не подтверждено:** успешная компиляция новой ветки, успешное выполнение COLMAP на Windows, корректность ориентации секторов для конкретных моделей GoPro/Insta360, успешная геопривязка, качество плотного облака на реальной съёмке и фактическое отображение всего набора данных в 3D-интерфейсе.
 
 **Оставшиеся задачи:** проверить сборку; выполнить COLMAP на геотегированной GoPro-серии; проверить binary PLY на фактическом выводе используемой версии COLMAP; затем проверить Insta360 после распределения кадров по треку. Отдельно остаётся каталог GPS-less исходников: кадры без координат всё ещё могут быть отброшены на более раннем этапе импорта, поэтому этот этап нельзя считать решённым данной работой.
+
+
+## 2026-12-16 — выбран отдельный CPU backend плотной реконструкции: OpenMVS
+
+### Решение по архитектуре
+
+Для компьютеров без NVIDIA/CUDA (в том числе AMD Ryzen CPU с обычной интегрированной графикой) не пытаться запускать COLMAP `patch_match_stereo` с выключенным GPU: это не превращает его в CPU MVS. Сохраняем COLMAP как SfM-движок (feature extraction/matching на CPU, mapper, Bundle Adjustment и при необходимости model alignment), а плотную реконструкцию передаём отдельному движку OpenMVS.
+
+**OpenMVS выбран как первый кандидат CPU dense backend**, поскольку его актуальная документация подтверждает:
+- импорт калиброванных камер, изображений и sparse point cloud из COLMAP через `InterfaceCOLMAP`;
+- собственный CPU PatchMatch для оценки плотных карт глубины и последующее объединение в point cloud;
+- отдельный CPU Semi-Global Matching режим через `DensifyPointCloud --fusion-mode -2`;
+- наличие Windows x64 сборок как с CUDA, так и без CUDA.
+
+Официальная последовательность для CPU-пути:
+
+```text
+colmap image_undistorter --image_path <images> --input_path <sparse-model> --output_path <dense-workspace> --output_type COLMAP
+InterfaceCOLMAP -i <dense-workspace> -o <openmvs-workspace>/scene.mvs --image-folder <dense-workspace>/images
+DensifyPointCloud <openmvs-workspace>/scene.mvs --cuda-device -2
+```
+
+Ожидаемый результат OpenMVS — плотный проект `scene_dense.mvs` и облако `scene_dense.ply` (проверять фактические имена и пути по версии поставляемых бинарников). Для CPU-only поставки предпочтительна сборка OpenMVS без CUDA; если используется CUDA-enabled бинарник, CPU должен быть принудительно выбран параметром `--cuda-device -2` и подтверждён smoke-test на машине без NVIDIA. Дополнительный CPU-алгоритм SGM проверяется отдельно, не подменяет PatchMatch молча и сравнивается по полноте/шуму/времени.
+
+### Контракт интеграции с ExpertNormCAD
+
+1. Новый `GroundOpenMvsCpuDenseEngine` — самостоятельный компонент наземного GoPro-контура. Не использовать классы, настройки, workspace или алгоритмы БПЛА.
+2. На вход получает undistorted COLMAP workspace (изображения, камеры и sparse model), отдельный каталог OpenMVS и параметры CPU-ресурсов.
+3. Проверяет наличие и версии `InterfaceCOLMAP.exe` и `DensifyPointCloud.exe`, входные файлы, exit code, отмену, журналы и выходные артефакты каждого этапа.
+4. Сохраняет исходную COLMAP-модель, OpenMVS `.mvs`, карты глубины и исходный dense PLY. Не перезаписывает исходные фотографии.
+5. Проверяет заголовок PLY, формат, координатные свойства, RGB, число вершин и размер. Никакого fallback на sparse points под видом dense.
+6. Результат возвращает через единый backend-neutral контракт: путь к полному облаку, число точек, backend, локальная/подтверждённая геопривязка, система координат, отчёт этапов и сообщения об ошибках.
+7. Пока нет подтверждённой геопривязки/контрольных остатков, сохранять облако как локальное и не помещать его в МСК-25 по предположению.
+8. Ограничивать CPU threads и разрешение изображений по доступной RAM; поддержать отмену и повторный запуск с сохранением пригодных промежуточных результатов.
+
+### Выбор backend при запуске
+
+- NVIDIA и совместимая CUDA-сборка COLMAP: COLMAP dense CUDA остаётся быстрым путём.
+- Нет CUDA: COLMAP CPU SfM → OpenMVS CPU PatchMatch → при необходимости отдельный тест CPU SGM.
+- Совместимый AMD GPU + поддерживаемая HIP-сборка COLMAP: HIP рассматривается как отдельный ускоренный путь; наличие Ryzen CPU не считается признаком HIP.
+- Если OpenMVS CPU runtime отсутствует, показать понятную ошибку установки backend. Не объявлять dense завершённым и не выдавать sparse-модель за плотную.
+
+### Обязательная правовая проверка до распространения
+
+Репозиторий OpenMVS указывает лицензию **GNU AGPL-3.0**. Поэтому технический выбор backend не означает автоматического разрешения включить его бинарники в проприетарный установщик ExpertNormCAD. До упаковки/поставки требуется отдельная проверка условий AGPL, способа распространения внешнего процесса, обязательств по Corresponding Source и notices; при необходимости — запрос отдельной коммерческой лицензии у правообладателя либо выбор альтернативы с совместимой лицензией. До закрытия этой проверки OpenMVS можно использовать как исследовательский/локальный backend, но нельзя включать в релиз как уже согласованную зависимость.
+
+### Критерии доказательства CPU пути
+
+- отдельная Windows x64 машина без NVIDIA, включая AMD Ryzen CPU;
+- CPU-only сборка OpenMVS реально запускается без `nvcuda.dll` и не пытается использовать CUDA;
+- COLMAP sparse модель импортируется через InterfaceCOLMAP без потери камер/изображений;
+- DensifyPointCloud завершает CPU PatchMatch (либо отдельно проверенный CPU SGM) и создаёт валидный непустой dense PLY;
+- полный PLY открывается в 3D просмотрщике, RGB и координаты проверены;
+- время, число камер/точек, RAM/CPU и ошибки записаны в отчёт;
+- результат не помечается МСК-25 без подтверждённой геопривязки;
+- отдельный smoke-test CUDA пути не регрессирует.
+
+**Статус на момент записи:** OpenMVS выбран на основании актуальной официальной документации как технически подходящий CPU MVS кандидат. Код интеграции, поставка runtime, проверка лицензии, Windows CI и реальный CPU smoke-test ещё не выполнены. Поэтому CPU dense backend пока не считается реализованным.
+
+**Официальные источники:**
+- OpenMVS Usage / COLMAP import / CPU PatchMatch / CPU SGM: https://github.com/cdcseacave/openMVS/blob/develop/docs/wiki/Usage.md
+- OpenMVS pipeline и CPU/GPU разделение: https://github.com/cdcseacave/openMVS/blob/develop/docs/pipelines.md
+- OpenMVS releases (Windows x64 builds): https://github.com/cdcseacave/openMVS/releases
+- OpenMVS license: https://github.com/cdcseacave/openMVS/blob/develop/LICENSE
+- COLMAP CPU/GPU ограничения: https://github.com/colmap/colmap/blob/main/doc/faq.rst
