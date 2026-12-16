@@ -1,5 +1,6 @@
 using ExpertNormCAD.Core;
 using ExpertNormCAD.Engines;
+using OpenCvSharp;
 
 static void Require(bool condition, string message)
 {
@@ -99,4 +100,123 @@ var secondPassRemoved = UnderlayVisionGuideEngine.ClearGuides(project);
 Require(secondPassRemoved == 0, $"Repeated cleanup unexpectedly removed {secondPassRemoved} entities.");
 Require(project.CadEntities.Contains(accepted), "Accepted contour did not survive repeated cleanup.");
 
-Console.WriteLine("PASS: transient preview cleanup preserves accepted contours, user geometry, source DXF entities, Z values, and metadata.");
+
+static CadPolylineEntity AddRawLine(UnifiedProjectModel target,
+    (double X, double Y) a, (double X, double Y) b)
+{
+    var entity = new CadPolylineEntity
+    {
+        LayerName = "VISION_LINEAR_EDGE_REVIEW",
+        Material = "RASTER_RAW_LINE",
+        BlockName = "VISION_LINEAR_EDGE_STAGE_2",
+        NetworkType = "Raw linear edge test"
+    };
+    entity.Points.Add(a);
+    entity.PointZ.Add(0.0);
+    entity.Points.Add(b);
+    entity.PointZ.Add(0.0);
+    target.CadEntities.Add(entity);
+    return entity;
+}
+
+static UnifiedProjectModel BuildContinuityProject(
+    params ((double X, double Y) A, (double X, double Y) B)[] lines)
+{
+    var target = new UnifiedProjectModel();
+    foreach (var line in lines) AddRawLine(target, line.A, line.B);
+    return target;
+}
+
+// Synthetic image test: Canny/Hough must extract review-only segments using metric GSD.
+using (var syntheticImage = new Mat(256, 256, MatType.CV_8UC3, Scalar.Black))
+using (var labels = new Mat(256, 256, MatType.CV_8UC1, Scalar.Black))
+using (var invalidMask = new Mat(256, 256, MatType.CV_8UC1, Scalar.Black))
+{
+    Cv2.Line(syntheticImage, new Point(20, 128), new Point(235, 128), new Scalar(255, 255, 255), 3);
+    var edgeProject = new UnifiedProjectModel();
+    var extraction = SatelliteLinearEdgeCandidateEngine.AddReviewCandidates(
+        syntheticImage, labels, new[] { 0 }, invalidMask,
+        (x, y) => (x * 0.1, y * 0.1), edgeProject, stageId: 2);
+    Require(extraction.Candidates > 0, "Canny/Hough did not extract a synthetic linear edge.");
+    Require(edgeProject.CadEntities.All(e =>
+        e.Material == "RASTER_RAW_LINE" && e.Points.Count == 2 &&
+        (e.FieldSemantics ?? string.Empty).Contains("CLASS=UNASSIGNED", StringComparison.Ordinal)),
+        "Linear edge extraction produced a non-review or non-linear entity.");
+
+    var repeated = SatelliteLinearEdgeCandidateEngine.AddReviewCandidates(
+        syntheticImage, labels, new[] { 0 }, invalidMask,
+        (x, y) => (x * 0.1, y * 0.1), edgeProject, stageId: 2);
+    Require(repeated.Candidates == extraction.Candidates,
+        "Repeated linear edge extraction did not replace its own previous candidates.");
+    Require(edgeProject.CadEntities.Count == repeated.Candidates,
+        "Repeated extraction accumulated duplicate raw linear candidates.");
+}
+
+// Straight short gap: propose one chain while retaining both source segments.
+var straightProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((11.0, 0.0), (20.0, 0.0)));
+var straight = SatelliteLinearEdgeContinuityEngine.AddReviewProposals(straightProject);
+Require(straight.Proposals == 1, $"Straight short gap should produce one proposal, got {straight.Proposals}.");
+Require(straight.SegmentsInProposals == 2, "Straight proposal did not retain both source segments.");
+Require(straightProject.CadEntities.Count(e => e.Material == "RASTER_RAW_LINE") == 2,
+    "Continuity proposal removed source Hough segments.");
+var chain = straightProject.CadEntities.Single(e => e.Material == "RASTER_EDGE_CHAIN_PROPOSAL");
+Require(chain.Points.Count == 4 &&
+        (chain.FieldSemantics ?? string.Empty).Contains("REVIEW_REQUIRED=1", StringComparison.Ordinal),
+    "Continuity proposal geometry or review metadata is incomplete.");
+
+// Re-running continuity replaces only its own proposals.
+var straightAgain = SatelliteLinearEdgeContinuityEngine.AddReviewProposals(straightProject);
+Require(straightAgain.Proposals == 1 &&
+        straightProject.CadEntities.Count(e => e.Material == "RASTER_EDGE_CHAIN_PROPOSAL") == 1,
+    "Repeated continuity pass accumulated duplicate proposals.");
+
+// Real corners and long gaps must not be joined.
+var cornerProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((10.5, 0.0), (10.5, 10.0)));
+Require(SatelliteLinearEdgeContinuityEngine.AddReviewProposals(cornerProject).Proposals == 0,
+    "A genuine right-angle corner was incorrectly joined.");
+
+var longGapProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((12.0, 0.0), (20.0, 0.0)));
+Require(SatelliteLinearEdgeContinuityEngine.AddReviewProposals(longGapProject).Proposals == 0,
+    "A gap longer than the configured maximum was incorrectly joined.");
+
+// A junction with two plausible continuations is ambiguous and must remain unjoined.
+var branchProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((11.0, 0.0), (20.0, 0.0)),
+    ((11.0, 0.2), (20.0, 0.2)));
+var branchResult = SatelliteLinearEdgeContinuityEngine.AddReviewProposals(branchProject);
+Require(branchResult.Proposals == 0 && branchResult.AmbiguousEndpoints > 0,
+    "An ambiguous junction was automatically connected.");
+
+// A gentle curved continuation is eligible for review, not automatic acceptance.
+var curveProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((10.5, 0.2), (20.0, 2.0)));
+Require(SatelliteLinearEdgeContinuityEngine.AddReviewProposals(curveProject).Proposals == 1,
+    "A gentle continuation across a short gap was not proposed.");
+
+// Clearing the non-green pass removes only its raw/proposed lines, preserving accepted geometry.
+var acceptedLine = new CadPolylineEntity
+{
+    LayerName = "ROAD_EDGE_ACCEPTED",
+    Material = "RASTER_RAW_LINE",
+    BlockName = "RASTER_ACCEPTED",
+    IsUserEdited = true
+};
+acceptedLine.Points.Add((30, 0));
+acceptedLine.Points.Add((40, 0));
+straightProject.CadEntities.Add(acceptedLine);
+int cleared = UnderlayVisionGuideEngine.ClearVectorizationPass(
+    straightProject, RasterVectorizationPass.NonGreenContours);
+Require(cleared == 3, $"Expected two raw lines and one proposal cleared, got {cleared}.");
+Require(straightProject.CadEntities.Count == 1 &&
+        ReferenceEquals(straightProject.CadEntities[0], acceptedLine),
+    "Clearing non-green candidates deleted accepted geometry or left temporary line results.");
+
+Console.WriteLine("PASS: transient cleanup preserves accepted/source geometry; Canny/Hough extraction and conservative linear continuity tests passed.");
