@@ -84,6 +84,7 @@ namespace ExpertNormCAD.Engines
                 if (contour == null || contour.Points.Count < 3 ||
                     VegetationBoundaryEngine.IsProtectedVegetation(contour) ||
                     string.Equals(contour.BlockName, "RASTER_SOURCE_ARCHIVE", StringComparison.Ordinal) ||
+                    string.Equals(contour.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) ||
                     string.Equals(contour.Material, "RASTER_SEMANTIC_CANDIDATE", StringComparison.Ordinal) ||
                     (contour.FieldSemantics ?? string.Empty).Contains("SEMANTIC_CANDIDATE", StringComparison.Ordinal))
                     continue;
