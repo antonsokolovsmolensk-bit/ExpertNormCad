@@ -3040,7 +3040,7 @@ namespace ExpertNormCAD.Engines
             double lat = 0, lon = 0, alt = 0;
             try
             {
-                var meta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(sourcePath, Array.Empty<GroundTrackRecord>());
+                var meta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(sourcePath, GroundMediaEngine.Tracks);
                 if (meta != null) { lat = meta.Lat; lon = meta.Lon; alt = meta.AltitudeM; }
             }
             catch { }
