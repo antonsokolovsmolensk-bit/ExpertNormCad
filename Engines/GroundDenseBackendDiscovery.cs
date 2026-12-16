@@ -57,12 +57,53 @@ namespace ExpertNormCAD.Engines
 
             foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (File.Exists(Path.Combine(candidate, "InterfaceCOLMAP.exe")) &&
-                    File.Exists(Path.Combine(candidate, "DensifyPointCloud.exe")))
+                string interfaceExe = Path.Combine(candidate, "InterfaceCOLMAP.exe");
+                string densifyExe = Path.Combine(candidate, "DensifyPointCloud.exe");
+                if (!File.Exists(interfaceExe) || !File.Exists(densifyExe))
+                    continue;
+
+                // Existence alone is insufficient: a CUDA-enabled binary may fail to load
+                // on a CPU-only laptop because a required runtime DLL is missing.
+                if (CanLaunchCli(interfaceExe, candidate) && CanLaunchCli(densifyExe, candidate))
                     return candidate;
             }
 
             return string.Empty;
+        }
+
+        private static bool CanLaunchCli(string executable, string workingDirectory)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = executable,
+                    Arguments = "--help",
+                    WorkingDirectory = workingDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+
+                using var process = Process.Start(psi);
+                if (process == null) return false;
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
+
+                if (!process.WaitForExit(5000))
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    return false;
+                }
+
+                string text = stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult();
+                return process.ExitCode == 0 || !string.IsNullOrWhiteSpace(text);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static void AddCandidate(List<string> candidates, string? value)
