@@ -304,7 +304,7 @@ namespace ExpertNormCAD
                 ApplyCamSatelliteStageVisibility();
                 TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Контуры первого прохода сохранены, но скрыты с карты. Чтобы выбрать образец оттенка, включите «I проход», щёлкните по одному контуру и нажмите «Выбрать похожие».";
                 RefreshSatelliteCamScene();
-                if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamExcludeNoise, "Первый проход создан. Выберите только явно ложные контуры, затем пометьте их как шум.", TxtCamSatelliteGuide);
+                if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamSelectSimilarNoise, "Включите I проход, выберите образец оттенка и выделите похожие контуры.", TxtCamSatelliteGuide);
             }
             catch (Exception ex)
             {

@@ -217,7 +217,7 @@ namespace ExpertNormCAD
             _selectedEntitiesSet.Clear();
             _selectedEnt = null;
             _isSatelliteNoisePreviewSelection = false;
-            TxtCameralStatus.Text = "Выборка очищена."
+            TxtCameralStatus.Text = "Выборка очищена.";
             CameralCanvas?.InvalidateVisual();
         }
 
