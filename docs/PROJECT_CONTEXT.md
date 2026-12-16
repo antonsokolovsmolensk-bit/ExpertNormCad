@@ -808,3 +808,13 @@ Workflow `.github/workflows/windows-build.yml` переведён на один 
 - Повторно проверены все восемь обязательных путей (ExpertNormCAD, ScanMergeCAD, LicenseIssuer, два OpenMVS CLI, PROJECT_CONTEXT.txt, README контрольной сборки и SHA OpenMVS); архив содержит 1105 записей. Это подтверждает целостность ZIP и наличие компонентов, но не заменяет ручной запуск WPF на Windows.
 - Артефакт доступен в Actions run #975; срок хранения GitHub Actions artifact ограничен политикой хранения (30 дней). Не считать это постоянной ссылкой стабильного релиза.
 - В Diagnostics создан вспомогательный workflow `.github/workflows/reassemble-uploaded-diagnostics.yml` (commit `db24d5bb5c484a21be987794f3e1f9871f84107e`) для проверки частей и сборки приватного ZIP. Через подключённый GitHub-инструмент запуск workflow не обнаружен; вероятно, commit через интеграцию не инициирует workflow. Архив по-прежнему не извлечён, причину ошибки отправки отчёта это не установило.
+
+
+### Повторная упаковка после фиксации DOCS — build 976
+
+- GitHub Actions run #976 завершён **SUCCESS** на commit `fbf3a6ebb099f3ffb37c63d6603fbbf0d5e1b225`: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/actions/runs/49748006765
+- Повторно успешны компиляция ExpertNormCAD, preservation regression, публикация ExpertNormCAD и ScanMergeCAD, LicenseIssuer, сборка/проверка единого ZIP.
+- Artifact: `ExpertNormCAD-Full-win-x64-976`, 320,283,715 байт.
+- Вложенный ZIP: `ExpertNormCAD-Full-win-x64-1.10.14-build976.zip`, 321,558,221 байт.
+- SHA-256 вложенного ZIP: `5a2281ed23c7b37f3a34c0afe08e50f69eabdb2e8626d3bf213a3cada52b19bf`.
+- Повторно проверены 8 обязательных файлов/путей и 1105 записей в ZIP. Build 976 содержит актуальную на момент сборки копию `PROJECT_CONTEXT.txt` с записью build 975.
