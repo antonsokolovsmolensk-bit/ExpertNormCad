@@ -106,7 +106,7 @@ namespace ExpertNormCAD.Engines
                 {
                     for (int ty = y0; ty <= y1; ty++)
                     {
-                        var bitmap = await GeoAndRasterEngine.GetSatelliteTileAsync(zoom, tx, ty);
+                        using var bitmap = await GeoAndRasterEngine.GetSatelliteTileAsync(zoom, tx, ty);
                         completed++;
                         if (bitmap == null)
                         {
