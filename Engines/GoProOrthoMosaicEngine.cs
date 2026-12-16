@@ -25,7 +25,7 @@ namespace ExpertNormCAD.Engines
 
             onProgress?.Invoke("Поиск панорам 360° за один выезд и привязка к МСК-25...");
 
-            var panos = Directory.EnumerateFiles(sessionFolder, "*.*", SearchOption.TopDirectoryOnly)
+            var sourcePaths = Directory.EnumerateFiles(sessionFolder, "*.*", SearchOption.TopDirectoryOnly)
                 .Where(f =>
                 {
                     string ext = Path.GetExtension(f).ToLowerInvariant();
@@ -35,10 +35,31 @@ namespace ExpertNormCAD.Engines
                         return false;
                     try { return new FileInfo(f).Length > 250_000; } catch { return false; }
                 })
-                .Select(f => GroundMediaEngine.ReadPanoramaOrPhotoMetadata(f, GroundMediaEngine.Tracks))
-                .Where(m => m != null && m.IsEquirectangular360 && Math.Abs(m.MskE) > 1000 && Math.Abs(m.MskN) > 1000)
-                .Cast<GroundPanoramaFrame>()
                 .ToList();
+
+            var panos = new List<GroundPanoramaFrame>();
+            foreach (string sourcePath in sourcePaths)
+            {
+                string imagePath = sourcePath;
+                if (Path.GetExtension(sourcePath).Equals(".insp", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ConvertedInsta360", Path.GetFileName(sessionFolder));
+                        imagePath = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(sourcePath, cacheDir, true);
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", $"Не удалось преобразовать Insta360 .insp {Path.GetFileName(sourcePath)}: {ex.Message}");
+                        continue;
+                    }
+                }
+
+                var meta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(imagePath, GroundMediaEngine.Tracks);
+                if (meta != null && meta.IsEquirectangular360 &&
+                    Math.Abs(meta.MskE) > 1000 && Math.Abs(meta.MskN) > 1000)
+                    panos.Add(meta);
+            }
 
             if (panos.Count < 2)
                 return (false, null, "В выбранном выезде меньше 2 панорам 360° с координатами МСК-25.");
