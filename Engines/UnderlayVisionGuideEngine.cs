@@ -788,8 +788,58 @@ namespace ExpertNormCAD.Engines
                 contour.IsUserEdited = wasUserEdited;
                 restored++;
             }
+
+            // Обратимо восстанавливаем кандидаты второго прохода, помеченные шумом.
+            foreach (var guide in project.CadEntities.Where(e =>
+                string.Equals(e.Material, "RASTER_STAGE2_NOISE_EXCLUSION", StringComparison.Ordinal) &&
+                (string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal))))
+            {
+                string semantics = guide.FieldSemantics ?? string.Empty;
+                bool wasUserEdited = semantics.Contains("|PREV_USER_EDITED=1", StringComparison.Ordinal);
+                bool wasVisible = !semantics.Contains("|PREV_VISIBLE=0", StringComparison.Ordinal);
+                guide.Material = "RASTER_STAGE2_RAW_CONTOUR";
+                guide.FieldSemantics = semantics
+                    .Replace("|PREV_USER_EDITED=1", string.Empty, StringComparison.Ordinal)
+                    .Replace("|PREV_USER_EDITED=0", string.Empty, StringComparison.Ordinal)
+                    .Replace("|PREV_VISIBLE=1", string.Empty, StringComparison.Ordinal)
+                    .Replace("|PREV_VISIBLE=0", string.Empty, StringComparison.Ordinal)
+                    .Replace("|STAGE2_NOISE_EXCLUSION|REVERSIBLE", string.Empty, StringComparison.Ordinal);
+                guide.IsUserEdited = wasUserEdited;
+                guide.IsVisible = wasVisible;
+                restored++;
+            }
+
             if (restored > 0) project.RebuildLayerStatesFromEntities();
             return restored;
+        }
+
+        public static int RegisterSecondPassNoiseExclusions(
+            UnifiedProjectModel project,
+            IEnumerable<CadPolylineEntity> confirmedNoiseContours)
+        {
+            if (project == null || confirmedNoiseContours == null) return 0;
+            int changed = 0;
+            foreach (var guide in confirmedNoiseContours.Distinct())
+            {
+                bool isStage2 =
+                    string.Equals(guide.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                    (string.Equals(guide.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) ||
+                     string.Equals(guide.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal));
+                if (!project.CadEntities.Contains(guide) || !isStage2 || guide.Points.Count < 3)
+                    continue;
+
+                bool wasUserEdited = guide.IsUserEdited;
+                bool wasVisible = guide.IsVisible;
+                guide.Material = "RASTER_STAGE2_NOISE_EXCLUSION";
+                guide.FieldSemantics = (guide.FieldSemantics ?? string.Empty) +
+                    $"|PREV_USER_EDITED={(wasUserEdited ? 1 : 0)}|PREV_VISIBLE={(wasVisible ? 1 : 0)}|STAGE2_NOISE_EXCLUSION|REVERSIBLE";
+                guide.IsUserEdited = true;
+                guide.IsVisible = false;
+                changed++;
+            }
+            if (changed > 0) project.RebuildLayerStatesFromEntities();
+            return changed;
         }
 
         /// <summary>
@@ -841,7 +891,9 @@ namespace ExpertNormCAD.Engines
             var manualExclusions = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
                             (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
+                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
                             e.Points.Count >= 3)
                 .ToList();
 
@@ -851,7 +903,9 @@ namespace ExpertNormCAD.Engines
             var autoGreenExclusions = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
                             (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
+                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
                             e.Points.Count >= 3 &&
                             (e.FieldSemantics ?? string.Empty).Contains("|HINT=GREEN_LIKE", StringComparison.Ordinal))
                 .ToList();

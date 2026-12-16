@@ -328,19 +328,23 @@ namespace ExpertNormCAD
         private void BtnCamSelectSimilarNoise_Click(object sender, RoutedEventArgs e)
         {
             var sample = _selectedEnt ?? _selectedEntitiesSet.LastOrDefault();
-            if (sample == null ||
-                !_project.CadEntities.Contains(sample) ||
-                !string.Equals(sample.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) ||
-                sample.BlockName is not ("RASTER_GREEN_PASS" or "RASTER_NON_GREEN_PASS") ||
+            bool isFirstPassSample = sample != null &&
+                string.Equals(sample.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                (sample.BlockName is "RASTER_GREEN_PASS" or "RASTER_NON_GREEN_PASS");
+            bool isSecondPassSample = sample != null &&
+                string.Equals(sample.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                (sample.BlockName is "VISION_GUIDE_STAGE2_TEMP" or "RASTER_STAGE2_ACCEPTED");
+            if (sample == null || !_project.CadEntities.Contains(sample) ||
+                (!isFirstPassSample && !isSecondPassSample) ||
                 !TryGetSatelliteClusterId(sample, out int clusterId))
             {
-                TxtCamSatelliteGuide.Text = "Сначала включите «I проход» и щёлкните по одному контуру первого прохода — образцу нужного оттенка.";
+                TxtCamSatelliteGuide.Text = "Включите нужный слой прохода, щёлкните по одному контуру-образцу и нажмите «Выбрать похожие». Работает для I и II прохода.";
                 return;
             }
 
             var similar = _project.CadEntities
                 .Where(entity =>
-                    string.Equals(entity.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                    string.Equals(entity.Material, sample.Material, StringComparison.Ordinal) &&
                     string.Equals(entity.BlockName, sample.BlockName, StringComparison.Ordinal) &&
                     string.Equals(entity.LayerName, sample.LayerName, StringComparison.Ordinal) &&
                     entity.Points.Count >= 3 &&
@@ -365,19 +369,25 @@ namespace ExpertNormCAD
         {
             var selected = _selectedEntitiesSet.ToList();
             if (_selectedEnt != null && !selected.Contains(_selectedEnt)) selected.Add(_selectedEnt);
-            var eligible = selected.Where(e => _project.CadEntities.Contains(e) &&
-                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
-                e.Points.Count >= 3).ToList();
+            var eligible = selected.Where(e => _project.CadEntities.Contains(e) && e.Points.Count >= 3 &&
+                ((string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                  (e.BlockName is "RASTER_GREEN_PASS" or "RASTER_NON_GREEN_PASS" or "VISION_GUIDE_TEMP" or "RASTER_ACCEPTED")) ||
+                 (string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                  (e.BlockName is "VISION_GUIDE_STAGE2_TEMP" or "RASTER_STAGE2_ACCEPTED"))))
+                .ToList();
             if (eligible.Count == 0)
             {
-                TxtCamSatelliteGuide.Text = "Щёлкните по ложному контуру первого прохода на карте, затем нажмите «Пометить шум». Реальные объекты не отмечайте.";
+                TxtCamSatelliteGuide.Text = "Выберите контур I или II прохода либо сначала нажмите «Выбрать похожие». Затем пометьте проверенную выборку как шум.";
                 return;
             }
 
-            PushCameralUndoState("Пометка шумовых контуров первого прохода");
-            int count = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, eligible);
+            PushCameralUndoState("Пометка шумовых контуров спутниковой векторизации");
+            var firstPass = eligible.Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal)).ToList();
+            var secondPass = eligible.Where(e => string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal)).ToList();
+            int count = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, firstPass) +
+                        UnderlayVisionGuideEngine.RegisterSecondPassNoiseExclusions(_project, secondPass);
             TxtCamSatelliteGuide.Text = count > 0
-                ? $"Помечено контуров как шум: {count}. Исходная геометрия сохранена; второй проход исключит эти области."
+                ? $"Помечено как шум: {count}. Исходная геометрия сохранена; выборка исключена из дальнейшей работы."
                 : "Пометки шума не изменены.";
             RefreshSatelliteCamScene();
             if (count > 0) UiSpotlightHighlighter.Highlight(BtnCamSecondPass, "Помехи помечены обратимой маской. Теперь запускайте второй проход по тому же растру.", TxtCamSatelliteGuide);
@@ -386,7 +396,8 @@ namespace ExpertNormCAD
         private void BtnCamRestoreNoise_Click(object sender, RoutedEventArgs e)
         {
             int count = _project.CadEntities.Count(e =>
-                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal));
+                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) ||
+                string.Equals(e.Material, "RASTER_STAGE2_NOISE_EXCLUSION", StringComparison.Ordinal));
             if (count == 0)
             {
                 TxtCamSatelliteGuide.Text = "Пометок шума нет.";
@@ -410,10 +421,9 @@ namespace ExpertNormCAD
                     () => UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
                         minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84));
                 if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
-                // Первый проход остаётся видимым: оранжевый второй результат накладывается
-                // поверх него, но не заменяет его, чтобы разницу можно было сравнить прямо на карте.
+                // Второй проход показывается сразу; первый остаётся скрытым, пока оператор сам не включит его.
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
-                    " Первый и второй проходы оставлены видимыми одновременно и различаются цветом. При необходимости любой этап можно скрыть отдельным переключателем.";
+                    " II проход показан. I проход остаётся скрытым, чтобы не загромождать карту; его можно включить отдельным флажком для сравнения.";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamReviewQueue, "Второй проход создал цветовые фрагменты. Откройте очередь и выберите контур для ручной проверки.", TxtCamSatelliteGuide);
             }
