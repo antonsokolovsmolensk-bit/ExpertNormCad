@@ -195,7 +195,9 @@ namespace ExpertNormCAD.Engines
             int colmapImageIndex = 0;
             const int sectorWidth = 1280;
             const int sectorHeight = 960;
-            const double sectorFovDeg = 90.0;
+            // 100° horizontal FOV: соседние сектора с шагом 90° имеют 10° перекрытия.
+            // Это даёт COLMAP реальные общие признаки на границах круговой панорамы.
+            const double sectorHorizontalFovDeg = 100.0;
             const double sectorPitchDeg = -15.0;
             const double assumedCameraHeightM = 2.15;
 
@@ -212,7 +214,7 @@ namespace ExpertNormCAD.Engines
                 {
                     using var view = SliceEquirectToPinhole(
                         panorama, (headings[i] + sectorOffset) % 360.0,
-                        sectorPitchDeg, sectorFovDeg, sectorWidth, sectorHeight);
+                        sectorPitchDeg, sectorHorizontalFovDeg, sectorWidth, sectorHeight);
                     string imageName = $"p_{i + 1:D4}_s{(int)sectorOffset:D3}.jpg";
                     string imagePath = Path.Combine(colmapImages, imageName);
                     if (!Cv2.ImWrite(imagePath, view))
@@ -538,8 +540,10 @@ namespace ExpertNormCAD.Engines
 
             double yaw = yawDeg * Math.PI / 180.0;
             double pitch = pitchDeg * Math.PI / 180.0;
-            double tanHalfFov = Math.Tan(fovDeg * 0.5 * Math.PI / 180.0);
-            double aspect = (double)outW / outH;
+            // fovDeg задаётся по горизонтали; вертикальный FOV выводится из aspect.
+            // Это совпадает с SIMPLE_PINHOLE focal, передаваемым в COLMAP.
+            double tanHalfHorizontalFov = Math.Tan(fovDeg * 0.5 * Math.PI / 180.0);
+            double tanHalfVerticalFov = tanHalfHorizontalFov * outH / outW;
 
             double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
             double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
@@ -548,12 +552,12 @@ namespace ExpertNormCAD.Engines
 
             System.Threading.Tasks.Parallel.For(0, outH, y =>
             {
-                double ny = (1.0 - 2.0 * (y + 0.5) / outH) * tanHalfFov;
+                double ny = (1.0 - 2.0 * (y + 0.5) / outH) * tanHalfVerticalFov;
                 byte* dRow = dPtr + y * dstStep;
 
                 for (int x = 0; x < outW; x++)
                 {
-                    double nx = (2.0 * (x + 0.5) / outW - 1.0) * tanHalfFov * aspect;
+                    double nx = (2.0 * (x + 0.5) / outW - 1.0) * tanHalfHorizontalFov;
 
                     double vx = nx;
                     double vy = ny * cosPitch + sinPitch;
@@ -581,6 +585,8 @@ namespace ExpertNormCAD.Engines
             return dst;
         }
 
+        private static int sectorWidthForCalibration() => 1280;
+
         private static (bool Success, OrthophotoLayer? Ortho, string Message) RunGroundColmapAndBakeOrtho(
             string exePath, string workDir, string imgDir, string sparseDir, string txtDir, string dbPath,
             Hashtable mskCameras, DateTime targetDay, int panoCount,
@@ -589,8 +595,12 @@ namespace ExpertNormCAD.Engines
             try
             {
                 onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах...");
+                // Интринсики соответствуют горизонтальному FOV нарезанных кадров.
+                double focalPx = sectorWidthForCalibration() / (2.0 * Math.Tan(100.0 * Math.PI / 360.0));
                 var r1 = RunProcessSync(exePath,
-                    $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\" --ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1");
+                    $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
+                    $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
+                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480");
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
 
                 WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
