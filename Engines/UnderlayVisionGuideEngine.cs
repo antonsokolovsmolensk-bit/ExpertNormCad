@@ -740,7 +740,9 @@ namespace ExpertNormCAD.Engines
             {
                 bool isFirstPassGuide =
                     (string.Equals(contour.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                     string.Equals(contour.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
+                     string.Equals(contour.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) ||
+                     string.Equals(contour.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                     string.Equals(contour.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
                     string.Equals(contour.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal);
                 if (!project.CadEntities.Contains(contour) || !isFirstPassGuide || contour.Points.Count < 3)
                     continue;
@@ -768,7 +770,9 @@ namespace ExpertNormCAD.Engines
             foreach (var contour in project.CadEntities.Where(e =>
                 string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal) &&
                 (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                 string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal))))
+                 string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal))))
             {
                 string semantics = contour.FieldSemantics ?? string.Empty;
                 bool hasPreviousEditState =

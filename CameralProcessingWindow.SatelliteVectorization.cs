@@ -15,6 +15,7 @@ namespace ExpertNormCAD
     {
         private SatelliteVectorizationWizardWindow? _camSatelliteWizard;
         private bool _isSatelliteStageRunning;
+        private bool _isSatelliteNoisePreviewSelection;
 
         // Длительная обработка пикселей выполняется вне UI-потока. Во время изменения
         // проектной коллекции карта скрыта, чтобы отрисовка не перечисляла List параллельно.
@@ -297,9 +298,11 @@ namespace ExpertNormCAD
                     "Этап 1: анализ спутниковой мозаики выполняется в фоновом потоке. Карта временно скрыта, программа остаётся отзывчивой…",
                     () => UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
                         minE, minN, maxE, maxN, _project, surveyPoints, GeoAndRasterEngine.Msk25ToWgs84));
-                if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = true;
-                // Не выключаем предыдущие этапы: оператор должен сравнивать их по цветам.
-                TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Первый проход показан своим штатным цветом. Выделите только явно ложные контуры и пометьте их как шум перед вторым проходом.";
+                // Первый проход сохраняется в проекте, но по умолчанию не загромождает карту.
+                // Его можно показать флажком «I проход», когда нужно выбрать образец оттенка.
+                if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
+                ApplyCamSatelliteStageVisibility();
+                TxtCamSatelliteGuide.Text = $"Этап 1 завершён. {result.Summary} Контуры первого прохода сохранены, но скрыты с карты. Чтобы выбрать образец оттенка, включите «I проход», щёлкните по одному контуру и нажмите «Выбрать похожие».";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamExcludeNoise, "Первый проход создан. Выберите только явно ложные контуры, затем пометьте их как шум.", TxtCamSatelliteGuide);
             }
@@ -308,6 +311,54 @@ namespace ExpertNormCAD
                 TxtCamSatelliteGuide.Text = "Первый проход не выполнен: " + ex.Message;
                 MessageBox.Show(this, ex.Message, "Этап 1", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        private static bool TryGetSatelliteClusterId(CadPolylineEntity entity, out int clusterId)
+        {
+            clusterId = -1;
+            string semantics = entity?.FieldSemantics ?? string.Empty;
+            foreach (string part in semantics.Split('|', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!part.StartsWith("CLUSTER=", StringComparison.OrdinalIgnoreCase)) continue;
+                return int.TryParse(part.Substring("CLUSTER=".Length), out clusterId);
+            }
+            return false;
+        }
+
+        private void BtnCamSelectSimilarNoise_Click(object sender, RoutedEventArgs e)
+        {
+            var sample = _selectedEnt ?? _selectedEntitiesSet.LastOrDefault();
+            if (sample == null ||
+                !_project.CadEntities.Contains(sample) ||
+                !string.Equals(sample.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) ||
+                sample.BlockName is not ("RASTER_GREEN_PASS" or "RASTER_NON_GREEN_PASS") ||
+                !TryGetSatelliteClusterId(sample, out int clusterId))
+            {
+                TxtCamSatelliteGuide.Text = "Сначала включите «I проход» и щёлкните по одному контуру первого прохода — образцу нужного оттенка.";
+                return;
+            }
+
+            var similar = _project.CadEntities
+                .Where(entity =>
+                    string.Equals(entity.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                    string.Equals(entity.BlockName, sample.BlockName, StringComparison.Ordinal) &&
+                    string.Equals(entity.LayerName, sample.LayerName, StringComparison.Ordinal) &&
+                    entity.Points.Count >= 3 &&
+                    TryGetSatelliteClusterId(entity, out int candidateCluster) &&
+                    candidateCluster == clusterId)
+                .ToList();
+
+            if (similar.Count == 0)
+            {
+                TxtCamSatelliteGuide.Text = "Похожие контуры этого цветового кластера не найдены.";
+                return;
+            }
+
+            SetSelectionBatch(similar, false);
+            _isSatelliteNoisePreviewSelection = true;
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            TxtCamSatelliteGuide.Text = $"Красным выделено контуров того же оттенка: {similar.Count}. Можно отдалить карту и проверить выборку. Нажмите «Пометить шум» только после проверки.";
         }
 
         private void BtnCamExcludeNoise_Click(object sender, RoutedEventArgs e)

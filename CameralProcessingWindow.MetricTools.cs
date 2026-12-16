@@ -193,6 +193,7 @@ namespace ExpertNormCAD
 
         public void SetSelectionBatch(IEnumerable<CadPolylineEntity> items, bool append = false)
         {
+            _isSatelliteNoisePreviewSelection = false;
             if (!append) _selectedEntitiesSet.Clear();
 
             foreach (var it in items)
@@ -215,7 +216,8 @@ namespace ExpertNormCAD
         {
             _selectedEntitiesSet.Clear();
             _selectedEnt = null;
-            TxtCameralStatus.Text = "Выборка очищена.";
+            _isSatelliteNoisePreviewSelection = false;
+            TxtCameralStatus.Text = "Выборка очищена."
             CameralCanvas?.InvalidateVisual();
         }
 
@@ -278,8 +280,13 @@ namespace ExpertNormCAD
                 if (ent == null || ent.Points.Count == 0) continue;
 
                 bool isCurrent = ent == _selectedEnt;
-                haloPaint.Color = isCurrent ? curCol : batchCol;
+                haloPaint.Color = _isSatelliteNoisePreviewSelection
+                    ? new SkiaSharp.SKColor(239, 68, 68, 255)
+                    : (isCurrent ? curCol : batchCol);
                 haloPaint.StrokeWidth = isCurrent ? (float)s.SelectionHaloWidth + 1.0f : (float)s.SelectionHaloWidth;
+                vtxFill.Color = _isSatelliteNoisePreviewSelection
+                    ? new SkiaSharp.SKColor(239, 68, 68, 255)
+                    : curCol;
 
                 path.Rewind();
                 for (int i = 0; i < ent.Points.Count; i++)
