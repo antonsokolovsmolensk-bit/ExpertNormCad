@@ -625,6 +625,96 @@ namespace ExpertNormCAD.Engines
         /// В отличие от GetSatelliteTile, метод не зависит от текущей области просмотра окна.
         /// Результат и манифест сохраняются отдельно для выбранного провайдера и уровня.
         /// </summary>
+        /// <summary>
+        /// Асинхронно получает один тайл для передачи в соседний модуль.
+        /// Возвращает отдельную копию bitmap: вызывающий код может безопасно Dispose().
+        /// </summary>
+        public static async Task<SKBitmap?> GetSatelliteTileAsync(int z, int x, int y)
+        {
+            var provider = CurrentProvider;
+            var baseProvider = BaseProvider(provider);
+            var tileStore = new SatelliteTileStore(TileCacheFolder);
+            string? cacheVariant = GetProviderCacheVariant(provider);
+            string key = $"{provider}|{cacheVariant}|{z}|{x}|{y}";
+            string localPath = tileStore.GetTilePath(provider, z, x, y, cacheVariant);
+
+            if (BitmapCache.TryGetValue(key, out var cached) && cached != null)
+                return cached.Copy();
+
+            if (!PendingTiles.TryAdd(key, true))
+            {
+                for (int attempt = 0; attempt < 120; attempt++)
+                {
+                    await Task.Delay(100);
+                    if (BitmapCache.TryGetValue(key, out cached) && cached != null)
+                        return cached.Copy();
+                    if (!PendingTiles.ContainsKey(key)) break;
+                }
+
+                if (File.Exists(localPath))
+                {
+                    var fromDisk = SKBitmap.Decode(localPath);
+                    if (fromDisk != null)
+                    {
+                        BitmapCache[key] = fromDisk;
+                        return fromDisk.Copy();
+                    }
+                }
+                return null;
+            }
+
+            try
+            {
+                if (File.Exists(localPath))
+                {
+                    var fromDisk = SKBitmap.Decode(localPath);
+                    if (fromDisk != null)
+                    {
+                        BitmapCache[key] = fromDisk;
+                        return fromDisk.Copy();
+                    }
+                }
+
+                byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y), baseProvider);
+                var bitmap = bytes != null ? SKBitmap.Decode(bytes) : null;
+                if (bitmap == null) return null;
+
+                if (IsHybridProvider(provider))
+                {
+                    byte[]? labelBytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y, true), baseProvider);
+                    using var labels = labelBytes != null ? SKBitmap.Decode(labelBytes) : null;
+                    if (labels != null)
+                    {
+                        var merged = new SKBitmap(bitmap.Width, bitmap.Height);
+                        using (var canvas = new SKCanvas(merged))
+                        {
+                            canvas.DrawBitmap(bitmap, 0, 0);
+                            canvas.DrawBitmap(labels, new SKRect(0, 0, bitmap.Width, bitmap.Height));
+                        }
+                        bitmap.Dispose();
+                        bitmap = merged;
+                    }
+                }
+
+                using (var image = SKImage.FromBitmap(bitmap))
+                using (var encoded = image.Encode(SKEncodedImageFormat.Png, 92))
+                    await tileStore.SaveTileAsync(provider, z, x, y, encoded.ToArray(), cacheVariant: cacheVariant);
+
+                BitmapCache[key] = bitmap;
+                LastSatelliteStatus = $"ОК (z={z})";
+                return bitmap.Copy();
+            }
+            catch (Exception ex)
+            {
+                LastSatelliteStatus = ex.Message;
+                return null;
+            }
+            finally
+            {
+                PendingTiles.TryRemove(key, out _);
+            }
+        }
+
         public static async Task<SatelliteRegionDownloadResult> DownloadSatelliteRegionAsync(
             double minLat, double minLon, double maxLat, double maxLon, int zoom,
             IProgress<SatelliteRegionDownloadProgress>? progress = null,
