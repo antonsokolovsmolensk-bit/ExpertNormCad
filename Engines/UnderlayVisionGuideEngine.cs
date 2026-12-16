@@ -710,8 +710,12 @@ namespace ExpertNormCAD.Engines
                 ? RasterSemanticCandidateEngine.AddCandidates(
                     labelsFull, clusterCount, PixelToMsk, project, stageId: 1, allowedClusterIds: nonGreenClusterIds)
                 : new RasterSemanticCandidateEngine.Result(0, 0, 0, 0);
+            var linearEdges = pass == RasterVectorizationPass.NonGreenContours
+                ? SatelliteLinearEdgeCandidateEngine.AddReviewCandidates(
+                    matBgr, labelsFull, nonGreenClusterIds, invalidMask, PixelToMsk, project, stageId: 2)
+                : new SatelliteLinearEdgeCandidateEngine.Result(0, 0, 2.0, 0, "Линейный проход не запускался.");
             int semanticAdded = semantic.Roads + semantic.Roofs + semantic.LargeAreas;
-            added += semanticAdded;
+            added += semanticAdded + linearEdges.Candidates;
 
             if (added > 0 || archived > 0) project.RebuildLayerStatesFromEntities();
 
@@ -722,6 +726,7 @@ namespace ExpertNormCAD.Engines
                 $"Проход «{passTitle}»: растр {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; " +
                 $"семантических гипотез: дороги {semantic.Roads}, крыши {semantic.Roofs}, крупные площади {semantic.LargeAreas}; " +
+                $"линейных краевых сегментов для проверки {linearEdges.Candidates}; " +
                 $"привязано вершин к полевым точкам {matchedSurveyPoints}; " +
                 $"кластеров Lab/K-means {clusterCount}; контуры по кластерам: {string.Join("; ", clusterDiagnostics)}; контуров просмотрено {contoursSeen}; " +
                 $"микрофрагментов менее 0,25 м² пропущено {smallContoursFiltered}; прозрачных пикселей мозаики исключено {transparentPixels}.";
