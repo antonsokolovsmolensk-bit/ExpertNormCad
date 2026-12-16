@@ -29,6 +29,7 @@ namespace ExpertNormCAD
         private readonly UnifiedProjectModel _project = new();
         // Путь активного файла нужен для немедленного сохранения калибровки спутника.
         private string? _currentProjectFilePath;
+        private bool _isSavingProject;
         private CameralProcessingWindow? _cameralProcessingWindow;
         private NormativeDatabase _normDb;
         private FileSystemWatcher? _serverWatcher;
@@ -3119,8 +3120,9 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             CadCanvas?.InvalidateVisual();
         }
 
-        private void BtnSaveProject_Click(object sender, RoutedEventArgs e)
+        private async void BtnSaveProject_Click(object sender, RoutedEventArgs e)
         {
+            if (_isSavingProject) return;
             SyncProjectSettings();
             var dlg = new SaveFileDialog
             {
@@ -3129,11 +3131,32 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 FileName = $"{_project.ProjectName}.encproj"
             };
             if (dlg.ShowDialog() == true)
+                await SaveProjectToPathAsync(dlg.FileName);
+        }
+
+        private async Task SaveProjectToPathAsync(string filePath)
+        {
+            if (_isSavingProject || string.IsNullOrWhiteSpace(filePath)) return;
+            _isSavingProject = true;
+            IsEnabled = false;
+            TxtStatus.Text = "Сохранение проекта…";
+            try
             {
-                AppSettingsManager.SaveProjectToFile(dlg.FileName, _project);
-                _currentProjectFilePath = Path.GetFullPath(dlg.FileName);
+                string fullPath = Path.GetFullPath(filePath);
+                await Task.Run(() => AppSettingsManager.SaveProjectToFile(fullPath, _project));
+                _currentProjectFilePath = fullPath;
                 RefreshRecentProjectsCombo();
-                TxtStatus.Text = $"Проект сохранён: {dlg.FileName}";
+                TxtStatus.Text = $"Проект сохранён: {fullPath}";
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка сохранения проекта: " + ex.Message;
+                MessageBox.Show(ex.Message, "Не удалось сохранить проект", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsEnabled = true;
+                _isSavingProject = false;
             }
         }
 
@@ -3144,9 +3167,17 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             foreach (var path in AppSettingsManager.Current.RecentProjects.Where(File.Exists))
                 CmbActiveProject.Items.Add(new ComboBoxItem { Content = Path.GetFileNameWithoutExtension(path), Tag = path });
         }
-        private void BtnQuickSaveProject_Click(object sender, RoutedEventArgs e)
+        private async void BtnQuickSaveProject_Click(object sender, RoutedEventArgs e)
         {
-            BtnSaveProject_Click(sender, e);
+            if (_isSavingProject) return;
+            if (string.IsNullOrWhiteSpace(_currentProjectFilePath))
+            {
+                BtnSaveProject_Click(sender, e);
+                return;
+            }
+
+            SyncProjectSettings();
+            await SaveProjectToPathAsync(_currentProjectFilePath);
         }
 
        
