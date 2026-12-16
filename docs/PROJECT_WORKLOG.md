@@ -1203,3 +1203,12 @@ https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/pull/25
 **Статус:** backend выбран как технический кандидат на основании официальных источников; C# runner, обнаружение runtime, интеграция в выбор CPU/CUDA, упаковка, CI и фактический smoke-test пока не реализованы. CPU dense путь не объявлять готовым.
 
 Источники: https://github.com/cdcseacave/openMVS/blob/develop/docs/wiki/Usage.md ; https://github.com/cdcseacave/openMVS/blob/develop/docs/pipelines.md ; https://github.com/cdcseacave/openMVS/releases ; https://github.com/cdcseacave/openMVS/blob/develop/LICENSE
+
+
+## 2026-12-16 — первый изолированный компонент CPU dense runner OpenMVS
+
+В ветке `feature/gopro-explicit-frame-geotie` добавлен `Engines/GroundOpenMvsCpuDenseEngine.cs` (коммит после первичной проверки кода: `60e38fa`). Runner принимает COLMAP undistorted workspace, импортирует его через InterfaceCOLMAP, выполняет OpenMVS DensifyPointCloud с принудительным CPU (`--cuda-device -2`) либо явно выбранным CPU SGM (`--fusion-mode -2`), проверяет артефакты и PLY header/vertex count, сохраняет журналы этапов, поддерживает отмену и возвращает структурированный результат. БПЛА-код не затронут.
+
+Документ GoPro дополнен описанием runner и его границ: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/blob/feature/gopro-explicit-frame-geotie/docs/GOPRO_COLMAP_DENSE_RECONSTRUCTION.md
+
+**Важно:** это пока изолированный backend runner, не подключённый к UI, настройкам или автоматическому выбору CPU/CUDA. Компиляция и Windows smoke-test без NVIDIA не выполнены. OpenMVS имеет AGPL-3.0; до включения в дистрибутив требуется лицензионная проверка. Не считать CPU dense workflow готовым.
