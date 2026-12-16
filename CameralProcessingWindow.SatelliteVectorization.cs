@@ -432,7 +432,7 @@ namespace ExpertNormCAD
                 if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
                 ApplyCamSatelliteStageVisibility();
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
-                    " На карте показаны крупные семантические гипотезы; исходные цветовые фрагменты скрыты и доступны переключателем этапа 2.";
+                    " На карте показаны крупные семантические гипотезы; отдельные CAD-контуры цветовых фрагментов не создавались.";
                 RefreshSatelliteCamScene();
                 // Не отправляем пользователя в ручную очередь сырых цветовых фрагментов.
             }
