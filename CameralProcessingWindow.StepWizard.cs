@@ -161,6 +161,7 @@ namespace ExpertNormCAD
                         var point = binding.Coordinates[i];
                         entHouse.Points.Add((point.X, point.Y));
                         entHouse.PointZ.Add(binding.ElevationsZ[i]);
+                        entHouse.PointZIsExplicit.Add(double.IsFinite(binding.ElevationsZ[i]));
                     }
 
                     _project.CadEntities.Add(entHouse);
@@ -217,6 +218,7 @@ namespace ExpertNormCAD
                     {
                         entBox.Points.Add((box.Coordinates[i].X, box.Coordinates[i].Y));
                         entBox.PointZ.Add(i < box.ElevationsZ.Count ? box.ElevationsZ[i] : double.NaN);
+                        entBox.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entBox);
@@ -291,6 +293,7 @@ namespace ExpertNormCAD
                     {
                         entSw.Points.Add((sw.Coordinates[i].X, sw.Coordinates[i].Y));
                         entSw.PointZ.Add(i < sw.ElevationsZ.Count ? sw.ElevationsZ[i] : double.NaN);
+                        entSw.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entSw);
@@ -335,6 +338,7 @@ namespace ExpertNormCAD
                     {
                         entSlab.Points.Add((slabRes.Coordinates[i].X, slabRes.Coordinates[i].Y));
                         entSlab.PointZ.Add(i < slabRes.ElevationsZ.Count ? slabRes.ElevationsZ[i] : double.NaN);
+                        entSlab.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entSlab);
@@ -374,7 +378,8 @@ namespace ExpertNormCAD
                     for (int i = 0; i < seg.Coordinates.Count; i++)
                     {
                         entFence.Points.Add((seg.Coordinates[i].X, seg.Coordinates[i].Y));
-                        entFence.PointZ.Add(i < seg.ElevationsZ.Count ? seg.ElevationsZ[i] : 0.0);
+                        entFence.PointZ.Add(i < seg.ElevationsZ.Count ? seg.ElevationsZ[i] : double.NaN);
+                        entFence.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entFence);
@@ -485,6 +490,7 @@ namespace ExpertNormCAD
             {
                 ent.Points.Add((p.X, p.Y));
                 ent.PointZ.Add(buildingPointsNearestZ(zRef, p));
+                ent.PointZIsExplicit.Add(false);
             }
 
             _project.CadEntities.Add(ent);
@@ -538,7 +544,12 @@ namespace ExpertNormCAD
                 IsUserEdited = true
             };
 
-            foreach (var p in pts) { ent.Points.Add((p.X, p.Y)); ent.PointZ.Add(p.Z); }
+            foreach (var p in pts)
+            {
+                ent.Points.Add((p.X, p.Y));
+                ent.PointZ.Add(p.Z);
+                ent.PointZIsExplicit.Add(double.IsFinite(p.Z));
+            }
             _project.CadEntities.Add(ent);
         }
 
