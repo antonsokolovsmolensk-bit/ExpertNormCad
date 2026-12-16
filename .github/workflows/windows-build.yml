@@ -159,6 +159,23 @@ jobs:
           "@ | Set-Content "$package/CONTROL_BUILD_README.txt" -Encoding UTF8
           $zip = "ExpertNormCAD-Full-win-x64-$env:BUILD_VERSION-build$env:BUILD_NUMBER.zip"
           Compress-Archive -Path "$package/*" -DestinationPath $zip -CompressionLevel Optimal
+          $verifyDir = Join-Path $env:RUNNER_TEMP "verify-full-control-build"
+          if (Test-Path $verifyDir) { Remove-Item $verifyDir -Recurse -Force }
+          Expand-Archive -Path $zip -DestinationPath $verifyDir -Force
+          $requiredFiles = @(
+            "ExpertNormCAD.exe",
+            "ScanMergeCAD/ScanMergeCAD.exe",
+            "LicenseIssuer/LicenseIssuer.exe",
+            "OpenMVS/bin/InterfaceCOLMAP.exe",
+            "OpenMVS/bin/DensifyPointCloud.exe",
+            "PROJECT_CONTEXT.txt",
+            "CONTROL_BUILD_README.txt"
+          )
+          foreach ($relativePath in $requiredFiles) {
+            if (-not (Test-Path (Join-Path $verifyDir $relativePath))) {
+              throw "Full control ZIP is missing required file: $relativePath"
+            }
+          }
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content "$zip.sha256" "$sha  $zip" -Encoding ASCII
           "FULL_PACKAGE_ZIP=$zip" >> $env:GITHUB_ENV
