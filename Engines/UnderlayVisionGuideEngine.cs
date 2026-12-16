@@ -14,6 +14,8 @@ namespace ExpertNormCAD.Engines
         public const string GuideBlockTag = "VISION_GUIDE_TEMP";
         public const string VegetationLayerName = "Векторизация_Растительность";
         public const string NonGreenLayerName = "Векторизация_Контуры";
+        // Initial higher-resolution palette: preserve more satellite shade groups than the former fixed six.
+        public const int SatelliteLabClusterCount = 8;
 
         public sealed record UnderlayAnalysisResult(
             int ContoursDetected,
@@ -481,7 +483,7 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            const int clusterCount = 6;
+            const int clusterCount = SatelliteLabClusterCount;
             int trainingCount = trainingValues.Count / 3;
             if (trainingCount < clusterCount)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
@@ -548,6 +550,7 @@ namespace ExpertNormCAD.Engines
             var nonGreenClusterIds = new HashSet<int>();
             int contoursSeen = 0;
             int smallContoursFiltered = 0;
+            var clusterDiagnostics = new List<string>(clusterCount);
             double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
@@ -573,6 +576,9 @@ namespace ExpertNormCAD.Engines
                 Cv2.BitwiseAnd(mask, greenPixels, greenInCluster);
                 double greenRatio = Cv2.CountNonZero(greenInCluster) / (double)clusterPixels;
                 bool isGreenCluster = greenRatio >= 0.35;
+                clusterDiagnostics.Add(
+                    $"C{clusterId}: L={clusterL:F1}, a={clusterA:F1}, b={centers.At<float>(clusterId, 2) - 128.0:F1}, " +
+                    $"HSVgreen={greenRatio:P1}, hint={clusterHint}, selected={(belongsToSelectedPass ? 1 : 0)}, px={clusterPixels}");
                 bool belongsToSelectedPass = pass == RasterVectorizationPass.GreenAreas
                     ? isGreenCluster
                     : !isGreenCluster;
@@ -645,7 +651,7 @@ namespace ExpertNormCAD.Engines
                             NetworkType = isGreenCluster ? "Исходный контур — зелёный кластер" : "Исходный контур — прочий кластер",
                             Material = "RASTER_RAW_CONTOUR",
                             BlockName = "RASTER_SOURCE_ARCHIVE",
-                            FieldSemantics = sourceKey + $"|GREEN_RATIO={greenRatio:F3}",
+                            FieldSemantics = sourceKey + $"|GREEN_RATIO={greenRatio:F3}|LAB={clusterL:F1},{clusterA:F1},{centers.At<float>(clusterId, 2) - 128.0:F1}|HINT={clusterHint}",
                             WorkStatus = EngineeringWorkStatus.Existing,
                             IsVisible = false
                         };
@@ -678,7 +684,7 @@ namespace ExpertNormCAD.Engines
                             : "Незелёные контуры — кандидаты",
                         Material = "RASTER_RAW_CONTOUR",
                         BlockName = pass == RasterVectorizationPass.GreenAreas ? "RASTER_GREEN_PASS" : "RASTER_NON_GREEN_PASS",
-                        FieldSemantics = $"RASTER|KMEANS_LAB|PASS={pass}|CLUSTER={clusterId}|GREEN_RATIO={greenRatio:F3}|HINT={clusterHint}",
+                        FieldSemantics = $"RASTER|KMEANS_LAB|PASS={pass}|CLUSTER={clusterId}|GREEN_RATIO={greenRatio:F3}|LAB={clusterL:F1},{clusterA:F1},{centers.At<float>(clusterId, 2) - 128.0:F1}|HINT={clusterHint}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -711,7 +717,7 @@ namespace ExpertNormCAD.Engines
                 $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; " +
                 $"семантических гипотез: дороги {semantic.Roads}, крыши {semantic.Roofs}, крупные площади {semantic.LargeAreas}; " +
                 $"привязано вершин к полевым точкам {matchedSurveyPoints}; " +
-                $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
+                $"кластеров Lab/K-means {clusterCount}; контуры по кластерам: {string.Join("; ", clusterDiagnostics)}; контуров просмотрено {contoursSeen}; " +
                 $"микрофрагментов менее 0,25 м² пропущено {smallContoursFiltered}; прозрачных пикселей мозаики исключено {transparentPixels}.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, matchedSurveyPoints, 0, 0, summary);
@@ -1000,7 +1006,7 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            const int clusterCount = 6;
+            const int clusterCount = SatelliteLabClusterCount;
             int trainingCount = trainingValues.Count / 3;
             if (trainingCount < clusterCount)
                 return new UnderlayAnalysisResult(0, 0, 0, 0,
