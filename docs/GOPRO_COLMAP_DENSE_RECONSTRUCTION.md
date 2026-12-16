@@ -236,3 +236,19 @@ DensifyPointCloud <openmvs-workspace>/scene.mvs --cuda-device -2
 - OpenMVS releases (Windows x64 builds): https://github.com/cdcseacave/openMVS/releases
 - OpenMVS license: https://github.com/cdcseacave/openMVS/blob/develop/LICENSE
 - COLMAP CPU/GPU ограничения: https://github.com/colmap/colmap/blob/main/doc/faq.rst
+
+
+### Первый изолированный кодовый компонент CPU backend — 2026-12-16
+
+Добавлен файл `Engines/GroundOpenMvsCpuDenseEngine.cs` в ветке `feature/gopro-explicit-frame-geotie`.
+
+Компонент сейчас реализует самостоятельный runner:
+- принимает готовый COLMAP dense workspace;
+- запускает `InterfaceCOLMAP.exe` для импорта камер, undistorted images и sparse-модели;
+- запускает `DensifyPointCloud.exe` с принудительным CPU устройством (`--cuda-device -2`);
+- поддерживает отдельный явно выбранный режим CPU SGM (`--fusion-mode -2`), не переключая алгоритм скрытно;
+- проверяет exit code, обязательные `.mvs`/PLY файлы, PLY format, vertex count и x/y/z, RGB отмечает только при наличии всех трёх каналов;
+- пишет раздельные журналы этапов, поддерживает CancellationToken и сохраняет промежуточные файлы;
+- возвращает единый Result с путями, числом вершин, RGB, backend и статусом.
+
+**Граница текущей реализации:** runner пока не подключён к UI/настройкам и автоматическому выбору CUDA/CPU, OpenMVS runtime не включён в установщик, код не прошёл Windows compile/CI и smoke-test на машине без NVIDIA. Это изолированный первый компонент, а не готовый пользовательский CPU workflow. Перед поставкой остаётся обязательная AGPL-3.0 проверка.
