@@ -23,77 +23,92 @@ namespace ExpertNormCAD.Engines
             IReadOnlyCollection<int>? allowedClusterIds = null)
         {
             int roads = 0, roofs = 0, largeAreas = 0, components = 0;
-            const int maxPerClass = 1200;
+            // Масштаб берём из геопривязки самого растра: пороги задаются в метрах,
+            // а не в пикселях, поэтому не меняются при другом zoom/GSD.
+            var origin = pixelToMsk(0, 0);
+            var x1 = pixelToMsk(1, 0);
+            var y1 = pixelToMsk(0, 1);
+            double pixelWidthM = Math.Sqrt(Math.Pow(x1.WX - origin.WX, 2) + Math.Pow(x1.WY - origin.WY, 2));
+            double pixelHeightM = Math.Sqrt(Math.Pow(y1.WX - origin.WX, 2) + Math.Pow(y1.WY - origin.WY, 2));
+            double pixelAreaM2 = Math.Max(1e-8, pixelWidthM * pixelHeightM);
 
+            // Повторный запуск заменяет только наш результат этого этапа.
+            string stagePrefix = $"VISION_SEMANTIC_STAGE_{stageId}_";
+            project.CadEntities.RemoveAll(e =>
+                string.Equals(e.Material, "RASTER_SEMANTIC_CANDIDATE", StringComparison.Ordinal) &&
+                (e.BlockName ?? string.Empty).StartsWith(stagePrefix, StringComparison.Ordinal));
+
+            using var joinKernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(5, 5));
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
             {
                 if (allowedClusterIds != null && !allowedClusterIds.Contains(clusterId)) continue;
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
 
-                // Сшиваем короткие разрывы внутри одного цветового класса до поиска
-                // дорожных компонентов. Это только слой кандидатов на проверку:
-                // крыши/дворовые площадки могут иметь похожую форму и не подтверждаются автоматически.
-                using var roadJoinKernel = Cv2.GetStructuringElement(
-                    MorphShapes.Ellipse, new Size(5, 5));
-                Cv2.MorphologyEx(mask, mask, MorphTypes.Close, roadJoinKernel);
-
+                // Соединяем небольшие пиксельные разрывы до выделения связных областей.
+                Cv2.MorphologyEx(mask, mask, MorphTypes.Close, joinKernel);
                 Cv2.FindContours(mask, out Point[][] contours, out _,
                     RetrievalModes.External, ContourApproximationModes.ApproxSimple);
 
                 foreach (var contour in contours)
                 {
                     if (contour == null || contour.Length < 4) continue;
-                    double area = Math.Abs(Cv2.ContourArea(contour));
-                    if (area < 24.0) continue;
+                    double areaPx = Math.Abs(Cv2.ContourArea(contour));
+                    double areaM2 = areaPx * pixelAreaM2;
+                    if (areaM2 < 12.0) continue;
                     components++;
 
-                    var rotated = Cv2.MinAreaRect(contour.Select(p => new Point2f(p.X, p.Y)).ToArray());
-                    double width = Math.Max(1.0, rotated.Size.Width);
-                    double height = Math.Max(1.0, rotated.Size.Height);
+                    // Геометрию оцениваем в локальных координатах МСК (float с локальным
+                    // началом координат сохраняет точность при больших абсолютных E/N).
+                    var worldPoints = contour.Select(p =>
+                    {
+                        var world = pixelToMsk(p.X, p.Y);
+                        return new Point2f((float)(world.WX - origin.WX), (float)(world.WY - origin.WY));
+                    }).ToArray();
+                    var rotated = Cv2.MinAreaRect(worldPoints);
+                    double width = Math.Max(0.01, rotated.Size.Width);
+                    double height = Math.Max(0.01, rotated.Size.Height);
                     double longSide = Math.Max(width, height);
                     double shortSide = Math.Min(width, height);
                     double aspect = longSide / shortSide;
-                    double rectangularity = area / Math.Max(1.0, width * height);
+                    double rectangularity = areaM2 / Math.Max(0.01, width * height);
+                    double perimeter = Math.Max(0.01, Cv2.ArcLength(worldPoints, true));
+                    double compactness = (4.0 * Math.PI * areaM2) / (perimeter * perimeter);
 
-                    double perimeter = Math.Max(1.0, Cv2.ArcLength(contour, true));
-                    double compactness = (4.0 * Math.PI * area) / (perimeter * perimeter);
-                    // Более мягкий фильтр: дороги бывают широкими, криволинейными
-                    // и частично закрытыми деревьями/машинами. Геометрия остаётся
-                    // кандидатом с REVIEW_REQUIRED, а не автоматически принятой дорогой.
-                    bool roadLike = area >= 60.0 && aspect >= 2.8 && longSide >= 24.0 &&
-                                    shortSide >= 3.0 && shortSide <= 90.0 &&
-                                    rectangularity >= 0.15 && compactness <= 0.82;
-                    bool roofLike = area >= 80.0 && rectangularity >= 0.68 &&
-                                    aspect <= 5.5 && shortSide >= 5.0 && compactness >= 0.18;
+                    // Пороговые размеры — физические, не зависят от разрешения растра.
+                    // Это отбор крупных гипотез, а не окончательная семантическая модель.
+                    bool roadLike = areaM2 >= 18.0 && aspect >= 2.2 &&
+                                    longSide >= 8.0 && shortSide >= 1.8 && shortSide <= 25.0 &&
+                                    rectangularity >= 0.12 && compactness <= 0.88;
+                    bool roofLike = areaM2 >= 20.0 && rectangularity >= 0.58 &&
+                                    aspect <= 5.5 && shortSide >= 3.0 && compactness >= 0.12;
 
-                    // Один компонент получает один основной класс: вытянутая крыша
-                    // не должна одновременно дублироваться как дорога.
-                    if (roads < maxPerClass && roadLike)
+                    if (roadLike)
                     {
                         AddPolygon(contour, "ROAD", "Кандидат дорожного покрытия — проверить",
-                            "VISION_ROAD_CANDIDATES", clusterId, area, aspect,
+                            "VISION_ROAD_CANDIDATES", clusterId, areaM2, aspect,
                             pixelToMsk, project, stageId, compactness);
                         roads++;
                     }
-                    else if (roofs < maxPerClass && roofLike)
+                    else if (roofLike)
                     {
-                        AddPolygon(contour, "ROOF", "Кандидат крыши — проверить",
-                            "VISION_ROOF_CANDIDATES", clusterId, area, aspect,
+                        AddPolygon(contour, "ROOF", "Кандидат здания/крыши — проверить",
+                            "VISION_ROOF_CANDIDATES", clusterId, areaM2, aspect,
                             pixelToMsk, project, stageId, compactness);
                         roofs++;
                     }
 
-                    if (largeAreas < maxPerClass && area >= 500.0)
+                    if (areaM2 >= 200.0)
                     {
-                        AddPolygon(contour, "LARGE_AREA", "Крупная однородная площадь — назначить класс",
-                            "VISION_LARGE_AREA_REVIEW", clusterId, area, aspect,
+                        AddPolygon(contour, "LARGE_AREA", "Крупная площадь — проверить класс покрытия",
+                            "VISION_LARGE_AREA_REVIEW", clusterId, areaM2, aspect,
                             pixelToMsk, project, stageId, compactness);
                         largeAreas++;
                     }
                 }
             }
 
+            project.RebuildLayerStatesFromEntities();
             return new Result(roads, roofs, largeAreas, components);
         }
 
@@ -109,7 +124,7 @@ namespace ExpertNormCAD.Engines
                 NetworkType = title,
                 Material = "RASTER_SEMANTIC_CANDIDATE",
                 BlockName = $"VISION_SEMANTIC_STAGE_{stageId}_{semantic}",
-                FieldSemantics = $"RASTER|SEMANTIC_CANDIDATE|CLASS={semantic}|STAGE={stageId}|CLUSTER={clusterId}|AREA_PX={area:F1}|ASPECT={aspect:F2}|COMPACTNESS={compactness:F3}|HOLES_NOT_MODELED=1|REVIEW_REQUIRED=1",
+                FieldSemantics = $"RASTER|SEMANTIC_CANDIDATE|CLASS={semantic}|STAGE={stageId}|CLUSTER={clusterId}|AREA_M2={area:F2}|ASPECT={aspect:F2}|COMPACTNESS={compactness:F3}|HOLES_NOT_MODELED=1|REVIEW_REQUIRED=1",
                 WorkStatus = EngineeringWorkStatus.Existing,
                 IsVisible = true
             };
