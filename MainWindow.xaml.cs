@@ -3899,6 +3899,70 @@ namespace ExpertNormCAD
                 FontSize = 10,
                 Margin = new Thickness(0, 0, 0, 8)
             });
+
+            // Отдельная инструкция установки OpenMVS CPU-only: пользователь скачивает официальный архив,
+            // распаковывает его и указывает каталог с двумя CLI-файлами.
+            var openMvsInstallPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 4, 0, 12),
+                Padding = new Thickness(10),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(34, 39, 48))
+            };
+            openMvsInstallPanel.Children.Add(new TextBlock
+            {
+                Text = "🧩 OpenMVS 2.4.0 — CPU-only для Windows x64",
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            openMvsInstallPanel.Children.Add(new TextBlock
+            {
+                Text = "Для компьютеров без NVIDIA/CUDA. Скачайте официальный ZIP, распакуйте его в постоянную папку (например, C:\\Tools\\OpenMVS-2.4.0), затем нажмите «Выбрать папку OpenMVS bin» выше и укажите именно каталог, где лежат InterfaceCOLMAP.exe и DensifyPointCloud.exe. После этого нажмите «Проверить доступность GoPro / CUDA / CPU» и сохраните настройки. Установщик ExpertNormCAD пока не включает OpenMVS внутрь себя.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.White,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            var openMvsActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var btnDownloadOpenMvs = new Button
+            {
+                Content = "⬇ Скачать OpenMVS 2.4.0 CPU-only",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold
+            };
+            btnDownloadOpenMvs.Click += (_, _) =>
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip")
+                { UseShellExecute = true });
+            var btnCopyOpenMvsHash = new Button
+            {
+                Content = "📋 Копировать SHA-256",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.SlateGray,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnCopyOpenMvsHash.Click += (_, _) =>
+            {
+                Clipboard.SetText("0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167");
+                MessageBox.Show("Контрольная сумма SHA-256 скопирована.", "OpenMVS 2.4.0",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            openMvsActions.Children.Add(btnDownloadOpenMvs);
+            openMvsActions.Children.Add(btnCopyOpenMvsHash);
+            openMvsInstallPanel.Children.Add(openMvsActions);
+            openMvsInstallPanel.Children.Add(new TextBlock
+            {
+                Text = "Архив: OpenMVS_Windows_x64.zip • 22 363 227 байт\nSHA-256: 0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167\nВажно: не скачивайте CUDA-вариант OpenMVS_Windows_x64_CUDA.7z для CPU-only установки.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                FontSize = 10
+            });
+            sp.Children.Add(openMvsInstallPanel);
             var tbSatUrl = AddField("Свой шаблон URL спутника ({z}, {x}, {y}, {quadkey}):", cfg.CustomSatelliteUrlTemplate);
             var tbSatKey = AddField("API-ключ / Токен спутникового провайдера:", cfg.SatelliteApiKey);
             var tbTablets = AddField("Корневая папка дежурных планшетов Администрации:", cfg.AdminTabletsRootFolder);
