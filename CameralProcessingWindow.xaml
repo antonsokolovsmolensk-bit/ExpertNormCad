@@ -128,6 +128,21 @@
                 <!-- Ряд инструментов оцифровки: WrapPanel переносит кнопки, ничего не обрезается -->
                 <WrapPanel x:Name="TopToolsPanel" Margin="0,0,0,3"/>
 
+                <!-- Постоянная панель пошаговой сборки: всегда видна, не зависит от динамического добавления кнопок -->
+                <WrapPanel x:Name="FieldWorkflowPanel" Margin="0,0,0,4" VerticalAlignment="Center">
+                    <Button x:Name="BtnCamWizardNext" Content="▶ Мастер: этап 1 — здания"
+                            Click="BtnCamWizardNext_Click" Background="#2563EB" Foreground="White"
+                            FontWeight="Bold" Padding="10,5" Margin="0,0,6,0"
+                            ToolTip="Пошаговая сборка: здания → дороги и тротуары → ограждения и сети → рельеф и откосы."/>
+                    <Button x:Name="BtnCamCleanAuto" Content="🧹 Очистить автосборку"
+                            Click="BtnCamCleanAuto_Click" Background="#78350F" Foreground="White"
+                            FontWeight="SemiBold" Padding="10,5" Margin="0,0,8,0"
+                            ToolTip="Удаляет производные результаты мастера по подтверждению. Исходные полевые точки, архив растра, принятые контуры и USER_STITCHED сохраняются."/>
+                    <TextBlock x:Name="TxtWizardStageStatus" Text="Готов к этапу 1: здания"
+                               Foreground="#CBD5E1" VerticalAlignment="Center" FontWeight="SemiBold"
+                               TextWrapping="Wrap" MaxWidth="520"/>
+                </WrapPanel>
+
                 <!-- Лента вкладок во всю длину окна -->
                 <TabControl x:Name="CameralDirectionsTabs" SelectedIndex="0"
                             Style="{StaticResource DirectionContentTabControlStyle}"
