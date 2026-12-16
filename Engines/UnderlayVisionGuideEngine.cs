@@ -1191,7 +1191,7 @@ namespace ExpertNormCAD.Engines
                 $"общая маска исключений {excludedPixels:N0} пикселей; исходный растр сохранён; " +
                 $"просмотрено контуров {contoursSeen}. Классификация выполнена по каждому исходному пикселю; уменьшенная выборка используется только для обучения цветовых центров. Это связные цветовые фрагменты, а не число готовых объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
-            return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
+            return new UnderlayAnalysisResult(semanticCount, 0, 0, 0, summary);
         }
 
         /// <summary>
