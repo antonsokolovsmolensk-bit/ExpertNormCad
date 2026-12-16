@@ -1120,7 +1120,7 @@ namespace ExpertNormCAD
                 var analysis = await Task.Run(() =>
                 {
                     var temporaryProject = new UnifiedProjectModel();
-                    var result = UnderlayVisionGuideEngine.ExtractGuidesFromSatelliteZoom(
+                    var result = UnderlayVisionGuideEngine.ExtractBothPassesFromSatelliteZoom(
                         minE, minN, maxE, maxN, temporaryProject,
                         surveyPoints, GeoAndRasterEngine.Msk25ToWgs84);
                     var candidates = temporaryProject.CadEntities.ToList();
@@ -1132,9 +1132,26 @@ namespace ExpertNormCAD
                 // успешной сегментации. Исходная геометрия, принятые контуры и XYZ остаются нетронутыми.
                 if (result.Summary.StartsWith("Векторизация открытого растра", StringComparison.Ordinal))
                 {
+                    PushUndo("Векторизация спутниковой области — два цветовых прохода");
                     UnderlayVisionGuideEngine.ClearGuides(_project);
                     _project.CadEntities.AddRange(analysis.Candidates);
                     _project.RebuildLayerStatesFromEntities();
+                    var candidateLayers = analysis.Candidates
+                        .Select(e => e.LayerName)
+                        .Where(name => !string.IsNullOrWhiteSpace(name))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var layer in _project.LayerStates)
+                        if (candidateLayers.Contains(layer.LayerName)) layer.IsVisible = true;
+                    string? archiveLayerName = analysis.Candidates
+                        .FirstOrDefault(e => string.Equals(e.BlockName, "RASTER_SOURCE_ARCHIVE", StringComparison.Ordinal))
+                        ?.LayerName;
+                    if (!string.IsNullOrWhiteSpace(archiveLayerName))
+                    {
+                        var archiveLayer = _project.LayerStates.FirstOrDefault(
+                            l => string.Equals(l.LayerName, archiveLayerName, StringComparison.OrdinalIgnoreCase));
+                        if (archiveLayer != null) archiveLayer.IsVisible = false;
+                    }
                     var guideLayer = _project.LayerStates.FirstOrDefault(
                         l => string.Equals(l.LayerName, UnderlayVisionGuideEngine.GuideLayerName,
                             StringComparison.OrdinalIgnoreCase));
