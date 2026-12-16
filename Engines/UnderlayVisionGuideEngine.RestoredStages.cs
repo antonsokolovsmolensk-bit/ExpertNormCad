@@ -45,6 +45,12 @@ using System.Linq;
 
 namespace ExpertNormCAD.Engines
 {
+    public enum RasterVectorizationPass
+    {
+        GreenAreas,
+        NonGreenContours
+    }
+
     public static partial class UnderlayVisionGuideEngine
     {
         public static int RegisterFirstPassNoiseExclusions(
