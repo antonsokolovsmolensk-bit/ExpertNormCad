@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 namespace ExpertNormCAD.Engines
 {
@@ -18,7 +19,7 @@ namespace ExpertNormCAD.Engines
 
         private static (bool Ok, string Message) BuildDenseCloud(
             string exePath, string imgDir, string alignedSparseDir, string denseDir,
-            bool mapCoordinatesTrusted, Action<string>? onProgress)
+            bool mapCoordinatesTrusted, Action<string>? onProgress, CancellationToken cancellationToken)
         {
             LastDense3DPoints.Clear();
             LastDenseVertexCount = 0;
@@ -125,7 +126,7 @@ namespace ExpertNormCAD.Engines
                 denseDir,
                 openMvsOutput,
                 GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                message => onProgress?.Invoke(message));
+                message => onProgress?.Invoke(message), cancellationToken);
 
             if (!cpuResult.Success && !_cancelRequested)
             {
@@ -148,7 +149,7 @@ namespace ExpertNormCAD.Engines
                     denseDir,
                     openMvsOutput,
                     GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuSemiGlobalMatching,
-                    message => onProgress?.Invoke(message));
+                    message => onProgress?.Invoke(message), cancellationToken);
             }
 
             if (!cpuResult.Success)
