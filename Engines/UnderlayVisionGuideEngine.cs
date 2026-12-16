@@ -7,7 +7,7 @@ using System.Linq;
 
 namespace ExpertNormCAD.Engines
 {
-    public static class UnderlayVisionGuideEngine
+    public static partial class UnderlayVisionGuideEngine
     {
         public const string GuideLayerName = "VISION_UNDERLAY_GUIDE";
         public const string GuideBlockTag = "VISION_GUIDE_TEMP";
