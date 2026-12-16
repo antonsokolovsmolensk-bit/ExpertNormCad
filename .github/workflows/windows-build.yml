@@ -6,6 +6,10 @@ on:
       - integration/full-control-build-2026-12
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - feature/cmm-integrated-dtm-dsm
+      - main
   workflow_dispatch:
     inputs:
       release_version:
