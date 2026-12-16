@@ -717,7 +717,7 @@ namespace ExpertNormCAD.Engines
                 ? new ProcessStartInfo
                 {
                     FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
-                    Arguments = $"/d /s /c \"\\\"{exePath}\\\" {args}\"",
+                    Arguments = $"/d /s /c \"\"{exePath}\" {args}\"",
                     WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
