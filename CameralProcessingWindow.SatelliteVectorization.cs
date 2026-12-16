@@ -421,12 +421,17 @@ namespace ExpertNormCAD
                     "Этап 2: сегментация пикселей и исключение подтверждённых помех выполняются в фоне…",
                     () => UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
                         minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84));
+                // Build an additional review-only vector preview from stage-2 contours.
+                // This does not replace the source contours and never auto-accepts a road.
+                var surfaceCandidates = RoadAndSurfaceCandidateEngine.BuildFromSecondPass(_project);
                 if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
                 if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
                 ApplyCamSatelliteStageVisibility();
-                // Второй проход показывается сразу; первый остаётся скрытым, пока оператор сам не включит его.
+                // Второй проход и его дорожные/площадные гипотезы показываются сразу.
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
-                    " II проход показан. I проход остаётся скрытым, чтобы не загромождать карту; его можно включить отдельным флажком для сравнения.";
+                    $" Предварительно выделено: дорог — {surfaceCandidates.Roads}, площадок — {surfaceCandidates.PavedAreas}. " +
+                    "Это геометрические кандидаты для проверки, не автоматически подтверждённые объекты. " +
+                    "I проход остаётся скрытым, пока оператор сам не включит его для сравнения.";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamReviewQueue, "Второй проход создал цветовые фрагменты. Откройте очередь и выберите контур для ручной проверки.", TxtCamSatelliteGuide);
             }
