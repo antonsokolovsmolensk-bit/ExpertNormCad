@@ -107,12 +107,10 @@ namespace ExpertNormCAD.Engines
             {
                 var world = pixelToMsk(pixel.X, pixel.Y);
                 entity.Points.Add((world.WX, world.WY));
-                entity.PointZ.Add(0.0);
             }
 
             if (entity.Points.Count < 3) return;
             entity.Points.Add(entity.Points[0]);
-            entity.PointZ.Add(0.0);
             project.CadEntities.Add(entity);
         }
     }
