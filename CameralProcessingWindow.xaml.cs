@@ -1255,9 +1255,24 @@ namespace ExpertNormCAD
             foreach (var ent in _project.CadEntities)
             {
                 if (ent.Points.Count < 1 || !ent.IsVisible || hiddenLayers.Contains(ent.LayerName)) continue;
+
+                // Отсекаем объект по полному bbox ДО специальных правил и построения SKPath.
+                // Раньше проверялась только первая точка и только у полилиний до 4 вершин:
+                // длинные контуры за пределами экрана всё равно полностью преобразовывались и рисовались.
+                double entMinX = double.PositiveInfinity, entMinY = double.PositiveInfinity;
+                double entMaxX = double.NegativeInfinity, entMaxY = double.NegativeInfinity;
+                foreach (var point in ent.Points)
+                {
+                    if (point.X < entMinX) entMinX = point.X;
+                    if (point.X > entMaxX) entMaxX = point.X;
+                    if (point.Y < entMinY) entMinY = point.Y;
+                    if (point.Y > entMaxY) entMaxY = point.Y;
+                }
+                if (entMaxX < visMinX || entMinX > visMaxX ||
+                    entMaxY < visMinY || entMinY > visMaxY)
+                    continue;
+
                 if (TryDrawGostStyledEntity(canvas, ent, sharedPath)) continue;
-                var firstPt = ent.Points.First();
-                if (ent.Points.Count <= 4 && (firstPt.X < visMinX || firstPt.X > visMaxX || firstPt.Y < visMinY || firstPt.Y > visMaxY)) continue;
                 var preset = CameralVisionEngine.ResolvePresetByCode(ent.Material);
                 SKColor baseCol = (preset.Code == "БР" && !ent.LayerName.Contains("Дороги_Бордюры"))
                 ? new SKColor(226, 232, 240, 225)
