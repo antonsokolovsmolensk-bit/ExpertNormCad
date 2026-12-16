@@ -25,11 +25,13 @@ namespace ExpertNormCAD.Engines
             LastDenseCloudPath = string.Empty;
 
             if (!Directory.Exists(imgDir) || !Directory.Exists(alignedSparseDir))
-                return (false, "Для MVS отсутствуют папка изображений или выровненная sparse-модель.");
+                return (false, "Для MVS отсутствуют папка изображений или sparse-модель.");
 
             Directory.CreateDirectory(denseDir);
+            var detection = GroundDenseBackendDiscovery.Detect();
+            onProgress?.Invoke("Проверка аппаратных возможностей: " + detection.Diagnostic);
 
-            onProgress?.Invoke("COLMAP MVS 1/3: undistortion и подготовка workspace...");
+            onProgress?.Invoke("Подготовка общего COLMAP workspace (undistortion, CPU-safe)...");
             var undistort = RunProcessSync(exePath,
                 $"image_undistorter --image_path \"{imgDir}\" --input_path \"{alignedSparseDir}\" --output_path \"{denseDir}\" --output_type COLMAP --max_image_size 1600");
             if (!undistort.Ok)
@@ -41,47 +43,136 @@ namespace ExpertNormCAD.Engines
                 !Directory.Exists(stereoDir))
                 return (false, "image_undistorter завершился без обязательных каталогов images/stereo.");
 
-            if (_cancelRequested) return (false, "Плотная реконструкция отменена.");
+            string? cudaFailure = null;
 
-            onProgress?.Invoke("COLMAP MVS 2/3: PatchMatch Stereo — расчёт карт глубины...");
-            var patchMatch = RunProcessSync(exePath,
-                $"patch_match_stereo --workspace_path \"{denseDir}\" --workspace_format COLMAP --PatchMatchStereo.geom_consistency true");
-            if (!patchMatch.Ok)
-                return (false, "patch_match_stereo завершился с ошибкой: " + patchMatch.Log);
-
-            string depthDir = Path.Combine(stereoDir, "depth_maps");
-            if (!Directory.Exists(depthDir) || !Directory.EnumerateFiles(depthDir).Any())
-                return (false, "PatchMatch Stereo не создал карты глубины.");
-
-            if (_cancelRequested) return (false, "Плотная реконструкция отменена.");
-
-            onProgress?.Invoke("COLMAP MVS 3/3: Stereo Fusion — объединение карт глубины в облако...");
-            string fusedPly = Path.Combine(denseDir, "fused.ply");
-            var fusion = RunProcessSync(exePath,
-                $"stereo_fusion --workspace_path \"{denseDir}\" --workspace_format COLMAP --input_type geometric --output_path \"{fusedPly}\"");
-            if (!fusion.Ok)
-                return (false, "stereo_fusion завершился с ошибкой: " + fusion.Log);
-
-            var info = new FileInfo(fusedPly);
-            if (!info.Exists || info.Length < 256)
-                return (false, "COLMAP не создал корректный fused.ply.");
-
-            LastDenseCloudPath = fusedPly;
-            if (!mapCoordinatesTrusted)
+            // NVIDIA не определяется по названию CPU. Даже при найденной GPU CUDA путь
+            // считается выбранным только после успешного запуска обоих COLMAP dense stages.
+            if (detection.NvidiaCudaDeviceDetected)
             {
-                if (!TryReadPlyVertexCount(fusedPly, out long localCount, out string countError))
-                    return (false, countError);
-                LastDenseVertexCount = localCount;
-                return (true, $"Плотное локальное облако сохранено: {fusedPly}. Вершин: {localCount:N0}. " +
-                              "Геопривязка не подтверждена; точки не помещены в МСК-25.");
+                onProgress?.Invoke("Обнаружена " + detection.NvidiaDeviceName + ". Проверка COLMAP CUDA PatchMatch...");
+                var patchMatch = RunProcessSync(exePath,
+                    $"patch_match_stereo --workspace_path \"{denseDir}\" --workspace_format COLMAP --PatchMatchStereo.geom_consistency true");
+                if (patchMatch.Ok)
+                {
+                    string depthDir = Path.Combine(stereoDir, "depth_maps");
+                    if (Directory.Exists(depthDir) && Directory.EnumerateFiles(depthDir).Any())
+                    {
+                        onProgress?.Invoke("COLMAP CUDA: Stereo Fusion — объединение карт глубины...");
+                        string fusedPly = Path.Combine(denseDir, "fused.ply");
+                        var fusion = RunProcessSync(exePath,
+                            $"stereo_fusion --workspace_path \"{denseDir}\" --workspace_format COLMAP --input_type geometric --output_path \"{fusedPly}\"");
+                        if (fusion.Ok && File.Exists(fusedPly) && new FileInfo(fusedPly).Length > 256)
+                        {
+                            if (!mapCoordinatesTrusted)
+                            {
+                                if (TryReadPlyVertexCount(fusedPly, out long localCount, out string countError))
+                                {
+                                    LastDenseCloudPath = fusedPly;
+                                    LastDenseVertexCount = localCount;
+                                    return (true, $"COLMAP CUDA создал плотное локальное облако: {localCount:N0} вершин. " +
+                                        "Геопривязка не подтверждена; облако сохранено отдельно от МСК-25.");
+                                }
+                                cudaFailure = countError;
+                            }
+                            else if (TryLoadDensePlyForMap(fusedPly, out string parseMessage))
+                            {
+                                LastDenseCloudPath = fusedPly;
+                                return (true, $"COLMAP CUDA: {parseMessage}");
+                            }
+                            else
+                            {
+                                cudaFailure = parseMessage;
+                            }
+                        }
+                        else
+                        {
+                            cudaFailure = "COLMAP stereo_fusion: " + fusion.Log;
+                        }
+                    }
+                    else
+                    {
+                        cudaFailure = "COLMAP PatchMatch не создал карты глубины.";
+                    }
+                }
+                else
+                {
+                    cudaFailure = "COLMAP CUDA PatchMatch: " + patchMatch.Log;
+                }
             }
 
-            if (!TryLoadDensePlyForMap(fusedPly, out string parseMessage))
-                return (false, parseMessage);
+            // CPU маршрут — самостоятельный MVS backend. COLMAP PatchMatch на CPU
+            // здесь не вызывается: OpenMVS получает undistorted COLMAP scene и строит
+            // плотные карты/облако собственным CPU алгоритмом.
+            if (string.IsNullOrWhiteSpace(detection.OpenMvsBinDirectory))
+            {
+                string reason = detection.NvidiaCudaDeviceDetected
+                    ? "COLMAP CUDA dense этап не прошёл, а OpenMVS runtime не найден."
+                    : "NVIDIA CUDA не обнаружена, а OpenMVS CPU runtime не найден.";
+                return (false, reason + " " + detection.Diagnostic +
+                    " Укажите папку OpenMVS bin в Настройках. Разреженная модель не считается плотным облаком." +
+                    (string.IsNullOrWhiteSpace(cudaFailure) ? string.Empty : " Причина отказа CUDA: " + cudaFailure));
+            }
 
-            return (true,
-                $"Плотное облако сохранено: {fusedPly}. Вершин в PLY: {LastDenseVertexCount:N0}; " +
-                $"точек загружено для 3D-просмотра: {LastDense3DPoints.Count:N0}.");
+            if (_cancelRequested) return (false, "Плотная реконструкция отменена.");
+
+            string openMvsOutput = Path.Combine(denseDir, "openmvs_cpu");
+            Directory.CreateDirectory(openMvsOutput);
+            onProgress?.Invoke("OpenMVS CPU PatchMatch: импорт COLMAP и плотная реконструкция...");
+
+            var cpuResult = GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                detection.OpenMvsBinDirectory,
+                denseDir,
+                openMvsOutput,
+                GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                message => onProgress?.Invoke(message));
+
+            if (!cpuResult.Success && !_cancelRequested)
+            {
+                // Отдельный, явный CPU fallback: SGM, а не повтор COLMAP dense или sparse.
+                onProgress?.Invoke("CPU PatchMatch OpenMVS не завершился. Повтор отдельным CPU SGM алгоритмом...");
+                string[] staleOutputs =
+                {
+                    Path.Combine(openMvsOutput, "scene_dense.mvs"),
+                    Path.Combine(openMvsOutput, "scene_dense.ply")
+                };
+                foreach (string stale in staleOutputs)
+                    try { if (File.Exists(stale)) File.Delete(stale); } catch { }
+                foreach (string dmap in Directory.Exists(openMvsOutput)
+                    ? Directory.GetFiles(openMvsOutput, "*.dmap", SearchOption.AllDirectories)
+                    : Array.Empty<string>())
+                    try { File.Delete(dmap); } catch { }
+
+                cpuResult = GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                    detection.OpenMvsBinDirectory,
+                    denseDir,
+                    openMvsOutput,
+                    GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuSemiGlobalMatching,
+                    message => onProgress?.Invoke(message));
+            }
+
+            if (!cpuResult.Success)
+                return (false, "CPU плотная реконструкция не завершилась. " + cpuResult.Message +
+                    (string.IsNullOrWhiteSpace(cudaFailure) ? string.Empty : " COLMAP CUDA также не прошёл: " + cudaFailure));
+
+            LastDenseCloudPath = cpuResult.DensePlyPath;
+            LastDenseVertexCount = cpuResult.VertexCount;
+
+            if (!mapCoordinatesTrusted)
+            {
+                return (true, $"{cpuResult.Backend}: создано плотное локальное облако {cpuResult.VertexCount:N0} вершин. " +
+                    "Геопривязка не подтверждена; облако не показано в МСК-25.");
+            }
+
+            if (!TryLoadDensePlyForMap(cpuResult.DensePlyPath, out string openMvsParseMessage))
+            {
+                // Не теряем валидный исходный PLY, но и не проецируем сомнительные
+                // координаты в МСК-25 на основании одного факта существования файла.
+                LastDense3DPoints.Clear();
+                return (true, $"{cpuResult.Backend}: PLY содержит {cpuResult.VertexCount:N0} вершин, " +
+                    "но проверка координат для МСК-25 не пройдена. Исходный PLY сохранён. " + openMvsParseMessage);
+            }
+
+            return (true, $"{cpuResult.Backend}: {openMvsParseMessage} Полный PLY: {cpuResult.DensePlyPath}");
         }
 
         /// <summary>
