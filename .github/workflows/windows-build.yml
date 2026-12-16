@@ -4,19 +4,8 @@ on:
   push:
     branches:
       - integration/full-control-build-2026-12
-      - feature/robust-satellite-vectorization
-      - feature/private-diagnostics-upload
-      - feature/second-pass-satellite-vectorization
-      - feature/cmm-integrated-dtm-dsm
     tags:
       - 'v*'
-  pull_request:
-    branches:
-      - main
-      - feature/robust-satellite-vectorization
-      - feature/private-diagnostics-upload
-      - feature/second-pass-satellite-vectorization
-      - feature/cmm-integrated-dtm-dsm
   workflow_dispatch:
     inputs:
       release_version:
