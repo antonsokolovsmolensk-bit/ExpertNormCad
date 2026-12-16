@@ -68,7 +68,7 @@ namespace ExpertNormCAD.Engines
             var byFolder = new Dictionary<string, GroundSession>(StringComparer.OrdinalIgnoreCase);
 
             // 1. Кадры, уже попавшие в окно открытого проекта
-            var frames = FieldMediaEngine.LoadedMedia
+            var frames = FieldMediaEngine.AllLoadedMedia
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
                 .Where(LooksLikeGroundMedia)
                 .ToList();
