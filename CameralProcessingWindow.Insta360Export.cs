@@ -178,6 +178,7 @@ namespace ExpertNormCAD
                 int processed = 0;
                 var bag = new ConcurrentBag<string>();
                 var failures = new ConcurrentBag<string>();
+                var warnings = new ConcurrentBag<string>();
                 IProgress<string> uiProgress = new Progress<string>(msg => txtProgress.Text = msg);
 
                 await Task.Run(() =>
@@ -215,6 +216,9 @@ namespace ExpertNormCAD
                             {
                                 string outJpg = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(src, outDir, asGoPro);
                                 bag.Add(outJpg);
+                                var exportedMeta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(outJpg, GroundMediaEngine.Tracks);
+                                if (exportedMeta == null)
+                                    warnings.Add($"{Path.GetFileName(src)}: JPG создан, но координаты не определены. Для геопривязанной сшивки нужен GPX/CSV с совпадающим временем либо GPS в исходном файле.");
                             }
                             catch (Exception ex)
                             {
@@ -228,8 +232,17 @@ namespace ExpertNormCAD
 
                 var exportedFiles = bag.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
                 btnRun.IsEnabled = true;
-                txtProgress.Text = $"Готово! Сконвертировано панорам: {exportedFiles.Count} из {selectedInputs.Count}; ошибок: {failures.Count}.";
-                TxtCameralStatus.Text = $"Конвертация 360°: сохранено {exportedFiles.Count} из {selectedInputs.Count}; ошибок {failures.Count}. Папка: {outDir}";
+                txtProgress.Text = $"Готово! Сконвертировано: {exportedFiles.Count} из {selectedInputs.Count}; ошибок: {failures.Count}; без GPS: {warnings.Count}.";
+                TxtCameralStatus.Text = $"Конвертация 360°: {exportedFiles.Count}/{selectedInputs.Count}; ошибок {failures.Count}; без GPS {warnings.Count}. Папка: {outDir}";
+                if (!warnings.IsEmpty)
+                {
+                    string warningDetails = string.Join("\n", warnings.Take(12));
+                    MessageBox.Show(
+                        $"Файлы созданы, но у {warnings.Count} панорам не определены координаты. Они не попадут в геопривязанную сшивку до привязки треком.\n\n{warningDetails}",
+                        "Панорамы без GPS",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
                 if (!failures.IsEmpty)
                 {
                     string details = string.Join("\n", failures.Take(12));
