@@ -6,13 +6,13 @@
 - [ ] Сверить изменения с семью направлениями в docs/FEATURE_AUDIT_2026-12-15.md.
 - [ ] Обновить встроенное описание в Engines/HelpContent.cs: «О программе» и «Инструкция» должны соответствовать фактическому интерфейсу и функциям текущего выпуска.
 - [ ] Обновить дату редакции справки и соответствующий аудит, если менялись функции/потоки работы.
-- [ ] Записать требования, изменения, commit/PR, проверки и ограничения в docs/PROJECT_WORKLOG.md.
+- [ ] Записать требования, изменения, commit/PR, проверки и ограничения в docs/PROJECT_CONTEXT.md.
 - [ ] Не включать в документацию функции, которые только планируются или не подтверждены исходниками.
 - [ ] Отдельно указать ограничения расчётов, нормативной базы и непроверенные сценарии.
 
 ## Перед публикацией
 - [ ] Собрать ExpertNormCAD и ScanMergeCAD для Windows x64.
-- [ ] Проверить наличие ExpertNormCAD.exe, ScanMergeCAD/ScanMergeCAD.exe и control-build.json в контрольном ZIP.
+- [ ] Проверить единый ZIP: ExpertNormCAD.exe, ScanMergeCAD/ScanMergeCAD.exe, LicenseIssuer/LicenseIssuer.exe, OpenMVS/bin/InterfaceCOLMAP.exe и OpenMVS/bin/DensifyPointCloud.exe.
 - [ ] Проверить числовой тег control-<run_id>, читаемое имя выпуска с UTC-временем, timestamped ZIP и legacy alias ExpertNormCAD-Standard-win-x64.zip.
 - [ ] Убедиться, что обновлятор новой версии выбирает timestamped ZIP, а старый обновлятор по-прежнему видит numeric tag и legacy alias.
 - [ ] Проверить, что контрольная сборка не устанавливается поверх стабильной версии.
@@ -31,5 +31,5 @@
 - [ ] Проверить release page и полный список assets.
 - [ ] Сверить дату/время и имя архива с control-build.json.
 - [ ] Проверить ссылку на скачивание и размер файла.
-- [ ] Зафиксировать итоговый URL выпуска, CI run и фактический статус ручных проверок в docs/PROJECT_WORKLOG.md.
+- [ ] Зафиксировать итоговый URL выпуска, CI run и фактический статус ручных проверок в docs/PROJECT_CONTEXT.md.
 - [ ] Не сливать Draft PR и не публиковать стабильный релиз без отдельного разрешения.
