@@ -486,26 +486,8 @@ namespace ExpertNormCAD
 
         private void InitAutoCleanTool()
         {
-            if (BtnNewCameralMap?.Parent is Panel topPanel &&
-                !topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamCleanAuto"))
-            {
-                var btnClean = new Button
-                {
-                    Name = "BtnCamCleanAuto",
-                    Content = "🧹 Очистить сборку",
-                    Background = new SolidColorBrush(Color.FromRgb(120, 53, 15)),
-                    Foreground = Brushes.White,
-                    FontWeight = FontWeights.SemiBold,
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Удалить всё, что нарисовала автосборка и мастер (AUTO_VISION и AUTO_STAGE_*)"
-                };
-                btnClean.Click += BtnCamCleanAuto_Click;
-
-                int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
-                topPanel.Children.Insert(Math.Max(0, idx), btnClean);
-            }
+            // Кнопка объявлена в XAML и имеет постоянное место в панели рабочего процесса.
+            // Не создавать дубликат динамически.
         }
 
         private void BtnCamCleanAuto_Click(object sender, RoutedEventArgs e)
