@@ -20,7 +20,8 @@ namespace ExpertNormCAD.Engines
             Func<double, double, (double WX, double WY)> pixelToMsk,
             UnifiedProjectModel project,
             int stageId = 1,
-            IReadOnlyCollection<int>? allowedClusterIds = null)
+            IReadOnlyCollection<int>? allowedClusterIds = null,
+            Mat? excludedMask = null)
         {
             int roads = 0, roofs = 0, largeAreas = 0, components = 0;
             // Масштаб берём из геопривязки самого растра: пороги задаются в метрах,
@@ -47,6 +48,10 @@ namespace ExpertNormCAD.Engines
 
                 // Соединяем небольшие пиксельные разрывы до выделения связных областей.
                 Cv2.MorphologyEx(mask, mask, MorphTypes.Close, joinKernel);
+                // Закрытие не должно затягивать подтверждённые исключения/прозрачные швы.
+                if (excludedMask != null && !excludedMask.Empty() &&
+                    excludedMask.Rows == mask.Rows && excludedMask.Cols == mask.Cols)
+                    mask.SetTo(Scalar.Black, excludedMask);
                 Cv2.FindContours(mask, out Point[][] contours, out _,
                     RetrievalModes.External, ContourApproximationModes.ApproxSimple);
 
