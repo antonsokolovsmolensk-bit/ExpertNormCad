@@ -65,11 +65,11 @@ jobs:
           $interface = Get-ChildItem -Path $extract -Recurse -Filter "InterfaceCOLMAP.exe" | Select-Object -First 1
           $densify = Get-ChildItem -Path $extract -Recurse -Filter "DensifyPointCloud.exe" | Select-Object -First 1
           if ($null -eq $interface -or $null -eq $densify) { throw "OpenMVS CPU archive does not contain required CLI binaries." }
-          $interfaceHelp = (& $interface.FullName --help 2>&1 | Out-String)
-          if ([string]::IsNullOrWhiteSpace($interfaceHelp)) { throw "InterfaceCOLMAP.exe did not start or produced no help output." }
-          $densifyHelp = (& $densify.FullName --help 2>&1 | Out-String)
-          if ([string]::IsNullOrWhiteSpace($densifyHelp)) { throw "DensifyPointCloud.exe did not start or produced no help output." }
-          Write-Host "OpenMVS CPU-only runtime v2.4.0 launches successfully."
+          $interfaceProcess = Start-Process -FilePath $interface.FullName -ArgumentList "--help" -WorkingDirectory $interface.DirectoryName -PassThru -Wait -NoNewWindow
+          if ($interfaceProcess.ExitCode -notin @(0, 1)) { throw "InterfaceCOLMAP.exe failed to initialize. ExitCode=$($interfaceProcess.ExitCode)" }
+          $densifyProcess = Start-Process -FilePath $densify.FullName -ArgumentList "--help" -WorkingDirectory $densify.DirectoryName -PassThru -Wait -NoNewWindow
+          if ($densifyProcess.ExitCode -notin @(0, 1)) { throw "DensifyPointCloud.exe failed to initialize. ExitCode=$($densifyProcess.ExitCode)" }
+          Write-Host "OpenMVS CPU-only runtime v2.4.0 binaries loaded and exited with expected CLI status."
           Write-Host "InterfaceCOLMAP: $($interface.FullName)"
           Write-Host "DensifyPointCloud: $($densify.FullName)"
 
