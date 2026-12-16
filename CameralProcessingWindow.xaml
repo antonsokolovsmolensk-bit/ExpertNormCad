@@ -287,6 +287,12 @@
                                         <MenuItem x:Name="BtnCamReviewQueue" Header="Ⅲ Третий проход — очередь проверки" Click="BtnCamReviewQueue_Click" ToolTip="Открывает очередь контуров второго прохода для проверки."/>
                                         <MenuItem Header="Ⅳ Четвёртый проход — найти зелень" Click="BtnCamStage4_Click" ToolTip="Автоматически выделяет кандидатов растительности."/>
                                         <Separator/>
+                                        <MenuItem Header="Ⅴ Обучение моделей по полевым точкам">
+                                            <MenuItem Header="Модель A — средний цвет Lab" Click="BtnCamTrainPixelModelA_Click" ToolTip="Обучает профиль класса по среднему цвету пикселей под полевыми точками."/>
+                                            <MenuItem Header="Модель B — цвет и разброс Lab" Click="BtnCamTrainPixelModelB_Click" ToolTip="Учитывает средний цвет и внутриклассовый разброс."/>
+                                            <MenuItem Header="Модель C — ближайшие образцы (k-NN)" Click="BtnCamTrainPixelModelC_Click" ToolTip="Классифицирует по ближайшим обучающим пикселям."/>
+                                        </MenuItem>
+                                        <Separator/>
                                         <MenuItem Header="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click"/>
                                     </MenuItem>
                                 </Menu>
