@@ -26,7 +26,8 @@ namespace ExpertNormCAD.Engines
             if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
                 return (false, string.Empty, "Папка выезда GoPro / Insta360 не найдена.");
 
-            onProgress?.Invoke("Поиск панорам 360° в папке выезда и фильтрация по одному дню...");
+            int gpsTracksLoaded = LoadExternalGpsTracksFromFolder(folder);
+            onProgress?.Invoke($"Поиск панорам 360° (GPX/CSV загружено: {gpsTracksLoaded}) и фильтрация по одному дню...");
 
             var sourcePaths = Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly)
                 .Where(f =>
