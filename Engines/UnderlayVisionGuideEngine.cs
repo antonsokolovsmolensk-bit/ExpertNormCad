@@ -1168,10 +1168,8 @@ namespace ExpertNormCAD.Engines
             if (!double.IsFinite(spanE) || !double.IsFinite(spanN) || spanE <= 0 || spanN <= 0)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Этап 4 отменён: неверная геопривязка растра.");
 
-            // Контуры, которые оператор явно пометил как шум первого прохода,
-            // не должны повторно попадать в поиск растительности.
             var firstPass = project.CadEntities.Where(e =>
-                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
+                    string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
                 .Where(e =>
                     (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
                      string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
@@ -1186,20 +1184,29 @@ namespace ExpertNormCAD.Engines
             (double WX, double WY) PixelToMsk(double px, double py) =>
                 (minE + ((px + 0.5) / imgW) * spanE,
                  maxN - ((py + 0.5) / imgH) * spanN);
-            OpenCvSharp.Point[] ToPixels(CadPolylineEntity entity)
-            {
-                return entity.Points.Select(p => new OpenCvSharp.Point(
+            OpenCvSharp.Point[] ToPixels(CadPolylineEntity entity) =>
+                entity.Points.Select(p => new OpenCvSharp.Point(
                     Math.Clamp((int)Math.Round(((p.X - minE) / spanE) * imgW - 0.5), 0, imgW - 1),
                     Math.Clamp((int)Math.Round(((maxN - p.Y) / spanN) * imgH - 0.5), 0, imgH - 1)))
                     .ToArray();
-            }
 
             using var bgr = ConvertSkBitmapToMat(sourceRaster);
             if (bgr.Empty())
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Этап 4: не удалось декодировать исходный растр.");
 
-            // На маске учитываем только геометрию, подтверждённую на этапах 2 и 3.
-            // Она закрывает соответствующие пиксели от повторной классификации как зелени.
+            // Build one union of all first-pass regions. The previous implementation
+            // rescanned every contour's bounding box independently; thousands of overlapping
+            // boxes caused repeated pixel work and long runtimes. Each raster pixel is now
+            // tested once, regardless of how many first-pass fragments overlap it.
+            using var candidateDomainMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+            foreach (var sourceContour in firstPass)
+            {
+                var polygon = ToPixels(sourceContour);
+                if (polygon.Length >= 3)
+                    Cv2.FillPoly(candidateDomainMask, new[] { polygon }, Scalar.White);
+            }
+
+            // Accepted stage-2/3 geometry and explicitly accepted vegetation are protected.
             using var acceptedGeometryMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
             var acceptedGeometry = project.CadEntities.Where(e =>
                 e.Points.Count >= 2 &&
@@ -1211,12 +1218,12 @@ namespace ExpertNormCAD.Engines
                  (string.Equals(e.Material, vegetationMaterial, StringComparison.Ordinal) &&
                   string.Equals(e.BlockName, "RASTER_STAGE4_VEGETATION_ACCEPTED", StringComparison.Ordinal))))
                 .ToList();
+
             double pixelSizeM = Math.Max(spanE / imgW, spanN / imgH);
             foreach (var entity in acceptedGeometry)
             {
                 var geometryPixels = ToPixels(entity);
                 if (geometryPixels.Length < 2) continue;
-
                 bool isClosedPolygon = geometryPixels.Length >= 3 &&
                     Math.Abs(entity.Points[0].X - entity.Points[^1].X) <= Math.Max(0.02, pixelSizeM) &&
                     Math.Abs(entity.Points[0].Y - entity.Points[^1].Y) <= Math.Max(0.02, pixelSizeM);
@@ -1226,7 +1233,6 @@ namespace ExpertNormCAD.Engines
                 }
                 else
                 {
-                    // Линейные объекты тоже защищают свою полосу от повторной классификации как зелени.
                     double widthM = entity.CorridorWidthM > 0 ? entity.CorridorWidthM : 1.0;
                     int thicknessPx = Math.Clamp((int)Math.Round(widthM / Math.Max(0.05, pixelSizeM)), 1, 128);
                     Cv2.Polylines(acceptedGeometryMask, new[] { geometryPixels }, false,
@@ -1234,131 +1240,116 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            // Новые кандидаты сначала строятся отдельно. Старый временный результат
-            // заменяется только после успешного завершения анализа (без частичной потери данных).
-            var newCandidates = new List<CadPolylineEntity>();
-            int added = 0;
-            int evaluated = 0;
-            int skippedByOverlay = 0;
-            foreach (var sourceContour in firstPass)
+            using var residualMask = new Mat();
+            Cv2.Subtract(candidateDomainMask, acceptedGeometryMask, residualMask);
+            int residualPixels = Cv2.CountNonZero(residualMask);
+            if (residualPixels == 0)
             {
-                var polygon = ToPixels(sourceContour);
-                if (polygon.Length < 3) continue;
+                int removedTemporaryEmpty = project.CadEntities.RemoveAll(e =>
+                    string.Equals(e.BlockName, vegetationTempBlock, StringComparison.Ordinal));
+                if (removedTemporaryEmpty > 0) project.RebuildLayerStatesFromEntities();
+                return new UnderlayAnalysisResult(0, 0, firstPass.Count, 0,
+                    "Этап 4: вся площадь первого прохода уже закрыта подтверждённой геометрией; пиксели повторно не классифицировались.");
+            }
 
-                var bounds = Cv2.BoundingRect(polygon);
-                if (bounds.Width < 1 || bounds.Height < 1) continue;
-                var localPolygon = polygon.Select(p =>
-                    new OpenCvSharp.Point(p.X - bounds.X, p.Y - bounds.Y)).ToArray();
-
-                // Работаем только внутри рамки текущего контура: первый проход может
-                // содержать тысячи фрагментов, поэтому сканировать весь растр на каждый из них нельзя.
-                using var candidateMask = new Mat(bounds.Height, bounds.Width, MatType.CV_8UC1, Scalar.Black);
-                Cv2.FillPoly(candidateMask, new[] { localPolygon }, Scalar.White);
-                using var overlayRoi = new Mat(acceptedGeometryMask, bounds);
-                using var residualMask = new Mat();
-                Cv2.Subtract(candidateMask, overlayRoi, residualMask);
-
-                int residualPixels = Cv2.CountNonZero(residualMask);
-                if (residualPixels == 0) { skippedByOverlay++; continue; }
-
-                // Простая объяснимая цветовая эвристика BGR: зелёный канал заметно выше
-                // красного и синего. Это индикатор-кандидат, а не обученный классификатор.
-                using var rasterRoi = new Mat(bgr, bounds);
-                using var greenMask = new Mat(bounds.Height, bounds.Width, MatType.CV_8UC1, Scalar.Black);
-                int greenPixels = 0;
-                for (int y = 0; y < bounds.Height; y++)
+            // One raster-wide colour pass, not one nested pixel scan per contour.
+            using var greenMask = new Mat(imgH, imgW, MatType.CV_8UC1, Scalar.Black);
+            int greenPixels = 0;
+            for (int y = 0; y < imgH; y++)
+            {
+                for (int x = 0; x < imgW; x++)
                 {
-                    for (int x = 0; x < bounds.Width; x++)
+                    if (residualMask.At<byte>(y, x) == 0) continue;
+                    Vec3b pixel = bgr.At<Vec3b>(y, x);
+                    int blue = pixel.Item0;
+                    int green = pixel.Item1;
+                    int red = pixel.Item2;
+                    if (green >= 45 && green > red * 1.08 && green > blue * 1.03)
                     {
-                        if (residualMask.At<byte>(y, x) == 0) continue;
-                        Vec3b pixel = rasterRoi.At<Vec3b>(y, x);
-                        int blue = pixel.Item0;
-                        int green = pixel.Item1;
-                        int red = pixel.Item2;
-                        if (green >= 45 && green > red * 1.08 && green > blue * 1.03)
-                        {
-                            greenMask.Set(y, x, (byte)255);
-                            greenPixels++;
-                        }
+                        greenMask.Set(y, x, (byte)255);
+                        greenPixels++;
                     }
-                }
-
-                evaluated++;
-                double greenRatio = greenPixels / (double)residualPixels;
-                // Порог намеренно консервативный: сомнительные места остаются на ручную проверку.
-                if (greenPixels == 0 || greenRatio < 0.22) continue;
-
-                using var kernel = Cv2.GetStructuringElement(
-                    MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
-                Cv2.MorphologyEx(greenMask, greenMask, MorphTypes.Close, kernel);
-                Cv2.BitwiseAnd(greenMask, residualMask, greenMask);
-                Cv2.FindContours(greenMask, out OpenCvSharp.Point[][] greenContours, out _,
-                    RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-
-                foreach (var contour in greenContours)
-                {
-                    if (contour.Length < 3) continue;
-                    var approx = Cv2.ApproxPolyDP(contour, 1.0, true);
-                    if (approx.Length < 3) continue;
-
-                    var worldPoints = new List<Point2D>(approx.Length + 1);
-                    foreach (var pixel in approx)
-                    {
-                        var world = PixelToMsk(pixel.X + bounds.X, pixel.Y + bounds.Y);
-                        worldPoints.Add(new Point2D(world.WX, world.WY));
-                    }
-                    if (worldPoints.Count < 3) continue;
-
-                    List<Point2D> clean;
-                    try
-                    {
-                        clean = SmartGeometryEngine.UntangleSimplePolygon(
-                            SmartGeometryEngine.EnsureClosed(worldPoints)).ToList();
-                    }
-                    catch
-                    {
-                        clean = SmartGeometryEngine.EnsureClosed(worldPoints).ToList();
-                    }
-                    if (clean.Count < 4) continue;
-
-                    var candidate = new CadPolylineEntity
-                    {
-                        LayerName = vegetationLayer,
-                        NetworkType = "Вероятная растительность — проверить",
-                        Material = vegetationMaterial,
-                        BlockName = vegetationTempBlock,
-                        FieldSemantics =
-                            $"RASTER|STAGE=4|SOURCE=FIRST_PASS|GREEN_RATIO={greenRatio:F3}|GREEN_PIXELS={greenPixels}|RESIDUAL_PIXELS={residualPixels}|OVERLAY=STAGE2_STAGE3",
-                        WorkStatus = EngineeringWorkStatus.Existing,
-                        IsEngineeringNetwork = false,
-                        IsUserEdited = false,
-                        IsVisible = true
-                    };
-                    foreach (var point in clean)
-                    {
-                        candidate.Points.Add((point.X, point.Y));
-                    }
-                    newCandidates.Add(candidate);
-                    added++;
                 }
             }
 
-            // Commit результатов этапа 4 атомарно относительно списка CAD-сущностей.
+            double greenRatio = greenPixels / (double)residualPixels;
+            if (greenPixels == 0 || greenRatio < 0.22)
+            {
+                int removedTemporaryNoGreen = project.CadEntities.RemoveAll(e =>
+                    string.Equals(e.BlockName, vegetationTempBlock, StringComparison.Ordinal));
+                if (removedTemporaryNoGreen > 0) project.RebuildLayerStatesFromEntities();
+                string noGreenSummary = string.Format(
+                    "Этап 4: исходных контуров {0}; пикселей в разрешённой области {1:N0}; зелёных пикселей {2:N0} ({3:P1}). Порог кандидата не достигнут; временные результаты очищены, исходные данные сохранены.",
+                    firstPass.Count, residualPixels, greenPixels, greenRatio);
+                SessionBlackBoxLogger.Log("Машинное зрение", noGreenSummary);
+                return new UnderlayAnalysisResult(0, 0, 1, 0, noGreenSummary);
+            }
+
+            using var kernel = Cv2.GetStructuringElement(
+                MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
+            Cv2.MorphologyEx(greenMask, greenMask, MorphTypes.Close, kernel);
+            Cv2.BitwiseAnd(greenMask, residualMask, greenMask);
+            Cv2.FindContours(greenMask, out OpenCvSharp.Point[][] greenContours, out _,
+                RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+
+            var newCandidates = new List<CadPolylineEntity>();
+            foreach (var contour in greenContours)
+            {
+                if (contour.Length < 3) continue;
+                var approx = Cv2.ApproxPolyDP(contour, 1.0, true);
+                if (approx.Length < 3) continue;
+
+                var worldPoints = new List<Point2D>(approx.Length + 1);
+                foreach (var pixel in approx)
+                {
+                    var world = PixelToMsk(pixel.X, pixel.Y);
+                    worldPoints.Add(new Point2D(world.WX, world.WY));
+                }
+                if (worldPoints.Count < 3) continue;
+
+                List<Point2D> clean;
+                try
+                {
+                    clean = SmartGeometryEngine.UntangleSimplePolygon(
+                        SmartGeometryEngine.EnsureClosed(worldPoints)).ToList();
+                }
+                catch
+                {
+                    clean = SmartGeometryEngine.EnsureClosed(worldPoints).ToList();
+                }
+                if (clean.Count < 4) continue;
+
+                var candidate = new CadPolylineEntity
+                {
+                    LayerName = vegetationLayer,
+                    NetworkType = "Вероятная растительность — проверить",
+                    Material = vegetationMaterial,
+                    BlockName = vegetationTempBlock,
+                    FieldSemantics = string.Format(
+                        "RASTER|STAGE=4|SOURCE=FIRST_PASS|GREEN_RATIO={0:F3}|GREEN_PIXELS={1}|RESIDUAL_PIXELS={2}|OVERLAY=STAGE2_STAGE3",
+                        greenRatio, greenPixels, residualPixels),
+                    WorkStatus = EngineeringWorkStatus.Existing,
+                    IsEngineeringNetwork = false,
+                    IsUserEdited = false,
+                    IsVisible = true
+                };
+                foreach (var point in clean)
+                    candidate.Points.Add((point.X, point.Y));
+                newCandidates.Add(candidate);
+            }
+
+            // Replace only temporary stage-4 candidates after the full analysis succeeds.
             int removedTemporary = project.CadEntities.RemoveAll(e =>
                 string.Equals(e.BlockName, vegetationTempBlock, StringComparison.Ordinal));
             project.CadEntities.AddRange(newCandidates);
-            if (added > 0 || removedTemporary > 0)
+            if (newCandidates.Count > 0 || removedTemporary > 0)
                 project.RebuildLayerStatesFromEntities();
 
-            string summary =
-                $"Этап 4: создано кандидатов вероятной растительности {added}; " +
-                $"контуров первого прохода проверено {firstPass.Count}; " +
-                $"областей без достаточной остаточной площади после наложения этапов 2/3: {skippedByOverlay}; " +
-                $"пиксельных областей оценено {evaluated}. " +
-                "Классификация основана на цветовой эвристике зелёного канала и требует проверки оператором; " +
-                "исходные контуры и принятая геометрия сохранены.";
+            string summary = string.Format(
+                "Этап 4: создано кандидатов вероятной растительности {0}; контуров первого прохода объединено {1}; пикселей разрешённой области {2:N0}; зелёных пикселей {3:N0} ({4:P1}); связных областей после объединённого анализа {5}. Обработка выполнена одним проходом по растру; цветовая эвристика по-прежнему требует проверки оператором.",
+                newCandidates.Count, firstPass.Count, residualPixels, greenPixels, greenRatio, greenContours.Length);
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
-            return new UnderlayAnalysisResult(added, 0, evaluated, 0, summary);
+            return new UnderlayAnalysisResult(newCandidates.Count, 0, 1, 0, summary);
         }
 
         public static int ConfirmStage4VegetationCandidates(
