@@ -229,9 +229,9 @@ namespace ExpertNormCAD.Engines
 
                 string? format = null;
                 bool inVertex = false;
-                bool hasX = false, hasY = false, hasZ = false;
+                bool hasX = false, hasY = false, hasZ = false;\n                bool hasRed = false, hasGreen = false, hasBlue = false;
                 using var stream = File.OpenRead(plyPath);
-                using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+                using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
 
                 string? line;
                 bool headerEnded = false;
@@ -253,7 +253,7 @@ namespace ExpertNormCAD.Engines
                         hasX |= parts[^1] == "x";
                         hasY |= parts[^1] == "y";
                         hasZ |= parts[^1] == "z";
-                        hasRgb |= parts[^1] is "red" or "green" or "blue" or "r" or "g" or "b";
+                        hasRed |= parts[^1] is "red" or "r";\n                        hasGreen |= parts[^1] is "green" or "g";\n                        hasBlue |= parts[^1] is "blue" or "b";
                     }
                     else if (parts[0] == "end_header")
                     {
@@ -267,7 +267,7 @@ namespace ExpertNormCAD.Engines
                     throw new InvalidDataException("Неподдерживаемый формат: " + (format ?? "не указан"));
                 if (vertexCount < 1) throw new InvalidDataException("В облаке нет вершин.");
                 if (!hasX || !hasY || !hasZ) throw new InvalidDataException("Вершины не содержат x/y/z.");
-                if (info.Length <= stream.Position) throw new InvalidDataException("После заголовка нет данных вершин.");
+                hasRgb = hasRed && hasGreen && hasBlue;\n                if (info.Length <= 128) throw new InvalidDataException("После заголовка нет данных вершин.");
 
                 return true;
             }
