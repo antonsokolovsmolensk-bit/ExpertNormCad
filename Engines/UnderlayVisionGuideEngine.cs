@@ -503,6 +503,7 @@ namespace ExpertNormCAD.Engines
             int added = 0;
             int archived = 0;
             int matchedSurveyPoints = 0;
+            var nonGreenClusterIds = new HashSet<int>();
             int contoursSeen = 0;
             int smallContoursFiltered = 0;
             double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
@@ -533,6 +534,7 @@ namespace ExpertNormCAD.Engines
                 bool belongsToSelectedPass = pass == RasterVectorizationPass.GreenAreas
                     ? isGreenCluster
                     : !isGreenCluster;
+                if (!isGreenCluster) nonGreenClusterIds.Add(clusterId);
 
                 // Прозрачные швы мозаики исключаем до и после морфологии:
                 // закрытие не должно превращать пустой участок между тайлами в чёрный объект.
@@ -652,6 +654,13 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            RasterSemanticCandidateEngine.Result semantic = pass == RasterVectorizationPass.NonGreenContours
+                ? RasterSemanticCandidateEngine.AddCandidates(
+                    labelsFull, clusterCount, PixelToMsk, project, stageId: 1, allowedClusterIds: nonGreenClusterIds)
+                : new RasterSemanticCandidateEngine.Result(0, 0, 0, 0);
+            int semanticAdded = semantic.Roads + semantic.Roofs + semantic.LargeAreas;
+            added += semanticAdded;
+
             if (added > 0 || archived > 0) project.RebuildLayerStatesFromEntities();
 
             string passTitle = pass == RasterVectorizationPass.GreenAreas
@@ -660,6 +669,7 @@ namespace ExpertNormCAD.Engines
             string summary =
                 $"Проход «{passTitle}»: растр {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
                 $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; " +
+                $"семантических гипотез: дороги {semantic.Roads}, крыши {semantic.Roofs}, крупные площади {semantic.LargeAreas}; " +
                 $"привязано вершин к полевым точкам {matchedSurveyPoints}; " +
                 $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}; " +
                 $"микрофрагментов менее 0,25 м² пропущено {smallContoursFiltered}; прозрачных пикселей мозаики исключено {transparentPixels}.";
