@@ -41,8 +41,8 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public static partial class GroundMediaEngine
     {
-        private static readonly string[] VideoExtensions = { ".mp4", ".360", ".insp", ".lrv" };
-        private static readonly string[] PhotoExtensions = { ".jpg", ".jpeg", ".png", ".webp" };
+        private static readonly string[] VideoExtensions = { ".mp4", ".360", ".lrv" };
+        private static readonly string[] PhotoExtensions = { ".jpg", ".jpeg", ".insp", ".png", ".webp" };
 
         public static List<GroundSession> Sessions { get; } = new List<GroundSession>();
 
@@ -52,14 +52,17 @@ namespace ExpertNormCAD.Engines
             if (string.Equals(item.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            if (string.Equals(item.MediaType, "GoPro", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(item.MediaType, "Insta360", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(item.MediaType, "Insta360", StringComparison.OrdinalIgnoreCase))
                 return true;
 
             string low = (item.FilePath ?? string.Empty).ToLowerInvariant();
+            string fileName = Path.GetFileName(low);
             if (low.Contains("gopro") || low.Contains("insta") || low.Contains("360") ||
                 low.Contains("gsbu") || low.Contains("hero") || low.Contains("обход") ||
-                low.Contains("колод") || low.Contains("колоде"))
+                low.Contains("колод") || low.Contains("колоде") ||
+                low.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                fileName.StartsWith("gopr", StringComparison.OrdinalIgnoreCase) ||
+                fileName.StartsWith("gp01", StringComparison.OrdinalIgnoreCase))
                 return true;
 
             string ext = Path.GetExtension(low);
