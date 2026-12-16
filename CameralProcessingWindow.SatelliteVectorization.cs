@@ -434,7 +434,7 @@ namespace ExpertNormCAD
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
                     " На карте показаны крупные семантические гипотезы; исходные цветовые фрагменты скрыты и доступны переключателем этапа 2.";
                 RefreshSatelliteCamScene();
-                if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamReviewQueue, "Второй проход создал цветовые фрагменты. Откройте очередь и выберите контур для ручной проверки.", TxtCamSatelliteGuide);
+                // Не отправляем пользователя в ручную очередь сырых цветовых фрагментов.
             }
             catch (Exception ex)
             {
