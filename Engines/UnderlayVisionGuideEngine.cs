@@ -887,12 +887,16 @@ namespace ExpertNormCAD.Engines
                 if (!part.StartsWith("GREEN_RATIO=", StringComparison.OrdinalIgnoreCase))
                     continue;
                 string raw = part.Substring("GREEN_RATIO=".Length);
-                if (double.TryParse(raw,
-                    System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out double ratio))
-                    return ratio >= 0.35;
-                return false;
+                bool parsed =
+                    double.TryParse(raw,
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.CurrentCulture,
+                        out double ratio) ||
+                    double.TryParse(raw,
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out ratio);
+                return parsed && ratio >= 0.35;
             }
 
             // Compatibility with older saved projects that predate GREEN_RATIO metadata.
