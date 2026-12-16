@@ -1176,7 +1176,7 @@ namespace ExpertNormCAD.Engines
             // семантический отбор крупных дорожных/кровельных областей прямо по карте пикселей.
             // Это не создаёт CAD-объект на каждый цветовой фрагмент.
             var semantic = RasterSemanticCandidateEngine.AddCandidates(
-                labelsFull, clusterCount, PixelToMsk, project, stageId: 2);
+                labelsFull, clusterCount, PixelToMsk, project, stageId: 2, excludedMask: exclusionMask);
             int semanticCount = semantic.Roads + semantic.Roofs + semantic.LargeAreas;
 
             if (added > 0 || semanticCount > 0) project.RebuildLayerStatesFromEntities();
