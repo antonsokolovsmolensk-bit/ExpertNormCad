@@ -172,6 +172,79 @@ namespace ExpertNormCAD.Engines
                     : route[i].PoseHeadingDeg;
             }
 
+            // Основной путь: отдельная наземная фотограмметрия COLMAP.
+            // Четыре перспективных сектора каждой 360° панорамы дают перекрывающиеся pinhole-кадры.
+            string colmapExe = AppSettingsManager.Current.PhotogrammetryExePath;
+            if (string.IsNullOrWhiteSpace(colmapExe) || !File.Exists(colmapExe))
+                return (false, null, "Для плотной реконструкции GoPro укажите COLMAP.bat в Настройках. " +
+                    "Упрощённая плоская склейка не будет выдана за полноценную 3D-реконструкцию.");
+
+            string colmapRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                "ExpertNormCAD_GoPro_COLMAP",
+                $"session_{targetDay:yyyyMMdd}_{DateTime.Now:HHmmss}");
+            string colmapImages = Path.Combine(colmapRoot, "images");
+            string colmapSparse = Path.Combine(colmapRoot, "sparse");
+            string colmapTxt = Path.Combine(colmapRoot, "sparse_txt");
+            string colmapDb = Path.Combine(colmapRoot, "database.db");
+            Directory.CreateDirectory(colmapImages);
+            Directory.CreateDirectory(colmapSparse);
+            Directory.CreateDirectory(colmapTxt);
+
+            var colmapCameraPriors = new Hashtable();
+            int colmapImageIndex = 0;
+            const int sectorWidth = 1280;
+            const int sectorHeight = 960;
+            const double sectorFovDeg = 90.0;
+            const double sectorPitchDeg = -15.0;
+            const double assumedCameraHeightM = 2.15;
+
+            for (int i = 0; i < route.Count; i++)
+            {
+                if (_cancelRequested) return (false, null, "Реконструкция GoPro отменена.");
+                var frame = route[i];
+                onProgress?.Invoke($"Подготовка COLMAP-кадров {i + 1}/{route.Count}: {frame.FileName}");
+                using var panorama = Cv2.ImRead(frame.FilePath, ImreadModes.Color);
+                if (panorama.Empty())
+                    return (false, null, $"Не удалось декодировать исходную панораму: {frame.FileName}");
+
+                foreach (double sectorOffset in new[] { 0.0, 90.0, 180.0, 270.0 })
+                {
+                    using var view = SliceEquirectToPinhole(
+                        panorama, (headings[i] + sectorOffset) % 360.0,
+                        sectorPitchDeg, sectorFovDeg, sectorWidth, sectorHeight);
+                    string imageName = $"p_{i + 1:D4}_s{(int)sectorOffset:D3}.jpg";
+                    string imagePath = Path.Combine(colmapImages, imageName);
+                    if (!Cv2.ImWrite(imagePath, view))
+                        return (false, null, $"Не удалось сохранить подготовленный кадр COLMAP: {imageName}");
+
+                    colmapCameraPriors[imageName] = new GroundCamMeta
+                    {
+                        FileName = imageName,
+                        MskE = frame.MskE + shiftE,
+                        MskN = frame.MskN + shiftN,
+                        Alt = assumedCameraHeightM,
+                        YawDeg = (headings[i] + sectorOffset) % 360.0,
+                        IsPanoSlice = true
+                    };
+                    colmapImageIndex++;
+                }
+            }
+
+            if (colmapImageIndex < 8)
+                return (false, null, "Для COLMAP подготовлено слишком мало перспективных кадров.");
+
+            var colmapResult = RunGroundColmapAndBakeOrtho(
+                colmapExe, colmapRoot, colmapImages, colmapSparse, colmapTxt,
+                colmapDb, colmapCameraPriors, targetDay, route.Count, project, onProgress);
+            if (!colmapResult.Success)
+                return colmapResult;
+
+            return (true, colmapResult.Ortho,
+                colmapResult.Message + "\n\nПлотное облако: " + LastDenseCloudPath);
+
+            // Legacy planar feathering implementation remains below only as historical
+            // reference during rollout; it is intentionally not used as a fallback.
             const double cameraMountOffsetRad = 0.0;
             const double halfAcrossM = 9.5;  // ширина полосы 19 м (дорога + тротуары + колодцы)
             const double halfAlongM = 5.5;   // продольный захват 11 м для плотного перекрытия
@@ -998,12 +1071,3 @@ namespace ExpertNormCAD.Engines
             File.WriteAllLines(Path.ChangeExtension(pngPath, ".pgw"), new[]
             {
                 pxSize.ToString(CultureInfo.InvariantCulture), "0.0", "0.0",
-                (-pxSize).ToString(CultureInfo.InvariantCulture),
-                minE.ToString(CultureInfo.InvariantCulture),
-                maxN.ToString(CultureInfo.InvariantCulture)
-            });
-
-            orthoBmp.Dispose();
-
-            var layer = GeoAndRasterEngine.LoadOrthophotoWithWorldFile(pngPath);
-            if (layer != null)
