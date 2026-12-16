@@ -164,7 +164,10 @@ namespace ExpertNormCAD.Engines
                 using var codec = SKCodec.Create(item.FilePath);
                 if (codec == null) return false;
                 int w = codec.Info.Width, h = codec.Info.Height;
-                return h > 0 && (double)w / h >= 1.85;
+                double ratio = h > 0 ? (double)w / h : 0.0;
+                // 16:9 широкоугольное фото (1.78) не должно автоматически становиться сферой.
+                // Для JPEG используем узкий допуск 2:1; .insp/.360 распознаются по расширению выше.
+                return ratio >= 1.95 && ratio <= 2.05;
             }
             catch
             {
