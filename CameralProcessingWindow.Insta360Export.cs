@@ -164,6 +164,7 @@ namespace ExpertNormCAD
                 btnRun.IsEnabled = false;
                 int processed = 0;
                 var bag = new ConcurrentBag<string>();
+                var failures = new ConcurrentBag<string>();
                 IProgress<string> uiProgress = new Progress<string>(msg => txtProgress.Text = msg);
 
                 await Task.Run(() =>
@@ -178,7 +179,10 @@ namespace ExpertNormCAD
                                 string outJpg = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(src, outDir, asGoPro);
                                 bag.Add(outJpg);
                             }
-                            catch { }
+                            catch (Exception ex)
+                            {
+                                failures.Add($"{Path.GetFileName(src)}: {ex.GetType().Name}: {ex.Message}");
+                            }
 
                             int cur = System.Threading.Interlocked.Increment(ref processed);
                             uiProgress.Report($"Перекодировано {cur} из {selectedInputs.Count}...");
@@ -187,8 +191,17 @@ namespace ExpertNormCAD
 
                 var exportedFiles = bag.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
                 btnRun.IsEnabled = true;
-                txtProgress.Text = $"Готово! Сконвертировано панорам: {exportedFiles.Count} из {selectedInputs.Count}.";
-                TxtCameralStatus.Text = $"Конвертация 360°: сохранено {exportedFiles.Count} панорам формата GoPro в {outDir}";
+                txtProgress.Text = $"Готово! Сконвертировано панорам: {exportedFiles.Count} из {selectedInputs.Count}; ошибок: {failures.Count}.";
+                TxtCameralStatus.Text = $"Конвертация 360°: сохранено {exportedFiles.Count} из {selectedInputs.Count}; ошибок {failures.Count}. Папка: {outDir}";
+                if (!failures.IsEmpty)
+                {
+                    string details = string.Join("\n", failures.Take(12));
+                    MessageBox.Show(
+                        $"Не удалось обработать {failures.Count} файлов. Первые ошибки:\n\n{details}",
+                        "Ошибки конвертации Insta360",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
 
                 if (exportedFiles.Count > 0 && chkOpenAfter.IsChecked == true)
                 {
