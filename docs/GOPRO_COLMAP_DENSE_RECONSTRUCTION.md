@@ -285,3 +285,18 @@ DensifyPointCloud <openmvs-workspace>/scene.mvs --cuda-device -2
 - OpenMVS releases (Windows x64, CUDA и без CUDA): https://github.com/cdcseacave/openMVS/releases
 - OpenMVS license: https://github.com/cdcseacave/openMVS/blob/develop/LICENSE
 - GNU GPLv3/AGPLv3 private use and conveyance principles: https://www.gnu.org/licenses/gpl3-final-rationale.pdf
+
+
+### Подтверждённый Windows CPU runtime OpenMVS — 2026-12-16
+
+Для машины без NVIDIA использовать официальный стабильный пакет OpenMVS v2.4.0 **без CUDA**:
+- файл: `OpenMVS_Windows_x64.zip`;
+- ссылка: https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip;
+- SHA-256: `0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167`;
+- размер: 22,363,227 bytes.
+
+В Windows CI run #835 добавлен и успешно пройден smoke-test этого официального архива: скачивание, проверка SHA-256, распаковка, запуск `InterfaceCOLMAP.exe` и `DensifyPointCloud.exe` на Windows runner. В том же run успешно завершились Restore, Build standard edition и Publish standard edition. Отдельно run #832 также ранее подтвердил сборку основной программы после исправления компиляционных ошибок.
+
+**Что это доказывает:** официальный CPU-only пакет корректно загружается и оба требуемых CLI процесса стартуют в Windows без CUDA. **Чего это не доказывает:** реальный CPU PatchMatch/SGM прогон на GoPro/Insta360 серии, качество облака, геопривязку и отрисовку именно на пользовательском Ryzen ноутбуке. Для этого нужен локальный smoke-test на пользовательских кадрах.
+
+Пакет не копируется в публичный установщик ExpertNormCAD: CI скачивает его временно только для проверки. Для частного рабочего компьютера распаковать архив и в Настройках указать каталог с `InterfaceCOLMAP.exe` и `DensifyPointCloud.exe`; поиск также проверяет стандартные папки и PATH.
