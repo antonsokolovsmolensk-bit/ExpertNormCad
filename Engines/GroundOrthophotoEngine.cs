@@ -93,10 +93,37 @@ namespace ExpertNormCAD.Engines
                 })
                 .ToList();
 
+            // .insp — это исходник Insta360 (dual-fisheye), а не готовая equirectangular-сфера.
+            // Конвертируем в отдельный кэш, исходные файлы не трогаем.
+            var preparedPaths = new List<string>();
+            foreach (var sourcePath in candidatePaths)
+            {
+                if (Path.GetExtension(sourcePath).Equals(".insp", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ConvertedInsta360", Path.GetFileName(sessionFolder));
+                        string converted = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(sourcePath, cacheDir, true);
+                        preparedPaths.Add(converted);
+                        SessionBlackBoxLogger.Log("GoPro", $"Insta360 .insp преобразован в equirectangular JPG: {Path.GetFileName(converted)}");
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", $"Ошибка преобразования Insta360 {Path.GetFileName(sourcePath)}: {ex.Message}");
+                    }
+                }
+                else
+                {
+                    preparedPaths.Add(sourcePath);
+                }
+            }
+            candidatePaths = preparedPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
             var allFiles = new List<GroundPanoramaFrame>();
             foreach (var f in candidatePaths)
             {
                 if (panoLookup.TryGetValue(f, out var existingPano) &&
+                    existingPano.IsEquirectangular360 &&
                     Math.Abs(existingPano.MskE) > 1000 && Math.Abs(existingPano.MskN) > 1000)
                 {
                     allFiles.Add(new GroundPanoramaFrame
@@ -113,6 +140,7 @@ namespace ExpertNormCAD.Engines
                 }
 
                 if (loadedLookup.TryGetValue(f, out var loadedItem) &&
+                    GroundMediaEngine.IsPanoramaFile(loadedItem) &&
                     Math.Abs(loadedItem.MskX + shiftE) > 1000 && Math.Abs(loadedItem.MskY + shiftN) > 1000)
                 {
                     allFiles.Add(new GroundPanoramaFrame
