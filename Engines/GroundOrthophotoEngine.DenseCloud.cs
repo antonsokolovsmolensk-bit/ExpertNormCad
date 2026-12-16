@@ -18,7 +18,7 @@ namespace ExpertNormCAD.Engines
 
         private static (bool Ok, string Message) BuildDenseCloud(
             string exePath, string imgDir, string alignedSparseDir, string denseDir,
-            Action<string>? onProgress)
+            bool mapCoordinatesTrusted, Action<string>? onProgress)
         {
             LastDense3DPoints.Clear();
             LastDenseVertexCount = 0;
@@ -70,6 +70,18 @@ namespace ExpertNormCAD.Engines
                 return (false, parseMessage);
 
             LastDenseCloudPath = fusedPly;
+            if (!mapCoordinatesTrusted)
+            {
+                if (!TryReadPlyVertexCount(fusedPly, out long localCount, out string countError))
+                    return (false, countError);
+                LastDenseVertexCount = localCount;
+                return (true, $"Плотное локальное облако сохранено: {fusedPly}. Вершин: {localCount:N0}. " +
+                              "Геопривязка не подтверждена; точки не помещены в МСК-25.");
+            }
+
+            if (!TryLoadDensePlyForMap(fusedPly, out string parseMessage))
+                return (false, parseMessage);
+
             return (true,
                 $"Плотное облако сохранено: {fusedPly}. Вершин в PLY: {LastDenseVertexCount:N0}; " +
                 $"точек загружено для 3D-просмотра: {LastDense3DPoints.Count:N0}.");
@@ -80,6 +92,26 @@ namespace ExpertNormCAD.Engines
         /// В карту попадают только точки с координатами, похожими на метрическую МСК;
         /// локальная, ещё не привязанная модель остаётся в PLY и не маскируется под МСК-25.
         /// </summary>
+        private static bool TryReadPlyVertexCount(string plyPath, out long count, out string error)
+        {
+            count = 0; error = string.Empty;
+            try
+            {
+                using var reader = new BinaryReader(File.OpenRead(plyPath), System.Text.Encoding.ASCII);
+                string? line;
+                while ((line = ReadPlyHeaderLine(reader)) != null)
+                {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 3 && parts[0] == "element" && parts[1] == "vertex" &&
+                        long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out count)) continue;
+                    if (parts.Length > 0 && parts[0] == "end_header") break;
+                }
+                if (count < 1) throw new InvalidDataException("В PLY не найдено число вершин.");
+                return true;
+            }
+            catch (Exception ex) { error = "Не удалось прочитать заголовок dense PLY: " + ex.Message; return false; }
+        }
+
         private static bool TryLoadDensePlyForMap(string plyPath, out string message)
         {
             message = string.Empty;
