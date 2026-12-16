@@ -1260,3 +1260,15 @@ https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/pull/25
 После исправления критерия smoke-test run #835 завершился **success**: OpenMVS CPU-only v2.4.0 runtime smoke-test, сборка и публикация Standard edition, загрузка bootstrap artifact — все обязательные шаги завершились успешно. Текущий кодовый HEAD на момент run: `02eb63a158054ebb26eb50334d6310fb1230aa3f`. Это подтверждает Windows-компиляцию и запуск двух CPU-only OpenMVS CLI на CI, но не полноценную реконструкцию на реальных GoPro/Insta360 кадрах и не локальную проверку на Ryzen владельца.
 
 Ссылка на run: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/actions/runs/49717889047
+
+
+## 2026-12-16 — инструкция и ссылка OpenMVS CPU-only в настройках
+
+В ветке `feature/gopro-explicit-frame-geotie` расширен раздел общих настроек ExpertNormCAD: добавлена отдельная карточка **OpenMVS 2.4.0 — CPU-only для Windows x64**. В ней есть кнопка открытия официальной прямой загрузки `OpenMVS_Windows_x64.zip`, кнопка копирования SHA-256, инструкция распаковки и выбора каталога с `InterfaceCOLMAP.exe` и `DensifyPointCloud.exe`. Существующее поле `OpenMvsBinDirectory`, выбор папки и проверка GoPro/CUDA/CPU сохранены; путь записывается в `app_settings.json`.
+
+Официальный архив: https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip  
+SHA-256: `0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167`.
+
+**Как устанавливается:** пользователь скачивает ZIP по кнопке, распаковывает в постоянную папку, выбирает каталог с двумя EXE в настройках, запускает проверку backend и сохраняет настройки. Приложение пока не скачивает и не распаковывает пакет автоматически; OpenMVS не включён в установщик ExpertNormCAD.
+
+Коммиты ветки: UI — `d84da9e`; инструкция GoPro — `c287e95`. PR #25 остаётся Draft и не слит. Требуется Windows CI для нового HEAD, затем пользовательская проверка на реальной машине и полноценный dense прогон; прежний CI run #835 подтверждал только сборку и запуск CLI-бинарников.
