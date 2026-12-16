@@ -115,7 +115,7 @@ namespace ExpertNormCAD.Engines
 
             if (_cancelRequested) return (false, "Плотная реконструкция отменена.");
 
-            string openMvsOutput = Path.Combine(denseDir, "openmvs_cpu");
+            // Keep scene.mvs beside the undistorted images so OpenMVS relative image paths resolve reliably.\n            string openMvsOutput = denseDir;
             Directory.CreateDirectory(openMvsOutput);
             onProgress?.Invoke("OpenMVS CPU PatchMatch: импорт COLMAP и плотная реконструкция...");
 
