@@ -1190,3 +1190,16 @@ https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/pull/25
 - https://colmap.github.io/changelog.html
 
 Изменение требований записано; реализация CPU dense fallback ещё не выполнена.
+
+
+## 2026-12-16 — выбран CPU MVS backend для GoPro: OpenMVS (исследование и архитектурная фиксация)
+
+Проверена официальная документация OpenMVS. В отличие от COLMAP PatchMatch Stereo, OpenMVS имеет CPU PatchMatch, отдельный CPU SGM режим и официальный импорт COLMAP-сцен через InterfaceCOLMAP. Зафиксирован поток: COLMAP image_undistorter → InterfaceCOLMAP → DensifyPointCloud CPU → scene_dense.ply. Для CPU-only runtime предпочтительна сборка OpenMVS без CUDA; параметр `--cuda-device -2` должен быть проверен на фактической поставляемой версии. OpenMVS публикует Windows x64 сборки с CUDA и без неё.
+
+Ветка `feature/gopro-explicit-frame-geotie`, PR #25 (Draft, не сливать): документ `docs/GOPRO_COLMAP_DENSE_RECONSTRUCTION.md` дополнен отдельной архитектурой CPU dense backend, контрактом интеграции, критериями CPU smoke-test и обязательной проверкой лицензии.
+
+**Критический лицензионный вопрос:** OpenMVS заявляет GNU AGPL-3.0. Это не разрешает автоматически включать его в проприетарный установщик ExpertNormCAD. До распространения бинарников требуется юридическая проверка AGPL/способа распространения внешнего процесса и source obligations, либо отдельная коммерческая лицензия/альтернативный backend.
+
+**Статус:** backend выбран как технический кандидат на основании официальных источников; C# runner, обнаружение runtime, интеграция в выбор CPU/CUDA, упаковка, CI и фактический smoke-test пока не реализованы. CPU dense путь не объявлять готовым.
+
+Источники: https://github.com/cdcseacave/openMVS/blob/develop/docs/wiki/Usage.md ; https://github.com/cdcseacave/openMVS/blob/develop/docs/pipelines.md ; https://github.com/cdcseacave/openMVS/releases ; https://github.com/cdcseacave/openMVS/blob/develop/LICENSE
