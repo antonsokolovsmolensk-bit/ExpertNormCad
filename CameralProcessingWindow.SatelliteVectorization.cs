@@ -422,6 +422,8 @@ namespace ExpertNormCAD
                     () => UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
                         minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84));
                 if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
+                if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
+                ApplyCamSatelliteStageVisibility();
                 // Второй проход показывается сразу; первый остаётся скрытым, пока оператор сам не включит его.
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
                     " II проход показан. I проход остаётся скрытым, чтобы не загромождать карту; его можно включить отдельным флажком для сравнения.";
