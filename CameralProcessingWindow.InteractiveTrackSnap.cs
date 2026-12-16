@@ -77,7 +77,7 @@ namespace ExpertNormCAD
                 return;
             }
 
-            var groups = FieldMediaEngine.LoadedMedia
+            var groups = FieldMediaEngine.AllLoadedMedia
                 .Where(m => File.Exists(m.FilePath))
                 .GroupBy(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new
@@ -610,6 +610,13 @@ namespace ExpertNormCAD
                 File.WriteAllText(tempPath, json);
                 File.Move(tempPath, sidecarPath, true);
                 savedRecords = cacheRecords.Count;
+                foreach (var item in batch)
+                {
+                    if (item == null || string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath)) continue;
+                    item.HasCoordinates = true;
+                    FieldMediaEngine.LoadedUnlocatedMedia.Remove(item);
+                    if (!FieldMediaEngine.LoadedMedia.Contains(item)) FieldMediaEngine.LoadedMedia.Add(item);
+                }
             }
             catch
             {
