@@ -45,6 +45,7 @@ namespace ExpertNormCAD.Engines
             "admin_tablets_catalog.json");
 
         public static TabletsCatalog? CurrentCatalog { get; private set; } = LoadCatalog();
+        public static string LastLoadDiagnostics { get; private set; } = "Планшеты ещё не загружались.";
 
         public static TabletsCatalog? LoadCatalog()
         {
@@ -303,10 +304,16 @@ namespace ExpertNormCAD.Engines
             }
 
             matched = matched.Take(25).ToList(); // Не более 25 листов за один проход.
-            if (matched.Count == 0) return (0, 0);
+            if (matched.Count == 0)
+            {
+                LastLoadDiagnostics = "Совпадающих планшетов нет: ни исходная, ни альтернативная CRS-рамка не пересеклась с рамкой проекта.";
+                return (0, 0);
+            }
 
             project.CadEntities.RemoveAll(e => e.LayerName.StartsWith("[Планшет_Адм]"));
-            int totalAdded = 0;
+            int totalAdded = 0, missingPaths = 0, importErrors = 0, emptyImports = 0;
+            int transformedSheets = matched.Count(t => t.UseMskVladivostokTransform);
+            var errorSamples = new List<string>();
 
             for (int idx = 0; idx < matched.Count; idx++)
             {
@@ -314,12 +321,13 @@ namespace ExpertNormCAD.Engines
                 progress?.Report((idx + 1, matched.Count, tab.FileName));
                 // Диск мог сменить букву (F:\ → D:\ / E:\) — ищем актуальный путь
                 string? actualPath = ResolveActualTabletPath(tab.FilePath);
-                if (string.IsNullOrEmpty(actualPath)) continue;
+                if (string.IsNullOrEmpty(actualPath)) { missingPaths++; continue; }
 
                 try
                 {
                     var tempModel = new UnifiedProjectModel();
                     UniversalFileImporter.ImportFiles(new[] { actualPath }, tempModel);
+                    if (tempModel.CadEntities.Count == 0) emptyImports++;
 
                     foreach (var ent in tempModel.CadEntities)
                     {
@@ -355,8 +363,19 @@ namespace ExpertNormCAD.Engines
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    importErrors++;
+                    if (errorSamples.Count < 5)
+                        errorSamples.Add($"{tab.FileName}: {ex.GetType().Name}: {ex.Message}");
+                }
             }
+
+            LastLoadDiagnostics =
+                $"Планшеты: совпало листов {matched.Count}; добавлено сущностей {totalAdded}; " +
+                $"выбрано с преобразованием МСК Владивосток→МСК-25 {transformedSheets}; " +
+                $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}." +
+                (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
 
             return (matched.Count, totalAdded);
         }
