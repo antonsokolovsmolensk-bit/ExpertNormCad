@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using ExpertNormCAD.Shared;
 
 namespace ExpertNormCAD.Core
 {
@@ -87,66 +88,10 @@ namespace ExpertNormCAD.Core
         }
 
         /// <summary>Короткий код оборудования для передачи администратору.</summary>
-        public static string GetHardwareId()
-        {
-            try
-            {
-                using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
-                    @"SOFTWARE\Microsoft\Cryptography");
-                string machineGuid = key?.GetValue("MachineGuid")?.ToString() ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(machineGuid))
-                    machineGuid = Environment.MachineName;
-                byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(
-                    ProductId + "|" + machineGuid.Trim().ToUpperInvariant()));
-                return "ENC-" + Convert.ToHexString(hash.AsSpan(0, 12));
-            }
-            catch
-            {
-                return "ENC-UNAVAILABLE";
-            }
-        }
+        public static string GetHardwareId() => LicenseTokenValidator.GetHardwareId();
 
-        public static bool ValidateKey(string hwid, string? token)
-        {
-            if (string.IsNullOrWhiteSpace(hwid) || string.IsNullOrWhiteSpace(token))
-                return false;
-
-            try
-            {
-                string[] parts = token.Trim().Split('.');
-                if (parts.Length != 2) return false;
-
-                byte[] payloadBytes = FromBase64Url(parts[0]);
-                byte[] signature = FromBase64Url(parts[1]);
-                string publicKey = GetPublicKeyPem();
-                if (string.IsNullOrWhiteSpace(publicKey)) return false;
-
-                using ECDsa verifier = ECDsa.Create();
-                verifier.ImportFromPem(publicKey);
-                if (!verifier.VerifyData(payloadBytes, signature, HashAlgorithmName.SHA256,
-                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-                    return false;
-
-                LicensePayload? payload = JsonSerializer.Deserialize<LicensePayload>(payloadBytes);
-                if (payload == null ||
-                    !string.Equals(payload.Product, ProductId, StringComparison.Ordinal) ||
-                    !string.Equals(payload.HardwareId, hwid, StringComparison.OrdinalIgnoreCase) ||
-                    string.IsNullOrWhiteSpace(payload.LicenseId))
-                    return false;
-
-                DateTimeOffset now = DateTimeOffset.UtcNow;
-                if (payload.IssuedUtc > now.AddMinutes(10) || payload.ExpiresUtc <= now)
-                    return false;
-
-                // Пользовательские лицензии выдаются ровно на три календарных месяца.
-                DateTimeOffset expectedExpiry = payload.IssuedUtc.AddMonths(3);
-                return Math.Abs((payload.ExpiresUtc - expectedExpiry).TotalMinutes) <= 1;
-            }
-            catch
-            {
-                return false;
-            }
-        }
+        public static bool ValidateKey(string hwid, string? token) =>
+            LicenseTokenValidator.ValidateKey(hwid, token);
 
         private static string GetPublicKeyPem()
         {
