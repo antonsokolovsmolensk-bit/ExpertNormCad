@@ -150,6 +150,57 @@ namespace ExpertNormCAD.Engines
             return Sessions.Count;
         }
 
+        /// <summary>
+        /// Подхватывает GPX/CSV из папки выбранного наземного выезда до чтения координат кадров.
+        /// Треки заменяются по SourceFilePath, исходные файлы не изменяются.
+        /// </summary>
+        public static int LoadExternalGpsTracksFromFolder(string folder, bool recursive = true)
+        {
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                return 0;
+
+            int loaded = 0;
+            try
+            {
+                var files = Directory.EnumerateFiles(folder, "*.*",
+                    recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
+                    .Where(f => f.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase) ||
+                                f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                foreach (string path in files)
+                {
+                    try
+                    {
+                        var track = path.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase)
+                            ? ParseGpxTrack(path)
+                            : ParseCsvTrack(path);
+                        if (track == null || track.Samples.Count < 2)
+                        {
+                            SessionBlackBoxLogger.Log("GoPro", $"GPS-трек {Path.GetFileName(path)} не прочитан или содержит меньше двух точек.");
+                            continue;
+                        }
+
+                        Tracks.RemoveAll(t => string.Equals(t.SourceFilePath, track.SourceFilePath, StringComparison.OrdinalIgnoreCase));
+                        Tracks.Add(track);
+                        loaded++;
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", $"Ошибка чтения GPS-трека {Path.GetFileName(path)}: {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.Log("GoPro", $"Не удалось просканировать GPS-треки в {folder}: {ex.Message}");
+            }
+
+            if (loaded > 0)
+                SessionBlackBoxLogger.Log("GoPro", $"Из папки выезда загружено GPS-треков GPX/CSV: {loaded}.");
+            return loaded;
+        }
+
         /// <summary>Панорама — по расширению или по соотношению сторон 2:1 (equirect).</summary>
         public static bool IsPanoramaFile(FieldMediaItem item)
         {
