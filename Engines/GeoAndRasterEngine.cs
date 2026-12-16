@@ -1653,9 +1653,10 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 }
             }
 
-            // 2. Если ортофото нет — берём пиксель из спутниковых тайлов с учётом сдвига провайдера
-            var (shiftE, shiftN) = GetCurrentProviderShift();
-            var (lat, lon) = Msk25ToWgs84(cadX - shiftE, cadY - shiftN);
+            // 2. Если ортофото нет — берём пиксель из спутниковых тайлов.
+            // Msk25ToWgs84 сам применяет пользовательский и провайдерский сдвиги.
+            // Повторное вычитание сдвига здесь смещало выборку спутникового пикселя дважды.
+            var (lat, lon) = Msk25ToWgs84(cadX, cadY);
             if (double.IsNaN(lat) || lat < -85 || lat > 85) return null;
 
             var tileStore = new SatelliteTileStore(TileCacheFolder);
