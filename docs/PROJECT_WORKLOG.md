@@ -1384,3 +1384,12 @@ CI: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/actions/runs/49729
 - Реальный dense прогон на Ryzen, время/память, PLY и проверка движущихся объектов остаются непроверенными.
 
 **Граница доказательств:** GPS-less импорт и sidecar flow изменены в коде; прежняя ревизия прошла CI, последние правки ещё не получили отдельной сборки; пользовательский тест не выполнен. GoPro CPU cancellation добавлена; CI run #842 выполняется; реальная реконструкция не выполнена.
+
+
+## 2026-12-16 — результат CI #842 и актуальные статусы двух приоритетов
+
+- **PR #25 / GoPro CPU dense:** CI run #842 завершился `success` для HEAD `1169e99e029b72b12b5c0cffa3af0b1645d4d6f9`. Restore, Build и Publish Standard edition прошли; smoke-test OpenMVS CPU-only runtime прошёл. Шаг `Upload downloadable packages` пропущен — новая downloadable-сборка не публиковалась. PR #25 остаётся Draft и не слит.
+- Run #842: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/actions/runs/49730131534
+- **PR #28 / GPS-less:** актуальный HEAD `f9e23ee07954d01b4e085465ab5bbc6771e6d1b0`, Draft, не слит. CI #840 успешно собрал предыдущий HEAD `ab3ec0ff1c937e7a7d961a8cc126abbf9f84de66`; последние правки после него ещё не имеют отдельной CI-приёмки. Не считать текущую последнюю ревизию полностью собранной до следующего CI.
+- Для GoPro подтверждены компиляция и запуск OpenMVS runtime, но не полный dense прогон на пользовательских снимках, не качество 3D-облака и не устойчивость к движущимся объектам.
+- Для GPS-less подтверждён только кодовый diff и CI предыдущей ревизии; реальный цикл sidecar на пользовательской серии ожидает проверки.
