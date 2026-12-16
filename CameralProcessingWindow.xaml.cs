@@ -1354,11 +1354,18 @@ namespace ExpertNormCAD
             int viewW = e.Info.Width, viewH = e.Info.Height;
             using var sharedPath = new SKPath();
 
-            // Тяжёлая подложка (спутник, ортофото, DXF, планшеты, съёмка) рисуется ТОЛЬКО в кэш
-            if (_sceneCacheDirty || _sceneCacheImage == null ||
-                _sceneCacheImage.Width != viewW || _sceneCacheImage.Height != viewH ||
-                Math.Abs(_cacheZoom - _zoom) > 1e-9 || Math.Abs(_cachePanX - _panX) > 0.01 || Math.Abs(_cachePanY - _panY) > 0.01 ||
-                _cacheEntityCount != _project.CadEntities.Count)
+            // При перетаскивании карты не перестраиваем всю тяжёлую сцену на каждом MouseMove.
+            // Показываем предыдущий кэш с временным экранным преобразованием; полный рендер
+            // выполняется один раз после отпускания кнопки мыши.
+            bool deferSceneRebuild = _isPanning && _sceneCacheImage != null &&
+                                     _sceneCacheImage.Width == viewW && _sceneCacheImage.Height == viewH;
+            bool sceneNeedsRebuild = _sceneCacheDirty || _sceneCacheImage == null ||
+                                     _sceneCacheImage.Width != viewW || _sceneCacheImage.Height != viewH ||
+                                     Math.Abs(_cacheZoom - _zoom) > 1e-9 ||
+                                     Math.Abs(_cachePanX - _panX) > 0.01 ||
+                                     Math.Abs(_cachePanY - _panY) > 0.01 ||
+                                     _cacheEntityCount != _project.CadEntities.Count;
+            if (sceneNeedsRebuild && !deferSceneRebuild)
             {
                 using var sceneSurface = SKSurface.Create(new SKImageInfo(viewW, viewH));
                 var bgCanvas = sceneSurface.Canvas;
@@ -1371,7 +1378,24 @@ namespace ExpertNormCAD
                 _sceneCacheDirty = false;
             }
 
-            if (_sceneCacheImage != null) canvas.DrawImage(_sceneCacheImage, 0, 0);
+            if (_sceneCacheImage != null)
+            {
+                if (deferSceneRebuild)
+                {
+                    float scale = (float)(_zoom / Math.Max(1e-9, _cacheZoom));
+                    float offsetX = _panX - (float)(_cachePanX * scale);
+                    float offsetY = _panY - (float)(_cachePanY * scale);
+                    canvas.Save();
+                    canvas.Translate(offsetX, offsetY);
+                    canvas.Scale(scale);
+                    canvas.DrawImage(_sceneCacheImage, 0, 0);
+                    canvas.Restore();
+                }
+                else
+                {
+                    canvas.DrawImage(_sceneCacheImage, 0, 0);
+                }
+            }
 
             // Поверх кэша рисуем ТОЛЬКО лёгкие интерактивные слои
             if (_draftPts.Count > 0)
