@@ -641,10 +641,13 @@ namespace ExpertNormCAD
                 return;
             }
 
+            int gpsTracksLoaded = GroundMediaEngine.LoadExternalGpsTracksFromFolder(chosenFolder);
             long beforeBytes = srcFiles.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
             int doneCount = 0;
             var bag = new System.Collections.Concurrent.ConcurrentBag<string>();
-            TxtCameralStatus.Text = $"Сжатие и конвертация 0 из {srcFiles.Count}...";
+            var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
+            var gpsWarnings = new System.Collections.Concurrent.ConcurrentBag<string>();
+            TxtCameralStatus.Text = $"Сжатие и конвертация 0 из {srcFiles.Count}... GPS-треков: {gpsTracksLoaded}";
 
             await Task.Run(() =>
             {
@@ -657,8 +660,13 @@ namespace ExpertNormCAD
                         {
                             string outJpg = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(src, outDir, embedXmp, maxW, quality);
                             bag.Add(outJpg);
+                            if (GroundMediaEngine.ReadPanoramaOrPhotoMetadata(outJpg, GroundMediaEngine.Tracks) == null)
+                                gpsWarnings.Add($"{Path.GetFileName(src)}: панорама создана без координат; геопривязанная сшивка её не использует.");
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            failures.Add($"{Path.GetFileName(src)}: {ex.GetType().Name}: {ex.Message}");
+                        }
 
                         int c = System.Threading.Interlocked.Increment(ref doneCount);
                         if (c % 5 == 0 || c == srcFiles.Count)
@@ -671,7 +679,16 @@ namespace ExpertNormCAD
             double mbBefore = beforeBytes / (1024.0 * 1024.0);
             double mbAfter = afterBytes / (1024.0 * 1024.0);
 
-            TxtCameralStatus.Text = $"Готово: {readyFiles.Count} панорам сохранено в {outDir} (было {mbBefore:F1} МБ → стало {mbAfter:F1} МБ)";
+            TxtCameralStatus.Text = $"Готово: {readyFiles.Count}/{srcFiles.Count}; ошибок {failures.Count}; без GPS {gpsWarnings.Count}; {mbBefore:F1} → {mbAfter:F1} МБ. Папка: {outDir}";
+            if (!failures.IsEmpty || !gpsWarnings.IsEmpty)
+            {
+                string details = string.Join("\n", failures.Take(8).Concat(gpsWarnings.Take(8)));
+                MessageBox.Show(
+                    $"GPS-треков загружено: {gpsTracksLoaded}. Ошибок конвертации: {failures.Count}. Панорам без GPS: {gpsWarnings.Count}.\n\n{details}",
+                    "Диагностика конвертации GoPro / Insta360",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
 
             if (readyFiles.Count > 0 && chkOpenInViewer.IsChecked == true)
             {
