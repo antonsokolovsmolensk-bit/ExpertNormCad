@@ -116,7 +116,7 @@ namespace ExpertNormCAD
             ProjectAndSyncEngine.ActiveObject = card;
             _project.ProjectName = $"[{card.Code}] {card.Name}";
             _onObjectOpenedOrUpdated?.Invoke(card);
-            RefreshUpdatesForCard(card);
+            await RefreshUpdatesForCardAsync(card);
             MessageBox.Show($"Активный объект переключён: [{card.Code}] {card.Name}.\nВсе вкладки (Сети, Дороги, ЖБК, ПИР, Камералка) привязаны к этому объекту.", "Реестр объектов");
         }
 
