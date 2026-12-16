@@ -576,12 +576,12 @@ namespace ExpertNormCAD.Engines
                 Cv2.BitwiseAnd(mask, greenPixels, greenInCluster);
                 double greenRatio = Cv2.CountNonZero(greenInCluster) / (double)clusterPixels;
                 bool isGreenCluster = greenRatio >= 0.35;
-                clusterDiagnostics.Add(
-                    $"C{clusterId}: L={clusterL:F1}, a={clusterA:F1}, b={centers.At<float>(clusterId, 2) - 128.0:F1}, " +
-                    $"HSVgreen={greenRatio:P1}, hint={clusterHint}, selected={(belongsToSelectedPass ? 1 : 0)}, px={clusterPixels}");
                 bool belongsToSelectedPass = pass == RasterVectorizationPass.GreenAreas
                     ? isGreenCluster
                     : !isGreenCluster;
+                clusterDiagnostics.Add(
+                    $"C{clusterId}: L={clusterL:F1}, a={clusterA:F1}, b={centers.At<float>(clusterId, 2) - 128.0:F1}, " +
+                    $"HSVgreen={greenRatio:P1}, hint={clusterHint}, selected={(belongsToSelectedPass ? 1 : 0)}, px={clusterPixels}");
                 if (!isGreenCluster) nonGreenClusterIds.Add(clusterId);
 
                 // Прозрачные швы мозаики исключаем до и после морфологии:
