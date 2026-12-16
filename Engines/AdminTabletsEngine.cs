@@ -24,6 +24,10 @@ namespace ExpertNormCAD.Engines
         public double MaxX_Msk25 { get; set; }
         public double MaxY_Msk25 { get; set; }
         public bool IsMskVladivostok { get; set; }
+        // New catalogs store source coordinates; CRS is selected against the active project bbox.
+        public bool BoundsAreRawCoordinates { get; set; }
+        // Set per load after comparing native and transformed bbox overlap with the project.
+        public bool UseMskVladivostokTransform { get; set; }
     }
 
     public sealed class TabletsCatalog
@@ -89,17 +93,11 @@ namespace ExpertNormCAD.Engines
                     if (bbox.HasValue)
                     {
                         var (minX, minY, maxX, maxY) = bbox.Value;
-                        // Если координаты в диапазоне МСК Владивосток (< 500 000), переводим рамку в МСК-25
-                        bool isMskVladik = Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0;
-                        if (isMskVladik)
-                        {
-                            var c1 = GeoAndRasterEngine.MskVladivostokToMsk25(minX, minY);
-                            var c2 = GeoAndRasterEngine.MskVladivostokToMsk25(maxX, maxY);
-                            minX = Math.Min(c1.CadX, c2.CadX);
-                            maxX = Math.Max(c1.CadX, c2.CadX);
-                            minY = Math.Min(c1.CadY, c2.CadY);
-                            maxY = Math.Max(c1.CadY, c2.CadY);
-                        }
+                        // Small coordinates are only a CRS candidate, not proof.
+                        // Keep the source bbox untouched; choose native vs transformed later
+                        // by comparing actual overlap with the current project's bbox.
+                        bool isMskVladikCandidate =
+                            Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0;
 
                         bag.Add(new TabletIndexEntry
                         {
@@ -109,7 +107,8 @@ namespace ExpertNormCAD.Engines
                             MinY_Msk25 = minY,
                             MaxX_Msk25 = maxX,
                             MaxY_Msk25 = maxY,
-                            IsMskVladivostok = isMskVladik
+                            IsMskVladivostok = isMskVladikCandidate,
+                            BoundsAreRawCoordinates = true
                         });
                     }
                 }
@@ -128,6 +127,15 @@ namespace ExpertNormCAD.Engines
             };
             SaveCatalog(catalog);
             return catalog;
+        }
+
+        private static double BboxIntersectionArea(
+            (double MinX, double MinY, double MaxX, double MaxY) a,
+            (double MinX, double MinY, double MaxX, double MaxY) b)
+        {
+            double width = Math.Max(0.0, Math.Min(a.MaxX, b.MaxX) - Math.Max(a.MinX, b.MinX));
+            double height = Math.Max(0.0, Math.Min(a.MaxY, b.MaxY) - Math.Max(a.MinY, b.MinY));
+            return width * height;
         }
 
         private static (double MinX, double MinY, double MaxX, double MaxY)? ExtractQuickBoundingBox(string file)
@@ -234,11 +242,62 @@ namespace ExpertNormCAD.Engines
             double pMinY = Math.Max(ys[iLow] - bufferMeters, cy - 1500.0);
             double pMaxY = Math.Min(ys[iHigh] + bufferMeters, cy + 1500.0);
 
-            var matched = CurrentCatalog.Entries
-                .Where(t => !(t.MaxX_Msk25 < pMinX || t.MinX_Msk25 > pMaxX || t.MaxY_Msk25 < pMinY || t.MinY_Msk25 > pMaxY))
-                .Take(25) // Жёсткий предохранитель: не более 25 листов за один проход
-                .ToList();
+            var matched = new List<TabletIndexEntry>();
+            foreach (var tab in CurrentCatalog.Entries)
+            {
+                double rawMinX = tab.MinX_Msk25, rawMinY = tab.MinY_Msk25;
+                double rawMaxX = tab.MaxX_Msk25, rawMaxY = tab.MaxY_Msk25;
 
+                // Старые каталоги сохраняли уже преобразованный bbox. Перечитываем
+                // исходную рамку файла, чтобы сравнить обе CRS в одной системе.
+                if (!tab.BoundsAreRawCoordinates)
+                {
+                    string? sourcePath = ResolveActualTabletPath(tab.FilePath);
+                    if (string.IsNullOrEmpty(sourcePath)) continue;
+                    var rawBounds = ExtractQuickBoundingBox(sourcePath);
+                    if (!rawBounds.HasValue) continue;
+                    (rawMinX, rawMinY, rawMaxX, rawMaxY) = rawBounds.Value;
+                }
+
+                bool useTransform = false;
+                var nativeBounds = (MinX: rawMinX, MinY: rawMinY, MaxX: rawMaxX, MaxY: rawMaxY);
+                var chosenBounds = nativeBounds;
+
+                if (tab.IsMskVladivostok ||
+                    Math.Max(Math.Abs(rawMinX), Math.Abs(rawMaxX)) < 500000.0)
+                {
+                    var corners = new[]
+                    {
+                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMinX, rawMinY),
+                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMinX, rawMaxY),
+                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMaxX, rawMinY),
+                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMaxX, rawMaxY)
+                    };
+                    var transformedBounds = (
+                        MinX: corners.Min(p => p.CadX), MinY: corners.Min(p => p.CadY),
+                        MaxX: corners.Max(p => p.CadX), MaxY: corners.Max(p => p.CadY));
+
+                    double nativeOverlap = BboxIntersectionArea(nativeBounds, (pMinX, pMinY, pMaxX, pMaxY));
+                    double transformedOverlap = BboxIntersectionArea(transformedBounds, (pMinX, pMinY, pMaxX, pMaxY));
+                    if (transformedOverlap > nativeOverlap)
+                    {
+                        chosenBounds = transformedBounds;
+                        useTransform = true;
+                    }
+                }
+
+                if (BboxIntersectionArea(chosenBounds, (pMinX, pMinY, pMaxX, pMaxY)) <= 0)
+                    continue;
+
+                tab.UseMskVladivostokTransform = useTransform;
+                tab.MinX_Msk25 = chosenBounds.MinX;
+                tab.MinY_Msk25 = chosenBounds.MinY;
+                tab.MaxX_Msk25 = chosenBounds.MaxX;
+                tab.MaxY_Msk25 = chosenBounds.MaxY;
+                matched.Add(tab);
+            }
+
+            matched = matched.Take(25).ToList(); // Не более 25 листов за один проход.
             if (matched.Count == 0) return (0, 0);
 
             project.CadEntities.RemoveAll(e => e.LayerName.StartsWith("[Планшет_Адм]"));
@@ -265,18 +324,18 @@ namespace ExpertNormCAD.Engines
                         {
                             double px = ent.Points[i].X;
                             double py = ent.Points[i].Y;
-                            if (tab.IsMskVladivostok)
+                            if (tab.UseMskVladivostokTransform)
                                 (px, py) = GeoAndRasterEngine.MskVladivostokToMsk25(px, py);
 
-                            if (px >= pMinX && px <= pMaxX && py >= pMinY && py <= pMaxY)
-                            {
-                                clippedPts.Add((px, py));
-                                clippedZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
-                            }
+                            clippedPts.Add((px, py));
+                            clippedZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
                         }
 
                         if (clippedPts.Count >= 2)
                         {
+                            // Не обрезаем вершины по рамке проекта: иначе длинная полилиния
+                            // теряет внешние вершины и ломается. Лист выбирается по bbox,
+                            // а полная геометрия остаётся целой; экранное отсечение делает рендер.
                             ent.Points.Clear();
                             ent.Points.AddRange(clippedPts);
                             ent.PointZ.Clear();
