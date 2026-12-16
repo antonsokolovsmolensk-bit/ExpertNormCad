@@ -32,7 +32,10 @@ namespace ExpertNormCAD.Engines
         YandexHybrid,
         ArcGisSatellite,
         BingSatellite,
-        OpenStreetMap
+        OpenStreetMap,
+        MapTilerSatellite,
+        PlanetaryComputer,
+        CustomXYZ
     }
 
     public sealed class Msk25VladivostokPrinVlvsParams
@@ -1156,8 +1159,19 @@ namespace ExpertNormCAD.Engines
             int serverIdx = Math.Abs(x + y) % 4;
             provider = BaseProvider(provider);
 
+            var adaptedUrl = SatelliteProviderAdapters.TryBuildTileUrl(
+                provider, z, x, y,
+                AppSettingsManager.Current.CustomSatelliteUrlTemplate,
+                AppSettingsManager.Current.SatelliteApiKey,
+                AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate);
+            if (!string.IsNullOrWhiteSpace(adaptedUrl)) return adaptedUrl;
+
             return provider switch
             {
+                SatelliteProvider.MapTilerSatellite => adaptedUrl ?? string.Empty,
+                SatelliteProvider.PlanetaryComputer => adaptedUrl ?? string.Empty,
+                SatelliteProvider.CustomXYZ => adaptedUrl ?? string.Empty,
+
                 // У Яндекса публичный слой подписей недоступен: запрос l=skl возвращает ту же
                 // картинку, что и спутник. Поэтому подписи для гибрида берём со слоя ArcGIS.
                 SatelliteProvider.YandexSatellite => labelsLayer
