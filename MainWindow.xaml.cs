@@ -5090,7 +5090,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
 private async Task LaunchScanMergeCADAsync()
         {
-            if (!LicenseManager.IsActivated && !LicenseManager.ShowActivationDialog(this))
+            if (LicenseManager.IsLicenseSystemProvisioned && !LicenseManager.IsActivated && !LicenseManager.ShowActivationDialog(this))
                 return;
 
             string scanMergeDir = Path.Combine(AppContext.BaseDirectory, "ScanMergeCAD");
@@ -9636,7 +9636,7 @@ private async Task LaunchScanMergeCADAsync()
 
         private void BtnExportDxf_Click(object sender, RoutedEventArgs e)
         {
-            if (!LicenseManager.IsActivated) { LicenseManager.ShowActivationDialog(this); UpdateLicenseBadge(); return; }
+            if (LicenseManager.IsLicenseSystemProvisioned && !LicenseManager.IsActivated) { LicenseManager.ShowActivationDialog(this); UpdateLicenseBadge(); return; }
             var dlg = new SaveFileDialog { Title = "Сохранить чертёж DXF", Filter = "AutoCAD DXF (*.dxf)|*.dxf", FileName = "План_ExpertNormCAD.dxf" };
             if (dlg.ShowDialog() == true) { GostNetworkRouter.ExportOptimizedRoutesToDxf(dlg.FileName, _project); TxtStatus.Text = $"Экспортировано: {dlg.FileName}"; }
         }
