@@ -600,7 +600,7 @@ namespace ExpertNormCAD.Engines
                 var r1 = RunProcessSync(exePath,
                     $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
                     $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
-                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480");
+                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480 --SiftExtraction.use_gpu 0");
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
 
                 WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
@@ -608,10 +608,10 @@ namespace ExpertNormCAD.Engines
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [2/4]: связка кадров вдоль трассы и по перекрытию...");
                 var rSpatial = RunProcessSync(exePath,
-                    $"spatial_matcher --database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120");
+                    $"spatial_matcher --database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120 --SiftMatching.use_gpu 0");
                 if (!rSpatial.Ok) return (false, null, $"Ошибка COLMAP spatial_matcher:\n{rSpatial.Log}");
                 var rSeq = RunProcessSync(exePath,
-                    $"sequential_matcher --database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1");
+                    $"sequential_matcher --database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1 --SiftMatching.use_gpu 0");
                 if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
