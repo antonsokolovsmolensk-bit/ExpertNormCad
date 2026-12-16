@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace ExpertNormCAD.Engines
 {
@@ -25,6 +26,7 @@ namespace ExpertNormCAD.Engines
         public static List<(double E, double N, double Z, uint ColorBgra)> LastDense3DPoints { get; } = new();
         private static volatile bool _cancelRequested;
         private static Process? _activeProcess;
+        private static CancellationTokenSource? _denseCancellation;
 
         private sealed class GroundCamMeta
         {
@@ -50,6 +52,7 @@ namespace ExpertNormCAD.Engines
         public static void CancelReconstruction()
         {
             _cancelRequested = true;
+            try { _denseCancellation?.Cancel(); } catch { }
             try
             {
                 if (_activeProcess != null && !_activeProcess.HasExited)
@@ -64,6 +67,8 @@ namespace ExpertNormCAD.Engines
             ProgressCallback? onProgress = null)
         {
             _cancelRequested = false;
+            try { _denseCancellation?.Dispose(); } catch { }
+            _denseCancellation = new CancellationTokenSource();
             if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder))
                 return (false, null, "Папка выезда GoPro / Insta360 не найдена.");
 
@@ -659,7 +664,7 @@ namespace ExpertNormCAD.Engines
                     onProgress?.Invoke("Слой 2/2: плотная 3D-реконструкция фасадов и высотных объектов...");
                     string denseDir = Path.Combine(workDir, "dense");
                     var denseResult = BuildDenseCloud(exePath, imgDir, finalSparse, denseDir,
-                        alignmentTrusted, message => onProgress?.Invoke(message));
+                        alignmentTrusted, message => onProgress?.Invoke(message), _denseCancellation?.Token ?? CancellationToken.None);
                     denseStatus = denseResult.Message;
                     if (!denseResult.Ok)
                         denseStatus = "Плотное облако не прошло проверку: " + denseResult.Message;
