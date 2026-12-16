@@ -1881,7 +1881,7 @@ namespace ExpertNormCAD
 
             TxtStatus.Text = $"Загружено без дублей: {_project.SourceFiles.Count} файлов. Объектов на схеме: {_project.CadEntities.Count}.";
             ExpertNormCAD.Core.UiSound.PlayDone();
-            SetNextStep("нажмите «Аудит» для проверки сетей, ПОС/ОДД и нормативов или «🚦 Отчёт (DOCX / XLSX)».");
+            SetNextStep("нажмите «Аудит» для проверки сетей, ПОС/ОДД и нормативов или «📄 Отчёт».");
             UiSpotlightHighlighter.Highlight(BtnRunAudit);
             UiSpotlightHighlighter.Highlight(BtnExportWord);
 
@@ -1940,7 +1940,7 @@ namespace ExpertNormCAD
             BusyOverlay.Visibility = Visibility.Collapsed;
             _auditPageIndex = 0;
             RefreshAllViews();
-            UiSpotlightHighlighter.Highlight(BtnExportWord, "Аудит выполнен! Нажмите «Word» для выгрузки ведомости со Светофором или «🗂 Блоки проекта»", TxtNextStep);
+            UiSpotlightHighlighter.Highlight(BtnExportWord, "Аудит выполнен! Нажмите «📄 Отчёт» для выгрузки ведомости со Светофором или «🗂 Блоки проекта»", TxtNextStep);
             TxtStatus.Text = $"Единый аудит завершён. Найдено замечаний: {_project.AuditResults.Count}.";
             ExpertNormCAD.Core.UiSound.PlayDone();
             SetNextStep("просмотрите замечания аудита и устраните критические до выгрузки комплекта.");
