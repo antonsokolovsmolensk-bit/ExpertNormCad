@@ -44,8 +44,10 @@ jobs:
         run: |
           if ($env:GITHUB_REF_TYPE -eq "tag") { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
           elseif ("${{ github.event_name }}" -eq "workflow_dispatch") { $version = "${{ inputs.release_version }}" }
-          else { $version = "1.10.${{ github.run_number }}" }
+          else { $version = "1.10.14" }
+          $buildNumber = $env:GITHUB_RUN_NUMBER
           "BUILD_VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD_NUMBER=$buildNumber" >> $env:GITHUB_ENV
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -82,7 +84,7 @@ jobs:
         run: |
           dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run raster guide preservation regression
@@ -94,7 +96,7 @@ jobs:
       - name: Publish ExpertNormCAD
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -110,13 +112,13 @@ jobs:
         run: |
           dotnet restore ScanMergeCAD/ScanMergeCAD.csproj
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet build ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          dotnet build ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish ScanMergeCAD
         shell: pwsh
         run: |
-          dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-scanmerge -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-scanmerge -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish-scanmerge/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found." }
           Get-ChildItem "publish-scanmerge" -Recurse -Filter "*.pdb" | Remove-Item -Force
@@ -146,7 +148,7 @@ jobs:
           Copy-Item "publish-license-issuer/*" "$package/LicenseIssuer" -Recurse -Force
           $keyState = if (Test-Path "Core/license-public-key.pem") { "Public key is embedded in both applications." } else { "BOOTSTRAP: no Core/license-public-key.pem is present; the LicenseIssuer utility is included, but a public key must be embedded in a subsequent build before issued keys can activate either app." }
           @"
-          ExpertNormCAD unified control build $env:BUILD_VERSION
+          ExpertNormCAD unified control build $env:BUILD_VERSION (build $env:BUILD_NUMBER)
           Commit: $env:GITHUB_SHA
 
           Package contents:
@@ -166,7 +168,7 @@ jobs:
           ScanMergeCAD:
           Launch it from direction 7 in ExpertNormCAD. It receives the currently loaded DWG/DXF, project boundary and satellite tiles; do not open it as a separate project manually.
           "@ | Set-Content "$package/CONTROL_BUILD_README.txt" -Encoding UTF8
-          $zip = "ExpertNormCAD-Full-win-x64-$env:BUILD_VERSION.zip"
+          $zip = "ExpertNormCAD-Full-win-x64-$env:BUILD_VERSION-build$env:BUILD_NUMBER.zip"
           Compress-Archive -Path "$package/*" -DestinationPath $zip -CompressionLevel Optimal
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content "$zip.sha256" "$sha  $zip" -Encoding ASCII
