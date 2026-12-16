@@ -1146,7 +1146,7 @@ namespace ExpertNormCAD
                 if (double.IsNaN(centerWgs.Lat) || centerWgs.Lat < -85 || centerWgs.Lat > 85) return;
 
                 double metersPerPixel = 1.0 / Math.Max(0.0001, _zoom);
-                int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 21);
+                int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 23);
 
                 var topLeftWgs = GeoAndRasterEngine.Msk25ToWgs84(worldLeft, worldTop);
                 var botRightWgs = GeoAndRasterEngine.Msk25ToWgs84(worldRight, worldBottom);
@@ -1185,24 +1185,27 @@ namespace ExpertNormCAD
                             Math.Max(s1.SX, s2.SX) + seamOverlapPx,
                             Math.Max(s1.SY, s2.SY) + seamOverlapPx);
 
-                        // Сначала подстилаем четверть родительского тайла. Это важно не
-                        // только для отсутствующего тайла, но и для прозрачных/неполных краёв
-                        // декодированного изображения: через них не будет просвечивать чёрный фон.
-                        if (zoom > 10)
+                        // Ищем ближайший доступный родительский тайл на любом меньшем
+                        // уровне: Z22/Z23 и отдельные пропуски Z21 не оставляют чёрных полос.
+                        for (int fallbackZoom = zoom - 1; fallbackZoom >= 10; fallbackZoom--)
                         {
-                            var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                            int delta = zoom - fallbackZoom;
+                            int divisor = 1 << delta;
+                            var parent = GeoAndRasterEngine.GetSatelliteTile(fallbackZoom, tx / divisor, ty / divisor,
                                 () => Dispatcher.BeginInvoke(() => InvalidateSceneCache()));
-                            if (parent != null)
-                            {
-                                int halfW = Math.Max(1, parent.Width / 2);
-                                int halfH = Math.Max(1, parent.Height / 2);
-                                int sx = (tx & 1) * halfW;
-                                int sy = (ty & 1) * halfH;
-                                var src = new SKRect(sx, sy,
-                                    Math.Min(parent.Width, sx + halfW),
-                                    Math.Min(parent.Height, sy + halfH));
-                                canvas.DrawBitmap(parent, src, dst);
-                            }
+                            if (parent == null) continue;
+
+                            int sx = Math.Clamp((int)Math.Floor((tx % divisor) * (double)parent.Width / divisor), 0, parent.Width - 1);
+                            int sy = Math.Clamp((int)Math.Floor((ty % divisor) * (double)parent.Height / divisor), 0, parent.Height - 1);
+                            int cropW = Math.Max(1, (int)Math.Ceiling(parent.Width / (double)divisor));
+                            int cropH = Math.Max(1, (int)Math.Ceiling(parent.Height / (double)divisor));
+                            var src = new SKRect(sx, sy,
+                                Math.Min(parent.Width, sx + cropW),
+                                Math.Min(parent.Height, sy + cropH));
+                            if (src.Width <= 0 || src.Height <= 0) continue;
+
+                            canvas.DrawBitmap(parent, src, dst);
+                            break;
                         }
 
                         // Детальный тайл рисуем поверх родительского. Если он ещё загружается,
