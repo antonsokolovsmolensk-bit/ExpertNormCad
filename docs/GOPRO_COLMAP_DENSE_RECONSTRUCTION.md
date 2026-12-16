@@ -252,3 +252,36 @@ DensifyPointCloud <openmvs-workspace>/scene.mvs --cuda-device -2
 - возвращает единый Result с путями, числом вершин, RGB, backend и статусом.
 
 **Граница текущей реализации:** runner пока не подключён к UI/настройкам и автоматическому выбору CUDA/CPU, OpenMVS runtime не включён в установщик, код не прошёл Windows compile/CI и smoke-test на машине без NVIDIA. Это изолированный первый компонент, а не готовый пользовательский CPU workflow. Перед поставкой остаётся обязательная AGPL-3.0 проверка.
+
+
+## 2026-12-16 — автоматический выбор dense backend и обнаружение runtime
+
+Добавлен первый рабочий маршрут автоматического выбора:
+
+1. Перед плотным этапом выполняется обнаружение NVIDIA через `nvidia-smi`; название CPU (AMD Ryzen / Intel) не используется как признак наличия CUDA.
+2. Если NVIDIA найдена, сначала проверяется фактический COLMAP CUDA dense путь: PatchMatch → Stereo Fusion. Сам факт наличия NVIDIA не считается доказательством работоспособности CUDA backend.
+3. Если NVIDIA отсутствует либо COLMAP CUDA этап завершился ошибкой, выбирается OpenMVS CPU. Сначала запускается CPU PatchMatch (`--cuda-device -2`); при его ошибке — отдельная попытка CPU SGM (`--fusion-mode -2`). Sparse-модель никогда не считается успешным dense результатом.
+4. OpenMVS runtime ищется в сохранённой пользовательской папке, рядом с приложением (`OpenMVS/bin`, `Tools/OpenMVS/bin`), в стандартных каталогах Windows и в PATH. В настройках добавлено поле каталога OpenMVS bin с выбором папки.
+5. Если runtime не найден, пользователь получает явное сообщение с диагностикой и инструкцией, а не ложный успех.
+6. COLMAP feature extraction и matching GoPro принудительно работают на CPU (`SiftExtraction.use_gpu=0`, `SiftMatching.use_gpu=0`), чтобы sparse этап не зависел от наличия CUDA.
+7. CPU OpenMVS ограничен максимум 8 потоками (или числом логических процессоров минус один, если оно меньше), чтобы оставить ресурсы ноутбуку.
+8. Полный PLY остаётся на диске; выборка загружается в `LastDense3DPoints`, который уже использует существующий 3D-рендер главного окна в режиме `All`. После успешной обработки окно камеральной обработки вызывает обновление родительского вида. Непривязанное локальное облако не рисуется поверх МСК-25.
+
+Изменённые компоненты:
+- `Engines/GroundDenseBackendDiscovery.cs` — поиск OpenMVS и обнаружение NVIDIA;
+- `Engines/GroundOpenMvsCpuDenseEngine.cs` — CPU PatchMatch/SGM runner;
+- `Engines/GroundOrthophotoEngine.DenseCloud.cs` — авто-выбор COLMAP CUDA / OpenMVS CPU и CPU SGM fallback;
+- `Engines/GroundOrthophotoEngine.cs` — CPU feature extraction/matching;
+- `Core/AppSettingsManager.cs` и `MainWindow.xaml.cs` — сохранение и настройка OpenMVS bin path.
+
+**Ограничения, которые остаются:** фактическая сборка Windows и запуск на ноутбуке без NVIDIA пока не подтверждены. Обнаружение NVIDIA по `nvidia-smi` — предварительный аппаратный сигнал; совместимость CUDA подтверждается только успешным dense прогоном. AMD HIP/ROCm автоматически пока не определяется и не выбирается. Если OpenMVS CPU runtime не установлен, CPU dense этап не запустится. 3D-отрисовка использует текущую привязанную систему координат и не показывает локальное облако как МСК-25 без подтверждения геопривязки.
+
+### Уточнение по AGPL-3.0 и частному использованию
+
+Владелец подтвердил, что ExpertNormCAD разрабатывается для личного, непубличного использования под собственные задачи и оборудование, без цели коммерческого распространения. AGPL-3.0 не запрещает личное или некоммерческое использование. Разрешено запускать и изменять программу для частного использования без публикации частных изменений, пока покрытая программа/изменённая версия не передаётся другим лицам и не предоставляется как сетевой сервис, подпадающий под сетевые условия AGPL. Если в будущем бинарники OpenMVS или производная версия будут передаваться другим пользователям либо предоставляться через сеть, потребуется выполнить соответствующие требования лицензии, включая доступ к Corresponding Source и notices. Поэтому для текущего частного сценария AGPL сама по себе не является причиной отказываться от OpenMVS; сохраняем текст лицензии и сведения об авторстве в third-party notices.
+
+Официальные источники:
+- OpenMVS Usage (COLMAP import, CPU PatchMatch, CPU SGM, PLY output): https://github.com/cdcseacave/openMVS/blob/develop/docs/wiki/Usage.md
+- OpenMVS releases (Windows x64, CUDA и без CUDA): https://github.com/cdcseacave/openMVS/releases
+- OpenMVS license: https://github.com/cdcseacave/openMVS/blob/develop/LICENSE
+- GNU GPLv3/AGPLv3 private use and conveyance principles: https://www.gnu.org/licenses/gpl3-final-rationale.pdf
