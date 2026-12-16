@@ -1073,6 +1073,7 @@ namespace ExpertNormCAD.Engines
                 return new CachedSatelliteRasterResult(null, 0, 0, 0, 0, "Некорректная область для спутниковой векторизации.");
 
             var provider = CurrentProvider;
+            string? cacheVariant = GetProviderCacheVariant(provider);
             var store = new SatelliteTileStore(TileCacheFolder);
             var boundarySamples = new List<(double E, double N)>();
             const int edgeSamples = 8;
@@ -1135,8 +1136,8 @@ namespace ExpertNormCAD.Engines
                 {
                     for (int y = y0; y <= y1; y++)
                     {
-                        string path = store.GetTilePath(provider, zoom, x, y);
-                        if (!store.IsValidTile(provider, zoom, x, y) ||
+                        string path = store.GetTilePath(provider, zoom, x, y, cacheVariant);
+                        if (!store.IsValidTile(provider, zoom, x, y, cacheVariant) ||
                             !IsUsableSatelliteTile(path, out _))
                         {
                             missing++;
@@ -1177,7 +1178,7 @@ namespace ExpertNormCAD.Engines
                     {
                         for (int y = y0; y <= y1; y++)
                         {
-                            string path = store.GetTilePath(provider, zoom, x, y);
+                            string path = store.GetTilePath(provider, zoom, x, y, cacheVariant);
                             using var tile = SKBitmap.Decode(path);
                             if (tile == null) throw new InvalidDataException($"Тайл Z{zoom}/{x}/{y} повреждён во время сборки.");
 
