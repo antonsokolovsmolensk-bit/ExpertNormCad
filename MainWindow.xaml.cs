@@ -3522,7 +3522,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                     await using var snapshotStream = new FileStream(snapshotPath, FileMode.Create, FileAccess.Write, FileShare.None,
                         1024 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
                     await JsonSerializer.SerializeAsync(snapshotStream, _project,
-                        new JsonSerializerOptions { IncludeFields = true, WriteIndented = false });
+                        new JsonSerializerOptions { IncludeFields = true, WriteIndented = false, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals });
                     await snapshotStream.FlushAsync();
                 }
 
