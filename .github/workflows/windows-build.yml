@@ -1,4 +1,5 @@
 name: Unified Windows control build
+# Keep the integration branch continuously build-checked before packaging.
 
 on:
   pull_request:
