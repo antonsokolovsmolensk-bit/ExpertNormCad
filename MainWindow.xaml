@@ -197,7 +197,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     </LinearGradientBrush>
                 </Border.Background>
             <Grid>
-                <Grid.ColumnDefinitions>                    <ColumnDefinition Width="Auto"/>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
@@ -396,7 +397,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     </Style>
                 </TabControl.ItemContainerStyle>
 
-                <TabItem x:Name="TabMapMain" Header="Схема (2D / 3D / Редактор)">                    <Grid Background="#0F1115">
+                <TabItem x:Name="TabMapMain" Header="Схема (2D / 3D / Редактор)">
+                    <Grid Background="#0F1115">
                         <skia:SKElement x:Name="CadCanvas"
                                         PaintSurface="CadCanvas_PaintSurface"
                                         MouseWheel="CadCanvas_MouseWheel"
@@ -595,7 +597,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="×15" Tag="150"/>
                                     </ComboBox>
                                     <ComboBox x:Name="Cmb3DPalette" Width="112" Height="22" FontSize="11" Margin="0,0,5,0" SelectionChanged="Cmb3DPalette_SelectionChanged">
-                                        <ComboBoxItem Content="Инженерный макет" Tag="Maket" IsSelected="True"/>                                        <ComboBoxItem Content="Строгий CAD" Tag="Cad"/>
+                                        <ComboBoxItem Content="Инженерный макет" Tag="Maket" IsSelected="True"/>
+                                        <ComboBoxItem Content="Строгий CAD" Tag="Cad"/>
                                         <ComboBoxItem Content="Ортофото / спутник (текстура)" Tag="Satellite"/>
                                     </ComboBox>
                                     <TextBlock Text="Прозрачность грунта:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
@@ -794,7 +797,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 <Button Content="📄 Проектные документы" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnDesignDocs_Click"/>
                                 <Button Content="💰 Смета СМР" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnSmrEstimate_Click"/>
                                 <Button Content="📊 Ведомости Excel" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportCalcReports_Click"/>
-                                <Button Content="🔎 Аудит" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExpertiseAudit_Click"/>                            </StackPanel>
+                                <Button Content="🔎 Аудит" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExpertiseAudit_Click"/>
+                            </StackPanel>
                         </Border>
                         <Grid Margin="0">
                         <Grid.RowDefinitions>
@@ -993,7 +997,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 <DataGridTextColumn Header="Кол-во" Binding="{Binding EditableQuantity, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
                                 <DataGridTextColumn Header="Ставка, ₽" Binding="{Binding UnitRateRub, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
                                 <DataGridTextColumn Header="Коэф." Binding="{Binding RegionalCoeff, UpdateSourceTrigger=PropertyChanged}" Width="65"/>
-                                <DataGridTextColumn Header="Итого, ₽" Binding="{Binding TotalRub, Mode=OneWay, StringFormat={}{0:N0}}" Width="120" IsReadOnly="True"/>                            </DataGrid.Columns>
+                                <DataGridTextColumn Header="Итого, ₽" Binding="{Binding TotalRub, Mode=OneWay, StringFormat={}{0:N0}}" Width="120" IsReadOnly="True"/>
+                            </DataGrid.Columns>
                         </DataGrid>
 
                         <TextBlock Grid.Row="2"
@@ -1192,3 +1197,23 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 </DockPanel>
             </Border>
         </Grid>
+
+        <Border Grid.Row="2" Background="#1D4ED8" Padding="14,5" MinHeight="48">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0">
+                    <TextBlock x:Name="TxtStatus" Text="ExpertNormCAD v2.0 готов. Ключ: Владивосток МСК25 PRIN-VLVS."
+                               Foreground="White" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="TxtLicenseStatus" Text="" Foreground="#DBEAFE" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                </DockPanel>
+                <TextBlock x:Name="TxtNextStep" Grid.Row="1" Margin="0,3,0,0"
+                           Foreground="#DBEAFE" FontSize="11" TextTrimming="CharacterEllipsis"
+                           Text="Следующий шаг: загрузите DXF на вкладке «Схема» или откройте «Рельеф и ЦММ»."
+                           ToolTip="Подсказка обновляется после каждого действия"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
