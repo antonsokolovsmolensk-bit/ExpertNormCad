@@ -238,13 +238,6 @@ namespace ExpertNormCAD.Engines
                     colmapExe, colmapRoot, colmapImages, colmapSparse, colmapTxt,
                     colmapDb, colmapCameraPriors, targetDay, route.Count, project, onProgress);
                 if (!colmapResult.Success)
-                    return colmapResult;
-    
-                return (true, colmapResult.Ortho,
-                    colmapResult.Message + "\n\nПлотное облако: " + LastDenseCloudPath);
-    
-    
-                if (!colmapResult.Success)
                 {
                     SessionBlackBoxLogger.Log("GoPro", "COLMAP не построил модель; включён резервный маршрутный фотоплан. Причина: " + colmapResult.Message);
                     onProgress?.Invoke("COLMAP не завершил реконструкцию. Восстанавливается резервный маршрутный фотоплан по GPS и визуальной коррекции...");
