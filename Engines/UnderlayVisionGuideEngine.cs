@@ -116,7 +116,6 @@ namespace ExpertNormCAD.Engines
             };
 
             qEnt.Points.Add((x, y));
-            qEnt.PointZ.Add(0.0);
             project.CadEntities.Add(qEnt);
         }
 
@@ -610,7 +609,6 @@ namespace ExpertNormCAD.Engines
                         foreach (var point in poly)
                         {
                             sourceEntity.Points.Add((point.X, point.Y));
-                            sourceEntity.PointZ.Add(0.0);
                         }
                         project.CadEntities.Add(sourceEntity);
                         archived++;
@@ -645,7 +643,6 @@ namespace ExpertNormCAD.Engines
                     foreach (var point in poly)
                     {
                         ent.Points.Add((point.X, point.Y));
-                        ent.PointZ.Add(0.0);
                     }
 
                     project.CadEntities.Add(ent);
@@ -1029,7 +1026,6 @@ namespace ExpertNormCAD.Engines
                     foreach (var point in poly)
                     {
                         entity.Points.Add((point.X, point.Y));
-                        entity.PointZ.Add(0.0);
                     }
                     project.CadEntities.Add(entity);
                     added++;
@@ -1268,7 +1264,6 @@ namespace ExpertNormCAD.Engines
                     foreach (var point in clean)
                     {
                         candidate.Points.Add((point.X, point.Y));
-                        candidate.PointZ.Add(0.0);
                     }
                     newCandidates.Add(candidate);
                     added++;
