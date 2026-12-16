@@ -376,7 +376,7 @@ namespace ExpertNormCAD.Engines
             ClearVectorizationPass(project, pass);
             int removedTemporary = project.CadEntities.RemoveAll(e =>
                 string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
-                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
+                string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase));
             if (removedTemporary > 0) project.RebuildLayerStatesFromEntities();
 
             if (rasterBox == null || rasterBox.Width < 24 || rasterBox.Height < 24)
@@ -1460,10 +1460,14 @@ namespace ExpertNormCAD.Engines
             // Удаляем только временные кандидаты/маркеры. Принятые пользователем
             // RASTER_ACCEPTED и уже перенесённые USER_STITCHED объекты сохраняются.
             int removed = project.CadEntities.RemoveAll(e =>
-                (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
-                 string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
-                 string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
-                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
+                (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
+                 string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase)) ||
+                (string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) &&
+                 string.Equals(e.LayerName, VegetationLayerName, StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal)) ||
+                (string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal) &&
+                 string.Equals(e.LayerName, NonGreenLayerName, StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal)));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
             return removed;
