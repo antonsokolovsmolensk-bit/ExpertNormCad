@@ -3905,7 +3905,6 @@ namespace ExpertNormCAD
             var openMvsInstallPanel = new StackPanel
             {
                 Margin = new Thickness(0, 4, 0, 12),
-                Padding = new Thickness(10),
                 Background = new System.Windows.Media.SolidColorBrush(
                     System.Windows.Media.Color.FromRgb(34, 39, 48))
             };
