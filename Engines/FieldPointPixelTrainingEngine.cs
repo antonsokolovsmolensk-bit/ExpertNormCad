@@ -111,6 +111,11 @@ namespace ExpertNormCAD.Engines
                     continue;
                 }
 
+                // Avoid re-sampling the same point when the operator trains A, B and C in sequence.
+                // The cumulative dataset is shared by all three experiments.
+                var sampleKey = $"{point.SourceFile}|{point.Number}|{code.NormalizedCode}|{Math.Round(point.X, 3)}|{Math.Round(point.Y, 3)}";
+                if (knownKeys.Contains(sampleKey)) continue;
+
                 // Keep point roles distinct: asphalt, gravel, concrete, curb, building, etc.
                 // Unknown codes are never silently mapped to a training class.
                 var color = GeoAndRasterEngine.SampleTerrainColorAtMsk25(
