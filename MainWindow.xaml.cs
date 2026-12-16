@@ -1,11 +1,13 @@
 ﻿
 using ExpertNormCAD.Core;
+using ExpertNormCAD.Shared;
 using ExpertNormCAD.Engines;
 using ExpertNormCAD.Parsers;
 using Microsoft.Win32;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
 using System;
+using System.Diagnostics;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -5036,9 +5038,19 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 "Concrete" => "откройте «🏗 Конструкции ↔ Грунт» или «🌐 3D-двойник объекта».",
                 "Pir" => "нажмите «🧾 По ТЗ» или «Пересчитать ПИР».",
                 "Cameral" => "загрузите GoPro/БПЛА или ортофото, затем «📷 Фото-3D».",
+                "ScanMerge" => "загрузите основной DWG/DXF; ScanMergeCAD получит тот же файл и спутниковую подложку.",
                 "Admin" => "откройте «🏢 Объекты» или «+ Планшеты».",
                 _ => "выберите направление работы."
             });
+                return;
+            }
+
+            if (tag == "ScanMerge")
+            {
+                _ = LaunchScanMergeCADAsync();
+                CmbWorkModule.SelectedIndex = 0;
+                HighlightWorkflowStep(tag);
+                SetNextStep("загрузите основной DWG/DXF в ExpertNormCAD; ScanMergeCAD получит тот же файл и спутниковые тайлы автоматически.");
                 return;
             }
 
@@ -5057,6 +5069,106 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             else if (tag == "Concrete") MainTabs.SelectedItem = TabStructures;
             else if (tag == "Pir") MainTabs.SelectedItem = TabTenderPir;
             HighlightWorkflowStep(tag);
+        }
+
+private async Task LaunchScanMergeCADAsync()
+        {
+            if (!LicenseManager.IsActivated && !LicenseManager.ShowActivationDialog(this))
+                return;
+
+            string scanMergeDir = Path.Combine(AppContext.BaseDirectory, "ScanMergeCAD");
+            string scanMergeExe = Path.Combine(scanMergeDir, "ScanMergeCAD.exe");
+            if (!File.Exists(scanMergeExe))
+            {
+                MessageBox.Show("ScanMergeCAD отсутствует в этой сборке. Проверьте состав контрольного ZIP.",
+                    "ScanMergeCAD", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var cadSource = _project.SourceFiles
+                .Where(file => file.IsIncluded &&
+                    (string.Equals(Path.GetExtension(file.FilePath), ".dwg", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(Path.GetExtension(file.FilePath), ".dxf", StringComparison.OrdinalIgnoreCase)) &&
+                    File.Exists(file.FilePath))
+                .OrderByDescending(file => file.LoadedAt)
+                .FirstOrDefault();
+
+            if (cadSource == null)
+            {
+                MessageBox.Show("Сначала загрузите основной DWG/DXF в ExpertNormCAD. ScanMergeCAD получит этот же файл автоматически — повторный выбор не потребуется.",
+                    "Нет исходного чертежа", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            bool hasExplicitBoundary = _project.ProjectBoundaryPolygon.Count >= 3;
+            var boundsPoints = hasExplicitBoundary
+                ? _project.ProjectBoundaryPolygon.Select(point => (point.X, point.Y)).ToList()
+                : _project.CadEntities.Where(entity => entity.IsVisible)
+                    .SelectMany(entity => entity.Points)
+                    .Select(point => (point.X, point.Y))
+                    .ToList();
+
+            if (boundsPoints.Count < 3)
+            {
+                MessageBox.Show("В открытом проекте не найдены координаты границы или геометрии для расчёта области передачи.",
+                    "Нет границ проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minX = boundsPoints.Min(point => point.X);
+            double minY = boundsPoints.Min(point => point.Y);
+            double maxX = boundsPoints.Max(point => point.X);
+            double maxY = boundsPoints.Max(point => point.Y);
+            // Только реально заданный замкнутый контур передаём как внешнюю границу.
+            // Если его нет, ScanMergeCAD использует собственные правила поиска границы в DWG/DXF.
+            var transferBoundary = hasExplicitBoundary
+                ? _project.ProjectBoundaryPolygon.Select(point => new ScanMergeBoundaryPoint { X = point.X, Y = point.Y }).ToList()
+                : new List<ScanMergeBoundaryPoint>();
+
+            int zoom = 18;
+            if (GeoAndRasterEngine.IsSatelliteEnabled)
+            {
+                var center = GeoAndRasterEngine.Msk25ToWgs84((minX + maxX) * 0.5, (minY + maxY) * 0.5);
+                if (!double.IsNaN(center.Lat))
+                {
+                    double metersPerPixel = 1.0 / Math.Max(0.0001, _zoom);
+                    zoom = Math.Clamp((int)Math.Round(Math.Log2(
+                        156543.03392 * Math.Cos(center.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 20);
+                }
+            }
+
+            try
+            {
+                StartBusy("Передача проекта в ScanMergeCAD",
+                    "Копируем исходный чертёж и получаем спутниковые тайлы текущего провайдера ExpertNormCAD...");
+                string manifestPath = await ScanMergeTransferEngine.CreateJobAsync(
+                    cadSource.FilePath,
+                    _project.ProjectName,
+                    minX, minY, maxX, maxY,
+                    transferBoundary,
+                    GeoAndRasterEngine.IsSatelliteEnabled,
+                    zoom);
+
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = scanMergeExe,
+                    WorkingDirectory = scanMergeDir,
+                    UseShellExecute = true
+                };
+                startInfo.ArgumentList.Add("--job");
+                startInfo.ArgumentList.Add(manifestPath);
+                Process.Start(startInfo);
+                TxtStatus.Text = "ScanMergeCAD запущена с чертежом и спутниковой подложкой из главного окна.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось передать проект в ScanMergeCAD:\n{ex.Message}",
+                    "ScanMergeCAD", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void BtnCancelBusyOperation_Click(object sender, RoutedEventArgs e)
