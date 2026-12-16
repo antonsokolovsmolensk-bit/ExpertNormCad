@@ -711,14 +711,27 @@ namespace ExpertNormCAD.Engines
         {
             if (_cancelRequested) return (false, "Остановлено.");
 
-            var psi = new ProcessStartInfo(exePath, args)
-            {
-                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
+            bool isBatch = Path.GetExtension(exePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                           Path.GetExtension(exePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
+            var psi = isBatch
+                ? new ProcessStartInfo
+                {
+                    FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
+                    Arguments = $"/d /s /c \"\\\"{exePath}\\\" {args}\"",
+                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                }
+                : new ProcessStartInfo(exePath, args)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
 
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
