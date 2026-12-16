@@ -22,6 +22,9 @@ namespace ExpertNormCAD
         private (double X, double Y)? _visionBoxCorner1;
         private RasterVectorizationPass _visionVectorizationPass = RasterVectorizationPass.GreenAreas;
         private Button? _btnVisionPassMode;
+        private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
+        private SKBitmap? _lastVisionRaster;
+        private bool _visionCleanupHooked;
         private int _pencilStepFilter = 1; // 1 = Бордюры, 2 = Дороги/Плитка, 3 = Дома/Гаражи, 4 = Заборы/Сети
         private Button? _btnPencilStepMode;
 
@@ -32,6 +35,15 @@ namespace ExpertNormCAD
             if (TopToolsPanel == null) return;
 
             Panel topPanel = TopToolsPanel;
+            if (!_visionCleanupHooked)
+            {
+                Closed += (_, _) =>
+                {
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = null;
+                };
+                _visionCleanupHooked = true;
+            }
             int insertPos = 0;
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamBrushStitch"))
@@ -104,6 +116,20 @@ namespace ExpertNormCAD
                 };
                 _btnVisionPassMode.Click += BtnCamVisionPassMode_Click;
                 topPanel.Children.Insert(insertPos++, _btnVisionPassMode);
+
+                var btnResidual = new Button
+                {
+                    Name = "BtnCamVisionResidual",
+                    Content = "② Остаточные цвета",
+                    Background = new SolidColorBrush(Color.FromRgb(91, 65, 145)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Второй проход по тому же сохранённому фрагменту растра: зелёные кластеры исключаются, первый проход не изменяется."
+                };
+                btnResidual.Click += BtnCamVisionResidual_Click;
+                topPanel.Children.Insert(insertPos++, btnResidual);
 
                 var btnAcceptVision = new Button
                 {
@@ -212,11 +238,15 @@ namespace ExpertNormCAD
                         return true;
                     }
 
+                    _lastVisionBoxBounds = (minE, minN, maxE, maxN);
+
                     if (CameralVisionEngine.SurveyPoints.Count == 0)
                         CameralVisionEngine.ExtractPointsFromProject(_project);
 
-                    // Резервный чистый снимок холста с временным скрытием всех векторных слоёв и пикетов
+                    // Оба цветовых прохода используют один и тот же неизменённый снимок.
                     SKBitmap? fallbackClean = CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = fallbackClean?.Copy();
 
                     var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
                         minE, minN, maxE, maxN,
@@ -426,6 +456,32 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
 
             SetProminentTrackHint($"✔ Построено по эскизу руки: «{dominantInfo.LayerName}» ({ent.Points.Count} вершин). Карандаш выключен.", false);
+        }
+
+        private void BtnCamVisionResidual_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_lastVisionBoxBounds.HasValue || _lastVisionRaster == null)
+            {
+                SetProminentTrackHint("Сначала выполните проход 1 и выберите рамку. Проход 2 использует сохранённый снимок и ту же рамку.", false);
+                return;
+            }
+
+            if (CameralVisionEngine.SurveyPoints.Count == 0)
+                CameralVisionEngine.ExtractPointsFromProject(_project);
+
+            var bounds = _lastVisionBoxBounds.Value;
+            PushCameralUndoState("Векторизация — проход 2: остаточные цвета");
+            var result = UnderlayVisionGuideEngine.ExtractRoofsInsideMskBox(
+                _lastVisionRaster,
+                bounds.MinE, bounds.MinN, bounds.MaxE, bounds.MaxN,
+                _project,
+                CameralVisionEngine.SurveyPoints,
+                pass: RasterVectorizationPass.NonGreenContours);
+
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+            SetProminentTrackHint(result.Summary, true);
         }
 
         private void BtnCamVisionPassMode_Click(object sender, RoutedEventArgs e)
