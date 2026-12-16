@@ -129,6 +129,12 @@ namespace ExpertNormCAD.Engines
             return catalog;
         }
 
+        private static bool BboxIntersects(
+            (double MinX, double MinY, double MaxX, double MaxY) a,
+            (double MinX, double MinY, double MaxX, double MaxY) b) =>
+            a.MaxX >= b.MinX && a.MinX <= b.MaxX &&
+            a.MaxY >= b.MinY && a.MinY <= b.MaxY;
+
         private static double BboxIntersectionArea(
             (double MinX, double MinY, double MaxX, double MaxY) a,
             (double MinX, double MinY, double MaxX, double MaxY) b)
@@ -277,23 +283,22 @@ namespace ExpertNormCAD.Engines
                         MinX: corners.Min(p => p.CadX), MinY: corners.Min(p => p.CadY),
                         MaxX: corners.Max(p => p.CadX), MaxY: corners.Max(p => p.CadY));
 
-                    double nativeOverlap = BboxIntersectionArea(nativeBounds, (pMinX, pMinY, pMaxX, pMaxY));
-                    double transformedOverlap = BboxIntersectionArea(transformedBounds, (pMinX, pMinY, pMaxX, pMaxY));
-                    if (transformedOverlap > nativeOverlap)
+                    var projectBounds = (pMinX, pMinY, pMaxX, pMaxY);
+                    bool nativeIntersects = BboxIntersects(nativeBounds, projectBounds);
+                    bool transformedIntersects = BboxIntersects(transformedBounds, projectBounds);
+                    double nativeOverlap = BboxIntersectionArea(nativeBounds, projectBounds);
+                    double transformedOverlap = BboxIntersectionArea(transformedBounds, projectBounds);
+                    if (transformedIntersects && (!nativeIntersects || transformedOverlap > nativeOverlap))
                     {
                         chosenBounds = transformedBounds;
                         useTransform = true;
                     }
                 }
 
-                if (BboxIntersectionArea(chosenBounds, (pMinX, pMinY, pMaxX, pMaxY)) <= 0)
+                if (!BboxIntersects(chosenBounds, (pMinX, pMinY, pMaxX, pMaxY)))
                     continue;
 
                 tab.UseMskVladivostokTransform = useTransform;
-                tab.MinX_Msk25 = chosenBounds.MinX;
-                tab.MinY_Msk25 = chosenBounds.MinY;
-                tab.MaxX_Msk25 = chosenBounds.MaxX;
-                tab.MaxY_Msk25 = chosenBounds.MaxY;
                 matched.Add(tab);
             }
 
@@ -333,9 +338,13 @@ namespace ExpertNormCAD.Engines
 
                         if (clippedPts.Count >= 2)
                         {
+                            double eMinX = clippedPts.Min(p => p.X), eMaxX = clippedPts.Max(p => p.X);
+                            double eMinY = clippedPts.Min(p => p.Y), eMaxY = clippedPts.Max(p => p.Y);
+                            if (!BboxIntersects((eMinX, eMinY, eMaxX, eMaxY), (pMinX, pMinY, pMaxX, pMaxY)))
+                                continue;
+
                             // Не обрезаем вершины по рамке проекта: иначе длинная полилиния
-                            // теряет внешние вершины и ломается. Лист выбирается по bbox,
-                            // а полная геометрия остаётся целой; экранное отсечение делает рендер.
+                            // теряет внешние вершины и ломается. Импортируем сущность целиком.
                             ent.Points.Clear();
                             ent.Points.AddRange(clippedPts);
                             ent.PointZ.Clear();
