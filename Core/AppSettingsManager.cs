@@ -81,7 +81,7 @@ namespace ExpertNormCAD.Core
 
         public static void SaveProjectToFile(string filePath, UnifiedProjectModel project)
         {
-            var opts = new JsonSerializerOptions { WriteIndented = false, IncludeFields = true };
+            var opts = new JsonSerializerOptions { WriteIndented = false, IncludeFields = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
             File.WriteAllText(filePath, JsonSerializer.Serialize(project, opts));
             if (!Current.RecentProjects.Contains(filePath))
             {
@@ -99,6 +99,7 @@ namespace ExpertNormCAD.Core
                 PropertyNameCaseInsensitive = true,
                 IncludeFields = true,
                 PreferredObjectCreationHandling = System.Text.Json.Serialization.JsonObjectCreationHandling.Populate
+                ,NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
             };
             return JsonSerializer.Deserialize<UnifiedProjectModel>(File.ReadAllText(filePath), opts);
         }
