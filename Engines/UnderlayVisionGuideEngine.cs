@@ -645,7 +645,7 @@ namespace ExpertNormCAD.Engines
                             BlockName = "RASTER_SOURCE_ARCHIVE",
                             FieldSemantics = sourceKey + $"|GREEN_RATIO={greenRatio:F3}",
                             WorkStatus = EngineeringWorkStatus.Existing,
-                            IsVisible = true
+                            IsVisible = false
                         };
                         foreach (var point in poly)
                         {
