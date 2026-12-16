@@ -22,7 +22,7 @@ on:
       release_version:
         description: "Версия контрольной сборки без префикса v"
         required: true
-        default: "1.10.13"
+        default: "1.10.14"
         type: string
 
 permissions:
@@ -126,9 +126,9 @@ jobs:
       - name: Build and publish administrator license issuer
         shell: pwsh
         run: |
-          dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release
+          dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-license-issuer
+          dotnet publish tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-license-issuer -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "tools/LicenseIssuer/README.md" "publish-license-issuer/README.txt"
           Copy-Item "tools/LicenseIssuer/01-create-admin-key.bat" "publish-license-issuer/01-create-admin-key.bat"
