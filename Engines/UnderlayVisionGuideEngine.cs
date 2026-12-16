@@ -4,6 +4,7 @@ using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 
 namespace ExpertNormCAD.Engines
 {
@@ -429,6 +430,7 @@ namespace ExpertNormCAD.Engines
             double spanN = Math.Max(0.001, maxN - minN);
             int imgW = rasterBox.Width;
             int imgH = rasterBox.Height;
+            string rasterFingerprint = ComputeRasterFingerprint(rasterBox);
             if (!TryEnsureVisionMemoryBudget(imgW, imgH, out string memoryWarning))
                 return new UnderlayAnalysisResult(0, 0, 0, 0, memoryWarning);
 
@@ -631,7 +633,7 @@ namespace ExpertNormCAD.Engines
 
                     // Сохраняем неизменяемую геометрию исходного растра один раз.
                     // Архив не участвует в Play и не удаляется очисткой рабочих проходов.
-                    string sourceKey = $"RASTER_SOURCE|{imgW}x{imgH}|{minE:F3}|{minN:F3}|{maxE:F3}|{maxN:F3}|CL={clusterId}|IDX={contoursSeen}";
+                    string sourceKey = $"RASTER_SOURCE|{rasterFingerprint}|{imgW}x{imgH}|{minE:F3}|{minN:F3}|{maxE:F3}|{maxN:F3}|CL={clusterId}|IDX={contoursSeen}";
                     bool sourceAlreadyStored = project.CadEntities.Any(e =>
                         string.Equals(e.BlockName, "RASTER_SOURCE_ARCHIVE", StringComparison.Ordinal) &&
                         (e.FieldSemantics ?? string.Empty).StartsWith(sourceKey + "|", StringComparison.Ordinal));
@@ -1523,6 +1525,28 @@ namespace ExpertNormCAD.Engines
                 if (SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), poly2D) <= maxDist) res.Add(sp);
 
             return res;
+        }
+
+        private static string ComputeRasterFingerprint(SKBitmap bitmap)
+        {
+            if (bitmap == null || bitmap.Width < 1 || bitmap.Height < 1) return "EMPTY";
+            var sample = new StringBuilder(16 * 16 * 6);
+            const int grid = 16;
+            for (int gy = 0; gy < grid; gy++)
+            {
+                int y = Math.Clamp((int)Math.Floor((gy + 0.5) * bitmap.Height / grid), 0, bitmap.Height - 1);
+                for (int gx = 0; gx < grid; gx++)
+                {
+                    int x = Math.Clamp((int)Math.Floor((gx + 0.5) * bitmap.Width / grid), 0, bitmap.Width - 1);
+                    SKColor color = bitmap.GetPixel(x, y);
+                    sample.Append(color.Red.ToString("X2"))
+                        .Append(color.Green.ToString("X2"))
+                        .Append(color.Blue.ToString("X2"))
+                        .Append(color.Alpha.ToString("X2"));
+                }
+            }
+            byte[] digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sample.ToString()));
+            return Convert.ToHexString(digest)[..16];
         }
 
         private static Mat BuildOpaquePixelMask(SKBitmap bitmap)
