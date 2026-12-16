@@ -1094,3 +1094,24 @@ namespace ExpertNormCAD.Engines
             File.WriteAllLines(Path.ChangeExtension(pngPath, ".pgw"), new[]
             {
                 pxSize.ToString(CultureInfo.InvariantCulture), "0.0", "0.0",
+                (-pxSize).ToString(CultureInfo.InvariantCulture),
+                minE.ToString(CultureInfo.InvariantCulture),
+                maxN.ToString(CultureInfo.InvariantCulture)
+            });
+
+            orthoBmp.Dispose();
+
+            var layer = GeoAndRasterEngine.LoadOrthophotoWithWorldFile(pngPath);
+            if (layer != null)
+            {
+                layer.Name = $"[GoPro-Орто {targetDay:dd.MM.yyyy}]";
+                BakedGoProOrthophotos.Add(layer);
+                project.Orthophotos.RemoveAll(o => o.Name.StartsWith("[GoPro-Орто", StringComparison.Ordinal));
+                project.Orthophotos.Add(layer);
+            }
+
+            return layer;
+        }
+
+    }
+}
