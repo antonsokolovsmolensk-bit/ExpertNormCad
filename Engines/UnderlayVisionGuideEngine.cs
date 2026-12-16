@@ -876,6 +876,29 @@ namespace ExpertNormCAD.Engines
         /// растеризуются в маску и вырезаются из каждой маски кластеров до поиска контуров.
         /// Исходный растр и контуры первого прохода не изменяются.
         /// </summary>
+        private static bool IsFirstPassGreenCandidate(CadPolylineEntity entity)
+        {
+            if (entity == null) return false;
+            string semantics = entity.FieldSemantics ?? string.Empty;
+            // Match the first-pass selection rule exactly. HINT is only a Lab-centre
+            // description; it is not the selected-pass criterion.
+            foreach (string part in semantics.Split('|'))
+            {
+                if (!part.StartsWith("GREEN_RATIO=", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string raw = part.Substring("GREEN_RATIO=".Length);
+                if (double.TryParse(raw,
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out double ratio))
+                    return ratio >= 0.35;
+                return false;
+            }
+
+            // Compatibility with older saved projects that predate GREEN_RATIO metadata.
+            return semantics.Contains("|HINT=GREEN_LIKE", StringComparison.Ordinal);
+        }
+
         public static UnderlayAnalysisResult ExtractSecondPassFromPreparedRaster(
             SKBitmap sourceRaster,
             double minE,
@@ -913,7 +936,7 @@ namespace ExpertNormCAD.Engines
                              string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
                              string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
                             e.Points.Count >= 3 &&
-                            (e.FieldSemantics ?? string.Empty).Contains("|HINT=GREEN_LIKE", StringComparison.Ordinal))
+                            IsFirstPassGreenCandidate(e))
                 .ToList();
             var exclusions = manualExclusions.Concat(autoGreenExclusions).Distinct().ToList();
             double spanE = maxE - minE;
