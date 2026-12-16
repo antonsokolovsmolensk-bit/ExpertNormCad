@@ -532,6 +532,7 @@ namespace ExpertNormCAD.Engines
             {
                 SessionBlackBoxLogger.Log("Медиа",
                     $"Загрузка съёмок: в индексе {catalog.Count}, к показу {candidateItems.Count}, " +
+                    $"без GPS {candidateItems.Count(x => !x.HasCoordinates)}, " +
                     $"окно проекта {(hasArea ? "есть" : "нет")}, сдвиг ΔE={GpsOffsetMsk25.ShiftE:F2}, ΔN={GpsOffsetMsk25.ShiftN:F2}");
             }
             catch { }
