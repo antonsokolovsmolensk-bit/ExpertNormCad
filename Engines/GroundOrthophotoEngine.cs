@@ -524,17 +524,19 @@ namespace ExpertNormCAD.Engines
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [2/4]: связка кадров вдоль трассы и по перекрытию...");
-                RunProcessSync(exePath,
+                var rSpatial = RunProcessSync(exePath,
                     $"spatial_matcher --database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120");
+                if (!rSpatial.Ok) return (false, null, $"Ошибка COLMAP spatial_matcher:\n{rSpatial.Log}");
                 var rSeq = RunProcessSync(exePath,
                     $"sequential_matcher --database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1");
                 if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [3/4]: построение 3D-модели и посадка на трассу МСК-25...");
-                RunProcessSync(exePath,
+                var rMapper = RunProcessSync(exePath,
                     $"mapper --database_path \"{dbPath}\" --image_path \"{imgDir}\" --output_path \"{sparseDir}\" " +
                     "--Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
+                if (!rMapper.Ok) return (false, null, $"Ошибка COLMAP mapper:\n{rMapper.Log}");
 
                 var modelSubDir = Directory.GetDirectories(sparseDir)
                     .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
@@ -557,7 +559,8 @@ namespace ExpertNormCAD.Engines
                 var rAlign = RunProcessSync(exePath,
                     $"model_aligner --input_path \"{modelSubDir}\" --output_path \"{alignedDir}\" " +
                     $"--ref_images_path \"{refFile}\" --ref_is_gps 0 --alignment_type custom --robust_alignment_max_error 4.0");
-                string finalSparse = rAlign.Ok && File.Exists(Path.Combine(alignedDir, "images.bin")) ? alignedDir : modelSubDir;
+                bool alignmentTrusted = rAlign.Ok && File.Exists(Path.Combine(alignedDir, "images.bin"));
+                string finalSparse = alignmentTrusted ? alignedDir : modelSubDir;
 
                 RunProcessSync(exePath, $"model_converter --input_path \"{finalSparse}\" --output_path \"{txtDir}\" --output_type TXT");
 
@@ -565,25 +568,31 @@ namespace ExpertNormCAD.Engines
                 onProgress?.Invoke("Слой 1/2: построение 2D-ортоплана земли (МСК-25)...");
                 var ortho = RenderGroundOrthoInMsk25(imgDir, txtDir, mskCameras, targetDay, project);
 
-                // Слой 2: плотная 3D-реконструкция фасадов, опор и высотных объектов
+                // Слой 2: плотная MVS-реконструкция. Не выдаём локальную модель за МСК-25,
+                // если COLMAP model_aligner не подтвердил привязку к координатам камер.
+                string denseStatus;
                 if (!_cancelRequested)
                 {
                     onProgress?.Invoke("Слой 2/2: плотная 3D-реконструкция фасадов и высотных объектов...");
                     string denseDir = Path.Combine(workDir, "dense");
-                    Directory.CreateDirectory(denseDir);
-                    RunProcessSync(exePath, $"image_undistorter --image_path \"{imgDir}\" --input_path \"{finalSparse}\" --output_path \"{denseDir}\" --output_type COLMAP --max_image_size 1024");
-                    RunProcessSync(exePath, $"patch_match_stereo --workspace_path \"{denseDir}\" --workspace_format COLMAP --PatchMatchStereo.geom_consistency 0");
-                    string fusedPly = Path.Combine(denseDir, "fused.ply");
-                    RunProcessSync(exePath, $"stereo_fusion --workspace_path \"{denseDir}\" --workspace_format COLMAP --input_type photometric --output_path \"{fusedPly}\"");
-
-                    LoadDensePlyToMsk25(fusedPly, txtDir, mskCameras);
+                    var denseResult = BuildDenseCloud(exePath, imgDir, finalSparse, denseDir,
+                        alignmentTrusted, message => onProgress?.Invoke(message));
+                    denseStatus = denseResult.Message;
+                    if (!denseResult.Ok)
+                        denseStatus = "Плотное облако не прошло проверку: " + denseResult.Message;
+                }
+                else
+                {
+                    denseStatus = "Плотная реконструкция отменена.";
                 }
 
                 if (ortho == null)
                     return (false, null, "Не удалось сформировать 2D-ортоплан земли GoPro.");
 
                 return (true, ortho,
-                    $"Готово! Слой 1 (2D-земля) наложен на план МСК-25; Слой 2 (3D фасады/объекты: {LastDense3DPoints.Count:N0} точек) доступен в режиме 3D: ВКЛ.");
+                    $"Готово! Слой 1 (2D-земля) наложен на план МСК-25.\n" +
+                    $"Слой 2 (плотное облако): {denseStatus}\n" +
+                    $"Точек в оперативном 3D-представлении: {LastDense3DPoints.Count:N0}.");
             }
             catch (Exception ex)
             {
@@ -998,15 +1007,3 @@ namespace ExpertNormCAD.Engines
 
             var layer = GeoAndRasterEngine.LoadOrthophotoWithWorldFile(pngPath);
             if (layer != null)
-            {
-                layer.Name = $"[GoPro-Орто {targetDay:dd.MM.yyyy}]";
-                BakedGoProOrthophotos.Add(layer);
-                project.Orthophotos.RemoveAll(o => o.Name.StartsWith("[GoPro-Орто", StringComparison.Ordinal));
-                project.Orthophotos.Add(layer);
-            }
-
-            return layer;
-        }
-
-    }
-}
