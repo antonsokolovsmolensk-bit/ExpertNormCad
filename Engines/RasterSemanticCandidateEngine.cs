@@ -30,6 +30,14 @@ namespace ExpertNormCAD.Engines
                 if (allowedClusterIds != null && !allowedClusterIds.Contains(clusterId)) continue;
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
+
+                // Сшиваем короткие разрывы внутри одного цветового класса до поиска
+                // дорожных компонентов. Это только слой кандидатов на проверку:
+                // крыши/дворовые площадки могут иметь похожую форму и не подтверждаются автоматически.
+                using var roadJoinKernel = Cv2.GetStructuringElement(
+                    MorphShapes.Ellipse, new Size(5, 5));
+                Cv2.MorphologyEx(mask, mask, MorphTypes.Close, roadJoinKernel);
+
                 Cv2.FindContours(mask, out Point[][] contours, out _,
                     RetrievalModes.External, ContourApproximationModes.ApproxSimple);
 
@@ -50,9 +58,12 @@ namespace ExpertNormCAD.Engines
 
                     double perimeter = Math.Max(1.0, Cv2.ArcLength(contour, true));
                     double compactness = (4.0 * Math.PI * area) / (perimeter * perimeter);
-                    bool roadLike = area >= 60.0 && aspect >= 4.2 && longSide >= 30.0 &&
-                                    shortSide >= 3.0 && shortSide <= 60.0 &&
-                                    rectangularity >= 0.22 && compactness <= 0.68;
+                    // Более мягкий фильтр: дороги бывают широкими, криволинейными
+                    // и частично закрытыми деревьями/машинами. Геометрия остаётся
+                    // кандидатом с REVIEW_REQUIRED, а не автоматически принятой дорогой.
+                    bool roadLike = area >= 60.0 && aspect >= 2.8 && longSide >= 24.0 &&
+                                    shortSide >= 3.0 && shortSide <= 90.0 &&
+                                    rectangularity >= 0.15 && compactness <= 0.82;
                     bool roofLike = area >= 80.0 && rectangularity >= 0.68 &&
                                     aspect <= 5.5 && shortSide >= 5.0 && compactness >= 0.18;
 
