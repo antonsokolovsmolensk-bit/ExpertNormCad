@@ -79,6 +79,8 @@ namespace ExpertNormCAD.Shared
             }
         }
 
+        public static bool IsPublicKeyAvailable => !string.IsNullOrWhiteSpace(GetPublicKeyPem());
+
         private static string GetPublicKeyPem()
         {
             if (_cachedPublicKey != null) return _cachedPublicKey;
