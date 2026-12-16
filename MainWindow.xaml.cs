@@ -1241,7 +1241,7 @@ namespace ExpertNormCAD
                 TxtStatus.Text = result.Summary;
                 CadCanvas?.InvalidateVisual();
                 MessageBox.Show(this,
-                    result.Summary + "\\n\\nПервый проход повторно не запускался. Если шумовые области были подтверждены, их маска исключила эти пиксели и при обучении кластеров, и перед поиском контуров. При отсутствии исключений второй проход обработал весь растр. Исходные контуры и спутниковые тайлы сохранены.",
+                    result.Summary + "\n\nПервый проход повторно не запускался. Если шумовые области были подтверждены, их маска исключила эти пиксели и при обучении кластеров, и перед поиском контуров. При отсутствии исключений второй проход обработал весь растр. Исходные контуры и спутниковые тайлы сохранены.",
                     "Второй уровень", MessageBoxButton.OK,
                     result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
@@ -1274,7 +1274,7 @@ namespace ExpertNormCAD
                 TxtStatus.Text = result.Summary;
                 CadCanvas?.InvalidateVisual();
                 MessageBox.Show(this,
-                    result.Summary + "\\n\\nЭтап 4 не удаляет контуры первого прохода и не меняет принятую геометрию этапов 2/3. Найденные зоны — только кандидаты растительности; проверьте и подтвердите их вручную.",
+                    result.Summary + "\n\nЭтап 4 не удаляет контуры первого прохода и не меняет принятую геометрию этапов 2/3. Найденные зоны — только кандидаты растительности; проверьте и подтвердите их вручную.",
                     "Четвёртый этап 2D", MessageBoxButton.OK,
                     result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
@@ -3883,9 +3883,9 @@ namespace ExpertNormCAD
                     ? "NVIDIA: " + detected.NvidiaDeviceName
                     : "NVIDIA/CUDA: не обнаружена — будет выбран CPU путь";
                 status += string.IsNullOrWhiteSpace(detected.OpenMvsBinDirectory)
-                    ? "\\nOpenMVS CPU: не найден. Укажите папку bin."
-                    : "\\nOpenMVS CPU: найден — " + detected.OpenMvsBinDirectory;
-                MessageBox.Show(status + "\\n\\n" + detected.Diagnostic,
+                    ? "\nOpenMVS CPU: не найден. Укажите папку bin."
+                    : "\nOpenMVS CPU: найден — " + detected.OpenMvsBinDirectory;
+                MessageBox.Show(status + "\n\n" + detected.Diagnostic,
                     "Проверка движков GoPro", MessageBoxButton.OK,
                     string.IsNullOrWhiteSpace(detected.OpenMvsBinDirectory)
                         ? MessageBoxImage.Warning : MessageBoxImage.Information);
