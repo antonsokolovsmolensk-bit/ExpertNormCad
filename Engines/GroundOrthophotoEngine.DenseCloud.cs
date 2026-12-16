@@ -66,9 +66,6 @@ namespace ExpertNormCAD.Engines
             if (!info.Exists || info.Length < 256)
                 return (false, "COLMAP не создал корректный fused.ply.");
 
-            if (!TryLoadDensePlyForMap(fusedPly, out string parseMessage))
-                return (false, parseMessage);
-
             LastDenseCloudPath = fusedPly;
             if (!mapCoordinatesTrusted)
             {
