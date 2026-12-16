@@ -92,7 +92,7 @@ namespace ExpertNormCAD
             LstObjects.SelectedItem = card;
         }
 
-        private void BtnSaveObjectCard_Click(object sender, RoutedEventArgs e)
+        private async void BtnSaveObjectCard_Click(object sender, RoutedEventArgs e)
         {
             if (LstObjects.SelectedItem is not CompanyObjectCard card) return;
             card.Code = TbObjCode.Text.Trim();
