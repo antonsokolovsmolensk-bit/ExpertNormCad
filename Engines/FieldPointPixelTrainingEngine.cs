@@ -118,8 +118,13 @@ namespace ExpertNormCAD.Engines
 
                 // Keep point roles distinct: asphalt, gravel, concrete, curb, building, etc.
                 // Unknown codes are never silently mapped to a training class.
+                // Satellite imagery is the primary source. A visible orthophoto is a fallback
+                // only when the satellite tile cache has no pixel for this field coordinate.
                 var color = GeoAndRasterEngine.SampleTerrainColorAtMsk25(
-                    point.X, point.Y, project.Orthophotos);
+                    point.X, point.Y, Array.Empty<OrthophotoLayer>());
+                if (!color.HasValue)
+                    color = GeoAndRasterEngine.SampleTerrainColorAtMsk25(
+                        point.X, point.Y, project.Orthophotos);
                 if (!color.HasValue)
                 {
                     skipped++;
