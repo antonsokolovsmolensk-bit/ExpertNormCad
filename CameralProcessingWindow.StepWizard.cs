@@ -216,7 +216,7 @@ namespace ExpertNormCAD
                     for (int i = 0; i < box.Coordinates.Count; i++)
                     {
                         entBox.Points.Add((box.Coordinates[i].X, box.Coordinates[i].Y));
-                        entBox.PointZ.Add(i < box.ElevationsZ.Count ? box.ElevationsZ[i] : 0.0);
+                        entBox.PointZ.Add(i < box.ElevationsZ.Count ? box.ElevationsZ[i] : double.NaN);
                     }
 
                     _project.CadEntities.Add(entBox);
@@ -290,7 +290,7 @@ namespace ExpertNormCAD
                     for (int i = 0; i < sw.Coordinates.Count; i++)
                     {
                         entSw.Points.Add((sw.Coordinates[i].X, sw.Coordinates[i].Y));
-                        entSw.PointZ.Add(i < sw.ElevationsZ.Count ? sw.ElevationsZ[i] : 0.0);
+                        entSw.PointZ.Add(i < sw.ElevationsZ.Count ? sw.ElevationsZ[i] : double.NaN);
                     }
 
                     _project.CadEntities.Add(entSw);
@@ -334,7 +334,7 @@ namespace ExpertNormCAD
                     for (int i = 0; i < slabRes.Coordinates.Count; i++)
                     {
                         entSlab.Points.Add((slabRes.Coordinates[i].X, slabRes.Coordinates[i].Y));
-                        entSlab.PointZ.Add(i < slabRes.ElevationsZ.Count ? slabRes.ElevationsZ[i] : 0.0);
+                        entSlab.PointZ.Add(i < slabRes.ElevationsZ.Count ? slabRes.ElevationsZ[i] : double.NaN);
                     }
 
                     _project.CadEntities.Add(entSlab);
@@ -448,8 +448,11 @@ namespace ExpertNormCAD
 
         private static double buildingPointsNearestZ(IReadOnlyList<FieldSurveyPoint> pts, Point2D p)
         {
-            if (pts.Count == 0) return 0.0;
-            return pts.OrderBy(r => (r.X - p.X) * (r.X - p.X) + (r.Y - p.Y) * (r.Y - p.Y)).First().Z;
+            if (pts.Count == 0) return double.NaN;
+            var nearest = pts.Where(r => double.IsFinite(r.Z))
+                .OrderBy(r => (r.X - p.X) * (r.X - p.X) + (r.Y - p.Y) * (r.Y - p.Y))
+                .FirstOrDefault();
+            return nearest == null ? double.NaN : nearest.Z;
         }
 
         private void AddStageEntityFrom2D(
