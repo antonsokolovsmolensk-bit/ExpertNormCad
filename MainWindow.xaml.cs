@@ -3868,6 +3868,29 @@ namespace ExpertNormCAD
                     tbOpenMvs.Text = folderPicker.FolderName;
             };
             sp.Children.Add(btnBrowseOpenMvs);
+            var btnCheckGroundBackends = new Button
+            {
+                Content = "🔎 Проверить доступность GoPro / CUDA / CPU",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                Background = System.Windows.Media.Brushes.Teal,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnCheckGroundBackends.Click += (_, _) =>
+            {
+                var detected = GroundDenseBackendDiscovery.Detect();
+                string status = detected.NvidiaCudaDeviceDetected
+                    ? "NVIDIA: " + detected.NvidiaDeviceName
+                    : "NVIDIA/CUDA: не обнаружена — будет выбран CPU путь";
+                status += string.IsNullOrWhiteSpace(detected.OpenMvsBinDirectory)
+                    ? "\\nOpenMVS CPU: не найден. Укажите папку bin."
+                    : "\\nOpenMVS CPU: найден — " + detected.OpenMvsBinDirectory;
+                MessageBox.Show(status + "\\n\\n" + detected.Diagnostic,
+                    "Проверка движков GoPro", MessageBoxButton.OK,
+                    string.IsNullOrWhiteSpace(detected.OpenMvsBinDirectory)
+                        ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            };
+            sp.Children.Add(btnCheckGroundBackends);
             sp.Children.Add(new TextBlock
             {
                 Text = "GoPro автоматически проверяет NVIDIA/CUDA. Если NVIDIA нет, используется CPU OpenMVS. В папке должны находиться InterfaceCOLMAP.exe и DensifyPointCloud.exe.",
