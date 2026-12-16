@@ -384,7 +384,12 @@ namespace ExpertNormCAD.Engines
                     var item = isVid ? ReadVideoGpsMetadata(file) : ReadExifGeoMetadata(file);
                     if (item != null)
                     {
-                        item.CapturedAt = Directory.GetLastWriteTime(Path.GetDirectoryName(file) ?? file);
+                        try { item.CapturedAt = PhotogrammetryEngine.ReadExifCaptureTime(file); } catch { }
+                        if (item.CapturedAt == default)
+                        {
+                            try { item.CapturedAt = File.GetLastWriteTime(file); }
+                            catch { item.CapturedAt = Directory.GetLastWriteTime(Path.GetDirectoryName(file) ?? file); }
+                        }
                         bag.Add(item);
                     }
 
