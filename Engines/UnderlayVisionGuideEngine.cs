@@ -538,7 +538,9 @@ namespace ExpertNormCAD.Engines
             using var hsv = new Mat();
             Cv2.CvtColor(matBgr, hsv, ColorConversionCodes.BGR2HSV);
             using var greenPixels = new Mat();
-            Cv2.InRange(hsv, new Scalar(32, 40, 35), new Scalar(85, 255, 255), greenPixels);
+            // Расширенная маска оттенков: не отсекаем светлую, тусклую и желтовато-зелёную
+            // растительность только потому, что насыщенность/яркость ниже прежнего порога.
+            Cv2.InRange(hsv, new Scalar(20, 20, 25), new Scalar(105, 255, 255), greenPixels);
 
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
@@ -575,7 +577,11 @@ namespace ExpertNormCAD.Engines
                 using var greenInCluster = new Mat();
                 Cv2.BitwiseAnd(mask, greenPixels, greenInCluster);
                 double greenRatio = Cv2.CountNonZero(greenInCluster) / (double)clusterPixels;
-                bool isGreenCluster = greenRatio >= 0.35;
+                // Не требуем прежние 35% узкой HSV-маски: светлые и приглушённые
+                // оттенки могут иметь меньшую долю пикселей в ней. Кластер считается
+                // зелёным кандидатом по расширенной HSV-доле ИЛИ по Lab-компоненте a*.
+                // Это расширяет обнаружение; окончательный тип остаётся кандидатом для проверки.
+                bool isGreenCluster = greenRatio >= 0.20 || clusterA <= -5.0;
                 bool belongsToSelectedPass = pass == RasterVectorizationPass.GreenAreas
                     ? isGreenCluster
                     : !isGreenCluster;
