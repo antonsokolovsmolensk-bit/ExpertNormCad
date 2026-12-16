@@ -1253,3 +1253,10 @@ https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/pull/25
 Полная Windows сборка основного проекта на предшествующем commit `4a02dce` прошла успешно (run #832). Для текущего HEAD `02eb63a` в run #835 smoke-test OpenMVS прошёл; стандартная сборка на момент записи ещё выполняется. PR #25 остаётся Draft и не слит.
 
 Для ноутбука без NVIDIA нужен именно CPU архив выше, а не `OpenMVS_Windows_x64_CUDA.7z`. После распаковки пользователь должен указать в Настройках ExpertNormCAD каталог, содержащий оба EXE (либо каталог OpenMVS, если внутри есть `bin`). Пакет пока не встраивается в публичный установщик; CI скачивает его только для тестирования.
+
+
+### Итог run #835 — CPU runtime и сборка подтверждены
+
+После исправления критерия smoke-test run #835 завершился **success**: OpenMVS CPU-only v2.4.0 runtime smoke-test, сборка и публикация Standard edition, загрузка bootstrap artifact — все обязательные шаги завершились успешно. Текущий кодовый HEAD на момент run: `02eb63a158054ebb26eb50334d6310fb1230aa3f`. Это подтверждает Windows-компиляцию и запуск двух CPU-only OpenMVS CLI на CI, но не полноценную реконструкцию на реальных GoPro/Insta360 кадрах и не локальную проверку на Ryzen владельца.
+
+Ссылка на run: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/actions/runs/49717889047
