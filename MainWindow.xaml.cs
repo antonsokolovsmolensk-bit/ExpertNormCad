@@ -3987,7 +3987,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             });
             openMvsInstallPanel.Children.Add(new TextBlock
             {
-                Text = "Для компьютеров без NVIDIA/CUDA. Скачайте официальный ZIP, распакуйте его в постоянную папку (например, C:\\Tools\\OpenMVS-2.4.0), затем нажмите «Выбрать папку OpenMVS bin» выше и укажите именно каталог, где лежат InterfaceCOLMAP.exe и DensifyPointCloud.exe. После этого нажмите «Проверить доступность GoPro / CUDA / CPU» и сохраните настройки. Установщик ExpertNormCAD пока не включает OpenMVS внутрь себя.",
+                Text = "Для компьютеров без NVIDIA/CUDA. Скачайте официальный ZIP, распакуйте его в постоянную папку (например, C:\\Tools\\OpenMVS-2.4.0), затем нажмите «Выбрать папку OpenMVS bin» выше и укажите именно каталог, где лежат InterfaceCOLMAP.exe и DensifyPointCloud.exe. После этого нажмите «Проверить доступность GoPro / CUDA / CPU» и сохраните настройки. Полная контрольная сборка уже включает OpenMVS 2.4.0 в папку OpenMVS\\bin, и программа находит его автоматически; скачивание ниже — запасной вариант, если папка отсутствует.",
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = System.Windows.Media.Brushes.White,
                 Margin = new Thickness(0, 0, 0, 8)
