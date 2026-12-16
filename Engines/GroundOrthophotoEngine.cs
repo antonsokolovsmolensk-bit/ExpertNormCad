@@ -191,14 +191,13 @@ namespace ExpertNormCAD.Engines
     
                 var colmapCameraPriors = new Hashtable();
                 int colmapImageIndex = 0;
+                string colmapPreparationFailure = string.Empty;
                 const int sectorWidth = 1280;
                 const int sectorHeight = 960;
-                // 100° horizontal FOV: соседние сектора с шагом 90° имеют 10° перекрытия.
-                // Это даёт COLMAP реальные общие признаки на границах круговой панорамы.
                 const double sectorHorizontalFovDeg = 100.0;
                 const double sectorPitchDeg = -15.0;
                 const double assumedCameraHeightM = 2.15;
-    
+
                 for (int i = 0; i < route.Count; i++)
                 {
                     if (_cancelRequested) return (false, null, "Реконструкция GoPro отменена.");
@@ -206,8 +205,11 @@ namespace ExpertNormCAD.Engines
                     onProgress?.Invoke($"Подготовка COLMAP-кадров {i + 1}/{route.Count}: {frame.FileName}");
                     using var panorama = Cv2.ImRead(frame.FilePath, ImreadModes.Color);
                     if (panorama.Empty())
-                        return (false, null, $"Не удалось декодировать исходную панораму: {frame.FileName}");
-    
+                    {
+                        colmapPreparationFailure = $"Не удалось декодировать исходную панораму: {frame.FileName}";
+                        break;
+                    }
+
                     foreach (double sectorOffset in new[] { 0.0, 90.0, 180.0, 270.0 })
                     {
                         using var view = SliceEquirectToPinhole(
@@ -216,8 +218,11 @@ namespace ExpertNormCAD.Engines
                         string imageName = $"p_{i + 1:D4}_s{(int)sectorOffset:D3}.jpg";
                         string imagePath = Path.Combine(colmapImages, imageName);
                         if (!Cv2.ImWrite(imagePath, view))
-                            return (false, null, $"Не удалось сохранить подготовленный кадр COLMAP: {imageName}");
-    
+                        {
+                            colmapPreparationFailure = $"Не удалось сохранить подготовленный кадр COLMAP: {imageName}";
+                            break;
+                        }
+
                         colmapCameraPriors[imageName] = new GroundCamMeta
                         {
                             FileName = imageName,
@@ -229,24 +234,35 @@ namespace ExpertNormCAD.Engines
                         };
                         colmapImageIndex++;
                     }
+
+                    if (!string.IsNullOrEmpty(colmapPreparationFailure))
+                        break;
                 }
-    
-                if (colmapImageIndex < 8)
-                    return (false, null, "Для COLMAP подготовлено слишком мало перспективных кадров.");
-    
-                var colmapResult = RunGroundColmapAndBakeOrtho(
-                    colmapExe, colmapRoot, colmapImages, colmapSparse, colmapTxt,
-                    colmapDb, colmapCameraPriors, targetDay, route.Count, project, onProgress);
-                if (!colmapResult.Success)
+
+                if (colmapImageIndex < 8 && string.IsNullOrEmpty(colmapPreparationFailure))
+                    colmapPreparationFailure = $"Для COLMAP подготовлено слишком мало перспективных кадров: {colmapImageIndex}.";
+
+                if (!string.IsNullOrEmpty(colmapPreparationFailure))
                 {
-                    SessionBlackBoxLogger.Log("GoPro", "COLMAP не построил модель; включён резервный маршрутный фотоплан. Причина: " + colmapResult.Message);
-                    onProgress?.Invoke("COLMAP не завершил реконструкцию. Восстанавливается резервный маршрутный фотоплан по GPS и визуальной коррекции...");
+                    SessionBlackBoxLogger.Log("GoPro", "Подготовка кадров COLMAP не завершена; включён резервный маршрутный фотоплан. Причина: " + colmapPreparationFailure);
+                    onProgress?.Invoke("Подготовка COLMAP не завершена. Восстанавливается резервный маршрутный фотоплан по GPS...");
                 }
                 else
                 {
-                    SessionBlackBoxLogger.Log("GoPro", "COLMAP успешно построил орто-план: " + colmapResult.Message);
-                    return (true, colmapResult.Ortho,
-                        colmapResult.Message + "\n\nПлотное облако: " + LastDenseCloudPath);
+                    var colmapResult = RunGroundColmapAndBakeOrtho(
+                        colmapExe, colmapRoot, colmapImages, colmapSparse, colmapTxt,
+                        colmapDb, colmapCameraPriors, targetDay, route.Count, project, onProgress);
+                    if (!colmapResult.Success)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP не построил модель; включён резервный маршрутный фотоплан. Причина: " + colmapResult.Message);
+                        onProgress?.Invoke("COLMAP не завершил реконструкцию. Восстанавливается резервный маршрутный фотоплан по GPS и визуальной коррекции...");
+                    }
+                    else
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP успешно построил орто-план: " + colmapResult.Message);
+                        return (true, colmapResult.Ortho,
+                            colmapResult.Message + "\\n\\nПлотное облако: " + LastDenseCloudPath);
+                    }
                 }
             }
             else
