@@ -1366,3 +1366,21 @@ CI: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/actions/runs/49729
 - Ветка PR #25 остаётся Draft и не слита. Нужны реальные GoPro MAX/Insta360 кадры и маршрут для проверки швов, регистрации, устойчивости к движущимся объектам и результата dense cloud.
 
 **Разделение доказательств:** код GPS-less импорта внесён; Windows CI ещё выполняется; реальный цикл на пользовательских данных не проверен. GoPro секторный/CPU pipeline проверен статически и по CLI-документации, но реальный dense прогон не выполнен.
+
+
+## 2026-12-16 — уточнение GPS-less сессий и отмена OpenMVS CPU
+
+**GPS-less импорт, PR #28:**
+- Дополнительно исправлена классификация Insta360 `.insp`: это фотоснимок/панорама, а не видео. Расширение включено в `PhotoExtensions`, исключено из `VideoExtensions`.
+- Для GoPro JPG добавлено распознавание стандартных имён `GOPR...` и `GP01...`, чтобы серия из обычной папки попадала в список наземных выездов даже без GPS.
+- В `LooksLikeGroundMedia` не используется безусловный `MediaType == "GoPro"`: это значение было значением по умолчанию для обычных фото и могло ошибочно классифицировать телефонные/прочие снимки как GoPro.
+- Диагностика сканирования теперь отдельно сообщает число кадров без GPS.
+- Текущий HEAD PR #28: `f9e23ee07954d01b4e085465ab5bbc6771e6d1b0`; Draft, не слит. CI #840 успешно собрал предыдущий HEAD `ab3ec0ff1c937e7a7d961a8cc126abbf9f84de66`; последние изменения (сброс scan guard в finally, обработка .insp и дополнительные диагностические поля) пока не подтверждены отдельным CI. Реальный цикл на пользовательских данных всё ещё ожидает теста.
+
+**GoPro/OpenMVS, PR #25:**
+- Добавлена передача `CancellationToken` из команды отмены в OpenMVS CPU PatchMatch и SGM subprocess; при отмене процесс OpenMVS завершается, а промежуточные файлы сохраняются.
+- Текущий HEAD PR #25: `1169e99e029b72b12b5c0cffa3af0b1645d4d6f9`; Draft, не слит. CI run #842 выполняется. Smoke-test OpenMVS CPU runtime прошёл; Build Standard edition выполняется.
+- Статическая проверка CLI подтверждает, что официальный OpenMVS pipeline импортирует COLMAP через `InterfaceCOLMAP -i dense -o scene.mvs --image-folder dense/images`; CPU выбирается `--cuda-device -2`, а SGM — `--fusion-mode -2`. Источники: https://github.com/cdcseacave/openMVS/blob/develop/docs/wiki/Usage.md и https://github.com/cdcseacave/openMVS/issues/786
+- Реальный dense прогон на Ryzen, время/память, PLY и проверка движущихся объектов остаются непроверенными.
+
+**Граница доказательств:** GPS-less импорт и sidecar flow изменены в коде; прежняя ревизия прошла CI, последние правки ещё не получили отдельной сборки; пользовательский тест не выполнен. GoPro CPU cancellation добавлена; CI run #842 выполняется; реальная реконструкция не выполнена.
