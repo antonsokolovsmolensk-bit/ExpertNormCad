@@ -282,9 +282,9 @@
                                 <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
                                     <MenuItem Header="▶ ЭТАПЫ ВЕКТОРИЗАЦИИ ▾" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="10,5">
                                         <MenuItem Header="Ⅰ Первый проход — цветовые контуры" Click="BtnCamFirstPass_Click" ToolTip="Формирует исходные цветовые контуры спутникового растра."/>
-                                        <MenuItem Header="Ⅱ Второй проход — уточнение контуров" Click="BtnCamSecondPass_Click" ToolTip="Строит второй набор контуров с учётом исключений и маски зелени."/>
+                                        <MenuItem x:Name="BtnCamSecondPass" Header="Ⅱ Второй проход — уточнение контуров" Click="BtnCamSecondPass_Click" ToolTip="Строит второй набор контуров с учётом исключений и маски зелени."/>
                                         <Separator/>
-                                        <MenuItem Header="Ⅲ Третий проход — очередь проверки" Click="BtnCamReviewQueue_Click" ToolTip="Открывает очередь контуров второго прохода для проверки."/>
+                                        <MenuItem x:Name="BtnCamReviewQueue" Header="Ⅲ Третий проход — очередь проверки" Click="BtnCamReviewQueue_Click" ToolTip="Открывает очередь контуров второго прохода для проверки."/>
                                         <MenuItem Header="Ⅳ Четвёртый проход — найти зелень" Click="BtnCamStage4_Click" ToolTip="Автоматически выделяет кандидатов растительности."/>
                                         <Separator/>
                                         <MenuItem Header="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click"/>
@@ -292,17 +292,17 @@
                                 </Menu>
                                 <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
                                     <MenuItem Header="⚙ Проверка и подтверждение ▾" Background="#334155" Foreground="White" Padding="9,5">
-                                        <MenuItem Header="◎ Выбрать похожие контуры" Click="BtnCamSelectSimilarNoise_Click"/>
+                                        <MenuItem x:Name="BtnCamSelectSimilarNoise" Header="◎ Выбрать похожие контуры" Click="BtnCamSelectSimilarNoise_Click"/>
                                         <MenuItem Header="− Пометить выбранные как шум" Click="BtnCamExcludeNoise_Click"/>
                                         <MenuItem Header="↶ Вернуть пометки шума" Click="BtnCamRestoreNoise_Click"/>
                                         <Separator/>
                                         <MenuItem Header="✏ Дорисовать 2D-контур" Click="BtnCamManualContour_Click"/>
-                                        <MenuItem Header="✓ Подтвердить проверенные 2D" Click="BtnCamConfirmStage2_Click"/>
-                                        <MenuItem Header="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click"/>
+                                        <MenuItem x:Name="BtnCamConfirmStage2" Header="✓ Подтвердить проверенные 2D" Click="BtnCamConfirmStage2_Click"/>
+                                        <MenuItem x:Name="BtnCamConfirmVegetation" Header="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click"/>
                                         <Separator/>
                                         <MenuItem Header="⌖ Выделить геометрию" Click="BtnSelectGeometry_Click"/>
                                         <MenuItem Header="✂ Очистить и замкнуть выбранное" Click="BtnBuildSelectedGeometry_Click"/>
-                                        <MenuItem Header="🌿 Сформировать зелень" Click="BtnBuildVegetationBoundaries_Click"/>
+                                        <MenuItem x:Name="BtnBuildVegetationBoundaries" Header="🌿 Сформировать зелень" Click="BtnBuildVegetationBoundaries_Click"/>
                                         <Separator/>
                                         <MenuItem Header="↶ Отменить этап" Click="BtnCamUndoSatellite_Click"/>
                                     </MenuItem>
