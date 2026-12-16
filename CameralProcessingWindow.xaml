@@ -277,23 +277,36 @@
                                 <Button Content="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                                 <Button Content="↶ Отменить этап" Click="BtnCamUndoSatellite_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
                             </WrapPanel>
-                            <WrapPanel Margin="0,0,0,3">
-                                <Button x:Name="BtnCamFirstPass" Content="Ⅰ Первый проход" Click="BtnCamFirstPass_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Анализирует спутниковый растр: группирует пиксели по цвету (Lab/K-means, 6 групп) и строит временные векторные контуры. Подсказки «тень/зелень» предварительные, это не распознавание объектов по обученному образцу. В текущем коде вершины контуров также подправляются к ближайшим полевым точкам в радиусе 4 м; сами координаты полевых точек не меняются."/>
-                                <Button x:Name="BtnCamSelectSimilarNoise" Content="◎ Выбрать похожие" Click="BtnCamSelectSimilarNoise_Click" Background="#7F1D1D" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Выберите один контур первого прохода и нажмите сюда: будут выделены все контуры того же цветового кластера. Выборка подсвечивается красным для проверки перед пометкой шума."/>
-                                <Button x:Name="BtnCamExcludeNoise" Content="− Пометить шум" Click="BtnCamExcludeNoise_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Помечает выбранные контуры первого прохода как обратимые исключения для второго прохода. Сначала проверьте красную выборку «Выбрать похожие»; исходная геометрия не удаляется."/>
-                                <Button x:Name="BtnCamRestoreNoise" Content="↶ Вернуть пометки" Click="BtnCamRestoreNoise_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Снимает все ранее поставленные пометки шума первого прохода в текущем проекте. Контуры возвращаются в исходный статус и снова участвуют в области обработки второго прохода. Геометрия контуров не перестраивается."/>
-                                <Button x:Name="BtnCamSecondPass" Content="Ⅱ Второй проход" Click="BtnCamSecondPass_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Повторно анализирует сохранённый спутниковый растр и строит отдельный набор контуров. Области, вручную помеченные как шум, исключаются; также учитываются предварительные кандидаты зелени. Контуры первого прохода остаются в проекте для сравнения."/>
-                            </WrapPanel>
-                            <WrapPanel Margin="0,0,0,3">
-                                <Button x:Name="BtnCamReviewQueue" Content="Ⅲ Очередь контуров" Click="BtnCamReviewQueue_Click" Background="#7C3AED" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button x:Name="BtnCamManualContour" Content="✏ Дорисовать 2D" Click="BtnCamManualContour_Click" Background="#7C3AED" Foreground="White" Padding="8,4" Margin="0,0,5,0"
-                                        ToolTip="ЛКМ — вершины; ПКМ — закрыть контур; Esc — отменить"/>
-                                <Button x:Name="BtnCamConfirmStage2" Content="✓ Подтвердить 2D" Click="BtnCamConfirmStage2_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button x:Name="BtnCamStage4" Content="Ⅳ Найти зелень" Click="BtnCamStage4_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button x:Name="BtnCamConfirmVegetation" Content="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button x:Name="BtnSelectGeometry" Content="⌖ Выделить геометрию" Click="BtnSelectGeometry_Click" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2" ToolTip="Включить выбор залитого полигона щелчком внутрь его площади."/>
-                                <Button x:Name="BtnBuildSelectedGeometry" Content="✂ Очистить и замкнуть" Click="BtnBuildSelectedGeometry_Click" Background="#0F766E" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2" ToolTip="Для выбранного контура выполнить объединение, прямое соединение коротких разрывов крупных массивов и очистку мелких внутренних фрагментов."/>
-                                <Button x:Name="BtnBuildVegetationBoundaries" Content="🌿 Сформировать зелень" Click="BtnBuildVegetationBoundaries_Click" Background="#166534" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2" ToolTip="Итоговая операция после проходов: объединить контуры внутри классов, заменить короткие вогнутые дефекты границы длиной хорды до 10 м прямыми отрезками, удалить отдельные фрагменты меньше 5 м² и заполнить внутренние отверстия меньше 5 м²."/>
+                            <!-- Все четыре этапа собраны в одном упорядоченном меню. -->
+                            <WrapPanel Margin="0,0,0,3" VerticalAlignment="Center">
+                                <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                    <MenuItem Header="▶ ЭТАПЫ ВЕКТОРИЗАЦИИ ▾" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="10,5">
+                                        <MenuItem Header="Ⅰ Первый проход — цветовые контуры" Click="BtnCamFirstPass_Click" ToolTip="Формирует исходные цветовые контуры спутникового растра."/>
+                                        <MenuItem Header="Ⅱ Второй проход — уточнение контуров" Click="BtnCamSecondPass_Click" ToolTip="Строит второй набор контуров с учётом исключений и маски зелени."/>
+                                        <Separator/>
+                                        <MenuItem Header="Ⅲ Третий проход — очередь проверки" Click="BtnCamReviewQueue_Click" ToolTip="Открывает очередь контуров второго прохода для проверки."/>
+                                        <MenuItem Header="Ⅳ Четвёртый проход — найти зелень" Click="BtnCamStage4_Click" ToolTip="Автоматически выделяет кандидатов растительности."/>
+                                        <Separator/>
+                                        <MenuItem Header="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click"/>
+                                    </MenuItem>
+                                </Menu>
+                                <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
+                                    <MenuItem Header="⚙ Проверка и подтверждение ▾" Background="#334155" Foreground="White" Padding="9,5">
+                                        <MenuItem Header="◎ Выбрать похожие контуры" Click="BtnCamSelectSimilarNoise_Click"/>
+                                        <MenuItem Header="− Пометить выбранные как шум" Click="BtnCamExcludeNoise_Click"/>
+                                        <MenuItem Header="↶ Вернуть пометки шума" Click="BtnCamRestoreNoise_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="✏ Дорисовать 2D-контур" Click="BtnCamManualContour_Click"/>
+                                        <MenuItem Header="✓ Подтвердить проверенные 2D" Click="BtnCamConfirmStage2_Click"/>
+                                        <MenuItem Header="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="⌖ Выделить геометрию" Click="BtnSelectGeometry_Click"/>
+                                        <MenuItem Header="✂ Очистить и замкнуть выбранное" Click="BtnBuildSelectedGeometry_Click"/>
+                                        <MenuItem Header="🌿 Сформировать зелень" Click="BtnBuildVegetationBoundaries_Click"/>
+                                        <Separator/>
+                                        <MenuItem Header="↶ Отменить этап" Click="BtnCamUndoSatellite_Click"/>
+                                    </MenuItem>
+                                </Menu>
                             </WrapPanel>
                             <WrapPanel Margin="2,1,0,3" VerticalAlignment="Center">
                                 <TextBlock Text="Показывать слои:" Foreground="#CBD5E1" FontSize="11" VerticalAlignment="Center" Margin="0,0,7,0"/>
