@@ -1234,6 +1234,7 @@ namespace ExpertNormCAD.Engines
                 e.Points.Count >= 2 &&
                 ((string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
                   string.Equals(e.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal)) ||
+                 string.Equals(e.Material, "RASTER_STAGE2_NOISE_EXCLUSION", StringComparison.Ordinal) ||
                  (string.Equals(e.Material, "RASTER_STAGE3_MANUAL_CONTOUR", StringComparison.Ordinal) &&
                   string.Equals(e.BlockName, "RASTER_STAGE3_MANUAL_ACCEPTED", StringComparison.Ordinal)) ||
                  (string.Equals(e.Material, vegetationMaterial, StringComparison.Ordinal) &&

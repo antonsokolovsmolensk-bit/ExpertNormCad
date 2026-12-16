@@ -390,7 +390,8 @@ namespace ExpertNormCAD
                 ? $"Помечено как шум: {count}. Исходная геометрия сохранена; выборка исключена из дальнейшей работы."
                 : "Пометки шума не изменены.";
             RefreshSatelliteCamScene();
-            if (count > 0) UiSpotlightHighlighter.Highlight(BtnCamSecondPass, "Помехи помечены обратимой маской. Теперь запускайте второй проход по тому же растру.", TxtCamSatelliteGuide);
+            if (count > 0 && firstPass.Count > 0)
+                UiSpotlightHighlighter.Highlight(BtnCamSecondPass, "Исключения I прохода сохранены. Теперь можно пересчитать II проход.", TxtCamSatelliteGuide);
         }
 
         private void BtnCamRestoreNoise_Click(object sender, RoutedEventArgs e)
