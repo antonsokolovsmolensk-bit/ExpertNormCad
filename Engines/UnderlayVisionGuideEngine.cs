@@ -917,9 +917,7 @@ namespace ExpertNormCAD.Engines
             double maxN,
             UnifiedProjectModel project)
         {
-            const string stage2Layer = "VISION_UNDERLAY_GUIDE_STAGE2";
             const string stage2Block = "VISION_GUIDE_STAGE2_TEMP";
-            const string stage2Material = "RASTER_STAGE2_RAW_CONTOUR";
 
             if (project == null)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Второй проход отменён: проект не задан.");
@@ -1092,104 +1090,29 @@ namespace ExpertNormCAD.Engines
             System.Runtime.InteropServices.Marshal.Copy(fullLabels, 0,
                 labelsFull.Data, fullLabels.Length);
 
-            // Только после успешного построения масок и карты кластеров заменяем
-            // прежние временные кандидаты. При ошибке старый результат остаётся в проекте.
+            // Удаляем только диагностические CAD-фрагменты старого второго прохода.
+            // В новом процессе они больше не материализуются: маска анализируется напрямую,
+            // а в проект попадают только крупные семантические гипотезы.
             project.CadEntities.RemoveAll(e =>
                 string.Equals(e.BlockName, stage2Block, StringComparison.Ordinal));
             project.RebuildLayerStatesFromEntities();
-            using var kernel = Cv2.GetStructuringElement(
-                MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
-            int added = 0;
-            int contoursSeen = 0;
-            int smallContoursFiltered = 0;
-            double pixelAreaM2 = spanE * spanN / (imgW * (double)imgH);
-            for (int clusterId = 0; clusterId < clusterCount; clusterId++)
-            {
-                using var mask = new Mat();
-                Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
-                // ВАЖНО: маска первого уровня применяется до FindContours.
-                // Ни один пиксель внутри подтверждённого всплеска не попадёт во второй уровень.
-                mask.SetTo(Scalar.Black, exclusionMask);
-                Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
-                // Повторно вырезаем маску после морфологии, чтобы закрытие не заполнило исключённые области.
-                mask.SetTo(Scalar.Black, exclusionMask);
-                Cv2.FindContours(mask, out OpenCvSharp.Point[][] contours, out _,
-                    RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-
-                foreach (var contour in contours)
-                {
-                    contoursSeen++;
-                    if (contour.Length < 3) continue;
-                    double contourAreaM2 = Math.Abs(Cv2.ContourArea(contour)) * pixelAreaM2;
-                    if (contourAreaM2 < 0.25)
-                    {
-                        // Микрофрагменты не создают очередь из сотен тысяч ручных задач;
-                        // первый проход и исходный растр остаются неизменными.
-                        smallContoursFiltered++;
-                        continue;
-                    }
-                    var approx = Cv2.ApproxPolyDP(contour, 0.8, true);
-                    if (approx.Length < 3) approx = contour;
-                    var poly = new List<Point2D>(approx.Length + 1);
-                    foreach (var pixel in approx)
-                    {
-                        var world = PixelToMsk(pixel.X, pixel.Y);
-                        var point = new Point2D(world.WX, world.WY);
-                        if (poly.Count == 0 ||
-                            Math.Sqrt(Math.Pow(point.X - poly[^1].X, 2) +
-                                      Math.Pow(point.Y - poly[^1].Y, 2)) > 0.001)
-                            poly.Add(point);
-                    }
-                    if (poly.Count < 3) continue;
-                    try
-                    {
-                        poly = SmartGeometryEngine.UntangleSimplePolygon(
-                            SmartGeometryEngine.EnsureClosed(poly)).ToList();
-                    }
-                    catch
-                    {
-                        poly = SmartGeometryEngine.EnsureClosed(poly).ToList();
-                    }
-                    if (poly.Count < 4) continue;
-
-                    var entity = new CadPolylineEntity
-                    {
-                        LayerName = stage2Layer,
-                        NetworkType = "Кандидат 2D — требует проверки",
-                        Material = stage2Material,
-                        BlockName = stage2Block,
-                        FieldSemantics = $"RASTER|STAGE=2|FIRST_PASS_EXCLUSIONS={exclusions.Count}|CLUSTER={clusterId}|STAGE3=REVIEW_REQUIRED",
-                        WorkStatus = EngineeringWorkStatus.Existing,
-                        IsVisible = true
-                    };
-                    foreach (var point in poly)
-                    {
-                        entity.Points.Add((point.X, point.Y));
-                    }
-                    project.CadEntities.Add(entity);
-                    added++;
-                }
-            }
-
-            // После вычитания зелени и подтверждённых исключений запускаем
-            // семантический отбор крупных дорожных/кровельных областей прямо по карте пикселей.
-            // Это не создаёт CAD-объект на каждый цветовой фрагмент.
+            // Классификатор работает непосредственно по карте пиксельных кластеров.
+            // Тысячи промежуточных цветовых контуров не создаются как CAD-сущности.
             var semantic = RasterSemanticCandidateEngine.AddCandidates(
                 labelsFull, clusterCount, PixelToMsk, project, stageId: 2, excludedMask: exclusionMask);
             int semanticCount = semantic.Roads + semantic.Roofs + semantic.LargeAreas;
 
-            if (added > 0 || semanticCount > 0) project.RebuildLayerStatesFromEntities();
+            if (semanticCount > 0) project.RebuildLayerStatesFromEntities();
             string summary =
-                $"Второй проход: {added} диагностических цветовых фрагментов; " +
+                $"Второй проход: без создания отдельных CAD-контуров цветовых фрагментов; " +
                 $"семантические объекты: дороги {semantic.Roads}, здания/крыши {semantic.Roofs}, крупные площадки {semantic.LargeAreas}; " +
-                $"проверено связных компонент {semantic.Components}; " +
+                $"проанализировано связных компонент {semantic.Components}; " +
                 $"исключено оператором: {manualExclusions.Count}; автоматически исключено вероятной зелени: {autoGreenExclusions.Count} " +
                 $"(всего масок первого уровня {exclusions.Count}, {manualExcludedPixels:N0} пикселей); " +
                 $"прозрачных пикселей мозаики пропущено: {transparentPixels:N0}; " +
-                $"микрофрагментов менее 0,25 м² пропущено: {smallContoursFiltered:N0}; " +
                 $"общая маска исключений {excludedPixels:N0} пикселей; исходный растр сохранён; " +
-                $"просмотрено контуров {contoursSeen}. Классификация выполнена по каждому исходному пикселю; уменьшенная выборка используется только для обучения цветовых центров. Это связные цветовые фрагменты, а не число готовых объектов.";
+                $"Классификация выполнена по каждому исходному пикселю; уменьшенная выборка используется только для обучения цветовых центров." ;
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(semanticCount, 0, 0, 0, summary);
         }
