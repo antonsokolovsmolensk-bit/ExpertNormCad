@@ -41,21 +41,29 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public static partial class GroundMediaEngine
     {
-        private static readonly string[] VideoExtensions = { ".mp4", ".360", ".insp", ".lrv" };
-        private static readonly string[] PhotoExtensions = { ".jpg", ".jpeg", ".png", ".webp" };
+        private static readonly string[] VideoExtensions = { ".mp4", ".360", ".lrv" };
+        private static readonly string[] PhotoExtensions = { ".jpg", ".jpeg", ".insp", ".png", ".webp" };
 
         public static List<GroundSession> Sessions { get; } = new List<GroundSession>();
 
         /// <summary>Признаки наземной съёмки в пути: GoPro, Insta360, панорамы, обходы.</summary>
         public static bool LooksLikeGroundMedia(FieldMediaItem item)
         {
-            string low = (item.FilePath ?? string.Empty).ToLowerInvariant();
-            if (low.Contains("gopro") || low.Contains("insta") || low.Contains("360") ||
-                low.Contains("gsbu") || low.Contains("hero") || low.Contains("обход") ||
-                low.Contains("колод") || low.Contains("колоде"))
+            if (string.Equals(item.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (string.Equals(item.MediaType, "Insta360", StringComparison.OrdinalIgnoreCase))
                 return true;
 
-            if (string.Equals(item.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase)) return false;
+            string low = (item.FilePath ?? string.Empty).ToLowerInvariant();
+            string fileName = Path.GetFileName(low);
+            if (low.Contains("gopro") || low.Contains("insta") || low.Contains("360") ||
+                low.Contains("gsbu") || low.Contains("hero") || low.Contains("обход") ||
+                low.Contains("колод") || low.Contains("колоде") ||
+                low.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                fileName.StartsWith("gopr", StringComparison.OrdinalIgnoreCase) ||
+                fileName.StartsWith("gp01", StringComparison.OrdinalIgnoreCase))
+                return true;
 
             string ext = Path.GetExtension(low);
             return VideoExtensions.Contains(ext) || low.Contains("100gopro") || low.Contains("gopro_2026");
@@ -68,7 +76,7 @@ namespace ExpertNormCAD.Engines
             var byFolder = new Dictionary<string, GroundSession>(StringComparer.OrdinalIgnoreCase);
 
             // 1. Кадры, уже попавшие в окно открытого проекта
-            var frames = FieldMediaEngine.LoadedMedia
+            var frames = FieldMediaEngine.AllLoadedMedia
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
                 .Where(LooksLikeGroundMedia)
                 .ToList();
