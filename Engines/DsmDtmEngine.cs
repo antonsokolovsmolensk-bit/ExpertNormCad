@@ -129,6 +129,14 @@ namespace ExpertNormCAD.Engines
         public TerrainSurface? DtmTin { get; init; }
         public int GroundTinTriangleCount => DtmTin?.TriangleCount ?? 0;
         public int GroundPointCount { get; init; }
+        /// <summary>Area of the accepted Ground convex hull represented by the DTM TIN, square metres when XY is metric.</summary>
+        public double GroundTinAreaM2 { get; init; }
+        /// <summary>Axis-aligned bounding rectangle area of accepted Ground observations.</summary>
+        public double GroundBoundsAreaM2 { get; init; }
+        /// <summary>Accepted Ground observations per hectare of the TIN footprint; meaningful only for metric XY.</summary>
+        public double GroundPointsPerHectare { get; init; }
+        /// <summary>DTM convex-hull area divided by its axis-aligned bounds area (0..1).</summary>
+        public double GroundHullFillRatio { get; init; }
         /// <summary>XY locations with conflicting Ground elevations; excluded from DTM/TIN rather than averaged.</summary>
         public int GroundTinConflictingLocations { get; init; }
         public int AboveGroundPointCount { get; init; }
@@ -309,6 +317,7 @@ namespace ExpertNormCAD.Engines
             SurfaceRaster? dtm = null;
             TerrainSurface? dtmTin = null;
             int conflictingGroundLocations = 0;
+            var surfaceGround = new List<SurfaceObservation>();
             if (ground.Count >= 3)
             {
                 // A TIN cannot represent two different elevations at the same XY. Do not
@@ -317,7 +326,7 @@ namespace ExpertNormCAD.Engines
                 var groupedGround = ground.GroupBy(p =>
                     ((long)Math.Round(p.X * 1000.0), (long)Math.Round(p.Y * 1000.0))).ToList();
                 const double coincidentElevationToleranceM = 0.05;
-                var surfaceGround = new List<SurfaceObservation>(groupedGround.Count);
+                surfaceGround = new List<SurfaceObservation>(groupedGround.Count);
                 foreach (var group in groupedGround)
                 {
                     double minZ = group.Min(p => p.Z);
@@ -359,11 +368,27 @@ namespace ExpertNormCAD.Engines
                 else progress?.Report("После проверки совпадающих XY осталось меньше трёх опорных точек Ground.");
             }
             else progress?.Report("Недостаточно классифицированных грунтовых точек: DTM пока не строится.");
+            double groundBoundsArea = surfaceGround.Count >= 3
+                ? (surfaceGround.Max(p => p.X) - surfaceGround.Min(p => p.X)) *
+                  (surfaceGround.Max(p => p.Y) - surfaceGround.Min(p => p.Y))
+                : 0;
+            double groundTinArea = dtmTin?.AreaM2 ?? 0;
+            double groundHullFillRatio = groundBoundsArea > 0
+                ? Math.Clamp(groundTinArea / groundBoundsArea, 0, 1)
+                : 0;
+            double groundPointsPerHectare = groundTinArea > 0
+                ? surfaceGround.Count / (groundTinArea / 10_000.0)
+                : 0;
+
             return new DsmDtmBuildResult
             {
                 Original = original, SuspectedOutliers = suspects, Dsm = dsm, Dtm = dtm,
                 DsmTin = dsmTin, DtmTin = dtmTin,
                 GroundPointCount = ground.Count,
+                GroundTinAreaM2 = groundTinArea,
+                GroundBoundsAreaM2 = groundBoundsArea,
+                GroundPointsPerHectare = groundPointsPerHectare,
+                GroundHullFillRatio = groundHullFillRatio,
                 GroundTinConflictingLocations = conflictingGroundLocations,
                 AboveGroundPointCount = accepted.Count(p => p.Class == SurfacePointClass.AboveGround),
                 UnclassifiedPointCount = accepted.Count(p => p.Class == SurfacePointClass.Unknown)

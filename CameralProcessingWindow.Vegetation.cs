@@ -33,6 +33,7 @@ namespace ExpertNormCAD
                 var result = VegetationBoundaryEngine.Build(new[] { _selectedEnt }, new VegetationBoundaryEngine.Settings
                 {
                     MinimumDetachedAreaSquareMeters = 5.0,
+                    PreserveSmallDetachedAsReview = true,
                     MainMassAreaSquareMeters = 50.0,
                     MinimumInternalFragmentAreaSquareMeters = 5.0,
                     MaximumBoundaryRepairMeters = 10.0,
@@ -89,6 +90,7 @@ namespace ExpertNormCAD
                     new VegetationBoundaryEngine.Settings
                     {
                         MinimumDetachedAreaSquareMeters = 5.0,
+                        PreserveSmallDetachedAsReview = true,
                         MainMassAreaSquareMeters = 50.0,
                         MinimumInternalFragmentAreaSquareMeters = 5.0,
                         MaximumBoundaryRepairMeters = 10.0,
