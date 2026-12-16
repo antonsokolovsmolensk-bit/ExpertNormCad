@@ -162,8 +162,10 @@ namespace ExpertNormCAD.Engines
                     allFiles.Add(meta);
             }
 
+            SessionBlackBoxLogger.Log("GoPro", $"Отбор кадров: файлов-кандидатов {candidatePaths.Count}, панорам с координатами МСК-25 {allFiles.Count}, GPX/CSV-треков загружено {gpsTracksLoaded}.");
             if (allFiles.Count < 2)
-                return (false, null, "В выбранной папке меньше 2 панорам 360° с координатами МСК-25. Если GPS в камере залип, сначала разнесите серию кнопкой «🧭 Трек + авторазнос фото».");
+                return (false, null,
+                    $"Для геопривязанного орто-плана найдено только {allFiles.Count} панорам с координатами из {candidatePaths.Count} файлов-кандидатов. Загружено GPS-треков GPX/CSV: {gpsTracksLoaded}. Проверьте совпадение времени кадров и трека; если координат нет, сначала добавьте GPX/CSV или используйте режим плоской сшивки панорам без геопривязки.");
 
             var dayGroup = allFiles
                 .GroupBy(f => f.CapturedAtUtc > DateTime.MinValue ? f.CapturedAtUtc.ToLocalTime().Date : DateTime.Today)
