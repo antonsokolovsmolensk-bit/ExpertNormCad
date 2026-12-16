@@ -98,8 +98,8 @@ namespace ExpertNormCAD.Core
             {
                 PropertyNameCaseInsensitive = true,
                 IncludeFields = true,
-                PreferredObjectCreationHandling = System.Text.Json.Serialization.JsonObjectCreationHandling.Populate
-                ,NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
+                PreferredObjectCreationHandling = System.Text.Json.Serialization.JsonObjectCreationHandling.Populate,
+                NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
             };
             return JsonSerializer.Deserialize<UnifiedProjectModel>(File.ReadAllText(filePath), opts);
         }
