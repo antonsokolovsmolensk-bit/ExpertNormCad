@@ -425,12 +425,14 @@ namespace ExpertNormCAD
                 // но не превращает каждый фрагмент в отдельный CAD-объект дороги/площадки.
                 // Дорожная сеть должна формироваться семантически и топологически,
                 // а не переносом тысяч мелких контуров в проект.
-                if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = true;
+                // Скрываем сырые цветовые фрагменты по умолчанию: на карте остаются
+                // крупные семантические гипотезы дорог/крыш/площадок. Сырые фрагменты
+                // доступны отдельно для диагностики и ручного исключения шума.
+                if (ChkCamShowStage2 != null) ChkCamShowStage2.IsChecked = false;
                 if (ChkCamShowStage1 != null) ChkCamShowStage1.IsChecked = false;
                 ApplyCamSatelliteStageVisibility();
                 TxtCamSatelliteGuide.Text = "Этап 2 завершён. " + result.Summary +
-                    " Отдельные контуры-кандидаты дорог и площадок в CAD не создавались. " +
-                    "I проход остаётся скрытым, пока оператор сам не включит его для сравнения.";
+                    " На карте показаны крупные семантические гипотезы; исходные цветовые фрагменты скрыты и доступны переключателем этапа 2.";
                 RefreshSatelliteCamScene();
                 if (result.ContoursDetected > 0) UiSpotlightHighlighter.Highlight(BtnCamReviewQueue, "Второй проход создал цветовые фрагменты. Откройте очередь и выберите контур для ручной проверки.", TxtCamSatelliteGuide);
             }
