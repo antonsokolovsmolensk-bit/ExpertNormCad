@@ -887,15 +887,15 @@ namespace ExpertNormCAD.Engines
                 if (!part.StartsWith("GREEN_RATIO=", StringComparison.OrdinalIgnoreCase))
                     continue;
                 string raw = part.Substring("GREEN_RATIO=".Length);
-                bool parsed =
-                    double.TryParse(raw,
-                        System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.CurrentCulture,
-                        out double ratio) ||
-                    double.TryParse(raw,
-                        System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture,
-                        out ratio);
+                // FieldSemantics is serialized with the user's current culture. Existing
+                // projects can therefore contain 0,507 while this process parses invariant
+                // decimals. Normalize the decimal separator before parsing so the second pass
+                // does not silently lose every first-pass green exclusion.
+                string normalized = raw.Trim().Replace(',', '.');
+                bool parsed = double.TryParse(normalized,
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out double ratio);
                 return parsed && ratio >= 0.35;
             }
 
