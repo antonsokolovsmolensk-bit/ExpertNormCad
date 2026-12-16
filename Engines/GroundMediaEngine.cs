@@ -1074,10 +1074,10 @@ namespace ExpertNormCAD.Engines
 
                 // XMP (GPano / Insta360 / DJI)
                 string fName = Path.GetFileName(imagePath);
-                bool isEquirect = headLatin.Contains("equirectangular", StringComparison.OrdinalIgnoreCase) ||
-                                  imagePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
-                                  fName.StartsWith("GS__", StringComparison.OrdinalIgnoreCase) ||
-                fName.Contains("360", StringComparison.OrdinalIgnoreCase);
+                // Только явный GPano/XMP подтверждает сферическую проекцию.
+                // .insp — исходная dual-fisheye-развёртка, а имя "360" само по себе не подтверждает сферу.
+                bool isInspSource = imagePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase);
+                bool isEquirect = headLatin.Contains("equirectangular", StringComparison.OrdinalIgnoreCase);
 
                 var mHead = Regex.Match(headLatin, @"GPano:PoseHeadingDegrees\s*[=>""]+\s*([+-]?\d+(?:\.\d+)?)", RegexOptions.IgnoreCase);
                 if (mHead.Success && double.TryParse(mHead.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out double xHead))
@@ -1121,14 +1121,14 @@ namespace ExpertNormCAD.Engines
                 }
 
                 // Проверка пропорций 2:1 по заголовку JPEG/CODEC, если XMP обрезан
-                if (!isEquirect)
+                if (!isEquirect && !isInspSource)
                 {
                     fs.Seek(0, SeekOrigin.Begin);
                     using var codec = SKCodec.Create(fs);
                     if (codec != null && codec.Info.Width >= 2000 && codec.Info.Height >= 1000)
                     {
                         double ratio = (double)codec.Info.Width / codec.Info.Height;
-                        if (Math.Abs(ratio - 2.0) < 0.04) isEquirect = true;
+                        if (ratio >= 1.96 && ratio <= 2.04) isEquirect = true;
                     }
                 }
 
