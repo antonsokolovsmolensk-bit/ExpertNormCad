@@ -30,7 +30,7 @@ namespace ExpertNormCAD
             var left = new DockPanel { Margin = new Thickness(0, 0, 14, 0) };
             var intro = new TextBlock { Text = "КРАТКИЙ КУРС\nВыберите тему слева. Здесь — назначение инструмента, порядок действий и контроль результата.", TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(2, 0, 2, 12) };
             DockPanel.SetDock(intro, Dock.Top); left.Children.Add(intro);
-            _topics = new ListBox { ItemsSource = ExpertNormCAD.Engines.HelpContent.Manual, DisplayMemberPath = "Title", Background = new SolidColorBrush(Color.FromRgb(22, 32, 49)), Foreground = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), FontSize = 12.5, Padding = new Thickness(5) };
+            _topics = new ListBox { ItemsSource = ExpertNormCAD.Engines.HelpContent.Training, DisplayMemberPath = "Title", Background = new SolidColorBrush(Color.FromRgb(22, 32, 49)), Foreground = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), FontSize = 12.5, Padding = new Thickness(5) };
             _topics.SelectionChanged += (_, _) => ShowSelectedTopic(); left.Children.Add(_topics);
             Grid.SetColumn(left, 0); root.Children.Add(left);
 
@@ -49,7 +49,7 @@ namespace ExpertNormCAD
             close.Click += (_, _) => Close(); Grid.SetColumn(close, 2); root.Children.Add(close);
             Content = root;
 
-            var sections = ExpertNormCAD.Engines.HelpContent.Manual;
+            var sections = ExpertNormCAD.Engines.HelpContent.Training;
             var selected = string.IsNullOrWhiteSpace(topicHint) ? sections.FirstOrDefault() : sections.FirstOrDefault(s => s.Title.Contains(topicHint, StringComparison.OrdinalIgnoreCase));
             _topics.SelectedItem = selected ?? sections.FirstOrDefault();
         }
