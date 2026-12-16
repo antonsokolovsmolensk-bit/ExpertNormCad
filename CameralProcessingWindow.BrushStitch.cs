@@ -243,8 +243,26 @@ namespace ExpertNormCAD
                     if (CameralVisionEngine.SurveyPoints.Count == 0)
                         CameralVisionEngine.ExtractPointsFromProject(_project);
 
-                    // Оба цветовых прохода используют один и тот же неизменённый снимок.
-                    SKBitmap? fallbackClean = CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
+                    // Предпочитаем полную мозаику локального кэша на максимальном доступном Z.
+                    // Если полного покрытия нет, используем чистый снимок текущей подложки.
+                    string rasterSource;
+                    SKBitmap? fallbackClean = null;
+                    try
+                    {
+                        var cachedRaster = GeoAndRasterEngine.BuildCachedSatelliteRasterForMskBox(
+                            minE, minN, maxE, maxN,
+                            (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
+                            maxZoom: 23, minZoom: 14);
+                        fallbackClean = cachedRaster.Bitmap;
+                        rasterSource = fallbackClean != null
+                            ? cachedRaster.Summary
+                            : "Полного покрытия локального кэша Z14–Z23 нет; использован снимок текущей подложки.";
+                    }
+                    catch (Exception cacheEx)
+                    {
+                        rasterSource = "Кэш не удалось собрать (" + cacheEx.Message + "); использован снимок текущей подложки.";
+                    }
+                    fallbackClean ??= CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
                     _lastVisionRaster?.Dispose();
                     _lastVisionRaster = fallbackClean?.Copy();
 
@@ -263,7 +281,7 @@ namespace ExpertNormCAD
                     _sceneCacheDirty = true;
                     CameralCanvas?.InvalidateVisual();
                     _onProjectUpdated?.Invoke();
-                    SetProminentTrackHint($"👁 {res.Summary} Нажмите [✔ Принять] или [✖ Убрать].", false);
+                    SetProminentTrackHint($"👁 {res.Summary} Источник: {rasterSource} Нажмите [✔ Принять] или [✖ Убрать].", false);
                     return true;
                 }
             }
