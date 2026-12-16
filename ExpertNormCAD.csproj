@@ -49,6 +49,7 @@
 
   <ItemGroup>
     <Compile Remove="ScanMergeCAD/**/*.cs" />
+    <ApplicationDefinition Remove="ScanMergeCAD/**/*.xaml" />
     <Page Remove="ScanMergeCAD/**/*.xaml" />
     <None Remove="ScanMergeCAD/**/*.cs;ScanMergeCAD/**/*.xaml;ScanMergeCAD/**/*.csproj" />
   </ItemGroup>
