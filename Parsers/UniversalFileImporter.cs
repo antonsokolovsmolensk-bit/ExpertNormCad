@@ -102,16 +102,6 @@ namespace ExpertNormCAD.Parsers
                 if (existingSrc != null)
                 {
                     project.RemoveSourceFileCompletely(existingSrc.FileName);
-                    project.RevisionLog.Add(new Engines.ProjectRevisionEntry
-                    {
-                        RevisionNumber = project.RevisionLog.Count + 1,
-                        Timestamp = DateTime.Now,
-                        SectionOrNode = Path.GetFileName(path),
-                        BeforeValue = $"Редакция от {existingSrc.LastWriteTimeUtc.ToLocalTime():dd.MM.yyyy HH:mm}",
-                        AfterValue = $"Обновлён файл от {fi.LastWriteTime:dd.MM.yyyy HH:mm}",
-                        Reason = "Автофиксация обновления тома при перепроверке папки",
-                        Status = "🟢 Обновлено"
-                    });
                 }
 
                 toProcess.Add((path, fi, Path.GetExtension(path).ToLowerInvariant()));
