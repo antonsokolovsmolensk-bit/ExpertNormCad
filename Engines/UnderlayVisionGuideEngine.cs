@@ -1530,8 +1530,8 @@ namespace ExpertNormCAD.Engines
         private static string ComputeRasterFingerprint(SKBitmap bitmap)
         {
             if (bitmap == null || bitmap.Width < 1 || bitmap.Height < 1) return "EMPTY";
-            var sample = new StringBuilder(16 * 16 * 6);
-            const int grid = 16;
+            var sample = new StringBuilder(32 * 32 * 8);
+            const int grid = 32;
             for (int gy = 0; gy < grid; gy++)
             {
                 int y = Math.Clamp((int)Math.Floor((gy + 0.5) * bitmap.Height / grid), 0, bitmap.Height - 1);
