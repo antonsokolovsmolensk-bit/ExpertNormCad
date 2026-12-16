@@ -539,14 +539,15 @@ namespace ExpertNormCAD.Engines
             var provider = CurrentProvider;
             var baseProvider = BaseProvider(provider);
             var tileStore = new SatelliteTileStore(TileCacheFolder);
-            string providerFolder = tileStore.GetProviderDirectory(provider);
+            string? cacheVariant = GetProviderCacheVariant(provider);
+            string providerFolder = tileStore.GetProviderDirectory(provider, cacheVariant);
             Directory.CreateDirectory(providerFolder);
             // Разделители обязательны: склеенные z/x/y давали коллизии между уровнями
             // (например, z=2,x=11 и z=21,x=1). Старые имена читаем только как fallback.
-            string key = $"{provider}|{z}|{x}|{y}";
+            string key = $"{provider}|{cacheVariant}|{z}|{x}|{y}";
             if (BitmapCache.TryGetValue(key, out var cached) && cached != null) return cached;
 
-            string localPath = tileStore.GetTilePath(provider, z, x, y);
+            string localPath = tileStore.GetTilePath(provider, z, x, y, cacheVariant);
             string legacyPngPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
             string legacyJpgPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
             // Старый формат имени неоднозначен на z>=10; не читаем его там,
@@ -596,7 +597,7 @@ namespace ExpertNormCAD.Engines
                         {
                             using (var img = SKImage.FromBitmap(bmp))
                             using (var data = img.Encode(SKEncodedImageFormat.Png, 92))
-                                await tileStore.SaveTileAsync(provider, z, x, y, data.ToArray());
+                                await tileStore.SaveTileAsync(provider, z, x, y, data.ToArray(), cacheVariant: cacheVariant);
 
                             BitmapCache[key] = bmp;
                             LastSatelliteStatus = $"ОК (z={z})";
@@ -653,9 +654,10 @@ namespace ExpertNormCAD.Engines
             int total = checked((int)totalLong);
 
             var tileStore = new SatelliteTileStore(TileCacheFolder);
-            string providerFolder = tileStore.GetZoomDirectory(provider, zoom);
+            string? cacheVariant = GetProviderCacheVariant(provider);
+            string providerFolder = tileStore.GetZoomDirectory(provider, zoom, cacheVariant);
             Directory.CreateDirectory(providerFolder);
-            string manifestPath = tileStore.GetRegionManifestPath(provider, zoom, x0, y0, x1, y1);
+            string manifestPath = tileStore.GetRegionManifestPath(provider, zoom, x0, y0, x1, y1, cacheVariant);
             Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
 
             int completed = 0, available = 0, failed = 0;
@@ -674,7 +676,7 @@ namespace ExpertNormCAD.Engines
                         try
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            string path = tileStore.GetTilePath(provider, zoom, tx, ty);
+                            string path = tileStore.GetTilePath(provider, zoom, tx, ty, cacheVariant);
                             bool ok = false;
 
                             if (File.Exists(path))
@@ -709,7 +711,7 @@ namespace ExpertNormCAD.Engines
 
                                         using var image = SKImage.FromBitmap(output);
                                         using var data = image.Encode(SKEncodedImageFormat.Png, 92);
-                                        await tileStore.SaveTileAsync(provider, zoom, tx, ty, data.ToArray(), cancellationToken);
+                                        await tileStore.SaveTileAsync(provider, zoom, tx, ty, data.ToArray(), cancellationToken, cacheVariant);
                                         ok = true;
                                     }
                                     finally { merged?.Dispose(); }
@@ -784,10 +786,11 @@ namespace ExpertNormCAD.Engines
 
             var bitmaps = new Dictionary<string, SKBitmap>(StringComparer.Ordinal);
             var tileStore = new SatelliteTileStore(TileCacheFolder);
+            string? cacheVariant = GetProviderCacheVariant(provider);
             int cachedTilesUsed = 0, liveTilesUsed = 0, cachedTilesRejected = 0;
             async Task<SKBitmap?> GetProbeTileAsync(int zoom, int x, int y)
             {
-                string key = $"{provider}|{zoom}|{x}|{y}";
+                string key = $"{provider}|{cacheVariant}|{zoom}|{x}|{y}";
                 if (bitmaps.TryGetValue(key, out var cached)) return cached;
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -795,7 +798,7 @@ namespace ExpertNormCAD.Engines
                 // Это проверяет реальный локальный кэш, а не только свежий ответ сервера.
                 if (zoom <= 23)
                 {
-                    string cachedPath = tileStore.GetTilePath(provider, zoom, x, y);
+                    string cachedPath = tileStore.GetTilePath(provider, zoom, x, y, cacheVariant);
                     if (File.Exists(cachedPath))
                     {
                         var cachedBitmap = SKBitmap.Decode(cachedPath);
@@ -1146,6 +1149,14 @@ namespace ExpertNormCAD.Engines
         /// <summary>Гибридные режимы: подложка + слой подписей сверху.</summary>
         private static bool IsHybridProvider(SatelliteProvider p) =>
             p == SatelliteProvider.YandexHybrid || p == SatelliteProvider.GoogleHybrid;
+
+        private static string? GetProviderCacheVariant(SatelliteProvider provider)
+        {
+            if (provider != SatelliteProvider.PlanetaryComputer) return null;
+            string template = AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(template)) return null;
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(template)))[..12];
+        }
 
         private static SatelliteProvider BaseProvider(SatelliteProvider p) => p switch
         {
@@ -1557,7 +1568,8 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
             if (double.IsNaN(lat) || lat < -85 || lat > 85) return null;
 
             var tileStore = new SatelliteTileStore(TileCacheFolder);
-            string providerFolder = tileStore.GetProviderDirectory(CurrentProvider);
+            string? cacheVariant = GetProviderCacheVariant(CurrentProvider);
+            string providerFolder = tileStore.GetProviderDirectory(CurrentProvider, cacheVariant);
             if (!Directory.Exists(providerFolder)) return null;
 
             // Ищем наиболее детальный доступный тайл в памяти или на диске (от z=21 до z=14)
@@ -1567,7 +1579,7 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 int tx = (int)Math.Floor(txF);
                 int ty = (int)Math.Floor(tyF);
 
-                string key = $"{CurrentProvider}|{z}|{tx}|{ty}";
+                string key = $"{CurrentProvider}|{cacheVariant}|{z}|{tx}|{ty}";
                 SKBitmap? tileBmp = null;
 
                 if (BitmapCache.TryGetValue(key, out var cached) && cached != null)
@@ -1576,7 +1588,7 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 }
                 else
                 {
-                    string localPath = tileStore.GetTilePath(CurrentProvider, z, tx, ty);
+                    string localPath = tileStore.GetTilePath(CurrentProvider, z, tx, ty, cacheVariant);
                     string legacyPngPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.png");
                     string legacyJpgPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.jpg");
                     string cachedPath = File.Exists(localPath) ? localPath :
