@@ -214,6 +214,22 @@ namespace ExpertNormCAD
             if (RightPanelCol != null)
                 RightPanelCol.Width = onRoads ? new GridLength(0) : new GridLength(320);
             if (onRoads) RoadsDesignCanvas?.InvalidateVisual();
+
+            // Синхронизируем верхний выбор направления с реально открытой вкладкой.
+            // Иначе после выхода из отдельного окна «Камеральная обработка» в Audit
+            // в комбобоксе продолжала подсвечиваться шестая позиция.
+            string? activeTag =
+                ReferenceEquals(MainTabs.SelectedItem, TabMapMain) ? "Audit" :
+                ReferenceEquals(MainTabs.SelectedItem, TabRoadsBridges) ? "Roads" :
+                ReferenceEquals(MainTabs.SelectedItem, TabStructures) ? "Concrete" :
+                ReferenceEquals(MainTabs.SelectedItem, TabTenderPir) ? "Pir" : null;
+            if (activeTag != null && CmbWorkModule != null)
+            {
+                var activeItem = CmbWorkModule.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), activeTag, StringComparison.Ordinal));
+                if (activeItem != null && !ReferenceEquals(CmbWorkModule.SelectedItem, activeItem))
+                    CmbWorkModule.SelectedItem = activeItem;
+            }
         }
 
         private void UpdateLicenseBadge()
@@ -9099,7 +9115,13 @@ private async Task LaunchScanMergeCADAsync()
         {
             if (_cameralProcessingWindow != null && _cameralProcessingWindow.IsLoaded)
             {
+                // Activate() не восстанавливает свёрнутое окно и не показывает скрытое.
+                if (_cameralProcessingWindow.WindowState == WindowState.Minimized)
+                    _cameralProcessingWindow.WindowState = WindowState.Normal;
+                if (!_cameralProcessingWindow.IsVisible)
+                    _cameralProcessingWindow.Show();
                 _cameralProcessingWindow.Activate();
+                _cameralProcessingWindow.Focus();
                 return;
             }
 
