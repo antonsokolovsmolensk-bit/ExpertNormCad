@@ -101,7 +101,6 @@ namespace ExpertNormCAD.Core
         public SenderCompanyHeader SenderHeader { get; set; } = new();
         public List<CadLayerState> LayerStates { get; } = new();
         public List<string> LoadedFolderPaths { get; } = new();
-        public List<Engines.ProjectRevisionEntry> RevisionLog { get; } = new();
         public List<LoadedSourceFile> SourceFiles { get; } = new();
         public List<OrthophotoLayer> Orthophotos { get; } = new();
         public List<SoilLayerRecord> SoilLayers { get; } = new();
