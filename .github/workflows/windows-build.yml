@@ -1,8 +1,9 @@
-name: Windows build and artifacts
+name: Unified Windows control build
 
 on:
   push:
     branches:
+      - integration/full-control-build-2026-12
       - feature/robust-satellite-vectorization
       - feature/private-diagnostics-upload
       - feature/second-pass-satellite-vectorization
@@ -14,11 +15,12 @@ on:
       - main
       - feature/robust-satellite-vectorization
       - feature/private-diagnostics-upload
+      - feature/second-pass-satellite-vectorization
       - feature/cmm-integrated-dtm-dsm
   workflow_dispatch:
     inputs:
       release_version:
-        description: "Версия релиза без префикса v (например, 1.10.13)"
+        description: "Версия контрольной сборки без префикса v"
         required: true
         default: "1.10.13"
         type: string
@@ -27,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-build-${{ github.ref }}
+  group: unified-windows-build-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,8 +43,8 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_TYPE -eq "tag") { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
-          elseif ("${{ github.event_name }}" -eq "workflow_dispatch") { $version = "${{ inputs.release_version }}" }
-          else { $version = "1.10.${{ github.run_number }}" }
+          elseif ("\${{ github.event_name }}" -eq "workflow_dispatch") { $version = "\${{ inputs.release_version }}" }
+          else { $version = "1.10.\${{ github.run_number }}" }
           "BUILD_VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Setup .NET 10
@@ -50,7 +52,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Smoke-test official OpenMVS CPU-only runtime
+      - name: Download and smoke-test OpenMVS CPU-only runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -65,71 +67,117 @@ jobs:
           $interface = Get-ChildItem -Path $extract -Recurse -Filter "InterfaceCOLMAP.exe" | Select-Object -First 1
           $densify = Get-ChildItem -Path $extract -Recurse -Filter "DensifyPointCloud.exe" | Select-Object -First 1
           if ($null -eq $interface -or $null -eq $densify) { throw "OpenMVS CPU archive does not contain required CLI binaries." }
+          if ($interface.DirectoryName -ne $densify.DirectoryName) { throw "OpenMVS CLI binaries are not in the same bin directory." }
           $interfaceProcess = Start-Process -FilePath $interface.FullName -ArgumentList "--help" -WorkingDirectory $interface.DirectoryName -PassThru -Wait -NoNewWindow
           if ($interfaceProcess.ExitCode -notin @(0, 1)) { throw "InterfaceCOLMAP.exe failed to initialize. ExitCode=$($interfaceProcess.ExitCode)" }
           $densifyProcess = Start-Process -FilePath $densify.FullName -ArgumentList "--help" -WorkingDirectory $densify.DirectoryName -PassThru -Wait -NoNewWindow
           if ($densifyProcess.ExitCode -notin @(0, 1)) { throw "DensifyPointCloud.exe failed to initialize. ExitCode=$($densifyProcess.ExitCode)" }
-          Write-Host "OpenMVS CPU-only runtime v2.4.0 binaries loaded and exited with expected CLI status."
-          Write-Host "InterfaceCOLMAP: $($interface.FullName)"
-          Write-Host "DensifyPointCloud: $($densify.FullName)"
+          "OPENMVS_BIN_DIR=$($interface.DirectoryName)" >> $env:GITHUB_ENV
+          "OPENMVS_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
+          "OPENMVS_SHA256=$actualSha256" >> $env:GITHUB_ENV
+          Write-Host "OpenMVS CPU-only runtime v2.4.0 passed CLI startup smoke tests."
 
-      - name: Build administrator license issuer
-        run: dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release
-
-      - name: Publish administrator license issuer
+      - name: Restore and build ExpertNormCAD
         shell: pwsh
         run: |
+          dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish ExpertNormCAD
+        shell: pwsh
+        run: |
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found." }
+          Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
+          Copy-Item "docs/PROJECT_CONTEXT.md" "publish-standard/PROJECT_CONTEXT.txt"
+          $openMvsTarget = "publish-standard/OpenMVS/bin"
+          New-Item -ItemType Directory -Force -Path $openMvsTarget | Out-Null
+          Get-ChildItem -LiteralPath $env:OPENMVS_BIN_DIR -Force | Copy-Item -Destination $openMvsTarget -Recurse -Force
+          Copy-Item $env:OPENMVS_ARCHIVE_PATH "publish-standard/OpenMVS/OpenMVS_Windows_x64.zip" -Force
+          Set-Content "publish-standard/OpenMVS/OPENMVS_SHA256.txt" $env:OPENMVS_SHA256 -Encoding ASCII
+
+      - name: Restore and build ScanMergeCAD
+        shell: pwsh
+        run: |
+          dotnet restore ScanMergeCAD/ScanMergeCAD.csproj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish ScanMergeCAD
+        shell: pwsh
+        run: |
+          dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-scanmerge -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish-scanmerge/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found." }
+          Get-ChildItem "publish-scanmerge" -Recurse -Filter "*.pdb" | Remove-Item -Force
+
+      - name: Build and publish administrator license issuer
+        shell: pwsh
+        run: |
+          dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-license-issuer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "tools/LicenseIssuer/README.md" "publish-license-issuer/README.txt"
           Copy-Item "tools/LicenseIssuer/01-create-admin-key.bat" "publish-license-issuer/01-create-admin-key.bat"
           Copy-Item "tools/LicenseIssuer/02-issue-license.bat" "publish-license-issuer/02-issue-license.bat"
-          Compress-Archive -Path "publish-license-issuer/*" -DestinationPath "LicenseIssuer-win-x64.zip" -CompressionLevel Optimal
 
-      - name: Upload administrator utility
-        uses: actions/upload-artifact@v4
-        with:
-          name: ExpertNormCAD-LicenseIssuer-win-x64
-          path: LicenseIssuer-win-x64.zip
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Restore standard edition
-        run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
-
-      - name: Build standard edition
-        shell: pwsh
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
-
-      - name: Publish standard edition
+      - name: Assemble one complete control package
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
-          Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
-          Copy-Item "docs/PROJECT_CONTEXT.md" "publish-standard/PROJECT_CONTEXT.txt"
-          Compress-Archive -Path "publish-standard/*" -DestinationPath "ExpertNormCAD-Standard-win-x64.zip" -CompressionLevel Optimal
+          $ErrorActionPreference = "Stop"
+          $package = "ExpertNormCAD-Full-win-x64"
+          if (Test-Path $package) { Remove-Item $package -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item "publish-standard/*" $package -Recurse -Force
+          New-Item -ItemType Directory -Force -Path "$package/ScanMergeCAD" | Out-Null
+          Copy-Item "publish-scanmerge/*" "$package/ScanMergeCAD" -Recurse -Force
+          New-Item -ItemType Directory -Force -Path "$package/LicenseIssuer" | Out-Null
+          Copy-Item "publish-license-issuer/*" "$package/LicenseIssuer" -Recurse -Force
+          $keyState = if (Test-Path "Core/license-public-key.pem") { "Public key is embedded in both applications." } else { "BOOTSTRAP: no Core/license-public-key.pem is present; the LicenseIssuer utility is included, but a public key must be embedded in a subsequent build before issued keys can activate either app." }
+          @"
+          ExpertNormCAD unified control build $env:BUILD_VERSION
+          Commit: $env:GITHUB_SHA
 
-      # Bootstrap build is needed once on the owner's PC to create the key pair in the integrated Settings UI.
-      # It is an Actions artifact only; no public release is created until the matching public PEM is embedded.
-      - name: Upload bootstrap package for first license setup
-        if: hashFiles('Core/license-public-key.pem') == ''
+          Package contents:
+          - ExpertNormCAD.exe and all main application modules
+          - ScanMergeCAD/ScanMergeCAD.exe and its complete self-contained runtime
+          - OpenMVS/bin (CPU-only runtime 2.4.0, automatically discovered by ExpertNormCAD)
+          - LicenseIssuer/ (administrator key generator and license issuer)
+          - PROJECT_CONTEXT.txt (main project document)
+
+          Licensing:
+          $keyState
+          The private administrator key must remain outside the Git repository and must never be sent to users.
+
+          OCR:
+          This Standard build uses the Windows OCR backend. PaddleOCR remains an optional build configuration.
+
+          ScanMergeCAD:
+          Launch it from direction 7 in ExpertNormCAD. It receives the currently loaded DWG/DXF, project boundary and satellite tiles; do not open it as a separate project manually.
+          "@ | Set-Content "$package/CONTROL_BUILD_README.txt" -Encoding UTF8
+          $zip = "ExpertNormCAD-Full-win-x64-$env:BUILD_VERSION.zip"
+          Compress-Archive -Path "$package/*" -DestinationPath $zip -CompressionLevel Optimal
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content "$zip.sha256" "$sha  $zip" -Encoding ASCII
+          "FULL_PACKAGE_ZIP=$zip" >> $env:GITHUB_ENV
+          Write-Host "Full control package: $zip"
+          Write-Host "SHA256: $sha"
+          if (-not (Test-Path "$package/ScanMergeCAD/ScanMergeCAD.exe")) { throw "ScanMergeCAD missing from assembled package." }
+          if (-not (Test-Path "$package/OpenMVS/bin/InterfaceCOLMAP.exe")) { throw "OpenMVS runtime missing from assembled package." }
+          if (-not (Test-Path "$package/OpenMVS/bin/DensifyPointCloud.exe")) { throw "OpenMVS DensifyPointCloud missing from assembled package." }
+          if (-not (Test-Path "$package/LicenseIssuer/LicenseIssuer.exe")) { throw "License issuer missing from assembled package." }
+
+      - name: Upload the single full control build
         uses: actions/upload-artifact@v4
         with:
-          name: ExpertNormCAD-LicenseBootstrap-win-x64
+          name: ExpertNormCAD-Full-win-x64-\${{ github.run_number }}
           path: |
-            ExpertNormCAD-Standard-win-x64.zip
+            \${{ env.FULL_PACKAGE_ZIP }}
+            \${{ env.FULL_PACKAGE_ZIP }}.sha256
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload downloadable packages
-        if: hashFiles('Core/license-public-key.pem') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: ExpertNormCAD-win-x64
-          path: |
-            ExpertNormCAD-Standard-win-x64.zip
-          if-no-files-found: error
-          retention-days: 14
-
+          retention-days: 30
