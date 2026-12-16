@@ -85,6 +85,12 @@ jobs:
           dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Run raster guide preservation regression
+        shell: pwsh
+        run: |
+          dotnet run --project tests/PreservationRegression/PreservationRegression.csproj --configuration Release -p:EnablePaddleOcr=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Publish ExpertNormCAD
         shell: pwsh
         run: |
