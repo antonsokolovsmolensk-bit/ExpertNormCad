@@ -97,7 +97,8 @@ namespace ExpertNormCAD.Engines
                     ? "OpenMVS CPU 2/2: PatchMatch — расчёт плотных карт глубины и объединение..."
                     : "OpenMVS CPU 2/2: Semi-Global Matching — CPU расчёт и объединение карт глубины...");
 
-                int cpuThreads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));\n                var densifyArgs = new List<string> { scenePath, "--cuda-device", "-2", "--max-threads", cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                int cpuThreads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
+                var densifyArgs = new List<string> { scenePath, "--cuda-device", "-2", "--max-threads", cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture) };
                 if (algorithm == DenseAlgorithm.CpuSemiGlobalMatching)
                 {
                     densifyArgs.Add("--fusion-mode");
