@@ -3847,7 +3847,35 @@ namespace ExpertNormCAD
             btnUploadDiagnosticsInSettings.Click += async (_, _) => await UploadDiagnosticsToPrivateGitHubAsync();
             sp.Children.Add(btnUploadDiagnosticsInSettings);
 
-            var tbPhoto3D = AddField("Путь к движку 3D-реконструкции (COLMAP.bat или Meshroom_batch.exe):", cfg.PhotogrammetryExePath);
+            var tbPhoto3D = AddField("Путь к движку SfM (COLMAP.bat):", cfg.PhotogrammetryExePath);
+            var tbOpenMvs = AddField("Папка OpenMVS\\bin (необязательно — программа ищет её автоматически):", cfg.OpenMvsBinDirectory);
+            var btnBrowseOpenMvs = new Button
+            {
+                Content = "📂 Выбрать папку OpenMVS bin",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 3, 0, 8),
+                Background = System.Windows.Media.Brushes.SlateGray,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnBrowseOpenMvs.Click += (_, _) =>
+            {
+                var folderPicker = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Выберите папку OpenMVS bin",
+                    InitialDirectory = Directory.Exists(tbOpenMvs.Text) ? tbOpenMvs.Text : AppDomain.CurrentDomain.BaseDirectory
+                };
+                if (folderPicker.ShowDialog() == true)
+                    tbOpenMvs.Text = folderPicker.FolderName;
+            };
+            sp.Children.Add(btnBrowseOpenMvs);
+            sp.Children.Add(new TextBlock
+            {
+                Text = "GoPro автоматически проверяет NVIDIA/CUDA. Если NVIDIA нет, используется CPU OpenMVS. В папке должны находиться InterfaceCOLMAP.exe и DensifyPointCloud.exe.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                FontSize = 10,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
             var tbSatUrl = AddField("Свой шаблон URL спутника ({z}, {x}, {y}, {quadkey}):", cfg.CustomSatelliteUrlTemplate);
             var tbSatKey = AddField("API-ключ / Токен спутникового провайдера:", cfg.SatelliteApiKey);
             var tbTablets = AddField("Корневая папка дежурных планшетов Администрации:", cfg.AdminTabletsRootFolder);
@@ -3877,6 +3905,7 @@ namespace ExpertNormCAD
             {
                 if (cmbLang.SelectedItem is ComboBoxItem li && li.Tag is string lTag) cfg.Language = lTag;
                 cfg.PhotogrammetryExePath = tbPhoto3D.Text.Trim();
+                cfg.OpenMvsBinDirectory = tbOpenMvs.Text.Trim();
                 cfg.CustomSatelliteUrlTemplate = tbSatUrl.Text.Trim();
                 cfg.SatelliteApiKey = tbSatKey.Text.Trim();
                 // Папка обновлений уже сохраняется при обзоре/проверке; здесь только переносим в профиль
