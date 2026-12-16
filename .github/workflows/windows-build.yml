@@ -28,6 +28,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify removed in-app journal stays removed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Test-Path "Engines/ProjectRevisionLogEngine.cs") { throw "Removed ProjectRevisionLogEngine has returned." }
+          if (Test-Path "docs/PROJECT_WORKLOG.md") { throw "Do not create a duplicate worklog; docs/PROJECT_CONTEXT.md is the main project document." }
+          if (-not (Test-Path "docs/PROJECT_CONTEXT.md")) { throw "Main project document docs/PROJECT_CONTEXT.md is missing." }
+          $sourceFiles = Get-ChildItem -Path . -Recurse -File -Include "*.cs","*.xaml" | Where-Object { $_.FullName -notmatch "[\\/](bin|obj|\.git)[\\/]" }
+          $forbidden = $sourceFiles | Select-String -Pattern "ProjectRevisionLogEngine|BtnRevisionLog|project\.RevisionLog|ProjectRevisionEntry|EnsureGeometryFlightJournal|RecordGeometryFlightJournal"
+          if ($forbidden) { $forbidden | ForEach-Object { Write-Host $_.Path ":" $_.LineNumber ":" $_.Line }; throw "In-app revision journal references found in source." }
+
       - name: Set build version
         shell: pwsh
         run: |
