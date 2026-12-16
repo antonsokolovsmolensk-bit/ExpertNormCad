@@ -62,8 +62,10 @@ namespace ExpertNormCAD.Engines
                     panos.Add(meta);
             }
 
+            SessionBlackBoxLogger.Log("GoPro", $"Объектный мозаичный слой: найдено панорам с координатами {panos.Count} из {sourcePaths.Count}; GPX/CSV-треков загружено {gpsTracksLoaded}.");
             if (panos.Count < 2)
-                return (false, null, "В выбранном выезде меньше 2 панорам 360° с координатами МСК-25.");
+                return (false, null,
+                    $"Для геопривязанного объектного плана найдено только {panos.Count} панорам с координатами из {sourcePaths.Count} файлов. GPX/CSV-треков загружено: {gpsTracksLoaded}. Проверьте время съёмки и GPS-трек.");
 
             // Фильтр строго одного дня выезда
             var dayGroup = panos
