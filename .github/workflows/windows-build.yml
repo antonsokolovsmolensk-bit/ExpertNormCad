@@ -50,6 +50,29 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Smoke-test official OpenMVS CPU-only runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "OpenMVS_Windows_x64.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "OpenMVS_CPU"
+          $uri = "https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip"
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          $expectedSha256 = "0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167"
+          $actualSha256 = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) { throw "OpenMVS CPU archive SHA256 mismatch: $actualSha256" }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $interface = Get-ChildItem -Path $extract -Recurse -Filter "InterfaceCOLMAP.exe" | Select-Object -First 1
+          $densify = Get-ChildItem -Path $extract -Recurse -Filter "DensifyPointCloud.exe" | Select-Object -First 1
+          if ($null -eq $interface -or $null -eq $densify) { throw "OpenMVS CPU archive does not contain required CLI binaries." }
+          $interfaceHelp = (& $interface.FullName --help 2>&1 | Out-String)
+          if ([string]::IsNullOrWhiteSpace($interfaceHelp)) { throw "InterfaceCOLMAP.exe did not start or produced no help output." }
+          $densifyHelp = (& $densify.FullName --help 2>&1 | Out-String)
+          if ([string]::IsNullOrWhiteSpace($densifyHelp)) { throw "DensifyPointCloud.exe did not start or produced no help output." }
+          Write-Host "OpenMVS CPU-only runtime v2.4.0 launches successfully."
+          Write-Host "InterfaceCOLMAP: $($interface.FullName)"
+          Write-Host "DensifyPointCloud: $($densify.FullName)"
+
       - name: Build administrator license issuer
         run: dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release
 
