@@ -119,7 +119,7 @@ namespace ExpertNormCAD.Engines
 
                     if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
                     {
-                        string name = output.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        string name = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                             .FirstOrDefault()?.Trim() ?? "NVIDIA GPU";
                         return (true, name);
                     }
