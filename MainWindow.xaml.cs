@@ -1766,8 +1766,8 @@ namespace ExpertNormCAD
             if (dlg.ShowDialog() != true) return;
 
             if (dlg.FileNames.Length == 1 &&
-                Path.GetExtension(dlg.FileNames[0]).Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
-                dlg.FileNames.Length == 1 && Path.GetExtension(dlg.FileNames[0]).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
+                (Path.GetExtension(dlg.FileNames[0]).Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
+                 Path.GetExtension(dlg.FileNames[0]).Equals(".dwg", StringComparison.OrdinalIgnoreCase)))
             {
                 if (_project.CadEntities.Count > 0)
                 {
