@@ -37,6 +37,7 @@ namespace ExpertNormCAD.Engines
         public DateTime SurveyTime { get; set; }
         public string FolderPath { get; set; } = string.Empty;
         public List<string> DxfFiles { get; set; } = new();
+        public List<string> TabletFiles { get; set; } = new(); // DWG/DXF/MIF/TAB для пространственного индекса планшетов
         public List<string> VideoFiles { get; set; } = new();
         public int DronePhotosCount { get; set; }
         public int GroundPhotosCount { get; set; }
@@ -347,13 +348,15 @@ namespace ExpertNormCAD.Engines
 
                     // Один проход по папке вместо трёх: длина берётся из записи каталога (без лишних stat-вызовов)
                     List<string> dxfs = new();
+                    List<string> tabletFiles = new();
                     List<string> videos = new();
                     List<string> jpgs = new();
 
                     foreach (var fi in dirInfo.EnumerateFiles("*.*", SearchOption.TopDirectoryOnly))
                     {
                         string ext = fi.Extension.ToLowerInvariant();
-                        if (ext == ".dxf") { dxfs.Add(fi.FullName); continue; }
+                        if (ext == ".dxf") { dxfs.Add(fi.FullName); tabletFiles.Add(fi.FullName); continue; }
+                        if (ext is ".dwg" or ".mif" or ".tab") { tabletFiles.Add(fi.FullName); continue; }
                         if ((ext is ".mp4" or ".360" or ".insv") && fi.Length > 5_000_000) { videos.Add(fi.FullName); continue; }
                         if ((ext is ".jpg" or ".jpeg" or ".insp") && fi.Length > 250_000) jpgs.Add(fi.FullName);
                     }
@@ -370,6 +373,7 @@ namespace ExpertNormCAD.Engines
                         SurveyTime = dirInfo.LastWriteTime,
                         FolderPath = dir,
                         DxfFiles = dxfs,
+                        TabletFiles = tabletFiles,
                         VideoFiles = videos,
                         DronePhotosCount = jpgs.Count(f => f.Contains("полет", StringComparison.OrdinalIgnoreCase) || f.Contains("полёт", StringComparison.OrdinalIgnoreCase) || f.Contains("dji", StringComparison.OrdinalIgnoreCase)),
                         GroundPhotosCount = jpgs.Count(f => !f.Contains("полет", StringComparison.OrdinalIgnoreCase) && !f.Contains("полёт", StringComparison.OrdinalIgnoreCase) && !f.Contains("dji", StringComparison.OrdinalIgnoreCase))
@@ -674,12 +678,35 @@ namespace ExpertNormCAD.Engines
                            pathLow.Contains("съемк") || pathLow.Contains("съёмк") ||
                            pathLow.Contains("topo") || pathLow.Contains("survey");
                 })
-                .SelectMany(s => s.DxfFiles ?? new List<string>())
+                .SelectMany(GetIndexedTabletFilesForSession)
                 .Concat(TabletAndArchiveIndexEngine.ExtractMatchingArchivedTablets(
                     double.MinValue, double.MaxValue, double.MinValue, double.MaxValue))
                 .Where(File.Exists)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        private static IEnumerable<string> GetIndexedTabletFilesForSession(SurveySessionRecord session)
+        {
+            var saved = (session.TabletFiles ?? new List<string>())
+                .Where(File.Exists)
+                .ToList();
+            if (saved.Count > 0) return saved;
+
+            // Совместимость со старыми индексами, где хранились только DXF:
+            // проверяем уже найденные папки сессий, не запускаем новый обход дисков.
+            if (Directory.Exists(session.FolderPath))
+            {
+                try
+                {
+                    return Directory.EnumerateFiles(session.FolderPath, "*.*", SearchOption.TopDirectoryOnly)
+                        .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".dwg" or ".dxf" or ".mif" or ".tab")
+                        .ToList();
+                }
+                catch { }
+            }
+
+            return session.DxfFiles ?? new List<string>();
         }
 
         /// <summary>
