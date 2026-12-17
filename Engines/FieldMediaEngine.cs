@@ -510,41 +510,119 @@ namespace ExpertNormCAD.Engines
 
             var candidateItems = new List<FieldMediaItem>();
 
-            if (!hasArea)
+            // Идентификаторы объекта берём из названия проекта, исходных файлов и выбранных папок.
+            // Это используется только для отбора материалов текущего объекта, а не для изменения индекса.
+            static string NormalizeObjectKey(string value) =>
+                new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+            var objectKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddObjectKeys(string value)
             {
-                // В проекте ещё нет геометрии/границы (или открыт пустой проект):
-                // показываем ВСЁ, что есть в индексе, иначе «ничего не появилось».
-                candidateItems.AddRange(catalog);
-            }
-            else
-            {
-                foreach (var item in catalog)
+                if (string.IsNullOrWhiteSpace(value)) return;
+                string whole = NormalizeObjectKey(Path.GetFileNameWithoutExtension(value));
+                if (whole.Length >= 7 && whole.Any(char.IsLetter))
+                    objectKeys.Add(whole);
+
+                foreach (string token in Regex.Split(Path.GetFileNameWithoutExtension(value).ToLowerInvariant(), @"[^\\p{L}\\p{N}]+"))
                 {
-                    if (!item.HasCoordinates)
-                    {
-                        candidateItems.Add(item);
+                    string key = NormalizeObjectKey(token);
+                    if (key.Length < 6) continue;
+                    if (key is "проект" or "рабочая" or "документы" or "документация" or "комплект" or "чертежи" or "топосъемка" or "топосъёмка")
                         continue;
-                    }
-                    double e = item.MskX + GpsOffsetMsk25.ShiftE;
-                    double n = item.MskY + GpsOffsetMsk25.ShiftN;
-                    if (e < minE || e > maxE || n < minN || n > maxN) continue;
-                    if (project.ProjectBoundaryPolygon.Count >= 3 && !project.IsPointInsideProjectBoundary(e, n, 200.0)) continue;
-                    candidateItems.Add(item);
+                    int letters = key.Count(char.IsLetter);
+                    int digits = key.Count(char.IsDigit);
+                    if (letters >= 6 || (digits >= 4 && key.Length >= 6))
+                        objectKeys.Add(key);
+                }
+            }
+
+            AddObjectKeys(project.ProjectName);
+            foreach (var source in project.SourceFiles)
+            {
+                AddObjectKeys(source.FileName);
+                if (!string.IsNullOrWhiteSpace(source.FilePath))
+                    AddObjectKeys(Path.GetFileName(source.FilePath));
+            }
+            foreach (var folder in project.LoadedFolderPaths)
+                AddObjectKeys(Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+
+            bool FolderMatchesProject(string folder)
+            {
+                if (string.IsNullOrWhiteSpace(folder) || objectKeys.Count == 0) return false;
+                string normalizedFolder = NormalizeObjectKey(folder);
+                return objectKeys.Any(key => normalizedFolder.Contains(key, StringComparison.OrdinalIgnoreCase));
+            }
+
+            // Папка становится релевантной, если в ней есть GPS-кадры в районе объекта
+            // или центр зарегистрированной сессии попадает в окно проекта.
+            var matchedSessionFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in catalog.Where(x => x.HasCoordinates))
+            {
+                double e = item.MskX + GpsOffsetMsk25.ShiftE;
+                double n = item.MskY + GpsOffsetMsk25.ShiftN;
+                bool inArea = hasArea && e >= minE && e <= maxE && n >= minN && n <= maxN;
+                if (inArea && project.ProjectBoundaryPolygon.Count >= 3)
+                    inArea = project.IsPointInsideProjectBoundary(e, n, 200.0);
+                if (inArea)
+                {
+                    string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(dir)) matchedSessionFolders.Add(dir);
+                }
+            }
+
+            foreach (var session in sessions)
+            {
+                if (string.IsNullOrWhiteSpace(session.FolderPath)) continue;
+                if (hasArea &&
+                    double.IsFinite(session.CenterE) && double.IsFinite(session.CenterN) &&
+                    Math.Abs(session.CenterE) > 1000 && Math.Abs(session.CenterN) > 1000 &&
+                    session.CenterE >= minE && session.CenterE <= maxE &&
+                    session.CenterN >= minN && session.CenterN <= maxN)
+                    matchedSessionFolders.Add(session.FolderPath);
+                else if (FolderMatchesProject(session.FolderPath))
+                    matchedSessionFolders.Add(session.FolderPath);
+            }
+
+            foreach (var item in catalog)
+            {
+                string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
+                bool folderMatched = matchedSessionFolders.Contains(dir) || FolderMatchesProject(dir);
+
+                if (!hasArea)
+                {
+                    // Без геометрии проекта нельзя выдавать весь глобальный каталог:
+                    // оставляем только материалы из папок, явно связанных с названием/кодом объекта.
+                    if (folderMatched) candidateItems.Add(item);
+                    continue;
                 }
 
-                // Страховка: если фильтр отсёк всё (например, сдвиг фотосъёмки сброшен),
-                // не оставляем пользователя с пустым экраном — грузим весь индекс.
-                if (candidateItems.Count == 0 && catalog.Count > 0)
+                if (!item.HasCoordinates)
                 {
-                    candidateItems.AddRange(catalog);
-                    try
-                    {
-                        SessionBlackBoxLogger.Log("Медиа",
-                            $"Фильтр по окну проекта отсёк все материалы ({catalog.Count} в индексе) — загружены все. " +
-                            "Проверьте привязку: 🎯 Привязать по DXF.");
-                    }
-                    catch { }
+                    // Кадры без GPS сохраняем для ручной локализации, но показываем только
+                    // из уже подтверждённой сессии этого объекта — не весь no-GPS каталог.
+                    if (folderMatched) candidateItems.Add(item);
+                    continue;
                 }
+
+                double e = item.MskX + GpsOffsetMsk25.ShiftE;
+                double n = item.MskY + GpsOffsetMsk25.ShiftN;
+                if (e < minE || e > maxE || n < minN || n > maxN) continue;
+                if (project.ProjectBoundaryPolygon.Count >= 3 && !project.IsPointInsideProjectBoundary(e, n, 200.0)) continue;
+                candidateItems.Add(item);
+            }
+
+            // Никакого аварийного показа всего индекса при пустом пространственном совпадении.
+            // Это и было причиной попадания в активный объект посторонних фотографий и no-GPS кадров.
+            if (candidateItems.Count == 0 && catalog.Count > 0)
+            {
+                try
+                {
+                    SessionBlackBoxLogger.Log("Медиа",
+                        $"По текущему объекту совпадений нет: в глобальном каталоге {catalog.Count}, " +
+                        $"объектных ключей {objectKeys.Count}, GPS-окно {(hasArea ? "есть" : "нет")}. " +
+                        "Посторонние материалы и no-GPS кадры не выведены.");
+                }
+                catch { }
             }
 
             try
