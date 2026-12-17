@@ -1607,10 +1607,24 @@ namespace ExpertNormCAD.Engines
         /// Geodetic tablet transformation. Deliberately excludes display-only satellite shifts:
         /// tablet/survey coordinates must not inherit manual raster alignment offsets.
         /// </summary>
+        /// <summary>
+        /// Empirical local transformation fitted from 1,212 corresponding point entities
+        /// and 3,635 matching text insertions in the Borisенко 48 DXF pair.
+        /// Input/output axes are DXF X=Easting, Y=Northing; units are metres.
+        /// This is the dedicated tablet transition МСК Владивосток -> МСК-25 (zone 1).
+        /// Do not route tablet coordinates through the generic geodetic controller profile.
+        /// </summary>
         public static (double CadX, double CadY) MskVladivostokToMsk25ForGeodesy(double xOrE, double yOrN)
         {
-            var (lat, lon) = MskVladivostokToWgs84(xOrE, yOrN);
-            return Wgs84ToMsk25ForGeodesy(lat, lon);
+            const double a11 = 1.000007118957445;
+            const double a12 = -0.01530449104495801;
+            const double a21 = 0.01530446745877805;
+            const double a22 = 1.000006649913921;
+            const double tx = 1369348.770478532;
+            const double ty = 316915.6743814672;
+            double east25 = a11 * xOrE + a12 * yOrN + tx;
+            double north25 = a21 * xOrE + a22 * yOrN + ty;
+            return (east25, north25);
         }
         public static (double Lat, double Lon) Msk25ToWgs84(double eastCad, double northCad) =>
             Msk25ToWgs84Core(eastCad, northCad, applyDisplayShifts: true);
