@@ -3993,7 +3993,30 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             btnUploadDiagnosticsInSettings.Click += async (_, _) => await UploadDiagnosticsToPrivateGitHubAsync();
             sp.Children.Add(btnUploadDiagnosticsInSettings);
 
-            var tbPhoto3D = AddField("Путь к движку SfM (COLMAP.bat):", cfg.PhotogrammetryExePath);
+            var tbPhoto3D = AddField("Путь к движку SfM (COLMAP.bat / colmap.exe):", cfg.PhotogrammetryExePath);
+            var btnBrowseColmap = new Button
+            {
+                Content = "📂 Выбрать COLMAP.bat / colmap.exe",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 3, 0, 8),
+                Background = System.Windows.Media.Brushes.SlateGray,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnBrowseColmap.Click += (_, _) =>
+            {
+                string? currentDirectory = Path.GetDirectoryName(tbPhoto3D.Text.Trim());
+                var filePicker = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Выберите COLMAP.bat или colmap.exe",
+                    Filter = "COLMAP launcher (*.bat;*.cmd;*.exe)|*.bat;*.cmd;*.exe|Batch files (*.bat;*.cmd)|*.bat;*.cmd|Executable (*.exe)|*.exe|All files (*.*)|*.*",
+                    CheckFileExists = true,
+                    InitialDirectory = !string.IsNullOrWhiteSpace(currentDirectory) && Directory.Exists(currentDirectory)
+                        ? currentDirectory : AppDomain.CurrentDomain.BaseDirectory
+                };
+                if (filePicker.ShowDialog() == true)
+                    tbPhoto3D.Text = filePicker.FileName;
+            };
+            sp.Children.Add(btnBrowseColmap);
             var tbOpenMvs = AddField("Папка OpenMVS\\bin (необязательно — программа ищет её автоматически):", cfg.OpenMvsBinDirectory);
             var btnBrowseOpenMvs = new Button
             {
@@ -4025,21 +4048,27 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             btnCheckGroundBackends.Click += (_, _) =>
             {
                 var detected = GroundDenseBackendDiscovery.Detect();
-                string status = detected.NvidiaCudaDeviceDetected
-                    ? "NVIDIA: " + detected.NvidiaDeviceName
-                    : "NVIDIA/CUDA: не обнаружена — будет выбран CPU путь";
-                status += string.IsNullOrWhiteSpace(detected.OpenMvsBinDirectory)
-                    ? "\nOpenMVS CPU: не найден. Укажите папку bin."
-                    : "\nOpenMVS CPU: найден — " + detected.OpenMvsBinDirectory;
-                MessageBox.Show(status + "\n\n" + detected.Diagnostic,
+                string colmapPath = tbPhoto3D.Text.Trim();
+                bool colmapFound = !string.IsNullOrWhiteSpace(colmapPath) && File.Exists(colmapPath);
+                string openMvsBin = GroundDenseBackendDiscovery.FindOpenMvsBinDirectory(tbOpenMvs.Text);
+                string status = colmapFound
+                    ? "COLMAP: файл найден — " + colmapPath
+                    : "COLMAP: НЕ НАЙДЕН. Выберите COLMAP.bat или colmap.exe; без него доступен только предварительный GPS-просмотр.";
+                status += detected.NvidiaCudaDeviceDetected
+                    ? "\nNVIDIA: " + detected.NvidiaDeviceName
+                    : "\nNVIDIA/CUDA: не обнаружена — будет выбран CPU путь";
+                status += string.IsNullOrWhiteSpace(openMvsBin)
+                    ? "\nOpenMVS CPU: НЕ НАЙДЕН. В полной сборке проверьте OpenMVS\\bin."
+                    : "\nOpenMVS CPU: найден — " + openMvsBin;
+                bool ready = colmapFound && !string.IsNullOrWhiteSpace(openMvsBin);
+                MessageBox.Show(status + "\n\nЕсли вы только что выбрали пути, нажмите «Сохранить настройки».",
                     "Проверка движков GoPro", MessageBoxButton.OK,
-                    string.IsNullOrWhiteSpace(detected.OpenMvsBinDirectory)
-                        ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                    ready ? MessageBoxImage.Information : MessageBoxImage.Warning);
             };
             sp.Children.Add(btnCheckGroundBackends);
             sp.Children.Add(new TextBlock
             {
-                Text = "GoPro автоматически проверяет NVIDIA/CUDA. Если NVIDIA нет, используется CPU OpenMVS. В папке должны находиться InterfaceCOLMAP.exe и DensifyPointCloud.exe.",
+                Text = "Для полноценной 3D-реконструкции нужны два движка: COLMAP (SfM — выберите COLMAP.bat или colmap.exe выше) и OpenMVS (плотное CPU-облако). Полная контрольная сборка уже содержит OpenMVS 2.4.0 в OpenMVS\\bin и ищет его автоматически. Если COLMAP не найден или не запускается, программа может показать только предварительный GPS-просмотр — не принимайте его за готовое ортофото.",
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = System.Windows.Media.Brushes.LightGray,
                 FontSize = 10,
