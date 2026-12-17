@@ -224,6 +224,21 @@ namespace ExpertNormCAD.Engines
             var (sessions, catalog, lastScanUtc) = LoadUnifiedIndex();
             DateTime scanStartUtc = DateTime.UtcNow;
 
+            // Записываем фактический корень и состояние обоих файлов индекса:
+            // это позволяет отличить потерю каталога от запуска другой portable-копии с другим app_settings.json.
+            try
+            {
+                string indexRoot = GetUnifiedDatabaseRoot();
+                string sessionsPath = Path.Combine(indexRoot, "unified_surveys_sessions.json");
+                string mediaPath = Path.Combine(indexRoot, "field_media_catalog.json");
+                long sessionsBytes = File.Exists(sessionsPath) ? new FileInfo(sessionsPath).Length : 0;
+                long mediaBytes = File.Exists(mediaPath) ? new FileInfo(mediaPath).Length : 0;
+                SessionBlackBoxLogger.Log("Медиа",
+                    $"Корень единой базы: {indexRoot}; sessions={sessions.Count} ({sessionsBytes:N0} байт); " +
+                    $"media={catalog.Count} ({mediaBytes:N0} байт); lastScanUtc={lastScanUtc:O}.");
+            }
+            catch { }
+
             // Предыдущая метка сканирования: промежуточные сохранения не должны её обнулять,
             // иначе каждый запуск снова пересканирует все папки и файлы с нуля
             DateTime prevScanUtc = lastScanUtc;
@@ -530,9 +545,13 @@ namespace ExpertNormCAD.Engines
 
             try
             {
+                string typeBreakdown = string.Join("; ", candidateItems
+                    .GroupBy(x => string.IsNullOrWhiteSpace(x.MediaType) ? "неизвестно" : x.MediaType,
+                        StringComparer.OrdinalIgnoreCase)
+                    .Select(g => $"{g.Key}: {g.Count()} (GPS {g.Count(x => x.HasCoordinates)}, без GPS {g.Count(x => !x.HasCoordinates)})"));
                 SessionBlackBoxLogger.Log("Медиа",
                     $"Загрузка съёмок: в индексе {catalog.Count}, к показу {candidateItems.Count}, " +
-                    $"без GPS {candidateItems.Count(x => !x.HasCoordinates)}, " +
+                    $"без GPS {candidateItems.Count(x => !x.HasCoordinates)}, типы [{typeBreakdown}], " +
                     $"окно проекта {(hasArea ? "есть" : "нет")}, сдвиг ΔE={GpsOffsetMsk25.ShiftE:F2}, ΔN={GpsOffsetMsk25.ShiftN:F2}");
             }
             catch { }
