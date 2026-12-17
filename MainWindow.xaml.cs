@@ -1969,7 +1969,7 @@ namespace ExpertNormCAD
                         var catalogPaths = new HashSet<string>(
                             AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath) ?? Enumerable.Empty<string>(),
                             StringComparer.OrdinalIgnoreCase);
-                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths))
+                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) || AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || !e.BoundsAreRawCoordinates))
                             AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
                     }
 
