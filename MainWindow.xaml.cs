@@ -398,6 +398,9 @@ namespace ExpertNormCAD
 
 
       
+        private string _placeDocumentsCacheKey = string.Empty;
+        private List<LoadedSourceFile> _placeDocumentsCache = new();
+
         private sealed class MediaFolderFilterItem
         {
             public string FolderPath { get; set; } = string.Empty;
@@ -463,6 +466,69 @@ namespace ExpertNormCAD
             MediaFolderCheck_Changed(sender, e);
         }
 
+        private void RefreshPlaceDocumentsList(bool force = false)
+        {
+            if (LstPlaceDocuments == null || PlaceDocumentsPanel == null) return;
+
+            string cacheKey = string.Join("|",
+                _project.ProjectName,
+                _project.SourceFiles.Count,
+                FieldMediaEngine.DatabaseSessions.Count,
+                FieldMediaEngine.LoadedMedia.Count,
+                FieldMediaEngine.LoadedUnlocatedMedia.Count,
+                FieldMediaEngine.LoadedWellVideos.Count);
+            if (!force && string.Equals(cacheKey, _placeDocumentsCacheKey, StringComparison.Ordinal))
+                return;
+
+            _placeDocumentsCacheKey = cacheKey;
+            try
+            {
+                _placeDocumentsCache = FieldMediaEngine.GetIndexedProjectDocumentFiles(_project)
+                    .Select(path => new LoadedSourceFile
+                    {
+                        FilePath = path,
+                        FileName = Path.GetFileName(path),
+                        FormatType = Path.GetExtension(path).TrimStart('.').ToUpperInvariant(),
+                        DetectedDiscipline = "Документ по объекту",
+                        Summary = "Найден в источниках проекта или связанной полевой сессии",
+                        IsIncluded = true
+                    })
+                    .ToList();
+
+                LstPlaceDocuments.ItemsSource = null;
+                LstPlaceDocuments.ItemsSource = _placeDocumentsCache;
+                PlaceDocumentsPanel.Visibility = _placeDocumentsCache.Count > 0
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                PlaceDocumentsPanel.Visibility = Visibility.Collapsed;
+                DesignLog($"Документы по объекту: {ex.Message}");
+            }
+        }
+
+        private void LstPlaceDocuments_DoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (LstPlaceDocuments?.SelectedItem is not LoadedSourceFile document ||
+                string.IsNullOrWhiteSpace(document.FilePath) || !File.Exists(document.FilePath))
+                return;
+
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = document.FilePath,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось открыть документ:\n{document.FilePath}\n\n{ex.Message}",
+                    "Документы по этому месту", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         private void RefreshAllViews()
         {
             foreach (var l in _project.LayerStates)
@@ -503,6 +569,8 @@ namespace ExpertNormCAD
                     LstSources.ItemsSource = _project.SourceFiles.ToList();
                 });
             }
+
+            RefreshPlaceDocumentsList();
 
             FilterLayersList();
             RefreshOrthophotoLayersList();
@@ -3300,6 +3368,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             {
                 DesignLog($"Наземная съёмка: {ex.Message}");
             }
+
+            RefreshPlaceDocumentsList(force: true);
 
             TxtStatus.Text = $"Найдено по объекту: полевых DXF — {res.dxfs} шт., фото — {res.photos} кадров" +
                              (groundFrames > 0 ? $", панорам/кадров 360° — {groundFrames}" : "") +
