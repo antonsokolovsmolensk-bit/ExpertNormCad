@@ -94,12 +94,19 @@ namespace ExpertNormCAD.Engines
         private static readonly ConcurrentDictionary<string, bool> PendingTiles = new();
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
 
+        private static readonly string AppDataFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "ExpertNormCAD");
+        private static readonly string TileCacheFolder = Path.Combine(AppDataFolder, "SatelliteCache");
+        private static readonly string MskConfigPath = Path.Combine(AppDataFolder, "prin_vlvs_msk25.json");
+        private static readonly string MskVladikConfigPath = Path.Combine(AppDataFolder, "msk_vladivostok.json");
+
         public static SatelliteProvider CurrentProvider { get; set; } = SatelliteProvider.BingSatellite;
 
         /// <summary>Единый флаг видимости спутниковой подложки: главное окно и камеральная обработка.</summary>
         public static bool IsSatelliteEnabled { get; set; } = true;
         public static Msk25VladivostokPrinVlvsParams MskParams { get; set; } = LoadOrCreateMskParams();
-        public static MskVladivostokParams MskVladik { get; set; } = new();
+        public static MskVladivostokParams MskVladik { get; set; } = LoadOrCreateMskVladikParams();
         public static string LastSatelliteStatus { get; private set; } = "Ожидание...";
         public sealed record SatelliteCacheClearResult(int FilesDeleted, long BytesFreed, bool Success, string Message);
 
@@ -156,13 +163,6 @@ namespace ExpertNormCAD.Engines
             }
         }
 
-
-        private static readonly string AppDataFolder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "ExpertNormCAD");
-
-        private static readonly string TileCacheFolder = Path.Combine(AppDataFolder, "SatelliteCache");
-        private static readonly string MskConfigPath = Path.Combine(AppDataFolder, "prin_vlvs_msk25.json");
 
         static GeoAndRasterEngine()
         {
@@ -287,22 +287,94 @@ namespace ExpertNormCAD.Engines
             return (lat * 180.0 / Math.PI, centralMeridianDeg + lon * 180.0 / Math.PI);
         }
 
+        private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        private static bool IsValidMsk25Profile(Msk25VladivostokPrinVlvsParams? cfg) =>
+            cfg != null &&
+            new[] { cfg.Dx, cfg.Dy, cfg.Dz, cfg.RxSec, cfg.RySec, cfg.RzSec, cfg.Ppm,
+                cfg.CentralMeridianDeg, cfg.FalseNorthing, cfg.FalseEasting, cfg.ScaleFactor,
+                cfg.OriginN, cfg.OriginE, cfg.DeltaN, cfg.DeltaE, cfg.RotationSec, cfg.PlanScale,
+                cfg.UserShiftE, cfg.UserShiftN, cfg.FieldMediaShiftE, cfg.FieldMediaShiftN }
+                .All(IsFinite) &&
+            cfg.CentralMeridianDeg >= -180 && cfg.CentralMeridianDeg <= 180 &&
+            cfg.ScaleFactor > 0 && cfg.PlanScale > 0;
+
+        private static bool IsValidMskVladikProfile(MskVladivostokParams? cfg) =>
+            cfg != null &&
+            IsFinite(cfg.SemiMajorAxisA) && cfg.SemiMajorAxisA > 6_000_000 && cfg.SemiMajorAxisA < 7_000_000 &&
+            IsFinite(cfg.InvFlattening) && cfg.InvFlattening > 250 && cfg.InvFlattening < 350 &&
+            IsFinite(cfg.CentralMeridianDeg) && cfg.CentralMeridianDeg >= -180 && cfg.CentralMeridianDeg <= 180 &&
+            IsFinite(cfg.ScaleFactor) && cfg.ScaleFactor > 0 &&
+            new[] { cfg.FalseEasting, cfg.FalseNorthing, cfg.DxNorth, cfg.DyEast,
+                cfg.RotationSec, cfg.PlanScaleK, cfg.HeightConstA }.All(IsFinite) &&
+            cfg.PlanScaleK > 0;
+
+        private static void PreserveInvalidProfile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    string backup = path + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+                    File.Copy(path, backup, overwrite: false);
+                }
+            }
+            catch { }
+        }
+
         public static Msk25VladivostokPrinVlvsParams LoadOrCreateMskParams()
         {
-            // Всегда используем эталонные геодезические параметры контроллера PRIN-VLVS
-            var cfg = new Msk25VladivostokPrinVlvsParams();
-            SaveMskParams(cfg);
-            return cfg;
+            try
+            {
+                if (File.Exists(MskConfigPath))
+                {
+                    var existing = JsonSerializer.Deserialize<Msk25VladivostokPrinVlvsParams>(
+                        File.ReadAllText(MskConfigPath, Encoding.UTF8));
+                    if (IsValidMsk25Profile(existing))
+                        return existing!;
+                    PreserveInvalidProfile(MskConfigPath);
+                }
+            }
+            catch { PreserveInvalidProfile(MskConfigPath); }
+
+            // Дефолты записываются только при отсутствии пригодного профиля.
+            var defaults = new Msk25VladivostokPrinVlvsParams();
+            SaveMskParams(defaults);
+            return defaults;
+        }
+
+        public static MskVladivostokParams LoadOrCreateMskVladikParams()
+        {
+            try
+            {
+                if (File.Exists(MskVladikConfigPath))
+                {
+                    var existing = JsonSerializer.Deserialize<MskVladivostokParams>(
+                        File.ReadAllText(MskVladikConfigPath, Encoding.UTF8));
+                    if (IsValidMskVladikProfile(existing))
+                        return existing!;
+                    PreserveInvalidProfile(MskVladikConfigPath);
+                }
+            }
+            catch { PreserveInvalidProfile(MskVladikConfigPath); }
+
+            var defaults = new MskVladivostokParams();
+            SaveMskVladikParams(defaults);
+            return defaults;
         }
 
         public static void SaveMskParams(Msk25VladivostokPrinVlvsParams cfg)
         {
-            try
-            {
-                Directory.CreateDirectory(AppDataFolder);
-                File.WriteAllText(MskConfigPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
-            }
-            catch { }
+            if (!IsValidMsk25Profile(cfg)) throw new ArgumentException("Параметры МСК-25 содержат недопустимые значения.", nameof(cfg));
+            Directory.CreateDirectory(AppDataFolder);
+            File.WriteAllText(MskConfigPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+        }
+
+        public static void SaveMskVladikParams(MskVladivostokParams cfg)
+        {
+            if (!IsValidMskVladikProfile(cfg)) throw new ArgumentException("Параметры МСК Владивосток содержат недопустимые значения.", nameof(cfg));
+            Directory.CreateDirectory(AppDataFolder);
+            File.WriteAllText(MskVladikConfigPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
         }
 
         public static (double ShiftE, double ShiftN) GetCurrentProviderShift()
