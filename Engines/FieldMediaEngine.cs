@@ -225,6 +225,22 @@ namespace ExpertNormCAD.Engines
             {
             CancelScanRequested = false;
             var (sessions, catalog, lastScanUtc) = LoadUnifiedIndex();
+            // Однократная очистка старого глобального каталога: no-GPS файлы не должны
+            // оставаться в общем индексе. Они доступны только при ручном открытии папки
+            // в отдельном модуле GroundMedia/GoPro.
+            int removedNoGps = catalog.RemoveAll(item =>
+                item == null || !item.HasCoordinates ||
+                !double.IsFinite(item.Lat) || !double.IsFinite(item.Lon) ||
+                Math.Abs(item.Lat) < 0.1 || Math.Abs(item.Lon) < 0.1);
+            if (removedNoGps > 0)
+            {
+                try
+                {
+                    SaveUnifiedIndex(sessions, catalog, lastScanUtc);
+                    SessionBlackBoxLogger.Log("Медиа", $"Из общего GPS-индекса удалено старых записей без координат: {removedNoGps}.");
+                }
+                catch { }
+            }
             DateTime scanStartUtc = DateTime.UtcNow;
 
             // Записываем фактический корень и состояние обоих файлов индекса:
@@ -979,7 +995,7 @@ namespace ExpertNormCAD.Engines
             }
 
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
-            var mediaFolders = AllLoadedMedia
+            var mediaFolders = LoadedMedia
                 .Concat(LoadedWellVideos)
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
                 .Select(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty)
