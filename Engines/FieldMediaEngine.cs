@@ -972,7 +972,7 @@ namespace ExpertNormCAD.Engines
             static bool IsFlightDataExtension(string path)
             {
                 string ext = Path.GetExtension(path).ToLowerInvariant();
-                return ext is ".gpx" or ".csv" or ".kml" or ".kmz" or ".ubx" or ".jps" or
+                return ext is ".gpx" or ".csv" or ".kml" or ".kmz" or ".txt" or ".ubx" or ".jps" or
                     ".tps" or ".obs" or ".nav" or ".pos" or ".dat" or ".log";
             }
 
