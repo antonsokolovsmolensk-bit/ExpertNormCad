@@ -532,12 +532,17 @@ namespace ExpertNormCAD.Engines
                         continue;
                     }
 
-                    // Удаляем только старую копию этого источника. Затем заново читаем исходный
-                    // DXF и сохраняем координаты/высоты/атрибуты без геометрического преобразования.
+                    // Удаляем только ранее подключённую копию планшета. Не трогаем
+                    // обычный проектный DXF с совпадающим именем файла.
+                    bool sourceWasTablet = tabletSource != null &&
+                        (string.Equals(tabletSource.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase) ||
+                         tabletSource.Summary.Contains("планшет", StringComparison.OrdinalIgnoreCase));
                     project.CadEntities.RemoveAll(e =>
-                        string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                        (e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) || sourceWasTablet));
                     project.TextLabels.RemoveAll(label =>
-                        string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                        (label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) || sourceWasTablet));
 
                     var tempModel = new UnifiedProjectModel();
                     UniversalFileImporter.ImportFiles(new[] { actualPath }, tempModel);
