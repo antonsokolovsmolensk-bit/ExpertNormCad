@@ -95,13 +95,6 @@ namespace ExpertNormCAD.Engines
                     if (bbox.HasValue)
                     {
                         var (minX, minY, maxX, maxY) = bbox.Value;
-                        // Small coordinates are only a CRS candidate, not proof.
-                        // Keep the source bbox untouched; choose native vs transformed later
-                        // by comparing actual overlap with the current project's bbox.
-                        bool isMskVladikCandidate =
-                            Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0 ||
-                            Math.Max(Math.Abs(minY), Math.Abs(maxY)) < 500000.0;
-
                         bag.Add(new TabletIndexEntry
                         {
                             FilePath = file,
