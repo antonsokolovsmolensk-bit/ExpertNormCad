@@ -801,12 +801,6 @@ namespace ExpertNormCAD
                     BusyOverlay.Visibility = Visibility.Collapsed;
                     TxtStatus.Text = $"Планшеты взяты из единой базы: {catIdx.Entries.Count} листов (папка не требовалась).";
 
-                int addedByArea = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
-                if (addedByArea > 0)
-                {
-                    RefreshAllViews();
-                    TxtStatus.Text += $" Подгружено планшетов по району: {addedByArea} шт.";
-                }
                 }
                 else
                 {
@@ -1022,7 +1016,7 @@ namespace ExpertNormCAD
                     );
                 });
 
-                if (stats.Tablets > 0 && ChkShowAdminTablets != null)
+                if (stats.Added > 0 && ChkShowAdminTablets != null)
                     ChkShowAdminTablets.IsChecked = true;
 
                 RefreshAllViews();
@@ -1030,7 +1024,7 @@ namespace ExpertNormCAD
 
                 if (stats.Tablets > 0 || stats.Media > 0 || stats.Panos > 0 || stats.Wells > 0 || stats.ArchivedDxf > 0)
                 {
-                    TxtStatus.Text = $"Автоподхват по границе (+75 м): планшетов {stats.Tablets} листов, " +
+                    TxtStatus.Text = $"Автоподхват по границе (+75 м): планшетов {stats.Tablets} листов / {stats.Added} объектов, " +
                                      $"БПЛА/GoPro {stats.Media}, панорам 360° {stats.Panos}, колодцев {stats.Wells}, " +
                                      $"архивных DXF {stats.ArchivedDxf}.";
                 }
