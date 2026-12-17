@@ -320,6 +320,12 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            // Миграция уже известных сессий к новому инвентарю flight-файлов:
+            // старые папки могли не изменяться после прошлого сканирования, поэтому
+            // добавляем их в очередь один раз независимо от lastScanUtc.
+            foreach (var session in sessions.Where(s => !s.FlightFilesIndexed && Directory.Exists(s.FolderPath)))
+                foundFolders.Add(session.FolderPath);
+
             try
             {
                 string sourceNote = foundFolders.Count > 0
