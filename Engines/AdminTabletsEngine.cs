@@ -227,7 +227,8 @@ namespace ExpertNormCAD.Engines
             try
             {
                 return FieldMediaEngine.DatabaseSessions
-                    .SelectMany(s => s.DxfFiles ?? new List<string>())
+                    .SelectMany(s => (s.TabletFiles ?? new List<string>())
+                        .Concat(s.DxfFiles ?? new List<string>()))
                     .FirstOrDefault(f => Path.GetFileName(f).Equals(fileName, StringComparison.OrdinalIgnoreCase) && File.Exists(f));
             }
             catch { return null; }
