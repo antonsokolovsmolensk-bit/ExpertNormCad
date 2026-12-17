@@ -142,7 +142,7 @@ namespace ExpertNormCAD.Engines
             return width * height;
         }
 
-        private static (double MinX, double MinY, double MaxX, double MaxY)? ExtractQuickBoundingBox(string file)
+        public static (double MinX, double MinY, double MaxX, double MaxY)? ExtractQuickBoundingBox(string file)
         {
             string ext = Path.GetExtension(file).ToLowerInvariant();
             double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
