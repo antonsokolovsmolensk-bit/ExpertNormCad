@@ -250,14 +250,14 @@ jobs:
           make_latest: false
           generate_release_notes: true
           body: |
-            Единая полная контрольная сборка ExpertNormCAD ${{ env.BUILD_VERSION }} (CI run ${{ github.run_number }}).
+            Единая полная контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
             Состав: ExpertNormCAD + ScanMergeCAD + LicenseIssuer + OpenMVS CPU-only 2.4.0.
             Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
             Это prerelease для приёмочной проверки, не стабильный релиз.
           files: |
             ExpertNormCAD-Standard-win-x64.zip
-            ${{ env.FULL_PACKAGE_ZIP }}
-            ${{ env.FULL_PACKAGE_ZIP }}.sha256
+            ExpertNormCAD-Full-win-x64-*.zip
+            ExpertNormCAD-Full-win-x64-*.zip.sha256
             control-build.json
           fail_on_unmatched_files: true
