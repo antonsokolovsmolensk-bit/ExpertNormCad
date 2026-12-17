@@ -450,28 +450,39 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            // Восстанавливаем центр каждой сессии из GPS-кадров каталога.
-            // Ранее CenterE/CenterN нигде не заполнялись при создании SurveySessionRecord,
-            // поэтому фильтр сессий по центру фактически всегда получал (0,0) и отбрасывал
-            // GoPro/видеофайлы без собственного GPS, даже если соседние кадры той же папки
-            // подтверждали связь с объектом.
+            // Группируем GPS-координаты один раз по папкам, а не сканируем весь каталог
+            // заново для каждой сессии (каталог может содержать сотни тысяч кадров).
+            var gpsPointsByFolder = catalog
+                .Where(item => item.HasCoordinates &&
+                    double.IsFinite(item.MskX) && double.IsFinite(item.MskY) &&
+                    Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
+                .GroupBy(item => (Path.GetDirectoryName(item.FilePath) ?? string.Empty)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Select(item => (E: item.MskX, N: item.MskY)).ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            bool sessionCentersChanged = false;
             foreach (var session in sessions)
             {
-                var sessionPoints = catalog
-                    .Where(item => item.HasCoordinates &&
-                        string.Equals(Path.GetDirectoryName(item.FilePath)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                            session.FolderPath?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                            StringComparison.OrdinalIgnoreCase) &&
-                        double.IsFinite(item.MskX) && double.IsFinite(item.MskY) &&
-                        Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
-                    .Select(item => (E: item.MskX, N: item.MskY))
-                    .ToList();
+                string folderKey = (session.FolderPath ?? string.Empty)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.IsNullOrWhiteSpace(folderKey) ||
+                    !gpsPointsByFolder.TryGetValue(folderKey, out var sessionPoints) ||
+                    sessionPoints.Count == 0)
+                    continue;
 
-                if (sessionPoints.Count == 0) continue;
-                sessionPoints.Sort((a, b) => a.E.CompareTo(b.E));
+                var eastings = sessionPoints.Select(p => p.E).OrderBy(e => e).ToList();
                 var northings = sessionPoints.Select(p => p.N).OrderBy(n => n).ToList();
-                session.CenterE = sessionPoints[sessionPoints.Count / 2].E;
-                session.CenterN = northings[northings.Count / 2];
+                double centerE = eastings[eastings.Count / 2];
+                double centerN = northings[northings.Count / 2];
+                if (Math.Abs(session.CenterE - centerE) > 0.01 ||
+                    Math.Abs(session.CenterN - centerN) > 0.01)
+                    sessionCentersChanged = true;
+                session.CenterE = centerE;
+                session.CenterN = centerN;
             }
 
             // Обновляем публичный список после восстановления центров, чтобы автоподхват
@@ -479,9 +490,18 @@ namespace ExpertNormCAD.Engines
             DatabaseSessions.Clear();
             DatabaseSessions.AddRange(sessions.OrderByDescending(s => s.SurveyTime));
 
-            // Сохраняем восстановленные центры сессий даже при отсутствии новых файлов на дисках.
-            // Это миграция старого индекса: прежние записи имели нулевые CenterE/CenterN.
-            try { SaveUnifiedIndex(sessions, catalog, prevScanUtc); } catch { }
+            // Однократно мигрируем старые записи с нулевым/устаревшим центром.
+            // Не переписываем большой field_media_catalog.json при каждом открытии проекта.
+            if (sessionCentersChanged)
+            {
+                try
+                {
+                    string sessionsPath = Path.Combine(GetUnifiedDatabaseRoot(), "unified_surveys_sessions.json");
+                    File.WriteAllText(sessionsPath, JsonSerializer.Serialize(sessions,
+                        new JsonSerializerOptions { WriteIndented = true }));
+                }
+                catch { }
+            }
 
             // Восстанавливаем координаты, расставленные пользователем по треку или группой (track_snapped_coords.json)
             var (se, sn) = GpsOffsetMsk25;
