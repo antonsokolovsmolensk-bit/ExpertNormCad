@@ -847,6 +847,8 @@ namespace ExpertNormCAD
 
             var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 250.0, matchProgress));
             BusyOverlay.Visibility = Visibility.Collapsed;
+            if (res.AddedEntities > 0 && ChkShowAdminTablets != null)
+                ChkShowAdminTablets.IsChecked = true;
             RefreshAllViews();
             TxtStatus.Text = $"Из {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено: {res.MatchedTablets} листов ({res.AddedEntities} объектов).";
         }
