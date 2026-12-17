@@ -3363,7 +3363,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Медиа",
                 $"+ GoPro/БПЛА: найдено фото/видео {res.photos}, DXF {res.dxfs}, время {scanWatch.Elapsed.TotalSeconds:F1} с");
 
-            BusyOverlay.Visibility = Visibility.Collapsed;
+            TxtOverlayTitle.Text = "Загрузка найденных GoPro/БПЛА в проект...";
+            TxtOverlayDetail.Text = "Импорт фотографий, видео и GPS-данных";
             if (res.dxfs > 0) RefreshAllViews();
             else CadCanvas.InvalidateVisual();
 
@@ -3405,6 +3406,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             }
             finally
             {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
                 _isAutoPopulating = false;
             }
         }
