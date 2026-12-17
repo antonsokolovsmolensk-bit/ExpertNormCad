@@ -3777,7 +3777,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             licenseActions.Children.Add(copyHardwareCode);
             licenseActions.Children.Add(openLicenseActivation);
             licensePanel.Children.Add(licenseActions);
-            sp.Children.Add(licensePanel);
+            var licenseMenuContent = new StackPanel();
+            licenseMenuContent.Children.Add(licensePanel);
 
             // Нижний административный блок: генератор ключей находится в тех же общих настройках.
             var adminPanel = new StackPanel
@@ -3917,7 +3918,19 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             adminButtons.Children.Add(issueAdmin);
             adminButtons.Children.Add(copyIssued);
             adminPanel.Children.Add(adminButtons);
-            sp.Children.Add(adminPanel);
+            licenseMenuContent.Children.Add(adminPanel);
+            var licenseExpander = new Expander
+            {
+                Header = "🔐 Лицензия",
+                IsExpanded = false,
+                Margin = new Thickness(0, 0, 0, 12),
+                Padding = new Thickness(8, 6, 8, 6),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(34, 39, 48)),
+                Foreground = System.Windows.Media.Brushes.White,
+                Content = licenseMenuContent
+            };
+            sp.Children.Add(licenseExpander);
 
             TextBox AddField(string label, string val)
             {
