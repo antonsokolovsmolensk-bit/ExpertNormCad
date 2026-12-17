@@ -1966,8 +1966,9 @@ namespace ExpertNormCAD
                     var objectKeys = _project.SourceFiles
                         .Select(sf => Path.GetFileNameWithoutExtension(string.IsNullOrWhiteSpace(sf.FileName) ? sf.FilePath : sf.FileName))
                         .Where(name => !string.IsNullOrWhiteSpace(name))
-                        .Select(NormalizeObjectKey)
-                        .Where(key => key.Length >= 7 && key.Any(char.IsLetter))
+                        .SelectMany(name => name.Split(new[] { ' ', '_', '-', '.', '(', ')', '[' ,']' },
+                            StringSplitOptions.RemoveEmptyEntries).Select(NormalizeObjectKey))
+                        .Where(key => key.Length >= 6 && key.Any(char.IsLetter))
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
                     foreach (var m in FieldMediaEngine.LoadedUnlocatedMedia.Where(m =>
