@@ -2071,8 +2071,7 @@ namespace ExpertNormCAD
                     );
                 });
 
-                if (stats.Tablets > 0 && ChkShowAdminTablets != null)
-                    ChkShowAdminTablets.IsChecked = true;
+                // Найденные планшеты не включаем автоматически: выбор видимости остаётся за пользователем.
 
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
@@ -7182,16 +7181,17 @@ private async Task LaunchScanMergeCADAsync()
 
         private async void BtnForceFullRescan_Click(object sender, RoutedEventArgs e)
         {
-            TxtStatus.Text = "⏳ Полная переиндексация дисков и архивов (полёты + планшеты)...";
+            TxtStatus.Text = "⏳ Обновление индекса: проверка новых и изменённых папок/архивов (без очистки существующей базы)...";
 
+            // Кнопка «Индекс» — инкрементальное обновление. Полный сброс каталога допустим
+            // только отдельной явно названной командой восстановления, а не при штатном обновлении.
             int cnt = await Task.Run(() =>
-                Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: true));
+                Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false));
 
             Engines.TabletAndArchiveIndexEngine.InvalidateTabletBankCache();
             var bank = Engines.TabletAndArchiveIndexEngine.AutoBuildUnifiedTabletBank(Engines.FieldMediaEngine.DatabaseSessions);
-            Engines.TabletAndArchiveIndexEngine.ShowTabletGridOverlay = true;
-            if (TglTabletGrid != null) TglTabletGrid.IsChecked = true;
-            TxtStatus.Text = $"✅ Банк планшетов МСК-25 собран: {bank.Count} уникальных листов, съёмок в проекте: {cnt}.";
+            // Не включаем сетку и видимость планшетов автоматически.
+            TxtStatus.Text = $"✅ Индекс обновлён: {bank.Count} листов в банке, материалов в объекте: {cnt}.";
 
             int addedTablets = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
             if (addedTablets > 0)
