@@ -550,8 +550,16 @@ namespace ExpertNormCAD.Engines
                                 System.Globalization.CultureInfo.InvariantCulture, out double y) &&
                             Math.Abs(lastX.Value) > 1000 && Math.Abs(y) > 1000)
                         {
-                            var (ne, nn) = NormalizeMsk25Point(lastX.Value, y);
+                            // DXF планшетов в единой административной базе хранится в исходной
+                            // МСК Владивосток. Сравнивать эти координаты напрямую с МСК-25 нельзя:
+                            // применяем утверждённое аффинное преобразование к каждой точке рамки.
+                            var rawPoint = NormalizeMsk25Point(lastX.Value, y);
+                            var converted = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(
+                                rawPoint.E, rawPoint.N);
+                            double ne = converted.CadX;
+                            double nn = converted.CadY;
 
+                            if (!double.IsFinite(ne) || !double.IsFinite(nn)) continue;
                             if (ne < minE) minE = ne;
                             if (ne > maxE) maxE = ne;
                             if (nn < minN) minN = nn;
