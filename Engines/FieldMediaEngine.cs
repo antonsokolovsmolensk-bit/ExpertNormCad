@@ -961,41 +961,27 @@ namespace ExpertNormCAD.Engines
         /// </summary>
         public static List<string> GetIndexedProjectDocumentFiles(UnifiedProjectModel project)
         {
+            // Эта панель предназначена только для журналов и исходных GNSS/flight-файлов
+            // подтверждённых полевых сессий. Произвольные PDF/DOC/XLS из комплекта проекта
+            // не являются GPS-данными и не должны попадать сюда по совпадению имени.
             var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (project == null) return result.ToList();
 
-            static string NormalizeKey(string value) =>
-                new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
-
-            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            void AddKeys(string value)
+            static bool IsFlightDataExtension(string path)
             {
-                if (string.IsNullOrWhiteSpace(value)) return;
-                string stem = Path.GetFileNameWithoutExtension(value);
-                string whole = NormalizeKey(stem);
-                if (whole.Length >= 7 && whole.Any(char.IsLetter) &&
-                    whole is not "новыйпроект" and not "проектнаядокументация")
-                    keys.Add(whole);
-
-                foreach (string token in Regex.Split(stem.ToLowerInvariant(), @"[^\p{L}\p{N}]+"))
-                {
-                    string key = NormalizeKey(token);
-                    if (key.Length < 6) continue;
-                    if (key is "проект" or "рабочая" or "документы" or "документация" or "комплект" or "чертежи" or "топосъемка" or "топосъёмка")
-                        continue;
-                    if (key.Count(char.IsLetter) >= 6 || (key.Count(char.IsDigit) >= 4 && key.Length >= 6))
-                        keys.Add(key);
-                }
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                return ext is ".gpx" or ".csv" or ".kml" or ".kmz" or ".ubx" or ".jps" or
+                    ".tps" or ".obs" or ".nav" or ".pos" or ".dat" or ".log";
             }
 
-            AddKeys(project.ProjectName);
+            // Сохраняем только источники, уже явно классифицированные как полётные/GNSS.
             foreach (var source in project.SourceFiles)
             {
-                string ext = Path.GetExtension(source.FilePath).ToLowerInvariant();
-                if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt" or
-                    ".log" or ".gpx" or ".csv" or ".kml" or ".kmz" or ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat")
-                    if (File.Exists(source.FilePath)) result.Add(source.FilePath);
-                AddKeys(source.FileName);
+                bool flightSource =
+                    source.DetectedDiscipline.Contains("Полёт", StringComparison.OrdinalIgnoreCase) ||
+                    source.DetectedDiscipline.Contains("GNSS", StringComparison.OrdinalIgnoreCase);
+                if (flightSource && IsFlightDataExtension(source.FilePath) && File.Exists(source.FilePath))
+                    result.Add(source.FilePath);
             }
 
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
@@ -1011,40 +997,34 @@ namespace ExpertNormCAD.Engines
                 if (string.IsNullOrWhiteSpace(session.FolderPath) || !Directory.Exists(session.FolderPath))
                     continue;
 
-                string normalizedFolder = NormalizeKey(session.FolderPath);
-                bool nameMatch = keys.Any(key => normalizedFolder.Contains(key, StringComparison.OrdinalIgnoreCase));
                 bool mediaMatch = mediaFolders.Contains(session.FolderPath);
                 bool spatialMatch = hasArea &&
                     double.IsFinite(session.CenterE) && double.IsFinite(session.CenterN) &&
-                    Math.Abs(session.CenterE) > 1000 && Math.Abs(session.CenterN) > 1000 &&
+                    Math.Abs(session.CenterE) >= 1000 && Math.Abs(session.CenterN) >= 1000 &&
+                    Math.Abs(session.CenterE) <= 20_000_000 && Math.Abs(session.CenterN) <= 20_000_000 &&
                     session.CenterE >= minE && session.CenterE <= maxE &&
                     session.CenterN >= minN && session.CenterN <= maxN;
-                if (!nameMatch && !mediaMatch && !spatialMatch) continue;
+                if (!mediaMatch && !spatialMatch) continue;
 
-                try
-                {
-                    foreach (string path in Directory.EnumerateFiles(session.FolderPath, "*.*", SearchOption.TopDirectoryOnly))
-                    {
-                        string ext = Path.GetExtension(path).ToLowerInvariant();
-                        if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt" or
-                            ".log" or ".gpx" or ".csv" or ".kml" or ".kmz" or ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat")
-                            result.Add(path);
-                    }
-                }
-                catch { }
+                foreach (string path in session.FlightDataFiles ?? new List<string>())
+                    if (IsFlightDataExtension(path) && File.Exists(path))
+                        result.Add(path);
             }
 
-            return result.Where(File.Exists)
-                .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
+            return result.OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
         private static (bool HasArea, double MinE, double MaxE, double MinN, double MaxN) GetProjectSearchWindow(UnifiedProjectModel project, double margin)
         {
-            var pts = project.ProjectBoundaryPolygon.Count >= 3
-? project.ProjectBoundaryPolygon.ToList()
-: project.CadEntities.SelectMany(e => e.Points).Where(p => Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100).ToList();
+            var sourcePts = project.ProjectBoundaryPolygon.Count >= 3
+                ? project.ProjectBoundaryPolygon.ToList()
+                : project.CadEntities.SelectMany(e => e.Points).ToList();
+            var pts = sourcePts.Where(p =>
+                double.IsFinite(p.X) && double.IsFinite(p.Y) &&
+                Math.Abs(p.X) >= 1000 && Math.Abs(p.Y) >= 1000 &&
+                Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000).ToList();
             if (pts.Count == 0) return (false, 0, 0, 0, 0);
+
             var sx = pts.Select(p => p.X).OrderBy(x => x).ToList();
             var sy = pts.Select(p => p.Y).OrderBy(y => y).ToList();
             double minE = sx.ElementAt((int)(sx.Count * 0.02)) - margin;
@@ -1053,6 +1033,7 @@ namespace ExpertNormCAD.Engines
             double maxN = sy.ElementAt(Math.Min(sy.Count - 1, (int)(sy.Count * 0.98))) + margin;
             return (true, minE, maxE, minN, maxN);
         }
+
         private static bool IsDxfInsideWindow(string dxfPath, double minE, double maxE, double minN, double maxN)
         {
             try
