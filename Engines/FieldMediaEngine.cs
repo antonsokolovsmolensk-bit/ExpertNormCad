@@ -651,86 +651,34 @@ namespace ExpertNormCAD.Engines
                 return objectKeys.Any(key => normalizedFolder.Contains(key, StringComparison.OrdinalIgnoreCase));
             }
 
-            // Папка становится релевантной, если в ней есть GPS-кадры в районе объекта
-            // или центр зарегистрированной сессии попадает в окно проекта.
+            // Строгая привязка: только GPS-координаты внутри прямоугольника объекта,
+            // расширенного ровно на 300 м с каждой стороны. Имя папки/сессии не заменяет координаты.
             var matchedSessionFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in catalog.Where(x => x.HasCoordinates))
+            if (hasArea)
             {
-                double e = item.MskX + GpsOffsetMsk25.ShiftE;
-                double n = item.MskY + GpsOffsetMsk25.ShiftN;
-                bool inArea = hasArea && e >= minE && e <= maxE && n >= minN && n <= maxN;
-                if (inArea && project.ProjectBoundaryPolygon.Count >= 3)
-                    inArea = project.IsPointInsideProjectBoundary(e, n, 300.0);
-                if (inArea)
+                foreach (var item in catalog)
                 {
+                    if (item == null || !item.HasCoordinates ||
+                        !double.IsFinite(item.MskX) || !double.IsFinite(item.MskY))
+                        continue;
+                    double e = item.MskX + GpsOffsetMsk25.ShiftE;
+                    double n = item.MskY + GpsOffsetMsk25.ShiftN;
+                    if (e < minE || e > maxE || n < minN || n > maxN) continue;
+                    if (project.ProjectBoundaryPolygon.Count >= 3 &&
+                        !project.IsPointInsideProjectBoundary(e, n, 300.0)) continue;
                     string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
                     if (!string.IsNullOrWhiteSpace(dir)) matchedSessionFolders.Add(dir);
-                }
-            }
-
-            foreach (var session in sessions)
-            {
-                if (string.IsNullOrWhiteSpace(session.FolderPath)) continue;
-                double sessionE = session.CenterE + GpsOffsetMsk25.ShiftE;
-                double sessionN = session.CenterN + GpsOffsetMsk25.ShiftN;
-                if (hasArea &&
-                    double.IsFinite(sessionE) && double.IsFinite(sessionN) &&
-                    Math.Abs(sessionE) > 1000 && Math.Abs(sessionN) > 1000 &&
-                    sessionE >= minE && sessionE <= maxE &&
-                    sessionN >= minN && sessionN <= maxN)
-                    matchedSessionFolders.Add(session.FolderPath);
-                else if (FolderMatchesProject(session.FolderPath))
-                    matchedSessionFolders.Add(session.FolderPath);
-            }
-
-            foreach (var item in catalog)
-            {
-                string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
-                bool folderMatched = matchedSessionFolders.Contains(dir) || FolderMatchesProject(dir);
-
-                if (!hasArea)
-                {
-                    // Без геометрии проекта нельзя выдавать весь глобальный каталог:
-                    // оставляем только материалы из папок, явно связанных с названием/кодом объекта.
-                    if (folderMatched) candidateItems.Add(item);
-                    continue;
-                }
-
-                // Общий индекс и автоматическая выдача объекту содержат только GPS-материалы.
-                // No-GPS папки не подмешиваем к объекту: их пользователь открывает отдельно
-                // в автономном модуле GoPro/Insta360, где доступна привязка по внешнему треку.
-                if (!item.HasCoordinates) continue;
-
-                // Имя/код папки объекта — самостоятельный признак связи. Он нужен, когда
-                // GPS у конкретной камеры смещён или ещё не откалиброван.
-                if (folderMatched)
-                {
                     candidateItems.Add(item);
-                    continue;
                 }
-
-                double e = item.MskX + GpsOffsetMsk25.ShiftE;
-                double n = item.MskY + GpsOffsetMsk25.ShiftN;
-                if (e < minE || e > maxE || n < minN || n > maxN) continue;
-                if (project.ProjectBoundaryPolygon.Count >= 3 && !project.IsPointInsideProjectBoundary(e, n, 300.0)) continue;
-                candidateItems.Add(item);
             }
-
-            // Совместимость с проверенным поведением прежнего релиза: если геометрия/ключи
-            // объекта не дали совпадений, не оставляем владельца с пустым списком съёмок.
-            // Глобальный каталог уже содержит только GPS-валидные материалы; no-GPS кадры
-            // и произвольные документы сюда не возвращаются.
-            if (candidateItems.Count == 0 && catalog.Count > 0)
+            if (!hasArea)
             {
-                candidateItems.AddRange(catalog.Where(x => x.HasCoordinates &&
-                    double.IsFinite(x.MskX) && double.IsFinite(x.MskY) &&
-                    Math.Abs(x.MskX) > 1000 && Math.Abs(x.MskY) > 1000));
-                try
-                {
-                    SessionBlackBoxLogger.Log("Медиа",
-                        $"Пространственное совпадение с объектом не найдено; резервно показан GPS-каталог: " +
-                        $"{candidateItems.Count} из {catalog.Count} записей. No-GPS и документы исключены.");
-                }
+                try { SessionBlackBoxLogger.Log("Медиа", "Загрузка отменена: у проекта не определена корректная пространственная область."); }
+                catch { }
+            }
+            else if (candidateItems.Count == 0)
+            {
+                try { SessionBlackBoxLogger.Log("Медиа", $"В пределах границ объекта (+300 м) GPS-материалы не найдены; в индексе {catalog.Count}. Глобальный каталог не подставлялся."); }
                 catch { }
             }
 
@@ -1029,12 +977,11 @@ namespace ExpertNormCAD.Engines
                 Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000).ToList();
             if (pts.Count == 0) return (false, 0, 0, 0, 0);
 
-            var sx = pts.Select(p => p.X).OrderBy(x => x).ToList();
-            var sy = pts.Select(p => p.Y).OrderBy(y => y).ToList();
-            double minE = sx.ElementAt((int)(sx.Count * 0.02)) - margin;
-            double maxE = sx.ElementAt(Math.Min(sx.Count - 1, (int)(sx.Count * 0.98))) + margin;
-            double minN = sy.ElementAt((int)(sy.Count * 0.02)) - margin;
-            double maxN = sy.ElementAt(Math.Min(sy.Count - 1, (int)(sy.Count * 0.98))) + margin;
+            // Полный прямоугольник объекта без процентильного отсечения.
+            double minE = pts.Min(p => p.X) - margin;
+            double maxE = pts.Max(p => p.X) + margin;
+            double minN = pts.Min(p => p.Y) - margin;
+            double maxN = pts.Max(p => p.Y) + margin;
             return (true, minE, maxE, minN, maxN);
         }
 
