@@ -115,76 +115,35 @@ jobs:
           Copy-Item $env:OPENMVS_ARCHIVE_PATH "publish-standard/OpenMVS/OpenMVS_Windows_x64.zip" -Force
           Set-Content "publish-standard/OpenMVS/OPENMVS_SHA256.txt" $env:OPENMVS_SHA256 -Encoding ASCII
 
-      - name: Restore and build ScanMergeCAD
-        shell: pwsh
-        run: |
-          dotnet restore ScanMergeCAD/ScanMergeCAD.csproj
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet build ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Publish ScanMergeCAD
-        shell: pwsh
-        run: |
-          dotnet publish ScanMergeCAD/ScanMergeCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-scanmerge -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "publish-scanmerge/ScanMergeCAD.exe")) { throw "ScanMergeCAD.exe was not found." }
-          Get-ChildItem "publish-scanmerge" -Recurse -Filter "*.pdb" | Remove-Item -Force
-
-      - name: Build and publish administrator license issuer
-        shell: pwsh
-        run: |
-          dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-license-issuer -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item "tools/LicenseIssuer/README.md" "publish-license-issuer/README.txt"
-          Copy-Item "tools/LicenseIssuer/01-create-admin-key.bat" "publish-license-issuer/01-create-admin-key.bat"
-          Copy-Item "tools/LicenseIssuer/02-issue-license.bat" "publish-license-issuer/02-issue-license.bat"
-
-      - name: Assemble one complete control package
+      - name: Assemble ExpertNormCAD-only package
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $package = "ExpertNormCAD-Full-win-x64"
+          $package = "ExpertNormCAD-win-x64"
           if (Test-Path $package) { Remove-Item $package -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item "publish-standard/*" $package -Recurse -Force
-          New-Item -ItemType Directory -Force -Path "$package/ScanMergeCAD" | Out-Null
-          Copy-Item "publish-scanmerge/*" "$package/ScanMergeCAD" -Recurse -Force
-          New-Item -ItemType Directory -Force -Path "$package/LicenseIssuer" | Out-Null
-          Copy-Item "publish-license-issuer/*" "$package/LicenseIssuer" -Recurse -Force
-          $keyState = if (Test-Path "Core/license-public-key.pem") { "Public key is embedded in both applications." } else { "BOOTSTRAP: no Core/license-public-key.pem is present; the LicenseIssuer utility is included, but a public key must be embedded in a subsequent build before issued keys can activate either app." }
           @"
-          ExpertNormCAD unified control build $env:BUILD_VERSION (build $env:BUILD_NUMBER)
+          ExpertNormCAD control build $env:BUILD_VERSION (build $env:BUILD_NUMBER)
           Commit: $env:GITHUB_SHA
 
           Package contents:
           - ExpertNormCAD.exe and all main application modules
-          - ScanMergeCAD/ScanMergeCAD.exe and its complete self-contained runtime
-          - OpenMVS/bin (CPU-only runtime 2.4.0, automatically discovered by ExpertNormCAD)
-          - LicenseIssuer/ (administrator key generator and license issuer)
+          - OpenMVS/bin (CPU-only runtime 2.4.0, required by the ExpertNormCAD GoPro workflow)
           - PROJECT_CONTEXT.txt (main project document)
-
-          Licensing:
-          $keyState
-          The private administrator key must remain outside the Git repository and must never be sent to users.
+          - Russian launch instructions
 
           OCR:
-          This Standard build uses the Windows OCR backend. PaddleOCR remains an optional build configuration.
-
-          ScanMergeCAD:
-          Launch it from direction 7 in ExpertNormCAD. It receives the currently loaded DWG/DXF, project boundary and satellite tiles; do not open it as a separate project manually.
+          This build uses the Windows OCR backend. PaddleOCR is disabled and is not included.
+          Separate ScanMergeCAD and LicenseIssuer applications are not part of this package.
           "@ | Set-Content "$package/CONTROL_BUILD_README.txt" -Encoding UTF8
-          $zip = "ExpertNormCAD-Full-win-x64-$env:BUILD_VERSION-build$env:BUILD_NUMBER.zip"
+          $zip = "ExpertNormCAD-win-x64-$env:BUILD_VERSION-build$env:BUILD_NUMBER.zip"
           Compress-Archive -Path "$package/*" -DestinationPath $zip -CompressionLevel Optimal
-          $verifyDir = Join-Path $env:RUNNER_TEMP "verify-full-control-build"
+          $verifyDir = Join-Path $env:RUNNER_TEMP "verify-expertnormcad-only"
           if (Test-Path $verifyDir) { Remove-Item $verifyDir -Recurse -Force }
           Expand-Archive -Path $zip -DestinationPath $verifyDir -Force
           $requiredFiles = @(
             "ExpertNormCAD.exe",
-            "ScanMergeCAD/ScanMergeCAD.exe",
-            "LicenseIssuer/LicenseIssuer.exe",
             "OpenMVS/bin/InterfaceCOLMAP.exe",
             "OpenMVS/bin/DensifyPointCloud.exe",
             "PROJECT_CONTEXT.txt",
@@ -194,23 +153,25 @@ jobs:
           )
           foreach ($relativePath in $requiredFiles) {
             if (-not (Test-Path (Join-Path $verifyDir $relativePath))) {
-              throw "Full control ZIP is missing required file: $relativePath"
+              throw "ExpertNormCAD-only ZIP is missing required file: $relativePath"
             }
           }
+          $forbidden = Get-ChildItem -LiteralPath $verifyDir -Recurse -Force | Where-Object {
+            $_.FullName -match 'ScanMergeCAD|LicenseIssuer|Paddle'
+          }
+          if ($forbidden) { throw "Forbidden product found in ExpertNormCAD-only package: $($forbidden.FullName -join ', ')" }
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content "$zip.sha256" "$sha  $zip" -Encoding ASCII
           "FULL_PACKAGE_ZIP=$zip" >> $env:GITHUB_ENV
-          Write-Host "Full control package: $zip"
+          Write-Host "ExpertNormCAD-only package: $zip"
           Write-Host "SHA256: $sha"
-          if (-not (Test-Path "$package/ScanMergeCAD/ScanMergeCAD.exe")) { throw "ScanMergeCAD missing from assembled package." }
-          if (-not (Test-Path "$package/OpenMVS/bin/InterfaceCOLMAP.exe")) { throw "OpenMVS runtime missing from assembled package." }
-          if (-not (Test-Path "$package/OpenMVS/bin/DensifyPointCloud.exe")) { throw "OpenMVS DensifyPointCloud missing from assembled package." }
-          if (-not (Test-Path "$package/LicenseIssuer/LicenseIssuer.exe")) { throw "License issuer missing from assembled package." }
+          if (-not (Test-Path "$package/OpenMVS/bin/InterfaceCOLMAP.exe")) { throw "OpenMVS runtime missing from package." }
+          if (-not (Test-Path "$package/OpenMVS/bin/DensifyPointCloud.exe")) { throw "OpenMVS DensifyPointCloud missing from package." }
 
       - name: Upload the single full control build
         uses: actions/upload-artifact@v4
         with:
-          name: ExpertNormCAD-Full-win-x64-${{ github.run_number }}
+          name: ExpertNormCAD-win-x64-${{ github.run_number }}
           path: |
             ${{ env.FULL_PACKAGE_ZIP }}
             ${{ env.FULL_PACKAGE_ZIP }}.sha256
@@ -238,7 +199,7 @@ jobs:
             PackageFileName = $alias
             FullPackageFileName = $env:FULL_PACKAGE_ZIP
             Sha256 = $sha
-            PackageContents = @("ExpertNormCAD", "ScanMergeCAD", "LicenseIssuer", "OpenMVS CPU-only 2.4.0")
+            PackageContents = @("ExpertNormCAD", "OpenMVS CPU-only 2.4.0")
           }
           $metadata | ConvertTo-Json -Depth 5 | Set-Content -Path "control-build.json" -Encoding utf8
           Write-Host "Prepared updater alias $alias with SHA256 $sha"
@@ -254,14 +215,14 @@ jobs:
           make_latest: false
           generate_release_notes: true
           body: |
-            Единая полная контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
+            Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
-            Состав: ExpertNormCAD + ScanMergeCAD + LicenseIssuer + OpenMVS CPU-only 2.4.0.
+            Состав: только ExpertNormCAD и необходимые ему runtime-файлы OpenMVS CPU-only 2.4.0. ScanMergeCAD, LicenseIssuer и Paddle не включены.
             Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
             Это prerelease для приёмочной проверки, не стабильный релиз.
           files: |
             ExpertNormCAD-Standard-win-x64.zip
-            ExpertNormCAD-Full-win-x64-*.zip
-            ExpertNormCAD-Full-win-x64-*.zip.sha256
+            ExpertNormCAD-win-x64-*.zip
+            ExpertNormCAD-win-x64-*.zip.sha256
             control-build.json
           fail_on_unmatched_files: true
