@@ -107,6 +107,8 @@ jobs:
           if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
           Copy-Item "docs/PROJECT_CONTEXT.md" "publish-standard/PROJECT_CONTEXT.txt"
+          Copy-Item "packaging/Run-ExpertNormCAD.bat" "publish-standard/Запустить ExpertNormCAD.bat"
+          Copy-Item "packaging/START_HERE_RU.txt" "publish-standard/НАЧАТЬ_ЗДЕСЬ.txt"
           $openMvsTarget = "publish-standard/OpenMVS/bin"
           New-Item -ItemType Directory -Force -Path $openMvsTarget | Out-Null
           Get-ChildItem -LiteralPath $env:OPENMVS_BIN_DIR -Force | Copy-Item -Destination $openMvsTarget -Recurse -Force
@@ -186,7 +188,9 @@ jobs:
             "OpenMVS/bin/InterfaceCOLMAP.exe",
             "OpenMVS/bin/DensifyPointCloud.exe",
             "PROJECT_CONTEXT.txt",
-            "CONTROL_BUILD_README.txt"
+            "CONTROL_BUILD_README.txt",
+            "Запустить ExpertNormCAD.bat",
+            "НАЧАТЬ_ЗДЕСЬ.txt"
           )
           foreach ($relativePath in $requiredFiles) {
             if (-not (Test-Path (Join-Path $verifyDir $relativePath))) {
