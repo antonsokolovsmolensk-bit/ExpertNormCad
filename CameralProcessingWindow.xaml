@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:skia="clr-namespace:SkiaSharp.Views.WPF;assembly=SkiaSharp.Views.WPF"
         xmlns:eng="clr-namespace:ExpertNormCAD.Engines"
-        Title="Камеральная обработка (Топография М 1:500 + Машинное зрение + CAD)"
+        Title="Камеральная обработка"
         Width="1420" Height="880" WindowStartupLocation="CenterScreen" WindowState="Maximized"
         Background="#12151B" Foreground="White">
 
@@ -209,6 +209,7 @@
                             <Button x:Name="BtnCreateCulverts" Content="🌉 Трубы/мосты на пересечении" Click="BtnCreateCulverts_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnContourSign" Content="↕ Разворот бергштриха" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,8,0"/>
                             <CheckBox x:Name="ChkShowPoints" Content="Пикеты и коды" IsChecked="True" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <CheckBox x:Name="ChkShowDxfControlPoints" Content="Опорные точки DXF" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Показать/скрыть оранжевые контрольные точки, автоматически извлечённые из DXF. Сами точки остаются доступны фотограмметрии даже когда маркеры скрыты."/>
                         </WrapPanel>
                     </TabItem>
 
@@ -624,9 +625,7 @@
                     <TextBlock x:Name="TxtCoordsStatus" Text="Круг захвата (.dot/.del): 3.5 м"
                                Foreground="#FBBF24" FontSize="10.5" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
-                    <TextBlock Text="КАМЕРАЛЬНАЯ ОБРАБОТКА М 1:500"
-                               Foreground="#64748B" FontSize="8.5" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"/>
+                    
                 </StackPanel>
                 <TextBlock x:Name="TxtCameralStatus" Grid.Column="1" Text="Готово к камеральной обработке."
                            Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
