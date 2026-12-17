@@ -7226,19 +7226,19 @@ private async Task LaunchScanMergeCADAsync()
                 int cnt = await Task.Run(() =>
                     Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, progress));
 
-                TxtOverlayTitle.Text = "Формирование каталога административных планшетов...";
-                TxtOverlayDetail.Text = "Чтение рамок DXF/DWG/MIF/TAB";
-                Engines.TabletAndArchiveIndexEngine.InvalidateTabletBankCache();
-                var bank = await Task.Run(() =>
-                    Engines.TabletAndArchiveIndexEngine.AutoBuildUnifiedTabletBank(Engines.FieldMediaEngine.DatabaseSessions));
+                TxtOverlayTitle.Text = "Поиск планшетов в районе объекта...";
+                TxtOverlayDetail.Text = "Проверка рамок DXF/DWG в прямоугольнике объекта +300 м";
+                var tabletFiles = await Task.Run(() =>
+                    Engines.TabletAndArchiveIndexEngine.FindMatchingTabletsIncludingArchives(
+                        _project, 300.0, progress));
 
-                TxtOverlayTitle.Text = "Загрузка материалов в текущий объект...";
-                TxtOverlayDetail.Text = "Пространственный отбор в прямоугольнике объекта +300 м";
-                int addedTablets = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
+                TxtOverlayTitle.Text = "Загрузка найденных планшетов...";
+                TxtOverlayDetail.Text = $"Подготовлено к импорту: {tabletFiles.Count}; импорт выполняется ограниченной пачкой";
+                int addedTablets = Engines.TabletAndArchiveIndexEngine.ImportMatchingTablets(_project, tabletFiles);
                 if (addedTablets > 0) RefreshAllViews();
 
-                TxtStatus.Text = $"Индексация завершена: {bank.Count} планшетов в каталоге, " +
-                                 $"{cnt} GPS-материалов в области объекта, подгружено планшетов: {addedTablets}.";
+                TxtStatus.Text = $"Индексация завершена: {cnt} GPS-материалов в области объекта, " +
+                                 $"найдено и подгружено планшетов: {addedTablets}.";
                 CadCanvas?.InvalidateVisual();
             }
             catch (Exception ex)
