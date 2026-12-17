@@ -400,24 +400,8 @@ namespace ExpertNormCAD.Engines
                         VideoFiles = videos,
                         FlightDataFiles = flightDataFiles,
                         FlightFilesIndexed = true,
-                        DronePhotosCount = jpgs.Count(f =>
-                            f.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
-                            f.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
-                            f.Contains("dji", StringComparison.OrdinalIgnoreCase) ||
-                            f.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
-                            f.Contains("геоскан", StringComparison.OrdinalIgnoreCase) ||
-                            f.Contains("бпла", StringComparison.OrdinalIgnoreCase) ||
-                            f.Contains("uav", StringComparison.OrdinalIgnoreCase) ||
-                            f.Contains("drone", StringComparison.OrdinalIgnoreCase)),
-                        GroundPhotosCount = jpgs.Count(f =>
-                            !(f.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
-                              f.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
-                              f.Contains("dji", StringComparison.OrdinalIgnoreCase) ||
-                              f.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
-                              f.Contains("геоскан", StringComparison.OrdinalIgnoreCase) ||
-                              f.Contains("бпла", StringComparison.OrdinalIgnoreCase) ||
-                              f.Contains("uav", StringComparison.OrdinalIgnoreCase) ||
-                              f.Contains("drone", StringComparison.OrdinalIgnoreCase)))
+                        DronePhotosCount = jpgs.Count(IsLikelyUavPath),
+                        GroundPhotosCount = jpgs.Count(f => !IsLikelyUavPath(f))
                     });
                 }
 
@@ -1097,6 +1081,16 @@ namespace ExpertNormCAD.Engines
             return false;
         }
 
+        private static bool IsLikelyUavPath(string path)
+        {
+            string low = (path ?? string.Empty).ToLowerInvariant();
+            return low.Contains("dji") || low.Contains("autel") ||
+                   low.Contains("geoscan") || low.Contains("геоскан") ||
+                   low.Contains("бпла") || low.Contains("uav") || low.Contains("drone") ||
+                   low.Contains("полет") || low.Contains("полёт") ||
+                   Regex.IsMatch(low, @"(^|[\\/_\\-. ])бла($|[\\/_\\-. ])", RegexOptions.IgnoreCase);
+        }
+
         private static bool LooksLikeFlightDataFile(string path)
         {
             string ext = Path.GetExtension(path).ToLowerInvariant();
@@ -1320,13 +1314,7 @@ namespace ExpertNormCAD.Engines
                                make.Contains("Autel", StringComparison.OrdinalIgnoreCase) ||
                                make.Contains("Geoscan", StringComparison.OrdinalIgnoreCase) ||
                                make.Contains("Геоскан", StringComparison.OrdinalIgnoreCase) ||
-                               filePath.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
-                               filePath.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
-                               filePath.Contains("геоскан", StringComparison.OrdinalIgnoreCase) ||
-                               filePath.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
-                               filePath.Contains("бпла", StringComparison.OrdinalIgnoreCase) ||
-                               filePath.Contains("uav", StringComparison.OrdinalIgnoreCase) ||
-                               filePath.Contains("drone", StringComparison.OrdinalIgnoreCase) ||
+                               IsLikelyUavPath(filePath) ||
                                alt > 160.0);
 
                 bool hasCoordinates = Math.Abs(lat) > 0.1 && Math.Abs(lon) > 0.1;
