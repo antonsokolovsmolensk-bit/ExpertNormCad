@@ -797,7 +797,7 @@ namespace ExpertNormCAD
                     });
 
                     BusyOverlay.Visibility = Visibility.Visible;
-                    var catIdx = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx));
+                    var catIdx = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx, sourceIsMskVladivostok: true));
                     BusyOverlay.Visibility = Visibility.Collapsed;
                     TxtStatus.Text = $"Планшеты взяты из единой базы: {catIdx.Entries.Count} листов (папка не требовалась).";
 
@@ -826,7 +826,7 @@ namespace ExpertNormCAD
                     TxtOverlayDetail.Text = p.FileName;
                 });
 
-                var cat = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress));
+                var cat = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress, sourceIsMskVladivostok: true));
                 BusyOverlay.Visibility = Visibility.Collapsed;
                 TxtStatus.Text = $"Проиндексировано планшетов в каталоге: {cat.Entries.Count} шт.";
                 }
@@ -981,7 +981,7 @@ namespace ExpertNormCAD
                     {
                         var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
                         if (indexedDxfs.Count > 0)
-                            AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, null);
+                            AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, null, sourceIsMskVladivostok: true);
                     }
 
                     var tablets = AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
