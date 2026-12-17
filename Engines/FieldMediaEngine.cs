@@ -39,6 +39,8 @@ namespace ExpertNormCAD.Engines
         public List<string> DxfFiles { get; set; } = new();
         public List<string> TabletFiles { get; set; } = new(); // DWG/DXF/MIF/TAB для пространственного индекса планшетов
         public List<string> VideoFiles { get; set; } = new();
+        // Исходные журналы и GNSS-данные полёта (DJI TXT, GeoScan UBX/JPS/TPS, RINEX OBS/NAV и др.).
+        public List<string> FlightDataFiles { get; set; } = new();
         public int DronePhotosCount { get; set; }
         public int GroundPhotosCount { get; set; }
         public double CenterE { get; set; }
@@ -351,6 +353,7 @@ namespace ExpertNormCAD.Engines
                     List<string> tabletFiles = new();
                     List<string> videos = new();
                     List<string> jpgs = new();
+                    List<string> flightDataFiles = new();
 
                     foreach (var fi in dirInfo.EnumerateFiles("*.*", SearchOption.TopDirectoryOnly))
                     {
@@ -358,7 +361,8 @@ namespace ExpertNormCAD.Engines
                         if (ext == ".dxf") { dxfs.Add(fi.FullName); tabletFiles.Add(fi.FullName); continue; }
                         if (ext is ".dwg" or ".mif" or ".tab") { tabletFiles.Add(fi.FullName); continue; }
                         if ((ext is ".mp4" or ".360" or ".insv") && fi.Length > 5_000_000) { videos.Add(fi.FullName); continue; }
-                        if ((ext is ".jpg" or ".jpeg" or ".insp") && fi.Length > 250_000) jpgs.Add(fi.FullName);
+                        if ((ext is ".jpg" or ".jpeg" or ".insp") && fi.Length > 250_000) { jpgs.Add(fi.FullName); continue; }
+                        if (LooksLikeFlightDataFile(fi.FullName)) flightDataFiles.Add(fi.FullName);
                     }
 
                     allMediaFiles.AddRange(jpgs);
@@ -375,8 +379,25 @@ namespace ExpertNormCAD.Engines
                         DxfFiles = dxfs,
                         TabletFiles = tabletFiles,
                         VideoFiles = videos,
-                        DronePhotosCount = jpgs.Count(f => f.Contains("полет", StringComparison.OrdinalIgnoreCase) || f.Contains("полёт", StringComparison.OrdinalIgnoreCase) || f.Contains("dji", StringComparison.OrdinalIgnoreCase)),
-                        GroundPhotosCount = jpgs.Count(f => !f.Contains("полет", StringComparison.OrdinalIgnoreCase) && !f.Contains("полёт", StringComparison.OrdinalIgnoreCase) && !f.Contains("dji", StringComparison.OrdinalIgnoreCase))
+                        FlightDataFiles = flightDataFiles,
+                        DronePhotosCount = jpgs.Count(f =>
+                            f.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
+                            f.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
+                            f.Contains("dji", StringComparison.OrdinalIgnoreCase) ||
+                            f.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
+                            f.Contains("геоскан", StringComparison.OrdinalIgnoreCase) ||
+                            f.Contains("бпла", StringComparison.OrdinalIgnoreCase) ||
+                            f.Contains("uav", StringComparison.OrdinalIgnoreCase) ||
+                            f.Contains("drone", StringComparison.OrdinalIgnoreCase)),
+                        GroundPhotosCount = jpgs.Count(f =>
+                            !(f.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
+                              f.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
+                              f.Contains("dji", StringComparison.OrdinalIgnoreCase) ||
+                              f.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
+                              f.Contains("геоскан", StringComparison.OrdinalIgnoreCase) ||
+                              f.Contains("бпла", StringComparison.OrdinalIgnoreCase) ||
+                              f.Contains("uav", StringComparison.OrdinalIgnoreCase) ||
+                              f.Contains("drone", StringComparison.OrdinalIgnoreCase)))
                     });
                 }
 
@@ -1054,6 +1075,25 @@ namespace ExpertNormCAD.Engines
             return false;
         }
 
+        private static bool LooksLikeFlightDataFile(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            string name = Path.GetFileName(path);
+            string low = path.ToLowerInvariant();
+            if (ext is ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat")
+                return true;
+            if (ext is ".txt" or ".log" or ".csv" or ".gpx" or ".kml" or ".kmz")
+            {
+                return name.Contains("DJIFlightRecord", StringComparison.OrdinalIgnoreCase) ||
+                       low.Contains("geoscan") || low.Contains("геоскан") ||
+                       low.Contains("бпла") || low.Contains("uav") || low.Contains("drone") ||
+                       low.Contains("flight") || low.Contains("полет") || low.Contains("полёт") ||
+                       low.Contains("gnss") || low.Contains("gps") || low.Contains("трек") ||
+                       low.Contains("маршрут") || low.Contains("rover") || low.Contains("base");
+            }
+            return false;
+        }
+
         private static void CollectSurveyFoldersSafe(string root, HashSet<string> result, int depth, DateTime modifiedAfterUtc)
         {
             if (depth > 14 || CancelScanRequested) return;
@@ -1080,7 +1120,8 @@ namespace ExpertNormCAD.Engines
                                   f.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) ||
                                   f.EndsWith(".rar", StringComparison.OrdinalIgnoreCase) ||
                                   f.EndsWith(".mif", StringComparison.OrdinalIgnoreCase) ||
-                                  f.EndsWith(".tab", StringComparison.OrdinalIgnoreCase));
+                                  f.EndsWith(".tab", StringComparison.OrdinalIgnoreCase) ||
+                                  LooksLikeFlightDataFile(f));
 
                     if (hasValidSurveyFile)
                     {
@@ -1255,8 +1296,15 @@ namespace ExpertNormCAD.Engines
                 bool isDrone = !isPano360 && (
                                make.Contains("DJI", StringComparison.OrdinalIgnoreCase) ||
                                make.Contains("Autel", StringComparison.OrdinalIgnoreCase) ||
+                               make.Contains("Geoscan", StringComparison.OrdinalIgnoreCase) ||
+                               make.Contains("Геоскан", StringComparison.OrdinalIgnoreCase) ||
                                filePath.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
                                filePath.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
+                               filePath.Contains("геоскан", StringComparison.OrdinalIgnoreCase) ||
+                               filePath.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
+                               filePath.Contains("бпла", StringComparison.OrdinalIgnoreCase) ||
+                               filePath.Contains("uav", StringComparison.OrdinalIgnoreCase) ||
+                               filePath.Contains("drone", StringComparison.OrdinalIgnoreCase) ||
                                alt > 160.0);
 
                 bool hasCoordinates = Math.Abs(lat) > 0.1 && Math.Abs(lon) > 0.1;
