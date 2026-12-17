@@ -548,6 +548,7 @@ namespace ExpertNormCAD.Engines
                 $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}. " +
                 string.Join(" | ", matched.Select(t => t.FileName + ": " + t.CrsDecision)) +
                 (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
+            try { SessionBlackBoxLogger.Log("Планшеты", LastLoadDiagnostics); } catch { }
 
             // Newly imported tablet entities introduce new [Планшет_Адм] layers.
             // Rebuild layer state immediately; otherwise source checkboxes can be enabled while

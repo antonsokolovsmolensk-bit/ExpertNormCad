@@ -203,15 +203,16 @@ namespace ExpertNormCAD.Engines
                 Math.Abs(p.X) >= 1000 && Math.Abs(p.Y) >= 1000 &&
                 Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000;
 
-            // Используем только явную границу или видимую геометрию текущего объекта.
-            // Уже загруженные скрытые планшеты не должны раздувать область поиска.
+            // Используем явную границу либо видимую геометрию объекта; исключаем уже
+            // подложенные планшеты. Затем отсекаем пространственные выбросы перцентилями.
             var sourcePts = project.ProjectBoundaryPolygon.Count >= 3
                 ? project.ProjectBoundaryPolygon.ToList()
-                : project.CadEntities.Where(e => e.IsVisible).SelectMany(e => e.Points).ToList();
+                : project.CadEntities.Where(e => e.IsVisible && !e.LayerName.StartsWith("[Планшет_Адм]"))
+                    .SelectMany(e => e.Points).ToList();
             var pts = sourcePts.Where(IsPlausibleProjectPoint).ToList();
-            if (pts.Count == 0)
+            if (pts.Count < 2)
             {
-                SessionBlackBoxLogger.Log("Планшеты", "Поиск пропущен: нет видимой координатной геометрии объекта.");
+                SessionBlackBoxLogger.Log("Планшеты", $"Поиск пропущен: недостаточно видимых координат объекта ({pts.Count}).");
                 return new List<string>();
             }
 
@@ -219,12 +220,18 @@ namespace ExpertNormCAD.Engines
                 .Where(p => double.IsFinite(p.E) && double.IsFinite(p.N) &&
                             Math.Abs(p.E) <= 20_000_000 && Math.Abs(p.N) <= 20_000_000)
                 .ToList();
-            if (normPts.Count == 0) return new List<string>();
-
-            double minE = normPts.Min(p => p.E) - marginMeters;
-            double maxE = normPts.Max(p => p.E) + marginMeters;
-            double minN = normPts.Min(p => p.N) - marginMeters;
-            double maxN = normPts.Max(p => p.N) + marginMeters;
+            if (normPts.Count < 2) return new List<string>();
+            var xs = normPts.Select(p => p.E).OrderBy(x => x).ToList();
+            var ys = normPts.Select(p => p.N).OrderBy(y => y).ToList();
+            int lo = Math.Max(0, (int)(xs.Count * 0.05));
+            int hi = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
+            double centerE = (xs[lo] + xs[hi]) * 0.5;
+            double centerN = (ys[lo] + ys[hi]) * 0.5;
+            // Не позволяем одиночным удалённым CAD-точкам растянуть окно поиска на километры.
+            double minE = Math.Max(xs[lo] - marginMeters, centerE - 1500.0);
+            double maxE = Math.Min(xs[hi] + marginMeters, centerE + 1500.0);
+            double minN = Math.Max(ys[lo] - marginMeters, centerN - 1500.0);
+            double maxN = Math.Min(ys[hi] + marginMeters, centerN + 1500.0);
 
             var alreadyLoaded = new HashSet<string>(
                 project.SourceFiles.Select(f => f.FileName), StringComparer.OrdinalIgnoreCase);
@@ -276,8 +283,8 @@ namespace ExpertNormCAD.Engines
             }
 
             SessionBlackBoxLogger.Log("Планшеты",
-                $"Кандидатов: {candidates.Count}; проверено: {done}; совпало в прямоугольнике +{marginMeters:F0} м: {toImport.Count}; " +
-                $"E=[{minE:F0}..{maxE:F0}], N=[{minN:F0}..{maxN:F0}]");
+                $"Кандидатов: {candidates.Count}; проверено: {done}; совпало в ограниченном окне +{marginMeters:F0} м: {toImport.Count}; " +
+                $"перцентили 5–95%, радиус не более 1500 м; E=[{minE:F0}..{maxE:F0}], N=[{minN:F0}..{maxN:F0}]");
             return toImport;
         }
 
