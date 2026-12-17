@@ -59,9 +59,11 @@ namespace ExpertNormCAD.Engines
             return !ExcludedMediaFolders.Contains(dir);
         }
 
-        public static List<FieldMediaItem> LoadedMedia { get; } = new();
+        // Коллекции заменяются целиком после фонового сканирования: UI/отрисовка
+        // продолжает читать предыдущий неизменяемый снимок, а не список в процессе Clear/Add.
+        public static List<FieldMediaItem> LoadedMedia { get; private set; } = new();
         // Фото без GPS доступны для ручной расстановки по треку, но не рисуются как точки (0,0).
-        public static List<FieldMediaItem> LoadedUnlocatedMedia { get; } = new();
+        public static List<FieldMediaItem> LoadedUnlocatedMedia { get; private set; } = new();
         public static IEnumerable<FieldMediaItem> AllLoadedMedia => LoadedMedia.Concat(LoadedUnlocatedMedia);
 
         /// <summary>Путь к текущему выбранному/открытому кадру (подсвечивается красным на плане).</summary>
@@ -77,8 +79,8 @@ namespace ExpertNormCAD.Engines
                 ? capturedAtUtc.Value.ToLocalTime().Date
                 : null;
         }
-        public static List<FieldMediaItem> LoadedWellVideos { get; } = new();
-        public static List<SurveySessionRecord> DatabaseSessions { get; } = new();
+        public static List<FieldMediaItem> LoadedWellVideos { get; private set; } = new();
+        public static List<SurveySessionRecord> DatabaseSessions { get; private set; } = new();
         public static (double ShiftE, double ShiftN) GpsOffsetMsk25
         {
             get => (GeoAndRasterEngine.MskParams.FieldMediaShiftE, GeoAndRasterEngine.MskParams.FieldMediaShiftN);
@@ -602,9 +604,11 @@ namespace ExpertNormCAD.Engines
             }
 
 
-            LoadedMedia.Clear();
-            LoadedUnlocatedMedia.Clear();
-            LoadedWellVideos.Clear();
+            // Не очищаем опубликованные коллекции в начале фоновой операции.
+            // Новый набор будет собран локально и опубликован одной заменой в конце.
+            var nextLoadedMedia = new List<FieldMediaItem>();
+            var nextLoadedWellVideos = new List<FieldMediaItem>();
+            var nextLoadedUnlocatedMedia = new List<FieldMediaItem>();
             // One consistent 300 m object buffer is used for GPS media and related document discovery.
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
 
@@ -699,9 +703,15 @@ namespace ExpertNormCAD.Engines
 
             foreach (var item in candidateItems)
             {
-                if (item.MediaType == "ВидеоКолодца") LoadedWellVideos.Add(item);
-                else LoadedMedia.Add(item);
+                if (item.MediaType == "ВидеоКолодца") nextLoadedWellVideos.Add(item);
+                else if (item.HasCoordinates) nextLoadedMedia.Add(item);
+                else nextLoadedUnlocatedMedia.Add(item);
             }
+
+            // Публикуем завершённый снимок без промежуточного состояния Clear/Add.
+            LoadedMedia = nextLoadedMedia;
+            LoadedWellVideos = nextLoadedWellVideos;
+            LoadedUnlocatedMedia = nextLoadedUnlocatedMedia;
             return LoadedMedia.Count + LoadedWellVideos.Count;
             }
             finally
@@ -794,8 +804,9 @@ namespace ExpertNormCAD.Engines
                     var (sessions, _, _) = LoadUnifiedIndex();
                     if (sessions.Count > 0)
                     {
-                        DatabaseSessions.Clear();
-                        DatabaseSessions.AddRange(sessions);
+                        // Атомарная замена списка сессий — не модифицируем коллекцию,
+                        // которую в это время могут читать окна и отрисовка.
+                        DatabaseSessions = sessions.ToList();
                     }
                 }
                 catch { }
