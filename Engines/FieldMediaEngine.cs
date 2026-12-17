@@ -479,6 +479,10 @@ namespace ExpertNormCAD.Engines
             DatabaseSessions.Clear();
             DatabaseSessions.AddRange(sessions.OrderByDescending(s => s.SurveyTime));
 
+            // Сохраняем восстановленные центры сессий даже при отсутствии новых файлов на дисках.
+            // Это миграция старого индекса: прежние записи имели нулевые CenterE/CenterN.
+            try { SaveUnifiedIndex(sessions, catalog, prevScanUtc); } catch { }
+
             // Восстанавливаем координаты, расставленные пользователем по треку или группой (track_snapped_coords.json)
             var (se, sn) = GpsOffsetMsk25;
             foreach (var dirGroup in catalog.GroupBy(c => Path.GetDirectoryName(c.FilePath) ?? "", StringComparer.OrdinalIgnoreCase))
