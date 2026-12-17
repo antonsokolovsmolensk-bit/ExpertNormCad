@@ -2184,7 +2184,10 @@ namespace ExpertNormCAD
                 {
                     bool isPrimary = !string.IsNullOrWhiteSpace(ent.SourceFileName) &&
                                      primaryFileNames.Contains(Path.GetFileName(ent.SourceFileName));
-                    if (!isPrimary) ent.IsVisible = false;
+                    bool isTablet = ent.LayerName?.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) == true;
+                    // Keep administrative tablets visible as their own project sources.
+                    // Only surrounding archive drawings/media remain switched off for single-file opens.
+                    if (!isPrimary && !isTablet) ent.IsVisible = false;
                 }
 
                 foreach (var lbl in _project.TextLabels)
@@ -2196,7 +2199,9 @@ namespace ExpertNormCAD
 
                 RefreshAllViews();
                 CadCanvas.InvalidateVisual();
-                TxtStatus.Text = $"Открыт файл: {Path.GetFileName(files![0])} (архивные чертежи по району подгружены в список слева выключенными).";
+                int tabletSources = _project.SourceFiles.Count(s =>
+                    string.Equals(s.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase) && s.IsIncluded);
+                TxtStatus.Text = $"Открыт файл: {Path.GetFileName(files![0])} (планшеты: {tabletSources} отдельных включённых источников; архивные чертежи по району оставлены выключенными).";
             }
         }
 
