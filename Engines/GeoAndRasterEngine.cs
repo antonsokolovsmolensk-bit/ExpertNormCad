@@ -1560,6 +1560,16 @@ namespace ExpertNormCAD.Engines
             var (lat, lon) = MskVladivostokToWgs84(xOrE, yOrN);
             return Wgs84ToMsk25(lat, lon);
         }
+
+        /// <summary>
+        /// Geodetic tablet transformation. Deliberately excludes display-only satellite shifts:
+        /// tablet/survey coordinates must not inherit manual raster alignment offsets.
+        /// </summary>
+        public static (double CadX, double CadY) MskVladivostokToMsk25ForGeodesy(double xOrE, double yOrN)
+        {
+            var (lat, lon) = MskVladivostokToWgs84(xOrE, yOrN);
+            return Wgs84ToMsk25ForGeodesy(lat, lon);
+        }
         public static (double Lat, double Lon) Msk25ToWgs84(double eastCad, double northCad) =>
             Msk25ToWgs84Core(eastCad, northCad, applyDisplayShifts: true);
 
