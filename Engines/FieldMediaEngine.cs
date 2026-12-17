@@ -523,7 +523,7 @@ namespace ExpertNormCAD.Engines
                 if (whole.Length >= 7 && whole.Any(char.IsLetter))
                     objectKeys.Add(whole);
 
-                foreach (string token in Regex.Split(Path.GetFileNameWithoutExtension(value).ToLowerInvariant(), @"[^\\p{L}\\p{N}]+"))
+                foreach (string token in Regex.Split(Path.GetFileNameWithoutExtension(value).ToLowerInvariant(), @"[^\p{L}\p{N}]+"))
                 {
                     string key = NormalizeObjectKey(token);
                     if (key.Length < 6) continue;
