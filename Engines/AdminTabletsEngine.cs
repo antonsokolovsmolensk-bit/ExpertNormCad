@@ -470,10 +470,32 @@ namespace ExpertNormCAD.Engines
                     $"Источник МСК Владивосток; исходная рамка E/N=[{tab.RawMinX:F3}..{tab.RawMaxX:F3}]×[{tab.RawMinY:F3}..{tab.RawMaxY:F3}]; " +
                     $"сохранённая рамка отображения МСК-25 E/N=[{targetBounds.MinX:F3}..{targetBounds.MaxX:F3}]×[{targetBounds.MinY:F3}..{targetBounds.MaxY:F3}].";
 
-                if (BboxIntersects(targetBounds, projectBounds))
+                // Принадлежность планшета объекту определяется по ЦЕНТРУ листа,
+                // а не по пересечению/совмещению его рамки с рамкой проекта.
+                // Центр берётся из уже рассчитанной целевой рамки МСК-25;
+                // CRS-преобразование и исходная геометрия здесь не меняются.
+                double tabletCenterX = (targetBounds.MinX + targetBounds.MaxX) * 0.5;
+                double tabletCenterY = (targetBounds.MinY + targetBounds.MaxY) * 0.5;
+                double maxDistanceSquared = bufferMeters * bufferMeters;
+                double minDistanceSquared = double.PositiveInfinity;
+                foreach (var point in projPts)
+                {
+                    double dx = tabletCenterX - point.X;
+                    double dy = tabletCenterY - point.Y;
+                    double distanceSquared = dx * dx + dy * dy;
+                    if (distanceSquared < minDistanceSquared)
+                        minDistanceSquared = distanceSquared;
+                    if (minDistanceSquared <= maxDistanceSquared)
+                        break;
+                }
+
+                if (minDistanceSquared <= maxDistanceSquared)
                     matched.Add(tab);
                 else
-                    noMatchDiagnostics.Add(tab.FileName + ": " + tab.CrsDecision);
+                    noMatchDiagnostics.Add(tab.FileName +
+                        $": центр планшета МСК-25=({tabletCenterX:F3}; {tabletCenterY:F3}), " +
+                        $"расстояние до объекта {Math.Sqrt(minDistanceSquared):F1} м превышает буфер {bufferMeters:F0} м. " +
+                        tab.CrsDecision);
             }
 
             if (matched.Count == 0)
