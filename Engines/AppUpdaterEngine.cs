@@ -518,10 +518,12 @@ namespace ExpertNormCAD.Engines
             // Совместимость с предыдущим установщиком: он уже сохранял копию в TEMP,
             // но не создавал метаданные для пользовательского отката.
             string tempRoot = Path.GetFullPath(Path.GetTempPath());
+            string legacyLogPath = Path.Combine(tempRoot, "ExpertNormCAD_Update.log");
+            string legacyLog = File.Exists(legacyLogPath) ? File.ReadAllText(legacyLogPath) : string.Empty;
             foreach (string legacyDir in Directory.GetDirectories(tempRoot, "ExpertNormCAD_Backup_*"))
             {
                 string legacyExe = Path.Combine(legacyDir, "ExpertNormCAD.exe");
-                if (!File.Exists(legacyExe)) continue;
+                if (!File.Exists(legacyExe) || !legacyLog.Contains(legacyDir, StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
                     var info = FileVersionInfo.GetVersionInfo(legacyExe);
