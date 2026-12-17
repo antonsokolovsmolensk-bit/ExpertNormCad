@@ -264,7 +264,19 @@ namespace ExpertNormCAD.Engines
             catch { }
 
             if (toImport.Count > 0)
+            {
                 Parsers.UniversalFileImporter.ImportFiles(toImport, project, null);
+
+                // Архивные планшеты, найденные автоматически, добавляются выключенными.
+                // Пользователь сам включает нужные источники через список файлов проекта.
+                var autoTabletNames = toImport.Select(Path.GetFileName)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var source in project.SourceFiles.Where(s => autoTabletNames.Contains(s.FileName)))
+                    source.IsIncluded = false;
+                foreach (var entity in project.CadEntities.Where(e =>
+                             autoTabletNames.Contains(Path.GetFileName(e.SourceFileName ?? string.Empty))))
+                    entity.IsVisible = false;
+            }
 
             return toImport.Count;
         }
