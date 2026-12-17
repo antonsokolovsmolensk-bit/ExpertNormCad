@@ -2092,7 +2092,10 @@ namespace ExpertNormCAD
                     );
                 });
 
-                // Найденные планшеты не включаем автоматически: выбор видимости остаётся за пользователем.
+                // Требование владельца: найденные планшеты должны быть видны сразу в «Аудите».
+                // Каждый источник остаётся индивидуально выключаемым через список источников проекта.
+                if (stats.Tablets > 0 && ChkShowAdminTablets != null)
+                    ChkShowAdminTablets.IsChecked = true;
 
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
