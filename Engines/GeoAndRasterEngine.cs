@@ -1604,10 +1604,6 @@ namespace ExpertNormCAD.Engines
         }
 
         /// <summary>
-        /// Geodetic tablet transformation. Deliberately excludes display-only satellite shifts:
-        /// tablet/survey coordinates must not inherit manual raster alignment offsets.
-        /// </summary>
-        /// <summary>
         /// Empirical local transformation fitted from 1,212 corresponding point entities
         /// and 3,635 matching text insertions in the Borisенко 48 DXF pair.
         /// Input/output axes are DXF X=Easting, Y=Northing; units are metres.
