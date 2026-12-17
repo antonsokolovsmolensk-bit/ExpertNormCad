@@ -9846,6 +9846,7 @@ private async Task LaunchScanMergeCADAsync()
             GroundPanoramaFrame? hitPanoClick = null;
             foreach (var p in GroundMediaEngine.Panoramas)
             {
+                if (!p.HasCoordinates) continue;
                 double mz = _project.Is3DViewMode ? (SampleTerrainGridZ(p.MskE, p.MskN) - _baseElevationZ + 1.5) : 0;
                 var sp = WorldToScreen(p.MskE, p.MskN, mz);
                 double d = Math.Sqrt(Math.Pow(sx - sp.SX, 2) + Math.Pow(sy - sp.SY, 2));
@@ -11942,6 +11943,7 @@ private async Task LaunchScanMergeCADAsync()
 
                 foreach (var p in GroundMediaEngine.Panoramas)
                 {
+                    if (!p.HasCoordinates) continue;
                     double mz = _project.Is3DViewMode ? (SampleTerrainGridZ(p.MskE, p.MskN) - _baseElevationZ + 1.5) : 0;
                     var sp = WorldToScreen(p.MskE, p.MskN, mz);
                     double d = Math.Sqrt(Math.Pow(pos.X - sp.SX, 2) + Math.Pow(pos.Y - sp.SY, 2));
