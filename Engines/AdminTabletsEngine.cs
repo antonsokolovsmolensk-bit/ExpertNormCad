@@ -411,8 +411,9 @@ namespace ExpertNormCAD.Engines
 
                 try
                 {
+                    // Replace any earlier import of this exact file, including an accidental
+                    // raw-coordinate import made before the source CRS was applied.
                     project.CadEntities.RemoveAll(e =>
-                        e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase));
                     project.TextLabels.RemoveAll(label =>
                         string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase));
@@ -445,10 +446,9 @@ namespace ExpertNormCAD.Engines
                     else
                     {
                         tabletSource.FilePath = actualPath;
-                        if (string.IsNullOrWhiteSpace(tabletSource.DetectedDiscipline))
-                            tabletSource.DetectedDiscipline = "Планшет";
-                        if (string.IsNullOrWhiteSpace(tabletSource.Summary))
-                            tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
+                        tabletSource.DetectedDiscipline = "Планшет";
+                        tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
+                        tabletSource.IsIncluded = true;
                     }
 
                     foreach (var ent in tempModel.CadEntities)
