@@ -350,7 +350,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         </ListBox>
                     </StackPanel>
                     <StackPanel x:Name="PlaceDocumentsPanel" DockPanel.Dock="Bottom" Margin="0,5,0,2" Visibility="Collapsed">
-                        <TextBlock Text="📁 ДОКУМЕНТЫ ПО ЭТОМУ МЕСТУ" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,3"/>
+                        <TextBlock Text="🛰 ПОЛЁТНЫЕ ДАННЫЕ / GNSS ПО ОБЪЕКТУ" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,3"/>
                         <ListBox x:Name="LstPlaceDocuments" MaxHeight="112" Background="#1C2026" BorderBrush="#2B303B"
                                  Foreground="#E5E7EB" MouseDoubleClick="LstPlaceDocuments_DoubleClick"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
