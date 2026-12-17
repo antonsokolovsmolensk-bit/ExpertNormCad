@@ -289,7 +289,11 @@ namespace ExpertNormCAD.Engines
                 .Where(p => Math.Abs(p.X) > 100 || Math.Abs(p.Y) > 100)
                 .ToList();
 
-            if (projPts.Count < 2) return (0, 0);
+            if (projPts.Count < 2)
+            {
+                LastLoadDiagnostics = "В активном проекте недостаточно координат для определения области планшета (нужно не менее двух точек с XY).";
+                return (0, 0);
+            }
 
             // Берём 5% и 95% перцентили, чтобы случайные точки-выбросы не раздували зону поиска на весь край
             var xs = projPts.Select(p => p.X).OrderBy(x => x).ToList();
@@ -335,10 +339,10 @@ namespace ExpertNormCAD.Engines
                 {
                     var corners = new[]
                     {
-                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMinX, rawMinY),
-                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMinX, rawMaxY),
-                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMaxX, rawMinY),
-                        GeoAndRasterEngine.MskVladivostokToMsk25(rawMaxX, rawMaxY)
+                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMinX, rawMinY),
+                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMinX, rawMaxY),
+                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMaxX, rawMinY),
+                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMaxX, rawMaxY)
                     };
                     var transformedBounds = (
                         MinX: corners.Min(p => p.CadX), MinY: corners.Min(p => p.CadY),
@@ -417,7 +421,7 @@ namespace ExpertNormCAD.Engines
                             double px = ent.Points[i].X;
                             double py = ent.Points[i].Y;
                             if (tab.UseMskVladivostokTransform)
-                                (px, py) = GeoAndRasterEngine.MskVladivostokToMsk25(px, py);
+                                (px, py) = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(px, py);
 
                             clippedPts.Add((px, py));
                             clippedZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
