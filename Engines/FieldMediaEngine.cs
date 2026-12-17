@@ -664,8 +664,7 @@ namespace ExpertNormCAD.Engines
                     double e = item.MskX + GpsOffsetMsk25.ShiftE;
                     double n = item.MskY + GpsOffsetMsk25.ShiftN;
                     if (e < minE || e > maxE || n < minN || n > maxN) continue;
-                    if (project.ProjectBoundaryPolygon.Count >= 3 &&
-                        !project.IsPointInsideProjectBoundary(e, n, 300.0)) continue;
+                    // Применяется прямоугольник min/max +300 м без дополнительного polygon clipping.
                     string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
                     if (!string.IsNullOrWhiteSpace(dir)) matchedSessionFolders.Add(dir);
                     candidateItems.Add(item);
