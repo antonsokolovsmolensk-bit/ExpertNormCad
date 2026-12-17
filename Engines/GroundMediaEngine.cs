@@ -304,8 +304,7 @@ namespace ExpertNormCAD.Engines
             foreach (var p in Panoramas)
             {
                 if (!string.IsNullOrEmpty(p.LinkedVideoPath)) continue;
-                if (FieldMediaEngine.AllLoadedMedia.Any(m => m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase)))
-                    continue;
+
                 var item = new FieldMediaItem
                 {
                     FilePath = p.FilePath,
@@ -321,8 +320,25 @@ namespace ExpertNormCAD.Engines
                     HeadingDeg = p.PoseHeadingDeg,
                     CapturedAt = p.CapturedAtUtc.ToLocalTime()
                 };
-                if (p.HasCoordinates) FieldMediaEngine.LoadedMedia.Add(item);
-                else FieldMediaEngine.LoadedUnlocatedMedia.Add(item);
+
+                var located = FieldMediaEngine.LoadedMedia.FirstOrDefault(m =>
+                    m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase));
+                if (p.HasCoordinates)
+                {
+                    if (located != null) continue;
+                    // Если GPS появился после сопоставления с GPX/видеотреком,
+                    // переносим кадр из списка no-GPS в геопривязанный список.
+                    FieldMediaEngine.LoadedUnlocatedMedia.RemoveAll(m =>
+                        m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase));
+                    FieldMediaEngine.LoadedMedia.Add(item);
+                }
+                else
+                {
+                    if (located != null) continue;
+                    if (!FieldMediaEngine.LoadedUnlocatedMedia.Any(m =>
+                        m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase)))
+                        FieldMediaEngine.LoadedUnlocatedMedia.Add(item);
+                }
             }
 
             CleanJitterFromTracks();
