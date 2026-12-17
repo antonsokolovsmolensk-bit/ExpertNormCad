@@ -463,7 +463,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("exit /b 1");
             sb.AppendLine(":copyfailed");
             sb.AppendLine("echo Update failed. Restoring previous application files... >> %LOG%");
-            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
@@ -533,7 +533,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine(")");
             sb.AppendLine($"robocopy \"{appDir}\" \"{beforeDir}\" /MIR /R:2 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
-            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
             sb.AppendLine($"if not exist \"{exePath}\" goto rollbackfailed");
             sb.AppendLine("echo Rollback completed >> %LOG%");
@@ -542,7 +542,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("exit /b 0");
             sb.AppendLine(":rollbackfailed");
             sb.AppendLine("echo Rollback failed. Previous files are preserved in the backup directory. >> %LOG%");
-            sb.AppendLine($"robocopy \"{beforeDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{beforeDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \\"app_settings.json\\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
             sb.AppendLine("del \"%~f0\"");
