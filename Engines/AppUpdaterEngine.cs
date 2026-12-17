@@ -435,7 +435,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("  timeout /t 1 /nobreak > nul");
             sb.AppendLine("  goto waitloop");
             sb.AppendLine(")");
-            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /MIR /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /MIR /R:1 /W:1 /COPY:DAT /DCOPY:DAT /XF "app_settings.json" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto backupfailed");
             sb.AppendLine($"robocopy \"{stagingDir}\" \"{appDir}\" /E /R:5 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto copyfailed");
@@ -455,6 +455,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine(":backupfailed");
             sb.AppendLine("echo Backup failed. Application files were not changed. >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
+            sb.AppendLine($"del /F /Q \"{Path.Combine(rollbackRoot, backupId + ".json")}\"");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
@@ -462,7 +463,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("exit /b 1");
             sb.AppendLine(":copyfailed");
             sb.AppendLine("echo Update failed. Restoring previous application files... >> %LOG%");
-            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF "app_settings.json" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
@@ -495,7 +496,7 @@ namespace ExpertNormCAD.Engines
             return Directory.GetFiles(root, "*.json")
                 .Where(File.Exists)
                 .Select(path => { try { return JsonSerializer.Deserialize<RollbackPointInfo>(File.ReadAllText(path)); } catch { return null; } })
-                .Where(x => x != null && !string.IsNullOrWhiteSpace(x.Id))
+                .Where(x => x != null && !string.IsNullOrWhiteSpace(x.Id) && File.Exists(Path.Combine(root, x.Id, "ExpertNormCAD.exe")))
                 .Cast<RollbackPointInfo>()
                 .OrderByDescending(x => x.CreatedUtc)
                 .ToArray();
