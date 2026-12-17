@@ -414,8 +414,7 @@ namespace ExpertNormCAD.Engines
             Directory.CreateDirectory(rollbackRoot);
             string backupId = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8];
             string backupDir = Path.Combine(rollbackRoot, backupId);
-            Directory.CreateDirectory(backupDir);
-            File.WriteAllText(Path.Combine(backupDir, "rollback-point.json"), JsonSerializer.Serialize(new RollbackPointInfo
+            File.WriteAllText(Path.Combine(rollbackRoot, backupId + ".json"), JsonSerializer.Serialize(new RollbackPointInfo
             {
                 Id = backupId,
                 Version = GetCurrentAppVersion().ToString(3),
@@ -493,8 +492,7 @@ namespace ExpertNormCAD.Engines
         {
             string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
             if (!Directory.Exists(root)) return Array.Empty<RollbackPointInfo>();
-            return Directory.GetDirectories(root)
-                .Select(dir => Path.Combine(dir, "rollback-point.json"))
+            return Directory.GetFiles(root, "*.json")
                 .Where(File.Exists)
                 .Select(path => { try { return JsonSerializer.Deserialize<RollbackPointInfo>(File.ReadAllText(path)); } catch { return null; } })
                 .Where(x => x != null && !string.IsNullOrWhiteSpace(x.Id))
@@ -510,7 +508,7 @@ namespace ExpertNormCAD.Engines
             string backupDir = Path.GetFullPath(Path.Combine(root, point.Id));
             string expectedRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
             if (!backupDir.StartsWith(expectedRoot, StringComparison.OrdinalIgnoreCase) ||
-                !File.Exists(Path.Combine(backupDir, "rollback-point.json")) ||
+                !File.Exists(Path.Combine(root, point.Id + ".json")) ||
                 !File.Exists(Path.Combine(backupDir, "ExpertNormCAD.exe")))
                 return Task.FromResult((false, "Резервная копия отсутствует или повреждена."));
             string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
