@@ -604,6 +604,14 @@ namespace ExpertNormCAD.Engines
                     continue;
                 }
 
+                // Имя/код папки объекта — самостоятельный признак связи. Он нужен, когда
+                // GPS у конкретной камеры смещён или ещё не откалиброван.
+                if (folderMatched)
+                {
+                    candidateItems.Add(item);
+                    continue;
+                }
+
                 double e = item.MskX + GpsOffsetMsk25.ShiftE;
                 double n = item.MskY + GpsOffsetMsk25.ShiftN;
                 if (e < minE || e > maxE || n < minN || n > maxN) continue;
