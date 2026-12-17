@@ -33,6 +33,11 @@ namespace ExpertNormCAD.Engines
 
     public sealed class TabletsCatalog
     {
+        // Increment when the tablet source CRS or coordinate-transition contract changes.
+        // Old catalogs are rejected so the next index operation rebuilds raw source bounds.
+        public int CoordinateTransformVersion { get; set; } = 2;
+        public string SourceCoordinateSystem { get; set; } = "МСК Владивосток";
+        public string TargetCoordinateSystem { get; set; } = "МСК-25, первая зона";
         public string RootFolder { get; set; } = string.Empty;
         public DateTime IndexedAtUtc { get; set; } = DateTime.UtcNow;
         public List<TabletIndexEntry> Entries { get; set; } = new();
@@ -53,7 +58,15 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (File.Exists(CatalogPath))
-                    return JsonSerializer.Deserialize<TabletsCatalog>(File.ReadAllText(CatalogPath, Encoding.UTF8));
+                {
+                    var catalog = JsonSerializer.Deserialize<TabletsCatalog>(File.ReadAllText(CatalogPath, Encoding.UTF8));
+                    if (catalog == null ||
+                        catalog.CoordinateTransformVersion != 2 ||
+                        !string.Equals(catalog.SourceCoordinateSystem, "МСК Владивосток", StringComparison.Ordinal) ||
+                        !string.Equals(catalog.TargetCoordinateSystem, "МСК-25, первая зона", StringComparison.Ordinal))
+                        return null;
+                    return catalog;
+                }
             }
             catch { }
             return null;
@@ -119,6 +132,9 @@ namespace ExpertNormCAD.Engines
 
             var catalog = new TabletsCatalog
             {
+                CoordinateTransformVersion = 2,
+                SourceCoordinateSystem = "МСК Владивосток",
+                TargetCoordinateSystem = "МСК-25, первая зона",
                 RootFolder = files.Count > 0 ? (Path.GetDirectoryName(files[0]) ?? string.Empty) : string.Empty,
                 IndexedAtUtc = DateTime.UtcNow,
                 Entries = bag.OrderBy(e => e.FileName).ToList()
@@ -269,6 +285,9 @@ namespace ExpertNormCAD.Engines
             var previousCatalog = CurrentCatalog;
             CurrentCatalog = new TabletsCatalog
             {
+                CoordinateTransformVersion = 2,
+                SourceCoordinateSystem = "МСК Владивосток",
+                TargetCoordinateSystem = "МСК-25, первая зона",
                 RootFolder = Path.GetDirectoryName(filePath) ?? string.Empty,
                 IndexedAtUtc = DateTime.UtcNow,
                 Entries = new List<TabletIndexEntry> { entry }
@@ -364,16 +383,22 @@ namespace ExpertNormCAD.Engines
                 // both frames can overlap a project while only the transformed one is valid.
                 if (tab.IsMskVladivostok)
                 {
-                    var corners = new[]
+                    // Sample the complete sheet perimeter and interior. This remains safe if
+                    // the transition later gains a non-linear component.
+                    var transformedSamples = new List<(double CadX, double CadY)>(25);
+                    for (int row = 0; row <= 4; row++)
                     {
-                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMinX, rawMinY),
-                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMinX, rawMaxY),
-                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMaxX, rawMinY),
-                        GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(rawMaxX, rawMaxY)
-                    };
+                        double sourceY = rawMinY + (rawMaxY - rawMinY) * row / 4.0;
+                        for (int column = 0; column <= 4; column++)
+                        {
+                            double sourceX = rawMinX + (rawMaxX - rawMinX) * column / 4.0;
+                            transformedSamples.Add(
+                                GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(sourceX, sourceY));
+                        }
+                    }
                     var transformedBounds = (
-                        MinX: corners.Min(p => p.CadX), MinY: corners.Min(p => p.CadY),
-                        MaxX: corners.Max(p => p.CadX), MaxY: corners.Max(p => p.CadY));
+                        MinX: transformedSamples.Min(p => p.CadX), MinY: transformedSamples.Min(p => p.CadY),
+                        MaxX: transformedSamples.Max(p => p.CadX), MaxY: transformedSamples.Max(p => p.CadY));
 
                     chosenBounds = transformedBounds;
                     useTransform = true;
