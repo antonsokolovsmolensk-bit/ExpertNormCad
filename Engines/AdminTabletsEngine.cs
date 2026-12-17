@@ -87,7 +87,7 @@ namespace ExpertNormCAD.Engines
             var bag = new ConcurrentBag<TabletIndexEntry>();
             int processed = 0;
 
-            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount - 1) }, file =>
+            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(2, Math.Max(1, Environment.ProcessorCount - 1)) }, file =>
             {
                 try
                 {
@@ -169,6 +169,8 @@ namespace ExpertNormCAD.Engines
                     ? DwgReader.Read(file, new DwgReaderConfiguration { Failsafe = true })
                     : DxfReader.Read(file, new DxfReaderConfiguration { Failsafe = true });
 
+                // Проверяем всю геометрию: первые 400 вершин не гарантируют,
+                // что рамка листа охватывает весь планшет.
                 foreach (var ent in doc.Entities)
                 {
                     if (ent is LwPolyline lw)
@@ -180,8 +182,19 @@ namespace ExpertNormCAD.Engines
                         AddPt(ln.StartPoint.X, ln.StartPoint.Y);
                         AddPt(ln.EndPoint.X, ln.EndPoint.Y);
                     }
-                    if (count > 400) break; // Для определения рамки планшета достаточно первых 400 вершин
                 }
+            }
+            else if (ext is ".mif" or ".tab")
+            {
+                // MapInfo TAB без парного MIF/MID не содержит доступной здесь геометрии.
+                // Для пары используем тот же проверенный импортёр, что и при обычной загрузке.
+                var tempProject = new UnifiedProjectModel();
+                UniversalFileImporter.ImportFiles(new[] { file }, tempProject, null);
+                foreach (var ent in tempProject.CadEntities)
+                    foreach (var point in ent.Points)
+                        AddPt(point.X, point.Y);
+                foreach (var label in tempProject.TextLabels)
+                    AddPt(label.X, label.Y);
             }
 
             return count >= 2 ? (minX, minY, maxX, maxY) : null;
@@ -383,7 +396,8 @@ namespace ExpertNormCAD.Engines
                 matched.Add(tab);
             }
 
-            matched = matched.Take(25).ToList(); // Не более 25 листов за один проход.
+            // Не обрезаем найденный комплект произвольным лимитом: загружаются все листы,
+            // чьи исходная или преобразованная рамки действительно пересекают активный объект.
             if (matched.Count == 0)
             {
                 LastLoadDiagnostics = "Совпадающих планшетов нет: ни исходная, ни альтернативная CRS-рамка не пересеклась с рамкой проекта. " +
