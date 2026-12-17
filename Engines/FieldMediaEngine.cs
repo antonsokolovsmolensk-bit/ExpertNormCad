@@ -1019,7 +1019,7 @@ namespace ExpertNormCAD.Engines
                 : project.CadEntities.SelectMany(e => e.Points).ToList();
             var pts = sourcePts.Where(p =>
                 double.IsFinite(p.X) && double.IsFinite(p.Y) &&
-                Math.Abs(p.X) >= 1000 && Math.Abs(p.Y) >= 1000 &&
+                Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100 &&
                 Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000).ToList();
             if (pts.Count == 0) return (false, 0, 0, 0, 0);
 
