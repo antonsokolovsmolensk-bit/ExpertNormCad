@@ -500,6 +500,12 @@ namespace ExpertNormCAD.Engines
                 string.Join(" | ", matched.Select(t => t.FileName + ": " + t.CrsDecision)) +
                 (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
 
+            // Newly imported tablet entities introduce new [Планшет_Адм] layers.
+            // Rebuild layer state immediately; otherwise source checkboxes can be enabled while
+            // the renderer has no corresponding layer entries and the geometry stays invisible.
+            if (totalAdded > 0)
+                project.RebuildLayerStatesFromEntities();
+
             return (matched.Count, totalAdded);
         }
     }
