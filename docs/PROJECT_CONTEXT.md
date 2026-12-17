@@ -2395,3 +2395,7 @@ Workflow `.github/workflows/windows-build.yml` переведён на один 
 - Commit `9efd89e4dc0888435217a035049ce61c98281c20` + `548609c1b9aa45d363d958d12ed1e9a024e9242b`: классификация БПЛА/БЛА/DJI/GeoScan унифицирована для имён и папок, включая отдельный токен «БЛА».
 - Commit `aab3f56ac2090bc678caeaaf702623385d3689e9`: список документов/полётных файлов обновляет кэш при изменении числа FlightDataFiles в сессиях.
 - Эти изменения пока статически внесены в ветку; до завершения CI и проверки реальных исходников владельца нельзя утверждать, что все GoPro/flight форматы загружаются без ошибок. Интерполяция Insta360 использует время кадра и GPX/GPMF-трек; текущий ограничитель соседних GPS-точек 30 секунд остаётся, и его нужно подтвердить на реальном интервале съёмки.
+
+#### Форматы полётных данных — проверенные справочные источники
+- Официальное руководство GeoScan Gemini: структура каталога `Gemini_<serial>_f<flight>/sxx/Photo`, GNSS-лог `.ubx/.jps/.tps`, event marks `.dat`, RINEX `.obs/.nav`; см. [раздел Internal and External Storage](https://download.geoscan.ru/site-files/gemini/Geoscan_Gemini_Manual.pdf#page=13) и [GNSS Data Post-Processing](https://download.geoscan.ru/site-files/gemini/Geoscan_Gemini_Manual.pdf#page=58).
+- Для DJI flight record `.txt`: [описание формата](https://djilogs.live555.com/) отмечает, что это не обычный текстовый файл; современные записи версии 13+ зашифрованы. Это означает, что простой `StreamReader`/CSV-парсер не является корректной реализацией DJI flight log reader.
