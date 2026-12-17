@@ -1387,12 +1387,34 @@ namespace ExpertNormCAD
                 using var sceneSurface = SKSurface.Create(new SKImageInfo(viewW, viewH));
                 var bgCanvas = sceneSurface.Canvas;
                 bgCanvas.Clear(new SKColor(14, 17, 23));
-                DrawStaticMapScene(bgCanvas, viewW, viewH, sharedPath);
-                _sceneCacheImage?.Dispose();
-                _sceneCacheImage = sceneSurface.Snapshot();
-                _cacheZoom = _zoom; _cachePanX = _panX; _cachePanY = _panY;
-                _cacheEntityCount = _project.CadEntities.Count;
-                _sceneCacheDirty = false;
+                try
+                {
+                    DrawStaticMapScene(bgCanvas, viewW, viewH, sharedPath);
+                    // Публикуем новый кэш только после полностью успешной отрисовки.
+                    var nextSceneImage = sceneSurface.Snapshot();
+                    _sceneCacheImage?.Dispose();
+                    _sceneCacheImage = nextSceneImage;
+                    _cacheZoom = _zoom; _cachePanX = _panX; _cachePanY = _panY;
+                    _cacheEntityCount = _project.CadEntities.Count;
+                    _sceneCacheDirty = false;
+                }
+                catch (InvalidOperationException ex) when (
+                    ex.Message.Contains("Collection was modified", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Фоновый импорт мог изменить коллекцию во время PaintSurface.
+                    // Не роняем всё приложение и сохраняем последний корректный кадр.
+                    _sceneCacheDirty = true;
+                    try { ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Camera Raw",
+                        "Отрисовка пропущена: коллекция проекта изменилась во время кадра. Предыдущий кэш сохранён. " + ex); }
+                    catch { }
+                }
+                catch (Exception ex)
+                {
+                    _sceneCacheDirty = true;
+                    try { ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Camera Raw",
+                        "Ошибка построения кадра; предыдущий кэш сохранён. " + ex); }
+                    catch { }
+                }
             }
 
             if (_sceneCacheImage != null)
