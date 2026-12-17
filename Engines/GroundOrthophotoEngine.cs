@@ -904,7 +904,7 @@ namespace ExpertNormCAD.Engines
                 var prepend = new[] { executableDir, configuredDir }
                     .Where(p => !string.IsNullOrWhiteSpace(p))
                     .Distinct(StringComparer.OrdinalIgnoreCase);
-                psi.Environment["PATH"] = string.Join(Path.PathSeparator, prepend) +
+                psi.Environment["PATH"] = string.Join(Path.PathSeparator.ToString(), prepend) +
                     (string.IsNullOrWhiteSpace(existingPath) ? string.Empty : Path.PathSeparator + existingPath);
             }
 
