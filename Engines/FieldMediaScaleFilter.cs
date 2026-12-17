@@ -32,7 +32,6 @@ namespace ExpertNormCAD.Engines
             double minStepM = GetAdaptiveMinStepMeters(zoomPixelsPerMeter);
             var (se, sn) = FieldMediaEngine.GpsOffsetMsk25;
             var occupiedDrone = new HashSet<(long, long)>();
-            var occupiedGround = new HashSet<(long, long)>();
 
             foreach (var m in allItems)
             {
