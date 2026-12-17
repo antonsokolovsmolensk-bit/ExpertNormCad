@@ -61,6 +61,7 @@ namespace ExpertNormCAD.Engines
         public string FileName { get; set; } = string.Empty;
         public string CameraModel { get; set; } = "Insta360 / 360°";
         public bool IsEquirectangular360 { get; set; }
+        public bool HasCoordinates { get; set; } = true;
 
         /// <summary>Сверхширокая полоса маршрута (не сфера): прокрутка слева направо, без зацикливания.</summary>
         public bool IsLinearStripPanorama { get; set; }
@@ -303,9 +304,9 @@ namespace ExpertNormCAD.Engines
             foreach (var p in Panoramas)
             {
                 if (!string.IsNullOrEmpty(p.LinkedVideoPath)) continue;
-                if (FieldMediaEngine.LoadedMedia.Any(m => m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase)))
+                if (FieldMediaEngine.AllLoadedMedia.Any(m => m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                FieldMediaEngine.LoadedMedia.Add(new FieldMediaItem
+                var item = new FieldMediaItem
                 {
                     FilePath = p.FilePath,
                     FileName = p.FileName,
@@ -313,12 +314,15 @@ namespace ExpertNormCAD.Engines
                     SurveyTitle = Path.GetFileName(Path.GetDirectoryName(p.FilePath) ?? string.Empty),
                     Lat = p.Lat,
                     Lon = p.Lon,
+                    HasCoordinates = p.HasCoordinates,
                     MskX = p.MskE,
                     MskY = p.MskN,
                     AltitudeM = p.AltitudeM,
                     HeadingDeg = p.PoseHeadingDeg,
                     CapturedAt = p.CapturedAtUtc.ToLocalTime()
-                });
+                };
+                if (p.HasCoordinates) FieldMediaEngine.LoadedMedia.Add(item);
+                else FieldMediaEngine.LoadedUnlocatedMedia.Add(item);
             }
 
             CleanJitterFromTracks();
@@ -418,6 +422,14 @@ namespace ExpertNormCAD.Engines
 
             foreach (var p in Panoramas)
             {
+                if (!p.HasCoordinates)
+                {
+                    p.MskE = 0;
+                    p.MskN = 0;
+                    p.StationText = "Нет GPS/трека; требуется ручная привязка";
+                    continue;
+                }
+
                 if (Math.Abs(p.Lat) > 0.1 && Math.Abs(p.Lon) > 0.1)
                 {
                     var (cadX, cadY) = GeoAndRasterEngine.Wgs84ToMsk25(p.Lat, p.Lon);
@@ -1132,22 +1144,22 @@ namespace ExpertNormCAD.Engines
                     }
                 }
 
-                if (Math.Abs(lat) < 0.1 || Math.Abs(lon) < 0.1)
-                    return null;
-
-                var msk = GeoAndRasterEngine.Wgs84ToMsk25(lat, lon);
+                bool hasCoordinates = Math.Abs(lat) >= 0.1 && Math.Abs(lon) >= 0.1;
+                var msk = hasCoordinates ? GeoAndRasterEngine.Wgs84ToMsk25(lat, lon) : (CadX: 0.0, CadY: 0.0);
                 return new GroundPanoramaFrame
                 {
                     FilePath = imagePath,
                     FileName = Path.GetFileName(imagePath),
                     CameraModel = string.IsNullOrWhiteSpace(cameraModel) ? (isEquirect ? "Панорама 360°" : "GoPro / Наземное фото") : cameraModel,
                     IsEquirectangular360 = isEquirect,
+                    HasCoordinates = hasCoordinates,
                     CapturedAtUtc = capturedUtc,
                     Lat = lat,
                     Lon = lon,
                     AltitudeM = alt,
                     MskE = msk.CadX,
                     MskN = msk.CadY,
+                    StationText = hasCoordinates ? "ПК не привязан" : "Нет GPS/трека; требуется ручная привязка",
                     PoseHeadingDeg = heading,
                     PosePitchDeg = pitch,
                     PoseRollDeg = roll
@@ -1530,7 +1542,7 @@ namespace ExpertNormCAD.Engines
 
             foreach (var p in Panoramas)
             {
-                if (!FieldMediaEngine.IsMediaFolderEnabled(p.FilePath)) continue;
+                if (!p.HasCoordinates || !FieldMediaEngine.IsMediaFolderEnabled(p.FilePath)) continue;
                 double wx = p.MskE + shiftE;
                 double wy = p.MskN + shiftN;
                 double wz = is3D ? (sampleGroundZ(wx, wy) - baseElevationZ + 1.8) : 0.0;
