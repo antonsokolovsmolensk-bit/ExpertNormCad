@@ -21,6 +21,60 @@ Require(Math.Abs(vladikGeo.Lat - 43.0125266174) < 1e-6 &&
         Math.Abs(vladikGeo.Lon - 132.0531884115) < 1e-6,
     $"Vladivostok controller axis-order regression failed: {vladikGeo.Lat:F8}, {vladikGeo.Lon:F8}.");
 
+// Regression: tablet imports add new layer names after the ordinary project importer has run.
+// Those layers must immediately enter LayerStates so the map renderer and layer panel can see them.
+var tabletLayerProject = new UnifiedProjectModel();
+tabletLayerProject.CadEntities.Add(new CadPolylineEntity
+{
+    LayerName = "[Планшет_Адм] 0",
+    SourceFileName = "136-12.dwg",
+    IsVisible = true
+});
+tabletLayerProject.RebuildLayerStatesFromEntities();
+Require(tabletLayerProject.LayerStates.Any(x =>
+        x.LayerName == "[Планшет_Адм] 0" && x.IsVisible && x.EntityCount == 1),
+    "Imported administrative tablet layer was not registered as visible.");
+
+// Regression: GoPro/Insta360 markers must remain individually visible at overview scales.
+// Only UAV markers may be adaptively thinned.
+var mediaScaleItems = Enumerable.Range(0, 100).Select(i => new FieldMediaItem
+{
+    FilePath = $"C:\\test\\gopro_{i:D4}.jpg",
+    FileName = $"gopro_{i:D4}.jpg",
+    MediaType = "GoPro",
+    MskX = 1_400_000.0 + i * 0.1,
+    MskY = 360_000.0 + i * 0.1,
+    HasCoordinates = true
+}).ToList();
+var instaScaleItem = new FieldMediaItem
+{
+    FilePath = @"C:\test\insta_0001.jpg",
+    FileName = "insta_0001.jpg",
+    MediaType = "Insta360",
+    MskX = 1_400_000.0,
+    MskY = 360_000.0,
+    HasCoordinates = true
+};
+mediaScaleItems.Add(instaScaleItem);
+var mediaScaleVisible = FieldMediaScaleFilter.FilterMediaByScale(
+    mediaScaleItems, 0.1, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue);
+Require(mediaScaleVisible.Count == 101,
+    $"GoPro/Insta360 markers were hidden by scale filtering: expected 101, got {mediaScaleVisible.Count}.");
+
+var uavScaleItems = Enumerable.Range(0, 100).Select(i => new FieldMediaItem
+{
+    FilePath = $"C:\\test\\uav_{i:D4}.jpg",
+    FileName = $"uav_{i:D4}.jpg",
+    MediaType = "БПЛА",
+    MskX = 1_400_000.0 + i * 0.1,
+    MskY = 360_000.0 + i * 0.1,
+    HasCoordinates = true
+}).ToList();
+var uavScaleVisible = FieldMediaScaleFilter.FilterMediaByScale(
+    uavScaleItems, 0.1, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue);
+Require(uavScaleVisible.Count < uavScaleItems.Count,
+    "UAV overview decluttering unexpectedly stopped filtering UAV markers.");
+
 
 var accepted = new CadPolylineEntity
 {

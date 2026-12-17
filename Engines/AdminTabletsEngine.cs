@@ -275,6 +275,12 @@ namespace ExpertNormCAD.Engines
             };
             try
             {
+                // An explicitly opened tablet is an explicit request to include this source.
+                var existingSource = project.SourceFiles.FirstOrDefault(source =>
+                    string.Equals(source.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+                if (existingSource != null)
+                    existingSource.IsIncluded = true;
+
                 return LoadMatchingTabletsForProject(project, bufferMeters, progress);
             }
             finally
@@ -397,7 +403,7 @@ namespace ExpertNormCAD.Engines
                 return (0, 0);
             }
 
-            int totalAdded = 0, missingPaths = 0, importErrors = 0, emptyImports = 0;
+            int totalAdded = 0, totalLabelsAdded = 0, missingPaths = 0, importErrors = 0, emptyImports = 0;
             int transformedSheets = matched.Count(t => t.UseMskVladivostokTransform);
             var errorSamples = new List<string>();
 
@@ -411,12 +417,15 @@ namespace ExpertNormCAD.Engines
 
                 try
                 {
+                    // Replace any earlier import of this exact file, including an accidental
+                    // raw-coordinate import made before the source CRS was applied.
                     project.CadEntities.RemoveAll(e =>
-                        e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase));
+                    project.TextLabels.RemoveAll(label =>
+                        string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase));
                     var tempModel = new UnifiedProjectModel();
                     UniversalFileImporter.ImportFiles(new[] { actualPath }, tempModel);
-                    if (tempModel.CadEntities.Count == 0) emptyImports++;
+                    if (tempModel.CadEntities.Count == 0 && tempModel.TextLabels.Count == 0) emptyImports++;
 
                     // Каждый планшет регистрируется отдельным источником проекта.
                     // Это даёт штатный переключатель включения/выключения именно этого файла в LstSources.
@@ -443,10 +452,8 @@ namespace ExpertNormCAD.Engines
                     else
                     {
                         tabletSource.FilePath = actualPath;
-                        if (string.IsNullOrWhiteSpace(tabletSource.DetectedDiscipline))
-                            tabletSource.DetectedDiscipline = "Планшет";
-                        if (string.IsNullOrWhiteSpace(tabletSource.Summary))
-                            tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
+                        tabletSource.DetectedDiscipline = "Планшет";
+                        tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
                     }
 
                     foreach (var ent in tempModel.CadEntities)
@@ -464,15 +471,11 @@ namespace ExpertNormCAD.Engines
                             clippedZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
                         }
 
-                        if (clippedPts.Count >= 2)
+                        // The sheet frame was already matched against the project window above.
+                        // Import every entity from a matched sheet; filtering individual entities by
+                        // the project's tiny geometry bbox hides most/all of the administrative map.
+                        if (clippedPts.Count > 0)
                         {
-                            double eMinX = clippedPts.Min(p => p.X), eMaxX = clippedPts.Max(p => p.X);
-                            double eMinY = clippedPts.Min(p => p.Y), eMaxY = clippedPts.Max(p => p.Y);
-                            if (!BboxIntersects((eMinX, eMinY, eMaxX, eMaxY), (pMinX, pMinY, pMaxX, pMaxY)))
-                                continue;
-
-                            // Не обрезаем вершины по рамке проекта: иначе длинная полилиния
-                            // теряет внешние вершины и ломается. Импортируем сущность целиком.
                             ent.Points.Clear();
                             ent.Points.AddRange(clippedPts);
                             ent.PointZ.Clear();
@@ -484,6 +487,23 @@ namespace ExpertNormCAD.Engines
                             totalAdded++;
                         }
                     }
+
+                    // Tablet labels belong to the same source CRS and must receive the same
+                    // one-time geodetic transformation as the linework.
+                    foreach (var label in tempModel.TextLabels)
+                    {
+                        if (tab.UseMskVladivostokTransform)
+                        {
+                            var (labelE, labelN) = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(label.X, label.Y);
+                            label.X = labelE;
+                            label.Y = labelN;
+                        }
+                        label.LayerName = $"[Планшет_Адм] {label.LayerName}";
+                        label.SourceFile = tabletSource.FileName;
+                        label.IsVisible = tabletSource.IsIncluded;
+                        project.TextLabels.Add(label);
+                        totalLabelsAdded++;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -494,13 +514,19 @@ namespace ExpertNormCAD.Engines
             }
 
             LastLoadDiagnostics =
-                $"Планшеты: совпало листов {matched.Count}; добавлено сущностей {totalAdded}; " +
+                $"Планшеты: совпало листов {matched.Count}; добавлено сущностей {totalAdded}; подписей {totalLabelsAdded}; " +
                 $"выбрано с преобразованием МСК Владивосток→МСК-25 {transformedSheets}; " +
                 $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}. " +
                 string.Join(" | ", matched.Select(t => t.FileName + ": " + t.CrsDecision)) +
                 (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
 
-            return (matched.Count, totalAdded);
+            // Newly imported tablet entities introduce new [Планшет_Адм] layers.
+            // Rebuild layer state immediately; otherwise source checkboxes can be enabled while
+            // the renderer has no corresponding layer entries and the geometry stays invisible.
+            if (totalAdded > 0 || totalLabelsAdded > 0)
+                project.RebuildLayerStatesFromEntities();
+
+            return (matched.Count, totalAdded + totalLabelsAdded);
         }
     }
 }

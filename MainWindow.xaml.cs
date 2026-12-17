@@ -1853,42 +1853,36 @@ namespace ExpertNormCAD
 
             if (dlg.FileNames.Length == 1 &&
                 (Path.GetExtension(dlg.FileNames[0]).Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
-                 Path.GetExtension(dlg.FileNames[0]).Equals(".dwg", StringComparison.OrdinalIgnoreCase)))
+                 Path.GetExtension(dlg.FileNames[0]).Equals(".dwg", StringComparison.OrdinalIgnoreCase)) &&
+                _project.CadEntities.Count > 0)
             {
-                if (_project.CadEntities.Count > 0)
+                // A single CAD file opened over an active project is treated as an administrative
+                // tablet. Its source CRS is the documented MSK Vladivostok profile; do not ask the
+                // operator to guess Yes/No or choose the transform direction.
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = true;
+                TxtOverlayTitle.Text = "Открытие планшета МСК Владивосток → МСК-25...";
+                TxtOverlayDetail.Text = Path.GetFileName(dlg.FileNames[0]);
+                try
                 {
-                    var choice = MessageBox.Show(
-                        "Выбран один DWG/DXF. Это отдельный планшет, который нужно сопоставить с активным проектом и проверить в двух вариантах координат: исходная МСК-25 и преобразование МСК Владивосток → МСК-25?\n\nДа — загрузить как планшет с проверкой CRS.\nНет — обычный импорт без преобразования.\nОтмена — ничего не загружать.",
-                        "Проверка координат планшета",
-                        MessageBoxButton.YesNoCancel,
-                        MessageBoxImage.Question);
-                    if (choice == MessageBoxResult.Cancel) return;
-                    if (choice == MessageBoxResult.Yes)
+                    var result = await Task.Run(() =>
+                        AdminTabletsEngine.LoadSingleTabletForProject(dlg.FileNames[0], _project, 250.0));
+                    RefreshAllViews();
+                    TxtStatus.Text = $"Одиночный планшет: найдено листов {result.MatchedTablets}, добавлено объектов {result.AddedEntities}. {AdminTabletsEngine.LastLoadDiagnostics}";
+                    if (result.MatchedTablets == 0 || result.AddedEntities == 0)
                     {
-                        BusyOverlay.Visibility = Visibility.Visible;
-                        OverlayProgressBar.IsIndeterminate = true;
-                        TxtOverlayTitle.Text = "Проверка системы координат планшета...";
-                        TxtOverlayDetail.Text = Path.GetFileName(dlg.FileNames[0]);
-                        try
-                        {
-                            var result = await Task.Run(() =>
-                                AdminTabletsEngine.LoadSingleTabletForProject(dlg.FileNames[0], _project, 250.0));
-                            RefreshAllViews();
-                            TxtStatus.Text = $"Одиночный планшет: найдено листов {result.MatchedTablets}, добавлено объектов {result.AddedEntities}. {AdminTabletsEngine.LastLoadDiagnostics}";
-                            if (result.MatchedTablets == 0)
-                                MessageBox.Show(
-                                    AdminTabletsEngine.LastLoadDiagnostics + "\n\nПланшет не импортирован, исходный файл и координаты проекта не изменены.",
-                                    "Не удалось безопасно сопоставить планшет",
-                                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                        }
-                        finally
-                        {
-                            BusyOverlay.Visibility = Visibility.Collapsed;
-                            OverlayProgressBar.IsIndeterminate = false;
-                        }
-                        return;
+                        MessageBox.Show(
+                            AdminTabletsEngine.LastLoadDiagnostics + "\n\nПланшет не добавлен: исходный файл и координаты проекта не изменены.",
+                            "Планшет не сопоставлен с активным объектом",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                 }
+                finally
+                {
+                    BusyOverlay.Visibility = Visibility.Collapsed;
+                    OverlayProgressBar.IsIndeterminate = false;
+                }
+                return;
             }
 
             await RunImportWithProgressAsync(dlg.FileNames, null);
