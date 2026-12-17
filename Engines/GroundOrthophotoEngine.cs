@@ -842,31 +842,71 @@ namespace ExpertNormCAD.Engines
             return unknown && log.Contains(option, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// If the saved setting points to a COLMAP batch wrapper, prefer the real CLI
+        /// beside it. Some wrappers append obsolete SiftExtraction.use_gpu flags that
+        /// cannot be overridden by arguments supplied by ExpertNormCAD.
+        /// </summary>
+        private static string ResolveColmapExecutable(string configuredPath)
+        {
+            string ext = Path.GetExtension(configuredPath);
+            if (!ext.Equals(".bat", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+                return configuredPath;
+
+            string dir = Path.GetDirectoryName(configuredPath) ?? Environment.CurrentDirectory;
+            string parent = Directory.GetParent(dir)?.FullName ?? dir;
+            string[] candidates =
+            {
+                Path.Combine(dir, "colmap.exe"),
+                Path.Combine(dir, "COLMAP.exe"),
+                Path.Combine(dir, "bin", "colmap.exe"),
+                Path.Combine(dir, "bin", "COLMAP.exe"),
+                Path.Combine(parent, "colmap.exe"),
+                Path.Combine(parent, "bin", "colmap.exe")
+            };
+
+            return candidates.FirstOrDefault(File.Exists) ?? configuredPath;
+        }
+
         private static (bool Ok, string Log) RunProcessSync(string exePath, string args)
         {
             if (_cancelRequested) return (false, "Остановлено.");
 
-            bool isBatch = Path.GetExtension(exePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
-                           Path.GetExtension(exePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
+            string actualExePath = ResolveColmapExecutable(exePath);
+            bool isBatch = Path.GetExtension(actualExePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                           Path.GetExtension(actualExePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
             var psi = isBatch
                 ? new ProcessStartInfo
                 {
                     FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
-                    Arguments = $"/d /s /c \"\"{exePath}\" {args}\"",
-                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
+                    Arguments = $"/d /s /c \"\"{actualExePath}\" {args}\"",
+                    WorkingDirectory = Path.GetDirectoryName(actualExePath) ?? Environment.CurrentDirectory,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true
                 }
-                : new ProcessStartInfo(exePath, args)
+                : new ProcessStartInfo(actualExePath, args)
                 {
-                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
+                    WorkingDirectory = Path.GetDirectoryName(actualExePath) ?? Environment.CurrentDirectory,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true
                 };
+
+            if (!isBatch)
+            {
+                string configuredDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+                string executableDir = Path.GetDirectoryName(actualExePath) ?? string.Empty;
+                string existingPath = psi.Environment["PATH"] ?? Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+                var prepend = new[] { executableDir, configuredDir }
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
+                psi.Environment["PATH"] = string.Join(Path.PathSeparator, prepend) +
+                    (string.IsNullOrWhiteSpace(existingPath) ? string.Empty : Path.PathSeparator + existingPath);
+            }
 
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
