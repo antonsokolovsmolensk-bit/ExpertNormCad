@@ -1894,11 +1894,15 @@ namespace ExpertNormCAD
                 var stats = await Task.Run(() =>
                 {
                     // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, обрезка по границе +75 м)
-                    if (AdminTabletsEngine.CurrentCatalog == null || AdminTabletsEngine.CurrentCatalog.Entries.Count == 0)
+                    var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
+                    if (indexedTabletFiles.Count > 0)
                     {
-                        var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
-                        if (indexedDxfs.Count > 0)
-                            AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, null);
+                        var indexedPaths = new HashSet<string>(indexedTabletFiles, StringComparer.OrdinalIgnoreCase);
+                        var catalogPaths = new HashSet<string>(
+                            AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath) ?? Enumerable.Empty<string>(),
+                            StringComparer.OrdinalIgnoreCase);
+                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths))
+                            AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
                     }
 
                     var tablets = AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
