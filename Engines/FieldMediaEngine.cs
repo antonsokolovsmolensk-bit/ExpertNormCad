@@ -1084,11 +1084,12 @@ namespace ExpertNormCAD.Engines
         private static bool IsLikelyUavPath(string path)
         {
             string low = (path ?? string.Empty).ToLowerInvariant();
+            var tokens = Regex.Split(low, @"[^\p{L}\p{N}]+");
             return low.Contains("dji") || low.Contains("autel") ||
                    low.Contains("geoscan") || low.Contains("геоскан") ||
                    low.Contains("бпла") || low.Contains("uav") || low.Contains("drone") ||
                    low.Contains("полет") || low.Contains("полёт") ||
-                   Regex.IsMatch(low, @"(^|[\\/_\\-. ])бла($|[\\/_\\-. ])", RegexOptions.IgnoreCase);
+                   tokens.Contains("бла");
         }
 
         private static bool LooksLikeFlightDataFile(string path)
