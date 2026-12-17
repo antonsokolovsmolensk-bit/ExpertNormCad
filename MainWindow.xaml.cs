@@ -7203,26 +7203,53 @@ private async Task LaunchScanMergeCADAsync()
 
         private async void BtnForceFullRescan_Click(object sender, RoutedEventArgs e)
         {
-            TxtStatus.Text = "⏳ Обновление индекса: проверка новых и изменённых папок/архивов (без очистки существующей базы)...";
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.IsIndeterminate = true;
+            TxtOverlayTitle.Text = "Индексация GoPro, БПЛА и планшетов...";
+            TxtOverlayDetail.Text = "Подготовка инкрементального обхода новых и изменённых папок";
+            TxtStatus.Text = "⏳ Индексация выполняется. Текущий этап отображается в окне процесса.";
 
-            // Кнопка «Индекс» — инкрементальное обновление. Полный сброс каталога допустим
-            // только отдельной явно названной командой восстановления, а не при штатном обновлении.
-            int cnt = await Task.Run(() =>
-                Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false));
-
-            Engines.TabletAndArchiveIndexEngine.InvalidateTabletBankCache();
-            var bank = Engines.TabletAndArchiveIndexEngine.AutoBuildUnifiedTabletBank(Engines.FieldMediaEngine.DatabaseSessions);
-            // Не включаем сетку и видимость планшетов автоматически.
-            TxtStatus.Text = $"✅ Индекс обновлён: {bank.Count} листов в банке, материалов в объекте: {cnt}.";
-
-            int addedTablets = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
-            if (addedTablets > 0)
+            try
             {
-                RefreshAllViews();
-                TxtStatus.Text += $" Подгружено планшетов по району: {addedTablets} шт.";
-            }
+                var progress = new Progress<(int Done, int Total, string FileName)>(p =>
+                {
+                    OverlayProgressBar.IsIndeterminate = false;
+                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                    OverlayProgressBar.Value = p.Done;
+                    TxtOverlayTitle.Text = $"Индексация: обработано {p.Done} из {p.Total}";
+                    TxtOverlayDetail.Text = p.FileName;
+                });
 
-            CadCanvas?.InvalidateVisual();
+                int cnt = await Task.Run(() =>
+                    Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, progress));
+
+                TxtOverlayTitle.Text = "Формирование каталога административных планшетов...";
+                TxtOverlayDetail.Text = "Чтение рамок DXF/DWG/MIF/TAB";
+                Engines.TabletAndArchiveIndexEngine.InvalidateTabletBankCache();
+                var bank = await Task.Run(() =>
+                    Engines.TabletAndArchiveIndexEngine.AutoBuildUnifiedTabletBank(Engines.FieldMediaEngine.DatabaseSessions));
+
+                TxtOverlayTitle.Text = "Загрузка материалов в текущий объект...";
+                TxtOverlayDetail.Text = "Пространственный отбор в прямоугольнике объекта +300 м";
+                int addedTablets = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
+                if (addedTablets > 0) RefreshAllViews();
+
+                TxtStatus.Text = $"Индексация завершена: {bank.Count} планшетов в каталоге, " +
+                                 $"{cnt} GPS-материалов в области объекта, подгружено планшетов: {addedTablets}.";
+                CadCanvas?.InvalidateVisual();
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка индексации: " + ex.Message;
+                DesignLog("Индексация: " + ex);
+                MessageBox.Show("Индексация завершилась с ошибкой:\n\n" + ex.Message,
+                    "Индексация ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
+            }
         }
 
         private void BtnExportGostCad_Click(object sender, RoutedEventArgs e)
