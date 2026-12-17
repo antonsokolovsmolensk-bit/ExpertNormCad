@@ -850,6 +850,89 @@ namespace ExpertNormCAD.Engines
             return toLoad.Count;
         }
 
+        /// <summary>
+        /// Возвращает документы, относящиеся к открытому объекту: документы уже загруженных
+        /// источников плюс документы из пространственно/именем подтверждённых полевых сессий.
+        /// Глобальный обход дисков не выполняется.
+        /// </summary>
+        public static List<string> GetIndexedProjectDocumentFiles(UnifiedProjectModel project)
+        {
+            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (project == null) return result.ToList();
+
+            static string NormalizeKey(string value) =>
+                new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddKeys(string value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return;
+                string stem = Path.GetFileNameWithoutExtension(value);
+                string whole = NormalizeKey(stem);
+                if (whole.Length >= 7 && whole.Any(char.IsLetter) &&
+                    whole is not "новыйпроект" and not "проектнаядокументация")
+                    keys.Add(whole);
+
+                foreach (string token in Regex.Split(stem.ToLowerInvariant(), @"[^\p{L}\p{N}]+"))
+                {
+                    string key = NormalizeKey(token);
+                    if (key.Length < 6) continue;
+                    if (key is "проект" or "рабочая" or "документы" or "документация" or "комплект" or "чертежи" or "топосъемка" or "топосъёмка")
+                        continue;
+                    if (key.Count(char.IsLetter) >= 6 || (key.Count(char.IsDigit) >= 4 && key.Length >= 6))
+                        keys.Add(key);
+                }
+            }
+
+            AddKeys(project.ProjectName);
+            foreach (var source in project.SourceFiles)
+            {
+                string ext = Path.GetExtension(source.FilePath).ToLowerInvariant();
+                if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt")
+                    if (File.Exists(source.FilePath)) result.Add(source.FilePath);
+                AddKeys(source.FileName);
+            }
+
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 250.0);
+            var mediaFolders = AllLoadedMedia
+                .Concat(LoadedWellVideos)
+                .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
+                .Select(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var session in DatabaseSessions)
+            {
+                if (string.IsNullOrWhiteSpace(session.FolderPath) || !Directory.Exists(session.FolderPath))
+                    continue;
+
+                string normalizedFolder = NormalizeKey(session.FolderPath);
+                bool nameMatch = keys.Any(key => normalizedFolder.Contains(key, StringComparison.OrdinalIgnoreCase));
+                bool mediaMatch = mediaFolders.Contains(session.FolderPath);
+                bool spatialMatch = hasArea &&
+                    double.IsFinite(session.CenterE) && double.IsFinite(session.CenterN) &&
+                    Math.Abs(session.CenterE) > 1000 && Math.Abs(session.CenterN) > 1000 &&
+                    session.CenterE >= minE && session.CenterE <= maxE &&
+                    session.CenterN >= minN && session.CenterN <= maxN;
+                if (!nameMatch && !mediaMatch && !spatialMatch) continue;
+
+                try
+                {
+                    foreach (string path in Directory.EnumerateFiles(session.FolderPath, "*.*", SearchOption.TopDirectoryOnly))
+                    {
+                        string ext = Path.GetExtension(path).ToLowerInvariant();
+                        if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt")
+                            result.Add(path);
+                    }
+                }
+                catch { }
+            }
+
+            return result.Where(File.Exists)
+                .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+        }
+
         private static (bool HasArea, double MinE, double MaxE, double MinN, double MaxN) GetProjectSearchWindow(UnifiedProjectModel project, double margin)
         {
             var pts = project.ProjectBoundaryPolygon.Count >= 3
