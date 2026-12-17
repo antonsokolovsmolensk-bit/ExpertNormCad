@@ -972,7 +972,8 @@ namespace ExpertNormCAD.Engines
             foreach (var source in project.SourceFiles)
             {
                 string ext = Path.GetExtension(source.FilePath).ToLowerInvariant();
-                if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt")
+                if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt" or
+                    ".log" or ".gpx" or ".csv" or ".kml" or ".kmz" or ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat")
                     if (File.Exists(source.FilePath)) result.Add(source.FilePath);
                 AddKeys(source.FileName);
             }
@@ -1005,7 +1006,8 @@ namespace ExpertNormCAD.Engines
                     foreach (string path in Directory.EnumerateFiles(session.FolderPath, "*.*", SearchOption.TopDirectoryOnly))
                     {
                         string ext = Path.GetExtension(path).ToLowerInvariant();
-                        if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt")
+                        if (ext is ".pdf" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".xlsm" or ".ppt" or ".pptx" or ".rtf" or ".txt" or
+                            ".log" or ".gpx" or ".csv" or ".kml" or ".kmz" or ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat")
                             result.Add(path);
                     }
                 }
