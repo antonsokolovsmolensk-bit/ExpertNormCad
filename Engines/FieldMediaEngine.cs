@@ -506,6 +506,7 @@ namespace ExpertNormCAD.Engines
             LoadedMedia.Clear();
             LoadedUnlocatedMedia.Clear();
             LoadedWellVideos.Clear();
+            // One consistent 300 m object buffer is used for GPS media and related document discovery.
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
 
             var candidateItems = new List<FieldMediaItem>();
