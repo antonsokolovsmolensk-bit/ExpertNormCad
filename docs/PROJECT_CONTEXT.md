@@ -2547,3 +2547,12 @@ Workflow `.github/workflows/windows-build.yml` переведён на один 
 - Сохранён старый порог координат проекта (>100 м) в `GetProjectSearchWindow`, но добавлены проверки finite и верхнего предела, чтобы sentinel-значения не создавали всемирный bbox.
 - В перечень полётных данных добавлен `.txt` для уже классифицированных flight/GNSS файлов (например, DJIFlightRecord); произвольные TXT-документы не включаются, если они не классифицированы как полётные/GNSS.
 - Дополнительные коммиты после первоначальной записи: `a157962f529021185e2cdf3baf3df4cc52b9b976` (восстановлен прежний порог координат окна) и `20a24479cb13d5d3cfc34b4abbee62574a0e784b`, `b3791cbcc190684fc4e5d1ba04984a63d000863a` (резервная GPS-выдача и TXT-журналы).
+
+
+### Состав контрольной поставки — фактическая правка workflow 17.12.2026
+
+- В `.github/workflows/windows-build.yml` удалены отдельные шаги restore/build/publish `ScanMergeCAD` и `LicenseIssuer`, а также их копирование в ZIP.
+- Архив теперь собирается только из `publish-standard` основного ExpertNormCAD, включая OpenMVS CPU-only runtime 2.4.0, который нужен основному GoPro workflow.
+- Проверка состава архива требует `ExpertNormCAD.exe`, OpenMVS CLI и инструкции; дополнительно падает, если внутри обнаружены пути/файлы с именами `ScanMergeCAD`, `LicenseIssuer` или `Paddle`.
+- Сборка ExpertNormCAD продолжает использовать `EnablePaddleOcr=false`; PaddleOCR не включается.
+- Workflow-коммит: `c35b8b1832f66b8ed83163761f2bb04fe3612ba1`. На момент записи PR-run `1451` и push-run `1450` находятся в очереди; пакет ещё не собран и не проверен.
