@@ -3371,14 +3371,11 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             // Фоновый проход только обновляет индекс и готовит снимок GPS-медиа.
             // Импорт CAD-файлов здесь не выполняется: он не относится к кнопке GoPro/БПЛА
             // и не должен менять коллекции проекта из фонового потока.
-            var res = await Task.Run(() =>
-            {
-                int photos = FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceRescan, prog);
-                return (photos, dxfs: 0);
-            });
+            int mediaCount = await Task.Run(() =>
+                FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceRescan, prog));
 
             ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Медиа",
-                $"+ GoPro/БПЛА: найдено фото/видео {res.photos}, DXF {res.dxfs}, время {scanWatch.Elapsed.TotalSeconds:F1} с");
+                $"+ GoPro/БПЛА: найдено GPS-фото/видео {mediaCount}, время {scanWatch.Elapsed.TotalSeconds:F1} с");
 
             TxtOverlayTitle.Text = "Загрузка найденных GoPro/БПЛА в проект...";
             TxtOverlayDetail.Text = "Импорт фотографий, видео и GPS-данных";
@@ -3416,7 +3413,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             RefreshPlaceDocumentsList(force: true);
 
-            TxtStatus.Text = $"Найдено по объекту: полевых DXF — {res.dxfs} шт., фото — {res.photos} кадров" +
+            TxtStatus.Text = $"Найдено в области объекта (+300 м): GPS-фото/видео — {mediaCount} кадров" +
                              (groundFrames > 0 ? $", панорам/кадров 360° — {groundFrames}" : "") +
                              ". (Чтобы пересканировать все диски заново — нажмите Shift + «+ GoPro/БПЛА»)";
         
