@@ -19,14 +19,22 @@ namespace ExpertNormCAD.Engines
     {
         public string FilePath { get; set; } = string.Empty;
         public string FileName { get; set; } = string.Empty;
+
+        // Исходная рамка DXF — неизменяемые координаты источника.
+        public double RawMinX { get; set; }
+        public double RawMinY { get; set; }
+        public double RawMaxX { get; set; }
+        public double RawMaxY { get; set; }
+
+        // Рассчитанная при индексации рамка отображения/поиска в МСК-25.
         public double MinX_Msk25 { get; set; }
         public double MinY_Msk25 { get; set; }
         public double MaxX_Msk25 { get; set; }
         public double MaxY_Msk25 { get; set; }
+
         public bool IsMskVladivostok { get; set; }
-        // New catalogs store source coordinates; CRS is selected against the active project bbox.
+        // Совместимость с проверками каталога: false означает, что Min/Max_Msk25 уже рассчитаны.
         public bool BoundsAreRawCoordinates { get; set; }
-        // Set per load after comparing native and transformed bbox overlap with the project.
         public bool UseMskVladivostokTransform { get; set; }
         public string CrsDecision { get; set; } = string.Empty;
     }
@@ -35,7 +43,7 @@ namespace ExpertNormCAD.Engines
     {
         // Increment when the tablet source CRS or coordinate-transition contract changes.
         // Old catalogs are rejected so the next index operation rebuilds raw source bounds.
-        public int CoordinateTransformVersion { get; set; } = 2;
+        public int CoordinateTransformVersion { get; set; } = 3;
         public string SourceCoordinateSystem { get; set; } = "МСК Владивосток";
         public string TargetCoordinateSystem { get; set; } = "МСК-25, первая зона";
         public string RootFolder { get; set; } = string.Empty;
@@ -53,6 +61,16 @@ namespace ExpertNormCAD.Engines
         public static TabletsCatalog? CurrentCatalog { get; private set; } = LoadCatalog();
         public static string LastLoadDiagnostics { get; private set; } = "Планшеты ещё не загружались.";
 
+        /// <summary>
+        /// Возвращает экранную позицию административного планшета в МСК-25.
+        /// Входные CAD-координаты/вершины не изменяются.
+        /// </summary>
+        public static (double X, double Y) TransformTabletCoordinatesForDisplay(double sourceX, double sourceY)
+        {
+            var p = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(sourceX, sourceY);
+            return (p.CadX, p.CadY);
+        }
+
         public static TabletsCatalog? LoadCatalog()
         {
             try
@@ -61,7 +79,7 @@ namespace ExpertNormCAD.Engines
                 {
                     var catalog = JsonSerializer.Deserialize<TabletsCatalog>(File.ReadAllText(CatalogPath, Encoding.UTF8));
                     if (catalog == null ||
-                        catalog.CoordinateTransformVersion != 2 ||
+                        catalog.CoordinateTransformVersion != 3 ||
                         !string.Equals(catalog.SourceCoordinateSystem, "МСК Владивосток", StringComparison.Ordinal) ||
                         !string.Equals(catalog.TargetCoordinateSystem, "МСК-25, первая зона", StringComparison.Ordinal))
                         return null;
@@ -94,36 +112,36 @@ namespace ExpertNormCAD.Engines
         }
 
         /// <summary>Индексация планшетов по готовому списку файлов (например, из единого индекса съёмок).</summary>
+        /// <summary>
+        /// Индексирует исходные рамки DXF и сразу рассчитывает отдельные рамки МСК-25.
+        /// Геометрия исходного файла при этом не переписывается.
+        /// </summary>
         public static TabletsCatalog BuildCatalogFromFiles(IReadOnlyList<string> files, IProgress<(int Done, int Total, string FileName)>? progress = null)
         {
-
             var bag = new ConcurrentBag<TabletIndexEntry>();
+            var errors = new ConcurrentBag<string>();
             int processed = 0;
+            int invalidBounds = 0;
 
-            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(2, Math.Max(1, Environment.ProcessorCount - 1)) }, file =>
+            Parallel.ForEach(files, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Min(2, Math.Max(1, Environment.ProcessorCount - 1))
+            }, file =>
             {
                 try
                 {
-                    var bbox = ExtractQuickBoundingBox(file);
-                    if (bbox.HasValue)
-                    {
-                        var (minX, minY, maxX, maxY) = bbox.Value;
-                        bag.Add(new TabletIndexEntry
-                        {
-                            FilePath = file,
-                            FileName = Path.GetFileName(file),
-                            MinX_Msk25 = minX,
-                            MinY_Msk25 = minY,
-                            MaxX_Msk25 = maxX,
-                            MaxY_Msk25 = maxY,
-                            // This catalog is built only from the administrative tablet source list.
-                            // Its CRS is declared by the source, not guessed from coordinate magnitudes.
-                            IsMskVladivostok = true,
-                            BoundsAreRawCoordinates = true
-                        });
-                    }
+                    var rawBounds = ExtractQuickBoundingBox(file);
+                    if (rawBounds.HasValue)
+                        bag.Add(CreateIndexEntry(file, rawBounds.Value));
+                    else
+                        Interlocked.Increment(ref invalidBounds);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Interlocked.Increment(ref invalidBounds);
+                    if (errors.Count < 20)
+                        errors.Add(Path.GetFileName(file) + ": " + ex.GetType().Name + ": " + ex.Message);
+                }
 
                 int cur = Interlocked.Increment(ref processed);
                 if (cur % 10 == 0 || cur == files.Count)
@@ -132,7 +150,7 @@ namespace ExpertNormCAD.Engines
 
             var catalog = new TabletsCatalog
             {
-                CoordinateTransformVersion = 2,
+                CoordinateTransformVersion = 3,
                 SourceCoordinateSystem = "МСК Владивосток",
                 TargetCoordinateSystem = "МСК-25, первая зона",
                 RootFolder = files.Count > 0 ? (Path.GetDirectoryName(files[0]) ?? string.Empty) : string.Empty,
@@ -140,7 +158,62 @@ namespace ExpertNormCAD.Engines
                 Entries = bag.OrderBy(e => e.FileName).ToList()
             };
             SaveCatalog(catalog);
+
+            LastLoadDiagnostics =
+                $"Индекс планшетов v3: файлов {files.Count}; зарегистрировано рамок {catalog.Entries.Count}; " +
+                $"непрочитанных/без координат {invalidBounds}; CRS источника МСК Владивосток; " +
+                $"целевая CRS МСК-25, первая зона; координаты рамок рассчитаны и сохранены при индексации." +
+                (errors.Count > 0 ? " Ошибки: " + string.Join(" | ", errors.Take(5)) : string.Empty);
+            try { SessionBlackBoxLogger.Log("Планшеты", LastLoadDiagnostics); } catch { }
             return catalog;
+        }
+
+        private static TabletIndexEntry CreateIndexEntry(
+            string file,
+            (double MinX, double MinY, double MaxX, double MaxY) rawBounds)
+        {
+            var targetBounds = TransformBoundsToMsk25(rawBounds);
+            return new TabletIndexEntry
+            {
+                FilePath = file,
+                FileName = Path.GetFileName(file),
+                RawMinX = rawBounds.MinX,
+                RawMinY = rawBounds.MinY,
+                RawMaxX = rawBounds.MaxX,
+                RawMaxY = rawBounds.MaxY,
+                MinX_Msk25 = targetBounds.MinX,
+                MinY_Msk25 = targetBounds.MinY,
+                MaxX_Msk25 = targetBounds.MaxX,
+                MaxY_Msk25 = targetBounds.MaxY,
+                IsMskVladivostok = true,
+                BoundsAreRawCoordinates = false,
+                UseMskVladivostokTransform = true,
+                CrsDecision = "Индекс v3: исходная рамка сохранена отдельно; рамка МСК-25 рассчитана при индексации."
+            };
+        }
+
+        private static (double MinX, double MinY, double MaxX, double MaxY) TransformBoundsToMsk25(
+            (double MinX, double MinY, double MaxX, double MaxY) rawBounds)
+        {
+            // 5×5 сетка по рамке сохраняет корректность даже при последующем
+            // расширении модели перехода за пределы простой линейной аффинной формы.
+            var samples = new List<(double E, double N)>(25);
+            for (int row = 0; row <= 4; row++)
+            {
+                double sourceY = rawBounds.MinY + (rawBounds.MaxY - rawBounds.MinY) * row / 4.0;
+                for (int column = 0; column <= 4; column++)
+                {
+                    double sourceX = rawBounds.MinX + (rawBounds.MaxX - rawBounds.MinX) * column / 4.0;
+                    var p = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(sourceX, sourceY);
+                    samples.Add((p.CadX, p.CadY));
+                }
+            }
+
+            return (
+                samples.Min(p => p.E),
+                samples.Min(p => p.N),
+                samples.Max(p => p.E),
+                samples.Max(p => p.N));
         }
 
         private static bool BboxIntersects(
@@ -268,24 +341,11 @@ namespace ExpertNormCAD.Engines
                 return (0, 0);
             }
 
-            var (minX, minY, maxX, maxY) = bounds.Value;
-            var entry = new TabletIndexEntry
-            {
-                FilePath = filePath,
-                FileName = Path.GetFileName(filePath),
-                MinX_Msk25 = minX,
-                MinY_Msk25 = minY,
-                MaxX_Msk25 = maxX,
-                MaxY_Msk25 = maxY,
-                // The explicit administrative-tablet action declares source CRS as MSK Vladivostok.
-                IsMskVladivostok = true,
-                BoundsAreRawCoordinates = true
-            };
-
+            var entry = CreateIndexEntry(filePath, bounds.Value);
             var previousCatalog = CurrentCatalog;
             CurrentCatalog = new TabletsCatalog
             {
-                CoordinateTransformVersion = 2,
+                CoordinateTransformVersion = 3,
                 SourceCoordinateSystem = "МСК Владивосток",
                 TargetCoordinateSystem = "МСК-25, первая зона",
                 RootFolder = Path.GetDirectoryName(filePath) ?? string.Empty,
@@ -294,7 +354,6 @@ namespace ExpertNormCAD.Engines
             };
             try
             {
-                // An explicitly opened tablet is an explicit request to include this source.
                 var existingSource = project.SourceFiles.FirstOrDefault(source =>
                     string.Equals(source.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
                 if (existingSource != null)
@@ -309,167 +368,200 @@ namespace ExpertNormCAD.Engines
         }
 
         public static (int MatchedTablets, int AddedEntities) LoadMatchingTabletsForProject(
-    UnifiedProjectModel project,
-    double bufferMeters = 250.0,
-    IProgress<(int Done, int Total, string FileName)>? progress = null)
+            UnifiedProjectModel project,
+            double bufferMeters = 250.0,
+            IProgress<(int Done, int Total, string FileName)>? progress = null)
         {
             if (CurrentCatalog == null || CurrentCatalog.Entries.Count == 0)
+            {
+                LastLoadDiagnostics = "Каталог планшетов v3 пуст: сначала выполните индексацию исходных DXF.";
                 return (0, 0);
+            }
 
             var projectEntities = project.CadEntities
-                .Where(e => !e.LayerName.StartsWith("[Планшет_Адм]") &&
+                .Where(e => e.IsVisible &&
+                            !e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) &&
                             !e.LayerName.Contains("ЕГРН", StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            int totalProjectPoints = projectEntities.Sum(e => e.Points.Count);
-            int pointStride = Math.Max(1, totalProjectPoints / 50000);
-            var projPts = new List<(double X, double Y)>(Math.Min(totalProjectPoints, 50000));
-            int pointIndex = 0;
-            foreach (var entity in projectEntities)
+
+            var projPts = new List<(double X, double Y)>();
+            bool hasExplicitBoundary = project.ProjectBoundaryPolygon.Count >= 3;
+            if (hasExplicitBoundary)
             {
-                foreach (var point in entity.Points)
+                projPts.AddRange(project.ProjectBoundaryPolygon.Where(p =>
+                    double.IsFinite(p.X) && double.IsFinite(p.Y) &&
+                    Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100 &&
+                    Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000));
+            }
+            else
+            {
+                int totalProjectPoints = projectEntities.Sum(e => e.Points.Count);
+                int pointStride = Math.Max(1, totalProjectPoints / 50000);
+                int pointIndex = 0;
+                foreach (var entity in projectEntities)
                 {
-                    if (pointIndex++ % pointStride != 0) continue;
-                    if (Math.Abs(point.X) > 100 || Math.Abs(point.Y) > 100)
+                    foreach (var point in entity.Points)
+                    {
+                        if (pointIndex++ % pointStride != 0) continue;
+                        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y)) continue;
+                        if (Math.Abs(point.X) <= 100 || Math.Abs(point.Y) <= 100 ||
+                            Math.Abs(point.X) > 20_000_000 || Math.Abs(point.Y) > 20_000_000)
+                            continue;
                         projPts.Add(point);
+                    }
                 }
             }
 
             if (projPts.Count < 2)
             {
-                LastLoadDiagnostics = "В активном проекте недостаточно координат для определения области планшета (нужно не менее двух точек с XY).";
+                LastLoadDiagnostics = "Поиск планшетов остановлен: нет надёжной видимой геометрии объекта или явной границы.";
+                try { SessionBlackBoxLogger.Log("Планшеты", LastLoadDiagnostics); } catch { }
                 return (0, 0);
             }
 
-            // Берём 5% и 95% перцентили, чтобы случайные точки-выбросы не раздували зону поиска на весь край
             var xs = projPts.Select(p => p.X).OrderBy(x => x).ToList();
             var ys = projPts.Select(p => p.Y).OrderBy(y => y).ToList();
-            int iLow = Math.Max(0, (int)(xs.Count * 0.05));
-            int iHigh = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
+            double pMinX, pMaxX, pMinY, pMaxY;
+            if (hasExplicitBoundary)
+            {
+                pMinX = xs.Min() - bufferMeters;
+                pMaxX = xs.Max() + bufferMeters;
+                pMinY = ys.Min() - bufferMeters;
+                pMaxY = ys.Max() + bufferMeters;
+            }
+            else
+            {
+                // На проектах без явной границы используем устойчивый диапазон видимых
+                // точек и предельный радиус 1500 м, чтобы единичные выбросы не втягивали
+                // удалённые листы из других районов.
+                int iLow = Math.Max(0, (int)(xs.Count * 0.05));
+                int iHigh = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
+                double cx = (xs[iLow] + xs[iHigh]) * 0.5;
+                double cy = (ys[iLow] + ys[iHigh]) * 0.5;
+                pMinX = Math.Max(xs[iLow] - bufferMeters, cx - 1500.0);
+                pMaxX = Math.Min(xs[iHigh] + bufferMeters, cx + 1500.0);
+                pMinY = Math.Max(ys[iLow] - bufferMeters, cy - 1500.0);
+                pMaxY = Math.Min(ys[iHigh] + bufferMeters, cy + 1500.0);
+            }
 
-            double cx = (xs[iLow] + xs[iHigh]) * 0.5;
-            double cy = (ys[iLow] + ys[iHigh]) * 0.5;
-
-            // Ограничиваем максимальный радиус поиска 1500 м от центра объекта
-            double pMinX = Math.Max(xs[iLow] - bufferMeters, cx - 1500.0);
-            double pMaxX = Math.Min(xs[iHigh] + bufferMeters, cx + 1500.0);
-            double pMinY = Math.Max(ys[iLow] - bufferMeters, cy - 1500.0);
-            double pMaxY = Math.Min(ys[iHigh] + bufferMeters, cy + 1500.0);
-
+            var projectBounds = (MinX: pMinX, MinY: pMinY, MaxX: pMaxX, MaxY: pMaxY);
             var matched = new List<TabletIndexEntry>();
             var noMatchDiagnostics = new List<string>();
+
             foreach (var tab in CurrentCatalog.Entries)
             {
-                double rawMinX = tab.MinX_Msk25, rawMinY = tab.MinY_Msk25;
-                double rawMaxX = tab.MaxX_Msk25, rawMaxY = tab.MaxY_Msk25;
-
-                // Старые каталоги сохраняли уже преобразованный bbox. Перечитываем
-                // исходную рамку файла, чтобы сравнить обе CRS в одной системе.
-                if (!tab.BoundsAreRawCoordinates)
+                if (!tab.IsMskVladivostok ||
+                    !double.IsFinite(tab.MinX_Msk25) || !double.IsFinite(tab.MinY_Msk25) ||
+                    !double.IsFinite(tab.MaxX_Msk25) || !double.IsFinite(tab.MaxY_Msk25) ||
+                    tab.MinX_Msk25 > tab.MaxX_Msk25 || tab.MinY_Msk25 > tab.MaxY_Msk25)
                 {
-                    string? sourcePath = ResolveActualTabletPath(tab.FilePath);
-                    if (string.IsNullOrEmpty(sourcePath)) continue;
-                    var rawBounds = ExtractQuickBoundingBox(sourcePath);
-                    if (!rawBounds.HasValue) continue;
-                    (rawMinX, rawMinY, rawMaxX, rawMaxY) = rawBounds.Value;
-                }
-
-                bool useTransform = false;
-                var nativeBounds = (MinX: rawMinX, MinY: rawMinY, MaxX: rawMaxX, MaxY: rawMaxY);
-                var chosenBounds = nativeBounds;
-
-                tab.CrsDecision = $"Исходная рамка X=[{rawMinX:F3}..{rawMaxX:F3}], Y=[{rawMinY:F3}..{rawMaxY:F3}].";
-                // IsMskVladivostok is an explicit source-CRS declaration in the administrative
-                // tablet catalog. Never override a known CRS by comparing bbox intersections:
-                // both frames can overlap a project while only the transformed one is valid.
-                if (tab.IsMskVladivostok)
-                {
-                    // Sample the complete sheet perimeter and interior. This remains safe if
-                    // the transition later gains a non-linear component.
-                    var transformedSamples = new List<(double CadX, double CadY)>(25);
-                    for (int row = 0; row <= 4; row++)
-                    {
-                        double sourceY = rawMinY + (rawMaxY - rawMinY) * row / 4.0;
-                        for (int column = 0; column <= 4; column++)
-                        {
-                            double sourceX = rawMinX + (rawMaxX - rawMinX) * column / 4.0;
-                            transformedSamples.Add(
-                                GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(sourceX, sourceY));
-                        }
-                    }
-                    var transformedBounds = (
-                        MinX: transformedSamples.Min(p => p.CadX), MinY: transformedSamples.Min(p => p.CadY),
-                        MaxX: transformedSamples.Max(p => p.CadX), MaxY: transformedSamples.Max(p => p.CadY));
-
-                    chosenBounds = transformedBounds;
-                    useTransform = true;
-                    tab.CrsDecision += $" CRS источника явно задана как МСК Владивосток; без эвристики выбрано обязательное преобразование в МСК-25. Рамка после преобразования E=[{transformedBounds.MinX:F3}..{transformedBounds.MaxX:F3}], N=[{transformedBounds.MinY:F3}..{transformedBounds.MaxY:F3}].";
-                }
-                else
-                {
-                    tab.CrsDecision += " CRS источника не помечена как МСК Владивосток; исходные координаты оставлены без автоматического преобразования.";
-                }
-
-                if (!BboxIntersects(chosenBounds, (pMinX, pMinY, pMaxX, pMaxY)))
-                {
-                    noMatchDiagnostics.Add(tab.FileName + ": " + tab.CrsDecision);
+                    noMatchDiagnostics.Add(tab.FileName + ": в каталоге отсутствует корректная целевая рамка МСК-25.");
                     continue;
                 }
 
-                tab.UseMskVladivostokTransform = useTransform;
-                matched.Add(tab);
+                var targetBounds = (
+                    MinX: tab.MinX_Msk25,
+                    MinY: tab.MinY_Msk25,
+                    MaxX: tab.MaxX_Msk25,
+                    MaxY: tab.MaxY_Msk25);
+
+                tab.UseMskVladivostokTransform = true;
+                tab.CrsDecision =
+                    $"Источник МСК Владивосток; исходная рамка E/N=[{tab.RawMinX:F3}..{tab.RawMaxX:F3}]×[{tab.RawMinY:F3}..{tab.RawMaxY:F3}]; " +
+                    $"сохранённая рамка отображения МСК-25 E/N=[{targetBounds.MinX:F3}..{targetBounds.MaxX:F3}]×[{targetBounds.MinY:F3}..{targetBounds.MaxY:F3}].";
+
+                if (BboxIntersects(targetBounds, projectBounds))
+                    matched.Add(tab);
+                else
+                    noMatchDiagnostics.Add(tab.FileName + ": " + tab.CrsDecision);
             }
 
-            // Не обрезаем найденный комплект произвольным лимитом: загружаются все листы,
-            // чьи исходная или преобразованная рамки действительно пересекают активный объект.
             if (matched.Count == 0)
             {
-                LastLoadDiagnostics = "Совпадающих планшетов нет: ни исходная, ни альтернативная CRS-рамка не пересеклась с рамкой проекта. " +
+                LastLoadDiagnostics =
+                    $"Совпадающих планшетов нет. Окно объекта МСК-25: E=[{pMinX:F3}..{pMaxX:F3}], N=[{pMinY:F3}..{pMaxY:F3}], " +
+                    $"буфер {bufferMeters:F0} м; каталог v3 содержит {CurrentCatalog.Entries.Count} листов. " +
                     string.Join(" | ", noMatchDiagnostics.Take(5));
+                try { SessionBlackBoxLogger.Log("Планшеты", LastLoadDiagnostics); } catch { }
                 return (0, 0);
             }
 
-            int totalAdded = 0, totalLabelsAdded = 0, missingPaths = 0, importErrors = 0, emptyImports = 0;
-            int transformedSheets = matched.Count(t => t.UseMskVladivostokTransform);
+            int totalAdded = 0, totalLabelsAdded = 0, reusedEntities = 0;
+            int missingPaths = 0, importErrors = 0, emptyImports = 0;
             var errorSamples = new List<string>();
+            const string displayMarker = "TabletDisplayTransform=MSK-Vladivostok-to-MSK25-v1";
 
             for (int idx = 0; idx < matched.Count; idx++)
             {
                 var tab = matched[idx];
                 progress?.Report((idx + 1, matched.Count, tab.FileName));
-                // Диск мог сменить букву (F:\ → D:\ / E:\) — ищем актуальный путь
                 string? actualPath = ResolveActualTabletPath(tab.FilePath);
-                if (string.IsNullOrEmpty(actualPath)) { missingPaths++; continue; }
+                if (string.IsNullOrEmpty(actualPath))
+                {
+                    missingPaths++;
+                    continue;
+                }
 
                 try
                 {
-                    // Replace any earlier import of this exact file, including an accidental
-                    // raw-coordinate import made before the source CRS was applied.
+                    var tabletSource = project.SourceFiles.FirstOrDefault(source =>
+                        string.Equals(source.FileName, tab.FileName, StringComparison.OrdinalIgnoreCase));
+
+                    int existingEntities = project.CadEntities.Count(e =>
+                        string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                        e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase));
+                    int existingLabels = project.TextLabels.Count(label =>
+                        string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                        label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase));
+
+                    if (tabletSource != null &&
+                        tabletSource.Summary.Contains(displayMarker, StringComparison.Ordinal) &&
+                        existingEntities + existingLabels > 0)
+                    {
+                        tabletSource.IsIncluded = true;
+                        foreach (var ent in project.CadEntities.Where(e =>
+                            string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                            e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
+                            ent.IsVisible = true;
+                        foreach (var label in project.TextLabels.Where(label =>
+                            string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                            label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
+                            label.IsVisible = true;
+
+                        reusedEntities += existingEntities + existingLabels;
+                        continue;
+                    }
+
+                    // Удаляем только ранее подключённую копию планшета. Не трогаем
+                    // обычный проектный DXF с совпадающим именем файла.
+                    bool sourceWasTablet = tabletSource != null &&
+                        (string.Equals(tabletSource.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase) ||
+                         tabletSource.Summary.Contains("планшет", StringComparison.OrdinalIgnoreCase));
                     project.CadEntities.RemoveAll(e =>
-                        string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                        (e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) || sourceWasTablet));
                     project.TextLabels.RemoveAll(label =>
-                        string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
+                        (label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) || sourceWasTablet));
+
                     var tempModel = new UnifiedProjectModel();
                     UniversalFileImporter.ImportFiles(new[] { actualPath }, tempModel);
-                    if (tempModel.CadEntities.Count == 0 && tempModel.TextLabels.Count == 0) emptyImports++;
+                    if (tempModel.CadEntities.Count == 0 && tempModel.TextLabels.Count == 0)
+                    {
+                        emptyImports++;
+                        continue;
+                    }
 
-                    // Каждый планшет регистрируется отдельным источником проекта.
-                    // Это даёт штатный переключатель включения/выключения именно этого файла в LstSources.
-                    string tabletFileName = Path.GetFileName(actualPath);
-                    var tabletSource = project.SourceFiles.FirstOrDefault(s =>
-                        string.Equals(s.FileName, tabletFileName, StringComparison.OrdinalIgnoreCase));
                     if (tabletSource == null)
                     {
                         var fi = new FileInfo(actualPath);
                         tabletSource = new LoadedSourceFile
                         {
                             FilePath = actualPath,
-                            FileName = tabletFileName,
+                            FileName = Path.GetFileName(actualPath),
                             FormatType = Path.GetExtension(actualPath).TrimStart('.').ToUpperInvariant(),
                             DetectedDiscipline = "Планшет",
                             LoadedAt = DateTime.Now,
-                            Summary = "Планшет административной топоосновы. " + tab.CrsDecision,
-                            // Автоматически найденный лист сразу доступен на основном холсте аудита.
-                            // Пользователь по-прежнему может выключить каждый источник отдельно.
                             IsIncluded = true,
                             FileSizeBytes = fi.Exists ? fi.Length : 0,
                             LastWriteTimeUtc = fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue
@@ -479,57 +571,30 @@ namespace ExpertNormCAD.Engines
                     else
                     {
                         tabletSource.FilePath = actualPath;
-                        // Повторно найденный планшет тоже должен сразу отображаться в аудите.
                         tabletSource.IsIncluded = true;
                         tabletSource.DetectedDiscipline = "Планшет";
-                        tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
                     }
+
+                    tabletSource.Summary =
+                        "Планшет административной топоосновы. " + displayMarker +
+                        "; исходные DXF X/Y/Z и атрибуты сохранены; отдельное преобразование применяется только при отображении. " +
+                        tab.CrsDecision;
 
                     foreach (var ent in tempModel.CadEntities)
                     {
-                        var clippedPts = new List<(double X, double Y)>();
-                        var clippedZ = new List<double>();
-                        for (int i = 0; i < ent.Points.Count; i++)
-                        {
-                            double px = ent.Points[i].X;
-                            double py = ent.Points[i].Y;
-                            if (tab.UseMskVladivostokTransform)
-                                (px, py) = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(px, py);
-
-                            clippedPts.Add((px, py));
-                            clippedZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
-                        }
-
-                        // The sheet frame was already matched against the project window above.
-                        // Import every entity from a matched sheet; filtering individual entities by
-                        // the project's tiny geometry bbox hides most/all of the administrative map.
-                        if (clippedPts.Count > 0)
-                        {
-                            ent.Points.Clear();
-                            ent.Points.AddRange(clippedPts);
-                            ent.PointZ.Clear();
-                            ent.PointZ.AddRange(clippedZ);
-                            ent.LayerName = $"[Планшет_Адм] {ent.LayerName}";
-                            ent.SourceFileName = tabletSource.FileName;
-                            ent.IsVisible = tabletSource.IsIncluded;
-                            project.CadEntities.Add(ent);
-                            totalAdded++;
-                        }
+                        if (ent.Points.Count == 0) continue;
+                        ent.LayerName = $"[Планшет_Адм] {ent.LayerName}";
+                        ent.SourceFileName = tabletSource.FileName;
+                        ent.IsVisible = true;
+                        project.CadEntities.Add(ent);
+                        totalAdded++;
                     }
 
-                    // Tablet labels belong to the same source CRS and must receive the same
-                    // one-time geodetic transformation as the linework.
                     foreach (var label in tempModel.TextLabels)
                     {
-                        if (tab.UseMskVladivostokTransform)
-                        {
-                            var (labelE, labelN) = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(label.X, label.Y);
-                            label.X = labelE;
-                            label.Y = labelN;
-                        }
                         label.LayerName = $"[Планшет_Адм] {label.LayerName}";
                         label.SourceFile = tabletSource.FileName;
-                        label.IsVisible = tabletSource.IsIncluded;
+                        label.IsVisible = true;
                         project.TextLabels.Add(label);
                         totalLabelsAdded++;
                     }
@@ -542,21 +607,24 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            if (totalAdded > 0 || totalLabelsAdded > 0 || reusedEntities > 0)
+            {
+                project.RebuildLayerStatesFromEntities();
+                foreach (var layer in project.LayerStates.Where(layer =>
+                    layer.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
+                    layer.IsVisible = true;
+            }
+
             LastLoadDiagnostics =
-                $"Планшеты: совпало листов {matched.Count}; добавлено сущностей {totalAdded}; подписей {totalLabelsAdded}; " +
-                $"выбрано с преобразованием МСК Владивосток→МСК-25 {transformedSheets}; " +
+                $"Планшеты: совпало листов {matched.Count}; новых сущностей {totalAdded}; новых подписей {totalLabelsAdded}; " +
+                $"повторно использовано без переимпорта {reusedEntities}; доступно для отображения {totalAdded + totalLabelsAdded + reusedEntities}; " +
+                $"источник МСК Владивосток → рамки МСК-25 зарегистрированы при индексации; геометрия DXF не изменялась; " +
                 $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}. " +
-                string.Join(" | ", matched.Select(t => t.FileName + ": " + t.CrsDecision)) +
+                string.Join(" | ", matched.Select(tab => tab.FileName + ": " + tab.CrsDecision)) +
                 (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
             try { SessionBlackBoxLogger.Log("Планшеты", LastLoadDiagnostics); } catch { }
 
-            // Newly imported tablet entities introduce new [Планшет_Адм] layers.
-            // Rebuild layer state immediately; otherwise source checkboxes can be enabled while
-            // the renderer has no corresponding layer entries and the geometry stays invisible.
-            if (totalAdded > 0 || totalLabelsAdded > 0)
-                project.RebuildLayerStatesFromEntities();
-
-            return (matched.Count, totalAdded + totalLabelsAdded);
+            return (matched.Count, totalAdded + totalLabelsAdded + reusedEntities);
         }
     }
 }

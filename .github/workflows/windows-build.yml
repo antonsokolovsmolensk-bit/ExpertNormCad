@@ -109,6 +109,17 @@ jobs:
           Copy-Item "docs/PROJECT_CONTEXT.md" "publish-standard/PROJECT_CONTEXT.txt"
           Copy-Item "packaging/Run-ExpertNormCAD.bat" "publish-standard/Запустить ExpertNormCAD.bat"
           Copy-Item "packaging/START_HERE_RU.txt" "publish-standard/НАЧАТЬ_ЗДЕСЬ.txt"
+          # Include the reviewed program overview video in the same distributable ZIP.
+          # Never generate or substitute a placeholder when the real-screen recording is absent.
+          $overviewVideo = "Media/ExpertNormCAD_Overview.mp4"
+          if (Test-Path $overviewVideo) {
+            New-Item -ItemType Directory -Force -Path "publish-standard/Media" | Out-Null
+            Copy-Item $overviewVideo "publish-standard/Media/ExpertNormCAD_Overview.mp4" -Force
+            Write-Host "Included program overview video in the ExpertNormCAD package."
+          }
+          else {
+            Write-Warning "Overview video is not yet present. The package will not contain a placeholder video."
+          }
           $openMvsTarget = "publish-standard/OpenMVS/bin"
           New-Item -ItemType Directory -Force -Path $openMvsTarget | Out-Null
           Get-ChildItem -LiteralPath $env:OPENMVS_BIN_DIR -Force | Copy-Item -Destination $openMvsTarget -Recurse -Force

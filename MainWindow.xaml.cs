@@ -1764,75 +1764,89 @@ namespace ExpertNormCAD
         private async void BtnLoadAdminTablets_Click(object sender, RoutedEventArgs e)
         {
             bool forceReindex = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
-            if (AdminTabletsEngine.CurrentCatalog == null || AdminTabletsEngine.CurrentCatalog.Entries.Count == 0 || forceReindex)
+            var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
+            var indexedPaths = new HashSet<string>(indexedDxfs, StringComparer.OrdinalIgnoreCase);
+            var catalogPaths = new HashSet<string>(
+                AdminTabletsEngine.CurrentCatalog?.Entries.Select(entry => entry.FilePath) ?? Enumerable.Empty<string>(),
+                StringComparer.OrdinalIgnoreCase);
+            bool needsIndex = forceReindex || AdminTabletsEngine.CurrentCatalog == null ||
+                              AdminTabletsEngine.CurrentCatalog.Entries.Count == 0 ||
+                              AdminTabletsEngine.CurrentCatalog.CoordinateTransformVersion != 3 ||
+                              (indexedPaths.Count > 0 && !indexedPaths.SetEquals(catalogPaths)) ||
+                              (AdminTabletsEngine.CurrentCatalog?.Entries.Any(entry =>
+                                  !entry.IsMskVladivostok || entry.BoundsAreRawCoordinates) == true);
+
+            if (needsIndex && indexedDxfs.Count > 0)
             {
-                // Индексируем административные планшеты один раз, затем используем только CRS-aware загрузчик.
-                var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
-                if (indexedDxfs.Count > 0)
+                var progressIdx = new Progress<(int Done, int Total, string FileName)>(p =>
                 {
-                    var progressIdx = new Progress<(int Done, int Total, string FileName)>(p =>
-                    {
-                        OverlayProgressBar.IsIndeterminate = false;
-                        OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                        OverlayProgressBar.Value = p.Done;
-                        TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
-                        TxtOverlayDetail.Text = p.FileName;
-                    });
-                    BusyOverlay.Visibility = Visibility.Visible;
-                    try
-                    {
-                        TxtOverlayTitle.Text = "Индексация административных планшетов...";
-                        TxtOverlayDetail.Text = "Чтение рамок из готового индекса; без повторного импорта исходных DXF.";
-                        var catIdx = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx));
-                        TxtStatus.Text = $"Каталог планшетов обновлён: {catIdx.Entries.Count} листов.";
-                    }
-                    finally { BusyOverlay.Visibility = Visibility.Collapsed; }
-                }
-                else
+                    OverlayProgressBar.IsIndeterminate = false;
+                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                    OverlayProgressBar.Value = p.Done;
+                    TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
+                    TxtOverlayDetail.Text = p.FileName;
+                });
+                BusyOverlay.Visibility = Visibility.Visible;
+                try
                 {
-                    var dlg = new OpenFolderDialog { Title = "Укажите общую папку с дежурными планшетами Администрации (М 1:500, МСК Владивосток)" };
-                    if (dlg.ShowDialog() != true) return;
-                    var progress = new Progress<(int Done, int Total, string FileName)>(p =>
-                    {
-                        OverlayProgressBar.IsIndeterminate = false;
-                        OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                        OverlayProgressBar.Value = p.Done;
-                        TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
-                        TxtOverlayDetail.Text = p.FileName;
-                    });
-                    BusyOverlay.Visibility = Visibility.Visible;
-                    try
-                    {
-                        TxtOverlayTitle.Text = "Индексация базы планшетов Администрации...";
-                        TxtOverlayDetail.Text = "Сканирование координатных рамок (МСК Владивосток → МСК-25)...";
-                        var cat = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress));
-                        TxtStatus.Text = $"Проиндексировано планшетов в каталоге: {cat.Entries.Count} шт.";
-                    }
-                    finally { BusyOverlay.Visibility = Visibility.Collapsed; }
+                    TxtOverlayTitle.Text = "Индексация планшетов и регистрация координат...";
+                    TxtOverlayDetail.Text = "Исходные рамки DXF сохраняются отдельно; рамки МСК-25 рассчитываются и записываются в каталог v3.";
+                    var catalog = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx));
+                    TxtStatus.Text = $"Каталог планшетов v3: зарегистрировано координатных рамок {catalog.Entries.Count} из {indexedDxfs.Count}. {AdminTabletsEngine.LastLoadDiagnostics}";
                 }
+                finally { BusyOverlay.Visibility = Visibility.Collapsed; }
             }
+            else if (needsIndex)
+            {
+                var dlg = new OpenFolderDialog
+                {
+                    Title = "Укажите общую папку с дежурными планшетами Администрации (МСК Владивосток)"
+                };
+                if (dlg.ShowDialog() != true) return;
+                var progress = new Progress<(int Done, int Total, string FileName)>(p =>
+                {
+                    OverlayProgressBar.IsIndeterminate = false;
+                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                    OverlayProgressBar.Value = p.Done;
+                    TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
+                    TxtOverlayDetail.Text = p.FileName;
+                });
+                BusyOverlay.Visibility = Visibility.Visible;
+                try
+                {
+                    TxtOverlayTitle.Text = "Индексация базы планшетов и регистрация координат...";
+                    TxtOverlayDetail.Text = "МСК Владивосток → рамки МСК-25; исходная геометрия не изменяется.";
+                    var catalog = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress));
+                    TxtStatus.Text = $"Каталог планшетов v3: зарегистрировано координатных рамок {catalog.Entries.Count}. {AdminTabletsEngine.LastLoadDiagnostics}";
+                }
+                finally { BusyOverlay.Visibility = Visibility.Collapsed; }
+            }
+
             if (_project.CadEntities.Count == 0)
             {
                 MessageBox.Show("Сначала загрузите чертёж вашего объекта, чтобы программа выбрала нужные планшеты.", "Каталог планшетов готов");
                 return;
             }
+
             BusyOverlay.Visibility = Visibility.Visible;
             OverlayProgressBar.IsIndeterminate = false;
             TxtOverlayTitle.Text = "Подбор планшетов под границы объекта...";
-            TxtOverlayDetail.Text = "Единый CRS-aware проход; ограничение окна проекта и преобразование МСК Владивосток → МСК-25.";
+            TxtOverlayDetail.Text = "Поиск по сохранённым рамкам МСК-25; импорт исходных вершин без изменения координат.";
             var matchProgress = new Progress<(int Done, int Total, string FileName)>(p =>
             {
                 OverlayProgressBar.Maximum = Math.Max(1, p.Total);
                 OverlayProgressBar.Value = p.Done;
-                TxtOverlayTitle.Text = $"Загрузка планшета: {p.Done} из {p.Total}";
+                TxtOverlayTitle.Text = $"Проверка планшета: {p.Done} из {p.Total}";
                 TxtOverlayDetail.Text = p.FileName;
             });
             try
             {
                 var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 300.0, matchProgress));
-                if (res.AddedEntities > 0 && ChkShowAdminTablets != null) ChkShowAdminTablets.IsChecked = true;
+                if (res.MatchedTablets > 0 && res.AddedEntities > 0 && ChkShowAdminTablets != null)
+                    ChkShowAdminTablets.IsChecked = true;
                 RefreshAllViews();
-                TxtStatus.Text = $"Из {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено: {res.MatchedTablets} листов ({res.AddedEntities} объектов/подписей). " + AdminTabletsEngine.LastLoadDiagnostics;
+                CadCanvas?.InvalidateVisual();
+                TxtStatus.Text = $"Из каталога {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено {res.MatchedTablets}; доступно объектов/подписей {res.AddedEntities}. {AdminTabletsEngine.LastLoadDiagnostics}";
             }
             finally { BusyOverlay.Visibility = Visibility.Collapsed; }
         }
@@ -1999,7 +2013,7 @@ namespace ExpertNormCAD
                         var catalogPaths = new HashSet<string>(
                             AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath) ?? Enumerable.Empty<string>(),
                             StringComparer.OrdinalIgnoreCase);
-                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) || AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || !e.BoundsAreRawCoordinates))
+                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) || AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
                             AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
                     }
 
@@ -2026,11 +2040,13 @@ namespace ExpertNormCAD
                         if (!string.IsNullOrWhiteSpace(dir)) matchedGroundFolders.Add(dir);
                     }
 
-                    int totalCadPoints = _project.CadEntities.Sum(e => e.Points.Count);
+                    var mediaExtentEntities = _project.CadEntities.Where(entity =>
+                        entity.IsVisible && !entity.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)).ToList();
+                    int totalCadPoints = mediaExtentEntities.Sum(entity => entity.Points.Count);
                     int sampleStride = Math.Max(1, totalCadPoints / 20000);
                     var projectMediaPoints = new List<(double X, double Y)>(Math.Min(totalCadPoints, 20000));
                     int sampledCadPointIndex = 0;
-                    foreach (var entity in _project.CadEntities)
+                    foreach (var entity in mediaExtentEntities)
                     {
                         foreach (var point in entity.Points)
                         {
@@ -2099,7 +2115,7 @@ namespace ExpertNormCAD
 
                 if (stats.Tablets > 0 || stats.Media > 0 || stats.Panos > 0 || stats.Wells > 0 || stats.ArchivedDxf > 0)
                 {
-                    TxtStatus.Text = $"Автоподхват по границе (+75 м): планшетов {stats.Tablets} листов, " +
+                    TxtStatus.Text = $"Автоподхват по границе (+300 м): планшетов {stats.Tablets} листов, " +
                                      $"БПЛА/GoPro {stats.Media}, панорам 360° {stats.Panos}, колодцев {stats.Wells}, " +
                                      $"архивных DXF {stats.ArchivedDxf}.";
                 }
@@ -7206,8 +7222,8 @@ private async Task LaunchScanMergeCADAsync()
         {
             BusyOverlay.Visibility = Visibility.Visible;
             OverlayProgressBar.IsIndeterminate = true;
-            TxtOverlayTitle.Text = "Индексация GoPro, БПЛА и планшетов...";
-            TxtOverlayDetail.Text = "Подготовка инкрементального обхода новых и изменённых папок";
+            TxtOverlayTitle.Text = "Индексация GoPro, БПЛА и наземной съёмки...";
+            TxtOverlayDetail.Text = "Инкрементальное обновление медиаиндекса; планшеты загружаются отдельной командой «+ Планшеты».";
             TxtStatus.Text = "⏳ Индексация выполняется. Текущий этап отображается в окне процесса.";
 
             try
@@ -7224,19 +7240,7 @@ private async Task LaunchScanMergeCADAsync()
                 int cnt = await Task.Run(() =>
                     Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, progress));
 
-                TxtOverlayTitle.Text = "Поиск планшетов в районе объекта...";
-                TxtOverlayDetail.Text = "Проверка рамок DXF/DWG в прямоугольнике объекта +300 м";
-                var tabletFiles = await Task.Run(() =>
-                    Engines.TabletAndArchiveIndexEngine.FindMatchingTabletsIncludingArchives(
-                        _project, 300.0, progress));
-
-                TxtOverlayTitle.Text = "Загрузка найденных планшетов...";
-                TxtOverlayDetail.Text = $"Подготовлено к импорту: {tabletFiles.Count}; импорт выполняется ограниченной пачкой";
-                int addedTablets = Engines.TabletAndArchiveIndexEngine.ImportMatchingTablets(_project, tabletFiles);
-                if (addedTablets > 0) RefreshAllViews();
-
-                TxtStatus.Text = $"Индексация завершена: {cnt} GPS-материалов в области объекта, " +
-                                 $"найдено и подгружено планшетов: {addedTablets}.";
+                TxtStatus.Text = $"Индекс медиа обновлён: {cnt} GPS-материалов в области объекта. Планшеты не сканируются и не импортируются этой командой; для них предназначена отдельная кнопка «+ Планшеты».";
                 CadCanvas?.InvalidateVisual();
             }
             catch (Exception ex)
@@ -10809,6 +10813,15 @@ private async Task LaunchScanMergeCADAsync()
             if (ent.NetworkType.Contains("связи")) return 0.8;
             return 0.0;
         }
+        private static (double X, double Y) GetDisplayCoordinates(string? layerName, double x, double y)
+        {
+            if (layerName?.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return AdminTabletsEngine.TransformTabletCoordinatesForDisplay(x, y);
+            }
+            return (x, y);
+        }
+
         private (float SX, float SY) WorldToScreen(double wx, double wy, double wzRelativeMeters)
         {
             double px = wx, py = wy;
@@ -10999,8 +11012,10 @@ private async Task LaunchScanMergeCADAsync()
                 if (!ent.IsVisible) continue;
                 if (hiddenLayers.Contains(ent.LayerName)) continue;
 
-                var pFirst = ent.Points[0];
-                var pLast = ent.Points[^1];
+                bool isAdminTablet = ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase);
+                if (isAdminTablet && !showAdminTablets) continue;
+                var pFirst = GetDisplayCoordinates(ent.LayerName, ent.Points[0].X, ent.Points[0].Y);
+                var pLast = GetDisplayCoordinates(ent.LayerName, ent.Points[^1].X, ent.Points[^1].Y);
                 if (!_project.Is3DViewMode)
                 {
                     if (pFirst.X < visWorldMinX && pLast.X < visWorldMinX) continue;
@@ -11049,8 +11064,6 @@ private async Task LaunchScanMergeCADAsync()
                     continue;
                 }
 
-                bool isAdminTablet = ent.LayerName.StartsWith("[Планшет_Адм]");
-                if (isAdminTablet && !showAdminTablets) continue;
 
                 bool isBuilding = IsBuildingLayerOrEntity(ent);
                 if (_project.Is3DViewMode && _view3DMode == "Surface") continue;
@@ -11061,7 +11074,7 @@ private async Task LaunchScanMergeCADAsync()
                 bool isRasterGuideCandidate =
                     string.Equals(ent.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
                     string.Equals(ent.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal);
-                if (!ent.IsEngineeringNetwork && !ent.IsProposedOptimization &&
+                if (!isAdminTablet && !ent.IsEngineeringNetwork && !ent.IsProposedOptimization &&
                     ent != _selectedEntity && !isRasterGuideCandidate && ++drawnCount > maxRenderEntities)
                     continue;
 
@@ -11099,8 +11112,10 @@ private async Task LaunchScanMergeCADAsync()
                     bool previousSampleValid = false;
                     for (int segment = 0; segment + 1 < ent.Points.Count; segment++)
                     {
-                        var a = ent.Points[segment];
-                        var b = ent.Points[segment + 1];
+                        var aRaw = ent.Points[segment];
+                        var bRaw = ent.Points[segment + 1];
+                        var a = GetDisplayCoordinates(ent.LayerName, aRaw.X, aRaw.Y);
+                        var b = GetDisplayCoordinates(ent.LayerName, bRaw.X, bRaw.Y);
                         double length = Hypot2D(b.X - a.X, b.Y - a.Y);
                         int samples = Math.Clamp((int)Math.Ceiling(length / maxDrapeSegmentMeters),
                             1, maxSamplesPerSegment);
@@ -11127,16 +11142,18 @@ private async Task LaunchScanMergeCADAsync()
                     int ptStep = (_zoom < 0.25 && ent.Points.Count > 40) ? 2 : 1;
                     for (int i = 0; i < ent.Points.Count; i += ptStep)
                     {
-                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(ent.Points[i].X, ent.Points[i].Y) - _baseElevationZ) : 0.0;
-                        var (sx, sy) = WorldToScreen(ent.Points[i].X, ent.Points[i].Y, zg - depth);
+                        var displayPoint = GetDisplayCoordinates(ent.LayerName, ent.Points[i].X, ent.Points[i].Y);
+                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(displayPoint.X, displayPoint.Y) - _baseElevationZ) : 0.0;
+                        var (sx, sy) = WorldToScreen(displayPoint.X, displayPoint.Y, zg - depth);
                         if (i == 0) sharedPath.MoveTo(sx, sy);
                         else sharedPath.LineTo(sx, sy);
                     }
                     if (ptStep > 1 && (ent.Points.Count - 1) % ptStep != 0)
                     {
                         var lastPt = ent.Points[^1];
-                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(lastPt.X, lastPt.Y) - _baseElevationZ) : 0.0;
-                        var (sx, sy) = WorldToScreen(lastPt.X, lastPt.Y, zg - depth);
+                        var displayLast = GetDisplayCoordinates(ent.LayerName, lastPt.X, lastPt.Y);
+                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(displayLast.X, displayLast.Y) - _baseElevationZ) : 0.0;
+                        var (sx, sy) = WorldToScreen(displayLast.X, displayLast.Y, zg - depth);
                         sharedPath.LineTo(sx, sy);
                     }
                 }
@@ -11212,7 +11229,7 @@ private async Task LaunchScanMergeCADAsync()
             {
                 var buildings3D = _project.CadEntities
                     .Where(ent => ent.Points.Count >= 4 && ent.Points.Count <= 60 && !hiddenLayers.Contains(ent.LayerName) &&
-                                  (!ent.LayerName.StartsWith("[Планшет_Адм]") || ChkShowAdminTablets?.IsChecked == true) &&
+                                  !ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) &&
                                   IsBuildingLayerOrEntity(ent))
                     .Select(ent => new { Entity = ent, DepthScore = GetCameraDepthScore(ent.Points.Average(p => p.X), ent.Points.Average(p => p.Y)) })
                     .OrderBy(x => x.DepthScore)
@@ -12471,6 +12488,8 @@ private async Task LaunchScanMergeCADAsync()
             {
                 var label = _project.TextLabels[i];
                 if (!label.IsVisible) continue;
+                bool isTabletLabel = label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase);
+                if (isTabletLabel && ChkShowAdminTablets?.IsChecked != true) continue;
                 if (string.IsNullOrWhiteSpace(label.Text)) continue;
                 string labelText = label.Text.Trim();
                 // Поля AutoCAD (%NUMBER%, ELEVATION%%, Габарит1%%) — это не отметки, а нераскрытые шаблоны
@@ -12480,7 +12499,8 @@ private async Task LaunchScanMergeCADAsync()
                     continue;
                 if (!string.IsNullOrEmpty(label.LayerName) && hiddenLayers.Contains(label.LayerName)) continue;
 
-                var s = WorldToScreen(label.X, label.Y, 0);
+                var displayLabelPoint = GetDisplayCoordinates(label.LayerName, label.X, label.Y);
+                var s = WorldToScreen(displayLabelPoint.X, displayLabelPoint.Y, 0);
                 if (s.SX < clip.Left - 40 || s.SX > clip.Right + 40 || s.SY < clip.Top - 20 || s.SY > clip.Bottom + 20) continue;
 
                 // не рисуем надписи «друг на друге»

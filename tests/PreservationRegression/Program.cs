@@ -9,6 +9,28 @@ static void Require(bool condition, string message)
 
 var project = new UnifiedProjectModel();
 
+// Regression: administrative tablet coordinates are transformed for display only.
+// The source CAD vertices and Z values must remain untouched in the project model.
+var rawTabletEntity = new CadPolylineEntity
+{
+    LayerName = "[Планшет_Адм] TEST",
+    SourceFileName = "tablet-source.dxf",
+    IsVisible = true
+};
+rawTabletEntity.Points.Add((100000.0, 300000.0));
+rawTabletEntity.PointZ.Add(17.25);
+var rawTabletPointsBefore = rawTabletEntity.Points.ToArray();
+var rawTabletZBefore = rawTabletEntity.PointZ.ToArray();
+var tabletDisplayPoint = AdminTabletsEngine.TransformTabletCoordinatesForDisplay(
+    rawTabletEntity.Points[0].X, rawTabletEntity.Points[0].Y);
+Require(Math.Abs(tabletDisplayPoint.X - 1464758.135060789) < 1e-6 &&
+        Math.Abs(tabletDisplayPoint.Y - 618448.1161015213) < 1e-6,
+    "Administrative tablet display transform no longer matches the accepted Vladivostok-to-MSK-25 formula.");
+Require(rawTabletEntity.Points.SequenceEqual(rawTabletPointsBefore) &&
+        rawTabletEntity.PointZ.SequenceEqual(rawTabletZBefore),
+    "Display-only tablet transform modified source CAD XY/Z coordinates.");
+
+
 // Regression: the controller explicitly defines X=North and Y=East.
 // These expected geodetic coordinates are a code-path check, not a surveyed control point.
 var vladikProfile = GeoAndRasterEngine.MskVladik;

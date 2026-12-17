@@ -244,8 +244,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnOpenObjectsRegistry" Content="🏢 Объекты" Background="#2563EB" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Реестр объектов и сервер" Click="BtnOpenObjectsRegistry_Click"/>
                     <Button x:Name="BtnOpenFolder" Content="+ Папка" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFolder_Click"/>
                     <Button x:Name="BtnLoadAdminTablets" Content="+ Планшеты" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" ToolTip="Дежурные планшеты Администрации" Click="BtnLoadAdminTablets_Click"/>
-                                        <Button x:Name="BtnForceFullRescan" Content="🔄 Индекс" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
-                            ToolTip="Инкрементальное обновление: новые и изменённые GPS-съёмки, полётные данные и планшеты; существующий индекс сохраняется"
+                                        <Button x:Name="BtnForceFullRescan" Content="🔄 Индекс медиа" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
+                            ToolTip="Инкрементальное обновление GPS-фото/видео GoPro, Insta360 и полётных данных. Планшеты загружаются отдельно кнопкой «+ Планшеты»."
                             Click="BtnForceFullRescan_Click"/>
                     <ToggleButton x:Name="TglTabletGrid" Content="⊞ Сетка" Padding="6,4" Margin="0,2,4,2"
                                   Background="#252B36" Foreground="White"
