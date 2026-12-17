@@ -28,6 +28,10 @@ namespace ExpertNormCAD.Engines
 
     public sealed class TabletsCatalog
     {
+        // Version 2: bounds are stored only in target CRS (MSK-25), source CRS is explicit.
+        public int CoordinateTransformVersion { get; set; } = 2;
+        public string SourceCoordinateSystem { get; set; } = "МСК Владивосток";
+        public string TargetCoordinateSystem { get; set; } = "МСК-25, первая зона";
         public string RootFolder { get; set; } = string.Empty;
         public DateTime IndexedAtUtc { get; set; } = DateTime.UtcNow;
         public List<TabletIndexEntry> Entries { get; set; } = new();
@@ -47,7 +51,13 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (File.Exists(CatalogPath))
-                    return JsonSerializer.Deserialize<TabletsCatalog>(File.ReadAllText(CatalogPath, Encoding.UTF8));
+                {
+                    var catalog = JsonSerializer.Deserialize<TabletsCatalog>(File.ReadAllText(CatalogPath, Encoding.UTF8));
+                    // Старые каталоги содержали ошибочное CRS-распознавание по величине X.
+                    // Не используем их: команда index должна построить каталог заново.
+                    if (catalog != null && catalog.CoordinateTransformVersion == 2)
+                        return catalog;
+                }
             }
             catch { }
             return null;
@@ -139,6 +149,9 @@ namespace ExpertNormCAD.Engines
 
             var catalog = new TabletsCatalog
             {
+                CoordinateTransformVersion = 2,
+                SourceCoordinateSystem = sourceIsMskVladivostok ? "МСК Владивосток" : "МСК-25, первая зона",
+                TargetCoordinateSystem = "МСК-25, первая зона",
                 RootFolder = files.Count > 0 ? (Path.GetDirectoryName(files[0]) ?? string.Empty) : string.Empty,
                 IndexedAtUtc = DateTime.UtcNow,
                 Entries = bag.OrderBy(e => e.FileName).ToList()
@@ -180,7 +193,7 @@ namespace ExpertNormCAD.Engines
                         AddPt(ln.StartPoint.X, ln.StartPoint.Y);
                         AddPt(ln.EndPoint.X, ln.EndPoint.Y);
                     }
-                    if (count > 400) break; // Для определения рамки планшета достаточно первых 400 вершин
+                    // Сканируем весь файл: первые 400 вершин могут не содержать реальную рамку листа.
                 }
             }
 
