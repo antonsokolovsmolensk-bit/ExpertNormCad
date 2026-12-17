@@ -361,35 +361,52 @@ namespace ExpertNormCAD.Engines
 
             var bank = new Dictionary<string, TabletSheetPassport>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Анализ всех DXF из найденных папок съёмок и планшетов
-            var diskDxfs = sessions
-                .SelectMany(s => s.DxfFiles ?? new List<string>())
+            // 1. Анализируем все форматы планшетов из явного индекса сессий: DWG/DXF/MIF/TAB.
+            // Для геометрии используем общий CAD/MapInfo reader, а не упрощённый DXF-парсер
+            // с лимитом первых 200 координат. Источник этого каталога — административные планшеты
+            // МСК Владивосток; все четыре угла рамки обязательно переводятся в целевую МСК-25.
+            var tabletFiles = sessions
+                .SelectMany(s => (s.TabletFiles ?? new List<string>())
+                    .Concat(s.DxfFiles ?? new List<string>()))
                 .Where(File.Exists)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".dwg" or ".dxf" or ".mif" or ".tab")
                 .Distinct(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var dxf in diskDxfs)
+            foreach (var file in tabletFiles)
             {
-                string key = Path.GetFileNameWithoutExtension(dxf);
-                var fi = new FileInfo(dxf);
-
+                string key = Path.GetFileNameWithoutExtension(file);
+                var fi = new FileInfo(file);
                 if (bank.TryGetValue(key, out var existing) && existing.UpdatedUtc >= fi.LastWriteTimeUtc)
                     continue;
 
-                if (TryReadDxfBoundsQuick(dxf, out double minE, out double minN, out double maxE, out double maxN))
-                {
-                    double span = Math.Max(maxE - minE, maxN - minN);
-                    string scale = span <= 320 ? "1:500" : (span <= 1200 ? "1:2000" : "Обзорный");
+                var raw = AdminTabletsEngine.ExtractQuickBoundingBox(file);
+                if (!raw.HasValue) continue;
 
-                    bank[key] = new TabletSheetPassport
-                    {
-                        SheetCode = key,
-                        FileName = fi.Name,
-                        SourcePath = dxf,
-                        ScaleText = scale,
-                        MinE = minE, MinN = minN, MaxE = maxE, MaxN = maxN,
-                        UpdatedUtc = fi.LastWriteTimeUtc
-                    };
-                }
+                var (minX, minY, maxX, maxY) = raw.Value;
+                var corners = new[]
+                {
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(minX, minY),
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(minX, maxY),
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(maxX, minY),
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(maxX, maxY)
+                };
+                double minE = corners.Min(p => p.CadX);
+                double minN = corners.Min(p => p.CadY);
+                double maxE = corners.Max(p => p.CadX);
+                double maxN = corners.Max(p => p.CadY);
+                if (!(maxE > minE && maxN > minN)) continue;
+
+                double span = Math.Max(maxE - minE, maxN - minN);
+                string scale = span <= 320 ? "1:500" : (span <= 1200 ? "1:2000" : "Обзорный");
+                bank[key] = new TabletSheetPassport
+                {
+                    SheetCode = key,
+                    FileName = fi.Name,
+                    SourcePath = file,
+                    ScaleText = scale,
+                    MinE = minE, MinN = minN, MaxE = maxE, MaxN = maxN,
+                    UpdatedUtc = fi.LastWriteTimeUtc
+                };
             }
 
             // 2. Записи из проиндексированных архивов (.zip / .7z / .rar)
