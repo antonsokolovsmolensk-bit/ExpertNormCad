@@ -403,7 +403,12 @@ namespace ExpertNormCAD.Engines
                     string extLow = Path.GetExtension(file).ToLowerInvariant();
                     bool isVid = extLow is ".mp4" or ".360" or ".insv";
                     var item = isVid ? ReadVideoGpsMetadata(file) : ReadExifGeoMetadata(file);
-                    if (item != null)
+                    // Глобальный индекс хранит только материалы с собственными GPS-координатами.
+                    // Кадры без GPS пользователь открывает отдельной папкой в GroundMedia/GoPro,
+                    // где они могут получить координаты от GPX/CSV/GPMF-трека по времени.
+                    if (item != null && item.HasCoordinates &&
+                        double.IsFinite(item.MskX) && double.IsFinite(item.MskY) &&
+                        Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
                     {
                         try { item.CapturedAt = PhotogrammetryEngine.ReadExifCaptureTime(file); } catch { }
                         if (item.CapturedAt == default)
@@ -652,13 +657,10 @@ namespace ExpertNormCAD.Engines
                     continue;
                 }
 
-                if (!item.HasCoordinates)
-                {
-                    // Кадры без GPS сохраняем для ручной локализации, но показываем только
-                    // из уже подтверждённой сессии этого объекта — не весь no-GPS каталог.
-                    if (folderMatched) candidateItems.Add(item);
-                    continue;
-                }
+                // Общий индекс и автоматическая выдача объекту содержат только GPS-материалы.
+                // No-GPS папки не подмешиваем к объекту: их пользователь открывает отдельно
+                // в автономном модуле GoPro/Insta360, где доступна привязка по внешнему треку.
+                if (!item.HasCoordinates) continue;
 
                 // Имя/код папки объекта — самостоятельный признак связи. Он нужен, когда
                 // GPS у конкретной камеры смещён или ещё не откалиброван.
@@ -707,11 +709,10 @@ namespace ExpertNormCAD.Engines
 
             foreach (var item in candidateItems)
             {
-                if (!item.HasCoordinates) LoadedUnlocatedMedia.Add(item);
-                else if (item.MediaType == "ВидеоКолодца") LoadedWellVideos.Add(item);
+                if (item.MediaType == "ВидеоКолодца") LoadedWellVideos.Add(item);
                 else LoadedMedia.Add(item);
             }
-            return LoadedMedia.Count + LoadedUnlocatedMedia.Count + LoadedWellVideos.Count;
+            return LoadedMedia.Count + LoadedWellVideos.Count;
             }
             finally
             {
