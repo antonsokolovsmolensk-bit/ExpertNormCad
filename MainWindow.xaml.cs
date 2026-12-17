@@ -1771,25 +1771,38 @@ namespace ExpertNormCAD
                 {
                     var progressIdx = new Progress<(int Done, int Total, string FileName)>(p =>
                     {
+                        OverlayProgressBar.IsIndeterminate = false;
                         OverlayProgressBar.Maximum = Math.Max(1, p.Total);
                         OverlayProgressBar.Value = p.Done;
-                        TxtOverlayTitle.Text = $"Индексация планшетов из базы: {p.Done} из {p.Total}";
+                        TxtOverlayTitle.Text = $"Проверка планшетов: {p.Done} из {p.Total}";
                         TxtOverlayDetail.Text = p.FileName;
                     });
 
                     BusyOverlay.Visibility = Visibility.Visible;
-                    var catIdx = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx));
-                    BusyOverlay.Visibility = Visibility.Collapsed;
-                    TxtStatus.Text = $"Планшеты взяты из единой базы: {catIdx.Entries.Count} листов (папка не требовалась).";
-
-                var tabletFiles = await Task.Run(() =>
-                    Engines.TabletAndArchiveIndexEngine.FindMatchingTabletsIncludingArchives(_project, 300.0, progressIdx));
-                int addedByArea = Engines.TabletAndArchiveIndexEngine.ImportMatchingTablets(_project, tabletFiles);
-                if (addedByArea > 0)
-                {
-                    RefreshAllViews();
-                    TxtStatus.Text += $" Подгружено планшетов по району (+300 м): {addedByArea} шт.";
-                }
+                    OverlayProgressBar.IsIndeterminate = true;
+                    TxtOverlayTitle.Text = "Поиск планшетов в пределах объекта +300 м...";
+                    TxtOverlayDetail.Text = "Проверка координатных рамок из готового индекса; глобальный каталог не перестраивается.";
+                    try
+                    {
+                        var tabletFiles = await Task.Run(() =>
+                            Engines.TabletAndArchiveIndexEngine.FindMatchingTabletsIncludingArchives(_project, 300.0, progressIdx));
+                        TxtOverlayTitle.Text = "Загрузка планшетов текущего объекта...";
+                        TxtOverlayDetail.Text = $"Найдено листов: {tabletFiles.Count}; импорт ограниченной пачки";
+                        int addedByArea = Engines.TabletAndArchiveIndexEngine.ImportMatchingTablets(_project, tabletFiles);
+                        if (addedByArea > 0) RefreshAllViews();
+                        TxtStatus.Text = $"В базе найдено DXF планшетов: {indexedDxfs.Count}; в область объекта (+300 м) попало и подгружено: {addedByArea}.";
+                    }
+                    catch (Exception ex)
+                    {
+                        DesignLog("Загрузка планшетов: " + ex);
+                        TxtStatus.Text = "Ошибка загрузки планшетов: " + ex.Message;
+                        MessageBox.Show(ex.Message, "Загрузка планшетов", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                    finally
+                    {
+                        BusyOverlay.Visibility = Visibility.Collapsed;
+                        OverlayProgressBar.IsIndeterminate = false;
+                    }
                 }
                 else
                 {
