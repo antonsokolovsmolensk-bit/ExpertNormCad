@@ -164,9 +164,7 @@ namespace ExpertNormCAD
             RefreshRecentProjectsCombo();
             ApplyAppearance(); // фоновая картинка/тема должны применяться и после перезапуска
 
-            // Автослежение за папкой съёмок: новые файлы (.360/.insp/.insv/.jpg/.mp4) подхватываются сами
-            FieldMediaEngine.EnsureBackgroundMediaWatcher(_project, () =>
-                Dispatcher.BeginInvoke(() => { RefreshAllViews(); CadCanvas?.InvalidateVisual(); }));
+            // Переиндексация дисков выполняется только по явной команде пользователя.
             Loaded += (_, _) =>
             {
                 if (_project.SourceFiles.Count == 0 && _project.CadEntities.Count == 0)
@@ -2008,8 +2006,8 @@ namespace ExpertNormCAD
 
                     var tablets = AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
 
-                    // 2. Полевые материалы (БПЛА, GoPro, панорамы 360°, колодцы) из единого индекса
-                    int mediaCount = FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, false, null);
+                    // Сканирование дисков здесь запрещено: запуск только явной командой с BusyOverlay.
+                    int mediaCount = FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count;
 
                     // 3. Архивные полевые DXF/DWG по району объекта (добавляются выключенными)
                     int archivedDxf = FieldMediaEngine.LoadArchivedDxfNearProject(_project, 300.0);
@@ -2200,7 +2198,7 @@ namespace ExpertNormCAD
                 (files ?? Array.Empty<string>()).Where(File.Exists).Select(Path.GetFileName)!,
                 StringComparer.OrdinalIgnoreCase);
 
-            await AutoPopulateMatchedMaterialsForProjectAsync();
+            // Автоматический подхват/сканирование после импорта отключены; запуск — вручную.
 
             if (isSingleFileOnly && primaryFileNames.Count > 0)
             {
@@ -2296,7 +2294,7 @@ namespace ExpertNormCAD
                 TxtStatus.Text = "Не найдено пересечений инженерных сетей с дорогами, требующих перетрассировки под 90°.";
             }
 
-            _ = AutoPopulateMatchedMaterialsForProjectAsync();
+            // Автоматический подхват/сканирование после действий отключены; запуск — вручную.
         }
 
         private async void BtnUpdateNorms_Click(object sender, RoutedEventArgs e)
@@ -3641,7 +3639,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             // Rebuild derived 3D surfaces from persisted, classified observations in the background.
             _ = RestoreLoadedSurfaceModelAsync();
-            _ = AutoPopulateMatchedMaterialsForProjectAsync();
+            // Автоматический подхват/сканирование после действий отключены; запуск — вручную.
         }
 
 
