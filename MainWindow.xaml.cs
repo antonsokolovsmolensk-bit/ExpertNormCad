@@ -3068,8 +3068,17 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 $"+ GoPro/БПЛА: найдено фото/видео {res.photos}, DXF {res.dxfs}, время {scanWatch.Elapsed.TotalSeconds:F1} с");
 
             BusyOverlay.Visibility = Visibility.Collapsed;
-            if (res.dxfs > 0) RefreshAllViews();
-            else CadCanvas.InvalidateVisual();
+            if (res.dxfs > 0)
+            {
+                RefreshAllViews();
+            }
+            else
+            {
+                // Фото/видео могут загрузиться без новых DXF. В таком случае RefreshAllViews()
+                // не вызывается, поэтому отдельно обновляем список папок GoPro/БПЛА.
+                RefreshMediaFoldersSidebar();
+                CadCanvas.InvalidateVisual();
+            }
 
             // Догрузка наземной съёмки (GoPro / Insta360 / колодцы) строго в границе открытого объекта:
             // берём только то, что уже прошло фильтр окна проекта (LoadedMedia / LoadedWellVideos).
@@ -6791,16 +6800,19 @@ private async Task LaunchScanMergeCADAsync()
 
         private async void BtnForceFullRescan_Click(object sender, RoutedEventArgs e)
         {
-            TxtStatus.Text = "⏳ Полная переиндексация дисков и архивов (полёты + планшеты)...";
+            bool forceFullRescan = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            TxtStatus.Text = forceFullRescan
+                ? "⏳ Полный пересбор индекса дисков и архивов (Shift + Индекс)..."
+                : "⏳ Инкрементальная индексация: проверка новых и обновлённых источников...";
 
             int cnt = await Task.Run(() =>
-                Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: true));
+                Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: forceFullRescan));
 
             Engines.TabletAndArchiveIndexEngine.InvalidateTabletBankCache();
             var bank = Engines.TabletAndArchiveIndexEngine.AutoBuildUnifiedTabletBank(Engines.FieldMediaEngine.DatabaseSessions);
             Engines.TabletAndArchiveIndexEngine.ShowTabletGridOverlay = true;
             if (TglTabletGrid != null) TglTabletGrid.IsChecked = true;
-            TxtStatus.Text = $"✅ Банк планшетов МСК-25 собран: {bank.Count} уникальных листов, съёмок в проекте: {cnt}.";
+            TxtStatus.Text = $"{(forceFullRescan ? "Полный пересбор" : "Инкрементальное обновление")} банка планшетов МСК-25: {bank.Count} уникальных листов; съёмок в проекте: {cnt}.";
 
             int addedTablets = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
             if (addedTablets > 0)
