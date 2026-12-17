@@ -323,9 +323,9 @@ namespace ExpertNormCAD.Engines
                 }
                 catch { }
 
-                // Если файла банка нет — собираем прямо из единой базы сессий
-                if ((_cachedBankForDraw == null || _cachedBankForDraw.Count == 0) && FieldMediaEngine.DatabaseSessions.Count > 0)
-                    _cachedBankForDraw = AutoBuildUnifiedTabletBank(FieldMediaEngine.DatabaseSessions);
+                // Не запускаем глобальный разбор сотен/тысяч DXF из PaintSurface.
+                // Каталог строится только отдельной индексирующей командой; отрисовка
+                // никогда не должна инициировать долгую файловую операцию.
             }
 
             if (_cachedBankForDraw == null || _cachedBankForDraw.Count == 0) return;
