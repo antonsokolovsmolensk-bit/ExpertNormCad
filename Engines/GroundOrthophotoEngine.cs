@@ -671,21 +671,24 @@ namespace ExpertNormCAD.Engines
                 onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах...");
                 // Интринсики соответствуют горизонтальному FOV нарезанных кадров.
                 double focalPx = sectorWidthForCalibration() / (2.0 * Math.Tan(100.0 * Math.PI / 360.0));
-                var r1 = RunProcessSync(exePath,
-                    $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
+                var r1 = RunColmapWithCompatibleCpuFlag(exePath, "feature_extractor",
+                    $"--database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
                     $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
-                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480 --SiftExtraction.use_gpu 0");
+                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480",
+                    "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu");
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
 
                 WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [2/4]: связка кадров вдоль трассы и по перекрытию...");
-                var rSpatial = RunProcessSync(exePath,
-                    $"spatial_matcher --database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120 --SiftMatching.use_gpu 0");
+                var rSpatial = RunColmapWithCompatibleCpuFlag(exePath, "spatial_matcher",
+                    $"--database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120",
+                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu");
                 if (!rSpatial.Ok) return (false, null, $"Ошибка COLMAP spatial_matcher:\n{rSpatial.Log}");
-                var rSeq = RunProcessSync(exePath,
-                    $"sequential_matcher --database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1 --SiftMatching.use_gpu 0");
+                var rSeq = RunColmapWithCompatibleCpuFlag(exePath, "sequential_matcher",
+                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1",
+                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu");
                 if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
@@ -789,6 +792,37 @@ namespace ExpertNormCAD.Engines
                 RunProcessSync(pyExe, $"\"{pyScript}\"");
             }
             catch { }
+        }
+
+        /// <summary>
+        /// COLMAP 4.x renamed the CPU/GPU option groups from SiftExtraction/SiftMatching
+        /// to FeatureExtraction/FeatureMatching. Try the current names first and retry
+        /// legacy names only when the executable explicitly rejects the option.
+        /// </summary>
+        private static (bool Ok, string Log) RunColmapWithCompatibleCpuFlag(
+            string exePath, string command, string commonArgs, string currentFlag, string legacyFlag)
+        {
+            var current = RunProcessSync(exePath, $"{command} {commonArgs} {currentFlag} 0");
+            if (current.Ok || !IsColmapUnknownOption(current.Log, currentFlag))
+                return current;
+
+            SessionBlackBoxLogger.Log("GoPro",
+                $"COLMAP отверг параметр {currentFlag}; повтор с параметром совместимости {legacyFlag}.");
+            var legacy = RunProcessSync(exePath, $"{command} {commonArgs} {legacyFlag} 0");
+            if (legacy.Ok) return legacy;
+
+            return (false,
+                $"Современный параметр {currentFlag} отклонён: {current.Log}\n" +
+                $"Повтор со старым параметром {legacyFlag} также не прошёл: {legacy.Log}");
+        }
+
+        private static bool IsColmapUnknownOption(string log, string option)
+        {
+            if (string.IsNullOrWhiteSpace(log)) return false;
+            bool unknown = log.Contains("unrecognised option", StringComparison.OrdinalIgnoreCase) ||
+                           log.Contains("unrecognized option", StringComparison.OrdinalIgnoreCase) ||
+                           log.Contains("unknown option", StringComparison.OrdinalIgnoreCase);
+            return unknown && log.Contains(option, StringComparison.OrdinalIgnoreCase);
         }
 
         private static (bool Ok, string Log) RunProcessSync(string exePath, string args)
