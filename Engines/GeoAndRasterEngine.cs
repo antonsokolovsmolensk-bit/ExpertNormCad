@@ -80,11 +80,11 @@ namespace ExpertNormCAD.Engines
         public double ScaleFactor { get; set; } = 1.0;
         public double FalseEasting { get; set; } = 1300000.0;
         public double FalseNorthing { get; set; } = -4416586.44;
-        public double DxNorth { get; set; } = -295814.380077543;
-        public double DyEast { get; set; } = -1373942.92135787;
-        public double RotationSec { get; set; } = 52.0 * 60.0 + 38.87812;
-        public double PlanScaleK { get; set; } = 0.999865498611512;
-        public double HeightConstA { get; set; } = 26.8036678800253;
+        public double DxNorth { get; set; } = -295819.208562371;
+        public double DyEast { get; set; } = -1373948.08218182;
+        public double RotationSec { get; set; } = 52.0 * 60.0 + 38.38231;
+        public double PlanScaleK { get; set; } = 0.999869774474568;
+        public double HeightConstA { get; set; } = 26.8007689519596;
     }
 
     public static class GeoAndRasterEngine
@@ -309,6 +309,37 @@ namespace ExpertNormCAD.Engines
                 cfg.RotationSec, cfg.PlanScaleK, cfg.HeightConstA }.All(IsFinite) &&
             cfg.PlanScaleK > 0;
 
+        // Migration is deliberately limited to the exact previous built-in defaults.
+        // Any user-edited profile is preserved untouched.
+        private static bool IsLegacyDefaultMskVladikProfile(MskVladivostokParams cfg) =>
+            Math.Abs(cfg.SemiMajorAxisA - 6378245.0) < 1e-9 &&
+            Math.Abs(cfg.InvFlattening - 298.3) < 1e-9 &&
+            Math.Abs(cfg.CentralMeridianDeg - (130.0 + 43.0 / 60.0)) < 1e-12 &&
+            Math.Abs(cfg.ScaleFactor - 1.0) < 1e-12 &&
+            Math.Abs(cfg.FalseEasting - 1300000.0) < 1e-9 &&
+            Math.Abs(cfg.FalseNorthing - (-4416586.44)) < 1e-9 &&
+            Math.Abs(cfg.DxNorth - (-295814.380077543)) < 1e-9 &&
+            Math.Abs(cfg.DyEast - (-1373942.92135787)) < 1e-9 &&
+            Math.Abs(cfg.RotationSec - (52.0 * 60.0 + 38.87812)) < 1e-9 &&
+            Math.Abs(cfg.PlanScaleK - 0.999865498611512) < 1e-12 &&
+            Math.Abs(cfg.HeightConstA - 26.8036678800253) < 1e-9;
+
+        private static void ApplyVerifiedMskVladikControllerParameters(MskVladivostokParams cfg)
+        {
+            cfg.ProfileName = "МСК ВладивостокТочно";
+            cfg.SemiMajorAxisA = 6378245.0;
+            cfg.InvFlattening = 298.3;
+            cfg.CentralMeridianDeg = 130.0 + 43.0 / 60.0;
+            cfg.ScaleFactor = 1.0;
+            cfg.FalseEasting = 1300000.0;
+            cfg.FalseNorthing = -4416586.44;
+            cfg.DxNorth = -295819.208562371;
+            cfg.DyEast = -1373948.08218182;
+            cfg.RotationSec = 52.0 * 60.0 + 38.38231;
+            cfg.PlanScaleK = 0.999869774474568;
+            cfg.HeightConstA = 26.8007689519596;
+        }
+
         private static void PreserveInvalidProfile(string path)
         {
             try
@@ -352,7 +383,14 @@ namespace ExpertNormCAD.Engines
                     var existing = JsonSerializer.Deserialize<MskVladivostokParams>(
                         File.ReadAllText(MskVladikConfigPath, Encoding.UTF8));
                     if (IsValidMskVladikProfile(existing))
+                    {
+                        if (IsLegacyDefaultMskVladikProfile(existing!))
+                        {
+                            ApplyVerifiedMskVladikControllerParameters(existing!);
+                            SaveMskVladikParams(existing!);
+                        }
                         return existing!;
+                    }
                     PreserveInvalidProfile(MskVladikConfigPath);
                 }
             }
@@ -1515,11 +1553,15 @@ namespace ExpertNormCAD.Engines
             }
             return quadKey.ToString();
         }
-        public static (double Lat, double Lon) MskVladivostokToWgs84(double xOrE, double yOrN)
+        /// <summary>
+        /// Controller axis order is explicit: X is Northing and Y is Easting.
+        /// Never infer axis order from coordinate magnitudes.
+        /// </summary>
+        public static (double Lat, double Lon) MskVladivostokToWgs84(double xNorth, double yEast)
         {
             var p = MskVladik;
-            double locN = xOrE > yOrN ? xOrE : yOrN;
-            double locE = xOrE > yOrN ? yOrN : xOrE;
+            double locN = xNorth;
+            double locE = yEast;
             double rotRad = -(p.RotationSec / 206264.806247);
             double dN = (locN - p.DxNorth) / p.PlanScaleK;
             double dE = (locE - p.DyEast) / p.PlanScaleK;
@@ -1555,9 +1597,9 @@ namespace ExpertNormCAD.Engines
             + (5.0 - 2.0 * c1 + 28.0 * t1 - 3.0 * c1 * c1 + 8.0 * ePrime2 + 24.0 * t1 * t1) * Math.Pow(d, 5) / 120.0) / cosPhi1;
             return (latRad * 180.0 / Math.PI, lonRad * 180.0 / Math.PI);
         }
-        public static (double CadX, double CadY) MskVladivostokToMsk25(double xOrE, double yOrN)
+        public static (double CadX, double CadY) MskVladivostokToMsk25(double xNorth, double yEast)
         {
-            var (lat, lon) = MskVladivostokToWgs84(xOrE, yOrN);
+            var (lat, lon) = MskVladivostokToWgs84(xNorth, yEast);
             return Wgs84ToMsk25(lat, lon);
         }
 
