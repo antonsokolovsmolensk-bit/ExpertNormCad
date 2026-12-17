@@ -1945,7 +1945,7 @@ namespace ExpertNormCAD
 
         /// <summary>
         /// Автоподхват всех проиндексированных материалов (планшеты, БПЛА, GoPro 360°, колодцы)
-        /// в буфере +75 м вокруг границы открытого объекта — без ручного нажатия кнопок.
+        /// в буфере +300 м вокруг границы открытого объекта — без ручного нажатия кнопок.
         /// </summary>
         private bool _isAutoPopulating;
 
@@ -1955,13 +1955,13 @@ namespace ExpertNormCAD
                 return;
 
             _isAutoPopulating = true;
-            const double matchBufferMeters = 75.0;
+            const double matchBufferMeters = 300.0;
 
             try
             {
                 var stats = await Task.Run(() =>
                 {
-                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, обрезка по границе +75 м)
+                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +300 м)
                     var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
                     if (indexedTabletFiles.Count > 0)
                     {
