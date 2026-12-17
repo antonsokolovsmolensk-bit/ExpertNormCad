@@ -10816,8 +10816,7 @@ private async Task LaunchScanMergeCADAsync()
         {
             if (layerName?.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) == true)
             {
-                var converted = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(x, y);
-                return (converted.CadX, converted.CadY);
+                return AdminTabletsEngine.TransformTabletCoordinatesForDisplay(x, y);
             }
             return (x, y);
         }
