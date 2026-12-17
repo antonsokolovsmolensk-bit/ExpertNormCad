@@ -1924,10 +1924,20 @@ namespace ExpertNormCAD
                         if (!string.IsNullOrWhiteSpace(dir)) matchedGroundFolders.Add(dir);
                     }
 
-                    var projectMediaPoints = _project.CadEntities
-                        .SelectMany(e => e.Points)
-                        .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y) && Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100)
-                        .ToList();
+                    int totalCadPoints = _project.CadEntities.Sum(e => e.Points.Count);
+                    int sampleStride = Math.Max(1, totalCadPoints / 20000);
+                    var projectMediaPoints = new List<(double X, double Y)>(Math.Min(totalCadPoints, 20000));
+                    int sampledCadPointIndex = 0;
+                    foreach (var entity in _project.CadEntities)
+                    {
+                        foreach (var point in entity.Points)
+                        {
+                            if (sampledCadPointIndex++ % sampleStride != 0) continue;
+                            if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
+                                Math.Abs(point.X) <= 100 || Math.Abs(point.Y) <= 100) continue;
+                            projectMediaPoints.Add((point.X, point.Y));
+                        }
+                    }
                     if (projectMediaPoints.Count >= 2)
                     {
                         var xs = projectMediaPoints.Select(p => p.X).OrderBy(x => x).ToList();
