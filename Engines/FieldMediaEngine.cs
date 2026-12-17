@@ -450,6 +450,35 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            // Восстанавливаем центр каждой сессии из GPS-кадров каталога.
+            // Ранее CenterE/CenterN нигде не заполнялись при создании SurveySessionRecord,
+            // поэтому фильтр сессий по центру фактически всегда получал (0,0) и отбрасывал
+            // GoPro/видеофайлы без собственного GPS, даже если соседние кадры той же папки
+            // подтверждали связь с объектом.
+            foreach (var session in sessions)
+            {
+                var sessionPoints = catalog
+                    .Where(item => item.HasCoordinates &&
+                        string.Equals(Path.GetDirectoryName(item.FilePath)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                            session.FolderPath?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                            StringComparison.OrdinalIgnoreCase) &&
+                        double.IsFinite(item.MskX) && double.IsFinite(item.MskY) &&
+                        Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
+                    .Select(item => (E: item.MskX, N: item.MskY))
+                    .ToList();
+
+                if (sessionPoints.Count == 0) continue;
+                sessionPoints.Sort((a, b) => a.E.CompareTo(b.E));
+                var northings = sessionPoints.Select(p => p.N).OrderBy(n => n).ToList();
+                session.CenterE = sessionPoints[sessionPoints.Count / 2].E;
+                session.CenterN = northings[northings.Count / 2];
+            }
+
+            // Обновляем публичный список после восстановления центров, чтобы автоподхват
+            // GoPro/полётных сессий видел рассчитанные координаты уже в этом же проходе.
+            DatabaseSessions.Clear();
+            DatabaseSessions.AddRange(sessions.OrderByDescending(s => s.SurveyTime));
+
             // Восстанавливаем координаты, расставленные пользователем по треку или группой (track_snapped_coords.json)
             var (se, sn) = GpsOffsetMsk25;
             foreach (var dirGroup in catalog.GroupBy(c => Path.GetDirectoryName(c.FilePath) ?? "", StringComparer.OrdinalIgnoreCase))
@@ -574,11 +603,13 @@ namespace ExpertNormCAD.Engines
             foreach (var session in sessions)
             {
                 if (string.IsNullOrWhiteSpace(session.FolderPath)) continue;
+                double sessionE = session.CenterE + GpsOffsetMsk25.ShiftE;
+                double sessionN = session.CenterN + GpsOffsetMsk25.ShiftN;
                 if (hasArea &&
-                    double.IsFinite(session.CenterE) && double.IsFinite(session.CenterN) &&
-                    Math.Abs(session.CenterE) > 1000 && Math.Abs(session.CenterN) > 1000 &&
-                    session.CenterE >= minE && session.CenterE <= maxE &&
-                    session.CenterN >= minN && session.CenterN <= maxN)
+                    double.IsFinite(sessionE) && double.IsFinite(sessionN) &&
+                    Math.Abs(sessionE) > 1000 && Math.Abs(sessionN) > 1000 &&
+                    sessionE >= minE && sessionE <= maxE &&
+                    sessionN >= minN && sessionN <= maxN)
                     matchedSessionFolders.Add(session.FolderPath);
                 else if (FolderMatchesProject(session.FolderPath))
                     matchedSessionFolders.Add(session.FolderPath);
