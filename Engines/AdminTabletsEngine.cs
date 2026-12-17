@@ -209,7 +209,10 @@ namespace ExpertNormCAD.Engines
     IProgress<(int Done, int Total, string FileName)>? progress = null)
         {
             if (CurrentCatalog == null || CurrentCatalog.Entries.Count == 0)
+            {
+                try { SessionBlackBoxLogger.Log("Планшеты", "Подбор пропущен: каталог планшетов пуст или не создан."); } catch { }
                 return (0, 0);
+            }
 
             var projPts = project.CadEntities
                 .Where(e => !e.LayerName.StartsWith("[Планшет_Адм]") && !e.LayerName.Contains("ЕГРН", StringComparison.OrdinalIgnoreCase))
@@ -217,7 +220,11 @@ namespace ExpertNormCAD.Engines
                 .Where(p => Math.Abs(p.X) > 100 || Math.Abs(p.Y) > 100)
                 .ToList();
 
-            if (projPts.Count < 2) return (0, 0);
+            if (projPts.Count < 2)
+            {
+                try { SessionBlackBoxLogger.Log("Планшеты", $"Подбор пропущен: недостаточно координат проекта ({projPts.Count} точек)."); } catch { }
+                return (0, 0);
+            }
 
             // Берём 5% и 95% перцентили, чтобы случайные точки-выбросы не раздували зону поиска на весь край
             var xs = projPts.Select(p => p.X).OrderBy(x => x).ToList();
@@ -239,6 +246,13 @@ namespace ExpertNormCAD.Engines
                 .Take(25) // Жёсткий предохранитель: не более 25 листов за один проход
                 .ToList();
 
+            try
+            {
+                SessionBlackBoxLogger.Log("Планшеты",
+                    $"Каталог={CurrentCatalog.Entries.Count}; точек проекта={projPts.Count}; окно МСК-25 E=[{pMinX:F0}..{pMaxX:F0}], N=[{pMinY:F0}..{pMaxY:F0}]; совпало листов={matched.Count}.");
+            }
+            catch { }
+
             if (matched.Count == 0) return (0, 0);
 
             project.CadEntities.RemoveAll(e => e.LayerName.StartsWith("[Планшет_Адм]"));
@@ -257,38 +271,47 @@ namespace ExpertNormCAD.Engines
                     var tempModel = new UnifiedProjectModel();
                     UniversalFileImporter.ImportFiles(new[] { actualPath }, tempModel);
 
+                    // Совпадение рамки листа уже проверено выше. Не обрезаем каждую сущность
+                    // по рамке исходного объекта: это удаляло длинные линии и подписи планшета.
                     foreach (var ent in tempModel.CadEntities)
                     {
-                        var clippedPts = new List<(double X, double Y)>();
-                        var clippedZ = new List<double>();
-                        for (int i = 0; i < ent.Points.Count; i++)
+                        if (tab.IsMskVladivostok)
                         {
-                            double px = ent.Points[i].X;
-                            double py = ent.Points[i].Y;
-                            if (tab.IsMskVladivostok)
-                                (px, py) = GeoAndRasterEngine.MskVladivostokToMsk25(px, py);
-
-                            if (px >= pMinX && px <= pMaxX && py >= pMinY && py <= pMaxY)
+                            for (int i = 0; i < ent.Points.Count; i++)
                             {
-                                clippedPts.Add((px, py));
-                                clippedZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
+                                var converted = GeoAndRasterEngine.MskVladivostokToMsk25(
+                                    ent.Points[i].X, ent.Points[i].Y);
+                                ent.Points[i] = (converted.CadX, converted.CadY);
                             }
                         }
 
-                        if (clippedPts.Count >= 2)
+                        ent.LayerName = $"[Планшет_Адм] {ent.LayerName}";
+                        project.CadEntities.Add(ent);
+                        totalAdded++;
+                    }
+
+                    foreach (var label in tempModel.TextLabels)
+                    {
+                        if (tab.IsMskVladivostok)
                         {
-                            ent.Points.Clear();
-                            ent.Points.AddRange(clippedPts);
-                            ent.PointZ.Clear();
-                            ent.PointZ.AddRange(clippedZ);
-                            ent.LayerName = $"[Планшет_Адм] {ent.LayerName}";
-                            project.CadEntities.Add(ent);
-                            totalAdded++;
+                            var converted = GeoAndRasterEngine.MskVladivostokToMsk25(label.X, label.Y);
+                            label.X = converted.CadX;
+                            label.Y = converted.CadY;
                         }
+
+                        label.LayerName = $"[Планшет_Адм] {label.LayerName}";
+                        project.TextLabels.Add(label);
                     }
                 }
                 catch { }
             }
+
+            try
+            {
+                SessionBlackBoxLogger.Log("Планшеты",
+                    $"Загрузка завершена: выбрано листов={matched.Count}, добавлено CAD-объектов={totalAdded}, подписей={project.TextLabels.Count(t => t.LayerName.StartsWith("[Планшет_Адм]"))}.");
+            }
+            catch { }
 
             return (matched.Count, totalAdded);
         }
