@@ -2032,21 +2032,10 @@ namespace ExpertNormCAD
                         }
                     }
 
-                    string NormalizeObjectKey(string value) =>
-                        new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
-                    var objectKeys = _project.SourceFiles
-                        .Select(sf => Path.GetFileNameWithoutExtension(string.IsNullOrWhiteSpace(sf.FileName) ? sf.FilePath : sf.FileName))
-                        .Where(name => !string.IsNullOrWhiteSpace(name))
-                        .SelectMany(name => name.Split(new[] { ' ', '_', '-', '.', '(', ')', '[' ,']' },
-                            StringSplitOptions.RemoveEmptyEntries).Select(NormalizeObjectKey))
-                        .Where(key => key.Length >= 6 && key.Any(char.IsLetter))
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToList();
                     // No-GPS папки не подхватываются автоматически к объекту.
                     // Их открывают вручную в отдельном модуле GoPro/Insta360.
-                    // Если в папке есть GPS-кадры, она уже найдена предыдущим циклом,
-                    // после чего весь выбранный каталог передаётся GroundMediaEngine
-                    // для интерполяции координат интервальных кадров по GPX/CSV/GPMF.
+                    // Если GPS-кадры из папки найдены выше, весь каталог передаётся GroundMediaEngine
+                    // вместе с GPX/CSV/GPMF для временной интерполяции интервальных кадров.
 
                     int panos = 0;
                     if (matchedGroundFolders.Count > 0)
