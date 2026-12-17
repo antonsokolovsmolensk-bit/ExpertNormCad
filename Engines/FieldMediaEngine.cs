@@ -871,8 +871,10 @@ namespace ExpertNormCAD.Engines
                            pathLow.Contains("topo") || pathLow.Contains("survey");
                 })
                 .SelectMany(GetIndexedTabletFilesForSession)
-                .Concat(TabletAndArchiveIndexEngine.ExtractMatchingArchivedTablets(
-                    double.MinValue, double.MaxValue, double.MinValue, double.MaxValue))
+                // Do not unpack the global archive bank here. This method has no project
+                // search window; passing Double.MinValue/MaxValue made every archived DXF
+                // look eligible and injected unrelated sheets into every opened project.
+                // Archive entries must be extracted only by the project-bounded archive path.
                 .Where(File.Exists)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
