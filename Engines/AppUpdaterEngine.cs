@@ -488,32 +488,81 @@ namespace ExpertNormCAD.Engines
             public string Version { get; set; } = string.Empty;
             public DateTimeOffset CreatedUtc { get; set; }
             public string ApplicationDirectory { get; set; } = string.Empty;
+            public string BackupDirectory { get; set; } = string.Empty;
+            public bool IsLegacyTempBackup { get; set; }
         }
 
         public static IReadOnlyList<RollbackPointInfo> GetRollbackPoints()
         {
             string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
-            if (!Directory.Exists(root)) return Array.Empty<RollbackPointInfo>();
-            return Directory.GetFiles(root, "*.json")
-                .Where(File.Exists)
-                .Select(path => { try { return JsonSerializer.Deserialize<RollbackPointInfo>(File.ReadAllText(path)); } catch { return null; } })
-                .Where(x => x != null && !string.IsNullOrWhiteSpace(x.Id) && File.Exists(Path.Combine(root, x.Id, "ExpertNormCAD.exe")))
-                .Cast<RollbackPointInfo>()
-                .OrderByDescending(x => x.CreatedUtc)
-                .ToArray();
+            string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            var points = new List<RollbackPointInfo>();
+            if (Directory.Exists(root))
+            {
+                foreach (string metadataPath in Directory.GetFiles(root, "*.json"))
+                {
+                    try
+                    {
+                        var point = JsonSerializer.Deserialize<RollbackPointInfo>(File.ReadAllText(metadataPath));
+                        if (point == null || string.IsNullOrWhiteSpace(point.Id)) continue;
+                        string backup = Path.Combine(root, point.Id);
+                        if (!File.Exists(Path.Combine(backup, "ExpertNormCAD.exe"))) continue;
+                        point.BackupDirectory = backup;
+                        if (string.Equals(Path.GetFullPath(point.ApplicationDirectory).TrimEnd('\\', '/'), appDir, StringComparison.OrdinalIgnoreCase))
+                            points.Add(point);
+                    }
+                    catch { }
+                }
+            }
+
+            // Совместимость с предыдущим установщиком: он уже сохранял копию в TEMP,
+            // но не создавал метаданные для пользовательского отката.
+            string tempRoot = Path.GetFullPath(Path.GetTempPath());
+            foreach (string legacyDir in Directory.GetDirectories(tempRoot, "ExpertNormCAD_Backup_*"))
+            {
+                string legacyExe = Path.Combine(legacyDir, "ExpertNormCAD.exe");
+                if (!File.Exists(legacyExe)) continue;
+                try
+                {
+                    var info = FileVersionInfo.GetVersionInfo(legacyExe);
+                    string version = !string.IsNullOrWhiteSpace(info.ProductVersion) ? info.ProductVersion : info.FileVersion ?? "Предыдущая сборка";
+                    points.Add(new RollbackPointInfo
+                    {
+                        Id = "legacy-" + Path.GetFileName(legacyDir),
+                        Version = version,
+                        CreatedUtc = Directory.GetCreationTimeUtc(legacyDir),
+                        ApplicationDirectory = appDir,
+                        BackupDirectory = legacyDir,
+                        IsLegacyTempBackup = true
+                    });
+                }
+                catch { }
+            }
+            return points.OrderByDescending(x => x.CreatedUtc).ToArray();
         }
 
         public static Task<(bool Ok, string Message)> RollbackAndRestartAsync(RollbackPointInfo point)
         {
             if (point == null) return Task.FromResult((false, "Не выбрана резервная копия."));
             string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
-            string backupDir = Path.GetFullPath(Path.Combine(root, point.Id));
-            string expectedRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
-            if (!backupDir.StartsWith(expectedRoot, StringComparison.OrdinalIgnoreCase) ||
-                !File.Exists(Path.Combine(root, point.Id + ".json")) ||
-                !File.Exists(Path.Combine(backupDir, "ExpertNormCAD.exe")))
-                return Task.FromResult((false, "Резервная копия отсутствует или повреждена."));
             string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            string backupDir = Path.GetFullPath(point.BackupDirectory);
+            if (point.IsLegacyTempBackup)
+            {
+                string tempRoot = Path.GetFullPath(Path.GetTempPath()) + Path.DirectorySeparatorChar;
+                if (!backupDir.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) ||
+                    !Path.GetFileName(backupDir).StartsWith("ExpertNormCAD_Backup_", StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult((false, "Старая резервная копия находится вне разрешённой временной папки."));
+            }
+            else
+            {
+                string expectedRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+                if (!backupDir.StartsWith(expectedRoot, StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(Path.Combine(root, point.Id + ".json")))
+                    return Task.FromResult((false, "Резервная копия отсутствует или повреждена."));
+            }
+            if (!File.Exists(Path.Combine(backupDir, "ExpertNormCAD.exe")))
+                return Task.FromResult((false, "В резервной копии отсутствует ExpertNormCAD.exe."));
             if (!string.Equals(Path.GetFullPath(point.ApplicationDirectory).TrimEnd('\\', '/'), appDir, StringComparison.OrdinalIgnoreCase))
                 return Task.FromResult((false, "Эта резервная копия создана для другой папки установки ExpertNormCAD."));
             string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? Path.Combine(appDir, "ExpertNormCAD.exe");
