@@ -484,14 +484,31 @@ namespace ExpertNormCAD
             try
             {
                 _placeDocumentsCache = FieldMediaEngine.GetIndexedProjectDocumentFiles(_project)
-                    .Select(path => new LoadedSourceFile
+                    .Select(path =>
                     {
-                        FilePath = path,
-                        FileName = Path.GetFileName(path),
-                        FormatType = Path.GetExtension(path).TrimStart('.').ToUpperInvariant(),
-                        DetectedDiscipline = "Документ по объекту",
-                        Summary = "Найден в источниках проекта или связанной полевой сессии",
-                        IsIncluded = true
+                        string ext = Path.GetExtension(path).ToLowerInvariant();
+                        string name = Path.GetFileName(path);
+                        bool gnss = ext is ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat";
+                        bool flightLog = name.Contains("DJIFlightRecord", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("flight", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("геоскан", StringComparison.OrdinalIgnoreCase);
+                        return new LoadedSourceFile
+                        {
+                            FilePath = path,
+                            FileName = name,
+                            FormatType = ext.TrimStart('.').ToUpperInvariant(),
+                            DetectedDiscipline = gnss ? "Полётные данные GNSS" :
+                                                 flightLog ? "Журнал полёта" : "Документ по объекту",
+                            Summary = gnss
+                                ? "Исходный GNSS/RINEX-файл полётной сессии; оригинал не изменяется"
+                                : flightLog
+                                    ? "Журнал/трек полётной сессии; оригинал не изменяется"
+                                    : "Найден в источниках проекта или связанной полевой сессии",
+                            IsIncluded = true
+                        };
                     })
                     .ToList();
 
