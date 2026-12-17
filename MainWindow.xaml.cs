@@ -235,9 +235,70 @@ namespace ExpertNormCAD
         private void UpdateLicenseBadge()
         {
             if (TxtLicenseStatus == null) return;
-            TxtLicenseStatus.Text = LicenseManager.IsActivated
-                ? "Лицензия: ПОЛНАЯ ВЕРСИЯ АКТИВИРОВАНА"
-                : "Режим: ДЕМО-ВЕРСИЯ";
+
+            if (LicenseManager.IsActivated)
+                TxtLicenseStatus.Text = "Лицензия ExpertNormCAD: активирована";
+            else if (!LicenseManager.IsLicenseSystemProvisioned)
+                TxtLicenseStatus.Text = "Лицензирование не настроено: в сборке отсутствует открытый ключ проверки";
+            else if (string.IsNullOrWhiteSpace(LicenseManager.SavedKey))
+                TxtLicenseStatus.Text = "Лицензия ExpertNormCAD: требуется активация";
+            else
+                TxtLicenseStatus.Text = "Лицензия ExpertNormCAD: ключ недействителен или срок истёк";
+        }
+
+        private void BtnLicenseMenu_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new ContextMenu
+            {
+                PlacementTarget = BtnLicenseMenu,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                HasDropShadow = true
+            };
+
+            string status = LicenseManager.IsActivated
+                ? "Статус: лицензия активирована"
+                : !LicenseManager.IsLicenseSystemProvisioned
+                    ? "Статус: нет открытого ключа проверки в этой сборке"
+                    : string.IsNullOrWhiteSpace(LicenseManager.SavedKey)
+                        ? "Статус: требуется активация"
+                        : "Статус: ключ недействителен или истёк";
+
+            menu.Items.Add(new MenuItem { Header = "Лицензия ExpertNormCAD", IsEnabled = false, FontWeight = FontWeights.Bold });
+            menu.Items.Add(new MenuItem { Header = status, IsEnabled = false });
+            menu.Items.Add(new Separator());
+
+            var copyHwid = new MenuItem { Header = "Копировать код оборудования (HWID)" };
+            copyHwid.Click += (_, _) =>
+            {
+                Clipboard.SetText(LicenseManager.GetHardwareId());
+                TxtStatus.Text = "Код оборудования скопирован.";
+            };
+            menu.Items.Add(copyHwid);
+
+            var activate = new MenuItem
+            {
+                Header = LicenseManager.IsActivated ? "Просмотреть / заменить лицензионный ключ" : "Ввести лицензионный ключ"
+            };
+            activate.Click += (_, _) =>
+            {
+                if (!LicenseManager.IsLicenseSystemProvisioned)
+                {
+                    MessageBox.Show(
+                        "Эта сборка пока не содержит открытый ключ проверки лицензий. Выданный ключ нельзя проверить до включения соответствующего публичного PEM в сборку. Это не означает, что программа намеренно работает в демо-режиме.",
+                        "Лицензирование не настроено",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                LicenseManager.ShowActivationDialog(this);
+                UpdateLicenseBadge();
+            };
+            menu.Items.Add(activate);
+
+            var admin = new MenuItem { Header = "Настройки и выпуск лицензий…" };
+            admin.Click += (_, _) => BtnAppSettings_Click(this, new RoutedEventArgs());
+            menu.Items.Add(admin);
+
+            menu.IsOpen = true;
         }
 
         /// <summary>Подсказка в нижней синей строке: что делать дальше.</summary>
