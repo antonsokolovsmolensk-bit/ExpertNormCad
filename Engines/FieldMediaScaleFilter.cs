@@ -42,12 +42,15 @@ namespace ExpertNormCAD.Engines
                 if (x < visMinX || x > visMaxX || y < visMinY || y > visMaxY)
                     continue;
 
-                if (minStepM > 0.1)
+                // Ground cameras (GoPro/Insta360) are the operator's individual photo stations.
+                // Never collapse their orange map markers by scale: a dense corridor can place
+                // hundreds of useful frames inside one 25–50 m cell and appear to have no GoPro.
+                // Adaptive thinning remains limited to UAV markers, where overview decluttering is useful.
+                bool isDrone = string.Equals(m.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase);
+                if (isDrone && minStepM > 0.1)
                 {
                     var cell = ((long)Math.Floor(x / minStepM), (long)Math.Floor(y / minStepM));
-                    bool isDrone = string.Equals(m.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase);
-                    var set = isDrone ? occupiedDrone : occupiedGround;
-                    if (!set.Add(cell)) continue;
+                    if (!occupiedDrone.Add(cell)) continue;
                 }
 
                 result.Add(m);
