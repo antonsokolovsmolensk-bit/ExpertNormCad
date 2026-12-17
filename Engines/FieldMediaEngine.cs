@@ -757,6 +757,12 @@ namespace ExpertNormCAD.Engines
             return DatabaseSessions
                 .Where(s =>
                 {
+                    // Explicitly indexed tablet files are authoritative even when their
+                    // parent folder has an arbitrary name with no "tablet/MSK/topo" token.
+                    if (s.TabletFiles != null && s.TabletFiles.Any(f => !string.IsNullOrWhiteSpace(f)))
+                        return true;
+
+                    // Compatibility fallback for older indexes that only stored DXF paths.
                     string pathLow = (s.FolderPath ?? string.Empty).ToLowerInvariant();
                     return pathLow.Contains("планшет") || pathLow.Contains("tablet") ||
                            pathLow.Contains("мск") || pathLow.Contains("500") ||
