@@ -411,7 +411,17 @@ namespace ExpertNormCAD.Engines
                 if (bank.TryGetValue(key, out var existing) && existing.UpdatedUtc >= fi.LastWriteTimeUtc)
                     continue;
 
-                var raw = AdminTabletsEngine.ExtractQuickBoundingBox(file);
+                (double MinX, double MinY, double MaxX, double MaxY)? raw;
+                try
+                {
+                    raw = AdminTabletsEngine.ExtractQuickBoundingBox(file);
+                }
+                catch (Exception ex)
+                {
+                    SessionBlackBoxLogger.Log("Индекс планшетов",
+                        $"Файл пропущен, остальные продолжают индексироваться: {file} | {ex.GetType().Name}: {ex.Message}");
+                    continue;
+                }
                 if (!raw.HasValue) continue;
 
                 var (minX, minY, maxX, maxY) = raw.Value;
