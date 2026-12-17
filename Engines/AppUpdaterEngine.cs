@@ -593,7 +593,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("exit /b 0");
             sb.AppendLine(":rollbackfailed");
             sb.AppendLine("echo Rollback failed. Previous files are preserved in the backup directory. >> %LOG%");
-            sb.AppendLine($"robocopy \"{beforeDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \\"app_settings.json\\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{beforeDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
             sb.AppendLine("del \"%~f0\"");
