@@ -438,6 +438,37 @@ namespace ExpertNormCAD.Engines
                     UniversalFileImporter.ImportFiles(new[] { actualPath }, tempModel);
                     if (tempModel.CadEntities.Count == 0) emptyImports++;
 
+                    // Каждый планшет регистрируется отдельным источником проекта.
+                    // Это даёт штатный переключатель включения/выключения именно этого файла в LstSources.
+                    string tabletFileName = Path.GetFileName(actualPath);
+                    var tabletSource = project.SourceFiles.FirstOrDefault(s =>
+                        string.Equals(s.FileName, tabletFileName, StringComparison.OrdinalIgnoreCase));
+                    if (tabletSource == null)
+                    {
+                        var fi = new FileInfo(actualPath);
+                        tabletSource = new LoadedSourceFile
+                        {
+                            FilePath = actualPath,
+                            FileName = tabletFileName,
+                            FormatType = Path.GetExtension(actualPath).TrimStart('.').ToUpperInvariant(),
+                            DetectedDiscipline = "Планшет",
+                            LoadedAt = DateTime.Now,
+                            Summary = "Планшет административной топоосновы. " + tab.CrsDecision,
+                            IsIncluded = true,
+                            FileSizeBytes = fi.Exists ? fi.Length : 0,
+                            LastWriteTimeUtc = fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue
+                        };
+                        project.SourceFiles.Add(tabletSource);
+                    }
+                    else
+                    {
+                        tabletSource.FilePath = actualPath;
+                        if (string.IsNullOrWhiteSpace(tabletSource.DetectedDiscipline))
+                            tabletSource.DetectedDiscipline = "Планшет";
+                        if (string.IsNullOrWhiteSpace(tabletSource.Summary))
+                            tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
+                    }
+
                     foreach (var ent in tempModel.CadEntities)
                     {
                         var clippedPts = new List<(double X, double Y)>();
@@ -467,6 +498,8 @@ namespace ExpertNormCAD.Engines
                             ent.PointZ.Clear();
                             ent.PointZ.AddRange(clippedZ);
                             ent.LayerName = $"[Планшет_Адм] {ent.LayerName}";
+                            ent.SourceFileName = tabletSource.FileName;
+                            ent.IsVisible = tabletSource.IsIncluded;
                             project.CadEntities.Add(ent);
                             totalAdded++;
                         }
