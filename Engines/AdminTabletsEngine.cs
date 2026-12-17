@@ -178,7 +178,6 @@ namespace ExpertNormCAD.Engines
                         AddPt(ln.StartPoint.X, ln.StartPoint.Y);
                         AddPt(ln.EndPoint.X, ln.EndPoint.Y);
                     }
-                    if (count > 400) break; // Для определения рамки планшета достаточно первых 400 вершин
                 }
             }
 
@@ -303,7 +302,6 @@ namespace ExpertNormCAD.Engines
                 matched.Add(tab);
             }
 
-            matched = matched.Take(25).ToList(); // Не более 25 листов за один проход.
             if (matched.Count == 0)
             {
                 LastLoadDiagnostics = "Совпадающих планшетов нет: ни исходная, ни альтернативная CRS-рамка не пересеклась с рамкой проекта.";
@@ -348,9 +346,8 @@ namespace ExpertNormCAD.Engines
                         {
                             double eMinX = clippedPts.Min(p => p.X), eMaxX = clippedPts.Max(p => p.X);
                             double eMinY = clippedPts.Min(p => p.Y), eMaxY = clippedPts.Max(p => p.Y);
-                            if (!BboxIntersects((eMinX, eMinY, eMaxX, eMaxY), (pMinX, pMinY, pMaxX, pMaxY)))
-                                continue;
-
+                            // После выбора планшета по его рамке загружаем сущности целиком.
+                            // Не отбрасываем сущности по рамке проекта: иначе лист получается фрагментированным.
                             // Не обрезаем вершины по рамке проекта: иначе длинная полилиния
                             // теряет внешние вершины и ломается. Импортируем сущность целиком.
                             ent.Points.Clear();
