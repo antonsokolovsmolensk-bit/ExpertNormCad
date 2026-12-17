@@ -434,6 +434,11 @@ namespace ExpertNormCAD.Engines
                     string extLow = Path.GetExtension(file).ToLowerInvariant();
                     bool isVid = extLow is ".mp4" or ".360" or ".insv";
                     var item = isVid ? ReadVideoGpsMetadata(file) : ReadExifGeoMetadata(file);
+                    // Если GPS не лежит в простом ISO-6709 заголовке/хвосте,
+                    // пробуем штатный GPMF parser: GoPro MP4 с GPS-телеметрией должен
+                    // подтвердить свою папку/сессию даже без отдельного GPS JPEG.
+                    if (isVid && item == null)
+                        item = ReadGpmfVideoGpsMetadata(file);
                     // Глобальный индекс хранит только материалы с собственными GPS-координатами.
                     // Кадры без GPS пользователь открывает отдельной папкой в GroundMedia/GoPro,
                     // где они могут получить координаты от GPX/CSV/GPMF-трека по времени.
@@ -1160,6 +1165,42 @@ namespace ExpertNormCAD.Engines
         }
 
 
+
+        private static FieldMediaItem? ReadGpmfVideoGpsMetadata(string videoPath)
+        {
+            try
+            {
+                var track = GroundMediaEngine.ExtractGpmfTrackFromMp4(videoPath);
+                var points = track?.Samples
+                    .Where(s => s != null && double.IsFinite(s.Lat) && double.IsFinite(s.Lon) &&
+                                Math.Abs(s.Lat) > 0.1 && Math.Abs(s.Lon) > 0.1)
+                    .ToList();
+                if (points == null || points.Count == 0) return null;
+
+                double lat = points.Select(p => p.Lat).OrderBy(v => v).ElementAt(points.Count / 2);
+                double lon = points.Select(p => p.Lon).OrderBy(v => v).ElementAt(points.Count / 2);
+                double alt = points.Select(p => p.AltitudeM).OrderBy(v => v).ElementAt(points.Count / 2);
+                double heading = points.Select(p => p.HeadingDeg).OrderBy(v => v).ElementAt(points.Count / 2);
+                var msk = GeoAndRasterEngine.Wgs84ToMsk25(lat, lon);
+                bool isInsta = track!.DeviceKind.Contains("Insta360", StringComparison.OrdinalIgnoreCase);
+                return new FieldMediaItem
+                {
+                    FilePath = videoPath,
+                    FileName = Path.GetFileName(videoPath),
+                    MediaType = isInsta ? "Insta360" : "GoPro",
+                    SurveyTitle = Path.GetFileName(Path.GetDirectoryName(videoPath) ?? string.Empty),
+                    Lat = lat,
+                    Lon = lon,
+                    HasCoordinates = true,
+                    MskX = msk.CadX,
+                    MskY = msk.CadY,
+                    AltitudeM = alt,
+                    HeadingDeg = heading,
+                    CapturedAt = points[0].TimestampUtc.ToLocalTime()
+                };
+            }
+            catch { return null; }
+        }
 
         private static FieldMediaItem? ReadVideoGpsMetadata(string videoPath)
         {
