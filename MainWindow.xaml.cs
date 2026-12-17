@@ -1909,19 +1909,67 @@ namespace ExpertNormCAD
                     // 3. Архивные полевые DXF/DWG по району объекта (добавляются выключенными)
                     int archivedDxf = FieldMediaEngine.LoadArchivedDxfNearProject(_project, 300.0);
 
-                    var matchedGroundPaths = FieldMediaEngine.AllLoadedMedia
-                        .Where(m => GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath))
-                        .Select(m => m.FilePath)
-                        .Concat(FieldMediaEngine.LoadedWellVideos
-                            .Where(w => File.Exists(w.FilePath))
-                            .Select(w => w.FilePath))
+                    // Автоматически импортируем не весь глобальный no-GPS каталог, а только
+                    // сессии, связанные с текущей областью: по GPS-кадрам, центру сессии или имени объекта.
+                    var matchedGroundFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var m in FieldMediaEngine.LoadedMedia
+                        .Where(m => m.HasCoordinates && GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath)))
+                    {
+                        string dir = Path.GetDirectoryName(m.FilePath) ?? string.Empty;
+                        if (!string.IsNullOrWhiteSpace(dir)) matchedGroundFolders.Add(dir);
+                    }
+                    foreach (var w in FieldMediaEngine.LoadedWellVideos.Where(w => File.Exists(w.FilePath)))
+                    {
+                        string dir = Path.GetDirectoryName(w.FilePath) ?? string.Empty;
+                        if (!string.IsNullOrWhiteSpace(dir)) matchedGroundFolders.Add(dir);
+                    }
+
+                    var projectMediaPoints = _project.CadEntities
+                        .SelectMany(e => e.Points)
+                        .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y) && Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100)
+                        .ToList();
+                    if (projectMediaPoints.Count >= 2)
+                    {
+                        var xs = projectMediaPoints.Select(p => p.X).OrderBy(x => x).ToList();
+                        var ys = projectMediaPoints.Select(p => p.Y).OrderBy(y => y).ToList();
+                        int lo = Math.Max(0, (int)(xs.Count * 0.05));
+                        int hi = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
+                        double minE = xs[lo] - 250.0, maxE = xs[hi] + 250.0;
+                        double minN = ys[lo] - 250.0, maxN = ys[hi] + 250.0;
+                        foreach (var db in FieldMediaEngine.DatabaseSessions)
+                        {
+                            if (db.GroundPhotosCount < 1 && db.VideoFiles.Count < 1) continue;
+                            if (!double.IsFinite(db.CenterE) || !double.IsFinite(db.CenterN) ||
+                                Math.Abs(db.CenterE) < 1000 || Math.Abs(db.CenterN) < 1000) continue;
+                            if (db.CenterE < minE || db.CenterE > maxE || db.CenterN < minN || db.CenterN > maxN) continue;
+                            if (!string.IsNullOrWhiteSpace(db.FolderPath) && Directory.Exists(db.FolderPath))
+                                matchedGroundFolders.Add(db.FolderPath);
+                        }
+                    }
+
+                    string NormalizeObjectKey(string value) =>
+                        new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+                    var objectKeys = _project.SourceFiles
+                        .Select(sf => Path.GetFileNameWithoutExtension(string.IsNullOrWhiteSpace(sf.FileName) ? sf.FilePath : sf.FileName))
+                        .Where(name => !string.IsNullOrWhiteSpace(name))
+                        .Select(NormalizeObjectKey)
+                        .Where(key => key.Length >= 7 && key.Any(char.IsLetter))
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
+                    foreach (var m in FieldMediaEngine.LoadedUnlocatedMedia.Where(m =>
+                        GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath)))
+                    {
+                        string dir = Path.GetDirectoryName(m.FilePath) ?? string.Empty;
+                        string dirKey = NormalizeObjectKey(dir);
+                        if (!string.IsNullOrWhiteSpace(dir) && objectKeys.Any(key => dirKey.Contains(key)))
+                            matchedGroundFolders.Add(dir);
+                    }
 
                     int panos = 0;
-                    if (matchedGroundPaths.Count > 0)
+                    if (matchedGroundFolders.Count > 0)
                     {
-                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundPaths, _project, null);
+                        // Передаём каталоги сессий, чтобы вместе с кадрами подхватить парные GPX/CSV.
+                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundFolders, _project, null);
                         panos = gRes.PanoramasAdded + gRes.RegularPhotosAdded;
                     }
                     else
