@@ -250,10 +250,18 @@ namespace ExpertNormCAD.Engines
 
                 try
                 {
-                    if (!TryReadDxfBoundsQuick(dxf, out double bMinE, out double bMinN, out double bMaxE, out double bMaxN))
+                    if (!TryReadDxfBoundsQuick(
+                            dxf,
+                            out double bMinE, out double bMinN, out double bMaxE, out double bMaxN,
+                            out double rawMinE, out double rawMinN, out double rawMaxE, out double rawMaxN))
                         continue;
-                    bool intersects = !(bMaxE < minE || bMinE > maxE || bMaxN < minN || bMinN > maxN);
-                    if (!intersects) continue;
+
+                    // База может содержать как исходные планшеты МСК Владивосток,
+                    // так и уже переведённые листы МСК-25. Проверяем оба варианта:
+                    // raw-MSK25 и точное преобразование Владивосток -> МСК-25.
+                    bool intersectsConverted = !(bMaxE < minE || bMinE > maxE || bMaxN < minN || bMinN > maxN);
+                    bool intersectsNative = !(rawMaxE < minE || rawMinE > maxE || rawMaxN < minN || rawMinN > maxN);
+                    if (!intersectsConverted && !intersectsNative) continue;
 
                     toImport.Add(dxf);
                     alreadyLoaded.Add(fname);
@@ -523,10 +531,15 @@ namespace ExpertNormCAD.Engines
             return (x, y);
         }
 
-        private static bool TryReadDxfBoundsQuick(string dxfPath, out double minE, out double minN, out double maxE, out double maxN)
+        private static bool TryReadDxfBoundsQuick(
+            string dxfPath,
+            out double minE, out double minN, out double maxE, out double maxN,
+            out double rawMinE, out double rawMinN, out double rawMaxE, out double rawMaxN)
         {
             minE = double.MaxValue; minN = double.MaxValue;
             maxE = double.MinValue; maxN = double.MinValue;
+            rawMinE = double.MaxValue; rawMinN = double.MaxValue;
+            rawMaxE = double.MinValue; rawMaxN = double.MinValue;
             int found = 0;
 
             try
@@ -550,15 +563,20 @@ namespace ExpertNormCAD.Engines
                                 System.Globalization.CultureInfo.InvariantCulture, out double y) &&
                             Math.Abs(lastX.Value) > 1000 && Math.Abs(y) > 1000)
                         {
-                            // DXF планшетов в единой административной базе хранится в исходной
-                            // МСК Владивосток. Сравнивать эти координаты напрямую с МСК-25 нельзя:
-                            // применяем утверждённое аффинное преобразование к каждой точке рамки.
                             var rawPoint = NormalizeMsk25Point(lastX.Value, y);
+                            if (!double.IsFinite(rawPoint.E) || !double.IsFinite(rawPoint.N)) continue;
+
+                            // Сохраняем исходную интерпретацию на случай, если файл уже в МСК-25.
+                            if (rawPoint.E < rawMinE) rawMinE = rawPoint.E;
+                            if (rawPoint.E > rawMaxE) rawMaxE = rawPoint.E;
+                            if (rawPoint.N < rawMinN) rawMinN = rawPoint.N;
+                            if (rawPoint.N > rawMaxN) rawMaxN = rawPoint.N;
+
+                            // И параллельно считаем точную интерпретацию исходной МСК Владивосток.
                             var converted = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(
                                 rawPoint.E, rawPoint.N);
                             double ne = converted.CadX;
                             double nn = converted.CadY;
-
                             if (!double.IsFinite(ne) || !double.IsFinite(nn)) continue;
                             if (ne < minE) minE = ne;
                             if (ne > maxE) maxE = ne;
