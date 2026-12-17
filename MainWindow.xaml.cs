@@ -2016,14 +2016,17 @@ namespace ExpertNormCAD
                         var ys = projectMediaPoints.Select(p => p.Y).OrderBy(y => y).ToList();
                         int lo = Math.Max(0, (int)(xs.Count * 0.05));
                         int hi = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
-                        double minE = xs[lo] - 250.0, maxE = xs[hi] + 250.0;
-                        double minN = ys[lo] - 250.0, maxN = ys[hi] + 250.0;
+                        double minE = xs[lo] - 300.0, maxE = xs[hi] + 300.0;
+                        double minN = ys[lo] - 300.0, maxN = ys[hi] + 300.0;
+                        var mediaShift = FieldMediaEngine.GpsOffsetMsk25;
                         foreach (var db in FieldMediaEngine.DatabaseSessions)
                         {
                             if (db.GroundPhotosCount < 1 && db.VideoFiles.Count < 1) continue;
-                            if (!double.IsFinite(db.CenterE) || !double.IsFinite(db.CenterN) ||
-                                Math.Abs(db.CenterE) < 1000 || Math.Abs(db.CenterN) < 1000) continue;
-                            if (db.CenterE < minE || db.CenterE > maxE || db.CenterN < minN || db.CenterN > maxN) continue;
+                            double sessionE = db.CenterE + mediaShift.ShiftE;
+                            double sessionN = db.CenterN + mediaShift.ShiftN;
+                            if (!double.IsFinite(sessionE) || !double.IsFinite(sessionN) ||
+                                Math.Abs(sessionE) < 1000 || Math.Abs(sessionN) < 1000) continue;
+                            if (sessionE < minE || sessionE > maxE || sessionN < minN || sessionN > maxN) continue;
                             if (!string.IsNullOrWhiteSpace(db.FolderPath) && Directory.Exists(db.FolderPath))
                                 matchedGroundFolders.Add(db.FolderPath);
                         }
