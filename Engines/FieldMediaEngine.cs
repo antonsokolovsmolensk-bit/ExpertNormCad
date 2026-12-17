@@ -128,87 +128,14 @@ namespace ExpertNormCAD.Engines
         /// </summary>
         public static volatile bool CancelScanRequested;
 
-        private static FileSystemWatcher? _mediaRootWatcher;
-        private static System.Threading.Timer? _watcherDebounceTimer;
-        private static string _lastWatcherFolder = string.Empty;
-
         /// <summary>
-        /// Фоновое слежение за корневой папкой съёмок: при появлении новых файлов
-        /// (.360, .insp, .insv, .jpg, .mp4) через 3 секунды запускается доиндексация.
+        /// Фоновая индексация по FileSystemWatcher намеренно отключена.
+        /// Индекс обновляется только по явной команде пользователя.
+        /// Метод оставлен как совместимый no-op для старых вызовов.
         /// </summary>
         public static void EnsureBackgroundMediaWatcher(UnifiedProjectModel project, Action? onUpdated = null)
         {
-            string root = GetUnifiedDatabaseRoot();
-            if (_mediaRootWatcher != null &&
-                string.Equals(_mediaRootWatcher.Path, root, StringComparison.OrdinalIgnoreCase))
-                return;
-
-            _mediaRootWatcher?.Dispose();
-
-            try
-            {
-                _mediaRootWatcher = new FileSystemWatcher(root)
-                {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.DirectoryName,
-                    EnableRaisingEvents = true
-                };
-            }
-            catch
-            {
-                _mediaRootWatcher = null;
-                return;
-            }
-
-            void OnFsEvent(object _, FileSystemEventArgs e)
-            {
-                string ext = Path.GetExtension(e.FullPath).ToLowerInvariant();
-                if (ext is not (".jpg" or ".jpeg" or ".insp" or ".mp4" or ".360" or ".insv" or ".gpx" or ".csv" or ".dxf"))
-                    return;
-
-                _lastWatcherFolder = Path.GetDirectoryName(e.FullPath) ?? root;
-                _watcherDebounceTimer?.Dispose();
-                _watcherDebounceTimer = new System.Threading.Timer(_ =>
-                {
-                    try
-                    {
-                        // Ждём до 15 сек, пока прекратится активная запись/копирование файлов в папке
-                        WaitUntilFolderWriteStabilizes(_lastWatcherFolder, 15000);
-                        int count = AutoScanAllDrivesAndMatchProject(project, forceFullRescan: false);
-                        if (count > 0) onUpdated?.Invoke();
-                    }
-                    catch { }
-                }, null, 3500, System.Threading.Timeout.Infinite);
-            }
-
-            _mediaRootWatcher.Created += OnFsEvent;
-            _mediaRootWatcher.Renamed += OnFsEvent;
-        }
-
-        private static void WaitUntilFolderWriteStabilizes(string folder, int maxWaitMs)
-        {
-            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
-
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            long prevBytes = -1;
-            int prevCount = -1;
-
-            while (sw.ElapsedMilliseconds < maxWaitMs)
-            {
-                var files = Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly).ToList();
-                long curBytes = 0;
-                foreach (var f in files)
-                {
-                    try { curBytes += new FileInfo(f).Length; } catch { }
-                }
-
-                if (files.Count == prevCount && curBytes == prevBytes && files.Count > 0)
-                    return;
-
-                prevCount = files.Count;
-                prevBytes = curBytes;
-                System.Threading.Thread.Sleep(1200);
-            }
+            // Никаких фоновых таймеров, обходов дисков или автоматического импорта.
         }
 
         /// <summary>1 — сканирование уже идёт (защита от наложения проходов друг на друга).</summary>
