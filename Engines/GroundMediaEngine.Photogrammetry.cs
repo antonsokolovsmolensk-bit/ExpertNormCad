@@ -110,6 +110,8 @@ namespace ExpertNormCAD.Engines
             }
 
             // 2. Все проиндексированные выезды из единой базы
+            int projectWindowSessionCount = byFolder.Count;
+            int databaseSessionAddedCount = 0;
             foreach (var db in FieldMediaEngine.DatabaseSessions)
             {
                 string dir = (db.FolderPath ?? string.Empty).TrimEnd('\\', '/');
@@ -135,6 +137,7 @@ namespace ExpertNormCAD.Engines
                     PanoramaCount = db.GroundPhotosCount,
                     VideoCount = db.VideoFiles.Count
                 };
+                databaseSessionAddedCount++;
             }
 
             Sessions.AddRange(byFolder.Values.OrderByDescending(s => s.Day));
@@ -142,8 +145,8 @@ namespace ExpertNormCAD.Engines
             try
             {
                 SessionBlackBoxLogger.Log("GoPro",
-                    $"Выездов собрано: {Sessions.Count} (из окна проекта {byFolder.Count - FieldMediaEngine.DatabaseSessions.Count}, " +
-                    $"из базы {FieldMediaEngine.DatabaseSessions.Count})");
+                    $"Выездов собрано: {Sessions.Count} (из окна проекта {projectWindowSessionCount}, " +
+                    $"добавлено из базы {databaseSessionAddedCount}; записей в базе {FieldMediaEngine.DatabaseSessions.Count})");
             }
             catch { }
 
