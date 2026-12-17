@@ -1763,9 +1763,10 @@ namespace ExpertNormCAD
 
         private async void BtnLoadAdminTablets_Click(object sender, RoutedEventArgs e)
         {
-            if (AdminTabletsEngine.CurrentCatalog == null || AdminTabletsEngine.CurrentCatalog.Entries.Count == 0 || (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+            bool forceReindex = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            if (AdminTabletsEngine.CurrentCatalog == null || AdminTabletsEngine.CurrentCatalog.Entries.Count == 0 || forceReindex)
             {
-                // Сначала пробуем единый индекс съёмок: DXF планшетов уже там, папку указывать не нужно
+                // Индексируем административные планшеты один раз, затем используем только CRS-aware загрузчик.
                 var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
                 if (indexedDxfs.Count > 0)
                 {
@@ -1774,71 +1775,51 @@ namespace ExpertNormCAD
                         OverlayProgressBar.IsIndeterminate = false;
                         OverlayProgressBar.Maximum = Math.Max(1, p.Total);
                         OverlayProgressBar.Value = p.Done;
-                        TxtOverlayTitle.Text = $"Проверка планшетов: {p.Done} из {p.Total}";
+                        TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
                         TxtOverlayDetail.Text = p.FileName;
                     });
-
                     BusyOverlay.Visibility = Visibility.Visible;
-                    OverlayProgressBar.IsIndeterminate = true;
-                    TxtOverlayTitle.Text = "Поиск планшетов в пределах объекта +300 м...";
-                    TxtOverlayDetail.Text = "Проверка координатных рамок из готового индекса; глобальный каталог не перестраивается.";
                     try
                     {
-                        var tabletFiles = await Task.Run(() =>
-                            Engines.TabletAndArchiveIndexEngine.FindMatchingTabletsIncludingArchives(_project, 300.0, progressIdx));
-                        TxtOverlayTitle.Text = "Загрузка планшетов текущего объекта...";
-                        TxtOverlayDetail.Text = $"Найдено листов: {tabletFiles.Count}; импорт ограниченной пачки";
-                        int addedByArea = Engines.TabletAndArchiveIndexEngine.ImportMatchingTablets(_project, tabletFiles);
-                        if (addedByArea > 0) RefreshAllViews();
-                        TxtStatus.Text = $"В базе найдено DXF планшетов: {indexedDxfs.Count}; в область объекта (+300 м) попало и подгружено: {addedByArea}.";
+                        TxtOverlayTitle.Text = "Индексация административных планшетов...";
+                        TxtOverlayDetail.Text = "Чтение рамок из готового индекса; без повторного импорта исходных DXF.";
+                        var catIdx = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx));
+                        TxtStatus.Text = $"Каталог планшетов обновлён: {catIdx.Entries.Count} листов.";
                     }
-                    catch (Exception ex)
-                    {
-                        DesignLog("Загрузка планшетов: " + ex);
-                        TxtStatus.Text = "Ошибка загрузки планшетов: " + ex.Message;
-                        MessageBox.Show(ex.Message, "Загрузка планшетов", MessageBoxButton.OK, MessageBoxImage.Error);
-                    }
-                    finally
-                    {
-                        BusyOverlay.Visibility = Visibility.Collapsed;
-                        OverlayProgressBar.IsIndeterminate = false;
-                    }
+                    finally { BusyOverlay.Visibility = Visibility.Collapsed; }
                 }
                 else
                 {
-                var dlg = new OpenFolderDialog { Title = "Укажите общую папку с дежурными планшетами Администрации (М 1:500, МСК Владивосток)" };
-                if (dlg.ShowDialog() != true) return;
-
-                BusyOverlay.Visibility = Visibility.Visible;
-                OverlayProgressBar.IsIndeterminate = false;
-                TxtOverlayTitle.Text = "Индексация базы планшетов Администрации...";
-                TxtOverlayDetail.Text = "Сканирование координатных рамок (МСК Владивосток -> МСК-25)...";
-
-                var progress = new Progress<(int Done, int Total, string FileName)>(p =>
-                {
-                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                    OverlayProgressBar.Value = p.Done;
-                    TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
-                    TxtOverlayDetail.Text = p.FileName;
-                });
-
-                var cat = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress));
-                BusyOverlay.Visibility = Visibility.Collapsed;
-                TxtStatus.Text = $"Проиндексировано планшетов в каталоге: {cat.Entries.Count} шт.";
+                    var dlg = new OpenFolderDialog { Title = "Укажите общую папку с дежурными планшетами Администрации (М 1:500, МСК Владивосток)" };
+                    if (dlg.ShowDialog() != true) return;
+                    var progress = new Progress<(int Done, int Total, string FileName)>(p =>
+                    {
+                        OverlayProgressBar.IsIndeterminate = false;
+                        OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                        OverlayProgressBar.Value = p.Done;
+                        TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
+                        TxtOverlayDetail.Text = p.FileName;
+                    });
+                    BusyOverlay.Visibility = Visibility.Visible;
+                    try
+                    {
+                        TxtOverlayTitle.Text = "Индексация базы планшетов Администрации...";
+                        TxtOverlayDetail.Text = "Сканирование координатных рамок (МСК Владивосток → МСК-25)...";
+                        var cat = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress));
+                        TxtStatus.Text = $"Проиндексировано планшетов в каталоге: {cat.Entries.Count} шт.";
+                    }
+                    finally { BusyOverlay.Visibility = Visibility.Collapsed; }
                 }
             }
-
             if (_project.CadEntities.Count == 0)
             {
                 MessageBox.Show("Сначала загрузите чертёж вашего объекта, чтобы программа выбрала нужные планшеты.", "Каталог планшетов готов");
                 return;
             }
-
             BusyOverlay.Visibility = Visibility.Visible;
             OverlayProgressBar.IsIndeterminate = false;
             TxtOverlayTitle.Text = "Подбор планшетов под границы объекта...";
-            TxtOverlayDetail.Text = "Поиск пересекающихся листов...";
-
+            TxtOverlayDetail.Text = "Единый CRS-aware проход; ограничение окна проекта и преобразование МСК Владивосток → МСК-25.";
             var matchProgress = new Progress<(int Done, int Total, string FileName)>(p =>
             {
                 OverlayProgressBar.Maximum = Math.Max(1, p.Total);
@@ -1846,11 +1827,14 @@ namespace ExpertNormCAD
                 TxtOverlayTitle.Text = $"Загрузка планшета: {p.Done} из {p.Total}";
                 TxtOverlayDetail.Text = p.FileName;
             });
-
-            var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 300.0, matchProgress));
-            BusyOverlay.Visibility = Visibility.Collapsed;
-            RefreshAllViews();
-            TxtStatus.Text = $"Из {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено: {res.MatchedTablets} листов ({res.AddedEntities} объектов). " + AdminTabletsEngine.LastLoadDiagnostics;
+            try
+            {
+                var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 300.0, matchProgress));
+                if (res.AddedEntities > 0 && ChkShowAdminTablets != null) ChkShowAdminTablets.IsChecked = true;
+                RefreshAllViews();
+                TxtStatus.Text = $"Из {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено: {res.MatchedTablets} листов ({res.AddedEntities} объектов/подписей). " + AdminTabletsEngine.LastLoadDiagnostics;
+            }
+            finally { BusyOverlay.Visibility = Visibility.Collapsed; }
         }
         private void BtnIgnoreSimilar_Click(object sender, RoutedEventArgs e)
         {
@@ -2107,7 +2091,7 @@ namespace ExpertNormCAD
 
                 // Требование владельца: найденные планшеты должны быть видны сразу в «Аудите».
                 // Каждый источник остаётся индивидуально выключаемым через список источников проекта.
-                if (stats.Tablets > 0 && ChkShowAdminTablets != null)
+                if (stats.Added > 0 && ChkShowAdminTablets != null)
                     ChkShowAdminTablets.IsChecked = true;
 
                 RefreshAllViews();
