@@ -1134,9 +1134,10 @@ namespace ExpertNormCAD.Engines
                         int.TryParse(mNameDt.Groups[5].Value, out int mm) &&
                         int.TryParse(mNameDt.Groups[6].Value, out int ss))
                     {
-                        // Локальное время Владивостока UTC+10, если нет смещения в EXIF
+                        // Локальное время съёмки Владивостока UTC+10. Не используем часовой пояс ПК:
+                        // portable-сборка может запускаться на компьютере в другом регионе.
                         var localDt = new DateTime(y, mo, d, hh, mm, ss, DateTimeKind.Unspecified);
-                        capturedUtc = TimeZoneInfo.ConvertTimeToUtc(localDt, TimeZoneInfo.Local);
+                        capturedUtc = DateTime.SpecifyKind(localDt.AddHours(-10), DateTimeKind.Utc);
                     }
 
                     if (TryInterpolatePositionFromTracks(capturedUtc, externalTracks, out var interp))
