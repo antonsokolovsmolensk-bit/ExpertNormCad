@@ -409,7 +409,7 @@ namespace ExpertNormCAD
         {
             if (LstMediaFolders == null || MediaSessionsPanel == null) return;
 
-            var groups = FieldMediaEngine.LoadedMedia
+            var groups = FieldMediaEngine.AllLoadedMedia
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
                 .GroupBy(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Key.Contains("GoPro_360_Export", StringComparison.OrdinalIgnoreCase))
@@ -417,7 +417,7 @@ namespace ExpertNormCAD
                 .Select(g => new MediaFolderFilterItem
                 {
                     FolderPath = g.Key,
-                    DisplayTitle = $"{Path.GetFileName(g.Key)} ({g.Count()} шт.)",
+                    DisplayTitle = $"{Path.GetFileName(g.Key)} ({g.Count()} шт.; без GPS {g.Count(m => !m.HasCoordinates)})",
                     IsEnabled = !FieldMediaEngine.ExcludedMediaFolders.Contains(g.Key)
                 })
                 .ToList();
@@ -1909,7 +1909,7 @@ namespace ExpertNormCAD
                     // 3. Архивные полевые DXF/DWG по району объекта (добавляются выключенными)
                     int archivedDxf = FieldMediaEngine.LoadArchivedDxfNearProject(_project, 300.0);
 
-                    var matchedGroundPaths = FieldMediaEngine.LoadedMedia
+                    var matchedGroundPaths = FieldMediaEngine.AllLoadedMedia
                         .Where(m => GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath))
                         .Select(m => m.FilePath)
                         .Concat(FieldMediaEngine.LoadedWellVideos
@@ -3214,7 +3214,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             int groundFrames = 0;
             try
             {
-                var matchedFiles = FieldMediaEngine.LoadedMedia
+                var matchedFiles = FieldMediaEngine.AllLoadedMedia
                     .Where(m => GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath))
                     .Select(m => m.FilePath)
                     .Concat(FieldMediaEngine.LoadedWellVideos
@@ -3617,7 +3617,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                     ["Позиций_сметы_СМР"] = _project.EstimateItems.Count.ToString(),
                     ["Позиций_сметы_ПИР"] = _project.PirEstimateItems.Count.ToString(),
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
-                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
+                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.AllLoadedMedia.Count().ToString(),
+                    ["Фото_без_GPS"] = FieldMediaEngine.LoadedUnlocatedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
                     ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
                     ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
@@ -3658,7 +3659,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                     ["Объектов_CAD"] = _project.CadEntities.Count.ToString(),
                     ["Слоёв_CAD"] = _project.LayerStates.Count.ToString(),
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
-                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
+                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.AllLoadedMedia.Count().ToString(),
+                    ["Фото_без_GPS"] = FieldMediaEngine.LoadedUnlocatedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
                     ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
                     ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
@@ -8567,7 +8569,8 @@ private async Task LaunchScanMergeCADAsync()
                     ["Файлов_источников"] = _project.SourceFiles.Count.ToString(),
                     ["Объектов_CAD"] = _project.CadEntities.Count.ToString(),
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
-                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
+                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.AllLoadedMedia.Count().ToString(),
+                    ["Фото_без_GPS"] = FieldMediaEngine.LoadedUnlocatedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
                     ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
                     ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
@@ -9648,7 +9651,7 @@ private async Task LaunchScanMergeCADAsync()
         {
             string folder = Path.GetDirectoryName(clickedItem.FilePath) ?? string.Empty;
 
-            var rawItems = FieldMediaEngine.LoadedMedia
+            var rawItems = FieldMediaEngine.AllLoadedMedia
                 .Where(m => string.Equals(Path.GetDirectoryName(m.FilePath), folder, StringComparison.OrdinalIgnoreCase)
                             && File.Exists(m.FilePath))
                 .ToList();
