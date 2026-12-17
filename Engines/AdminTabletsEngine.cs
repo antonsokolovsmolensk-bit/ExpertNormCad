@@ -307,6 +307,7 @@ namespace ExpertNormCAD.Engines
             double pMaxY = Math.Min(ys[iHigh] + bufferMeters, cy + 1500.0);
 
             var matched = new List<TabletIndexEntry>();
+            var noMatchDiagnostics = new List<string>();
             foreach (var tab in CurrentCatalog.Entries)
             {
                 double rawMinX = tab.MinX_Msk25, rawMinY = tab.MinY_Msk25;
@@ -369,7 +370,10 @@ namespace ExpertNormCAD.Engines
                 }
 
                 if (!BboxIntersects(chosenBounds, (pMinX, pMinY, pMaxX, pMaxY)))
+                {
+                    noMatchDiagnostics.Add(tab.FileName + ": " + tab.CrsDecision);
                     continue;
+                }
 
                 tab.UseMskVladivostokTransform = useTransform;
                 matched.Add(tab);
@@ -378,7 +382,8 @@ namespace ExpertNormCAD.Engines
             matched = matched.Take(25).ToList(); // Не более 25 листов за один проход.
             if (matched.Count == 0)
             {
-                LastLoadDiagnostics = "Совпадающих планшетов нет: ни исходная, ни альтернативная CRS-рамка не пересеклась с рамкой проекта.";
+                LastLoadDiagnostics = "Совпадающих планшетов нет: ни исходная, ни альтернативная CRS-рамка не пересеклась с рамкой проекта. " +
+                    string.Join(" | ", noMatchDiagnostics.Take(5));
                 return (0, 0);
             }
 
