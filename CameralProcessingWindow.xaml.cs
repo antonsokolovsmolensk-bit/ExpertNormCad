@@ -1332,7 +1332,7 @@ namespace ExpertNormCAD
                     canvas.DrawCircle(s.SX, s.SY, m.MediaType == "БПЛА" ? 4.5f : 3.5f, m.MediaType == "БПЛА" ? dronePaint : gpPaint);
                 }
             }
-            if (PhotogrammetryEngine.DxfControlPoints.Count > 0)
+            if (ChkShowDxfControlPoints?.IsChecked == true && PhotogrammetryEngine.DxfControlPoints.Count > 0)
             {
                 using var hatchPaint = new SKPaint { Color = new SKColor(249, 115, 22), StrokeWidth = 2.2f, Style = SKPaintStyle.Stroke, IsAntialias = true };
                 using var cornerPaint = new SKPaint { Color = new SKColor(52, 211, 153), StrokeWidth = 2.0f, Style = SKPaintStyle.Stroke, IsAntialias = true };
