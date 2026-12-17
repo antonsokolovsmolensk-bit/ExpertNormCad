@@ -1782,11 +1782,13 @@ namespace ExpertNormCAD
                     BusyOverlay.Visibility = Visibility.Collapsed;
                     TxtStatus.Text = $"Планшеты взяты из единой базы: {catIdx.Entries.Count} листов (папка не требовалась).";
 
-                int addedByArea = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
+                var tabletFiles = await Task.Run(() =>
+                    Engines.TabletAndArchiveIndexEngine.FindMatchingTabletsIncludingArchives(_project, 300.0, progressIdx));
+                int addedByArea = Engines.TabletAndArchiveIndexEngine.ImportMatchingTablets(_project, tabletFiles);
                 if (addedByArea > 0)
                 {
                     RefreshAllViews();
-                    TxtStatus.Text += $" Подгружено планшетов по району: {addedByArea} шт.";
+                    TxtStatus.Text += $" Подгружено планшетов по району (+300 м): {addedByArea} шт.";
                 }
                 }
                 else
