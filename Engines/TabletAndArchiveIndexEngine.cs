@@ -195,14 +195,34 @@ namespace ExpertNormCAD.Engines
         {
             if (ArchiveEntries.Count == 0) LoadArchiveIndex();
 
-            var pts = project.ProjectBoundaryPolygon.Count >= 3
+            // Не использовать пустую/неинициализированную геометрию как всемирное окно поиска.
+            // Sentinel-значения Double.MaxValue/MinValue из CAD-парсеров иначе совпадают с любым архивом.
+            static bool IsPlausibleProjectPoint((double X, double Y) p) =>
+                double.IsFinite(p.X) && double.IsFinite(p.Y) &&
+                Math.Abs(p.X) >= 1000 && Math.Abs(p.Y) >= 1000 &&
+                Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000;
+
+            var sourcePts = project.ProjectBoundaryPolygon.Count >= 3
                 ? project.ProjectBoundaryPolygon.ToList()
-                : project.CadEntities.SelectMany(e => e.Points)
-                      .Where(p => Math.Abs(p.X) > 1000 && Math.Abs(p.Y) > 1000).ToList();
+                : project.CadEntities.SelectMany(e => e.Points).ToList();
 
-            if (pts.Count == 0) return 0;
+            var pts = sourcePts.Where(IsPlausibleProjectPoint).ToList();
+            if (pts.Count == 0)
+            {
+                try { SessionBlackBoxLogger.Log("Планшеты", "Поиск архивных планшетов пропущен: у проекта нет конечных координат в допустимом диапазоне."); } catch { }
+                return 0;
+            }
 
-            var normPts = pts.Select(p => NormalizeMsk25Point(p.X, p.Y)).ToList();
+            var normPts = pts.Select(p => NormalizeMsk25Point(p.X, p.Y))
+                .Where(p => double.IsFinite(p.E) && double.IsFinite(p.N) &&
+                            Math.Abs(p.E) <= 20_000_000 && Math.Abs(p.N) <= 20_000_000)
+                .ToList();
+            if (normPts.Count == 0)
+            {
+                try { SessionBlackBoxLogger.Log("Планшеты", "Поиск архивных планшетов пропущен: преобразование не дало конечных координат МСК-25."); } catch { }
+                return 0;
+            }
+
             double minE = normPts.Min(p => p.E) - marginMeters, maxE = normPts.Max(p => p.E) + marginMeters;
             double minN = normPts.Min(p => p.N) - marginMeters, maxN = normPts.Max(p => p.N) + marginMeters;
 
