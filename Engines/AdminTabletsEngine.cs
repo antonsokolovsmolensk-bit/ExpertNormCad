@@ -275,6 +275,12 @@ namespace ExpertNormCAD.Engines
             };
             try
             {
+                // An explicitly opened tablet is an explicit request to include this source.
+                var existingSource = project.SourceFiles.FirstOrDefault(source =>
+                    string.Equals(source.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+                if (existingSource != null)
+                    existingSource.IsIncluded = true;
+
                 return LoadMatchingTabletsForProject(project, bufferMeters, progress);
             }
             finally
@@ -448,7 +454,6 @@ namespace ExpertNormCAD.Engines
                         tabletSource.FilePath = actualPath;
                         tabletSource.DetectedDiscipline = "Планшет";
                         tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
-                        tabletSource.IsIncluded = true;
                     }
 
                     foreach (var ent in tempModel.CadEntities)
