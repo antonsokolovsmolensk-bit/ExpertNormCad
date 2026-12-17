@@ -237,13 +237,13 @@ namespace ExpertNormCAD
             if (TxtLicenseStatus == null) return;
 
             if (LicenseManager.IsActivated)
-                TxtLicenseStatus.Text = "Лицензия ExpertNormCAD: активирована";
+                TxtLicenseStatus.Text = "Лицензия: активна";
             else if (!LicenseManager.IsLicenseSystemProvisioned)
-                TxtLicenseStatus.Text = "Лицензирование не настроено: в сборке отсутствует открытый ключ проверки";
+                TxtLicenseStatus.Text = "Лицензия: не настроена";
             else if (string.IsNullOrWhiteSpace(LicenseManager.SavedKey))
-                TxtLicenseStatus.Text = "Лицензия ExpertNormCAD: требуется активация";
+                TxtLicenseStatus.Text = "Лицензия: требуется активация";
             else
-                TxtLicenseStatus.Text = "Лицензия ExpertNormCAD: ключ недействителен или срок истёк";
+                TxtLicenseStatus.Text = "Лицензия: недействительна / истекла";
         }
 
         private void BtnLicenseMenu_Click(object sender, RoutedEventArgs e)
