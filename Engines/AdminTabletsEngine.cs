@@ -359,9 +359,10 @@ namespace ExpertNormCAD.Engines
                 var chosenBounds = nativeBounds;
 
                 tab.CrsDecision = $"Исходная рамка X=[{rawMinX:F3}..{rawMaxX:F3}], Y=[{rawMinY:F3}..{rawMaxY:F3}].";
-                if (tab.IsMskVladivostok ||
-                    Math.Max(Math.Abs(rawMinX), Math.Abs(rawMaxX)) < 500000.0 ||
-                    Math.Max(Math.Abs(rawMinY), Math.Abs(rawMaxY)) < 500000.0)
+                // IsMskVladivostok is an explicit source-CRS declaration in the administrative
+                // tablet catalog. Never override a known CRS by comparing bbox intersections:
+                // both frames can overlap a project while only the transformed one is valid.
+                if (tab.IsMskVladivostok)
                 {
                     var corners = new[]
                     {
@@ -374,29 +375,13 @@ namespace ExpertNormCAD.Engines
                         MinX: corners.Min(p => p.CadX), MinY: corners.Min(p => p.CadY),
                         MaxX: corners.Max(p => p.CadX), MaxY: corners.Max(p => p.CadY));
 
-                    var projectBounds = (pMinX, pMinY, pMaxX, pMaxY);
-                    bool nativeIntersects = BboxIntersects(nativeBounds, projectBounds);
-                    bool transformedIntersects = BboxIntersects(transformedBounds, projectBounds);
-                    double nativeOverlap = BboxIntersectionArea(nativeBounds, projectBounds);
-                    double transformedOverlap = BboxIntersectionArea(transformedBounds, projectBounds);
-                    if (transformedIntersects && !nativeIntersects)
-                    {
-                        chosenBounds = transformedBounds;
-                        useTransform = true;
-                        tab.CrsDecision += $" Преобразованная рамка E=[{transformedBounds.MinX:F3}..{transformedBounds.MaxX:F3}], N=[{transformedBounds.MinY:F3}..{transformedBounds.MaxY:F3}] пересекает проект; исходная не пересекает. Выбрано преобразование МСК Владивосток→МСК-25.";
-                    }
-                    else if (nativeIntersects && transformedIntersects)
-                    {
-                        tab.CrsDecision += $" Обе CRS пересекают проект (native overlap={nativeOverlap:F1}, transformed overlap={transformedOverlap:F1}); автоматическое преобразование неоднозначно, оставлены исходные координаты.";
-                    }
-                    else if (nativeIntersects)
-                    {
-                        tab.CrsDecision += " Исходная рамка пересекает проект; оставлены исходные координаты МСК-25.";
-                    }
-                    else
-                    {
-                        tab.CrsDecision += $" Ни исходная рамка, ни преобразованная не пересекают проект. transformed E=[{transformedBounds.MinX:F3}..{transformedBounds.MaxX:F3}], N=[{transformedBounds.MinY:F3}..{transformedBounds.MaxY:F3}].";
-                    }
+                    chosenBounds = transformedBounds;
+                    useTransform = true;
+                    tab.CrsDecision += $" CRS источника явно задана как МСК Владивосток; без эвристики выбрано обязательное преобразование в МСК-25. Рамка после преобразования E=[{transformedBounds.MinX:F3}..{transformedBounds.MaxX:F3}], N=[{transformedBounds.MinY:F3}..{transformedBounds.MaxY:F3}].";
+                }
+                else
+                {
+                    tab.CrsDecision += " CRS источника не помечена как МСК Владивосток; исходные координаты оставлены без автоматического преобразования.";
                 }
 
                 if (!BboxIntersects(chosenBounds, (pMinX, pMinY, pMaxX, pMaxY)))
