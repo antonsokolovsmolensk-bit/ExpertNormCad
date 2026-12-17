@@ -113,7 +113,7 @@
                                    VerticalAlignment="Center" Margin="2,0,6,0"/>
                         <ComboBox x:Name="CmbCameralDirection" Width="190" Height="24"
                                   SelectedIndex="{Binding SelectedIndex, ElementName=CameralDirectionsTabs, Mode=TwoWay}"
-                                  Background="#0F172A" Foreground="#F8FAFC"
+                                  Background="#F8FAFC" Foreground="#0F172A"
                                   ToolTip="Выберите рабочее направление">
                             <ComboBoxItem Content="1. Объект"/>
                             <ComboBoxItem Content="2. Точки и метрика"/>
@@ -220,7 +220,7 @@
                             <Button x:Name="BtnAutoField" Content="🚀 Автообработка поля" Click="BtnAutoField_Click" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnGroundSessions" Content="🎥 Выезды GoPro" Click="BtnGroundSessions_Click" Background="#0F766E" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnGoProOrtho" Content="🗺 Орто-план (МСК-25)" Click="BtnGoProOrtho_Click" Background="#065F46" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnGoProOrthoColmap" Content="📐 COLMAP — готовится" IsEnabled="False" ToolTip="Реальный конвейер COLMAP пока не подключён к этой кнопке. Доступен экспериментальный фотоплан МСК-25." Background="#374151" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnGoProOrthoColmap" Content="📐 COLMAP + плотная модель" Click="BtnGoProOrthoColmap_Click" IsEnabled="True" ToolTip="Запустить наземный конвейер GoPro/Insta360: COLMAP, плотная реконструкция (CUDA или OpenMVS CPU) и орто-проекция в МСК-25. При недоступности/ошибке COLMAP предусмотрен резервный маршрутный фотоплан по GPS." Background="#0E7490" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnStitchPanoramas" Content="🧵 Панорамы / Сжатие" Click="BtnStitchPanoramas_Click" Background="#B45309" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnConvert360Tool" Content="🌐 Insta360 → GoPro" Click="BtnConvert360Tool_Click" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2"/>
                             <Button x:Name="BtnGroundReconstruct" Content="▶ Считать GoPro" Click="BtnGroundReconstruct_Click" Background="#0E7490" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
@@ -413,7 +413,9 @@
                             <Button x:Name="BtnRunOneBlock" Content="▶ 1 блок" Click="BtnRunOneBlock_Click" Background="#2563EB" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
                             <Button x:Name="BtnRunNightQueue" Content="🌙 В ночь" Click="BtnRunNightQueue_Click" Background="#4F46E5" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
                             <Button x:Name="BtnStopBlocks" Content="⏹ Стоп" Click="BtnStopBlocks_Click" Background="#991B1B" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
-                            <ComboBox x:Name="CmbPhotoSourceFilter" Width="135" Margin="0,0,4,3" SelectionChanged="CmbPhotoSourceFilter_SelectionChanged">
+                            <ComboBox x:Name="CmbPhotoSourceFilter" Width="135" Margin="0,0,4,3"
+                                      Background="#F8FAFC" Foreground="#0F172A"
+                                      SelectionChanged="CmbPhotoSourceFilter_SelectionChanged">
                                 <ComboBoxItem Content="Всё (БПЛА + GoPro)" Tag="ALL" IsSelected="True"/>
                                 <ComboBoxItem Content="Только БПЛА" Tag="DRONE"/>
                                 <ComboBoxItem Content="Только GoPro" Tag="GOPRO"/>
