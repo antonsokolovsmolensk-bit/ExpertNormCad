@@ -28,6 +28,7 @@ namespace ExpertNormCAD.Engines
         public bool BoundsAreRawCoordinates { get; set; }
         // Set per load after comparing native and transformed bbox overlap with the project.
         public bool UseMskVladivostokTransform { get; set; }
+        public string CrsDecision { get; set; } = string.Empty;
     }
 
     public sealed class TabletsCatalog
@@ -98,7 +99,8 @@ namespace ExpertNormCAD.Engines
                         // Keep the source bbox untouched; choose native vs transformed later
                         // by comparing actual overlap with the current project's bbox.
                         bool isMskVladikCandidate =
-                            Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0;
+                            Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0 ||
+                            Math.Max(Math.Abs(minY), Math.Abs(maxY)) < 500000.0;
 
                         bag.Add(new TabletIndexEntry
                         {
@@ -218,6 +220,61 @@ namespace ExpertNormCAD.Engines
             catch { return null; }
         }
 
+        /// <summary>
+        /// Загружает один явно выбранный планшет, сравнивая исходную и преобразованную рамки
+        /// с активным проектом. Не меняет каталог планшетов и не перезаписывает исходный файл.
+        /// </summary>
+        public static (int MatchedTablets, int AddedEntities) LoadSingleTabletForProject(
+            string filePath,
+            UnifiedProjectModel project,
+            double bufferMeters = 250.0,
+            IProgress<(int Done, int Total, string FileName)>? progress = null)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            {
+                LastLoadDiagnostics = "Выбранный файл планшета не найден.";
+                return (0, 0);
+            }
+
+            var bounds = ExtractQuickBoundingBox(filePath);
+            if (!bounds.HasValue)
+            {
+                LastLoadDiagnostics = "Не удалось прочитать координатную рамку выбранного планшета.";
+                return (0, 0);
+            }
+
+            var (minX, minY, maxX, maxY) = bounds.Value;
+            var entry = new TabletIndexEntry
+            {
+                FilePath = filePath,
+                FileName = Path.GetFileName(filePath),
+                MinX_Msk25 = minX,
+                MinY_Msk25 = minY,
+                MaxX_Msk25 = maxX,
+                MaxY_Msk25 = maxY,
+                IsMskVladivostok =
+                    Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0 ||
+                    Math.Max(Math.Abs(minY), Math.Abs(maxY)) < 500000.0,
+                BoundsAreRawCoordinates = true
+            };
+
+            var previousCatalog = CurrentCatalog;
+            CurrentCatalog = new TabletsCatalog
+            {
+                RootFolder = Path.GetDirectoryName(filePath) ?? string.Empty,
+                IndexedAtUtc = DateTime.UtcNow,
+                Entries = new List<TabletIndexEntry> { entry }
+            };
+            try
+            {
+                return LoadMatchingTabletsForProject(project, bufferMeters, progress);
+            }
+            finally
+            {
+                CurrentCatalog = previousCatalog;
+            }
+        }
+
         public static (int MatchedTablets, int AddedEntities) LoadMatchingTabletsForProject(
     UnifiedProjectModel project,
     double bufferMeters = 250.0,
@@ -270,8 +327,10 @@ namespace ExpertNormCAD.Engines
                 var nativeBounds = (MinX: rawMinX, MinY: rawMinY, MaxX: rawMaxX, MaxY: rawMaxY);
                 var chosenBounds = nativeBounds;
 
+                tab.CrsDecision = $"Исходная рамка X=[{rawMinX:F3}..{rawMaxX:F3}], Y=[{rawMinY:F3}..{rawMaxY:F3}].";
                 if (tab.IsMskVladivostok ||
-                    Math.Max(Math.Abs(rawMinX), Math.Abs(rawMaxX)) < 500000.0)
+                    Math.Max(Math.Abs(rawMinX), Math.Abs(rawMaxX)) < 500000.0 ||
+                    Math.Max(Math.Abs(rawMinY), Math.Abs(rawMaxY)) < 500000.0)
                 {
                     var corners = new[]
                     {
@@ -289,10 +348,23 @@ namespace ExpertNormCAD.Engines
                     bool transformedIntersects = BboxIntersects(transformedBounds, projectBounds);
                     double nativeOverlap = BboxIntersectionArea(nativeBounds, projectBounds);
                     double transformedOverlap = BboxIntersectionArea(transformedBounds, projectBounds);
-                    if (transformedIntersects && (!nativeIntersects || transformedOverlap > nativeOverlap))
+                    if (transformedIntersects && !nativeIntersects)
                     {
                         chosenBounds = transformedBounds;
                         useTransform = true;
+                        tab.CrsDecision += $" Преобразованная рамка E=[{transformedBounds.MinX:F3}..{transformedBounds.MaxX:F3}], N=[{transformedBounds.MinY:F3}..{transformedBounds.MaxY:F3}] пересекает проект; исходная не пересекает. Выбрано преобразование МСК Владивосток→МСК-25.";
+                    }
+                    else if (nativeIntersects && transformedIntersects)
+                    {
+                        tab.CrsDecision += $" Обе CRS пересекают проект (native overlap={nativeOverlap:F1}, transformed overlap={transformedOverlap:F1}); автоматическое преобразование неоднозначно, оставлены исходные координаты.";
+                    }
+                    else if (nativeIntersects)
+                    {
+                        tab.CrsDecision += " Исходная рамка пересекает проект; оставлены исходные координаты МСК-25.";
+                    }
+                    else
+                    {
+                        tab.CrsDecision += $" Ни исходная рамка, ни преобразованная не пересекают проект. transformed E=[{transformedBounds.MinX:F3}..{transformedBounds.MaxX:F3}], N=[{transformedBounds.MinY:F3}..{transformedBounds.MaxY:F3}].";
                     }
                 }
 
@@ -310,7 +382,6 @@ namespace ExpertNormCAD.Engines
                 return (0, 0);
             }
 
-            project.CadEntities.RemoveAll(e => e.LayerName.StartsWith("[Планшет_Адм]"));
             int totalAdded = 0, missingPaths = 0, importErrors = 0, emptyImports = 0;
             int transformedSheets = matched.Count(t => t.UseMskVladivostokTransform);
             var errorSamples = new List<string>();
@@ -325,6 +396,9 @@ namespace ExpertNormCAD.Engines
 
                 try
                 {
+                    project.CadEntities.RemoveAll(e =>
+                        e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase));
                     var tempModel = new UnifiedProjectModel();
                     UniversalFileImporter.ImportFiles(new[] { actualPath }, tempModel);
                     if (tempModel.CadEntities.Count == 0) emptyImports++;
@@ -374,7 +448,8 @@ namespace ExpertNormCAD.Engines
             LastLoadDiagnostics =
                 $"Планшеты: совпало листов {matched.Count}; добавлено сущностей {totalAdded}; " +
                 $"выбрано с преобразованием МСК Владивосток→МСК-25 {transformedSheets}; " +
-                $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}." +
+                $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}. " +
+                string.Join(" | ", matched.Select(t => t.FileName + ": " + t.CrsDecision)) +
                 (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
 
             return (matched.Count, totalAdded);
