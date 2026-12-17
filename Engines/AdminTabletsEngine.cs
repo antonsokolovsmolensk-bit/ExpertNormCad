@@ -110,7 +110,9 @@ namespace ExpertNormCAD.Engines
                             MinY_Msk25 = minY,
                             MaxX_Msk25 = maxX,
                             MaxY_Msk25 = maxY,
-                            IsMskVladivostok = isMskVladikCandidate,
+                            // This catalog is built only from the administrative tablet source list.
+                            // Its CRS is declared by the source, not guessed from coordinate magnitudes.
+                            IsMskVladivostok = true,
                             BoundsAreRawCoordinates = true
                         });
                     }
@@ -266,9 +268,8 @@ namespace ExpertNormCAD.Engines
                 MinY_Msk25 = minY,
                 MaxX_Msk25 = maxX,
                 MaxY_Msk25 = maxY,
-                IsMskVladivostok =
-                    Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0 ||
-                    Math.Max(Math.Abs(minY), Math.Abs(maxY)) < 500000.0,
+                // The explicit administrative-tablet action declares source CRS as MSK Vladivostok.
+                IsMskVladivostok = true,
                 BoundsAreRawCoordinates = true
             };
 
