@@ -7222,7 +7222,7 @@ private async Task LaunchScanMergeCADAsync()
             BusyOverlay.Visibility = Visibility.Visible;
             OverlayProgressBar.IsIndeterminate = true;
             TxtOverlayTitle.Text = "Индексация GoPro, БПЛА и наземной съёмки...";
-            TxtOverlayDetail.Text = "Инкрементальное обновление медиаиндекса; планшеты загружаются отдельной командой «+ Планшеты»."
+            TxtOverlayDetail.Text = "Инкрементальное обновление медиаиндекса; планшеты загружаются отдельной командой «+ Планшеты».";
             TxtStatus.Text = "⏳ Индексация выполняется. Текущий этап отображается в окне процесса.";
 
             try
