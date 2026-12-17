@@ -468,9 +468,9 @@ namespace ExpertNormCAD.Engines
                             DetectedDiscipline = "Планшет",
                             LoadedAt = DateTime.Now,
                             Summary = "Планшет административной топоосновы. " + tab.CrsDecision,
-                            // Автоматически найденный планшет регистрируется выключенным.
-                            // Пользователь включает его в списке источников самостоятельно.
-                            IsIncluded = false,
+                            // Автоматически найденный лист сразу доступен на основном холсте аудита.
+                            // Пользователь по-прежнему может выключить каждый источник отдельно.
+                            IsIncluded = true,
                             FileSizeBytes = fi.Exists ? fi.Length : 0,
                             LastWriteTimeUtc = fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue
                         };
@@ -479,6 +479,8 @@ namespace ExpertNormCAD.Engines
                     else
                     {
                         tabletSource.FilePath = actualPath;
+                        // Повторно найденный планшет тоже должен сразу отображаться в аудите.
+                        tabletSource.IsIncluded = true;
                         tabletSource.DetectedDiscipline = "Планшет";
                         tabletSource.Summary = "Планшет административной топоосновы. " + tab.CrsDecision;
                     }
