@@ -2013,7 +2013,7 @@ namespace ExpertNormCAD
                         var catalogPaths = new HashSet<string>(
                             AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath) ?? Enumerable.Empty<string>(),
                             StringComparer.OrdinalIgnoreCase);
-                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) || AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || !e.BoundsAreRawCoordinates))
+                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) || AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
                             AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
                     }
 
@@ -2040,12 +2040,13 @@ namespace ExpertNormCAD
                         if (!string.IsNullOrWhiteSpace(dir)) matchedGroundFolders.Add(dir);
                     }
 
-                    int totalCadPoints = _project.CadEntities.Sum(e => e.Points.Count);
+                    var mediaExtentEntities = _project.CadEntities.Where(entity =>
+                        entity.IsVisible && !entity.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)).ToList();
+                    int totalCadPoints = mediaExtentEntities.Sum(entity => entity.Points.Count);
                     int sampleStride = Math.Max(1, totalCadPoints / 20000);
                     var projectMediaPoints = new List<(double X, double Y)>(Math.Min(totalCadPoints, 20000));
                     int sampledCadPointIndex = 0;
-                    foreach (var entity in _project.CadEntities.Where(entity =>
-                        entity.IsVisible && !entity.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
+                    foreach (var entity in mediaExtentEntities)
                     {
                         foreach (var point in entity.Points)
                         {
@@ -2114,7 +2115,7 @@ namespace ExpertNormCAD
 
                 if (stats.Tablets > 0 || stats.Media > 0 || stats.Panos > 0 || stats.Wells > 0 || stats.ArchivedDxf > 0)
                 {
-                    TxtStatus.Text = $"Автоподхват по границе (+75 м): планшетов {stats.Tablets} листов, " +
+                    TxtStatus.Text = $"Автоподхват по границе (+300 м): планшетов {stats.Tablets} листов, " +
                                      $"БПЛА/GoPro {stats.Media}, панорам 360° {stats.Panos}, колодцев {stats.Wells}, " +
                                      $"архивных DXF {stats.ArchivedDxf}.";
                 }
