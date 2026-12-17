@@ -303,6 +303,17 @@ namespace ExpertNormCAD.Engines
             DxfControlPoints.Clear();
             foreach (var ent in project.CadEntities)
             {
+                // Результаты машинного зрения/спутниковой векторизации не являются
+                // геодезическими опорными точками. Их нельзя классифицировать как люки,
+                // даже если растровый контур случайно имеет квадратный bbox 0.4–1.25 м.
+                string materialTag = ent.Material ?? string.Empty;
+                string blockTag = ent.BlockName ?? string.Empty;
+                string semanticsTag = ent.FieldSemantics ?? string.Empty;
+                if (materialTag.StartsWith("RASTER_", StringComparison.OrdinalIgnoreCase) ||
+                    blockTag.StartsWith("RASTER_", StringComparison.OrdinalIgnoreCase) ||
+                    semanticsTag.StartsWith("RASTER", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 // Одиночная точка из DXF (POINT): люк, колодец, угол, бордюр.
                 // Раньше такие объекты отбрасывались на входе, хотя вся полевая съёмка — это точки.
                 if (ent.Points.Count == 1)
@@ -327,7 +338,14 @@ namespace ExpertNormCAD.Engines
                 }
 
                 if (ent.Points.Count < 3) continue;
-                string layerLow = ent.LayerName.ToLowerInvariant();
+                string layerLow = (ent.LayerName ?? string.Empty).ToLowerInvariant();
+                string networkLow = (ent.NetworkType ?? string.Empty).ToLowerInvariant();
+                bool isWellFeature =
+                    layerLow.Contains("люк") || layerLow.Contains("колод") ||
+                    layerLow.Contains("коллек") || layerLow.Contains("смотров") ||
+                    layerLow.Contains("камер") || layerLow.Contains("ливн") ||
+                    networkLow.Contains("люк") || networkLow.Contains("колод") ||
+                    networkLow.Contains("ливнев") || networkLow.Contains("канализац");
                 bool isClosed = Hypot(ent.Points.First().X - ent.Points.Last().X, ent.Points.First().Y - ent.Points.Last().Y) < 0.15;
 
                 double minX = ent.Points.Min(p => p.X), maxX = ent.Points.Max(p => p.X);
@@ -335,7 +353,7 @@ namespace ExpertNormCAD.Engines
                 double w = maxX - minX, h = maxY - minY;
                 double z = ent.PointZ.Count > 0 ? ent.PointZ.Average() : 0.0;
 
-                if (isClosed && w >= 0.40 && w <= 1.25 && h >= 0.40 && h <= 1.25 && Math.Abs(w - h) < 0.30)
+                if (isWellFeature && isClosed && w >= 0.40 && w <= 1.25 && h >= 0.40 && h <= 1.25 && Math.Abs(w - h) < 0.30)
                 {
                     DxfControlPoints.Add(new DxfControlPoint { Kind = "Люк", E = (minX + maxX) * 0.5, N = (minY + maxY) * 0.5, Z = z });
                     continue;
