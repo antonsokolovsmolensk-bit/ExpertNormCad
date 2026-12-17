@@ -3353,11 +3353,13 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Медиа",
                 $"+ GoPro/БПЛА: старт поиска (полный обход = {forceRescan})");
 
+            // Фоновый проход только обновляет индекс и готовит снимок GPS-медиа.
+            // Импорт CAD-файлов здесь не выполняется: он не относится к кнопке GoPro/БПЛА
+            // и не должен менять коллекции проекта из фонового потока.
             var res = await Task.Run(() =>
             {
                 int photos = FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceRescan, prog);
-                int dxfs = FieldMediaEngine.LoadMatchingDxfSurveysFromDatabase(_project);
-                return (photos, dxfs);
+                return (photos, dxfs: 0);
             });
 
             ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Медиа",
