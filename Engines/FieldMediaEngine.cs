@@ -506,7 +506,7 @@ namespace ExpertNormCAD.Engines
             LoadedMedia.Clear();
             LoadedUnlocatedMedia.Clear();
             LoadedWellVideos.Clear();
-            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 250.0);
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
 
             var candidateItems = new List<FieldMediaItem>();
 
@@ -562,7 +562,7 @@ namespace ExpertNormCAD.Engines
                 double n = item.MskY + GpsOffsetMsk25.ShiftN;
                 bool inArea = hasArea && e >= minE && e <= maxE && n >= minN && n <= maxN;
                 if (inArea && project.ProjectBoundaryPolygon.Count >= 3)
-                    inArea = project.IsPointInsideProjectBoundary(e, n, 200.0);
+                    inArea = project.IsPointInsideProjectBoundary(e, n, 300.0);
                 if (inArea)
                 {
                     string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
@@ -615,7 +615,7 @@ namespace ExpertNormCAD.Engines
                 double e = item.MskX + GpsOffsetMsk25.ShiftE;
                 double n = item.MskY + GpsOffsetMsk25.ShiftN;
                 if (e < minE || e > maxE || n < minN || n > maxN) continue;
-                if (project.ProjectBoundaryPolygon.Count >= 3 && !project.IsPointInsideProjectBoundary(e, n, 200.0)) continue;
+                if (project.ProjectBoundaryPolygon.Count >= 3 && !project.IsPointInsideProjectBoundary(e, n, 300.0)) continue;
                 candidateItems.Add(item);
             }
 
@@ -899,7 +899,7 @@ namespace ExpertNormCAD.Engines
                 AddKeys(source.FileName);
             }
 
-            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 250.0);
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
             var mediaFolders = AllLoadedMedia
                 .Concat(LoadedWellVideos)
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
