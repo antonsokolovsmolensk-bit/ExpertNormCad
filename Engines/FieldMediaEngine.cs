@@ -41,6 +41,7 @@ namespace ExpertNormCAD.Engines
         public List<string> VideoFiles { get; set; } = new();
         // Исходные журналы и GNSS-данные полёта (DJI TXT, GeoScan UBX/JPS/TPS, RINEX OBS/NAV и др.).
         public List<string> FlightDataFiles { get; set; } = new();
+        public bool FlightFilesIndexed { get; set; }
         public int DronePhotosCount { get; set; }
         public int GroundPhotosCount { get; set; }
         public double CenterE { get; set; }
@@ -361,7 +362,9 @@ namespace ExpertNormCAD.Engines
                     var knownSession = sessions.FirstOrDefault(s =>
                         s.FolderPath.Equals(dir, StringComparison.OrdinalIgnoreCase));
 
-                    if (!forceFullRescan && knownSession != null && knownSession.SurveyTime == dirInfo.LastWriteTime)
+                    if (!forceFullRescan && knownSession != null &&
+                        knownSession.SurveyTime == dirInfo.LastWriteTime &&
+                        knownSession.FlightFilesIndexed)
                         continue;
 
                     // Один проход по папке вместо трёх: длина берётся из записи каталога (без лишних stat-вызовов)
@@ -396,6 +399,7 @@ namespace ExpertNormCAD.Engines
                         TabletFiles = tabletFiles,
                         VideoFiles = videos,
                         FlightDataFiles = flightDataFiles,
+                        FlightFilesIndexed = true,
                         DronePhotosCount = jpgs.Count(f =>
                             f.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
                             f.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
