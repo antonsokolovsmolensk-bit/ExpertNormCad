@@ -2180,3 +2180,17 @@ Workflow `.github/workflows/windows-build.yml` переведён на один 
 - Последний набор изменений включает коммиты: `bc094f458bcf2b0cff7a09a9b7ea56f48d065585` (сохранение no-GPS кадров), `ea485fdac0d10c8ee1a1a8f9ebe3c5e6a7f134e6` (перевод в геопривязанный список после интерполяции трека), `81c1137ac9edc5c058e3c8a2105bef4f5940e8ab` и `326967e0a5d008e835f5176a9ce72a08ff03348e` (отбор папок сессий по объекту и ограничение памяти), `d4732dfc7ef829d4951902a189f9f80e7f83a083` (семплирование окна планшетов), `c14e04151cadd259b1eeb45d399bc43b7675cdd5` (индексация DWG/DXF/MIF/TAB в единой базе), `403f92e73d75d1e195ca4fce2878b1cba9284dd0` (обновление каталога планшетов при изменении набора), `2e38681134923e2cfd8ef00449469e6fcd302e6a` (no-GPS hit-test), `1f31fa20f20fc1b1773879eea81e764ff728da44` (разбиение имени объекта на поисковые токены).
 - Эти правки пока являются **СДЕЛАНО В КОДЕ**. Полный CI финального SHA, проверка runtime на ПК владельца, контрольные пары CRS и тест на конкретных GoPro папках ещё не завершены.
 
+
+
+## Результат полного контрольного CI — build 1292, 17.12.2026
+- Workflow run: `49963619124`; результат `SUCCESS`; head SHA `4c997e934aba4c217df616e7f561a9122013cb6a`; исходный код изменений — до commit `1f31fa20f20fc1b1773879eea81e764ff728da44`.
+- Build version: `1.10.14`; build number: `1292`.
+- Успешны все шаги: OpenMVS 2.4.0 CPU runtime download + SHA256 + smoke-test; ExpertNormCAD build/publish; raster-guide regression; ScanMergeCAD build/publish; LicenseIssuer build/publish; сборка единого полного ZIP; проверка обязательных файлов; upload; публикация prerelease.
+- Release tag: `control-49963619124`; URL: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-49963619124
+- Основной полный пакет: `ExpertNormCAD-Full-win-x64-1.10.14-build1292.zip`, размер 321 728 045 байт. SHA-256: `1c7821f0baebb2a541395c856a9d3916eba79a2643a8f1e8c61715c4441b096b`. Внешний GitHub Actions artifact `ExpertNormCAD-Full-win-x64-1292` — 320 454 791 байт.
+- Внутренний ZIP проверен локально: `unzip -t` завершился без ошибок; SHA-256 совпал с вложенным `.sha256`. Проверены обязательные элементы: `ExpertNormCAD.exe`, `ScanMergeCAD/ScanMergeCAD.exe`, `LicenseIssuer/LicenseIssuer.exe`, `OpenMVS/bin/InterfaceCOLMAP.exe`, `OpenMVS/bin/DensifyPointCloud.exe`, `PROJECT_CONTEXT.txt`, `CONTROL_BUILD_README.txt`, русский launcher и инструкция.
+- Пакет содержит ExpertNormCAD, ScanMergeCAD, LicenseIssuer и OpenMVS 2.4.0 CPU runtime. Это одна полная интегрированная сборка, не урезанная сборка компонентов.
+- Ограничение лицензирования остаётся: `Core/license-public-key.pem` отсутствует; LicenseIssuer включён, но выпущенные им ключи не смогут активироваться, пока соответствующий публичный ключ не будет безопасно предоставлен и встроен в последующую сборку. Приватный ключ в репозиторий не добавлять.
+- Внешний COLMAP не включён в пакет как пользовательская установка; GoPro runner теперь предпочитает прямой `colmap.exe` рядом с заданным wrapper. На ПК владельца ещё нужно проверить, что найден именно его рабочий EXE и что GoPro reconstruction проходит.
+- CI SUCCESS не является runtime-приёмкой на ПК владельца. Не утверждать, что GoPro, планшеты, MapInfo или CRS уже проверены на его рабочем компьютере. Следующая проверка — сохранить старый `app_settings.json` и пользовательскую базу, запустить сборку, открыть проект и проверить связанные DWG/DXF/GoPro; не запускать полный перескан до сравнения фактического корня индекса.
+
