@@ -443,7 +443,9 @@ namespace ExpertNormCAD.Engines
                             DetectedDiscipline = "Планшет",
                             LoadedAt = DateTime.Now,
                             Summary = "Планшет административной топоосновы. " + tab.CrsDecision,
-                            IsIncluded = true,
+                            // Автоматически найденный планшет регистрируется выключенным.
+                            // Пользователь включает его в списке источников самостоятельно.
+                            IsIncluded = false,
                             FileSizeBytes = fi.Exists ? fi.Length : 0,
                             LastWriteTimeUtc = fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue
                         };
