@@ -191,94 +191,112 @@ namespace ExpertNormCAD.Engines
         }
 
         /// <summary>Подгрузка всех недостающих дежурных планшетов по району объекта — с дисков и из архивов.</summary>
-        public static int LoadAllMatchingTabletsIncludingArchives(UnifiedProjectModel project, double marginMeters = 300.0)
+        public static List<string> FindMatchingTabletsIncludingArchives(
+            UnifiedProjectModel project,
+            double marginMeters = 300.0,
+            IProgress<(int Done, int Total, string FileName)>? progress = null)
         {
             if (ArchiveEntries.Count == 0) LoadArchiveIndex();
 
-            // Не использовать пустую/неинициализированную геометрию как всемирное окно поиска.
-            // Sentinel-значения Double.MaxValue/MinValue из CAD-парсеров иначе совпадают с любым архивом.
             static bool IsPlausibleProjectPoint((double X, double Y) p) =>
                 double.IsFinite(p.X) && double.IsFinite(p.Y) &&
                 Math.Abs(p.X) >= 1000 && Math.Abs(p.Y) >= 1000 &&
                 Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000;
 
+            // Используем только явную границу или видимую геометрию текущего объекта.
+            // Уже загруженные скрытые планшеты не должны раздувать область поиска.
             var sourcePts = project.ProjectBoundaryPolygon.Count >= 3
                 ? project.ProjectBoundaryPolygon.ToList()
-                : project.CadEntities.SelectMany(e => e.Points).ToList();
-
+                : project.CadEntities.Where(e => e.IsVisible).SelectMany(e => e.Points).ToList();
             var pts = sourcePts.Where(IsPlausibleProjectPoint).ToList();
             if (pts.Count == 0)
             {
-                try { SessionBlackBoxLogger.Log("Планшеты", "Поиск архивных планшетов пропущен: у проекта нет конечных координат в допустимом диапазоне."); } catch { }
-                return 0;
+                SessionBlackBoxLogger.Log("Планшеты", "Поиск пропущен: нет видимой координатной геометрии объекта.");
+                return new List<string>();
             }
 
             var normPts = pts.Select(p => NormalizeMsk25Point(p.X, p.Y))
                 .Where(p => double.IsFinite(p.E) && double.IsFinite(p.N) &&
                             Math.Abs(p.E) <= 20_000_000 && Math.Abs(p.N) <= 20_000_000)
                 .ToList();
-            if (normPts.Count == 0)
-            {
-                try { SessionBlackBoxLogger.Log("Планшеты", "Поиск архивных планшетов пропущен: преобразование не дало конечных координат МСК-25."); } catch { }
-                return 0;
-            }
+            if (normPts.Count == 0) return new List<string>();
 
-            double minE = normPts.Min(p => p.E) - marginMeters, maxE = normPts.Max(p => p.E) + marginMeters;
-            double minN = normPts.Min(p => p.N) - marginMeters, maxN = normPts.Max(p => p.N) + marginMeters;
+            double minE = normPts.Min(p => p.E) - marginMeters;
+            double maxE = normPts.Max(p => p.E) + marginMeters;
+            double minN = normPts.Min(p => p.N) - marginMeters;
+            double maxN = normPts.Max(p => p.N) + marginMeters;
 
             var alreadyLoaded = new HashSet<string>(
                 project.SourceFiles.Select(f => f.FileName), StringComparer.OrdinalIgnoreCase);
 
-            // ВСЕ проиндексированные DXF из базы сессий + извлечённые из архивов
             var candidates = FieldMediaEngine.DatabaseSessions
-                .SelectMany(s => s.DxfFiles ?? new List<string>())
+                .SelectMany(s => (s.DxfFiles ?? new List<string>())
+                    .Concat(s.TabletFiles ?? new List<string>()))
                 .Where(File.Exists)
-                .Concat(ExtractMatchingArchivedTablets(minE, maxE, minN, maxN, maxExtract: 150))
+                .Where(f => Path.GetExtension(f).Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
+                            Path.GetExtension(f).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
+                .Concat(ExtractMatchingArchivedTablets(minE, maxE, minN, maxN, maxExtract: 50))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var toImport = new List<string>();
-
+            int done = 0;
             foreach (var dxf in candidates)
             {
+                done++;
+                progress?.Report((done, candidates.Count, dxf));
                 string fname = Path.GetFileName(dxf);
                 if (alreadyLoaded.Contains(fname)) continue;
 
-                if (TryReadDxfBoundsQuick(dxf, out double bMinE, out double bMinN, out double bMaxE, out double bMaxN))
+                try
                 {
+                    if (!TryReadDxfBoundsQuick(dxf, out double bMinE, out double bMinN, out double bMaxE, out double bMaxN))
+                        continue;
                     bool intersects = !(bMaxE < minE || bMinE > maxE || bMaxN < minN || bMinN > maxN);
-                    if (intersects)
-                    {
-                        toImport.Add(dxf);
-                        alreadyLoaded.Add(fname);
-                        if (toImport.Count >= 100) break;
-                    }
+                    if (!intersects) continue;
+
+                    toImport.Add(dxf);
+                    alreadyLoaded.Add(fname);
+                    // Импортируем ограниченными пачками, чтобы один проход не загружал сотни листов.
+                    if (toImport.Count >= 30) break;
+                }
+                catch (Exception ex)
+                {
+                    SessionBlackBoxLogger.Log("Планшеты",
+                        $"Кандидат пропущен: {dxf} | {ex.GetType().Name}: {ex.Message}");
                 }
             }
 
-            try
-            {
-                SessionBlackBoxLogger.Log("Планшеты",
-                    $"Кандидатов DXF в индексе: {candidates.Count}, совпало по окну района E=[{minE:F0}..{maxE:F0}], N=[{minN:F0}..{maxN:F0}]: {toImport.Count}");
-            }
-            catch { }
+            SessionBlackBoxLogger.Log("Планшеты",
+                $"Кандидатов: {candidates.Count}; проверено: {done}; совпало в прямоугольнике +{marginMeters:F0} м: {toImport.Count}; " +
+                $"E=[{minE:F0}..{maxE:F0}], N=[{minN:F0}..{maxN:F0}]");
+            return toImport;
+        }
 
-            if (toImport.Count > 0)
-            {
-                Parsers.UniversalFileImporter.ImportFiles(toImport, project, null);
+        public static int ImportMatchingTablets(UnifiedProjectModel project, IReadOnlyList<string> toImport)
+        {
+            if (toImport == null || toImport.Count == 0) return 0;
+            Parsers.UniversalFileImporter.ImportFiles(toImport.ToList(), project, null);
 
-                // Архивные планшеты, найденные автоматически, добавляются выключенными.
-                // Пользователь сам включает нужные источники через список файлов проекта.
-                var autoTabletNames = toImport.Select(Path.GetFileName)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var source in project.SourceFiles.Where(s => autoTabletNames.Contains(s.FileName)))
-                    source.IsIncluded = false;
-                foreach (var entity in project.CadEntities.Where(e =>
-                             autoTabletNames.Contains(Path.GetFileName(e.SourceFileName ?? string.Empty))))
-                    entity.IsVisible = false;
-            }
+            // Автоматически найденные планшеты остаются выключенными, чтобы не менять вид карты.
+            var autoTabletNames = toImport.Select(Path.GetFileName)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var source in project.SourceFiles.Where(s => autoTabletNames.Contains(s.FileName)))
+                source.IsIncluded = false;
+            foreach (var entity in project.CadEntities.Where(e =>
+                         autoTabletNames.Contains(Path.GetFileName(e.SourceFileName ?? string.Empty))))
+                entity.IsVisible = false;
 
             return toImport.Count;
+        }
+
+        public static int LoadAllMatchingTabletsIncludingArchives(
+            UnifiedProjectModel project,
+            double marginMeters = 300.0,
+            IProgress<(int Done, int Total, string FileName)>? progress = null)
+        {
+            var files = FindMatchingTabletsIncludingArchives(project, marginMeters, progress);
+            return ImportMatchingTablets(project, files);
         }
 
         public static bool ShowTabletGridOverlay { get; set; } = false;
