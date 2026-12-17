@@ -28,6 +28,10 @@ namespace ExpertNormCAD.Engines
 
     public sealed class TabletsCatalog
     {
+        // Version 2: bounds are stored only in target CRS (MSK-25), source CRS is explicit.
+        public int CoordinateTransformVersion { get; set; } = 2;
+        public string SourceCoordinateSystem { get; set; } = "МСК Владивосток";
+        public string TargetCoordinateSystem { get; set; } = "МСК-25, первая зона";
         public string RootFolder { get; set; } = string.Empty;
         public DateTime IndexedAtUtc { get; set; } = DateTime.UtcNow;
         public List<TabletIndexEntry> Entries { get; set; } = new();
@@ -47,7 +51,13 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (File.Exists(CatalogPath))
-                    return JsonSerializer.Deserialize<TabletsCatalog>(File.ReadAllText(CatalogPath, Encoding.UTF8));
+                {
+                    var catalog = JsonSerializer.Deserialize<TabletsCatalog>(File.ReadAllText(CatalogPath, Encoding.UTF8));
+                    // Старые каталоги содержали ошибочное CRS-распознавание по величине X.
+                    // Не используем их: команда index должна построить каталог заново.
+                    if (catalog != null && catalog.CoordinateTransformVersion == 2)
+                        return catalog;
+                }
             }
             catch { }
             return null;
@@ -64,18 +74,24 @@ namespace ExpertNormCAD.Engines
             catch { }
         }
 
-        public static TabletsCatalog BuildCatalogFromFolder(string folderPath, IProgress<(int Done, int Total, string FileName)>? progress = null)
+        public static TabletsCatalog BuildCatalogFromFolder(
+            string folderPath,
+            IProgress<(int Done, int Total, string FileName)>? progress = null,
+            bool sourceIsMskVladivostok = true)
         {
             var exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".dwg", ".dxf", ".mif", ".tab" };
             var files = Directory.EnumerateFiles(folderPath, "*.*", SearchOption.AllDirectories)
                 .Where(f => exts.Contains(Path.GetExtension(f)) && !Path.GetFileName(f).StartsWith("~$"))
                 .ToList();
 
-            return BuildCatalogFromFiles(files, progress);
+            return BuildCatalogFromFiles(files, progress, sourceIsMskVladivostok);
         }
 
         /// <summary>Индексация планшетов по готовому списку файлов (например, из единого индекса съёмок).</summary>
-        public static TabletsCatalog BuildCatalogFromFiles(IReadOnlyList<string> files, IProgress<(int Done, int Total, string FileName)>? progress = null)
+        public static TabletsCatalog BuildCatalogFromFiles(
+            IReadOnlyList<string> files,
+            IProgress<(int Done, int Total, string FileName)>? progress = null,
+            bool sourceIsMskVladivostok = true)
         {
 
             var bag = new ConcurrentBag<TabletIndexEntry>();
@@ -89,16 +105,27 @@ namespace ExpertNormCAD.Engines
                     if (bbox.HasValue)
                     {
                         var (minX, minY, maxX, maxY) = bbox.Value;
-                        // Если координаты в диапазоне МСК Владивосток (< 500 000), переводим рамку в МСК-25
-                        bool isMskVladik = Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0;
+                        // CRS задаётся для всего источника явно. По величине координат
+                        // отличить МСК Владивосток от МСК-25 нельзя: диапазоны пересекаются.
+                        bool isMskVladik = sourceIsMskVladivostok;
                         if (isMskVladik)
                         {
-                            var c1 = GeoAndRasterEngine.MskVladivostokToMsk25(minX, minY);
-                            var c2 = GeoAndRasterEngine.MskVladivostokToMsk25(maxX, maxY);
-                            minX = Math.Min(c1.CadX, c2.CadX);
-                            maxX = Math.Max(c1.CadX, c2.CadX);
-                            minY = Math.Min(c1.CadY, c2.CadY);
-                            maxY = Math.Max(c1.CadY, c2.CadY);
+                            // Проекция нелинейна: преобразуем сетку по всей рамке, а не только
+                            // две диагональные вершины, чтобы не потерять планшет при поиске по объекту.
+                            var transformed = new List<(double E, double N)>();
+                            const int samplesPerAxis = 5;
+                            for (int ix = 0; ix < samplesPerAxis; ix++)
+                            for (int iy = 0; iy < samplesPerAxis; iy++)
+                            {
+                                double sourceE = minX + (maxX - minX) * ix / (samplesPerAxis - 1);
+                                double sourceN = minY + (maxY - minY) * iy / (samplesPerAxis - 1);
+                                var point = GeoAndRasterEngine.MskVladivostokToMsk25(sourceE, sourceN);
+                                transformed.Add((point.CadX, point.CadY));
+                            }
+                            minX = transformed.Min(p => p.E);
+                            maxX = transformed.Max(p => p.E);
+                            minY = transformed.Min(p => p.N);
+                            maxY = transformed.Max(p => p.N);
                         }
 
                         bag.Add(new TabletIndexEntry
@@ -122,6 +149,9 @@ namespace ExpertNormCAD.Engines
 
             var catalog = new TabletsCatalog
             {
+                CoordinateTransformVersion = 2,
+                SourceCoordinateSystem = sourceIsMskVladivostok ? "МСК Владивосток" : "МСК-25, первая зона",
+                TargetCoordinateSystem = "МСК-25, первая зона",
                 RootFolder = files.Count > 0 ? (Path.GetDirectoryName(files[0]) ?? string.Empty) : string.Empty,
                 IndexedAtUtc = DateTime.UtcNow,
                 Entries = bag.OrderBy(e => e.FileName).ToList()
@@ -163,7 +193,7 @@ namespace ExpertNormCAD.Engines
                         AddPt(ln.StartPoint.X, ln.StartPoint.Y);
                         AddPt(ln.EndPoint.X, ln.EndPoint.Y);
                     }
-                    if (count > 400) break; // Для определения рамки планшета достаточно первых 400 вершин
+                    // Сканируем весь файл: первые 400 вершин могут не содержать реальную рамку листа.
                 }
             }
 
