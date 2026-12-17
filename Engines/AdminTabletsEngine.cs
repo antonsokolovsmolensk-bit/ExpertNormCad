@@ -64,18 +64,24 @@ namespace ExpertNormCAD.Engines
             catch { }
         }
 
-        public static TabletsCatalog BuildCatalogFromFolder(string folderPath, IProgress<(int Done, int Total, string FileName)>? progress = null)
+        public static TabletsCatalog BuildCatalogFromFolder(
+            string folderPath,
+            IProgress<(int Done, int Total, string FileName)>? progress = null,
+            bool sourceIsMskVladivostok = true)
         {
             var exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".dwg", ".dxf", ".mif", ".tab" };
             var files = Directory.EnumerateFiles(folderPath, "*.*", SearchOption.AllDirectories)
                 .Where(f => exts.Contains(Path.GetExtension(f)) && !Path.GetFileName(f).StartsWith("~$"))
                 .ToList();
 
-            return BuildCatalogFromFiles(files, progress);
+            return BuildCatalogFromFiles(files, progress, sourceIsMskVladivostok);
         }
 
         /// <summary>Индексация планшетов по готовому списку файлов (например, из единого индекса съёмок).</summary>
-        public static TabletsCatalog BuildCatalogFromFiles(IReadOnlyList<string> files, IProgress<(int Done, int Total, string FileName)>? progress = null)
+        public static TabletsCatalog BuildCatalogFromFiles(
+            IReadOnlyList<string> files,
+            IProgress<(int Done, int Total, string FileName)>? progress = null,
+            bool sourceIsMskVladivostok = true)
         {
 
             var bag = new ConcurrentBag<TabletIndexEntry>();
@@ -89,16 +95,27 @@ namespace ExpertNormCAD.Engines
                     if (bbox.HasValue)
                     {
                         var (minX, minY, maxX, maxY) = bbox.Value;
-                        // Если координаты в диапазоне МСК Владивосток (< 500 000), переводим рамку в МСК-25
-                        bool isMskVladik = Math.Max(Math.Abs(minX), Math.Abs(maxX)) < 500000.0;
+                        // CRS задаётся для всего источника явно. По величине координат
+                        // отличить МСК Владивосток от МСК-25 нельзя: диапазоны пересекаются.
+                        bool isMskVladik = sourceIsMskVladivostok;
                         if (isMskVladik)
                         {
-                            var c1 = GeoAndRasterEngine.MskVladivostokToMsk25(minX, minY);
-                            var c2 = GeoAndRasterEngine.MskVladivostokToMsk25(maxX, maxY);
-                            minX = Math.Min(c1.CadX, c2.CadX);
-                            maxX = Math.Max(c1.CadX, c2.CadX);
-                            minY = Math.Min(c1.CadY, c2.CadY);
-                            maxY = Math.Max(c1.CadY, c2.CadY);
+                            // Проекция нелинейна: преобразуем сетку по всей рамке, а не только
+                            // две диагональные вершины, чтобы не потерять планшет при поиске по объекту.
+                            var transformed = new List<(double E, double N)>();
+                            const int samplesPerAxis = 5;
+                            for (int ix = 0; ix < samplesPerAxis; ix++)
+                            for (int iy = 0; iy < samplesPerAxis; iy++)
+                            {
+                                double sourceE = minX + (maxX - minX) * ix / (samplesPerAxis - 1);
+                                double sourceN = minY + (maxY - minY) * iy / (samplesPerAxis - 1);
+                                var point = GeoAndRasterEngine.MskVladivostokToMsk25(sourceE, sourceN);
+                                transformed.Add((point.CadX, point.CadY));
+                            }
+                            minX = transformed.Min(p => p.E);
+                            maxX = transformed.Max(p => p.E);
+                            minY = transformed.Min(p => p.N);
+                            maxY = transformed.Max(p => p.N);
                         }
 
                         bag.Add(new TabletIndexEntry
