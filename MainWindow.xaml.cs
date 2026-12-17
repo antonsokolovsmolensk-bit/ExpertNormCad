@@ -1763,8 +1763,49 @@ namespace ExpertNormCAD
                 Multiselect = true,
                 Filter = "Все файлы (*.*)|*.*|Чертежи и ГИС (*.dwg;*.dxf;*.mif;*.tab)|*.dwg;*.dxf;*.mif;*.tab|Документы PDF (*.pdf)|*.pdf|Таблицы Excel/CSV (*.xlsx;*.csv;*.txt)|*.xlsx;*.xlsm;*.csv;*.txt|Отчёты Word (*.docx)|*.docx"
             };
-            if (dlg.ShowDialog() == true)
-                await RunImportWithProgressAsync(dlg.FileNames, null);
+            if (dlg.ShowDialog() != true) return;
+
+            if (dlg.FileNames.Length == 1 &&
+                Path.GetExtension(dlg.FileNames[0]).Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
+                dlg.FileNames.Length == 1 && Path.GetExtension(dlg.FileNames[0]).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_project.CadEntities.Count > 0)
+                {
+                    var choice = MessageBox.Show(
+                        "Выбран один DWG/DXF. Это отдельный планшет, который нужно сопоставить с активным проектом и проверить в двух вариантах координат: исходная МСК-25 и преобразование МСК Владивосток → МСК-25?\n\nДа — загрузить как планшет с проверкой CRS.\nНет — обычный импорт без преобразования.\nОтмена — ничего не загружать.",
+                        "Проверка координат планшета",
+                        MessageBoxButton.YesNoCancel,
+                        MessageBoxImage.Question);
+                    if (choice == MessageBoxResult.Cancel) return;
+                    if (choice == MessageBoxResult.Yes)
+                    {
+                        BusyOverlay.Visibility = Visibility.Visible;
+                        OverlayProgressBar.IsIndeterminate = true;
+                        TxtOverlayTitle.Text = "Проверка системы координат планшета...";
+                        TxtOverlayDetail.Text = Path.GetFileName(dlg.FileNames[0]);
+                        try
+                        {
+                            var result = await Task.Run(() =>
+                                AdminTabletsEngine.LoadSingleTabletForProject(dlg.FileNames[0], _project, 250.0));
+                            RefreshAllViews();
+                            TxtStatus.Text = $"Одиночный планшет: найдено листов {result.MatchedTablets}, добавлено объектов {result.AddedEntities}. {AdminTabletsEngine.LastLoadDiagnostics}";
+                            if (result.MatchedTablets == 0)
+                                MessageBox.Show(
+                                    AdminTabletsEngine.LastLoadDiagnostics + "\n\nПланшет не импортирован, исходный файл и координаты проекта не изменены.",
+                                    "Не удалось безопасно сопоставить планшет",
+                                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                        }
+                        finally
+                        {
+                            BusyOverlay.Visibility = Visibility.Collapsed;
+                            OverlayProgressBar.IsIndeterminate = false;
+                        }
+                        return;
+                    }
+                }
+            }
+
+            await RunImportWithProgressAsync(dlg.FileNames, null);
         }
 
         private async void BtnLoadFolder_Click(object sender, RoutedEventArgs e)
