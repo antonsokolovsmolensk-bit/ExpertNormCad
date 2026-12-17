@@ -203,9 +203,18 @@ namespace ExpertNormCAD.Engines
                     : route[i].PoseHeadingDeg;
             }
 
+            // Сохраняем состояние всех backend до старта COLMAP: даже если sparse-этап упадёт,
+            // диагностика покажет, был ли вообще доступен OpenMVS CPU runtime.
+            string colmapExe = AppSettingsManager.Current.PhotogrammetryExePath;
+            var denseBackendPreflight = GroundDenseBackendDiscovery.Detect();
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Предпроверка backend: COLMAP={(File.Exists(colmapExe) ? "найден" : "не найден")}; " +
+                $"путь COLMAP={colmapExe}; CUDA={(denseBackendPreflight.NvidiaCudaDeviceDetected ? denseBackendPreflight.NvidiaDeviceName : "не обнаружена")}; " +
+                $"OpenMVS={(string.IsNullOrWhiteSpace(denseBackendPreflight.OpenMvsBinDirectory) ? "не найден" : denseBackendPreflight.OpenMvsBinDirectory)}; " +
+                denseBackendPreflight.Diagnostic);
+
             // Основной путь: отдельная наземная фотограмметрия COLMAP.
             // Четыре перспективных сектора каждой 360° панорамы дают перекрывающиеся pinhole-кадры.
-            string colmapExe = AppSettingsManager.Current.PhotogrammetryExePath;
             if (!string.IsNullOrWhiteSpace(colmapExe) && File.Exists(colmapExe))
             {
                 string colmapRoot = Path.Combine(
