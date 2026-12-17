@@ -444,6 +444,7 @@ namespace ExpertNormCAD
             }
 
             FilterLayersList();
+            RefreshOrthophotoLayersList();
 
             GridSoil.ItemsSource = null;
             GridSoil.ItemsSource = _project.SoilLayers;
@@ -553,6 +554,40 @@ namespace ExpertNormCAD
         }
 
         private void TxtLayerSearch_TextChanged(object sender, TextChangedEventArgs e) => FilterLayersList();
+        /// <summary>Отдельный список растров/ортофото: они не являются CAD LayerStates.</summary>
+        private void RefreshOrthophotoLayersList()
+        {
+            if (LstOrthophotos == null) return;
+            var orthos = _project.Orthophotos
+                .Where(o => !string.IsNullOrWhiteSpace(o.FilePath))
+                .OrderBy(o => o.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            LstOrthophotos.ItemsSource = null;
+            LstOrthophotos.ItemsSource = orthos;
+            if (TxtNoOrthophotos != null)
+                TxtNoOrthophotos.Visibility = orthos.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OrthophotoVisibility_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_project == null) return;
+            Invalidate3DTerrainTexture();
+            CadCanvas?.InvalidateVisual();
+            TxtStatus.Text = "Видимость растровых/GoPro-слоёв изменена. Данные и файлы не удалены.";
+        }
+
+        private void BtnOrthoVisibilityAll_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || !bool.TryParse(button.Tag?.ToString(), out bool visible)) return;
+            foreach (var ortho in _project.Orthophotos) ortho.IsVisible = visible;
+            if (LstOrthophotos != null) LstOrthophotos.Items.Refresh();
+            Invalidate3DTerrainTexture();
+            CadCanvas?.InvalidateVisual();
+            TxtStatus.Text = visible
+                ? "Все растровые/GoPro-слои показаны."
+                : "Все растровые/GoPro-слои скрыты. Файлы и результаты сохранены.";
+        }
+
 
         private void BtnLayerCategoryFilter_Click(object sender, RoutedEventArgs e)
         {
@@ -2215,6 +2250,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 if (ortho != null)
                 {
                     _project.Orthophotos.Add(ortho);
+                    RefreshOrthophotoLayersList();
                     Invalidate3DTerrainTexture();
                     FitPlanToScreen(includeOrtho: true);
                     TxtStatus.Text = $"Ортофотоплан «{ortho.Name}» загружен.";
@@ -3293,6 +3329,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             _project.Orthophotos.Clear();
             _project.Orthophotos.AddRange(loaded.Orthophotos);
+            RefreshOrthophotoLayersList();
 
             _project.AuditResults.Clear();
             _project.AuditResults.AddRange(loaded.AuditResults);
