@@ -1795,7 +1795,7 @@ namespace ExpertNormCAD
                 TxtOverlayDetail.Text = p.FileName;
             });
 
-            var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 250.0, matchProgress));
+            var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 300.0, matchProgress));
             BusyOverlay.Visibility = Visibility.Collapsed;
             RefreshAllViews();
             TxtStatus.Text = $"Из {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено: {res.MatchedTablets} листов ({res.AddedEntities} объектов). " + AdminTabletsEngine.LastLoadDiagnostics;
