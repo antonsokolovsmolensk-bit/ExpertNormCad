@@ -9,6 +9,19 @@ static void Require(bool condition, string message)
 
 var project = new UnifiedProjectModel();
 
+// Regression: the controller explicitly defines X=North and Y=East.
+// These expected geodetic coordinates are a code-path check, not a surveyed control point.
+var vladikProfile = GeoAndRasterEngine.MskVladik;
+Require(Math.Abs(vladikProfile.DxNorth - (-295819.208562371)) < 1e-9, "Verified Vladivostok DxNorth was not loaded.");
+Require(Math.Abs(vladikProfile.DyEast - (-1373948.08218182)) < 1e-9, "Verified Vladivostok DyEast was not loaded.");
+Require(Math.Abs(vladikProfile.RotationSec - (52.0 * 60.0 + 38.38231)) < 1e-9, "Verified Vladivostok rotation was not loaded.");
+Require(Math.Abs(vladikProfile.PlanScaleK - 0.999869774474568) < 1e-12, "Verified Vladivostok scale was not loaded.");
+var vladikGeo = GeoAndRasterEngine.MskVladivostokToWgs84(31000.0, 40000.0);
+Require(Math.Abs(vladikGeo.Lat - 43.0125266174) < 1e-6 &&
+        Math.Abs(vladikGeo.Lon - 132.0531884115) < 1e-6,
+    $"Vladivostok controller axis-order regression failed: {vladikGeo.Lat:F8}, {vladikGeo.Lon:F8}.");
+
+
 var accepted = new CadPolylineEntity
 {
     LayerName = UnderlayVisionGuideEngine.GuideLayerName,
