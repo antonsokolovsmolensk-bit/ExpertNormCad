@@ -967,9 +967,11 @@ namespace ExpertNormCAD.Engines
 
         private static (bool HasArea, double MinE, double MaxE, double MinN, double MaxN) GetProjectSearchWindow(UnifiedProjectModel project, double margin)
         {
+            // Если явного контура нет, область строится только по видимой геометрии
+            // текущего объекта. Скрытые/отключённые планшеты и старые подложки не расширяют окно.
             var sourcePts = project.ProjectBoundaryPolygon.Count >= 3
                 ? project.ProjectBoundaryPolygon.ToList()
-                : project.CadEntities.SelectMany(e => e.Points).ToList();
+                : project.CadEntities.Where(e => e.IsVisible).SelectMany(e => e.Points).ToList();
             var pts = sourcePts.Where(p =>
                 double.IsFinite(p.X) && double.IsFinite(p.Y) &&
                 Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100 &&
