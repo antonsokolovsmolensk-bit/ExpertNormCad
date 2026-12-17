@@ -579,19 +579,21 @@ namespace ExpertNormCAD.Engines
             var layer = GeoAndRasterEngine.LoadOrthophotoWithWorldFile(pngPath);
             if (layer != null)
             {
-                layer.Name = $"[GoPro-Земля {targetDay:dd.MM.yyyy}]";
+                layer.Name = $"[GoPro-ПРЕДВАРИТЕЛЬНЫЙ GPS {targetDay:dd.MM.yyyy}]";
                 BakedGoProOrthophotos.Add(layer);
                 project.Orthophotos.RemoveAll(o => o.Name.StartsWith("[GoPro-", StringComparison.Ordinal));
                 project.Orthophotos.Add(layer);
             }
 
             string summary =
-                $"✅ Единый бесшовный фотоплан земли GoPro построен и наложен на МСК-25!\n\n" +
+                $"⚠️ ПРЕДВАРИТЕЛЬНЫЙ GPS-ФОТОПЛАН GoPro создан, но COLMAP не завершил фотограмметрию.\n\n" +
+                $"Это резервная 2D-сборка по координатам кадров, НЕ полноценная фотограмметрическая ортофотосъёмка и НЕ плотная 3D-модель. " +
+                $"Возможны дубли движущихся машин, оператора и геометрические смещения. Не использовать как итоговую измерительную подложку.\n\n" +
                 $"• Дата выезда: {targetDay:dd.MM.yyyy} (использовано {route.Count} из {dayOrdered.Count} панорам с шагом ≥ 2,2 м)\n" +
-                $"• Протяжённость проезда: {totalRouteLenM:F1} м | Ширина полосы: {corridorWidthM:F1} м\n" +
-                $"• Площадь фотопокрытия: {areaM2:F0} м² | Разрешение: {cmPerPx:F1} см/пикс ({outW}×{outH} px)\n" +
-                $"• Файл привязки МСК-25: {Path.GetFileName(pngPath)} + .pgw\n" +
-                $"• Папка сохранения: {permDir}";
+                $"• Протяжённость маршрута: {totalRouteLenM:F1} м | Ширина полосы: {corridorWidthM:F1} м\n" +
+                $"• Площадь покрытия: {areaM2:F0} м² | Расчётный размер пикселя: {cmPerPx:F1} см ({outW}×{outH} px)\n" +
+                $"• Файл: {Path.GetFileName(pngPath)} + .pgw\n" +
+                $"• Папка: {permDir}";
 
             return (layer != null, layer, summary);
         }
