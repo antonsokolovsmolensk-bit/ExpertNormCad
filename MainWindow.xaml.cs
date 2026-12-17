@@ -4356,6 +4356,75 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             controlBuildButtons.Children.Add(btnCheckControlBuild);
             controlBuildButtons.Children.Add(btnDownloadControlBuild);
             sp.Children.Add(controlBuildButtons);
+            // Ручной откат к предыдущей установленной версии. Точки создаются перед каждым обновлением.
+            sp.Children.Add(new TextBlock
+            {
+                Text = "ВОССТАНОВЛЕНИЕ ПРЕДЫДУЩЕЙ СБОРКИ",
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 14, 0, 4)
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Перед каждым обновлением программа сохраняет отдельную копию текущей версии в профиле Windows. Здесь можно выбрать её и вернуть программу назад. Проекты, чертежи и пользовательские данные не заменяются.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            var rollbackRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            var rollbackPicker = new ComboBox { Width = 340, MinHeight = 28, Margin = new Thickness(0, 0, 6, 0), Background = System.Windows.Media.Brushes.White, Foreground = System.Windows.Media.Brushes.Black };
+            void RefreshRollbackPoints()
+            {
+                rollbackPicker.Items.Clear();
+                foreach (var point in AppUpdaterEngine.GetRollbackPoints())
+                {
+                    rollbackPicker.Items.Add(new ComboBoxItem
+                    {
+                        Content = $"Версия {point.Version} — {point.CreatedUtc.ToLocalTime():dd.MM.yyyy HH:mm}",
+                        Tag = point
+                    });
+                }
+                if (rollbackPicker.Items.Count > 0) rollbackPicker.SelectedIndex = 0;
+            }
+            RefreshRollbackPoints();
+            rollbackRow.Children.Add(rollbackPicker);
+            var btnRefreshRollback = new Button { Content = "↻", ToolTip = "Обновить список копий", Padding = new Thickness(8, 3, 8, 3) };
+            btnRefreshRollback.Click += (_, _) => RefreshRollbackPoints();
+            rollbackRow.Children.Add(btnRefreshRollback);
+            sp.Children.Add(rollbackRow);
+            var btnRollback = new Button
+            {
+                Content = "↶ Вернуть предыдущую сборку",
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 0, 8),
+                Background = System.Windows.Media.Brushes.DarkOrange,
+                Foreground = System.Windows.Media.Brushes.Black,
+                FontWeight = FontWeights.Bold,
+                IsEnabled = rollbackPicker.Items.Count > 0
+            };
+            rollbackPicker.SelectionChanged += (_, _) => btnRollback.IsEnabled = rollbackPicker.SelectedItem is ComboBoxItem item && item.Tag is AppUpdaterEngine.RollbackPointInfo;
+            btnRollback.Click += async (_, _) =>
+            {
+                if (rollbackPicker.SelectedItem is not ComboBoxItem item || item.Tag is not AppUpdaterEngine.RollbackPointInfo point) return;
+                var answer = MessageBox.Show(
+                    $"Вернуть ExpertNormCAD к версии {point.Version}, сохранённой {point.CreatedUtc.ToLocalTime():dd.MM.yyyy HH:mm}?\\n\\nПрограмма закроется и запустится снова. Текущие проекты и пользовательские данные не затрагиваются.",
+                    "Подтверждение отката",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (answer != MessageBoxResult.Yes) return;
+                btnRollback.IsEnabled = false;
+                var result = await AppUpdaterEngine.RollbackAndRestartAsync(point);
+                if (!result.Ok)
+                {
+                    MessageBox.Show(result.Message, "Не удалось выполнить откат", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    btnRollback.IsEnabled = true;
+                }
+            };
+            sp.Children.Add(btnRollback);
+            if (rollbackPicker.Items.Count == 0)
+                sp.Children.Add(new TextBlock { Text = "Резервных копий пока нет. Первая копия появится автоматически перед следующим обновлением.", TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.Khaki, Margin = new Thickness(0, 0, 0, 8) });
+
             var actionBtnsRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
 
             var btnCheckUpdate = new Button
