@@ -9218,6 +9218,15 @@ private async Task LaunchScanMergeCADAsync()
             {
                 if (ReferenceEquals(_cameralProcessingWindow, win))
                     _cameralProcessingWindow = null;
+
+                // После закрытия отдельного окна возвращаем навигатор к Audit.
+                // Иначе в ComboBox остаётся выбранным Cameral, и повторный клик
+                // по тому же пункту не вызывает SelectionChanged: пользователь
+                // вынужден сначала выбирать Audit, а затем снова Cameral.
+                var auditItem = CmbWorkModule?.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), "Audit", StringComparison.Ordinal));
+                if (auditItem != null)
+                    CmbWorkModule.SelectedItem = auditItem;
             };
             win.Show();
         }
