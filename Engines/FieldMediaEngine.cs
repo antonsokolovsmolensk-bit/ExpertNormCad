@@ -446,7 +446,12 @@ namespace ExpertNormCAD.Engines
                         double.IsFinite(item.MskX) && double.IsFinite(item.MskY) &&
                         Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
                     {
-                        try { item.CapturedAt = PhotogrammetryEngine.ReadExifCaptureTime(file); } catch { }
+                        try
+                        {
+                            var exifCaptureTime = PhotogrammetryEngine.ReadExifCaptureTime(file);
+                            if (exifCaptureTime != default) item.CapturedAt = exifCaptureTime;
+                        }
+                        catch { }
                         if (item.CapturedAt == default)
                         {
                             try { item.CapturedAt = File.GetLastWriteTime(file); }
