@@ -23,6 +23,12 @@
             <Setter Property="Foreground" Value="#F8FAFC"/>
             <Setter Property="Padding" Value="6,4"/>
         </Style>
+        <Style x:Key="ReadableLightComboBoxItemStyle" TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="#F8FAFC"/>
+            <Setter Property="Foreground" Value="#0F172A"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
         <Style x:Key="SatelliteComboBoxItemStyle" TargetType="ComboBoxItem">
             <Setter Property="Background" Value="#0F172A"/>
             <Setter Property="Foreground" Value="#F8FAFC"/>
@@ -114,6 +120,7 @@
                         <ComboBox x:Name="CmbCameralDirection" Width="190" Height="24"
                                   SelectedIndex="{Binding SelectedIndex, ElementName=CameralDirectionsTabs, Mode=TwoWay}"
                                   Background="#F8FAFC" Foreground="#0F172A"
+                                  ItemContainerStyle="{StaticResource ReadableLightComboBoxItemStyle}"
                                   ToolTip="Выберите рабочее направление">
                             <ComboBoxItem Content="1. Объект"/>
                             <ComboBoxItem Content="2. Точки и метрика"/>
@@ -415,6 +422,7 @@
                             <Button x:Name="BtnStopBlocks" Content="⏹ Стоп" Click="BtnStopBlocks_Click" Background="#991B1B" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
                             <ComboBox x:Name="CmbPhotoSourceFilter" Width="135" Margin="0,0,4,3"
                                       Background="#F8FAFC" Foreground="#0F172A"
+                                      ItemContainerStyle="{StaticResource ReadableLightComboBoxItemStyle}"
                                       SelectionChanged="CmbPhotoSourceFilter_SelectionChanged">
                                 <ComboBoxItem Content="Всё (БПЛА + GoPro)" Tag="ALL" IsSelected="True"/>
                                 <ComboBoxItem Content="Только БПЛА" Tag="DRONE"/>
