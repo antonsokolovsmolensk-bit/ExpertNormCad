@@ -637,12 +637,10 @@ namespace ExpertNormCAD.Engines
             }
 
             AddObjectKeys(project.ProjectName);
-            foreach (var source in project.SourceFiles)
-            {
-                AddObjectKeys(source.FileName);
-                if (!string.IsNullOrWhiteSpace(source.FilePath))
-                    AddObjectKeys(Path.GetFileName(source.FilePath));
-            }
+            // Не использовать имена произвольных PDF/DOC/XLS/DWG из списка источников
+            // как ключи поиска полевых съёмок: совпадения вроде фамилий/названий посторонних
+            // документов подтягивали чужие папки. Для поиска по имени подходят только имя
+            // самого проекта и папки, которые пользователь явно открыл.
             foreach (var folder in project.LoadedFolderPaths)
                 AddObjectKeys(Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
 
