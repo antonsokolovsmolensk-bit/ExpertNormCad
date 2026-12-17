@@ -296,11 +296,23 @@ namespace ExpertNormCAD.Engines
             if (CurrentCatalog == null || CurrentCatalog.Entries.Count == 0)
                 return (0, 0);
 
-            var projPts = project.CadEntities
-                .Where(e => !e.LayerName.StartsWith("[Планшет_Адм]") && !e.LayerName.Contains("ЕГРН", StringComparison.OrdinalIgnoreCase))
-                .SelectMany(e => e.Points)
-                .Where(p => Math.Abs(p.X) > 100 || Math.Abs(p.Y) > 100)
+            var projectEntities = project.CadEntities
+                .Where(e => !e.LayerName.StartsWith("[Планшет_Адм]") &&
+                            !e.LayerName.Contains("ЕГРН", StringComparison.OrdinalIgnoreCase))
                 .ToList();
+            int totalProjectPoints = projectEntities.Sum(e => e.Points.Count);
+            int pointStride = Math.Max(1, totalProjectPoints / 50000);
+            var projPts = new List<(double X, double Y)>(Math.Min(totalProjectPoints, 50000));
+            int pointIndex = 0;
+            foreach (var entity in projectEntities)
+            {
+                foreach (var point in entity.Points)
+                {
+                    if (pointIndex++ % pointStride != 0) continue;
+                    if (Math.Abs(point.X) > 100 || Math.Abs(point.Y) > 100)
+                        projPts.Add(point);
+                }
+            }
 
             if (projPts.Count < 2)
             {
