@@ -410,7 +410,18 @@ namespace ExpertNormCAD.Engines
             }
 
             string batPath = Path.Combine(Path.GetTempPath(), $"apply_enc_update_{Guid.NewGuid():N}.bat");
-            string backupDir = Path.Combine(Path.GetTempPath(), $"ExpertNormCAD_Backup_{Guid.NewGuid():N}");
+            string rollbackRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            Directory.CreateDirectory(rollbackRoot);
+            string backupId = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8];
+            string backupDir = Path.Combine(rollbackRoot, backupId);
+            Directory.CreateDirectory(backupDir);
+            File.WriteAllText(Path.Combine(backupDir, "rollback-point.json"), JsonSerializer.Serialize(new RollbackPointInfo
+            {
+                Id = backupId,
+                Version = GetCurrentAppVersion().ToString(3),
+                CreatedUtc = DateTimeOffset.UtcNow,
+                ApplicationDirectory = appDir
+            }, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
             string logPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Update.log");
             int pid = Environment.ProcessId;
 
@@ -469,6 +480,77 @@ namespace ExpertNormCAD.Engines
 
             Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
             return (true, "Пакет проверен. Программа закроется, обновит файлы и запустится снова.");
+
+        public sealed class RollbackPointInfo
+        {
+            public string Id { get; set; } = string.Empty;
+            public string Version { get; set; } = string.Empty;
+            public DateTimeOffset CreatedUtc { get; set; }
+            public string ApplicationDirectory { get; set; } = string.Empty;
+        }
+
+        public static IReadOnlyList<RollbackPointInfo> GetRollbackPoints()
+        {
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            if (!Directory.Exists(root)) return Array.Empty<RollbackPointInfo>();
+            return Directory.GetDirectories(root)
+                .Select(dir => Path.Combine(dir, "rollback-point.json"))
+                .Where(File.Exists)
+                .Select(path => { try { return JsonSerializer.Deserialize<RollbackPointInfo>(File.ReadAllText(path)); } catch { return null; } })
+                .Where(x => x != null && !string.IsNullOrWhiteSpace(x.Id))
+                .Cast<RollbackPointInfo>()
+                .OrderByDescending(x => x.CreatedUtc)
+                .ToArray();
+        }
+
+        public static Task<(bool Ok, string Message)> RollbackAndRestartAsync(RollbackPointInfo point)
+        {
+            if (point == null) return Task.FromResult((false, "Не выбрана резервная копия."));
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            string backupDir = Path.GetFullPath(Path.Combine(root, point.Id));
+            string expectedRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+            if (!backupDir.StartsWith(expectedRoot, StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(Path.Combine(backupDir, "rollback-point.json")) ||
+                !File.Exists(Path.Combine(backupDir, "ExpertNormCAD.exe")))
+                return Task.FromResult((false, "Резервная копия отсутствует или повреждена."));
+            string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            if (!string.Equals(Path.GetFullPath(point.ApplicationDirectory).TrimEnd('\\', '/'), appDir, StringComparison.OrdinalIgnoreCase))
+                return Task.FromResult((false, "Эта резервная копия создана для другой папки установки ExpertNormCAD."));
+            string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? Path.Combine(appDir, "ExpertNormCAD.exe");
+            string beforeDir = Path.Combine(root, "before-rollback-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+            string scriptPath = Path.Combine(Path.GetTempPath(), "rollback_enc_" + Guid.NewGuid().ToString("N") + ".bat");
+            string logPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Rollback.log");
+            var sb = new StringBuilder();
+            sb.AppendLine("@echo off");
+            sb.AppendLine("chcp 65001 > nul");
+            sb.AppendLine($"set \"LOG={logPath}\"");
+            sb.AppendLine("echo ExpertNormCAD rollback started > %LOG%");
+            sb.AppendLine(":waitloop");
+            sb.AppendLine($"tasklist /FI \"PID eq {Environment.ProcessId}\" 2>NUL | find /I /N \"{Environment.ProcessId}\">NUL");
+            sb.AppendLine("if \"%ERRORLEVEL%\"==\"0\" (");
+            sb.AppendLine("  timeout /t 1 /nobreak > nul");
+            sb.AppendLine("  goto waitloop");
+            sb.AppendLine(")");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{beforeDir}\" /MIR /R:2 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
+            sb.AppendLine($"if not exist \"{exePath}\" goto rollbackfailed");
+            sb.AppendLine("echo Rollback completed >> %LOG%");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            sb.AppendLine("exit /b 0");
+            sb.AppendLine(":rollbackfailed");
+            sb.AppendLine("echo Rollback failed. Previous files are preserved in the backup directory. >> %LOG%");
+            sb.AppendLine($"robocopy \"{beforeDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(false));
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"") { CreateNoWindow = true, UseShellExecute = false });
+            Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
+            return Task.FromResult((true, $"Откат к версии {point.Version} подготовлен. Программа закроется, восстановит файлы и запустится снова."));
+        }
         }
     }
 }
