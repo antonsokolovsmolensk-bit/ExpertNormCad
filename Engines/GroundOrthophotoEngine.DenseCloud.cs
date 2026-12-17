@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 namespace ExpertNormCAD.Engines
 {
@@ -125,7 +126,8 @@ namespace ExpertNormCAD.Engines
                 denseDir,
                 openMvsOutput,
                 GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                message => onProgress?.Invoke(message));
+                message => onProgress?.Invoke(message),
+                _denseCancellation.Token);
 
             if (!cpuResult.Success && !_cancelRequested)
             {
@@ -148,7 +150,8 @@ namespace ExpertNormCAD.Engines
                     denseDir,
                     openMvsOutput,
                     GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuSemiGlobalMatching,
-                    message => onProgress?.Invoke(message));
+                    message => onProgress?.Invoke(message),
+                    _denseCancellation.Token);
             }
 
             if (!cpuResult.Success)

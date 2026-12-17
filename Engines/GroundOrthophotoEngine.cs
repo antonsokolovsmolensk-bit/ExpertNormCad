@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace ExpertNormCAD.Engines
 {
@@ -25,6 +26,8 @@ namespace ExpertNormCAD.Engines
         public static List<(double E, double N, double Z, uint ColorBgra)> LastDense3DPoints { get; } = new();
         private static volatile bool _cancelRequested;
         private static Process? _activeProcess;
+        // OpenMVS runs outside the COLMAP process; cancellation must reach its process tree too.
+        private static CancellationTokenSource _denseCancellation = new();
 
         private sealed class GroundCamMeta
         {
@@ -50,6 +53,7 @@ namespace ExpertNormCAD.Engines
         public static void CancelReconstruction()
         {
             _cancelRequested = true;
+            try { _denseCancellation.Cancel(); } catch { }
             try
             {
                 if (_activeProcess != null && !_activeProcess.HasExited)
@@ -63,6 +67,8 @@ namespace ExpertNormCAD.Engines
             UnifiedProjectModel project,
             ProgressCallback? onProgress = null)
         {
+            try { _denseCancellation.Cancel(); _denseCancellation.Dispose(); } catch { }
+            _denseCancellation = new CancellationTokenSource();
             _cancelRequested = false;
             if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder))
                 return (false, null, "Папка выезда GoPro / Insta360 не найдена.");
