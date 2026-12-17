@@ -130,9 +130,30 @@ namespace ExpertNormCAD
             }
         }
 
+        private static string GetBuildVersionDisplay()
+        {
+            var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+            var attribute = (System.Reflection.AssemblyInformationalVersionAttribute?)
+                Attribute.GetCustomAttribute(assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+            string version = attribute?.InformationalVersion ?? assembly.GetName().Version?.ToString(3) ?? "unknown";
+            int buildMarker = version.IndexOf("+build.", StringComparison.OrdinalIgnoreCase);
+            if (buildMarker >= 0)
+                return $"v{version.Substring(0, buildMarker)} · сборка {version.Substring(buildMarker + 7)}";
+            return $"v{version}";
+        }
+
+        private void SetMainWindowTitle(string? context = null)
+        {
+            string version = GetBuildVersionDisplay();
+            Title = string.IsNullOrWhiteSpace(context)
+                ? $"ExpertNormCAD {version}"
+                : $"ExpertNormCAD {version} — {context}";
+        }
+
         public MainWindow()
         {
             InitializeComponent();
+            SetMainWindowTitle();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
             this.MaxWidth = SystemParameters.MaximizedPrimaryScreenWidth;
             this.WindowState = WindowState.Maximized;
@@ -3609,7 +3630,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             _selectionSet.Clear();
             SelectionInfoBanner.Visibility = Visibility.Collapsed;
 
-            Title = $"ExpertNormCAD — {_project.ProjectName}";
+            SetMainWindowTitle(_project.ProjectName);
             RefreshPirAndTasksSummary();
             FitPlanToScreen(includeOrtho: true);
             RefreshAllViews();
@@ -5470,7 +5491,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
         {
             var win = new ObjectRegistryAndSyncWindow(_project, card =>
             {
-                if (card != null) Title = $"ExpertNormCAD — [{card.Code}] {card.Name}";
+                if (card != null) SetMainWindowTitle($"[{card.Code}] {card.Name}");
                 RefreshAllViews();
             })
             { Owner = this };
@@ -5997,7 +6018,7 @@ private async Task LaunchScanMergeCADAsync()
             }
 
             RefreshPirAndTasksSummary();
-            Title = $"ExpertNormCAD — {_project.ProjectName}";
+            SetMainWindowTitle(_project.ProjectName);
             TxtStatus.Text = $"Данные ТЗ применены в проект: смета ПИР {_project.PirEstimateItems.Sum(x => x.TotalRub):N0} ₽, задач {_project.TaskAssignments.Count}.";
         }
 
