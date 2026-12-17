@@ -213,6 +213,8 @@ namespace ExpertNormCAD.Engines
             if (System.Threading.Interlocked.CompareExchange(ref _mediaScanInProgress, 1, 0) != 0)
                 return LoadedMedia.Count + LoadedWellVideos.Count;
 
+            try
+            {
             CancelScanRequested = false;
             var (sessions, catalog, lastScanUtc) = LoadUnifiedIndex();
             DateTime scanStartUtc = DateTime.UtcNow;
@@ -511,9 +513,12 @@ namespace ExpertNormCAD.Engines
                 else LoadedMedia.Add(item);
             }
             return LoadedMedia.Count + LoadedWellVideos.Count;
-        
-            System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
-}
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
+            }
+        }
 
         /// <summary>
         /// Автоматически вычисляет и сохраняет системный сдвиг (10..140 м) между бытовым GPS (WGS-84)
