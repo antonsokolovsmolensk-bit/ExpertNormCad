@@ -256,6 +256,7 @@ namespace ExpertNormCAD.Engines
             if (matched.Count == 0) return (0, 0);
 
             project.CadEntities.RemoveAll(e => e.LayerName.StartsWith("[Планшет_Адм]"));
+            project.TextLabels.RemoveAll(t => t.LayerName.StartsWith("[Планшет_Адм]"));
             int totalAdded = 0;
 
             for (int idx = 0; idx < matched.Count; idx++)
