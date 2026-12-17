@@ -474,6 +474,7 @@ namespace ExpertNormCAD
                 _project.ProjectName,
                 _project.SourceFiles.Count,
                 FieldMediaEngine.DatabaseSessions.Count,
+                FieldMediaEngine.DatabaseSessions.Sum(s => s.FlightDataFiles?.Count ?? 0),
                 FieldMediaEngine.LoadedMedia.Count,
                 FieldMediaEngine.LoadedUnlocatedMedia.Count,
                 FieldMediaEngine.LoadedWellVideos.Count);
