@@ -3379,7 +3379,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             TxtOverlayTitle.Text = "Загрузка найденных GoPro/БПЛА в проект...";
             TxtOverlayDetail.Text = "Импорт фотографий, видео и GPS-данных";
-            if (res.dxfs > 0) RefreshAllViews();
+            if (mediaCount > 0) RefreshAllViews();
             else CadCanvas.InvalidateVisual();
 
             // Догрузка наземной съёмки (GoPro / Insta360 / колодцы) строго в границе открытого объекта:
