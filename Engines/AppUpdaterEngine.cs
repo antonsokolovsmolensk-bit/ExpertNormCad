@@ -480,6 +480,7 @@ namespace ExpertNormCAD.Engines
 
             Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
             return (true, "Пакет проверен. Программа закроется, обновит файлы и запустится снова.");
+        }
 
         public sealed class RollbackPointInfo
         {
@@ -549,7 +550,6 @@ namespace ExpertNormCAD.Engines
             Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"") { CreateNoWindow = true, UseShellExecute = false });
             Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
             return Task.FromResult((true, $"Откат к версии {point.Version} подготовлен. Программа закроется, восстановит файлы и запустится снова."));
-        }
         }
     }
 }
