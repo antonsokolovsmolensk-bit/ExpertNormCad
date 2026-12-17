@@ -261,7 +261,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnNormLibrary" Content="📚 Нормативы" Background="#0E7490" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Справочник СП и ГОСТ + пакет ПД" Click="BtnNormLibrary_Click"/>
                     <Button x:Name="BtnExportWord" Content="📄 Отчёт" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сформировать сводный отчёт в Word и Excel; открыть окно исправлений" Click="BtnExportDocx_Click"/>
                     <Button x:Name="BtnProjectBlocks" Content="🗂 Блоки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разделить загруженные схемы на 7 логических блоков" Click="BtnProjectBlocks_Click"/>
-                    <Button x:Name="BtnLicenseMenu" Content="🔐 Лицензия ▾" Background="#334155" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2" ToolTip="Статус, активация и управление лицензией ExpertNormCAD" Click="BtnLicenseMenu_Click"/>
+                    <Button x:Name="BtnLicenseMenu" Content="🔐 Лицензия ▾" Background="#334155" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2" Visibility="Collapsed" ToolTip="Управление лицензией находится в Настройки → Лицензия" Click="BtnLicenseMenu_Click"/>
                     <Button x:Name="BtnAppSettings" Content="⚙️" Background="#252B36" Foreground="White" Padding="6,4" Margin="0,2,0,2" ToolTip="Настройки" Click="BtnAppSettings_Click"/>
                 </WrapPanel>
 
@@ -1243,7 +1243,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 <DockPanel Grid.Row="0">
                     <TextBlock x:Name="TxtStatus" Text="ExpertNormCAD v2.0 готов. Ключ: Владивосток МСК25 PRIN-VLVS."
                                Foreground="White" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Left"/>
-                    <TextBlock x:Name="TxtLicenseStatus" Text="" Foreground="#DBEAFE" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                    <TextBlock x:Name="TxtLicenseStatus" Text="" Foreground="#DBEAFE" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Right" Visibility="Collapsed"/>
                 </DockPanel>
                 <TextBlock x:Name="TxtNextStep" Grid.Row="1" Margin="0,3,0,0"
                            Foreground="#DBEAFE" FontSize="11" TextTrimming="CharacterEllipsis"
