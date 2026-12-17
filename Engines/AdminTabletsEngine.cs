@@ -61,6 +61,16 @@ namespace ExpertNormCAD.Engines
         public static TabletsCatalog? CurrentCatalog { get; private set; } = LoadCatalog();
         public static string LastLoadDiagnostics { get; private set; } = "Планшеты ещё не загружались.";
 
+        /// <summary>
+        /// Возвращает экранную позицию административного планшета в МСК-25.
+        /// Входные CAD-координаты/вершины не изменяются.
+        /// </summary>
+        public static (double X, double Y) TransformTabletCoordinatesForDisplay(double sourceX, double sourceY)
+        {
+            var p = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(sourceX, sourceY);
+            return (p.CadX, p.CadY);
+        }
+
         public static TabletsCatalog? LoadCatalog()
         {
             try
