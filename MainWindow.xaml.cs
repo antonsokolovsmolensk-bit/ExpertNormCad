@@ -1761,95 +1761,6 @@ namespace ExpertNormCAD
             TxtStatus.Text = $"Калибровка ({GeoAndRasterEngine.CurrentProvider}): кликните в угол здания на космоснимке.";
         }
 
-        private async void BtnLoadAdminTablets_Click(object sender, RoutedEventArgs e)
-        {
-            bool forceReindex = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
-            var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
-            var indexedPaths = new HashSet<string>(indexedDxfs, StringComparer.OrdinalIgnoreCase);
-            var catalogPaths = new HashSet<string>(
-                AdminTabletsEngine.CurrentCatalog?.Entries.Select(entry => entry.FilePath) ?? Enumerable.Empty<string>(),
-                StringComparer.OrdinalIgnoreCase);
-            bool needsIndex = forceReindex || AdminTabletsEngine.CurrentCatalog == null ||
-                              AdminTabletsEngine.CurrentCatalog.Entries.Count == 0 ||
-                              AdminTabletsEngine.CurrentCatalog.CoordinateTransformVersion != 3 ||
-                              (indexedPaths.Count > 0 && !indexedPaths.SetEquals(catalogPaths)) ||
-                              (AdminTabletsEngine.CurrentCatalog?.Entries.Any(entry =>
-                                  !entry.IsMskVladivostok || entry.BoundsAreRawCoordinates) == true);
-
-            if (needsIndex && indexedDxfs.Count > 0)
-            {
-                var progressIdx = new Progress<(int Done, int Total, string FileName)>(p =>
-                {
-                    OverlayProgressBar.IsIndeterminate = false;
-                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                    OverlayProgressBar.Value = p.Done;
-                    TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
-                    TxtOverlayDetail.Text = p.FileName;
-                });
-                BusyOverlay.Visibility = Visibility.Visible;
-                try
-                {
-                    TxtOverlayTitle.Text = "Индексация планшетов и регистрация координат...";
-                    TxtOverlayDetail.Text = "Исходные рамки DXF сохраняются отдельно; рамки МСК-25 рассчитываются и записываются в каталог v3.";
-                    var catalog = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx));
-                    TxtStatus.Text = $"Каталог планшетов v3: зарегистрировано координатных рамок {catalog.Entries.Count} из {indexedDxfs.Count}. {AdminTabletsEngine.LastLoadDiagnostics}";
-                }
-                finally { BusyOverlay.Visibility = Visibility.Collapsed; }
-            }
-            else if (needsIndex)
-            {
-                var dlg = new OpenFolderDialog
-                {
-                    Title = "Укажите общую папку с дежурными планшетами Администрации (МСК Владивосток)"
-                };
-                if (dlg.ShowDialog() != true) return;
-                var progress = new Progress<(int Done, int Total, string FileName)>(p =>
-                {
-                    OverlayProgressBar.IsIndeterminate = false;
-                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                    OverlayProgressBar.Value = p.Done;
-                    TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
-                    TxtOverlayDetail.Text = p.FileName;
-                });
-                BusyOverlay.Visibility = Visibility.Visible;
-                try
-                {
-                    TxtOverlayTitle.Text = "Индексация базы планшетов и регистрация координат...";
-                    TxtOverlayDetail.Text = "МСК Владивосток → рамки МСК-25; исходная геометрия не изменяется.";
-                    var catalog = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress));
-                    TxtStatus.Text = $"Каталог планшетов v3: зарегистрировано координатных рамок {catalog.Entries.Count}. {AdminTabletsEngine.LastLoadDiagnostics}";
-                }
-                finally { BusyOverlay.Visibility = Visibility.Collapsed; }
-            }
-
-            if (_project.CadEntities.Count == 0)
-            {
-                MessageBox.Show("Сначала загрузите чертёж вашего объекта, чтобы программа выбрала нужные планшеты.", "Каталог планшетов готов");
-                return;
-            }
-
-            BusyOverlay.Visibility = Visibility.Visible;
-            OverlayProgressBar.IsIndeterminate = false;
-            TxtOverlayTitle.Text = "Подбор планшетов под границы объекта...";
-            TxtOverlayDetail.Text = "Поиск по сохранённым рамкам МСК-25; импорт исходных вершин без изменения координат.";
-            var matchProgress = new Progress<(int Done, int Total, string FileName)>(p =>
-            {
-                OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                OverlayProgressBar.Value = p.Done;
-                TxtOverlayTitle.Text = $"Проверка планшета: {p.Done} из {p.Total}";
-                TxtOverlayDetail.Text = p.FileName;
-            });
-            try
-            {
-                var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 300.0, matchProgress));
-                if (res.MatchedTablets > 0 && res.AddedEntities > 0 && ChkShowAdminTablets != null)
-                    ChkShowAdminTablets.IsChecked = true;
-                RefreshAllViews();
-                CadCanvas?.InvalidateVisual();
-                TxtStatus.Text = $"Из каталога {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено {res.MatchedTablets}; доступно объектов/подписей {res.AddedEntities}. {AdminTabletsEngine.LastLoadDiagnostics}";
-            }
-            finally { BusyOverlay.Visibility = Visibility.Collapsed; }
-        }
         private void BtnIgnoreSimilar_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button btn || btn.Tag is not AuditIssueAndImprovement item) return;
@@ -2003,6 +1914,36 @@ namespace ExpertNormCAD
 
             try
             {
+                // Восстанавливаем индекс и инкрементально обнаруживаем новые/изменённые
+                // папки съёмок. Без этого шага все последующие загрузчики читали пустые
+                // LoadedMedia/DatabaseSessions и автоподхват фактически ничего не находил.
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = false;
+                TxtOverlayTitle.Text = "Поиск материалов рядом с объектом...";
+                TxtOverlayDetail.Text = "Обновление индекса планшетов, DXF/DWG, GoPro и полётных данных";
+                var scanProgress = new Progress<(int Done, int Total, string FileName)>(p =>
+                {
+                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                    OverlayProgressBar.Value = p.Done;
+                    TxtOverlayTitle.Text = $"Индекс материалов: {p.Done} из {p.Total}";
+                    TxtOverlayDetail.Text = p.FileName;
+                });
+                try
+                {
+                    int indexedMedia = await Task.Run(() =>
+                        FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, scanProgress));
+                    SessionBlackBoxLogger.Log("Автоподхват",
+                        $"Инкрементальный индекс завершён: GPS-материалов в области объекта {indexedMedia}; " +
+                        $"сессий в базе {FieldMediaEngine.DatabaseSessions.Count}.");
+                }
+                catch (Exception scanEx)
+                {
+                    DesignLog("Автоподхват: ошибка обновления индекса; пробуем сохранённый индекс: " + scanEx);
+                    SessionBlackBoxLogger.Log("Автоподхват", "Ошибка инкрементального индекса: " + scanEx.Message);
+                }
+
+                TxtOverlayTitle.Text = "Подключение найденных материалов объекта...";
+                TxtOverlayDetail.Text = "Планшеты, исходные DXF/DWG, GPS-медиа и наземные сессии";
                 var stats = await Task.Run(() =>
                 {
                     // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +300 м)
@@ -2113,12 +2054,9 @@ namespace ExpertNormCAD
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
 
-                if (stats.Tablets > 0 || stats.Media > 0 || stats.Panos > 0 || stats.Wells > 0 || stats.ArchivedDxf > 0)
-                {
-                    TxtStatus.Text = $"Автоподхват по границе (+300 м): планшетов {stats.Tablets} листов, " +
-                                     $"БПЛА/GoPro {stats.Media}, панорам 360° {stats.Panos}, колодцев {stats.Wells}, " +
-                                     $"архивных DXF {stats.ArchivedDxf}.";
-                }
+                TxtStatus.Text = $"Автоподхват по границе (+300 м): планшетов {stats.Tablets} листов, " +
+                                 $"GPS GoPro/БПЛА {stats.Media}, панорам/кадров наземной съёмки {stats.Panos}, " +
+                                 $"видео колодцев {stats.Wells}, исходных DXF/DWG {stats.ArchivedDxf}.";
             }
             catch (Exception ex)
             {
@@ -2126,6 +2064,8 @@ namespace ExpertNormCAD
             }
             finally
             {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
                 _isAutoPopulating = false;
             }
         }
@@ -2213,7 +2153,9 @@ namespace ExpertNormCAD
                 (files ?? Array.Empty<string>()).Where(File.Exists).Select(Path.GetFileName)!,
                 StringComparer.OrdinalIgnoreCase);
 
-            // Автоматический подхват/сканирование после импорта отключены; запуск — вручную.
+            // Автоматически индексируем доступные источники и подхватываем материалы,
+            // пространственно относящиеся к открытому объекту.
+            await AutoPopulateMatchedMaterialsForProjectAsync();
 
             if (isSingleFileOnly && primaryFileNames.Count > 0)
             {
@@ -5532,7 +5474,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 "Pir" => "нажмите «🧾 По ТЗ» или «Пересчитать ПИР».",
                 "Cameral" => "загрузите GoPro/БПЛА или ортофото, затем «📷 Фото-3D».",
                 "ScanMerge" => "загрузите основной DWG/DXF; ScanMergeCAD получит тот же файл и спутниковую подложку.",
-                "Admin" => "откройте «🏢 Объекты» или «+ Планшеты».",
+                "Admin" => "откройте «🏢 Объекты» или автоматический подбор планшетов.",
                 _ => "выберите направление работы."
             });
                 return;
@@ -7240,7 +7182,7 @@ private async Task LaunchScanMergeCADAsync()
                 int cnt = await Task.Run(() =>
                     Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, progress));
 
-                TxtStatus.Text = $"Индекс медиа обновлён: {cnt} GPS-материалов в области объекта. Планшеты не сканируются и не импортируются этой командой; для них предназначена отдельная кнопка «+ Планшеты».";
+                TxtStatus.Text = $"Индекс медиа обновлён: {cnt} GPS-материалов в области объекта. Планшеты подключаются автоматически при открытии проекта.";
                 CadCanvas?.InvalidateVisual();
             }
             catch (Exception ex)
@@ -9078,7 +9020,7 @@ private async Task LaunchScanMergeCADAsync()
                 case "Admin":
                     MainTabs.SelectedItem = TabMapMain;
                     UiSpotlightHighlighter.Highlight(BtnOpenObjectsRegistry, "Откройте «Объекты» или нажмите «+ Планшеты»", TxtNextStep);
-                    UiSpotlightHighlighter.Highlight(BtnLoadAdminTablets);
+
                     break;
             }
         }
@@ -10898,7 +10840,7 @@ private async Task LaunchScanMergeCADAsync()
 
             using var hintPaint = new SKPaint { Color = new SKColor(148, 163, 184, 200), IsAntialias = true };
             using var hintFont = new SKFont(SKTypeface.Default, 14f);
-            canvas.DrawText("Загрузите DXF/DWG съёмки кнопкой «+ Файлы», «+ Папка» или «+ Планшеты»", cx, cy + 172, SKTextAlign.Center, hintFont, hintPaint);
+            canvas.DrawText("Откройте проект через «+ Файлы» или «+ Папка»; связанные планшеты и съёмки подхватятся автоматически", cx, cy + 172, SKTextAlign.Center, hintFont, hintPaint);
             canvas.DrawText("либо нарисуйте ось дороги инструментом «✏️ Полилиния»", cx, cy + 196, SKTextAlign.Center, hintFont, hintPaint);
         }
 
