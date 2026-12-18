@@ -178,13 +178,15 @@ namespace ExpertNormCAD.Engines
         public static GroundMediaImportSummary ImportFilesAndFolders(
             IEnumerable<string> paths,
             UnifiedProjectModel project,
-            IProgress<(int Done, int Total, string Current)>? progress = null)
+            IProgress<(int Done, int Total, string Current)>? progress = null,
+            bool respectCancellation = false)
         {
             var summary = new GroundMediaImportSummary();
             var allFiles = new List<string>();
 
             foreach (var p in paths)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 if (File.Exists(p))
                 {
                     allFiles.Add(p);
@@ -193,8 +195,11 @@ namespace ExpertNormCAD.Engines
                 {
                     try
                     {
-                        allFiles.AddRange(Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories)
-                            .Where(IsSupportedGroundFile));
+                        foreach (var file in Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories))
+                        {
+                            if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
+                            if (IsSupportedGroundFile(file)) allFiles.Add(file);
+                        }
                     }
                     catch { }
                 }
@@ -211,6 +216,7 @@ namespace ExpertNormCAD.Engines
 
             foreach (var tf in gpxCsvFiles)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 var trk = tf.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase)
                     ? ParseGpxTrack(tf)
                     : ParseCsvTrack(tf);
@@ -242,6 +248,7 @@ namespace ExpertNormCAD.Engines
             int done = 0;
             foreach (var file in videoFiles)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 done++;
                 if (done % 5 == 0 || done == videoFiles.Count)
                     progress?.Report((done, videoFiles.Count + photoFiles.Count, Path.GetFileName(file)));
@@ -262,6 +269,7 @@ namespace ExpertNormCAD.Engines
                 double nextKeyDist = 0;
                 foreach (var sample in track.Samples)
                 {
+                    if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                     if (sample.CumulativeDistM < nextKeyDist) continue;
                     nextKeyDist += 25.0;
                     AddOrReplacePanorama(new GroundPanoramaFrame
@@ -286,6 +294,7 @@ namespace ExpertNormCAD.Engines
 
             foreach (var file in photoFiles)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 done++;
                 if (done % 5 == 0 || done == videoFiles.Count + photoFiles.Count)
                     progress?.Report((done, videoFiles.Count + photoFiles.Count, Path.GetFileName(file)));
@@ -303,6 +312,7 @@ namespace ExpertNormCAD.Engines
             // 4. Синхронизируем с FieldMediaEngine.LoadedMedia, чтобы существующие 2D/3D-инструменты тоже видели кадры
             foreach (var p in Panoramas)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 if (!string.IsNullOrEmpty(p.LinkedVideoPath)) continue;
 
                 var item = new FieldMediaItem
