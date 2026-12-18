@@ -227,15 +227,15 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         <ComboBoxItem Content="2. Дороги и мосты" Tag="Roads"/>
                         <ComboBoxItem Content="3. ЖБК и нагрузки" Tag="Concrete"/>
                         <ComboBoxItem Content="4. Объект по ТЗ (ПИР)" Tag="Pir"/>
-                        <ComboBoxItem Content="5. Администрирование и сервер" Tag="Admin"/>
-                        <ComboBoxItem Content="6. Камеральная обработка" Tag="Cameral"/>
-                        <ComboBoxItem Content="7. ScanMergeCAD — планшеты и схемы" Tag="ScanMerge"/>
+                        <ComboBoxItem Content="5. Камеральная обработка" Tag="Cameral"/>
+                        <ComboBoxItem Content="6. ScanMergeCAD — планшеты и схемы" Tag="ScanMerge"/>
                     </ComboBox>
                 </StackPanel>
 
-                <!-- Блок быстрого выбора сохранённого объекта (.encproj) -->
+                <!-- Список последних сохранённых проектов .encproj; это не реестр объектов компании. -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,4,0">
-                    <ComboBox x:Name="CmbActiveProject" Width="115" ToolTip="Сохранённые проекты (.encproj)" SelectionChanged="CmbActiveProject_SelectionChanged" Margin="0,0,3,0"/>
+                    <TextBlock Text="Проект:" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <ComboBox x:Name="CmbActiveProject" Width="115" ToolTip="Последние сохранённые проекты ExpertNormCAD (.encproj), не реестр объектов" SelectionChanged="CmbActiveProject_SelectionChanged" Margin="0,0,3,0"/>
                     <Button x:Name="BtnQuickSaveProject" Content="💾" Padding="5,3" Margin="0,0,2,0" Background="#252B36" Foreground="White" ToolTip="Сохранить проект" Click="BtnQuickSaveProject_Click"/>
                     <Button x:Name="BtnQuickLoadProject" Content="📂" Padding="5,3" Background="#252B36" Foreground="White" ToolTip="Открыть проект" Click="BtnQuickLoadProject_Click"/>
                 </StackPanel>
