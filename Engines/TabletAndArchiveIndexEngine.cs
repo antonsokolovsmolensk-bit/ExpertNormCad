@@ -245,6 +245,7 @@ namespace ExpertNormCAD.Engines
             using var textPaint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.WhiteSmoke, IsAntialias = true };
             using var badgeBg = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(15, 23, 42, 210), Style = SkiaSharp.SKPaintStyle.Fill };
 
+            var viewport = canvas.LocalClipBounds;
             foreach (var sheet in _cachedBankForDraw)
             {
                 if (sheet.MaxE <= sheet.MinE || sheet.MaxN <= sheet.MinN) continue;
@@ -257,24 +258,32 @@ namespace ExpertNormCAD.Engines
                 float top = Math.Min(pTL.SY, pBR.SY);
                 float bottom = Math.Max(pTL.SY, pBR.SY);
 
-                if (right - left < 18 || bottom - top < 18) continue;
+                // Рисуем только листы, чьи рамки пересекают видимую область карты.
+                if (right < viewport.Left || left > viewport.Right ||
+                    bottom < viewport.Top || top > viewport.Bottom) continue;
 
                 bool isLoaded = loadedNames.Contains(sheet.SheetCode);
                 var rect = new SkiaSharp.SKRect(left, top, right, bottom);
 
-                if (isLoaded) canvas.DrawRect(rect, fillPaint);
-                canvas.DrawRect(rect, isLoaded ? loadedStroke : bankStroke);
-
-                if (right - left >= 55)
+                // Рамка может стать меньше 18 px при обзорном масштабе — это не повод
+                // скрывать сам лист и его номенклатуру.
+                if (right - left >= 1.5f && bottom - top >= 1.5f)
                 {
-                    string label = $"{sheet.SheetCode} ({sheet.ScaleText})";
-                    float tw = font.MeasureText(label);
-                    float cx = (left + right) * 0.5f;
-                    float cy = (top + bottom) * 0.5f;
-
-                    canvas.DrawRoundRect(new SkiaSharp.SKRect(cx - tw * 0.5f - 5f, cy - 9f, cx + tw * 0.5f + 5f, cy + 7f), 3f, 3f, badgeBg);
-                    canvas.DrawText(label, cx, cy + 3f, SkiaSharp.SKTextAlign.Center, font, textPaint);
+                    if (isLoaded) canvas.DrawRect(rect, fillPaint);
+                    canvas.DrawRect(rect, isLoaded ? loadedStroke : bankStroke);
                 }
+
+                // Подпись выводится независимо от экранного размера рамки. Если центр
+                // ячейки за пределами экрана, якорь сдвигается к ближайшему видимому краю.
+                string label = right - left >= 55f
+                    ? $"{sheet.SheetCode} ({sheet.ScaleText})"
+                    : sheet.SheetCode;
+                float tw = font.MeasureText(label);
+                float cx = Math.Clamp((left + right) * 0.5f, viewport.Left + tw * 0.5f + 3f, viewport.Right - tw * 0.5f - 3f);
+                float cy = Math.Clamp((top + bottom) * 0.5f, viewport.Top + 10f, viewport.Bottom - 3f);
+
+                canvas.DrawRoundRect(new SkiaSharp.SKRect(cx - tw * 0.5f - 4f, cy - 9f, cx + tw * 0.5f + 4f, cy + 5f), 3f, 3f, badgeBg);
+                canvas.DrawText(label, cx, cy + 2f, SkiaSharp.SKTextAlign.Center, font, textPaint);
             }
         }
 
