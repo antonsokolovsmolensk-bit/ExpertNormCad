@@ -126,8 +126,14 @@ namespace ExpertNormCAD.Engines
             Parallel.ForEach(files, new ParallelOptions
             {
                 MaxDegreeOfParallelism = Math.Min(2, Math.Max(1, Environment.ProcessorCount - 1))
-            }, file =>
+            }, (file, state) =>
             {
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    state.Stop();
+                    return;
+                }
+
                 try
                 {
                     var rawBounds = ExtractQuickBoundingBox(file);
@@ -147,6 +153,14 @@ namespace ExpertNormCAD.Engines
                 if (cur % 10 == 0 || cur == files.Count)
                     progress?.Report((cur, files.Count, Path.GetFileName(file)));
             });
+
+            // При «Остановить и сохранить» не заменяем рабочий каталог неполным набором.
+            if (FieldMediaEngine.CancelScanRequested)
+            {
+                try { SessionBlackBoxLogger.Log("Планшеты",
+                    $"Индексация планшетов остановлена: обработано {processed} из {files.Count}; прежний каталог сохранён."); } catch { }
+                return CurrentCatalog ?? new TabletsCatalog();
+            }
 
             var catalog = new TabletsCatalog
             {
@@ -372,6 +386,9 @@ namespace ExpertNormCAD.Engines
             double bufferMeters = 250.0,
             IProgress<(int Done, int Total, string FileName)>? progress = null)
         {
+            if (FieldMediaEngine.CancelScanRequested)
+                return (0, 0);
+
             if (CurrentCatalog == null || CurrentCatalog.Entries.Count == 0)
             {
                 LastLoadDiagnostics = "Каталог планшетов v3 пуст: сначала выполните индексацию исходных DXF.";
@@ -450,6 +467,7 @@ namespace ExpertNormCAD.Engines
 
             foreach (var tab in CurrentCatalog.Entries)
             {
+                if (FieldMediaEngine.CancelScanRequested) break;
                 if (!tab.IsMskVladivostok ||
                     !double.IsFinite(tab.MinX_Msk25) || !double.IsFinite(tab.MinY_Msk25) ||
                     !double.IsFinite(tab.MaxX_Msk25) || !double.IsFinite(tab.MaxY_Msk25) ||
@@ -515,6 +533,7 @@ namespace ExpertNormCAD.Engines
 
             for (int idx = 0; idx < matched.Count; idx++)
             {
+                if (FieldMediaEngine.CancelScanRequested) break;
                 var tab = matched[idx];
                 progress?.Report((idx + 1, matched.Count, tab.FileName));
                 string? actualPath = ResolveActualTabletPath(tab.FilePath);
