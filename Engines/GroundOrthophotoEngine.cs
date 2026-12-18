@@ -24,6 +24,13 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public static partial class GroundOrthophotoEngine
     {
+        public enum GoProReconstructionMode
+        {
+            PerspectiveRig,
+            SphericalNative,
+            CompareSequential
+        }
+
         public static List<OrthophotoLayer> BakedGoProOrthophotos { get; } = new();
         public static List<(double E, double N, double Z, uint ColorBgra)> LastDense3DPoints { get; } = new();
         private static volatile bool _cancelRequested;
@@ -78,7 +85,8 @@ namespace ExpertNormCAD.Engines
             ProgressCallback? onProgress = null,
             IReadOnlyList<string>? additionalSourceFolders = null,
             IReadOnlyList<(double E, double N)>? selectionPolygon = null,
-            bool explicitFolderSelection = false)
+            bool explicitFolderSelection = false,
+            GoProReconstructionMode reconstructionMode = GoProReconstructionMode.PerspectiveRig)
         {
             using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
             try { _denseCancellation.Cancel(); _denseCancellation.Dispose(); } catch { }
@@ -326,6 +334,30 @@ namespace ExpertNormCAD.Engines
                     Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                     "ExpertNormCAD_GoPro_COLMAP",
                     $"session_{targetDay:yyyyMMdd}_{DateTime.Now:HHmmss}");
+                Directory.CreateDirectory(colmapRoot);
+
+                // The native spherical experiment gets its own database, images and sparse model.
+                // It runs first in comparison mode, then the existing perspective-rig workflow runs
+                // unchanged. The two reconstructions are never merged or allowed to overwrite each other.
+                string sphericalComparisonStatus = string.Empty;
+                if (reconstructionMode is GoProReconstructionMode.SphericalNative or GoProReconstructionMode.CompareSequential)
+                {
+                    onProgress?.Invoke("COLMAP 4.1.1: подготовка отдельной нативной сферической реконструкции 360°...");
+                    var sphericalResult = RunGroundColmapSphericalNative(
+                        colmapExe, colmapRoot, route, shiftE, shiftN, targetDay, onProgress);
+                    sphericalComparisonStatus = sphericalResult.Message;
+                    if (sphericalResult.Success)
+                        SessionBlackBoxLogger.Log("GoPro", "Нативная сферическая реконструкция завершена: " + sphericalResult.Message);
+                    else
+                        SessionBlackBoxLogger.LogWarning("GoPro", "Нативная сферическая реконструкция не завершена: " + sphericalResult.Message);
+
+                    if (reconstructionMode == GoProReconstructionMode.SphericalNative)
+                        return (sphericalResult.Success, null,
+                            sphericalResult.Message +
+                            "\\n\\nЭто экспериментальный отдельный результат: сферическая sparse-модель сохранена отдельно. " +
+                            "Текущий 2D-рендер и OpenMVS dense пока не подключены к сферической проекции.");
+                }
+
                 string colmapImages = Path.Combine(colmapRoot, "images");
                 string colmapSparse = Path.Combine(colmapRoot, "sparse");
                 string colmapTxt = Path.Combine(colmapRoot, "sparse_txt");
@@ -416,8 +448,11 @@ namespace ExpertNormCAD.Engines
                     else
                     {
                         SessionBlackBoxLogger.Log("GoPro", "COLMAP завершил 2D-этап; полнота 3D оценивается отдельно: " + colmapResult.Message);
+                        string comparisonSuffix = reconstructionMode == GoProReconstructionMode.CompareSequential
+                            ? "\\n\\nВторой независимый прогон (нативная сфера): " + sphericalComparisonStatus
+                            : string.Empty;
                         return (true, colmapResult.Ortho,
-                            colmapResult.Message + "\\n\\nПлотное облако: " + LastDenseCloudPath);
+                            colmapResult.Message + comparisonSuffix + "\\n\\nПлотное облако: " + LastDenseCloudPath);
                     }
                 }
             }
@@ -889,6 +924,169 @@ namespace ExpertNormCAD.Engines
         }
 
         private static int sectorWidthForCalibration() => 1280;
+
+        /// <summary>
+        /// Experimental native equirectangular SfM path introduced in COLMAP 4.1.
+        /// Keeps the original 2:1 panoramas intact and creates an isolated database/model.
+        /// The current orthophoto renderer and OpenMVS path are pinhole-specific, so this
+        /// stage deliberately stops after a validated, optionally GNSS-aligned sparse model.
+        /// </summary>
+        private static (bool Success, string Message) RunGroundColmapSphericalNative(
+            string exePath, string parentWorkDir, IReadOnlyList<GroundPanoramaFrame> route,
+            double shiftE, double shiftN, DateTime targetDay, ProgressCallback? onProgress)
+        {
+            try
+            {
+                if (route == null || route.Count < 3)
+                    return (false, "Для сферической реконструкции требуется не менее трёх панорам.");
+
+                string workDir = Path.Combine(parentWorkDir, "spherical_native");
+                string imageDir = Path.Combine(workDir, "images");
+                string sparseDir = Path.Combine(workDir, "sparse");
+                string txtDir = Path.Combine(workDir, "sparse_txt");
+                string dbPath = Path.Combine(workDir, "database.db");
+                Directory.CreateDirectory(imageDir);
+                Directory.CreateDirectory(sparseDir);
+                Directory.CreateDirectory(txtDir);
+
+                var priors = new Hashtable();
+                var copiedNames = new List<string>();
+                for (int i = 0; i < route.Count; i++)
+                {
+                    if (_cancelRequested) return (false, "Нативная сферическая реконструкция отменена при подготовке кадров.");
+                    var frame = route[i];
+                    if (!File.Exists(frame.FilePath)) continue;
+                    string extension = Path.GetExtension(frame.FilePath);
+                    if (string.IsNullOrWhiteSpace(extension)) extension = ".jpg";
+                    string imageName = $"pano_{i + 1:D5}{extension.ToLowerInvariant()}";
+                    string destination = Path.Combine(imageDir, imageName);
+                    File.Copy(frame.FilePath, destination, overwrite: false);
+                    copiedNames.Add(imageName);
+                    priors[imageName] = new GroundCamMeta
+                    {
+                        FileName = imageName,
+                        MskE = frame.MskE + shiftE,
+                        MskN = frame.MskN + shiftN,
+                        Alt = 2.15,
+                        YawDeg = frame.PoseHeadingDeg,
+                        IsPanoSlice = false
+                    };
+                }
+
+                if (copiedNames.Count < 3)
+                    return (false, $"В сферический набор скопировано только {copiedNames.Count} исходных панорам.");
+
+                File.WriteAllLines(Path.Combine(workDir, "spherical_manifest.txt"), copiedNames, Encoding.UTF8);
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"COLMAP native EQUIRECTANGULAR: исходных панорам {copiedNames.Count}; файлы не нарезались и не перекодировались.");
+
+                int threads = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2));
+                onProgress?.Invoke($"Сферическая COLMAP 4.1: извлечение признаков из {copiedNames.Count} исходных панорам (CPU, {threads} потока)...");
+                var feature = RunColmapWithCompatibleCpuFlag(
+                    exePath, "feature_extractor",
+                    $"--database_path \"{dbPath}\" --image_path \"{imageDir}\" " +
+                    "--ImageReader.camera_model EQUIRECTANGULAR --ImageReader.single_camera 1",
+                    "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", threads);
+                if (!feature.Ok)
+                    return (false, "COLMAP не принял/не выполнил EQUIRECTANGULAR feature_extractor. " + feature.Log);
+
+                int priorCount = WriteGroundPriorsToColmapDb(dbPath, priors);
+                bool usePriors = priorCount >= 3;
+                onProgress?.Invoke("Сферическая COLMAP: последовательное сопоставление соседних панорам...");
+                var sequential = RunColmapWithCompatibleCpuFlag(
+                    exePath, "sequential_matcher",
+                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 8 --SequentialMatching.quadratic_overlap 1",
+                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", threads);
+                if (!sequential.Ok)
+                    return (false, "Ошибка spherical sequential_matcher: " + sequential.Log);
+
+                if (usePriors && !_cancelRequested)
+                {
+                    onProgress?.Invoke("Сферическая COLMAP: добавление соседних и повторных проходов по GNSS...");
+                    var spatial = RunColmapWithCompatibleCpuFlag(
+                        exePath, "spatial_matcher",
+                        $"--database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 80",
+                        "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", threads);
+                    if (!spatial.Ok)
+                        SessionBlackBoxLogger.LogWarning("GoPro", "Spherical spatial_matcher не завершился; остаются последовательные пары. " + spatial.Log);
+                }
+
+                if (_cancelRequested) return (false, "Нативная сферическая реконструкция отменена перед mapper.");
+                onProgress?.Invoke("Сферическая COLMAP: построение разреженной 3D-модели...");
+                var mapper = RunProcessSync(exePath,
+                    $"mapper --database_path \"{dbPath}\" --image_path \"{imageDir}\" --output_path \"{sparseDir}\" " +
+                    (usePriors ? "--Mapper.use_prior_position 1 " : string.Empty) +
+                    "--Mapper.init_min_num_inliers 20 --Mapper.abs_pose_min_num_inliers 10");
+                if (!mapper.Ok)
+                    return (false, "Ошибка spherical mapper: " + mapper.Log);
+
+                var modelDir = Directory.GetDirectories(sparseDir)
+                    .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin"))
+                        ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
+                    .FirstOrDefault();
+                if (modelDir == null || !File.Exists(Path.Combine(modelDir, "images.bin")))
+                    return (false, "COLMAP не создал сферическую sparse-модель.");
+
+                string refPath = Path.Combine(workDir, "ref_msk25.txt");
+                var refLines = new List<string>();
+                foreach (DictionaryEntry entry in priors)
+                {
+                    if (entry.Value is GroundCamMeta meta)
+                        refLines.Add($"{meta.FileName} {meta.MskE.ToString(CultureInfo.InvariantCulture)} {meta.MskN.ToString(CultureInfo.InvariantCulture)} {meta.Alt.ToString(CultureInfo.InvariantCulture)}");
+                }
+                File.WriteAllLines(refPath, refLines, Encoding.ASCII);
+
+                string alignedDir = Path.Combine(workDir, "sparse_aligned");
+                Directory.CreateDirectory(alignedDir);
+                var align = RunProcessSync(exePath,
+                    $"model_aligner --input_path \"{modelDir}\" --output_path \"{alignedDir}\" " +
+                    $"--ref_images_path \"{refPath}\" --ref_is_gps 0 --alignment_type custom --robust_alignment_max_error 4.0");
+                bool aligned = align.Ok && File.Exists(Path.Combine(alignedDir, "images.bin"));
+                string finalModel = aligned ? alignedDir : modelDir;
+
+                string exportDir = Path.Combine(workDir, "sparse_txt");
+                var convert = RunProcessSync(exePath,
+                    $"model_converter --input_path \"{finalModel}\" --output_path \"{exportDir}\" --output_type TXT");
+                if (!convert.Ok || !File.Exists(Path.Combine(exportDir, "images.txt")) ||
+                    !File.Exists(Path.Combine(exportDir, "points3D.txt")))
+                    return (false, "Сферическая модель создана, но экспорт TXT не прошёл: " + convert.Log);
+
+                int registeredImages = 0;
+                foreach (string line in File.ReadLines(Path.Combine(exportDir, "images.txt")))
+                {
+                    string value = line.Trim();
+                    if (value.Length == 0 || value.StartsWith("#", StringComparison.Ordinal)) continue;
+                    string[] parts = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 10 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                        registeredImages++;
+                }
+                int sparsePoints = File.ReadLines(Path.Combine(exportDir, "points3D.txt"))
+                    .Count(line => !string.IsNullOrWhiteSpace(line) && !line.TrimStart().StartsWith("#", StringComparison.Ordinal));
+                string summary = $"COLMAP 4.1.1 EQUIRECTANGULAR: зарегистрировано {registeredImages}/{copiedNames.Count} панорам; sparse-точек {sparsePoints:N0}; " +
+                    $"GNSS priors {priorCount}/{copiedNames.Count}; геопривязка {(aligned ? "подтверждена model_aligner" : "не подтверждена")}. " +
+                    $"Модель: {finalModel}";
+                SessionBlackBoxLogger.Log("GoPro", summary,
+                    new Dictionary<string, string>
+                    {
+                        ["Режим"] = "EQUIRECTANGULAR_NATIVE",
+                        ["Исходных_панорам"] = copiedNames.Count.ToString(CultureInfo.InvariantCulture),
+                        ["Зарегистрировано"] = registeredImages.ToString(CultureInfo.InvariantCulture),
+                        ["Sparse_точек"] = sparsePoints.ToString(CultureInfo.InvariantCulture),
+                        ["GNSS_priors"] = priorCount.ToString(CultureInfo.InvariantCulture),
+                        ["Геопривязка"] = aligned.ToString()
+                    });
+
+                bool qualityOk = registeredImages >= Math.Max(3, (int)Math.Ceiling(copiedNames.Count * 0.25)) && sparsePoints >= 50;
+                if (!qualityOk)
+                    return (false, summary + " Качество ниже минимального порога эксперимента (не менее 25% панорам и 50 3D-точек).");
+
+                return (true, summary + ". Плотная MVS и ортофотоплан пока не строились: текущие рендерер и OpenMVS требуют отдельной адаптации для сферической модели.");
+            }
+            catch (Exception ex)
+            {
+                return (false, "Ошибка нативной сферической реконструкции: " + ex.Message);
+            }
+        }
 
         private static (bool Success, OrthophotoLayer? Ortho, string Message) RunGroundColmapAndBakeOrtho(
             string exePath, string workDir, string imgDir, string sparseDir, string txtDir, string dbPath,
