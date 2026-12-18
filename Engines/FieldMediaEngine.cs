@@ -131,14 +131,87 @@ namespace ExpertNormCAD.Engines
         /// </summary>
         public static volatile bool CancelScanRequested;
 
+        private static FileSystemWatcher? _mediaRootWatcher;
+        private static System.Threading.Timer? _watcherDebounceTimer;
+        private static string _lastWatcherFolder = string.Empty;
+
         /// <summary>
-        /// Фоновый FileSystemWatcher намеренно отключён.
-        /// Индекс обновляется инкрементально после открытия/импорта проекта и по ручной команде.
-        /// Метод оставлен как совместимый no-op для старых вызовов.
+        /// Фоновое слежение за корневой папкой съёмок: при появлении новых файлов
+        /// (.360, .insp, .insv, .jpg, .mp4) через 3 секунды запускается доиндексация.
         /// </summary>
         public static void EnsureBackgroundMediaWatcher(UnifiedProjectModel project, Action? onUpdated = null)
         {
-            // Никаких фоновых таймеров, обходов дисков или автоматического импорта.
+            string root = GetUnifiedDatabaseRoot();
+            if (_mediaRootWatcher != null &&
+                string.Equals(_mediaRootWatcher.Path, root, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _mediaRootWatcher?.Dispose();
+
+            try
+            {
+                _mediaRootWatcher = new FileSystemWatcher(root)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.DirectoryName,
+                    EnableRaisingEvents = true
+                };
+            }
+            catch
+            {
+                _mediaRootWatcher = null;
+                return;
+            }
+
+            void OnFsEvent(object _, FileSystemEventArgs e)
+            {
+                string ext = Path.GetExtension(e.FullPath).ToLowerInvariant();
+                if (ext is not (".jpg" or ".jpeg" or ".insp" or ".mp4" or ".360" or ".insv" or ".gpx" or ".csv" or ".dxf"))
+                    return;
+
+                _lastWatcherFolder = Path.GetDirectoryName(e.FullPath) ?? root;
+                _watcherDebounceTimer?.Dispose();
+                _watcherDebounceTimer = new System.Threading.Timer(_ =>
+                {
+                    try
+                    {
+                        // Ждём до 15 сек, пока прекратится активная запись/копирование файлов в папке
+                        WaitUntilFolderWriteStabilizes(_lastWatcherFolder, 15000);
+                        int count = AutoScanAllDrivesAndMatchProject(project, forceFullRescan: false);
+                        if (count > 0) onUpdated?.Invoke();
+                    }
+                    catch { }
+                }, null, 3500, System.Threading.Timeout.Infinite);
+            }
+
+            _mediaRootWatcher.Created += OnFsEvent;
+            _mediaRootWatcher.Renamed += OnFsEvent;
+        }
+
+        private static void WaitUntilFolderWriteStabilizes(string folder, int maxWaitMs)
+        {
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long prevBytes = -1;
+            int prevCount = -1;
+
+            while (sw.ElapsedMilliseconds < maxWaitMs)
+            {
+                var files = Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly).ToList();
+                long curBytes = 0;
+                foreach (var f in files)
+                {
+                    try { curBytes += new FileInfo(f).Length; } catch { }
+                }
+
+                if (files.Count == prevCount && curBytes == prevBytes && files.Count > 0)
+                    return;
+
+                prevCount = files.Count;
+                prevBytes = curBytes;
+                System.Threading.Thread.Sleep(1200);
+            }
         }
 
         /// <summary>1 — сканирование уже идёт (защита от наложения проходов друг на друга).</summary>
@@ -456,8 +529,31 @@ namespace ExpertNormCAD.Engines
                 SaveUnifiedIndex(sessions, catalog, CancelScanRequested ? DateTime.MinValue : scanStartUtc);
             }
 
-            DatabaseSessions.Clear();
-            DatabaseSessions.AddRange(sessions.OrderByDescending(s => s.SurveyTime));
+            return PublishIndexForProject(project, sessions, catalog);
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
+            }
+}
+
+        /// <summary>
+        /// Мгновенно поднимает уже сохранённый индекс для открытого объекта без обхода дисков.
+        /// Используется до фонового инкрементального обновления, чтобы материалы не ждали сканирования.
+        /// </summary>
+        public static int LoadCachedIndexForProject(UnifiedProjectModel project)
+        {
+            if (project == null) return 0;
+            var (sessions, catalog, _) = LoadUnifiedIndex();
+            return PublishIndexForProject(project, sessions, catalog);
+        }
+
+        private static int PublishIndexForProject(
+            UnifiedProjectModel project,
+            List<SurveySessionRecord> sessions,
+            List<FieldMediaItem> catalog)
+        {
+            DatabaseSessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
 
             foreach (var item in catalog)
             {
@@ -684,12 +780,7 @@ namespace ExpertNormCAD.Engines
             LoadedWellVideos = nextLoadedWellVideos;
             LoadedUnlocatedMedia = nextLoadedUnlocatedMedia;
             return LoadedMedia.Count + LoadedWellVideos.Count;
-            }
-            finally
-            {
-                System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
-            }
-}
+        }
 
         /// <summary>
         /// Автоматически вычисляет и сохраняет системный сдвиг (10..140 м) между бытовым GPS (WGS-84)
