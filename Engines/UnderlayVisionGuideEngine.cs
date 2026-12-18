@@ -7,10 +7,18 @@ using System.Linq;
 
 namespace ExpertNormCAD.Engines
 {
+    public enum RasterVectorizationPass
+    {
+        GreenAreas,
+        NonGreenContours
+    }
+
     public static class UnderlayVisionGuideEngine
     {
         public const string GuideLayerName = "VISION_UNDERLAY_GUIDE";
         public const string GuideBlockTag = "VISION_GUIDE_TEMP";
+        public const string VegetationLayerName = "Векторизация_Растительность";
+        public const string NonGreenLayerName = "Векторизация_Контуры";
 
         public sealed record UnderlayAnalysisResult(
             int ContoursDetected,
@@ -132,101 +140,44 @@ namespace ExpertNormCAD.Engines
             double corridorM = 2.5,
             double snapRadiusM = 2.0)
         {
-            // В работу идут только те контуры, которые пользователь явно принял.
+            // В работу идут только контуры, которые пользователь явно принял.
+            // Без однозначной привязки к полевым кодам контур остаётся кандидатом на проверку.
             var contours = project.CadEntities
                 .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
                             string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) &&
-                            e.Points.Count >= 4)
+                            string.Equals(e.LayerName, NonGreenLayerName, StringComparison.Ordinal) &&
+                            e.Points.Count >= 3)
                 .ToList();
 
             int made = 0;
-
             foreach (var contour in contours)
             {
-                var poly2D = contour.Points.Select(p => new Point2D(p.X, p.Y)).ToList();
-                var nearPickets = surveyPoints
-                    .Where(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), poly2D) <= corridorM)
+                var rasterRing = contour.Points
+                    .Select(p => new Point2D(p.X, p.Y))
                     .ToList();
 
-                string code = "СИТУАЦИЯ";
-                string layer = "Ситуация_Прочее";
-                string networkType = "Ситуация";
-                List<FieldSurveyPoint> matchingPickets = new();
-
-                if (nearPickets.Count > 0)
-                {
-                    var dominant = nearPickets
-                        .Select(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode))
-                        .GroupBy(info => info.NormalizedCode)
-                        .OrderByDescending(group => group.Count())
-                        .First().First();
-
-                    code = dominant.NormalizedCode;
-                    layer = dominant.LayerName;
-                    networkType = dominant.NetworkType;
-                    matchingPickets = nearPickets
-                        .Where(p => FieldCodeDictionaryEngine.ClassifyCode(p.RawCode).NormalizedCode == code)
-                        .ToList();
-                }
-
-                // Геометрия не отбрасывается без пикетов. Если подходящие OTXF-точки есть,
-                // пытаемся посадить на них вершины для любого типа контура, не только здания.
-                List<Point2D> result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
-                if (matchingPickets.Count > 0 && result.Count >= 4)
-                {
-                    // Передаём открытый список вершин без повторной последней точки.
-                    var openRing = result.Take(result.Count - 1).ToList();
-                    var (snapped, _, snappedCount) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
-                        openRing,
-                        matchingPickets.Select(p => new Point2D(p.X, p.Y)).ToList(),
-                        corridorM,
-                        snapRadiusM);
-
-                    if (snapped.Count >= 4 && snappedCount > 0)
-                        result = snapped;
-                }
-
-                try
-                {
-                    result = SmartGeometryEngine.UntangleSimplePolygon(result).ToList();
-                }
-                catch
-                {
-                    // Не теряем исходный принятый контур из-за неудачной попытки исправления топологии.
-                    result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
-                }
-
-                if (result.Count < 4)
-                    result = SmartGeometryEngine.EnsureClosed(poly2D).ToList();
+                if (!FieldPointContourBindingEngine.TryBind(
+                        rasterRing, surveyPoints, project, out var binding,
+                        corridorMeters: corridorM, snapRadiusMeters: snapRadiusM))
+                    continue;
 
                 var entity = new CadPolylineEntity
                 {
-                    LayerName = layer,
-                    NetworkType = networkType,
-                    Material = code,
+                    LayerName = binding.Type.LayerName,
+                    NetworkType = binding.Type.NetworkType,
+                    Material = binding.Type.NormalizedCode,
                     BlockName = "USER_STITCHED",
-                    FieldSemantics = $"PLAY|OPEN_RASTER->OTXF|PTS={nearPickets.Count}",
+                    FieldSemantics = $"PLAY|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|FIELD={binding.Type.ExtractedSemantics}|PTS={binding.NearbyPointCount}|SNAPPED={binding.SnappedVertices}",
                     WorkStatus = EngineeringWorkStatus.Existing,
+                    IsEngineeringNetwork = binding.Type.IsEngineeringNetwork,
                     IsUserEdited = true
                 };
 
-                foreach (var point in result)
+                for (int i = 0; i < binding.Coordinates.Count; i++)
                 {
-                    var nearest = nearPickets
-                        .OrderBy(sp => (sp.X - point.X) * (sp.X - point.X) + (sp.Y - point.Y) * (sp.Y - point.Y))
-                        .FirstOrDefault();
-
-                    double z = 0.0;
-                    if (nearest != null)
-                    {
-                        double distance = Math.Sqrt(
-                            (nearest.X - point.X) * (nearest.X - point.X) +
-                            (nearest.Y - point.Y) * (nearest.Y - point.Y));
-                        if (distance <= snapRadiusM) z = nearest.Z;
-                    }
-
+                    var point = binding.Coordinates[i];
                     entity.Points.Add((point.X, point.Y));
-                    entity.PointZ.Add(z);
+                    entity.PointZ.Add(i < binding.ElevationsZ.Count ? binding.ElevationsZ[i] : 0.0);
                 }
 
                 project.CadEntities.Add(entity);
@@ -238,13 +189,14 @@ namespace ExpertNormCAD.Engines
             {
                 project.RebuildLayerStatesFromEntities();
                 SessionBlackBoxLogger.Log("Машинное зрение",
-                    $"«Плей»: перенесено в рабочие слои {made} принятых контуров; без подходящих пикетов сохранено {contours.Count(c => !surveyPoints.Any(sp => SmartGeometryEngine.DistanceToPolyline(new Point2D(sp.X, sp.Y), c.Points.Select(p => new Point2D(p.X, p.Y)).ToList()) <= corridorM))}.");
+                    $"«Плей»: создано {made} площадных объектов по кодам привязанных полевых точек; " +
+                    $"неоднозначных/непривязанных контуров оставлено для проверки: {contours.Count - made}.");
             }
 
             return made;
         }
 
-                private static double ContourDistanceM((double WX, double WY) a, (double WX, double WY) b) =>
+        private static double ContourDistanceM((double WX, double WY) a, (double WX, double WY) b) =>
             Math.Sqrt((a.WX - b.WX) * (a.WX - b.WX) + (a.WY - b.WY) * (a.WY - b.WY));
 
         private static double ContourPerimeterM(List<(double WX, double WY)> pts)
@@ -326,7 +278,8 @@ namespace ExpertNormCAD.Engines
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
             Func<double, double, (double Lat, double Lon)> mskToWgs84,
             SKBitmap? fallbackCleanCanvasBitmap = null,
-            int maxRoofs = int.MaxValue)
+            int maxRoofs = int.MaxValue,
+            RasterVectorizationPass pass = RasterVectorizationPass.GreenAreas)
         {
             // Векторизуем только тот растр, который уже открыт и показан в камеральном окне.
             // Никаких скрытых запросов к Google/ESRI/Yandex и смешивания тайлов.
@@ -336,7 +289,7 @@ namespace ExpertNormCAD.Engines
 
             using var raster = fallbackCleanCanvasBitmap.Copy();
             var res = ExtractRoofsInsideMskBox(
-                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue);
+                raster, minE, minN, maxE, maxN, project, surveyPoints, int.MaxValue, pass);
 
             const string src = "текущая открытая подложка";
             string summary = $"{res.Summary} ({src}).";
@@ -356,12 +309,13 @@ namespace ExpertNormCAD.Engines
             double maxN,
             UnifiedProjectModel project,
             IReadOnlyList<FieldSurveyPoint> surveyPoints,
-            int maxRoofs = int.MaxValue)
+            int maxRoofs = int.MaxValue,
+            RasterVectorizationPass pass = RasterVectorizationPass.GreenAreas)
         {
-            ClearGuides(project);
-
             if (rasterBox == null || rasterBox.Width < 24 || rasterBox.Height < 24)
                 return new UnderlayAnalysisResult(0, 0, 0, 0, "Рамка слишком мала для оцифровки.");
+
+            ClearVectorizationPass(project, pass);
 
             _ = maxRoofs; // Сохранён для совместимости со старыми вызовами; лимита объектов больше нет.
 
@@ -418,10 +372,18 @@ namespace ExpertNormCAD.Engines
             Cv2.Resize(labelsSmall, labelsFull, new OpenCvSharp.Size(imgW, imgH),
                 interpolation: InterpolationFlags.Nearest);
 
+            // Отдельная маска зелёных пикселей по HSV. Она нужна только для разделения
+            // двух проходов; типы зданий/дорог по цвету здесь не назначаются.
+            using var hsv = new Mat();
+            Cv2.CvtColor(matBgr, hsv, ColorConversionCodes.BGR2HSV);
+            using var greenPixels = new Mat();
+            Cv2.InRange(hsv, new Scalar(32, 40, 35), new Scalar(85, 255, 255), greenPixels);
+
             using var kernel = Cv2.GetStructuringElement(
                 MorphShapes.Rect, new OpenCvSharp.Size(3, 3));
 
             int added = 0;
+            int archived = 0;
             int contoursSeen = 0;
 
             for (int clusterId = 0; clusterId < clusterCount; clusterId++)
@@ -429,6 +391,19 @@ namespace ExpertNormCAD.Engines
                 using var mask = new Mat();
                 Cv2.InRange(labelsFull, new Scalar(clusterId), new Scalar(clusterId), mask);
 
+                int clusterPixels = Cv2.CountNonZero(mask);
+                if (clusterPixels == 0) continue;
+                using var greenInCluster = new Mat();
+                Cv2.BitwiseAnd(mask, greenPixels, greenInCluster);
+                double greenRatio = Cv2.CountNonZero(greenInCluster) / (double)clusterPixels;
+                bool isGreenCluster = greenRatio >= 0.35;
+
+                bool belongsToSelectedPass = pass == RasterVectorizationPass.GreenAreas
+                    ? isGreenCluster
+                    : !isGreenCluster;
+
+                // Не отбрасываем ни один кластер: сначала сохраняем исходный контур в архив,
+                // а уже затем, если он относится к выбранному проходу, создаём его рабочую копию.
                 // Закрываем только однопиксельные разрывы; OPEN и пороги площади намеренно отсутствуют,
                 // чтобы не уничтожать навесы, гаражи и другие малые объекты.
                 Cv2.MorphologyEx(mask, mask, MorphTypes.Close, kernel);
@@ -474,15 +449,51 @@ namespace ExpertNormCAD.Engines
 
                     if (poly.Count < 4) continue;
 
-                    // Все результаты остаются временными кандидатами для визуальной проверки.
-                    // Коды и высоты появятся только на отдельном этапе посадки на OTXF.
+                    // Неизменяемый архив геометрии, полученной из исходного растра.
+                    // Архив не удаляется при переключении проходов и последующей очистке кандидатов.
+                    string sourceKey = $"RASTER_SOURCE|{imgW}x{imgH}|{minE:F3}|{minN:F3}|{maxE:F3}|{maxN:F3}|CL={clusterId}|IDX={contoursSeen}";
+                    bool sourceAlreadyStored = project.CadEntities.Any(e =>
+                        string.Equals(e.BlockName, "RASTER_SOURCE_ARCHIVE", StringComparison.Ordinal) &&
+                        (e.FieldSemantics ?? string.Empty).StartsWith(sourceKey + "|", StringComparison.Ordinal));
+                    if (!sourceAlreadyStored)
+                    {
+                        var sourceEntity = new CadPolylineEntity
+                        {
+                            LayerName = "Векторизация_ИсходныеКонтуры",
+                            NetworkType = isGreenCluster ? "Исходный контур — зелёный кластер" : "Исходный контур — прочий кластер",
+                            Material = "RASTER_RAW_CONTOUR",
+                            BlockName = "RASTER_SOURCE_ARCHIVE",
+                            FieldSemantics = sourceKey + $"|GREEN_RATIO={greenRatio:F3}",
+                            WorkStatus = EngineeringWorkStatus.Existing,
+                            IsVisible = true
+                        };
+                        foreach (var point in poly)
+                        {
+                            sourceEntity.Points.Add((point.X, point.Y));
+                            sourceEntity.PointZ.Add(0.0);
+                        }
+                        project.CadEntities.Add(sourceEntity);
+                        archived++;
+                    }
+
+                    if (!belongsToSelectedPass) continue;
+
+                    // Рабочая копия для выбранного прохода. Архивный оригинал остаётся нетронутым.
+                    string targetLayer = pass == RasterVectorizationPass.GreenAreas
+                        ? VegetationLayerName
+                        : NonGreenLayerName;
+                    string targetBlock = pass == RasterVectorizationPass.GreenAreas
+                        ? "RASTER_GREEN_PASS"
+                        : "RASTER_NON_GREEN_PASS";
                     var ent = new CadPolylineEntity
                     {
-                        LayerName = GuideLayerName,
-                        NetworkType = "Кандидаты с растра",
+                        LayerName = targetLayer,
+                        NetworkType = pass == RasterVectorizationPass.GreenAreas
+                            ? "Зелёные участки — кандидаты"
+                            : "Незелёные контуры — кандидаты",
                         Material = "RASTER_RAW_CONTOUR",
-                        BlockName = GuideBlockTag,
-                        FieldSemantics = $"RASTER|KMEANS_LAB|CLUSTER={clusterId}",
+                        BlockName = targetBlock,
+                        FieldSemantics = $"RASTER|KMEANS_LAB|PASS={pass}|CLUSTER={clusterId}|GREEN_RATIO={greenRatio:F3}",
                         WorkStatus = EngineeringWorkStatus.Existing,
                         IsVisible = true
                     };
@@ -498,23 +509,55 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            if (added > 0) project.RebuildLayerStatesFromEntities();
+            if (added > 0 || archived > 0) project.RebuildLayerStatesFromEntities();
 
+            string passTitle = pass == RasterVectorizationPass.GreenAreas
+                ? "зелёные участки"
+                : "контуры без зелёных участков";
             string summary =
-                $"Векторизация открытого растра {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
-                $"кандидатов {added}; кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}.";
+                $"Проход «{passTitle}»: растр {imgW}×{imgH} px; рамка МСК-25 E={minE:F2}…{maxE:F2}, N={minN:F2}…{maxN:F2}; " +
+                $"кандидатов выбранного прохода {added}; новых исходных контуров в архиве {archived}; " +
+                $"кластеров Lab/K-means {clusterCount}; контуров просмотрено {contoursSeen}. " +
+                "Это геометрические кандидаты, не окончательная классификация объектов.";
             SessionBlackBoxLogger.Log("Машинное зрение", summary);
             return new UnderlayAnalysisResult(added, 0, 0, 0, summary);
         }
 
         
 
-                        public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
+                        public static UnderlayAnalysisResult ExtractNonGreenContoursInsideMskBox(
+            SKBitmap rasterBox, double minE, double minN, double maxE, double maxN,
+            UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints,
+            int maxContours = int.MaxValue)
+            => ExtractRoofsInsideMskBox(rasterBox, minE, minN, maxE, maxN,
+                project, surveyPoints, maxContours, RasterVectorizationPass.NonGreenContours);
+
+        public static UnderlayAnalysisResult ExtractGreenAreasInsideMskBox(
+            SKBitmap rasterBox, double minE, double minN, double maxE, double maxN,
+            UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints,
+            int maxContours = int.MaxValue)
+            => ExtractRoofsInsideMskBox(rasterBox, minE, minN, maxE, maxN,
+                project, surveyPoints, maxContours, RasterVectorizationPass.GreenAreas);
+
+        public static int ClearVectorizationPass(UnifiedProjectModel project, RasterVectorizationPass pass)
+        {
+            string blockTag = pass == RasterVectorizationPass.GreenAreas
+                ? "RASTER_GREEN_PASS"
+                : "RASTER_NON_GREEN_PASS";
+            int removed = project.CadEntities.RemoveAll(e =>
+                string.Equals(e.BlockName, blockTag, StringComparison.Ordinal));
+            if (removed > 0) project.RebuildLayerStatesFromEntities();
+            return removed;
+        }
+
+        public static int AcceptAllGuides(UnifiedProjectModel project, IReadOnlyList<FieldSurveyPoint> surveyPoints)
         {
             // «Принять» фиксирует просмотренную геометрию, но не переносит её в рабочие CAD-слои.
             // Посадка на полевые точки выполняется только отдельной командой «Плей».
             var guides = project.CadEntities
-                .Where(e => string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) &&
+                .Where(e => (string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                             string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal)) &&
                             string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal))
                 .ToList();
 
@@ -533,6 +576,8 @@ namespace ExpertNormCAD.Engines
         {
             int removed = project.CadEntities.RemoveAll(e =>
                 string.Equals(e.BlockName, GuideBlockTag, StringComparison.Ordinal) ||
+                string.Equals(e.BlockName, "RASTER_GREEN_PASS", StringComparison.Ordinal) ||
+                string.Equals(e.BlockName, "RASTER_NON_GREEN_PASS", StringComparison.Ordinal) ||
                 string.Equals(e.LayerName, GuideLayerName, StringComparison.OrdinalIgnoreCase));
 
             if (removed > 0) project.RebuildLayerStatesFromEntities();
