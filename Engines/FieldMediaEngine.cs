@@ -854,7 +854,14 @@ namespace ExpertNormCAD.Engines
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, marginMeters);
             if (!hasArea) return 0; // Защита: не грузим DXF со всего края, пока не открыт объект
 
-            var existingFiles = new HashSet<string>(project.SourceFiles.Select(f => f.FileName), StringComparer.OrdinalIgnoreCase);
+            static string NormalizeSourcePath(string path)
+            {
+                try { return Path.GetFullPath(path); }
+                catch { return path ?? string.Empty; }
+            }
+            var existingPaths = new HashSet<string>(
+                project.SourceFiles.Select(source => NormalizeSourcePath(source.FilePath)),
+                StringComparer.OrdinalIgnoreCase);
             var candidateDxfs = DatabaseSessions
                 .OrderByDescending(s => s.SurveyTime)
                 .SelectMany(s => s.DxfFiles)
@@ -867,12 +874,12 @@ namespace ExpertNormCAD.Engines
             var toLoad = new List<string>();
             foreach (var dxfPath in candidateDxfs)
             {
-                string fileName = Path.GetFileName(dxfPath);
-                if (existingFiles.Contains(fileName)) continue;
+                string normalizedPath = NormalizeSourcePath(dxfPath);
+                if (existingPaths.Contains(normalizedPath)) continue;
                 if (!IsDxfInsideWindow(dxfPath, minE, maxE, minN, maxN)) continue;
 
                 toLoad.Add(dxfPath);
-                existingFiles.Add(fileName);
+                existingPaths.Add(normalizedPath);
             }
 
             if (toLoad.Count == 0) return 0;
