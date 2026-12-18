@@ -1256,12 +1256,22 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
             TxtCameralStatus.Text = $"Фильтр съёмки: {item.Content}.";
         }
+        private static (double X, double Y) GetDisplayCoordinates(string? layerName, double x, double y)
+        {
+            if (layerName?.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) == true)
+                return AdminTabletsEngine.TransformTabletCoordinatesForDisplay(x, y);
+            return (x, y);
+        }
+
         private void FitToScreen()
         {
             _sceneCacheDirty = true;
-            var rawPts = _project.CadEntities.SelectMany(e => e.Points)
+            var rawPts = _project.CadEntities
+            .Where(e => e.IsVisible)
+            .SelectMany(e => e.Points.Select(p => GetDisplayCoordinates(e.LayerName, p.X, p.Y)))
             .Concat(CameralVisionEngine.SurveyPoints.Select(p => (p.X, p.Y)))
-            .Where(p => Math.Abs(p.X) > 100 || Math.Abs(p.Y) > 100)
+            .Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y) &&
+                        (Math.Abs(p.X) > 100 || Math.Abs(p.Y) > 100))
             .ToList();
             double w = CameralCanvas.ActualWidth, h = CameralCanvas.ActualHeight;
             if (rawPts.Count == 0 || w <= 0 || h <= 0) return;
@@ -1413,24 +1423,25 @@ namespace ExpertNormCAD
             foreach (var ent in _project.CadEntities)
             {
                 if (ent.Points.Count < 1 || !ent.IsVisible || hiddenLayers.Contains(ent.LayerName)) continue;
+                bool isAdminTablet = ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase);
 
-                // Отсекаем объект по полному bbox ДО специальных правил и построения SKPath.
-                // Раньше проверялась только первая точка и только у полилиний до 4 вершин:
-                // длинные контуры за пределами экрана всё равно полностью преобразовывались и рисовались.
+                // Геометрия планшета хранится в исходной МСК Владивостока, но камера,
+                // как и главное окно, должна рисовать её в целевой МСК-25.
                 double entMinX = double.PositiveInfinity, entMinY = double.PositiveInfinity;
                 double entMaxX = double.NegativeInfinity, entMaxY = double.NegativeInfinity;
                 foreach (var point in ent.Points)
                 {
-                    if (point.X < entMinX) entMinX = point.X;
-                    if (point.X > entMaxX) entMaxX = point.X;
-                    if (point.Y < entMinY) entMinY = point.Y;
-                    if (point.Y > entMaxY) entMaxY = point.Y;
+                    var displayPoint = GetDisplayCoordinates(ent.LayerName, point.X, point.Y);
+                    entMinX = Math.Min(entMinX, displayPoint.X);
+                    entMinY = Math.Min(entMinY, displayPoint.Y);
+                    entMaxX = Math.Max(entMaxX, displayPoint.X);
+                    entMaxY = Math.Max(entMaxY, displayPoint.Y);
                 }
                 if (entMaxX < visMinX || entMinX > visMaxX ||
                     entMaxY < visMinY || entMinY > visMaxY)
                     continue;
 
-                if (TryDrawGostStyledEntity(canvas, ent, sharedPath)) continue;
+                if (!isAdminTablet && TryDrawGostStyledEntity(canvas, ent, sharedPath)) continue;
                 var preset = CameralVisionEngine.ResolvePresetByCode(ent.Material);
                 SKColor baseCol = (preset.Code == "БР" && !ent.LayerName.Contains("Дороги_Бордюры"))
                 ? new SKColor(226, 232, 240, 225)
@@ -1452,7 +1463,9 @@ namespace ExpertNormCAD
                 sharedPath.Rewind();
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
-                    var s = WorldToScreen(ent.Points.ElementAt(i).X, ent.Points.ElementAt(i).Y);
+                    var rawPoint = ent.Points[i];
+                    var displayPoint = GetDisplayCoordinates(ent.LayerName, rawPoint.X, rawPoint.Y);
+                    var s = WorldToScreen(displayPoint.X, displayPoint.Y);
                     if (i == 0) sharedPath.MoveTo(s.SX, s.SY); else sharedPath.LineTo(s.SX, s.SY);
                 }
                 canvas.DrawPath(sharedPath, entPaint);

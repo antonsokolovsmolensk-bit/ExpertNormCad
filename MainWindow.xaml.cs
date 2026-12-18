@@ -10254,8 +10254,8 @@ private async Task LaunchScanMergeCADAsync()
                 ?? FindClosestEntity(visibleEntities.Where(e => !e.IsEngineeringNetwork), sx, sy, 10.0);
             if (_selectedEntity != null && _selectedEntity.Points.Count > 0)
             {
-                double cx = _selectedEntity.Points.Average(p => p.X);
-                double cy = _selectedEntity.Points.Average(p => p.Y);
+                double cx = _selectedEntity.Points.Average(p => GetDisplayCoordinates(_selectedEntity.LayerName, p.X, p.Y).X);
+                double cy = _selectedEntity.Points.Average(p => GetDisplayCoordinates(_selectedEntity.LayerName, p.X, p.Y).Y);
                 double cz = _project.Is3DViewMode ? (SampleTerrainGridZ(cx, cy) - _baseElevationZ) : 0.0;
                 FocusOrbitPivotOnWorld(cx, cy, cz);
                 ShowEntityBanner(_selectedEntity);
@@ -11234,10 +11234,22 @@ private async Task LaunchScanMergeCADAsync()
                 var pLast = GetDisplayCoordinates(ent.LayerName, ent.Points[^1].X, ent.Points[^1].Y);
                 if (!_project.Is3DViewMode)
                 {
-                    if (pFirst.X < visWorldMinX && pLast.X < visWorldMinX) continue;
-                    if (pFirst.X > visWorldMaxX && pLast.X > visWorldMaxX) continue;
-                    if (pFirst.Y < visWorldMinY && pLast.Y < visWorldMinY) continue;
-                    if (pFirst.Y > visWorldMaxY && pLast.Y > visWorldMaxY) continue;
+                    // Полилиния может пересекать экран промежуточными вершинами, даже
+                    // когда её первая и последняя точки находятся за одной границей.
+                    // Для планшетов сначала учитываем преобразованные координаты каждой вершины.
+                    double entityMinX = double.PositiveInfinity, entityMinY = double.PositiveInfinity;
+                    double entityMaxX = double.NegativeInfinity, entityMaxY = double.NegativeInfinity;
+                    foreach (var rawPoint in ent.Points)
+                    {
+                        var displayPoint = GetDisplayCoordinates(ent.LayerName, rawPoint.X, rawPoint.Y);
+                        entityMinX = Math.Min(entityMinX, displayPoint.X);
+                        entityMinY = Math.Min(entityMinY, displayPoint.Y);
+                        entityMaxX = Math.Max(entityMaxX, displayPoint.X);
+                        entityMaxY = Math.Max(entityMaxY, displayPoint.Y);
+                    }
+                    if (entityMaxX < visWorldMinX || entityMinX > visWorldMaxX ||
+                        entityMaxY < visWorldMinY || entityMinY > visWorldMaxY)
+                        continue;
                 }
 
                 // Пропускаем микро-отрезки меньше 1.2 пикселя на экране, чтобы 300 000 штрихов не вешали рендер
@@ -12811,10 +12823,22 @@ private async Task LaunchScanMergeCADAsync()
             foreach (var ent in entities)
             {
                 double depth = GetEntityDepthMeters(ent);
+                if (ent.Points.Count == 1)
+                {
+                    var display = GetDisplayCoordinates(ent.LayerName, ent.Points[0].X, ent.Points[0].Y);
+                    var pointScreen = WorldToScreen(display.X, display.Y, GetVertexGroundZ(ent, 0) - depth);
+                    double pointDistance = Hypot2D(sx - pointScreen.SX, sy - pointScreen.SY);
+                    if (pointDistance < bestDist) { bestDist = pointDistance; best = ent; }
+                    continue;
+                }
                 for (int i = 0; i < ent.Points.Count - 1; i++)
                 {
-                    var p1 = WorldToScreen(ent.Points[i].X, ent.Points[i].Y, GetVertexGroundZ(ent, i) - depth);
-                    var p2 = WorldToScreen(ent.Points[i + 1].X, ent.Points[i + 1].Y, GetVertexGroundZ(ent, i + 1) - depth);
+                    var raw1 = ent.Points[i];
+                    var raw2 = ent.Points[i + 1];
+                    var display1 = GetDisplayCoordinates(ent.LayerName, raw1.X, raw1.Y);
+                    var display2 = GetDisplayCoordinates(ent.LayerName, raw2.X, raw2.Y);
+                    var p1 = WorldToScreen(display1.X, display1.Y, GetVertexGroundZ(ent, i) - depth);
+                    var p2 = WorldToScreen(display2.X, display2.Y, GetVertexGroundZ(ent, i + 1) - depth);
                     double d = DistancePointToSegment(sx, sy, p1.SX, p1.SY, p2.SX, p2.SY);
                     if (d < bestDist) { bestDist = d; best = ent; }
                 }

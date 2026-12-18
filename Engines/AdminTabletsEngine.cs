@@ -580,34 +580,26 @@ namespace ExpertNormCAD.Engines
                     $"Источник МСК Владивосток; исходная рамка E/N=[{tab.RawMinX:F3}..{tab.RawMaxX:F3}]×[{tab.RawMinY:F3}..{tab.RawMaxY:F3}]; " +
                     $"сохранённая рамка отображения МСК-25 E/N=[{targetBounds.MinX:F3}..{targetBounds.MaxX:F3}]×[{targetBounds.MinY:F3}..{targetBounds.MaxY:F3}].";
 
-                // Принадлежность планшета объекту определяется по ЦЕНТРУ листа,
-                // а не по пересечению/совмещению его рамки с рамкой проекта.
-                // Центр берётся из уже рассчитанной целевой рамки МСК-25;
-                // CRS-преобразование и исходная геометрия здесь не меняются.
-                double tabletCenterX = (targetBounds.MinX + targetBounds.MaxX) * 0.5;
-                double tabletCenterY = (targetBounds.MinY + targetBounds.MaxY) * 0.5;
-                double maxDistanceSquared = bufferMeters * bufferMeters;
-                double minDistanceSquared = double.PositiveInfinity;
-                foreach (var point in projPts)
-                {
-                    if (FieldMediaEngine.CancelScanRequested) break;
-                    double dx = tabletCenterX - point.X;
-                    double dy = tabletCenterY - point.Y;
-                    double distanceSquared = dx * dx + dy * dy;
-                    if (distanceSquared < minDistanceSquared)
-                        minDistanceSquared = distanceSquared;
-                    if (minDistanceSquared <= maxDistanceSquared)
-                        break;
-                }
+                // Сопоставляем прямоугольную рамку листа с устойчивой рамкой проекта.
+                // Проверка только центра листа против редких вершин объекта ошибочно
+                // отбрасывает планшеты, чья рамка подходит к объекту/перекрывает его,
+                // но центр листа дальше буфера.
+                double dxToProject = Math.Max(0.0, Math.Max(pMinX - targetBounds.MaxX, targetBounds.MinX - pMaxX));
+                double dyToProject = Math.Max(0.0, Math.Max(pMinY - targetBounds.MaxY, targetBounds.MinY - pMaxY));
+                double distanceToProjectEnvelope = Math.Sqrt(dxToProject * dxToProject + dyToProject * dyToProject);
 
                 if (FieldMediaEngine.CancelScanRequested) break;
-                if (minDistanceSquared <= maxDistanceSquared)
+                if (distanceToProjectEnvelope <= bufferMeters)
                     matched.Add(tab);
                 else
+                {
+                    double tabletCenterX = (targetBounds.MinX + targetBounds.MaxX) * 0.5;
+                    double tabletCenterY = (targetBounds.MinY + targetBounds.MaxY) * 0.5;
                     noMatchDiagnostics.Add(tab.FileName +
-                        $": центр планшета МСК-25=({tabletCenterX:F3}; {tabletCenterY:F3}), " +
-                        $"расстояние до объекта {Math.Sqrt(minDistanceSquared):F1} м превышает буфер {bufferMeters:F0} м. " +
-                        tab.CrsDecision);
+                        $": рамка планшета МСК-25 не пересекает окно объекта с буфером {bufferMeters:F0} м; " +
+                        $"расстояние от рамки до окна {distanceToProjectEnvelope:F1} м, " +
+                        $"центр=({tabletCenterX:F3}; {tabletCenterY:F3}). " + tab.CrsDecision);
+                }
             }
 
             if (FieldMediaEngine.CancelScanRequested)
