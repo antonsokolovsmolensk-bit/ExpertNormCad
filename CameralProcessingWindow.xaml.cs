@@ -81,6 +81,12 @@ namespace ExpertNormCAD
         private bool _satelliteBoundaryDrawMode;
         private (double X, double Y)? _satelliteBoundaryFirstCorner;
         private (double X, double Y)? _satelliteBoundaryCurrentCorner;
+        private bool _groundColmapLassoMode;
+        private bool _groundColmapLassoDrawing;
+        private readonly List<(double E, double N)> _groundColmapLassoPoints = new();
+        private (double E, double N)? _groundColmapLassoCursor;
+        private Point _groundColmapLassoLastScreen;
+        private TaskCompletionSource<IReadOnlyList<(double E, double N)>?>? _groundColmapLassoCompletion;
         private bool _cameralSidebarOnRight;
 
         public CameralProcessingWindow(UnifiedProjectModel project, Action? onProjectUpdated = null)
@@ -792,91 +798,220 @@ namespace ExpertNormCAD
         {
             try
             {
-                // Повторно читаем именно текущие галочки фильтра «Фото и GoPro».
-                // Никакого второго выбора выезда и никакого чтения глобального каталога.
                 GroundMediaEngine.BuildSessions();
-                var selectedSessions = GroundMediaEngine.Sessions
+                var activeFolders = GroundMediaEngine.Sessions
                     .Where(s => !string.IsNullOrWhiteSpace(s.Folder) &&
-                                Directory.Exists(s.Folder) &&
-                                s.Frames.Count > 0 &&
-                                s.Frames.All(m => FieldMediaEngine.IsMediaFolderEnabled(m.FilePath)))
-                    .OrderBy(s => s.Folder.Length)
+                                Directory.Exists(s.Folder) && s.Frames.Count > 0)
+                    .Select(s => s.Folder)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(p => p.Length)
                     .ToList();
 
-                // Если выбрана родительская папка, её рекурсивный обход уже включает вложенные папки.
-                // Не запускаем одну и ту же съёмку повторно через вложенные записи.
-                var runSessions = new List<GroundSession>();
-                foreach (var session in selectedSessions)
+                var choice = MessageBox.Show(
+                    "Как ограничить исходные фотографии для COLMAP?\n\n" +
+                    "ДА — выбрать одну папку (сначала будет предложена уже включённая папка).\n" +
+                    "НЕТ — обвести область на карте свободным лассо; будут взяты только кадры из включённых папок.\n" +
+                    "ОТМЕНА — выйти без запуска.",
+                    "COLMAP — выбор исходных данных",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Cancel) return;
+
+                string primaryFolder;
+                List<string>? additionalFolders = null;
+                IReadOnlyList<(double E, double N)>? selectionPolygon = null;
+                bool explicitFolderSelection = false;
+
+                if (choice == MessageBoxResult.Yes)
                 {
-                    bool coveredByParent = runSessions.Any(parent =>
-                        session.Folder.StartsWith(
-                            parent.Folder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar,
-                            StringComparison.OrdinalIgnoreCase) ||
-                        session.Folder.StartsWith(
-                            parent.Folder.TrimEnd('\\', '/') + Path.AltDirectorySeparatorChar,
-                            StringComparison.OrdinalIgnoreCase));
-                    if (!coveredByParent) runSessions.Add(session);
+                    primaryFolder = SelectGroundColmapFolder(activeFolders);
+                    if (string.IsNullOrWhiteSpace(primaryFolder)) return;
+                    explicitFolderSelection = true;
+                }
+                else
+                {
+                    if (activeFolders.Count == 0)
+                    {
+                        MessageBox.Show(
+                            "Для выбора по полигону нет включённых папок с наземными фотографиями. " +
+                            "Сначала включите нужные папки в первом окне «Фото и GoPro».",
+                            "COLMAP — нет источников", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+
+                    primaryFolder = activeFolders[0];
+                    additionalFolders = activeFolders.Skip(1).ToList();
+                    selectionPolygon = await CaptureGroundColmapLassoAsync();
+                    if (selectionPolygon == null) return;
                 }
 
-                if (runSessions.Count == 0)
-                {
-                    MessageBox.Show(
-                        "В текущем проекте нет включённых папок GoPro/Insta360 с доступными кадрами. " +
-                        "Вернитесь к первому окну и отметьте нужные папки в фильтре съёмок.",
-                        "COLMAP + плотная модель");
-                    return;
-                }
+                TxtCameralStatus.Text = selectionPolygon != null
+                    ? $"COLMAP: область лассо принята ({selectionPolygon.Count} вершин), фильтрация кадров по координатам..."
+                    : $"COLMAP: выбран источник «{Path.GetFileName(primaryFolder)}», подготовка кадров...";
 
-                var completed = new List<string>();
-                var failed = new List<string>();
+                var res = await Task.Run(() => GroundOrthophotoEngine.BuildGoProOrthoFromSession(
+                    primaryFolder,
+                    _project,
+                    msg => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (TxtCameralStatus != null) TxtCameralStatus.Text = msg;
+                    }),
+                    additionalFolders,
+                    selectionPolygon,
+                    explicitFolderSelection));
 
-                for (int i = 0; i < runSessions.Count; i++)
-                {
-                    var session = runSessions[i];
-                    TxtCameralStatus.Text =
-                        $"COLMAP + плотная модель: выезд {i + 1}/{runSessions.Count} — {session.Title} " +
-                        $"({session.Count} файлов)...";
-
-                    var res = await Task.Run(() => GroundOrthophotoEngine.BuildGoProOrthoFromSession(
-                        session.Folder,
-                        _project,
-                        msg => Dispatcher.BeginInvoke(() =>
-                        {
-                            if (TxtCameralStatus != null)
-                                TxtCameralStatus.Text = $"Выезд {i + 1}/{runSessions.Count}: {msg}";
-                        })));
-
-                    if (res.Success)
-                        completed.Add($"{session.Title}: {res.Message}");
-                    else
-                        failed.Add($"{session.Title}: {res.Message}");
-                }
-
-                if (completed.Count > 0)
+                if (res.Success)
                 {
                     CameralCanvas?.InvalidateVisual();
                     _onProjectUpdated?.Invoke();
                 }
 
-                TxtCameralStatus.Text =
-                    $"COLMAP завершён: успешно {completed.Count} из {runSessions.Count}; ошибок {failed.Count}.";
-
-                var report = new List<string>
-                {
-                    $"Обработаны только папки, оставленные включёнными в первом окне.",
-                    $"Выездов: {runSessions.Count}; успешно: {completed.Count}; ошибок: {failed.Count}.",
-                    string.Empty
-                };
-                report.AddRange(completed.Select(x => "✓ " + x));
-                report.AddRange(failed.Select(x => "✗ " + x));
-
-                MessageBox.Show(string.Join("\n\n", report),
-                    failed.Count == 0 ? "COLMAP + плотная модель — готово" : "COLMAP + плотная модель — результат");
+                TxtCameralStatus.Text = res.Success
+                    ? "COLMAP завершён: ортофотоплан подготовлен."
+                    : "COLMAP завершён без готового результата.";
+                MessageBox.Show(res.Message,
+                    res.Success ? "COLMAP + плотная модель — готово" : "COLMAP + плотная модель — результат",
+                    MessageBoxButton.OK,
+                    res.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Ошибка COLMAP + плотная модель: " + ex.Message,
-                    "COLMAP + плотная модель");
+                    "COLMAP + плотная модель", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private string SelectGroundColmapFolder(IReadOnlyList<string> activeFolders)
+        {
+            var dlg = new Window
+            {
+                Title = "COLMAP — выбор папки фотографий",
+                Width = 760,
+                Height = 470,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 26, 34)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            var root = new DockPanel { Margin = new Thickness(14) };
+            var hint = new TextBlock
+            {
+                Text = "Сначала показаны папки, включённые в первом окне. Можно выбрать другую папку вручную — тогда обрабатывается только выбранное дерево.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            DockPanel.SetDock(hint, Dock.Top);
+            root.Children.Add(hint);
+
+            var list = new ListBox
+            {
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 36, 48)),
+                Foreground = System.Windows.Media.Brushes.White,
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(71, 85, 105))
+            };
+            foreach (string folder in activeFolders)
+                list.Items.Add(new ListBoxItem
+                {
+                    Content = "📁 " + Path.GetFileName(folder) + Environment.NewLine + folder,
+                    Tag = folder,
+                    Padding = new Thickness(7, 5, 7, 5)
+                });
+            if (list.Items.Count > 0) list.SelectedIndex = 0;
+            root.Children.Add(list);
+
+            string? selected = null;
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            DockPanel.SetDock(buttons, Dock.Bottom);
+            root.Children.Add(buttons);
+
+            var browse = new Button
+            {
+                Content = "📂 Другая папка...",
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            browse.Click += (_, _) =>
+            {
+                var picker = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Выберите папку с исходными фотографиями GoPro / Insta360"
+                };
+                if (picker.ShowDialog() == true)
+                {
+                    selected = picker.FolderName;
+                    dlg.DialogResult = true;
+                }
+            };
+            buttons.Children.Add(browse);
+
+            var run = new Button
+            {
+                Content = "Использовать выбранную папку",
+                Padding = new Thickness(12, 6, 12, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold
+            };
+            run.Click += (_, _) =>
+            {
+                if (list.SelectedItem is ListBoxItem item && item.Tag is string path)
+                {
+                    selected = path;
+                    dlg.DialogResult = true;
+                }
+            };
+            buttons.Children.Add(run);
+            list.MouseDoubleClick += (_, _) => run.RaiseEvent(
+                new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+            dlg.Content = root;
+            return dlg.ShowDialog() == true ? selected ?? string.Empty : string.Empty;
+        }
+
+        private async Task<IReadOnlyList<(double E, double N)>?> CaptureGroundColmapLassoAsync()
+        {
+            var completion = new TaskCompletionSource<IReadOnlyList<(double E, double N)>?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            _groundColmapLassoCompletion = completion;
+            _groundColmapLassoMode = true;
+            _groundColmapLassoDrawing = false;
+            _groundColmapLassoPoints.Clear();
+            _groundColmapLassoCursor = null;
+            TxtCameralStatus.Text =
+                "ЛАССО COLMAP: зажмите левую кнопку и обведите нужную область. Отпустите для подтверждения; ПКМ или Esc — отмена.";
+            CameralCanvas.Focusable = true;
+            CameralCanvas.Focus();
+            CameralCanvas.InvalidateVisual();
+
+            KeyEventHandler escapeHandler = (_, args) =>
+            {
+                if (args.Key == Key.Escape && _groundColmapLassoMode)
+                {
+                    _groundColmapLassoCompletion?.TrySetResult(null);
+                    args.Handled = true;
+                }
+            };
+            PreviewKeyDown += escapeHandler;
+            try
+            {
+                return await completion.Task;
+            }
+            finally
+            {
+                PreviewKeyDown -= escapeHandler;
+                _groundColmapLassoMode = false;
+                _groundColmapLassoDrawing = false;
+                _groundColmapLassoCompletion = null;
+                _groundColmapLassoPoints.Clear();
+                _groundColmapLassoCursor = null;
+                CameralCanvas.ReleaseMouseCapture();
+                CameralCanvas.InvalidateVisual();
             }
         }
 
@@ -1459,6 +1594,7 @@ namespace ExpertNormCAD
 
             DrawCameralToolsOverlay(canvas);
             DrawBrushStitchLassoOverlay(canvas);
+            DrawGroundColmapLassoOverlay(canvas);
             DrawLiveCaptureCircleSkia(canvas);
             DrawSelectionHighlightSkia(canvas);
             DrawInteractiveMovePreviewSkia(canvas);
@@ -1467,6 +1603,54 @@ namespace ExpertNormCAD
             CameralRealtimeTopologyGuard.DrawIssuesAndCursorTooltip(
                 canvas, _activeTopologyIssues, _lastScreenCursor, _hoverObjectTooltip, (wx, wy) => WorldToScreen(wx, wy));
         }
+        private void DrawGroundColmapLassoOverlay(SKCanvas canvas)
+        {
+            if (!_groundColmapLassoMode || _groundColmapLassoPoints.Count == 0) return;
+            using var path = new SKPath();
+            for (int i = 0; i < _groundColmapLassoPoints.Count; i++)
+            {
+                var p = _groundColmapLassoPoints[i];
+                var screen = WorldToScreen(p.E, p.N);
+                if (i == 0) path.MoveTo(screen.SX, screen.SY);
+                else path.LineTo(screen.SX, screen.SY);
+            }
+
+            if (_groundColmapLassoCursor.HasValue)
+            {
+                var cursor = WorldToScreen(_groundColmapLassoCursor.Value.E, _groundColmapLassoCursor.Value.N);
+                path.LineTo(cursor.SX, cursor.SY);
+            }
+
+            if (_groundColmapLassoPoints.Count >= 3)
+            {
+                using var fill = new SKPaint
+                {
+                    Color = new SKColor(14, 165, 233, 42),
+                    Style = SKPaintStyle.Fill,
+                    IsAntialias = true
+                };
+                using var fillPath = new SKPath(path);
+                fillPath.Close();
+                canvas.DrawPath(fillPath, fill);
+            }
+
+            using var stroke = new SKPaint
+            {
+                Color = new SKColor(56, 189, 248, 255),
+                StrokeWidth = 2.8f,
+                Style = SKPaintStyle.Stroke,
+                IsAntialias = true
+            };
+            canvas.DrawPath(path, stroke);
+
+            using var vertexPaint = new SKPaint { Color = new SKColor(224, 242, 254), Style = SKPaintStyle.Fill, IsAntialias = true };
+            foreach (var p in _groundColmapLassoPoints)
+            {
+                var screen = WorldToScreen(p.E, p.N);
+                canvas.DrawCircle(screen.SX, screen.SY, 2.7f, vertexPaint);
+            }
+        }
+
         private List<(double X, double Y)> BuildPreviewVertices()
         {
             if (_activeToolId == "NewObj" && _draftPts.Count == 1)
@@ -1736,6 +1920,30 @@ namespace ExpertNormCAD
             _mouseDown = GetSkiaMousePos(e);
             _lastMouse = _mouseDown;
 
+            if (_groundColmapLassoMode)
+            {
+                if (e.ChangedButton == MouseButton.Right)
+                {
+                    _groundColmapLassoCompletion?.TrySetResult(null);
+                    e.Handled = true;
+                    return;
+                }
+                if (e.ChangedButton == MouseButton.Left)
+                {
+                    _groundColmapLassoDrawing = true;
+                    _groundColmapLassoPoints.Clear();
+                    _groundColmapLassoLastScreen = _mouseDown;
+                    _groundColmapLassoCursor = ((_mouseDown.X - _panX) / _zoom, -(_mouseDown.Y - _panY) / _zoom);
+                    _groundColmapLassoPoints.Add(_groundColmapLassoCursor.Value);
+                    CameralCanvas.CaptureMouse();
+                    CameralCanvas.InvalidateVisual();
+                    e.Handled = true;
+                    return;
+                }
+                e.Handled = true;
+                return;
+            }
+
             if (_satelliteBoundaryDrawMode)
             {
                 if (e.ChangedButton == MouseButton.Right)
@@ -1845,6 +2053,23 @@ namespace ExpertNormCAD
             var pos = GetSkiaMousePos(e);
             double wx = (pos.X - _panX) / _zoom, wy = -(pos.Y - _panY) / _zoom;
 
+            if (_groundColmapLassoMode)
+            {
+                _groundColmapLassoCursor = (wx, wy);
+                if (_groundColmapLassoDrawing && e.LeftButton == MouseButtonState.Pressed)
+                {
+                    double dx = pos.X - _groundColmapLassoLastScreen.X;
+                    double dy = pos.Y - _groundColmapLassoLastScreen.Y;
+                    if (dx * dx + dy * dy >= 9.0)
+                    {
+                        _groundColmapLassoPoints.Add((wx, wy));
+                        _groundColmapLassoLastScreen = pos;
+                    }
+                }
+                CameralCanvas.InvalidateVisual();
+                return;
+            }
+
             // Live preview of the satellite download rectangle while the second corner is being chosen.
             if (_satelliteBoundaryDrawMode && _satelliteBoundaryFirstCorner != null)
             {
@@ -1942,6 +2167,37 @@ namespace ExpertNormCAD
         private void CameralCanvas_MouseUp(object sender, MouseButtonEventArgs e)
         {
             var pos = GetSkiaMousePos(e);
+
+            if (_groundColmapLassoMode && e.ChangedButton == MouseButton.Left && _groundColmapLassoDrawing)
+            {
+                double wx = (pos.X - _panX) / _zoom, wy = -(pos.Y - _panY) / _zoom;
+                if (_groundColmapLassoPoints.Count == 0 ||
+                    Math.Pow(pos.X - _groundColmapLassoLastScreen.X, 2) +
+                    Math.Pow(pos.Y - _groundColmapLassoLastScreen.Y, 2) >= 1.0)
+                    _groundColmapLassoPoints.Add((wx, wy));
+                _groundColmapLassoDrawing = false;
+                CameralCanvas.ReleaseMouseCapture();
+
+                double twiceArea = 0;
+                for (int i = 0, j = _groundColmapLassoPoints.Count - 1; i < _groundColmapLassoPoints.Count; j = i++)
+                    twiceArea += _groundColmapLassoPoints[j].E * _groundColmapLassoPoints[i].N -
+                                 _groundColmapLassoPoints[i].E * _groundColmapLassoPoints[j].N;
+
+                if (_groundColmapLassoPoints.Count >= 3 && Math.Abs(twiceArea) >= 2.0)
+                {
+                    TxtCameralStatus.Text = $"Область лассо подтверждена: {_groundColmapLassoPoints.Count} вершин. Начинаю отбор фотографий...";
+                    _groundColmapLassoCompletion?.TrySetResult(_groundColmapLassoPoints.ToArray());
+                }
+                else
+                {
+                    TxtCameralStatus.Text = "Контур слишком мал. Обведите область ещё раз; Esc — отмена.";
+                    _groundColmapLassoPoints.Clear();
+                    _groundColmapLassoCursor = null;
+                }
+                CameralCanvas.InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
 
             if (e.ChangedButton == MouseButton.Left && FieldMediaDragController.IsActiveTool)
             {
