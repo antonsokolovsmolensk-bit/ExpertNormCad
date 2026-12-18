@@ -1990,7 +1990,7 @@ namespace ExpertNormCAD
 
             _isAutoPopulating = true;
             FieldMediaEngine.CancelScanRequested = false;
-            const double matchBufferMeters = 300.0;
+            const double matchBufferMeters = 100.0;
 
             try
             {
@@ -2060,7 +2060,7 @@ namespace ExpertNormCAD
                         return (Tablets: 0, Added: 0, Media: FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count,
                             Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: 0);
 
-                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +300 м)
+                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +100 м)
                     var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
                     if (indexedTabletFiles.Count > 0)
                     {
@@ -2084,7 +2084,7 @@ namespace ExpertNormCAD
                     // 3. Архивные полевые DXF/DWG по району объекта (добавляются выключенными)
                     int archivedDxf = FieldMediaEngine.CancelScanRequested
                         ? 0
-                        : FieldMediaEngine.LoadArchivedDxfNearProject(_project, 300.0);
+                        : FieldMediaEngine.LoadArchivedDxfNearProject(_project, 100.0);
                     if (FieldMediaEngine.CancelScanRequested)
                         return (Tablets: tablets.MatchedTablets, Added: tablets.AddedEntities,
                             Media: mediaCount, Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: archivedDxf);
@@ -2126,8 +2126,8 @@ namespace ExpertNormCAD
                         var ys = projectMediaPoints.Select(p => p.Y).OrderBy(y => y).ToList();
                         int lo = Math.Max(0, (int)(xs.Count * 0.05));
                         int hi = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
-                        double minE = xs[lo] - 300.0, maxE = xs[hi] + 300.0;
-                        double minN = ys[lo] - 300.0, maxN = ys[hi] + 300.0;
+                        double minE = xs[lo] - 100.0, maxE = xs[hi] + 100.0;
+                        double minN = ys[lo] - 100.0, maxN = ys[hi] + 100.0;
                         var mediaShift = FieldMediaEngine.GpsOffsetMsk25;
                         foreach (var db in FieldMediaEngine.DatabaseSessions)
                         {
