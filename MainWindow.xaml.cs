@@ -2261,7 +2261,6 @@ namespace ExpertNormCAD
                 TxtStatus.Text = "Не найдено пересечений инженерных сетей с дорогами, требующих перетрассировки под 90°.";
             }
 
-            // Автоматический подхват/сканирование после действий отключены; запуск — вручную.
         }
 
         private async void BtnUpdateNorms_Click(object sender, RoutedEventArgs e)
