@@ -2056,7 +2056,7 @@ namespace ExpertNormCAD
                 try
                 {
                     int indexedMedia = await Task.Run(() =>
-                        FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, scanProgress));
+                        FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, progress: scanProgress, preserveCancellation: true));
                     SessionBlackBoxLogger.Log("Автоподхват",
                         $"Инкрементальный индекс завершён: GPS-материалов в области объекта {indexedMedia}; " +
                         $"сессий в базе {FieldMediaEngine.DatabaseSessions.Count}.");
