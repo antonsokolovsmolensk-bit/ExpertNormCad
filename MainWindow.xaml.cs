@@ -216,7 +216,7 @@ namespace ExpertNormCAD
 
             SessionBlackBoxLogger.Log("GoPro",
                 $"Пользователь закрыл ExpertNormCAD и запросил остановку обработки. Заданий: {jobs}; процессов: {processes}.");
-            GroundOrthophotoEngine.CancelReconstruction();
+            GroundOrthophotoEngine.StopForApplicationExit();
         }
 
         private (double ScaleX, double ScaleY) GetDpiScale()
