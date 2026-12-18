@@ -873,9 +873,9 @@ namespace ExpertNormCAD.Engines
                 // вырожденные начальные пары. Имена sector-major (s000_p0001...) заставляют
                 // sequential matcher идти вдоль маршрута внутри каждого одинакового ракурса.
                 var rSeq = RunColmapWithCompatibleCpuFlag(exePath, "sequential_matcher",
-                    $"--database_path \\"{dbPath}\\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1",
+                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1",
                     "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
-                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\\n{rSeq.Log}");
+                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [3/4]: построение 3D-модели и посадка на трассу МСК-25...");
