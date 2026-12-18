@@ -1147,55 +1147,85 @@ namespace ExpertNormCAD.Engines
         {
             try
             {
-                // DWG is binary and cannot be inspected with File.ReadLines().
-                // Use the CAD reader's geometry bounds so source DWG surveys participate
-                // in the same project-window matching as DXF files.
+                double sourceMinX, sourceMinY, sourceMaxX, sourceMaxY;
+
+                // DWG — бинарный формат: используем полный геометрический bbox CAD-reader.
                 if (Path.GetExtension(dxfPath).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
                 {
                     var bounds = AdminTabletsEngine.ExtractQuickBoundingBox(dxfPath);
-                    return bounds.HasValue &&
-                           bounds.Value.MaxX >= minE && bounds.Value.MinX <= maxE &&
-                           bounds.Value.MaxY >= minN && bounds.Value.MinY <= maxN;
+                    if (!bounds.HasValue) return false;
+                    sourceMinX = bounds.Value.MinX;
+                    sourceMinY = bounds.Value.MinY;
+                    sourceMaxX = bounds.Value.MaxX;
+                    sourceMaxY = bounds.Value.MaxY;
                 }
-
-                string lastCode = string.Empty;
-                double? lastX = null;
-                int checkedCoords = 0;
-
-                foreach (var line in File.ReadLines(dxfPath).Take(120000))
+                else
                 {
-                    string trimmed = line.Trim();
-                    if (lastCode == "10" || lastCode == "11")
+                    // DXF: считаем полный bbox координатных пар, а не принимаем файл
+                    // по одной случайной вершине из первых 60 координат. Большой исходник,
+                    // центр которого находится в другом районе (например, в километрах от
+                    // объекта), не должен целиком попадать на рабочую карту из-за одной точки.
+                    sourceMinX = double.MaxValue;
+                    sourceMinY = double.MaxValue;
+                    sourceMaxX = double.MinValue;
+                    sourceMaxY = double.MinValue;
+                    string lastCode = string.Empty;
+                    double? lastX = null;
+                    int checkedCoords = 0;
+
+                    foreach (var line in File.ReadLines(dxfPath).Take(1_000_000))
                     {
-                        if (double.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out double x))
-                            lastX = x;
-                        lastCode = string.Empty;
-                    }
-                    else if ((lastCode == "20" || lastCode == "21") && lastX.HasValue)
-                    {
-                        if (double.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out double y))
+                        string trimmed = line.Trim();
+                        if (lastCode == "10" || lastCode == "11")
                         {
-                            double x = lastX.Value;
-                            if (Math.Abs(x) > 1000 && Math.Abs(y) > 1000)
-                            {
-                                checkedCoords++;
-                                if (x >= minE && x <= maxE && y >= minN && y <= maxN)
-                                    return true;
-                                if (checkedCoords >= 60)
-                                    return false;
-                            }
+                            if (double.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out double x))
+                                lastX = x;
+                            lastCode = string.Empty;
                         }
-                        lastX = null;
-                        lastCode = string.Empty;
+                        else if ((lastCode == "20" || lastCode == "21") && lastX.HasValue)
+                        {
+                            if (double.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out double y))
+                            {
+                                double x = lastX.Value;
+                                if (Math.Abs(x) > 1000 && Math.Abs(y) > 1000 &&
+                                    double.IsFinite(x) && double.IsFinite(y))
+                                {
+                                    sourceMinX = Math.Min(sourceMinX, x);
+                                    sourceMaxX = Math.Max(sourceMaxX, x);
+                                    sourceMinY = Math.Min(sourceMinY, y);
+                                    sourceMaxY = Math.Max(sourceMaxY, y);
+                                    checkedCoords++;
+                                }
+                            }
+                            lastX = null;
+                            lastCode = string.Empty;
+                        }
+                        else
+                        {
+                            lastCode = trimmed;
+                        }
                     }
-                    else
-                    {
-                        lastCode = trimmed;
-                    }
+
+                    if (checkedCoords < 2) return false;
                 }
+
+                if (!double.IsFinite(sourceMinX) || !double.IsFinite(sourceMinY) ||
+                    !double.IsFinite(sourceMaxX) || !double.IsFinite(sourceMaxY) ||
+                    sourceMaxX < sourceMinX || sourceMaxY < sourceMinY)
+                    return false;
+
+                // Ключевой критерий — положение центра исходного съёмочного файла.
+                // Пересечение bbox или одиночная вершина внутри окна не означает,
+                // что весь многокилометровый исходник относится к текущему объекту.
+                double centerX = (sourceMinX + sourceMaxX) * 0.5;
+                double centerY = (sourceMinY + sourceMaxY) * 0.5;
+                return centerX >= minE && centerX <= maxE &&
+                       centerY >= minN && centerY <= maxN;
             }
-            catch { }
-            return false;
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool IsLikelyUavPath(string path)
