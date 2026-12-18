@@ -63,7 +63,7 @@ namespace ExpertNormCAD.Engines
             var labelsToExport = project.TextLabels.Where(label =>
                 label.IsVisible &&
                 (visibleLayers.Count == 0 || visibleLayers.Contains(string.IsNullOrWhiteSpace(label.LayerName) ? "0" : label.LayerName)) &&
-                (!onlyIncludedSources || includedFiles.Count == 0 || string.IsNullOrWhiteSpace(label.SourceFile) ||
+                (!onlyIncludedSources || string.IsNullOrWhiteSpace(label.SourceFile) ||
                  includedFiles.Contains(label.SourceFile) || includedNames.Contains(Path.GetFileName(label.SourceFile))))
                 .ToList();
 
@@ -84,9 +84,13 @@ namespace ExpertNormCAD.Engines
                 if (onlyDigitizedGost && !ent.IsUserEdited && obj == null)
                     continue;
 
-                if (onlyIncludedSources && !ent.IsUserEdited && includedFiles.Count > 0)
+                if (onlyIncludedSources && !ent.IsUserEdited)
                 {
                     string src = ent.SourceFileName ?? string.Empty;
+                    // Любая сущность из файла-источника экспортируется только тогда,
+                    // когда сам источник отмечен пользователем как включённый.
+                    // Пустой список активных источников не должен превращаться
+                    // в режим «экспортировать всё».
                     if (!string.IsNullOrWhiteSpace(src) &&
                         !includedFiles.Contains(src) &&
                         !includedNames.Contains(Path.GetFileName(src)))
