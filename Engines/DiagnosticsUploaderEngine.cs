@@ -87,6 +87,10 @@ namespace ExpertNormCAD.Engines
                 File.WriteAllText(Path.Combine(workDir, "environment.json"),
                     JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
 
+                // Automatically attach the latest GoPro/COLMAP reconstruction diagnostics.
+                // Original camera media and generated sector images are not copied into the ZIP.
+                CollectAutomaticPhotogrammetryArtifacts(workDir);
+
                 // Inventory only: file names and sizes, never source code or project contents.
                 var inventory = new StringBuilder();
                 inventory.AppendLine("# Структура каталога приложения (только имена и размеры)");
@@ -182,6 +186,172 @@ namespace ExpertNormCAD.Engines
                 File.WriteAllText(Path.Combine(workDir, "ui-state-capture-error.txt"),
                     ex.ToString(), new UTF8Encoding(true));
             }
+        }
+
+        public static string DescribeAutomaticArtifacts()
+        {
+            string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string colmapRoot = Path.Combine(documents, "ExpertNormCAD_GoPro_COLMAP");
+            string orthoRoot = Path.Combine(documents, "ExpertNormCAD_ГотовыеОртофото_GoPro");
+            string latestSession = Directory.Exists(colmapRoot)
+                ? Directory.GetDirectories(colmapRoot, "session_*")
+                    .OrderByDescending(Directory.GetLastWriteTimeUtc).FirstOrDefault() ?? string.Empty
+                : string.Empty;
+            string latestOrtho = Directory.Exists(orthoRoot)
+                ? Directory.GetFiles(orthoRoot, "*.png")
+                    .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() ?? string.Empty
+                : string.Empty;
+            var parts = new System.Collections.Generic.List<string>();
+            parts.Add(string.IsNullOrWhiteSpace(latestSession)
+                ? "сессия COLMAP не найдена"
+                : "последняя сессия COLMAP: " + Path.GetFileName(latestSession));
+            parts.Add(string.IsNullOrWhiteSpace(latestOrtho)
+                ? "PNG ортофото не найден"
+                : "последнее ортофото: " + Path.GetFileName(latestOrtho));
+            parts.Add("будут добавлены журналы, модели и база COLMAP в пределах лимита пакета");
+            parts.Add("исходные фото и видео автоматически не копируются");
+            return string.Join("; ", parts);
+        }
+
+        private static void CollectAutomaticPhotogrammetryArtifacts(string workDir)
+        {
+            const long totalBudget = 18L * 1024 * 1024;
+            const long perFileLimit = 8L * 1024 * 1024;
+            long copiedBytes = 0;
+            var copied = new System.Collections.Generic.List<string>();
+            var skipped = new System.Collections.Generic.List<string>();
+
+            void CopyIfAllowed(string source, string relativeTarget)
+            {
+                if (!File.Exists(source)) return;
+                try
+                {
+                    long length = new FileInfo(source).Length;
+                    if (length > perFileLimit)
+                    {
+                        skipped.Add(relativeTarget + " — файл больше 8 МБ");
+                        return;
+                    }
+                    if (copiedBytes + length > totalBudget)
+                    {
+                        skipped.Add(relativeTarget + " — превышен общий лимит 18 МБ");
+                        return;
+                    }
+                    string target = Path.Combine(workDir, "photogrammetry", relativeTarget);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(source, target, true);
+                    copiedBytes += length;
+                    copied.Add(relativeTarget + " (" + length + " bytes)");
+                }
+                catch (Exception ex)
+                {
+                    skipped.Add(relativeTarget + " — " + ex.Message);
+                }
+            }
+
+            string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string colmapRoot = Path.Combine(documents, "ExpertNormCAD_GoPro_COLMAP");
+            string session = Directory.Exists(colmapRoot)
+                ? Directory.GetDirectories(colmapRoot, "session_*")
+                    .OrderByDescending(Directory.GetLastWriteTimeUtc).FirstOrDefault() ?? string.Empty
+                : string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(session))
+            {
+                string sessionName = Path.GetFileName(session);
+                foreach (string name in new[] { "photo-selection-manifest.json", "database.db", "ref_msk25.txt" })
+                    CopyIfAllowed(Path.Combine(session, name), Path.Combine("COLMAP", sessionName, name));
+
+                foreach (string folder in new[] { "sparse", "sparse_aligned", "sparse_txt" })
+                {
+                    string sourceDir = Path.Combine(session, folder);
+                    if (!Directory.Exists(sourceDir)) continue;
+                    foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories)
+                        .Where(f => new[] { ".bin", ".txt", ".ply", ".json", ".log" }
+                            .Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                    {
+                        string relative = Path.GetRelativePath(session, file);
+                        CopyIfAllowed(file, Path.Combine("COLMAP", sessionName, relative));
+                    }
+                }
+
+                string denseDir = Path.Combine(session, "dense");
+                if (Directory.Exists(denseDir))
+                {
+                    foreach (string file in Directory.EnumerateFiles(denseDir, "*", SearchOption.AllDirectories)
+                        .Where(f =>
+                        {
+                            string rel = Path.GetRelativePath(denseDir, f);
+                            if (rel.StartsWith("images" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                                return false;
+                            return new[] { ".log", ".mvs", ".ply", ".obj", ".mtl", ".txt", ".json", ".cfg" }
+                                .Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase);
+                        })
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                    {
+                        string relative = Path.GetRelativePath(session, file);
+                        CopyIfAllowed(file, Path.Combine("COLMAP", sessionName, relative));
+                    }
+                }
+
+                string sectorDir = Path.Combine(session, "images");
+                if (Directory.Exists(sectorDir))
+                {
+                    string contact = Path.Combine(workDir, "photogrammetry", "COLMAP", sessionName, "sector-contact-sheet.jpg");
+                    Directory.CreateDirectory(Path.GetDirectoryName(contact)!);
+                    string[] sectors = Directory.GetFiles(sectorDir, "*.jpg")
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(48).ToArray();
+                    if (sectors.Length > 0 && CreateContactSheet(sectors, contact))
+                    {
+                        long length = new FileInfo(contact).Length;
+                        if (copiedBytes + length <= totalBudget)
+                        {
+                            copiedBytes += length;
+                            copied.Add(Path.GetRelativePath(workDir, contact) + " (" + length + " bytes)");
+                        }
+                        else
+                        {
+                            File.Delete(contact);
+                            skipped.Add("COLMAP sector contact sheet — превышен общий лимит 18 МБ");
+                        }
+                    }
+                }
+            }
+            else
+            {
+                skipped.Add("Папка сессий ExpertNormCAD_GoPro_COLMAP не найдена");
+            }
+
+            string orthoRoot = Path.Combine(documents, "ExpertNormCAD_ГотовыеОртофото_GoPro");
+            string latestPng = Directory.Exists(orthoRoot)
+                ? Directory.GetFiles(orthoRoot, "*.png").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() ?? string.Empty
+                : string.Empty;
+            if (!string.IsNullOrWhiteSpace(latestPng))
+            {
+                CopyIfAllowed(latestPng, Path.Combine("Orthophoto", Path.GetFileName(latestPng)));
+                string world = Path.ChangeExtension(latestPng, ".pgw");
+                CopyIfAllowed(world, Path.Combine("Orthophoto", Path.GetFileName(world)));
+            }
+            else
+            {
+                skipped.Add("Папка с готовыми GoPro-ортофото или PNG не найдена");
+            }
+
+            var report = new StringBuilder();
+            report.AppendLine("# Автоматически собранные материалы фотограмметрии");
+            report.AppendLine("- Исходные фото/видео и полный набор производных кадров не копируются.");
+            report.AppendLine("- Подборка ограничена последней сессией COLMAP и последним GoPro PNG.");
+            report.AppendLine("- Максимум на автоматические вложения: 18 МБ; максимум одного файла: 8 МБ.");
+            report.AppendLine("- Скопировано байт: " + copiedBytes);
+            report.AppendLine();
+            report.AppendLine("## Включено");
+            foreach (string item in copied) report.AppendLine("- " + item);
+            report.AppendLine();
+            report.AppendLine("## Не включено");
+            foreach (string item in skipped) report.AppendLine("- " + item);
+            File.WriteAllText(Path.Combine(workDir, "photogrammetry-auto-collection.md"),
+                report.ToString(), new UTF8Encoding(true));
         }
 
         public static async Task<string> UploadAsync(string zipPath, string[] mediaFiles, string token)
