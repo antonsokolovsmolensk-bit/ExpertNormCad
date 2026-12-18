@@ -165,6 +165,16 @@ namespace ExpertNormCAD
             RefreshRecentProjectsCombo();
             ApplyAppearance(); // фоновая картинка/тема должны применяться и после перезапуска
 
+            // Восстанавливаем поведение официальных релизов: новые материалы в корне
+            // единой базы автоматически обнаруживаются и индексируются без ручной команды.
+            FieldMediaEngine.EnsureBackgroundMediaWatcher(_project, () =>
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    RefreshAllViews();
+                    CadCanvas?.InvalidateVisual();
+                    RefreshMediaFoldersSidebar();
+                })));
+
             // Без открытого объекта сканирование не запускается; после импорта/открытия проекта
             // выполняется инкрементальный поиск материалов, а полная переиндексация остаётся ручной.
             Loaded += (_, _) =>
@@ -1970,10 +1980,65 @@ namespace ExpertNormCAD
                 return;
 
             _isAutoPopulating = true;
+            FieldMediaEngine.CancelScanRequested = false;
             const double matchBufferMeters = 300.0;
 
             try
             {
+                // Сначала мгновенно поднимаем уже сохранённый индекс — как в быстрых релизах:
+                // старые GPS-материалы и планшеты показываются сразу, не дожидаясь обхода дисков.
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = true;
+                TxtOverlayTitle.Text = "Загрузка сохранённого индекса объекта...";
+                TxtOverlayDetail.Text = "Восстановление ранее найденных планшетов, GoPro и полётных данных";
+                int cachedMedia = await Task.Run(() =>
+                    FieldMediaEngine.LoadCachedIndexForProject(_project));
+                SessionBlackBoxLogger.Log("Автоподхват",
+                    $"Сохранённый индекс поднят без обхода дисков: GPS-материалов объекта {cachedMedia}; " +
+                    $"сессий {FieldMediaEngine.DatabaseSessions.Count}.");
+
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    TxtStatus.Text = "Автопоиск остановлен. Уже сохранённый индекс и найденные материалы сохранены.";
+                    return;
+                }
+
+                // Планшеты из кэшированного индекса подключаются до фонового обновления.
+                // Поэтому ручной запуск поиска данных для их отображения не требуется.
+                var cachedTabletStats = await Task.Run(() =>
+                {
+                    var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
+                    if (indexedTabletFiles.Count > 0)
+                    {
+                        var indexedPaths = new HashSet<string>(indexedTabletFiles, StringComparer.OrdinalIgnoreCase);
+                        var catalogPaths = new HashSet<string>(
+                            AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath) ?? Enumerable.Empty<string>(),
+                            StringComparer.OrdinalIgnoreCase);
+                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) ||
+                            AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
+                            AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
+                    }
+                    if (FieldMediaEngine.CancelScanRequested) return (MatchedTablets: 0, AddedEntities: 0);
+                    return AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
+                });
+
+                if (cachedTabletStats.AddedEntities > 0 && ChkShowAdminTablets != null)
+                    ChkShowAdminTablets.IsChecked = true;
+                RefreshAllViews();
+                CadCanvas?.InvalidateVisual();
+
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    TxtStatus.Text = "Автопоиск остановлен. Уже подключённые материалы сохранены.";
+                    return;
+                }
+
+                // Теперь обновляем индекс в фоне. Это инкрементальный проход, а не обязательный
+                // ручной поиск; уже показанные данные остаются доступными во время обновления.
+                OverlayProgressBar.IsIndeterminate = false;
+                TxtOverlayTitle.Text = "Обновление индекса материалов...";
+                TxtOverlayDetail.Text = "Проверка новых планшетов, DXF/DWG, GoPro и полётных данных";
+
                 // Восстанавливаем индекс и инкрементально обнаруживаем новые/изменённые
                 // папки съёмок. Без этого шага все последующие загрузчики читали пустые
                 // LoadedMedia/DatabaseSessions и автоподхват фактически ничего не находил.
@@ -2002,10 +2067,22 @@ namespace ExpertNormCAD
                     SessionBlackBoxLogger.Log("Автоподхват", "Ошибка инкрементального индекса: " + scanEx.Message);
                 }
 
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    SessionBlackBoxLogger.Log("Автоподхват",
+                        "Пользователь остановил поиск и сохранил текущий индекс; тяжёлые этапы подключения пропущены.");
+                    TxtStatus.Text = "Поиск остановлен. Уже найденные данные сохранены и подключены.";
+                    return;
+                }
+
                 TxtOverlayTitle.Text = "Подключение найденных материалов объекта...";
                 TxtOverlayDetail.Text = "Планшеты, исходные DXF/DWG, GPS-медиа и наземные сессии";
                 var stats = await Task.Run(() =>
                 {
+                    if (FieldMediaEngine.CancelScanRequested)
+                        return (Tablets: 0, Added: 0, Media: FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count,
+                            Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: 0);
+
                     // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +300 м)
                     var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
                     if (indexedTabletFiles.Count > 0)
@@ -2019,12 +2096,21 @@ namespace ExpertNormCAD
                     }
 
                     var tablets = AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
+                    if (FieldMediaEngine.CancelScanRequested)
+                        return (Tablets: tablets.MatchedTablets, Added: tablets.AddedEntities,
+                            Media: FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count,
+                            Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: 0);
 
                     // Индекс уже обновлён перед подбором; здесь используем только снимок материалов текущего объекта.
                     int mediaCount = FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count;
 
                     // 3. Архивные полевые DXF/DWG по району объекта (добавляются выключенными)
-                    int archivedDxf = FieldMediaEngine.LoadArchivedDxfNearProject(_project, 300.0);
+                    int archivedDxf = FieldMediaEngine.CancelScanRequested
+                        ? 0
+                        : FieldMediaEngine.LoadArchivedDxfNearProject(_project, 300.0);
+                    if (FieldMediaEngine.CancelScanRequested)
+                        return (Tablets: tablets.MatchedTablets, Added: tablets.AddedEntities,
+                            Media: mediaCount, Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: archivedDxf);
 
                     // Автоматически импортируем не весь глобальный no-GPS каталог, а только
                     // сессии, связанные с текущей областью: по GPS-кадрам, центру сессии или имени объекта.
