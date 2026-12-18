@@ -7431,6 +7431,82 @@ private async Task LaunchScanMergeCADAsync()
             return null;
         }
 
+        private async void BtnImportPrinCe_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_currentProjectFilePath) || !File.Exists(_currentProjectFilePath))
+            {
+                MessageBox.Show("Сначала сохраните текущий проект (.encproj). Импортированные материалы будут помещены рядом с ним в отдельный каталог данных, чтобы их можно было восстановить при повторном открытии именно этого проекта.",
+                    "Импорт i30VR / LandStar", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.IsIndeterminate = true;
+            TxtOverlayTitle.Text = "Поиск PrinCe i30VR и LandStar...";
+            TxtOverlayDetail.Text = "Проверяются подключённые USB-накопители. Исходные данные на устройстве не изменяются.";
+            try
+            {
+                var scan = await Task.Run(() => PrinCeDeviceImportEngine.ScanConnectedStorage());
+                string devices = scan.ReceiverRoots.Count > 0
+                    ? "i30VR: " + string.Join(", ", scan.ReceiverRoots)
+                    : "i30VR: не обнаружен как USB-диск.";
+                string controllers = scan.LandStarProjectRoots.Count > 0
+                    ? "LandStar: " + string.Join(", ", scan.LandStarProjectRoots)
+                    : "LandStar: папка CHCNAV/Projects не обнаружена среди дисков.";
+                string warningText = scan.Warnings.Count > 0 ? "\n\nПримечания:\n" + string.Join("\n", scan.Warnings.Take(8)) : string.Empty;
+                if (scan.CandidateFiles == 0)
+                {
+                    MessageBox.Show(devices + "\n" + controllers + warningText +
+                        "\n\nНайденных файлов для импорта нет. Android MTP-устройства без буквы диска пока не копируются: для них нужен отдельный Windows Portable Devices-адаптер.",
+                        "Поиск оборудования", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var choice = MessageBox.Show(devices + "\n" + controllers +
+                    $"\n\nНайдено файлов: {scan.CandidateFiles:N0}; объём: {scan.CandidateBytes / 1024d / 1024d:N1} МБ." +
+                    "\n\nСкопировать найденные данные в каталог текущего проекта? Исходники на приборах останутся нетронутыми." + warningText,
+                    "Импорт GNSS / LandStar", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (choice != MessageBoxResult.Yes) return;
+
+                string projectFolder = Path.GetDirectoryName(_currentProjectFilePath)!;
+                string dataRoot = Path.Combine(projectFolder,
+                    Path.GetFileNameWithoutExtension(_currentProjectFilePath) + ".data", "DeviceImports");
+                OverlayProgressBar.IsIndeterminate = false;
+                var progress = new Progress<(int Done, int Total, string Current)>(p =>
+                {
+                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                    OverlayProgressBar.Value = p.Done;
+                    TxtOverlayTitle.Text = $"Копирование данных: {p.Done:N0} / {p.Total:N0}";
+                    TxtOverlayDetail.Text = p.Current;
+                });
+                var imported = await PrinCeDeviceImportEngine.CopyAsync(scan, dataRoot, progress);
+                var existing = new HashSet<string>(_project.SourceFiles.Select(s => s.FilePath), StringComparer.OrdinalIgnoreCase);
+                foreach (var source in imported.Sources)
+                    if (existing.Add(source.FilePath)) _project.SourceFiles.Add(source);
+
+                await SaveProjectToPathAsync(_currentProjectFilePath);
+                RefreshAllViews();
+                TxtStatus.Text = $"Импорт оборудования завершён: скопировано {imported.Copied:N0}, без изменений {imported.Unchanged:N0}, ошибок {imported.Errors.Count:N0}.";
+                string errors = imported.Errors.Count > 0
+                    ? "\n\nПервые ошибки:\n" + string.Join("\n", imported.Errors.Take(10))
+                    : string.Empty;
+                MessageBox.Show($"Импорт завершён.\nСкопировано файлов: {imported.Copied:N0}\nУже актуальны: {imported.Unchanged:N0}\nДобавлено источников проекта: {imported.Sources.Count:N0}\nОшибок: {imported.Errors.Count:N0}\n\nКаталог: {dataRoot}" + errors,
+                    "Импорт PrinCe / LandStar", MessageBoxButton.OK,
+                    imported.Errors.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка импорта i30VR / LandStar: " + ex.Message;
+                SessionBlackBoxLogger.Log("GNSS", "Ошибка импорта PrinCe/LandStar: " + ex);
+                MessageBox.Show(ex.Message, "Импорт GNSS / LandStar", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
+            }
+        }
+
         private async void BtnForceFullRescan_Click(object sender, RoutedEventArgs e)
         {
             BusyOverlay.Visibility = Visibility.Visible;
