@@ -7,6 +7,33 @@ static void Require(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
 }
 
+// Regression: project opening must invoke the automatic material discovery pipeline.
+// This guards against silently leaving the loader implemented but disconnected from import.
+string repoRoot = Directory.GetCurrentDirectory();
+if (!File.Exists(Path.Combine(repoRoot, "MainWindow.xaml.cs")))
+    repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
+string mainWindowSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml.cs"));
+string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml"));
+string fieldMediaSource = File.ReadAllText(Path.Combine(repoRoot, "Engines", "FieldMediaEngine.cs"));
+int importMethodStart = mainWindowSource.IndexOf("private async Task RunImportWithProgressAsync", StringComparison.Ordinal);
+int auditMethodStart = mainWindowSource.IndexOf("private async void BtnRunAudit_Click", importMethodStart, StringComparison.Ordinal);
+Require(importMethodStart >= 0 && auditMethodStart > importMethodStart &&
+        mainWindowSource.Substring(importMethodStart, auditMethodStart - importMethodStart)
+            .Contains("await AutoPopulateMatchedMaterialsForProjectAsync();", StringComparison.Ordinal),
+    "Project import no longer invokes automatic material discovery after the primary drawing is loaded.");
+int autoMethodStart = mainWindowSource.IndexOf("private async Task AutoPopulateMatchedMaterialsForProjectAsync", StringComparison.Ordinal);
+int nextMethodStart = mainWindowSource.IndexOf("private async Task RunImportWithProgressAsync", autoMethodStart, StringComparison.Ordinal);
+Require(autoMethodStart >= 0 && nextMethodStart > autoMethodStart &&
+        mainWindowSource.Substring(autoMethodStart, nextMethodStart - autoMethodStart)
+            .Contains("AutoScanAllDrivesAndMatchProject", StringComparison.Ordinal),
+    "Automatic material discovery does not refresh the survey index before matching the project.");
+Require(!mainWindowXaml.Contains("BtnLoadAdminTablets", StringComparison.Ordinal) &&
+        !mainWindowSource.Contains("BtnLoadAdminTablets", StringComparison.Ordinal),
+    "The obsolete manual + Tablets button or its handler has returned.");
+Require(fieldMediaSource.Contains("ext is \".dxf\" or \".dwg\"", StringComparison.Ordinal) &&
+        fieldMediaSource.Contains("CadFilesIndexed", StringComparison.Ordinal),
+    "Survey indexing does not include DWG sources or migrate existing sessions to the expanded CAD index.");
+
 var project = new UnifiedProjectModel();
 
 // Regression: administrative tablet coordinates are transformed for display only.
