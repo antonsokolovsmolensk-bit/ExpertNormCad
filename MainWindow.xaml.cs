@@ -2155,7 +2155,14 @@ namespace ExpertNormCAD
 
             // Автоматически индексируем доступные источники и подхватываем материалы,
             // пространственно относящиеся к открытому объекту.
+            var sourcePathsBeforeAutoAttach = new HashSet<string>(
+                _project.SourceFiles.Select(source => source.FilePath), StringComparer.OrdinalIgnoreCase);
             await AutoPopulateMatchedMaterialsForProjectAsync();
+            var autoMatchedSourceNames = new HashSet<string>(
+                _project.SourceFiles
+                    .Where(source => !sourcePathsBeforeAutoAttach.Contains(source.FilePath))
+                    .Select(source => Path.GetFileName(source.FilePath)),
+                StringComparer.OrdinalIgnoreCase);
 
             if (isSingleFileOnly && primaryFileNames.Count > 0)
             {
@@ -2164,23 +2171,26 @@ namespace ExpertNormCAD
                     bool isPrimary = !string.IsNullOrWhiteSpace(ent.SourceFileName) &&
                                      primaryFileNames.Contains(Path.GetFileName(ent.SourceFileName));
                     bool isTablet = ent.LayerName?.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) == true;
-                    // Keep administrative tablets visible as their own project sources.
-                    // Only surrounding archive drawings/media remain switched off for single-file opens.
-                    if (!isPrimary && !isTablet) ent.IsVisible = false;
+                    bool isMatchedSurvey = !string.IsNullOrWhiteSpace(ent.SourceFileName) &&
+                                           autoMatchedSourceNames.Contains(Path.GetFileName(ent.SourceFileName));
+                    // Keep project-matched field surveys visible together with the primary drawing.
+                    if (!isPrimary && !isTablet && !isMatchedSurvey) ent.IsVisible = false;
                 }
 
                 foreach (var lbl in _project.TextLabels)
                 {
                     bool isPrimary = !string.IsNullOrWhiteSpace(lbl.SourceFile) &&
                                      primaryFileNames.Contains(Path.GetFileName(lbl.SourceFile));
-                    if (!isPrimary) lbl.IsVisible = false;
+                    bool isMatchedSurvey = !string.IsNullOrWhiteSpace(lbl.SourceFile) &&
+                                           autoMatchedSourceNames.Contains(Path.GetFileName(lbl.SourceFile));
+                    if (!isPrimary && !isMatchedSurvey) lbl.IsVisible = false;
                 }
 
                 RefreshAllViews();
                 CadCanvas.InvalidateVisual();
                 int tabletSources = _project.SourceFiles.Count(s =>
                     string.Equals(s.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase) && s.IsIncluded);
-                TxtStatus.Text = $"Открыт файл: {Path.GetFileName(files![0])} (планшеты: {tabletSources} отдельных включённых источников; архивные чертежи по району оставлены выключенными).";
+                TxtStatus.Text = $"Открыт файл: {Path.GetFileName(files![0])} (планшеты: {tabletSources}; дополнительно подключено исходных съёмок: {autoMatchedSourceNames.Count}).";
             }
         }
 
