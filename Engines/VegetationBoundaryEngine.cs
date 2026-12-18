@@ -22,8 +22,10 @@ namespace ExpertNormCAD.Engines
 
         public sealed class Settings
         {
-            /// <summary>Detached fragments below this area are noise and are discarded.</summary>
+            /// <summary>Area below which a detached fragment is routed to review, not silently deleted.</summary>
             public double MinimumDetachedAreaSquareMeters { get; set; } = 5.0;
+            /// <summary>Keep sub-threshold detached vegetation as reversible review candidates.</summary>
+            public bool PreserveSmallDetachedAsReview { get; set; } = true;
             /// <summary>Large vegetation masses at/above this area are retained as one outer polygon.</summary>
             public double MainMassAreaSquareMeters { get; set; } = 50.0;
             /// <summary>Visible internal gaps at/above this area are retained as separate polygons.</summary>
@@ -64,7 +66,7 @@ namespace ExpertNormCAD.Engines
                 .ToList();
             var output = new List<CadPolylineEntity>();
             var counts = new Dictionary<VegetationGroup, int>();
-            int removedSmall = 0, removedInner = 0, retainedInternal = 0, totalRepairedNotches = 0;
+            int removedSmall = 0, retainedSmallForReview = 0, removedInner = 0, retainedInternal = 0, totalRepairedNotches = 0;
 
             if (inputs.Count == 0)
                 return new BuildResult(output, 0, 0, 0, 0, counts, "Нет входных растительных контуров.");
@@ -79,9 +81,20 @@ namespace ExpertNormCAD.Engines
                 var groupInputs = inputs.Where(e => DetectGroup(e) == group).ToList();
                 if (groupInputs.Count == 0) continue;
 
+                // Merge touching/overlapping vegetation fragments across satellite shade clusters.
+                // Keep the source cluster IDs as metadata so the shade analysis is not lost.
+                // Stage IV remains a separate source family to avoid silently mixing two
+                // independently generated candidate sets.
+                foreach (var sourceFamily in groupInputs.GroupBy(GetSourceFamilyKey))
+                {
+                var clusterInputs = sourceFamily.ToList();
+                string sourceClusterIds = string.Join(",", clusterInputs
+                    .SelectMany(GetColorClusterIds)
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(value => value, StringComparer.Ordinal));
                 using var union = new SKPath();
                 bool hasGeometry = false;
-                foreach (var entity in groupInputs)
+                foreach (var entity in clusterInputs)
                 {
                     var points = Normalize(entity.Points, originX, originY);
                     if (points.Count < 3 || Math.Abs(SignedArea(points)) <= 1e-8) continue;
@@ -143,7 +156,15 @@ namespace ExpertNormCAD.Engines
 
                     if (ring.Area < settings.MinimumDetachedAreaSquareMeters)
                     {
-                        removedSmall++;
+                        if (settings.PreserveSmallDetachedAsReview)
+                        {
+                            AddBoundary(ring, group, false, reviewOnly: true);
+                            retainedSmallForReview++;
+                        }
+                        else
+                        {
+                            removedSmall++;
+                        }
                         continue;
                     }
 
@@ -152,7 +173,7 @@ namespace ExpertNormCAD.Engines
                     AddBoundary(ring, group, false);
                 }
 
-                void AddBoundary(Ring ring, VegetationGroup ringGroup, bool internalFragment)
+                void AddBoundary(Ring ring, VegetationGroup ringGroup, bool internalFragment, bool reviewOnly = false)
                 {
                     var simplified = settings.SimplificationToleranceMeters > 0
                         ? SimplifyClosed(ring.Points, settings.SimplificationToleranceMeters)
@@ -161,15 +182,19 @@ namespace ExpertNormCAD.Engines
 
                     var entity = new CadPolylineEntity
                     {
-                        LayerName = internalFragment ? LayerForInternal(group) : LayerFor(group),
-                        Material = internalFragment ? MaterialForInternal(group) : MaterialFor(group),
-                        NetworkType = internalFragment
-                            ? "Растительность / внутреннее дробление (отдельный полигон)"
-                            : (ring.Area >= settings.MainMassAreaSquareMeters
-                                ? "Растительность / основной массив >= 50 м²"
-                                : "Растительность / отдельный массив 5–50 м²"),
-                        BlockName = "VEGETATION_PROTECTED",
-                        FieldSemantics = $"VEGETATION_LOCKED=1;GROUP={group};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)};MAIN_MASS={(ring.Area >= settings.MainMassAreaSquareMeters && !internalFragment ? 1 : 0)}",
+                        LayerName = reviewOnly ? LayerForSmallReview(group) :
+                            (internalFragment ? LayerForInternal(group) : LayerFor(group)),
+                        Material = reviewOnly ? "ЗЕЛ_ПРОВЕРКА_МЕЛКИХ" :
+                            (internalFragment ? MaterialForInternal(group) : MaterialFor(group)),
+                        NetworkType = reviewOnly
+                            ? "Растительность / малый самостоятельный фрагмент — проверить"
+                            : internalFragment
+                                ? "Растительность / внутреннее дробление (отдельный полигон)"
+                                : (ring.Area >= settings.MainMassAreaSquareMeters
+                                    ? "Растительность / основной массив"
+                                    : "Растительность / отдельный массив"),
+                        BlockName = reviewOnly ? "VEGETATION_REVIEW" : "VEGETATION_PROTECTED",
+                        FieldSemantics = $"VEGETATION_LOCKED={(reviewOnly ? 0 : 1)};VEGETATION_REVIEW={(reviewOnly ? 1 : 0)};GROUP={group};SOURCE_FAMILY={sourceFamily.Key};SOURCE_CLUSTERS={sourceClusterIds};AREA_M2={ring.Area:F2};INTERNAL={(internalFragment ? 1 : 0)};MAIN_MASS={(ring.Area >= settings.MainMassAreaSquareMeters && !internalFragment ? 1 : 0)};REVIEW_REASON={(reviewOnly ? "BELOW_AREA_THRESHOLD_NOT_PROVEN_NOISE" : "NONE")}",
                         IsVisible = true,
                         IsUserEdited = true
                     };
@@ -178,11 +203,13 @@ namespace ExpertNormCAD.Engines
                     output.Add(entity);
                     counts[group] = counts.TryGetValue(group, out int n) ? n + 1 : 1;
                 }
+                }
             }
 
             string message = $"Границы зелени: входных контуров {inputs.Count}, итоговых {output.Count}; " +
                              $"коротких вогнутых дефектов границы, заменённых прямой до {settings.MaximumBoundaryRepairMeters:0.##} м: {totalRepairedNotches}; " +
-                             $"отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² удалены: {removedSmall}; " +
+                             $"малые отдельные фрагменты меньше {settings.MinimumDetachedAreaSquareMeters:0.##} м² сохранены в слое «Спутник_Зелень_ПроверкаМелких»: {retainedSmallForReview}; " +
+                             $"малые фрагменты, удалённые только при отключённом режиме сохранения: {removedSmall}; " +
                              $"внутренние разрывы от {settings.MinimumInternalFragmentAreaSquareMeters:0.##} м² сохранены отдельными полигонами: {retainedInternal}; " +
                              $"мелкие внутренние разрывы заполнены: {removedInner}. Массивы от {settings.MainMassAreaSquareMeters:0.##} м² формируются единым внешним полигоном.";
             return new BuildResult(output, inputs.Count, output.Count, removedSmall, removedInner, counts, message);
@@ -272,7 +299,9 @@ namespace ExpertNormCAD.Engines
         public static bool IsProtectedVegetation(CadPolylineEntity? entity) =>
             entity != null &&
             (string.Equals(entity.BlockName, "VEGETATION_PROTECTED", StringComparison.OrdinalIgnoreCase) ||
-             (entity.FieldSemantics ?? string.Empty).Contains("VEGETATION_LOCKED=1", StringComparison.OrdinalIgnoreCase));
+             string.Equals(entity.BlockName, "VEGETATION_REVIEW", StringComparison.OrdinalIgnoreCase) ||
+             (entity.FieldSemantics ?? string.Empty).Contains("VEGETATION_LOCKED=1", StringComparison.OrdinalIgnoreCase) ||
+             (entity.FieldSemantics ?? string.Empty).Contains("VEGETATION_REVIEW=1", StringComparison.OrdinalIgnoreCase));
 
         /// <summary>Tests whether a map coordinate lies inside any protected vegetation polygon.</summary>
         public static bool IsInsideProtectedVegetation(IEnumerable<CadPolylineEntity> entities, double x, double y)
@@ -285,6 +314,35 @@ namespace ExpertNormCAD.Engines
                 if (Contains(polygon, (x, y))) return true;
             }
             return false;
+        }
+
+        private static string GetSourceFamilyKey(CadPolylineEntity entity)
+        {
+            string semantics = entity.FieldSemantics ?? string.Empty;
+            foreach (string part in semantics.Split(new[] { '|', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.StartsWith("PASS=", StringComparison.OrdinalIgnoreCase))
+                    return part;
+            }
+
+            if (string.Equals(entity.Material, "RASTER_STAGE4_VEGETATION_CANDIDATE", StringComparison.Ordinal) ||
+                string.Equals(entity.Material, "RASTER_STAGE4_VEGETATION_ACCEPTED", StringComparison.Ordinal))
+                return "STAGE4_VEGETATION";
+
+            return "OTHER_VEGETATION_SOURCE";
+        }
+
+        private static IEnumerable<string> GetColorClusterIds(CadPolylineEntity entity)
+        {
+            string semantics = entity.FieldSemantics ?? string.Empty;
+            foreach (string part in semantics.Split(new[] { '|', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.StartsWith("CLUSTER=", StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return part.Substring("CLUSTER=".Length);
+                    yield break;
+                }
+            }
         }
 
         private static VegetationGroup DetectGroup(CadPolylineEntity entity)
@@ -316,6 +374,7 @@ namespace ExpertNormCAD.Engines
         };
 
         private static string LayerForInternal(VegetationGroup group) => LayerFor(group) + "_ВнутреннееДробление";
+        private static string LayerForSmallReview(VegetationGroup group) => "Спутник_Зелень_ПроверкаМелких";
         private static string MaterialForInternal(VegetationGroup group) => MaterialFor(group) + "_ВНУТР";
 
         private static List<(double X, double Y)> Normalize(IEnumerable<(double X, double Y)> source, double ox, double oy)

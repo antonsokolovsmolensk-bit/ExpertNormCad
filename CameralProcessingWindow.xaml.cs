@@ -81,6 +81,12 @@ namespace ExpertNormCAD
         private bool _satelliteBoundaryDrawMode;
         private (double X, double Y)? _satelliteBoundaryFirstCorner;
         private (double X, double Y)? _satelliteBoundaryCurrentCorner;
+        private bool _groundColmapLassoMode;
+        private bool _groundColmapLassoDrawing;
+        private readonly List<(double E, double N)> _groundColmapLassoPoints = new();
+        private (double E, double N)? _groundColmapLassoCursor;
+        private Point _groundColmapLassoLastScreen;
+        private TaskCompletionSource<IReadOnlyList<(double E, double N)>?>? _groundColmapLassoCompletion;
         private bool _cameralSidebarOnRight;
 
         public CameralProcessingWindow(UnifiedProjectModel project, Action? onProjectUpdated = null)
@@ -287,7 +293,6 @@ namespace ExpertNormCAD
             };
             _project = project;
             _onProjectUpdated = onProjectUpdated;
-            EnsureGeometryFlightJournal();
             SyncCamSatelliteStageVisibilityControls();
 
             // Сохраняем выбранный в главном окне источник спутника, не переключаем провайдера при открытии камеральки.
@@ -642,10 +647,13 @@ namespace ExpertNormCAD
                 return;
             }
 
+            int gpsTracksLoaded = GroundMediaEngine.LoadExternalGpsTracksFromFolder(chosenFolder);
             long beforeBytes = srcFiles.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
             int doneCount = 0;
             var bag = new System.Collections.Concurrent.ConcurrentBag<string>();
-            TxtCameralStatus.Text = $"Сжатие и конвертация 0 из {srcFiles.Count}...";
+            var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
+            var gpsWarnings = new System.Collections.Concurrent.ConcurrentBag<string>();
+            TxtCameralStatus.Text = $"Сжатие и конвертация 0 из {srcFiles.Count}... GPS-треков: {gpsTracksLoaded}";
 
             await Task.Run(() =>
             {
@@ -658,8 +666,13 @@ namespace ExpertNormCAD
                         {
                             string outJpg = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(src, outDir, embedXmp, maxW, quality);
                             bag.Add(outJpg);
+                            if (GroundMediaEngine.ReadPanoramaOrPhotoMetadata(outJpg, GroundMediaEngine.Tracks) == null)
+                                gpsWarnings.Add($"{Path.GetFileName(src)}: панорама создана без координат; геопривязанная сшивка её не использует.");
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            failures.Add($"{Path.GetFileName(src)}: {ex.GetType().Name}: {ex.Message}");
+                        }
 
                         int c = System.Threading.Interlocked.Increment(ref doneCount);
                         if (c % 5 == 0 || c == srcFiles.Count)
@@ -672,7 +685,16 @@ namespace ExpertNormCAD
             double mbBefore = beforeBytes / (1024.0 * 1024.0);
             double mbAfter = afterBytes / (1024.0 * 1024.0);
 
-            TxtCameralStatus.Text = $"Готово: {readyFiles.Count} панорам сохранено в {outDir} (было {mbBefore:F1} МБ → стало {mbAfter:F1} МБ)";
+            TxtCameralStatus.Text = $"Готово: {readyFiles.Count}/{srcFiles.Count}; ошибок {failures.Count}; без GPS {gpsWarnings.Count}; {mbBefore:F1} → {mbAfter:F1} МБ. Папка: {outDir}";
+            if (!failures.IsEmpty || !gpsWarnings.IsEmpty)
+            {
+                string details = string.Join("\n", failures.Take(8).Concat(gpsWarnings.Take(8)));
+                MessageBox.Show(
+                    $"GPS-треков загружено: {gpsTracksLoaded}. Ошибок конвертации: {failures.Count}. Панорам без GPS: {gpsWarnings.Count}.\n\n{details}",
+                    "Диагностика конвертации GoPro / Insta360",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
 
             if (readyFiles.Count > 0 && chkOpenInViewer.IsChecked == true)
             {
@@ -776,91 +798,220 @@ namespace ExpertNormCAD
         {
             try
             {
-                if (GroundMediaEngine.Sessions.Count == 0)
-                    GroundMediaEngine.BuildSessions();
+                GroundMediaEngine.BuildSessions();
+                var activeFolders = GroundMediaEngine.Sessions
+                    .Where(s => !string.IsNullOrWhiteSpace(s.Folder) &&
+                                Directory.Exists(s.Folder) && s.Frames.Count > 0)
+                    .Select(s => s.Folder)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(p => p.Length)
+                    .ToList();
 
-                string folder = string.Empty;
+                var choice = MessageBox.Show(
+                    "Как ограничить исходные фотографии для COLMAP?\n\n" +
+                    "ДА — выбрать одну папку (сначала будет предложена уже включённая папка).\n" +
+                    "НЕТ — обвести область на карте свободным лассо; будут взяты только кадры из включённых папок.\n" +
+                    "ОТМЕНА — выйти без запуска.",
+                    "COLMAP — выбор исходных данных",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Cancel) return;
 
-                if (GroundMediaEngine.Sessions.Count > 0)
+                string primaryFolder;
+                List<string>? additionalFolders = null;
+                IReadOnlyList<(double E, double N)>? selectionPolygon = null;
+                bool explicitFolderSelection = false;
+
+                if (choice == MessageBoxResult.Yes)
                 {
-                    var dlg = new Window
-                    {
-                        Title = "📐 Орто-план GoPro (COLMAP) — выберите выезд",
-                        Width = 720,
-                        Height = 460,
-                        WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                        Owner = this,
-                        Background = new SolidColorBrush(Color.FromRgb(20, 24, 32)),
-                        Foreground = Brushes.White
-                    };
-
-                    var list = new ListBox
-                    {
-                        Margin = new Thickness(12),
-                        Background = new SolidColorBrush(Color.FromRgb(26, 32, 44)),
-                        Foreground = Brushes.LightCyan,
-                        ItemsSource = GroundMediaEngine.Sessions.Select(s => s.Summary).ToList()
-                    };
-                    if (list.Items.Count > 0) list.SelectedIndex = 0;
-
-                    var ok = new Button
-                    {
-                        Content = "📐 Построить орто-план (COLMAP)",
-                        Padding = new Thickness(12, 6, 12, 6),
-                        Margin = new Thickness(12, 0, 12, 12),
-                        Background = Brushes.RoyalBlue,
-                        Foreground = Brushes.White,
-                        FontWeight = FontWeights.Bold
-                    };
-
-                    var root = new DockPanel();
-                    DockPanel.SetDock(ok, Dock.Bottom);
-                    root.Children.Add(ok);
-                    root.Children.Add(list);
-                    dlg.Content = root;
-
-                    ok.Click += (_, _) => dlg.DialogResult = true;
-
-                    if (dlg.ShowDialog() != true) return;
-
-                    int idx = Math.Max(0, list.SelectedIndex);
-                    folder = GroundMediaEngine.Sessions[idx].Folder;
+                    primaryFolder = SelectGroundColmapFolder(activeFolders);
+                    if (string.IsNullOrWhiteSpace(primaryFolder)) return;
+                    explicitFolderSelection = true;
                 }
                 else
                 {
-                    var dlgFolder = new Microsoft.Win32.OpenFolderDialog
+                    if (activeFolders.Count == 0)
                     {
-                        Title = "Выберите папку выезда GoPro / Insta360 для орто-плана"
-                    };
-                    if (dlgFolder.ShowDialog() != true) return;
-                    folder = dlgFolder.FolderName;
+                        MessageBox.Show(
+                            "Для выбора по полигону нет включённых папок с наземными фотографиями. " +
+                            "Сначала включите нужные папки в первом окне «Фото и GoPro».",
+                            "COLMAP — нет источников", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+
+                    primaryFolder = activeFolders[0];
+                    additionalFolders = activeFolders.Skip(1).ToList();
+                    selectionPolygon = await CaptureGroundColmapLassoAsync();
+                    if (selectionPolygon == null) return;
                 }
 
-                if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
-                {
-                    MessageBox.Show("Папка выезда не выбрана или не существует.", "Орто-план GoPro (COLMAP)");
-                    return;
-                }
-
-                if (TxtCameralStatus != null) TxtCameralStatus.Text = "Запуск орто-плана GoPro (COLMAP)...";
+                TxtCameralStatus.Text = selectionPolygon != null
+                    ? $"COLMAP: область лассо принята ({selectionPolygon.Count} вершин), фильтрация кадров по координатам..."
+                    : $"COLMAP: выбран источник «{Path.GetFileName(primaryFolder)}», подготовка кадров...";
 
                 var res = await Task.Run(() => GroundOrthophotoEngine.BuildGoProOrthoFromSession(
-                    folder,
+                    primaryFolder,
                     _project,
-                    msg => Dispatcher.BeginInvoke(() => { if (TxtCameralStatus != null) TxtCameralStatus.Text = msg; })));
-
-                if (TxtCameralStatus != null) TxtCameralStatus.Text = res.Message;
-                MessageBox.Show(res.Message, res.Success ? "Орто-план GoPro (COLMAP)" : "Орто-план GoPro — ошибка");
+                    msg => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (TxtCameralStatus != null) TxtCameralStatus.Text = msg;
+                    }),
+                    additionalFolders,
+                    selectionPolygon,
+                    explicitFolderSelection));
 
                 if (res.Success)
                 {
                     CameralCanvas?.InvalidateVisual();
                     _onProjectUpdated?.Invoke();
                 }
+
+                TxtCameralStatus.Text = res.Success
+                    ? "COLMAP завершён: ортофотоплан подготовлен."
+                    : "COLMAP завершён без готового результата.";
+                MessageBox.Show(res.Message,
+                    res.Success ? "COLMAP + плотная модель — готово" : "COLMAP + плотная модель — результат",
+                    MessageBoxButton.OK,
+                    res.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Ошибка орто-плана GoPro (COLMAP): " + ex.Message, "Орто-план GoPro (COLMAP)");
+                MessageBox.Show("Ошибка COLMAP + плотная модель: " + ex.Message,
+                    "COLMAP + плотная модель", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private string SelectGroundColmapFolder(IReadOnlyList<string> activeFolders)
+        {
+            var dlg = new Window
+            {
+                Title = "COLMAP — выбор папки фотографий",
+                Width = 760,
+                Height = 470,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 26, 34)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            var root = new DockPanel { Margin = new Thickness(14) };
+            var hint = new TextBlock
+            {
+                Text = "Сначала показаны папки, включённые в первом окне. Можно выбрать другую папку вручную — тогда обрабатывается только выбранное дерево.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            DockPanel.SetDock(hint, Dock.Top);
+            root.Children.Add(hint);
+
+            var list = new ListBox
+            {
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 36, 48)),
+                Foreground = System.Windows.Media.Brushes.White,
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(71, 85, 105))
+            };
+            foreach (string folder in activeFolders)
+                list.Items.Add(new ListBoxItem
+                {
+                    Content = "📁 " + Path.GetFileName(folder) + Environment.NewLine + folder,
+                    Tag = folder,
+                    Padding = new Thickness(7, 5, 7, 5)
+                });
+            if (list.Items.Count > 0) list.SelectedIndex = 0;
+            root.Children.Add(list);
+
+            string? selected = null;
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            DockPanel.SetDock(buttons, Dock.Bottom);
+            root.Children.Add(buttons);
+
+            var browse = new Button
+            {
+                Content = "📂 Другая папка...",
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            browse.Click += (_, _) =>
+            {
+                var picker = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Выберите папку с исходными фотографиями GoPro / Insta360"
+                };
+                if (picker.ShowDialog() == true)
+                {
+                    selected = picker.FolderName;
+                    dlg.DialogResult = true;
+                }
+            };
+            buttons.Children.Add(browse);
+
+            var run = new Button
+            {
+                Content = "Использовать выбранную папку",
+                Padding = new Thickness(12, 6, 12, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold
+            };
+            run.Click += (_, _) =>
+            {
+                if (list.SelectedItem is ListBoxItem item && item.Tag is string path)
+                {
+                    selected = path;
+                    dlg.DialogResult = true;
+                }
+            };
+            buttons.Children.Add(run);
+            list.MouseDoubleClick += (_, _) => run.RaiseEvent(
+                new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+            dlg.Content = root;
+            return dlg.ShowDialog() == true ? selected ?? string.Empty : string.Empty;
+        }
+
+        private async Task<IReadOnlyList<(double E, double N)>?> CaptureGroundColmapLassoAsync()
+        {
+            var completion = new TaskCompletionSource<IReadOnlyList<(double E, double N)>?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            _groundColmapLassoCompletion = completion;
+            _groundColmapLassoMode = true;
+            _groundColmapLassoDrawing = false;
+            _groundColmapLassoPoints.Clear();
+            _groundColmapLassoCursor = null;
+            TxtCameralStatus.Text =
+                "ЛАССО COLMAP: зажмите левую кнопку и обведите нужную область. Отпустите для подтверждения; ПКМ или Esc — отмена.";
+            CameralCanvas.Focusable = true;
+            CameralCanvas.Focus();
+            CameralCanvas.InvalidateVisual();
+
+            KeyEventHandler escapeHandler = (_, args) =>
+            {
+                if (args.Key == Key.Escape && _groundColmapLassoMode)
+                {
+                    _groundColmapLassoCompletion?.TrySetResult(null);
+                    args.Handled = true;
+                }
+            };
+            PreviewKeyDown += escapeHandler;
+            try
+            {
+                return await completion.Task;
+            }
+            finally
+            {
+                PreviewKeyDown -= escapeHandler;
+                _groundColmapLassoMode = false;
+                _groundColmapLassoDrawing = false;
+                _groundColmapLassoCompletion = null;
+                _groundColmapLassoPoints.Clear();
+                _groundColmapLassoCursor = null;
+                CameralCanvas.ReleaseMouseCapture();
+                CameralCanvas.InvalidateVisual();
             }
         }
 
@@ -1147,7 +1298,7 @@ namespace ExpertNormCAD
                 if (double.IsNaN(centerWgs.Lat) || centerWgs.Lat < -85 || centerWgs.Lat > 85) return;
 
                 double metersPerPixel = 1.0 / Math.Max(0.0001, _zoom);
-                int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 21);
+                int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 23);
 
                 var topLeftWgs = GeoAndRasterEngine.Msk25ToWgs84(worldLeft, worldTop);
                 var botRightWgs = GeoAndRasterEngine.Msk25ToWgs84(worldRight, worldBottom);
@@ -1186,24 +1337,27 @@ namespace ExpertNormCAD
                             Math.Max(s1.SX, s2.SX) + seamOverlapPx,
                             Math.Max(s1.SY, s2.SY) + seamOverlapPx);
 
-                        // Сначала подстилаем четверть родительского тайла. Это важно не
-                        // только для отсутствующего тайла, но и для прозрачных/неполных краёв
-                        // декодированного изображения: через них не будет просвечивать чёрный фон.
-                        if (zoom > 10)
+                        // Ищем ближайший доступный родительский тайл на любом меньшем
+                        // уровне: Z22/Z23 и отдельные пропуски Z21 не оставляют чёрных полос.
+                        for (int fallbackZoom = zoom - 1; fallbackZoom >= 10; fallbackZoom--)
                         {
-                            var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                            int delta = zoom - fallbackZoom;
+                            int divisor = 1 << delta;
+                            var parent = GeoAndRasterEngine.GetSatelliteTile(fallbackZoom, tx / divisor, ty / divisor,
                                 () => Dispatcher.BeginInvoke(() => InvalidateSceneCache()));
-                            if (parent != null)
-                            {
-                                int halfW = Math.Max(1, parent.Width / 2);
-                                int halfH = Math.Max(1, parent.Height / 2);
-                                int sx = (tx & 1) * halfW;
-                                int sy = (ty & 1) * halfH;
-                                var src = new SKRect(sx, sy,
-                                    Math.Min(parent.Width, sx + halfW),
-                                    Math.Min(parent.Height, sy + halfH));
-                                canvas.DrawBitmap(parent, src, dst);
-                            }
+                            if (parent == null) continue;
+
+                            int sx = Math.Clamp((int)Math.Floor((tx % divisor) * (double)parent.Width / divisor), 0, parent.Width - 1);
+                            int sy = Math.Clamp((int)Math.Floor((ty % divisor) * (double)parent.Height / divisor), 0, parent.Height - 1);
+                            int cropW = Math.Max(1, (int)Math.Ceiling(parent.Width / (double)divisor));
+                            int cropH = Math.Max(1, (int)Math.Ceiling(parent.Height / (double)divisor));
+                            var src = new SKRect(sx, sy,
+                                Math.Min(parent.Width, sx + cropW),
+                                Math.Min(parent.Height, sy + cropH));
+                            if (src.Width <= 0 || src.Height <= 0) continue;
+
+                            canvas.DrawBitmap(parent, src, dst);
+                            break;
                         }
 
                         // Детальный тайл рисуем поверх родительского. Если он ещё загружается,
@@ -1253,9 +1407,24 @@ namespace ExpertNormCAD
             foreach (var ent in _project.CadEntities)
             {
                 if (ent.Points.Count < 1 || !ent.IsVisible || hiddenLayers.Contains(ent.LayerName)) continue;
+
+                // Отсекаем объект по полному bbox ДО специальных правил и построения SKPath.
+                // Раньше проверялась только первая точка и только у полилиний до 4 вершин:
+                // длинные контуры за пределами экрана всё равно полностью преобразовывались и рисовались.
+                double entMinX = double.PositiveInfinity, entMinY = double.PositiveInfinity;
+                double entMaxX = double.NegativeInfinity, entMaxY = double.NegativeInfinity;
+                foreach (var point in ent.Points)
+                {
+                    if (point.X < entMinX) entMinX = point.X;
+                    if (point.X > entMaxX) entMaxX = point.X;
+                    if (point.Y < entMinY) entMinY = point.Y;
+                    if (point.Y > entMaxY) entMaxY = point.Y;
+                }
+                if (entMaxX < visMinX || entMinX > visMaxX ||
+                    entMaxY < visMinY || entMinY > visMaxY)
+                    continue;
+
                 if (TryDrawGostStyledEntity(canvas, ent, sharedPath)) continue;
-                var firstPt = ent.Points.First();
-                if (ent.Points.Count <= 4 && (firstPt.X < visMinX || firstPt.X > visMaxX || firstPt.Y < visMinY || firstPt.Y > visMaxY)) continue;
                 var preset = CameralVisionEngine.ResolvePresetByCode(ent.Material);
                 SKColor baseCol = (preset.Code == "БР" && !ent.LayerName.Contains("Дороги_Бордюры"))
                 ? new SKColor(226, 232, 240, 225)
@@ -1298,7 +1467,7 @@ namespace ExpertNormCAD
                     canvas.DrawCircle(s.SX, s.SY, m.MediaType == "БПЛА" ? 4.5f : 3.5f, m.MediaType == "БПЛА" ? dronePaint : gpPaint);
                 }
             }
-            if (PhotogrammetryEngine.DxfControlPoints.Count > 0)
+            if (ChkShowDxfControlPoints?.IsChecked == true && PhotogrammetryEngine.DxfControlPoints.Count > 0)
             {
                 using var hatchPaint = new SKPaint { Color = new SKColor(249, 115, 22), StrokeWidth = 2.2f, Style = SKPaintStyle.Stroke, IsAntialias = true };
                 using var cornerPaint = new SKPaint { Color = new SKColor(52, 211, 153), StrokeWidth = 2.0f, Style = SKPaintStyle.Stroke, IsAntialias = true };
@@ -1337,24 +1506,70 @@ namespace ExpertNormCAD
             int viewW = e.Info.Width, viewH = e.Info.Height;
             using var sharedPath = new SKPath();
 
-            // Тяжёлая подложка (спутник, ортофото, DXF, планшеты, съёмка) рисуется ТОЛЬКО в кэш
-            if (_sceneCacheDirty || _sceneCacheImage == null ||
-                _sceneCacheImage.Width != viewW || _sceneCacheImage.Height != viewH ||
-                Math.Abs(_cacheZoom - _zoom) > 1e-9 || Math.Abs(_cachePanX - _panX) > 0.01 || Math.Abs(_cachePanY - _panY) > 0.01 ||
-                _cacheEntityCount != _project.CadEntities.Count)
+            // При перетаскивании карты не перестраиваем всю тяжёлую сцену на каждом MouseMove.
+            // Показываем предыдущий кэш с временным экранным преобразованием; полный рендер
+            // выполняется один раз после отпускания кнопки мыши.
+            bool deferSceneRebuild = _isPanning && _sceneCacheImage != null &&
+                                     _sceneCacheImage.Width == viewW && _sceneCacheImage.Height == viewH;
+            bool sceneNeedsRebuild = _sceneCacheDirty || _sceneCacheImage == null ||
+                                     _sceneCacheImage.Width != viewW || _sceneCacheImage.Height != viewH ||
+                                     Math.Abs(_cacheZoom - _zoom) > 1e-9 ||
+                                     Math.Abs(_cachePanX - _panX) > 0.01 ||
+                                     Math.Abs(_cachePanY - _panY) > 0.01 ||
+                                     _cacheEntityCount != _project.CadEntities.Count;
+            if (sceneNeedsRebuild && !deferSceneRebuild)
             {
                 using var sceneSurface = SKSurface.Create(new SKImageInfo(viewW, viewH));
                 var bgCanvas = sceneSurface.Canvas;
                 bgCanvas.Clear(new SKColor(14, 17, 23));
-                DrawStaticMapScene(bgCanvas, viewW, viewH, sharedPath);
-                _sceneCacheImage?.Dispose();
-                _sceneCacheImage = sceneSurface.Snapshot();
-                _cacheZoom = _zoom; _cachePanX = _panX; _cachePanY = _panY;
-                _cacheEntityCount = _project.CadEntities.Count;
-                _sceneCacheDirty = false;
+                try
+                {
+                    DrawStaticMapScene(bgCanvas, viewW, viewH, sharedPath);
+                    // Публикуем новый кэш только после полностью успешной отрисовки.
+                    var nextSceneImage = sceneSurface.Snapshot();
+                    _sceneCacheImage?.Dispose();
+                    _sceneCacheImage = nextSceneImage;
+                    _cacheZoom = _zoom; _cachePanX = _panX; _cachePanY = _panY;
+                    _cacheEntityCount = _project.CadEntities.Count;
+                    _sceneCacheDirty = false;
+                }
+                catch (InvalidOperationException ex) when (
+                    ex.Message.Contains("Collection was modified", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Фоновый импорт мог изменить коллекцию во время PaintSurface.
+                    // Не роняем всё приложение и сохраняем последний корректный кадр.
+                    _sceneCacheDirty = true;
+                    try { ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Camera Raw",
+                        "Отрисовка пропущена: коллекция проекта изменилась во время кадра. Предыдущий кэш сохранён. " + ex); }
+                    catch { }
+                }
+                catch (Exception ex)
+                {
+                    _sceneCacheDirty = true;
+                    try { ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Camera Raw",
+                        "Ошибка построения кадра; предыдущий кэш сохранён. " + ex); }
+                    catch { }
+                }
             }
 
-            if (_sceneCacheImage != null) canvas.DrawImage(_sceneCacheImage, 0, 0);
+            if (_sceneCacheImage != null)
+            {
+                if (deferSceneRebuild)
+                {
+                    float scale = (float)(_zoom / Math.Max(1e-9, _cacheZoom));
+                    float offsetX = _panX - (float)(_cachePanX * scale);
+                    float offsetY = _panY - (float)(_cachePanY * scale);
+                    canvas.Save();
+                    canvas.Translate(offsetX, offsetY);
+                    canvas.Scale(scale);
+                    canvas.DrawImage(_sceneCacheImage, 0, 0);
+                    canvas.Restore();
+                }
+                else
+                {
+                    canvas.DrawImage(_sceneCacheImage, 0, 0);
+                }
+            }
 
             // Поверх кэша рисуем ТОЛЬКО лёгкие интерактивные слои
             if (_draftPts.Count > 0)
@@ -1379,6 +1594,7 @@ namespace ExpertNormCAD
 
             DrawCameralToolsOverlay(canvas);
             DrawBrushStitchLassoOverlay(canvas);
+            DrawGroundColmapLassoOverlay(canvas);
             DrawLiveCaptureCircleSkia(canvas);
             DrawSelectionHighlightSkia(canvas);
             DrawInteractiveMovePreviewSkia(canvas);
@@ -1387,6 +1603,54 @@ namespace ExpertNormCAD
             CameralRealtimeTopologyGuard.DrawIssuesAndCursorTooltip(
                 canvas, _activeTopologyIssues, _lastScreenCursor, _hoverObjectTooltip, (wx, wy) => WorldToScreen(wx, wy));
         }
+        private void DrawGroundColmapLassoOverlay(SKCanvas canvas)
+        {
+            if (!_groundColmapLassoMode || _groundColmapLassoPoints.Count == 0) return;
+            using var path = new SKPath();
+            for (int i = 0; i < _groundColmapLassoPoints.Count; i++)
+            {
+                var p = _groundColmapLassoPoints[i];
+                var screen = WorldToScreen(p.E, p.N);
+                if (i == 0) path.MoveTo(screen.SX, screen.SY);
+                else path.LineTo(screen.SX, screen.SY);
+            }
+
+            if (_groundColmapLassoCursor.HasValue)
+            {
+                var cursor = WorldToScreen(_groundColmapLassoCursor.Value.E, _groundColmapLassoCursor.Value.N);
+                path.LineTo(cursor.SX, cursor.SY);
+            }
+
+            if (_groundColmapLassoPoints.Count >= 3)
+            {
+                using var fill = new SKPaint
+                {
+                    Color = new SKColor(14, 165, 233, 42),
+                    Style = SKPaintStyle.Fill,
+                    IsAntialias = true
+                };
+                using var fillPath = new SKPath(path);
+                fillPath.Close();
+                canvas.DrawPath(fillPath, fill);
+            }
+
+            using var stroke = new SKPaint
+            {
+                Color = new SKColor(56, 189, 248, 255),
+                StrokeWidth = 2.8f,
+                Style = SKPaintStyle.Stroke,
+                IsAntialias = true
+            };
+            canvas.DrawPath(path, stroke);
+
+            using var vertexPaint = new SKPaint { Color = new SKColor(224, 242, 254), Style = SKPaintStyle.Fill, IsAntialias = true };
+            foreach (var p in _groundColmapLassoPoints)
+            {
+                var screen = WorldToScreen(p.E, p.N);
+                canvas.DrawCircle(screen.SX, screen.SY, 2.7f, vertexPaint);
+            }
+        }
+
         private List<(double X, double Y)> BuildPreviewVertices()
         {
             if (_activeToolId == "NewObj" && _draftPts.Count == 1)
@@ -1656,6 +1920,30 @@ namespace ExpertNormCAD
             _mouseDown = GetSkiaMousePos(e);
             _lastMouse = _mouseDown;
 
+            if (_groundColmapLassoMode)
+            {
+                if (e.ChangedButton == MouseButton.Right)
+                {
+                    _groundColmapLassoCompletion?.TrySetResult(null);
+                    e.Handled = true;
+                    return;
+                }
+                if (e.ChangedButton == MouseButton.Left)
+                {
+                    _groundColmapLassoDrawing = true;
+                    _groundColmapLassoPoints.Clear();
+                    _groundColmapLassoLastScreen = _mouseDown;
+                    _groundColmapLassoCursor = ((_mouseDown.X - _panX) / _zoom, -(_mouseDown.Y - _panY) / _zoom);
+                    _groundColmapLassoPoints.Add(_groundColmapLassoCursor.Value);
+                    CameralCanvas.CaptureMouse();
+                    CameralCanvas.InvalidateVisual();
+                    e.Handled = true;
+                    return;
+                }
+                e.Handled = true;
+                return;
+            }
+
             if (_satelliteBoundaryDrawMode)
             {
                 if (e.ChangedButton == MouseButton.Right)
@@ -1765,6 +2053,23 @@ namespace ExpertNormCAD
             var pos = GetSkiaMousePos(e);
             double wx = (pos.X - _panX) / _zoom, wy = -(pos.Y - _panY) / _zoom;
 
+            if (_groundColmapLassoMode)
+            {
+                _groundColmapLassoCursor = (wx, wy);
+                if (_groundColmapLassoDrawing && e.LeftButton == MouseButtonState.Pressed)
+                {
+                    double dx = pos.X - _groundColmapLassoLastScreen.X;
+                    double dy = pos.Y - _groundColmapLassoLastScreen.Y;
+                    if (dx * dx + dy * dy >= 9.0)
+                    {
+                        _groundColmapLassoPoints.Add((wx, wy));
+                        _groundColmapLassoLastScreen = pos;
+                    }
+                }
+                CameralCanvas.InvalidateVisual();
+                return;
+            }
+
             // Live preview of the satellite download rectangle while the second corner is being chosen.
             if (_satelliteBoundaryDrawMode && _satelliteBoundaryFirstCorner != null)
             {
@@ -1863,6 +2168,37 @@ namespace ExpertNormCAD
         {
             var pos = GetSkiaMousePos(e);
 
+            if (_groundColmapLassoMode && e.ChangedButton == MouseButton.Left && _groundColmapLassoDrawing)
+            {
+                double wx = (pos.X - _panX) / _zoom, wy = -(pos.Y - _panY) / _zoom;
+                if (_groundColmapLassoPoints.Count == 0 ||
+                    Math.Pow(pos.X - _groundColmapLassoLastScreen.X, 2) +
+                    Math.Pow(pos.Y - _groundColmapLassoLastScreen.Y, 2) >= 1.0)
+                    _groundColmapLassoPoints.Add((wx, wy));
+                _groundColmapLassoDrawing = false;
+                CameralCanvas.ReleaseMouseCapture();
+
+                double twiceArea = 0;
+                for (int i = 0, j = _groundColmapLassoPoints.Count - 1; i < _groundColmapLassoPoints.Count; j = i++)
+                    twiceArea += _groundColmapLassoPoints[j].E * _groundColmapLassoPoints[i].N -
+                                 _groundColmapLassoPoints[i].E * _groundColmapLassoPoints[j].N;
+
+                if (_groundColmapLassoPoints.Count >= 3 && Math.Abs(twiceArea) >= 2.0)
+                {
+                    TxtCameralStatus.Text = $"Область лассо подтверждена: {_groundColmapLassoPoints.Count} вершин. Начинаю отбор фотографий...";
+                    _groundColmapLassoCompletion?.TrySetResult(_groundColmapLassoPoints.ToArray());
+                }
+                else
+                {
+                    TxtCameralStatus.Text = "Контур слишком мал. Обведите область ещё раз; Esc — отмена.";
+                    _groundColmapLassoPoints.Clear();
+                    _groundColmapLassoCursor = null;
+                }
+                CameralCanvas.InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+
             if (e.ChangedButton == MouseButton.Left && FieldMediaDragController.IsActiveTool)
             {
                 double uwx = (pos.X - _panX) / _zoom;
@@ -1887,19 +2223,11 @@ namespace ExpertNormCAD
                 if (pickedFill != null)
                 {
                     _selectedEnt = pickedFill;
-                    RecordGeometryFlightJournal("Выделение геометрии / успешно",
-                        "Выбрать залитую область растительности щелчком внутри неё.",
-                        $"Выбран существующий контур: слой «{pickedFill.LayerName}», материал «{pickedFill.Material}», вершин: {pickedFill.Points.Count}.",
-                        "Можно запустить «Очистить и замкнуть». Это выбор готового векторного контура, не извлечение из пикселей растра.",
-                        "🟢 Выбрано");
+                    
                 }
                 else
                 {
-                    RecordGeometryFlightJournal("Выделение геометрии / не найдено",
-                        "Выбрать залитую область растительности щелчком внутри неё.",
-                        "В точке щелчка подходящий векторный контур растительности не найден.",
-                        "Проверить, что заливка уже преобразована в CAD-контур и принадлежит слою растительности.",
-                        "🟡 Не найдено");
+                    
                     TxtCameralStatus.Text = "В этой точке не найден залитый контур растительности. Повторите выбор внутри заливки.";
                 }
                 CameralCanvas.InvalidateVisual();

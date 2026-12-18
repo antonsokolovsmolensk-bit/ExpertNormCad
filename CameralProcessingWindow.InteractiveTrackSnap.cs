@@ -77,7 +77,7 @@ namespace ExpertNormCAD
                 return;
             }
 
-            var groups = FieldMediaEngine.LoadedMedia
+            var groups = FieldMediaEngine.AllLoadedMedia
                 .Where(m => File.Exists(m.FilePath))
                 .GroupBy(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new
@@ -550,7 +550,7 @@ namespace ExpertNormCAD
             if (saveToDisk && _verifyBatch.Count > 0)
             {
                 int savedCount = SaveBatchCoordinatesToDisk(_verifyBatch);
-                statusMessage += $" Координаты сохранены ({savedCount} файлов + кэш трека).";
+                statusMessage += savedCount > 0 ? $" Координаты сохранены отдельно ({savedCount} записей); исходные фото не изменялись." : " Не удалось сохранить координаты в sidecar; исходные фото не изменялись.";
             }
 
             if (BdStepHint != null)
@@ -567,78 +567,64 @@ namespace ExpertNormCAD
 
         private static int SaveBatchCoordinatesToDisk(List<FieldMediaItem> batch)
         {
+            if (batch == null || batch.Count == 0) return 0;
+
             var (se, sn) = FieldMediaEngine.GpsOffsetMsk25;
             var cacheRecords = new List<object>();
-            int updatedFiles = 0;
+            int savedRecords = 0;
 
             foreach (var item in batch)
             {
-                if (!File.Exists(item.FilePath)) continue;
+                if (item == null || string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath))
+                    continue;
 
                 double mskE = item.MskX + se, mskN = item.MskY + sn;
                 var wgs = GeoAndRasterEngine.Msk25ToWgs84(mskE, mskN);
-                item.Lat = wgs.Lat; item.Lon = wgs.Lon;
+                item.Lat = wgs.Lat;
+                item.Lon = wgs.Lon;
 
                 cacheRecords.Add(new
                 {
-                    item.FileName, item.FilePath,
-                    MskE = Math.Round(mskE, 3), MskN = Math.Round(mskN, 3),
-                    Lat = Math.Round(wgs.Lat, 8), Lon = Math.Round(wgs.Lon, 8),
-                    HeadingDeg = Math.Round(item.HeadingDeg, 1)
+                    item.FileName,
+                    item.FilePath,
+                    MskE = Math.Round(mskE, 3),
+                    MskN = Math.Round(mskN, 3),
+                    Lat = Math.Round(wgs.Lat, 8),
+                    Lon = Math.Round(wgs.Lon, 8),
+                    HeadingDeg = Math.Round(item.HeadingDeg, 1),
+                    CoordinateSource = "ManualTrackPlacement",
+                    SavedAtUtc = DateTime.UtcNow
                 });
-
-                if (Path.GetExtension(item.FilePath).ToLowerInvariant() is ".jpg" or ".jpeg")
-                {
-                    try
-                    {
-                        byte[] raw = File.ReadAllBytes(item.FilePath);
-                        byte[] clean = StripExistingExifApp1(raw);
-                        byte[] withGps = Insta360ToGoProPanoConverter.WriteExifGpsPublic(clean, wgs.Lat, wgs.Lon, item.AltitudeM);
-                        File.WriteAllBytes(item.FilePath, withGps);
-                        updatedFiles++;
-                    }
-                    catch { }
-                }
             }
 
             try
             {
                 string? folder = Path.GetDirectoryName(batch[0].FilePath);
-                if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
-                    File.WriteAllText(Path.Combine(folder, "track_snapped_coords.json"),
-                        JsonSerializer.Serialize(cacheRecords, new JsonSerializerOptions { WriteIndented = true }));
+                if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                    return 0;
+
+                string sidecarPath = Path.Combine(folder, "track_snapped_coords.json");
+                string tempPath = sidecarPath + ".tmp";
+                string json = JsonSerializer.Serialize(cacheRecords, new JsonSerializerOptions { WriteIndented = true });
+
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, sidecarPath, true);
+                savedRecords = cacheRecords.Count;
+                foreach (var item in batch)
+                {
+                    if (item == null || string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath)) continue;
+                    item.HasCoordinates = true;
+                    FieldMediaEngine.LoadedUnlocatedMedia.Remove(item);
+                    if (!FieldMediaEngine.LoadedMedia.Contains(item)) FieldMediaEngine.LoadedMedia.Add(item);
+                }
             }
-            catch { }
-
-            return updatedFiles;
-        }
-
-        private static byte[] StripExistingExifApp1(byte[] jpeg)
-        {
-            if (jpeg.Length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return jpeg;
-
-            using var outMs = new MemoryStream(jpeg.Length);
-            outMs.Write(jpeg, 0, 2);
-
-            int pos = 2;
-            while (pos + 4 <= jpeg.Length && jpeg[pos] == 0xFF)
+            catch
             {
-                byte marker = jpeg[pos + 1];
-                if (marker == 0xDA || marker == 0xD9) { outMs.Write(jpeg, pos, jpeg.Length - pos); return outMs.ToArray(); }
-
-                int segLen = (jpeg[pos + 2] << 8) | jpeg[pos + 3];
-                if (segLen < 2 || pos + 2 + segLen > jpeg.Length) { outMs.Write(jpeg, pos, jpeg.Length - pos); return outMs.ToArray(); }
-
-                bool isExif = marker == 0xE1 && segLen >= 8 &&
-                              jpeg[pos + 4] == (byte)'E' && jpeg[pos + 5] == (byte)'x' &&
-                              jpeg[pos + 6] == (byte)'i' && jpeg[pos + 7] == (byte)'f';
-
-                if (!isExif) outMs.Write(jpeg, pos, 2 + segLen);
-                pos += 2 + segLen;
+                // Keep source media untouched if sidecar persistence fails.
+                return 0;
             }
 
-            if (pos < jpeg.Length) outMs.Write(jpeg, pos, jpeg.Length - pos);
-            return outMs.ToArray();
+            return savedRecords;
         }
 
         private void DrawInteractiveTrackVerifyOverlay(SKCanvas canvas)

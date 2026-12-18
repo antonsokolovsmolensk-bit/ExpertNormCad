@@ -1,0 +1,73 @@
+{
+  "name": "Borisенко 48 — МСК Владивосток to МСК-25 (первая зона)",
+  "version": 1,
+  "method": "2D affine transformation fitted from corresponding DXF geometry",
+  "source": {
+    "file": "борисенко48_влад.dxf",
+    "crs": "МСК Владивосток",
+    "axisOrder": [
+      "X",
+      "Y"
+    ],
+    "axisMeaning": [
+      "Easting",
+      "Northing"
+    ],
+    "unit": "metre"
+  },
+  "target": {
+    "file": "Борисенко 48_2026-12-11.dxf",
+    "crs": "МСК-25, первая зона",
+    "axisOrder": [
+      "X",
+      "Y"
+    ],
+    "axisMeaning": [
+      "Easting",
+      "Northing"
+    ],
+    "unit": "metre"
+  },
+  "direction": "source_to_target",
+  "forward": {
+    "formula": [
+      "X25 = a11*Xv + a12*Yv + tx",
+      "Y25 = a21*Xv + a22*Yv + ty"
+    ],
+    "a11": 1.000007118957445,
+    "a12": -0.01530449104495801,
+    "a21": 0.01530446745877805,
+    "a22": 1.000006649913921,
+    "tx": 1369348.770478532,
+    "ty": 316915.6743814672
+  },
+  "inverse": {
+    "formula": [
+      "Xv = b11*X25 + b12*Y25 + tx",
+      "Yv = b21*X25 + b22*Y25 + ty"
+    ],
+    "b11": 0.999758720098594,
+    "b12": -0.01530066579854359,
+    "b21": 0.01530069043313187,
+    "b22": 0.9997591792512491,
+    "tx": -1373867.402721113,
+    "ty": -295887.4066974101
+  },
+  "fit": {
+    "correspondingPointPairs": 1212,
+    "correspondingTextInsertPairs": 3635,
+    "fitModel": "full 2D affine",
+    "allPointsRmsResidualMetres": 0.000010207061,
+    "allPointsMaxResidualMetres": 0.0000296966,
+    "independentHoldoutPairs": 312,
+    "holdoutRmsResidualMetres": 0.0000103833,
+    "holdoutMaxResidualMetres": 0.0000293908,
+    "pairing": "same semantic layer and within-layer entity order; verified by identical per-layer counts and matching text-label groups"
+  },
+  "notes": [
+    "Empirical local transformation for the Borisенко 48 map pair; do not substitute a generic EPSG/Helmert profile.",
+    "Apply exactly once to tablet source coordinates.",
+    "Coordinate convention is DXF X=Easting, Y=Northing as evidenced by the paired map coordinates.",
+    "Validate against other sites before treating as a universal transformation outside this local area."
+  ]
+}

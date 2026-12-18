@@ -32,7 +32,10 @@ namespace ExpertNormCAD.Engines
         YandexHybrid,
         ArcGisSatellite,
         BingSatellite,
-        OpenStreetMap
+        OpenStreetMap,
+        MapTilerSatellite,
+        PlanetaryComputer,
+        CustomXYZ
     }
 
     public sealed class Msk25VladivostokPrinVlvsParams
@@ -77,11 +80,11 @@ namespace ExpertNormCAD.Engines
         public double ScaleFactor { get; set; } = 1.0;
         public double FalseEasting { get; set; } = 1300000.0;
         public double FalseNorthing { get; set; } = -4416586.44;
-        public double DxNorth { get; set; } = -295814.380077543;
-        public double DyEast { get; set; } = -1373942.92135787;
-        public double RotationSec { get; set; } = 52.0 * 60.0 + 38.87812;
-        public double PlanScaleK { get; set; } = 0.999865498611512;
-        public double HeightConstA { get; set; } = 26.8036678800253;
+        public double DxNorth { get; set; } = -295819.208562371;
+        public double DyEast { get; set; } = -1373948.08218182;
+        public double RotationSec { get; set; } = 52.0 * 60.0 + 38.38231;
+        public double PlanScaleK { get; set; } = 0.999869774474568;
+        public double HeightConstA { get; set; } = 26.8007689519596;
     }
 
     public static class GeoAndRasterEngine
@@ -91,12 +94,19 @@ namespace ExpertNormCAD.Engines
         private static readonly ConcurrentDictionary<string, bool> PendingTiles = new();
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
 
+        private static readonly string AppDataFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "ExpertNormCAD");
+        private static readonly string TileCacheFolder = Path.Combine(AppDataFolder, "SatelliteCache");
+        private static readonly string MskConfigPath = Path.Combine(AppDataFolder, "prin_vlvs_msk25.json");
+        private static readonly string MskVladikConfigPath = Path.Combine(AppDataFolder, "msk_vladivostok.json");
+
         public static SatelliteProvider CurrentProvider { get; set; } = SatelliteProvider.BingSatellite;
 
         /// <summary>Единый флаг видимости спутниковой подложки: главное окно и камеральная обработка.</summary>
         public static bool IsSatelliteEnabled { get; set; } = true;
         public static Msk25VladivostokPrinVlvsParams MskParams { get; set; } = LoadOrCreateMskParams();
-        public static MskVladivostokParams MskVladik { get; set; } = new();
+        public static MskVladivostokParams MskVladik { get; set; } = LoadOrCreateMskVladikParams();
         public static string LastSatelliteStatus { get; private set; } = "Ожидание...";
         public sealed record SatelliteCacheClearResult(int FilesDeleted, long BytesFreed, bool Success, string Message);
 
@@ -153,13 +163,6 @@ namespace ExpertNormCAD.Engines
             }
         }
 
-
-        private static readonly string AppDataFolder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "ExpertNormCAD");
-
-        private static readonly string TileCacheFolder = Path.Combine(AppDataFolder, "SatelliteCache");
-        private static readonly string MskConfigPath = Path.Combine(AppDataFolder, "prin_vlvs_msk25.json");
 
         static GeoAndRasterEngine()
         {
@@ -284,22 +287,132 @@ namespace ExpertNormCAD.Engines
             return (lat * 180.0 / Math.PI, centralMeridianDeg + lon * 180.0 / Math.PI);
         }
 
+        private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        private static bool IsValidMsk25Profile(Msk25VladivostokPrinVlvsParams? cfg) =>
+            cfg != null &&
+            new[] { cfg.Dx, cfg.Dy, cfg.Dz, cfg.RxSec, cfg.RySec, cfg.RzSec, cfg.Ppm,
+                cfg.CentralMeridianDeg, cfg.FalseNorthing, cfg.FalseEasting, cfg.ScaleFactor,
+                cfg.OriginN, cfg.OriginE, cfg.DeltaN, cfg.DeltaE, cfg.RotationSec, cfg.PlanScale,
+                cfg.UserShiftE, cfg.UserShiftN, cfg.FieldMediaShiftE, cfg.FieldMediaShiftN }
+                .All(IsFinite) &&
+            cfg.CentralMeridianDeg >= -180 && cfg.CentralMeridianDeg <= 180 &&
+            cfg.ScaleFactor > 0 && cfg.PlanScale > 0;
+
+        private static bool IsValidMskVladikProfile(MskVladivostokParams? cfg) =>
+            cfg != null &&
+            IsFinite(cfg.SemiMajorAxisA) && cfg.SemiMajorAxisA > 6_000_000 && cfg.SemiMajorAxisA < 7_000_000 &&
+            IsFinite(cfg.InvFlattening) && cfg.InvFlattening > 250 && cfg.InvFlattening < 350 &&
+            IsFinite(cfg.CentralMeridianDeg) && cfg.CentralMeridianDeg >= -180 && cfg.CentralMeridianDeg <= 180 &&
+            IsFinite(cfg.ScaleFactor) && cfg.ScaleFactor > 0 &&
+            new[] { cfg.FalseEasting, cfg.FalseNorthing, cfg.DxNorth, cfg.DyEast,
+                cfg.RotationSec, cfg.PlanScaleK, cfg.HeightConstA }.All(IsFinite) &&
+            cfg.PlanScaleK > 0;
+
+        // Migration is deliberately limited to the exact previous built-in defaults.
+        // Any user-edited profile is preserved untouched.
+        private static bool IsLegacyDefaultMskVladikProfile(MskVladivostokParams cfg) =>
+            Math.Abs(cfg.SemiMajorAxisA - 6378245.0) < 1e-9 &&
+            Math.Abs(cfg.InvFlattening - 298.3) < 1e-9 &&
+            Math.Abs(cfg.CentralMeridianDeg - (130.0 + 43.0 / 60.0)) < 1e-12 &&
+            Math.Abs(cfg.ScaleFactor - 1.0) < 1e-12 &&
+            Math.Abs(cfg.FalseEasting - 1300000.0) < 1e-9 &&
+            Math.Abs(cfg.FalseNorthing - (-4416586.44)) < 1e-9 &&
+            Math.Abs(cfg.DxNorth - (-295814.380077543)) < 1e-9 &&
+            Math.Abs(cfg.DyEast - (-1373942.92135787)) < 1e-9 &&
+            Math.Abs(cfg.RotationSec - (52.0 * 60.0 + 38.87812)) < 1e-9 &&
+            Math.Abs(cfg.PlanScaleK - 0.999865498611512) < 1e-12 &&
+            Math.Abs(cfg.HeightConstA - 26.8036678800253) < 1e-9;
+
+        private static void ApplyVerifiedMskVladikControllerParameters(MskVladivostokParams cfg)
+        {
+            cfg.ProfileName = "МСК ВладивостокТочно";
+            cfg.SemiMajorAxisA = 6378245.0;
+            cfg.InvFlattening = 298.3;
+            cfg.CentralMeridianDeg = 130.0 + 43.0 / 60.0;
+            cfg.ScaleFactor = 1.0;
+            cfg.FalseEasting = 1300000.0;
+            cfg.FalseNorthing = -4416586.44;
+            cfg.DxNorth = -295819.208562371;
+            cfg.DyEast = -1373948.08218182;
+            cfg.RotationSec = 52.0 * 60.0 + 38.38231;
+            cfg.PlanScaleK = 0.999869774474568;
+            cfg.HeightConstA = 26.8007689519596;
+        }
+
+        private static void PreserveInvalidProfile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    string backup = path + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+                    File.Copy(path, backup, overwrite: false);
+                }
+            }
+            catch { }
+        }
+
         public static Msk25VladivostokPrinVlvsParams LoadOrCreateMskParams()
         {
-            // Всегда используем эталонные геодезические параметры контроллера PRIN-VLVS
-            var cfg = new Msk25VladivostokPrinVlvsParams();
-            SaveMskParams(cfg);
-            return cfg;
+            try
+            {
+                if (File.Exists(MskConfigPath))
+                {
+                    var existing = JsonSerializer.Deserialize<Msk25VladivostokPrinVlvsParams>(
+                        File.ReadAllText(MskConfigPath, Encoding.UTF8));
+                    if (IsValidMsk25Profile(existing))
+                        return existing!;
+                    PreserveInvalidProfile(MskConfigPath);
+                }
+            }
+            catch { PreserveInvalidProfile(MskConfigPath); }
+
+            // Дефолты записываются только при отсутствии пригодного профиля.
+            var defaults = new Msk25VladivostokPrinVlvsParams();
+            SaveMskParams(defaults);
+            return defaults;
+        }
+
+        public static MskVladivostokParams LoadOrCreateMskVladikParams()
+        {
+            try
+            {
+                if (File.Exists(MskVladikConfigPath))
+                {
+                    var existing = JsonSerializer.Deserialize<MskVladivostokParams>(
+                        File.ReadAllText(MskVladikConfigPath, Encoding.UTF8));
+                    if (IsValidMskVladikProfile(existing))
+                    {
+                        if (IsLegacyDefaultMskVladikProfile(existing!))
+                        {
+                            ApplyVerifiedMskVladikControllerParameters(existing!);
+                            SaveMskVladikParams(existing!);
+                        }
+                        return existing!;
+                    }
+                    PreserveInvalidProfile(MskVladikConfigPath);
+                }
+            }
+            catch { PreserveInvalidProfile(MskVladikConfigPath); }
+
+            var defaults = new MskVladivostokParams();
+            SaveMskVladikParams(defaults);
+            return defaults;
         }
 
         public static void SaveMskParams(Msk25VladivostokPrinVlvsParams cfg)
         {
-            try
-            {
-                Directory.CreateDirectory(AppDataFolder);
-                File.WriteAllText(MskConfigPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
-            }
-            catch { }
+            if (!IsValidMsk25Profile(cfg)) throw new ArgumentException("Параметры МСК-25 содержат недопустимые значения.", nameof(cfg));
+            Directory.CreateDirectory(AppDataFolder);
+            File.WriteAllText(MskConfigPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+        }
+
+        public static void SaveMskVladikParams(MskVladivostokParams cfg)
+        {
+            if (!IsValidMskVladikProfile(cfg)) throw new ArgumentException("Параметры МСК Владивосток содержат недопустимые значения.", nameof(cfg));
+            Directory.CreateDirectory(AppDataFolder);
+            File.WriteAllText(MskVladikConfigPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
         }
 
         public static (double ShiftE, double ShiftN) GetCurrentProviderShift()
@@ -536,14 +649,15 @@ namespace ExpertNormCAD.Engines
             var provider = CurrentProvider;
             var baseProvider = BaseProvider(provider);
             var tileStore = new SatelliteTileStore(TileCacheFolder);
-            string providerFolder = tileStore.GetProviderDirectory(provider);
+            string? cacheVariant = GetProviderCacheVariant(provider);
+            string providerFolder = tileStore.GetProviderDirectory(provider, cacheVariant);
             Directory.CreateDirectory(providerFolder);
             // Разделители обязательны: склеенные z/x/y давали коллизии между уровнями
             // (например, z=2,x=11 и z=21,x=1). Старые имена читаем только как fallback.
-            string key = $"{provider}|{z}|{x}|{y}";
+            string key = $"{provider}|{cacheVariant}|{z}|{x}|{y}";
             if (BitmapCache.TryGetValue(key, out var cached) && cached != null) return cached;
 
-            string localPath = tileStore.GetTilePath(provider, z, x, y);
+            string localPath = tileStore.GetTilePath(provider, z, x, y, cacheVariant);
             string legacyPngPath = Path.Combine(providerFolder, $"{z}{x}{y}.png");
             string legacyJpgPath = Path.Combine(providerFolder, $"{z}{x}{y}.jpg");
             // Старый формат имени неоднозначен на z>=10; не читаем его там,
@@ -593,7 +707,7 @@ namespace ExpertNormCAD.Engines
                         {
                             using (var img = SKImage.FromBitmap(bmp))
                             using (var data = img.Encode(SKEncodedImageFormat.Png, 92))
-                                await tileStore.SaveTileAsync(provider, z, x, y, data.ToArray());
+                                await tileStore.SaveTileAsync(provider, z, x, y, data.ToArray(), cacheVariant: cacheVariant);
 
                             BitmapCache[key] = bmp;
                             LastSatelliteStatus = $"ОК (z={z})";
@@ -621,6 +735,96 @@ namespace ExpertNormCAD.Engines
         /// В отличие от GetSatelliteTile, метод не зависит от текущей области просмотра окна.
         /// Результат и манифест сохраняются отдельно для выбранного провайдера и уровня.
         /// </summary>
+        /// <summary>
+        /// Асинхронно получает один тайл для передачи в соседний модуль.
+        /// Возвращает отдельную копию bitmap: вызывающий код может безопасно Dispose().
+        /// </summary>
+        public static async Task<SKBitmap?> GetSatelliteTileAsync(int z, int x, int y)
+        {
+            var provider = CurrentProvider;
+            var baseProvider = BaseProvider(provider);
+            var tileStore = new SatelliteTileStore(TileCacheFolder);
+            string? cacheVariant = GetProviderCacheVariant(provider);
+            string key = $"{provider}|{cacheVariant}|{z}|{x}|{y}";
+            string localPath = tileStore.GetTilePath(provider, z, x, y, cacheVariant);
+
+            if (BitmapCache.TryGetValue(key, out var cached) && cached != null)
+                return cached.Copy();
+
+            if (!PendingTiles.TryAdd(key, true))
+            {
+                for (int attempt = 0; attempt < 120; attempt++)
+                {
+                    await Task.Delay(100);
+                    if (BitmapCache.TryGetValue(key, out cached) && cached != null)
+                        return cached.Copy();
+                    if (!PendingTiles.ContainsKey(key)) break;
+                }
+
+                if (File.Exists(localPath))
+                {
+                    var fromDisk = SKBitmap.Decode(localPath);
+                    if (fromDisk != null)
+                    {
+                        BitmapCache[key] = fromDisk;
+                        return fromDisk.Copy();
+                    }
+                }
+                return null;
+            }
+
+            try
+            {
+                if (File.Exists(localPath))
+                {
+                    var fromDisk = SKBitmap.Decode(localPath);
+                    if (fromDisk != null)
+                    {
+                        BitmapCache[key] = fromDisk;
+                        return fromDisk.Copy();
+                    }
+                }
+
+                byte[]? bytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y), baseProvider);
+                var bitmap = bytes != null ? SKBitmap.Decode(bytes) : null;
+                if (bitmap == null) return null;
+
+                if (IsHybridProvider(provider))
+                {
+                    byte[]? labelBytes = await FetchTileBytesAsync(BuildTileUrl(provider, z, x, y, true), baseProvider);
+                    using var labels = labelBytes != null ? SKBitmap.Decode(labelBytes) : null;
+                    if (labels != null)
+                    {
+                        var merged = new SKBitmap(bitmap.Width, bitmap.Height);
+                        using (var canvas = new SKCanvas(merged))
+                        {
+                            canvas.DrawBitmap(bitmap, 0, 0);
+                            canvas.DrawBitmap(labels, new SKRect(0, 0, bitmap.Width, bitmap.Height));
+                        }
+                        bitmap.Dispose();
+                        bitmap = merged;
+                    }
+                }
+
+                using (var image = SKImage.FromBitmap(bitmap))
+                using (var encoded = image.Encode(SKEncodedImageFormat.Png, 92))
+                    await tileStore.SaveTileAsync(provider, z, x, y, encoded.ToArray(), cacheVariant: cacheVariant);
+
+                BitmapCache[key] = bitmap;
+                LastSatelliteStatus = $"ОК (z={z})";
+                return bitmap.Copy();
+            }
+            catch (Exception ex)
+            {
+                LastSatelliteStatus = ex.Message;
+                return null;
+            }
+            finally
+            {
+                PendingTiles.TryRemove(key, out _);
+            }
+        }
+
         public static async Task<SatelliteRegionDownloadResult> DownloadSatelliteRegionAsync(
             double minLat, double minLon, double maxLat, double maxLon, int zoom,
             IProgress<SatelliteRegionDownloadProgress>? progress = null,
@@ -650,9 +854,10 @@ namespace ExpertNormCAD.Engines
             int total = checked((int)totalLong);
 
             var tileStore = new SatelliteTileStore(TileCacheFolder);
-            string providerFolder = tileStore.GetZoomDirectory(provider, zoom);
+            string? cacheVariant = GetProviderCacheVariant(provider);
+            string providerFolder = tileStore.GetZoomDirectory(provider, zoom, cacheVariant);
             Directory.CreateDirectory(providerFolder);
-            string manifestPath = tileStore.GetRegionManifestPath(provider, zoom, x0, y0, x1, y1);
+            string manifestPath = tileStore.GetRegionManifestPath(provider, zoom, x0, y0, x1, y1, cacheVariant);
             Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
 
             int completed = 0, available = 0, failed = 0;
@@ -671,7 +876,7 @@ namespace ExpertNormCAD.Engines
                         try
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            string path = tileStore.GetTilePath(provider, zoom, tx, ty);
+                            string path = tileStore.GetTilePath(provider, zoom, tx, ty, cacheVariant);
                             bool ok = false;
 
                             if (File.Exists(path))
@@ -706,7 +911,7 @@ namespace ExpertNormCAD.Engines
 
                                         using var image = SKImage.FromBitmap(output);
                                         using var data = image.Encode(SKEncodedImageFormat.Png, 92);
-                                        await tileStore.SaveTileAsync(provider, zoom, tx, ty, data.ToArray(), cancellationToken);
+                                        await tileStore.SaveTileAsync(provider, zoom, tx, ty, data.ToArray(), cancellationToken, cacheVariant);
                                         ok = true;
                                     }
                                     finally { merged?.Dispose(); }
@@ -781,10 +986,11 @@ namespace ExpertNormCAD.Engines
 
             var bitmaps = new Dictionary<string, SKBitmap>(StringComparer.Ordinal);
             var tileStore = new SatelliteTileStore(TileCacheFolder);
+            string? cacheVariant = GetProviderCacheVariant(provider);
             int cachedTilesUsed = 0, liveTilesUsed = 0, cachedTilesRejected = 0;
             async Task<SKBitmap?> GetProbeTileAsync(int zoom, int x, int y)
             {
-                string key = $"{provider}|{zoom}|{x}|{y}";
+                string key = $"{provider}|{cacheVariant}|{zoom}|{x}|{y}";
                 if (bitmaps.TryGetValue(key, out var cached)) return cached;
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -792,7 +998,7 @@ namespace ExpertNormCAD.Engines
                 // Это проверяет реальный локальный кэш, а не только свежий ответ сервера.
                 if (zoom <= 23)
                 {
-                    string cachedPath = tileStore.GetTilePath(provider, zoom, x, y);
+                    string cachedPath = tileStore.GetTilePath(provider, zoom, x, y, cacheVariant);
                     if (File.Exists(cachedPath))
                     {
                         var cachedBitmap = SKBitmap.Decode(cachedPath);
@@ -977,6 +1183,7 @@ namespace ExpertNormCAD.Engines
                 return new CachedSatelliteRasterResult(null, 0, 0, 0, 0, "Некорректная область для спутниковой векторизации.");
 
             var provider = CurrentProvider;
+            string? cacheVariant = GetProviderCacheVariant(provider);
             var store = new SatelliteTileStore(TileCacheFolder);
             var boundarySamples = new List<(double E, double N)>();
             const int edgeSamples = 8;
@@ -1039,8 +1246,8 @@ namespace ExpertNormCAD.Engines
                 {
                     for (int y = y0; y <= y1; y++)
                     {
-                        string path = store.GetTilePath(provider, zoom, x, y);
-                        if (!store.IsValidTile(provider, zoom, x, y) ||
+                        string path = store.GetTilePath(provider, zoom, x, y, cacheVariant);
+                        if (!store.IsValidTile(provider, zoom, x, y, cacheVariant) ||
                             !IsUsableSatelliteTile(path, out _))
                         {
                             missing++;
@@ -1081,7 +1288,7 @@ namespace ExpertNormCAD.Engines
                     {
                         for (int y = y0; y <= y1; y++)
                         {
-                            string path = store.GetTilePath(provider, zoom, x, y);
+                            string path = store.GetTilePath(provider, zoom, x, y, cacheVariant);
                             using var tile = SKBitmap.Decode(path);
                             if (tile == null) throw new InvalidDataException($"Тайл Z{zoom}/{x}/{y} повреждён во время сборки.");
 
@@ -1144,6 +1351,14 @@ namespace ExpertNormCAD.Engines
         private static bool IsHybridProvider(SatelliteProvider p) =>
             p == SatelliteProvider.YandexHybrid || p == SatelliteProvider.GoogleHybrid;
 
+        private static string? GetProviderCacheVariant(SatelliteProvider provider)
+        {
+            if (provider != SatelliteProvider.PlanetaryComputer) return null;
+            string template = AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(template)) return null;
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(template)))[..12];
+        }
+
         private static SatelliteProvider BaseProvider(SatelliteProvider p) => p switch
         {
             SatelliteProvider.YandexHybrid => SatelliteProvider.YandexSatellite,
@@ -1156,8 +1371,19 @@ namespace ExpertNormCAD.Engines
             int serverIdx = Math.Abs(x + y) % 4;
             provider = BaseProvider(provider);
 
+            var adaptedUrl = SatelliteProviderAdapters.TryBuildTileUrl(
+                provider, z, x, y,
+                AppSettingsManager.Current.CustomSatelliteUrlTemplate,
+                AppSettingsManager.Current.SatelliteApiKey,
+                AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate);
+            if (!string.IsNullOrWhiteSpace(adaptedUrl)) return adaptedUrl;
+
             return provider switch
             {
+                SatelliteProvider.MapTilerSatellite => adaptedUrl ?? string.Empty,
+                SatelliteProvider.PlanetaryComputer => adaptedUrl ?? string.Empty,
+                SatelliteProvider.CustomXYZ => adaptedUrl ?? string.Empty,
+
                 // У Яндекса публичный слой подписей недоступен: запрос l=skl возвращает ту же
                 // картинку, что и спутник. Поэтому подписи для гибрида берём со слоя ArcGIS.
                 SatelliteProvider.YandexSatellite => labelsLayer
@@ -1327,11 +1553,15 @@ namespace ExpertNormCAD.Engines
             }
             return quadKey.ToString();
         }
-        public static (double Lat, double Lon) MskVladivostokToWgs84(double xOrE, double yOrN)
+        /// <summary>
+        /// Controller axis order is explicit: X is Northing and Y is Easting.
+        /// Never infer axis order from coordinate magnitudes.
+        /// </summary>
+        public static (double Lat, double Lon) MskVladivostokToWgs84(double xNorth, double yEast)
         {
             var p = MskVladik;
-            double locN = xOrE > yOrN ? xOrE : yOrN;
-            double locE = xOrE > yOrN ? yOrN : xOrE;
+            double locN = xNorth;
+            double locE = yEast;
             double rotRad = -(p.RotationSec / 206264.806247);
             double dN = (locN - p.DxNorth) / p.PlanScaleK;
             double dE = (locE - p.DyEast) / p.PlanScaleK;
@@ -1367,10 +1597,30 @@ namespace ExpertNormCAD.Engines
             + (5.0 - 2.0 * c1 + 28.0 * t1 - 3.0 * c1 * c1 + 8.0 * ePrime2 + 24.0 * t1 * t1) * Math.Pow(d, 5) / 120.0) / cosPhi1;
             return (latRad * 180.0 / Math.PI, lonRad * 180.0 / Math.PI);
         }
-        public static (double CadX, double CadY) MskVladivostokToMsk25(double xOrE, double yOrN)
+        public static (double CadX, double CadY) MskVladivostokToMsk25(double xNorth, double yEast)
         {
-            var (lat, lon) = MskVladivostokToWgs84(xOrE, yOrN);
+            var (lat, lon) = MskVladivostokToWgs84(xNorth, yEast);
             return Wgs84ToMsk25(lat, lon);
+        }
+
+        /// <summary>
+        /// Empirical local transformation fitted from 1,212 corresponding point entities
+        /// and 3,635 matching text insertions in the Borisенко 48 DXF pair.
+        /// Input/output axes are DXF X=Easting, Y=Northing; units are metres.
+        /// This is the dedicated tablet transition МСК Владивосток -> МСК-25 (zone 1).
+        /// Do not route tablet coordinates through the generic geodetic controller profile.
+        /// </summary>
+        public static (double CadX, double CadY) MskVladivostokToMsk25ForGeodesy(double xOrE, double yOrN)
+        {
+            const double a11 = 1.000007118957445;
+            const double a12 = -0.01530449104495801;
+            const double a21 = 0.01530446745877805;
+            const double a22 = 1.000006649913921;
+            const double tx = 1369348.770478532;
+            const double ty = 316915.6743814672;
+            double east25 = a11 * xOrE + a12 * yOrN + tx;
+            double north25 = a21 * xOrE + a22 * yOrN + ty;
+            return (east25, north25);
         }
         public static (double Lat, double Lon) Msk25ToWgs84(double eastCad, double northCad) =>
             Msk25ToWgs84Core(eastCad, northCad, applyDisplayShifts: true);
@@ -1537,13 +1787,15 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 }
             }
 
-            // 2. Если ортофото нет — берём пиксель из спутниковых тайлов с учётом сдвига провайдера
-            var (shiftE, shiftN) = GetCurrentProviderShift();
-            var (lat, lon) = Msk25ToWgs84(cadX - shiftE, cadY - shiftN);
+            // 2. Если ортофото нет — берём пиксель из спутниковых тайлов.
+            // Msk25ToWgs84 сам применяет пользовательский и провайдерский сдвиги.
+            // Повторное вычитание сдвига здесь смещало выборку спутникового пикселя дважды.
+            var (lat, lon) = Msk25ToWgs84(cadX, cadY);
             if (double.IsNaN(lat) || lat < -85 || lat > 85) return null;
 
             var tileStore = new SatelliteTileStore(TileCacheFolder);
-            string providerFolder = tileStore.GetProviderDirectory(CurrentProvider);
+            string? cacheVariant = GetProviderCacheVariant(CurrentProvider);
+            string providerFolder = tileStore.GetProviderDirectory(CurrentProvider, cacheVariant);
             if (!Directory.Exists(providerFolder)) return null;
 
             // Ищем наиболее детальный доступный тайл в памяти или на диске (от z=21 до z=14)
@@ -1553,7 +1805,7 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 int tx = (int)Math.Floor(txF);
                 int ty = (int)Math.Floor(tyF);
 
-                string key = $"{CurrentProvider}|{z}|{tx}|{ty}";
+                string key = $"{CurrentProvider}|{cacheVariant}|{z}|{tx}|{ty}";
                 SKBitmap? tileBmp = null;
 
                 if (BitmapCache.TryGetValue(key, out var cached) && cached != null)
@@ -1562,7 +1814,7 @@ public static SKColor? SampleTerrainColorAtMsk25(double cadX, double cadY, IEnum
                 }
                 else
                 {
-                    string localPath = tileStore.GetTilePath(CurrentProvider, z, tx, ty);
+                    string localPath = tileStore.GetTilePath(CurrentProvider, z, tx, ty, cacheVariant);
                     string legacyPngPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.png");
                     string legacyJpgPath = Path.Combine(providerFolder, $"{z}{tx}{ty}.jpg");
                     string cachedPath = File.Exists(localPath) ? localPath :

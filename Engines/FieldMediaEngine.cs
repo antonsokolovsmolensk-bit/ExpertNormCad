@@ -21,6 +21,8 @@ namespace ExpertNormCAD.Engines
         public string SurveyTitle { get; set; } = string.Empty;
         public double Lat { get; set; }
         public double Lon { get; set; }
+        // Старые записи каталога содержали только кадры с GPS, поэтому true — безопасное значение по умолчанию.
+        public bool HasCoordinates { get; set; } = true;
         public double MskX { get; set; }
         public double MskY { get; set; }
         public double AltitudeM { get; set; }
@@ -35,7 +37,14 @@ namespace ExpertNormCAD.Engines
         public DateTime SurveyTime { get; set; }
         public string FolderPath { get; set; } = string.Empty;
         public List<string> DxfFiles { get; set; } = new();
+        public List<string> TabletFiles { get; set; } = new(); // DWG/DXF/MIF/TAB для пространственного индекса планшетов
         public List<string> VideoFiles { get; set; } = new();
+        // Исходные журналы и GNSS-данные полёта (DJI TXT, GeoScan UBX/JPS/TPS, RINEX OBS/NAV и др.).
+        public List<string> FlightDataFiles { get; set; } = new();
+        public bool FlightFilesIndexed { get; set; }
+        // Версионируем обнаружение исходных CAD-съёмок отдельно от полётных файлов.
+        // Старые JSON-записи без этого флага однократно перечитываются, чтобы добавить DWG.
+        public bool CadFilesIndexed { get; set; }
         public int DronePhotosCount { get; set; }
         public int GroundPhotosCount { get; set; }
         public double CenterE { get; set; }
@@ -53,7 +62,12 @@ namespace ExpertNormCAD.Engines
             return !ExcludedMediaFolders.Contains(dir);
         }
 
-        public static List<FieldMediaItem> LoadedMedia { get; } = new();
+        // Коллекции заменяются целиком после фонового сканирования: UI/отрисовка
+        // продолжает читать предыдущий неизменяемый снимок, а не список в процессе Clear/Add.
+        public static List<FieldMediaItem> LoadedMedia { get; private set; } = new();
+        // Фото без GPS доступны для ручной расстановки по треку, но не рисуются как точки (0,0).
+        public static List<FieldMediaItem> LoadedUnlocatedMedia { get; private set; } = new();
+        public static IEnumerable<FieldMediaItem> AllLoadedMedia => LoadedMedia.Concat(LoadedUnlocatedMedia);
 
         /// <summary>Путь к текущему выбранному/открытому кадру (подсвечивается красным на плане).</summary>
         public static string? ActiveSelectedMediaPath { get; set; }
@@ -68,8 +82,8 @@ namespace ExpertNormCAD.Engines
                 ? capturedAtUtc.Value.ToLocalTime().Date
                 : null;
         }
-        public static List<FieldMediaItem> LoadedWellVideos { get; } = new();
-        public static List<SurveySessionRecord> DatabaseSessions { get; } = new();
+        public static List<FieldMediaItem> LoadedWellVideos { get; private set; } = new();
+        public static List<SurveySessionRecord> DatabaseSessions { get; private set; } = new();
         public static (double ShiftE, double ShiftN) GpsOffsetMsk25
         {
             get => (GeoAndRasterEngine.MskParams.FieldMediaShiftE, GeoAndRasterEngine.MskParams.FieldMediaShiftN);
@@ -163,6 +177,7 @@ namespace ExpertNormCAD.Engines
                     {
                         // Ждём до 15 сек, пока прекратится активная запись/копирование файлов в папке
                         WaitUntilFolderWriteStabilizes(_lastWatcherFolder, 15000);
+                        if (CancelScanRequested) return;
                         int count = AutoScanAllDrivesAndMatchProject(project, forceFullRescan: false);
                         if (count > 0) onUpdated?.Invoke();
                     }
@@ -182,7 +197,7 @@ namespace ExpertNormCAD.Engines
             long prevBytes = -1;
             int prevCount = -1;
 
-            while (sw.ElapsedMilliseconds < maxWaitMs)
+            while (sw.ElapsedMilliseconds < maxWaitMs && !CancelScanRequested)
             {
                 var files = Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly).ToList();
                 long curBytes = 0;
@@ -202,20 +217,75 @@ namespace ExpertNormCAD.Engines
 
         /// <summary>1 — сканирование уже идёт (защита от наложения проходов друг на друга).</summary>
         private static int _mediaScanInProgress;
+        private static readonly object _prefetchedIndexSync = new();
+        private static (List<SurveySessionRecord> Sessions, List<FieldMediaItem> Media, DateTime LastScanUtc)? _prefetchedIndex;
+
+        private static (List<SurveySessionRecord> Sessions, List<FieldMediaItem> Media, DateTime LastScanUtc) TakeUnifiedIndexForScan()
+        {
+            lock (_prefetchedIndexSync)
+            {
+                if (_prefetchedIndex.HasValue)
+                {
+                    var cached = _prefetchedIndex.Value;
+                    _prefetchedIndex = null;
+                    return cached;
+                }
+            }
+
+            return LoadUnifiedIndex();
+        }
 
         public static int AutoScanAllDrivesAndMatchProject(
             UnifiedProjectModel project,
             bool forceFullRescan = false,
-            IProgress<(int Done, int Total, string FileName)>? progress = null)
+            IProgress<(int Done, int Total, string FileName)>? progress = null,
+            bool preserveCancellation = false)
         {
             // Если проход уже идёт — не запускаем второй: отдаём то, что уже загружено из индекса.
             // Иначе два сканирования конкурируют за диски и загрузка «уже имеющегося» стопорится.
             if (System.Threading.Interlocked.CompareExchange(ref _mediaScanInProgress, 1, 0) != 0)
+                return LoadedMedia.Count + LoadedUnlocatedMedia.Count + LoadedWellVideos.Count;
+
+            try
+            {
+            if (!preserveCancellation)
+                CancelScanRequested = false;
+            if (CancelScanRequested)
                 return LoadedMedia.Count + LoadedWellVideos.Count;
 
-            CancelScanRequested = false;
-            var (sessions, catalog, lastScanUtc) = LoadUnifiedIndex();
+            var (sessions, catalog, lastScanUtc) = TakeUnifiedIndexForScan();
+            // Однократная очистка старого глобального каталога: no-GPS файлы не должны
+            // оставаться в общем индексе. Они доступны только при ручном открытии папки
+            // в отдельном модуле GroundMedia/GoPro.
+            int removedNoGps = catalog.RemoveAll(item =>
+                item == null || !item.HasCoordinates ||
+                !double.IsFinite(item.Lat) || !double.IsFinite(item.Lon) ||
+                Math.Abs(item.Lat) < 0.1 || Math.Abs(item.Lon) < 0.1);
+            if (removedNoGps > 0)
+            {
+                try
+                {
+                    SaveUnifiedIndex(sessions, catalog, lastScanUtc);
+                    SessionBlackBoxLogger.Log("Медиа", $"Из общего GPS-индекса удалено старых записей без координат: {removedNoGps}.");
+                }
+                catch { }
+            }
             DateTime scanStartUtc = DateTime.UtcNow;
+
+            // Записываем фактический корень и состояние обоих файлов индекса:
+            // это позволяет отличить потерю каталога от запуска другой portable-копии с другим app_settings.json.
+            try
+            {
+                string indexRoot = GetUnifiedDatabaseRoot();
+                string sessionsPath = Path.Combine(indexRoot, "unified_surveys_sessions.json");
+                string mediaPath = Path.Combine(indexRoot, "field_media_catalog.json");
+                long sessionsBytes = File.Exists(sessionsPath) ? new FileInfo(sessionsPath).Length : 0;
+                long mediaBytes = File.Exists(mediaPath) ? new FileInfo(mediaPath).Length : 0;
+                SessionBlackBoxLogger.Log("Медиа",
+                    $"Корень единой базы: {indexRoot}; sessions={sessions.Count} ({sessionsBytes:N0} байт); " +
+                    $"media={catalog.Count} ({mediaBytes:N0} байт); lastScanUtc={lastScanUtc:O}.");
+            }
+            catch { }
 
             // Предыдущая метка сканирования: промежуточные сохранения не должны её обнулять,
             // иначе каждый запуск снова пересканирует все папки и файлы с нуля
@@ -278,6 +348,45 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            // Явно настроенные корни всегда проверяются напрямую. На системном диске C:\\
+            // общий обход ограничен пользовательскими папками, поэтому корень планшетов
+            // или базы съёмок вне профиля пользователя иначе мог бы никогда не попасть в индекс.
+            var configuredRoots = new[]
+            {
+                AppSettingsManager.Current.AdminTabletsRootFolder,
+                AppSettingsManager.Current.FieldMediaRootFolder
+            }.Concat(project.LoadedFolderPaths ?? new List<string>())
+             .Where(path => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+             .Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var configuredRoot in configuredRoots)
+            {
+                if (CancelScanRequested) break;
+                string normalizedConfiguredRoot;
+                try { normalizedConfiguredRoot = Path.GetFullPath(configuredRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+                catch { normalizedConfiguredRoot = configuredRoot; }
+                bool rootAlreadyIndexed = sessions.Any(session =>
+                {
+                    try
+                    {
+                        string folder = Path.GetFullPath(session.FolderPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        return folder.Equals(normalizedConfiguredRoot, StringComparison.OrdinalIgnoreCase) ||
+                               folder.StartsWith(normalizedConfiguredRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                               folder.StartsWith(normalizedConfiguredRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch { return false; }
+                });
+                // Новоназначенный корень сканируем полностью один раз, даже если его
+                // содержимое старше глобальной отметки lastScanUtc.
+                CollectSurveyFoldersSafe(configuredRoot, foundFolders, 0,
+                    rootAlreadyIndexed ? lastScanUtc : DateTime.MinValue);
+            }
+
+            // Миграция уже известных сессий к новому инвентарю flight-файлов:
+            // старые папки могли не изменяться после прошлого сканирования, поэтому
+            // добавляем их в очередь один раз независимо от lastScanUtc.
+            foreach (var session in sessions.Where(s => !s.FlightFilesIndexed && Directory.Exists(s.FolderPath)))
+                foundFolders.Add(session.FolderPath);
+
             try
             {
                 string sourceNote = foundFolders.Count > 0
@@ -320,20 +429,33 @@ namespace ExpertNormCAD.Engines
                     var knownSession = sessions.FirstOrDefault(s =>
                         s.FolderPath.Equals(dir, StringComparison.OrdinalIgnoreCase));
 
-                    if (!forceFullRescan && knownSession != null && knownSession.SurveyTime == dirInfo.LastWriteTime)
+                    if (!forceFullRescan && knownSession != null &&
+                        knownSession.SurveyTime == dirInfo.LastWriteTime &&
+                        knownSession.FlightFilesIndexed && knownSession.CadFilesIndexed)
                         continue;
 
                     // Один проход по папке вместо трёх: длина берётся из записи каталога (без лишних stat-вызовов)
                     List<string> dxfs = new();
+                    List<string> tabletFiles = new();
                     List<string> videos = new();
                     List<string> jpgs = new();
+                    List<string> flightDataFiles = new();
 
                     foreach (var fi in dirInfo.EnumerateFiles("*.*", SearchOption.TopDirectoryOnly))
                     {
                         string ext = fi.Extension.ToLowerInvariant();
-                        if (ext == ".dxf") { dxfs.Add(fi.FullName); continue; }
+                        if (ext is ".dxf" or ".dwg")
+                        {
+                            // Исходные материалы съёмок должны попадать в пространственный
+                            // архивный поиск и для DXF, и для DWG.
+                            dxfs.Add(fi.FullName);
+                            tabletFiles.Add(fi.FullName);
+                            continue;
+                        }
+                        if (ext is ".mif" or ".tab") { tabletFiles.Add(fi.FullName); continue; }
                         if ((ext is ".mp4" or ".360" or ".insv") && fi.Length > 5_000_000) { videos.Add(fi.FullName); continue; }
-                        if ((ext is ".jpg" or ".jpeg" or ".insp") && fi.Length > 250_000) jpgs.Add(fi.FullName);
+                        if ((ext is ".jpg" or ".jpeg" or ".insp") && fi.Length > 250_000) { jpgs.Add(fi.FullName); continue; }
+                        if (LooksLikeFlightDataFile(fi.FullName)) flightDataFiles.Add(fi.FullName);
                     }
 
                     allMediaFiles.AddRange(jpgs);
@@ -348,9 +470,13 @@ namespace ExpertNormCAD.Engines
                         SurveyTime = dirInfo.LastWriteTime,
                         FolderPath = dir,
                         DxfFiles = dxfs,
+                        TabletFiles = tabletFiles,
                         VideoFiles = videos,
-                        DronePhotosCount = jpgs.Count(f => f.Contains("полет", StringComparison.OrdinalIgnoreCase) || f.Contains("полёт", StringComparison.OrdinalIgnoreCase) || f.Contains("dji", StringComparison.OrdinalIgnoreCase)),
-                        GroundPhotosCount = jpgs.Count(f => !f.Contains("полет", StringComparison.OrdinalIgnoreCase) && !f.Contains("полёт", StringComparison.OrdinalIgnoreCase) && !f.Contains("dji", StringComparison.OrdinalIgnoreCase))
+                        FlightDataFiles = flightDataFiles,
+                        FlightFilesIndexed = true,
+                        CadFilesIndexed = true,
+                        DronePhotosCount = jpgs.Count(IsLikelyUavPath),
+                        GroundPhotosCount = jpgs.Count(f => !IsLikelyUavPath(f))
                     });
                 }
 
@@ -377,9 +503,29 @@ namespace ExpertNormCAD.Engines
                     string extLow = Path.GetExtension(file).ToLowerInvariant();
                     bool isVid = extLow is ".mp4" or ".360" or ".insv";
                     var item = isVid ? ReadVideoGpsMetadata(file) : ReadExifGeoMetadata(file);
-                    if (item != null)
+                    // Если GPS не лежит в простом ISO-6709 заголовке/хвосте,
+                    // пробуем штатный GPMF parser: GoPro MP4 с GPS-телеметрией должен
+                    // подтвердить свою папку/сессию даже без отдельного GPS JPEG.
+                    if (isVid && item == null)
+                        item = ReadGpmfVideoGpsMetadata(file);
+                    // Глобальный индекс хранит только материалы с собственными GPS-координатами.
+                    // Кадры без GPS пользователь открывает отдельной папкой в GroundMedia/GoPro,
+                    // где они могут получить координаты от GPX/CSV/GPMF-трека по времени.
+                    if (item != null && item.HasCoordinates &&
+                        double.IsFinite(item.MskX) && double.IsFinite(item.MskY) &&
+                        Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
                     {
-                        item.CapturedAt = Directory.GetLastWriteTime(Path.GetDirectoryName(file) ?? file);
+                        try
+                        {
+                            var exifCaptureTime = PhotogrammetryEngine.ReadExifCaptureTime(file);
+                            if (exifCaptureTime != default) item.CapturedAt = exifCaptureTime;
+                        }
+                        catch { }
+                        if (item.CapturedAt == default)
+                        {
+                            try { item.CapturedAt = File.GetLastWriteTime(file); }
+                            catch { item.CapturedAt = Directory.GetLastWriteTime(Path.GetDirectoryName(file) ?? file); }
+                        }
                         bag.Add(item);
                     }
 
@@ -403,11 +549,47 @@ namespace ExpertNormCAD.Engines
                     .ToList();
                 catalog = merged;
                 sessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
-                SaveUnifiedIndex(sessions, catalog, CancelScanRequested ? DateTime.MinValue : scanStartUtc);
+                // При отмене сохраняем частичный результат, но оставляем прежнюю метку сканирования:
+                // следующий запуск продолжит поиск пропущенных/изменённых папок, а не сбросит весь индекс.
+                SaveUnifiedIndex(sessions, catalog, CancelScanRequested ? prevScanUtc : scanStartUtc);
             }
 
-            DatabaseSessions.Clear();
-            DatabaseSessions.AddRange(sessions.OrderByDescending(s => s.SurveyTime));
+            if (CancelScanRequested)
+            {
+                DatabaseSessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
+                try { SessionBlackBoxLogger.Log("Медиа",
+                    $"Поиск остановлен пользователем. Частичный индекс сохранён; GPS-записей в каталоге {catalog.Count}."); } catch { }
+                return LoadedMedia.Count + LoadedWellVideos.Count;
+            }
+
+            return PublishIndexForProject(project, sessions, catalog);
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
+            }
+}
+
+        /// <summary>
+        /// Мгновенно поднимает уже сохранённый индекс для открытого объекта без обхода дисков.
+        /// Используется до фонового инкрементального обновления, чтобы материалы не ждали сканирования.
+        /// </summary>
+        public static int LoadCachedIndexForProject(UnifiedProjectModel project)
+        {
+            if (project == null) return 0;
+            var index = LoadUnifiedIndex();
+            int loaded = PublishIndexForProject(project, index.Sessions, index.Media);
+            lock (_prefetchedIndexSync)
+                _prefetchedIndex = index;
+            return loaded;
+        }
+
+        private static int PublishIndexForProject(
+            UnifiedProjectModel project,
+            List<SurveySessionRecord> sessions,
+            List<FieldMediaItem> catalog)
+        {
+            DatabaseSessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
 
             foreach (var item in catalog)
             {
@@ -417,6 +599,58 @@ namespace ExpertNormCAD.Engines
                     item.MskX = msk.CadX;
                     item.MskY = msk.CadY;
                 }
+            }
+
+            // Группируем GPS-координаты один раз по папкам, а не сканируем весь каталог
+            // заново для каждой сессии (каталог может содержать сотни тысяч кадров).
+            var gpsPointsByFolder = catalog
+                .Where(item => item.HasCoordinates &&
+                    double.IsFinite(item.MskX) && double.IsFinite(item.MskY) &&
+                    Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
+                .GroupBy(item => (Path.GetDirectoryName(item.FilePath) ?? string.Empty)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.Select(item => (E: item.MskX, N: item.MskY)).ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            bool sessionCentersChanged = false;
+            foreach (var session in sessions)
+            {
+                string folderKey = (session.FolderPath ?? string.Empty)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.IsNullOrWhiteSpace(folderKey) ||
+                    !gpsPointsByFolder.TryGetValue(folderKey, out var sessionPoints) ||
+                    sessionPoints.Count == 0)
+                    continue;
+
+                var eastings = sessionPoints.Select(p => p.E).OrderBy(e => e).ToList();
+                var northings = sessionPoints.Select(p => p.N).OrderBy(n => n).ToList();
+                double centerE = eastings[eastings.Count / 2];
+                double centerN = northings[northings.Count / 2];
+                if (Math.Abs(session.CenterE - centerE) > 0.01 ||
+                    Math.Abs(session.CenterN - centerN) > 0.01)
+                    sessionCentersChanged = true;
+                session.CenterE = centerE;
+                session.CenterN = centerN;
+            }
+
+            // Обновляем публичный список после восстановления центров, чтобы автоподхват
+            // GoPro/полётных сессий видел рассчитанные координаты уже в этом же проходе.
+            DatabaseSessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
+
+            // Однократно мигрируем старые записи с нулевым/устаревшим центром.
+            // Не переписываем большой field_media_catalog.json при каждом открытии проекта.
+            if (sessionCentersChanged)
+            {
+                try
+                {
+                    string sessionsPath = Path.Combine(GetUnifiedDatabaseRoot(), "unified_surveys_sessions.json");
+                    File.WriteAllText(sessionsPath, JsonSerializer.Serialize(sessions,
+                        new JsonSerializerOptions { WriteIndented = true }));
+                }
+                catch { }
             }
 
             // Восстанавливаем координаты, расставленные пользователем по треку или группой (track_snapped_coords.json)
@@ -430,16 +664,18 @@ namespace ExpertNormCAD.Engines
                 try
                 {
                     using var doc = JsonDocument.Parse(File.ReadAllText(snapJson));
-                    var byName = new Dictionary<string, (double MskE, double MskN, double Heading)>(StringComparer.OrdinalIgnoreCase);
+                    var byName = new Dictionary<string, (double MskE, double MskN, double Lat, double Lon, double Heading)>(StringComparer.OrdinalIgnoreCase);
                     foreach (var el in doc.RootElement.EnumerateArray())
                     {
                         string fn = el.TryGetProperty("FileName", out var pFn) ? (pFn.GetString() ?? "") : "";
                         if (string.IsNullOrWhiteSpace(fn)) continue;
                         double me = el.TryGetProperty("MskE", out var pE) ? pE.GetDouble() : 0;
                         double mn = el.TryGetProperty("MskN", out var pN) ? pN.GetDouble() : 0;
+                        double lat = el.TryGetProperty("Lat", out var pLat) && pLat.ValueKind == JsonValueKind.Number ? pLat.GetDouble() : 0;
+                        double lon = el.TryGetProperty("Lon", out var pLon) && pLon.ValueKind == JsonValueKind.Number ? pLon.GetDouble() : 0;
                         double hd = el.TryGetProperty("HeadingDeg", out var pH) ? pH.GetDouble() : 0;
                         if (Math.Abs(me) > 1000 && Math.Abs(mn) > 1000)
-                            byName[fn] = (me, mn, hd);
+                            byName[fn] = (me, mn, lat, lon, hd);
                     }
 
                     foreach (var item in dirGroup)
@@ -448,6 +684,20 @@ namespace ExpertNormCAD.Engines
                         {
                             item.MskX = snapped.MskE - se;
                             item.MskY = snapped.MskN - sn;
+                            // Restore geographic coordinates as well as local MSK coordinates.
+                            // Older sidecars may not contain Lat/Lon; derive them from the saved MSK position.
+                            if (Math.Abs(snapped.Lat) > 0.000001 && Math.Abs(snapped.Lon) > 0.000001)
+                            {
+                                item.Lat = snapped.Lat;
+                                item.Lon = snapped.Lon;
+                            }
+                            else
+                            {
+                                var wgs = GeoAndRasterEngine.Msk25ToWgs84(snapped.MskE, snapped.MskN);
+                                item.Lat = wgs.Lat;
+                                item.Lon = wgs.Lon;
+                            }
+                            item.HasCoordinates = true;
                             item.HeadingDeg = snapped.Heading;
                         }
                     }
@@ -456,48 +706,96 @@ namespace ExpertNormCAD.Engines
             }
 
 
-            LoadedMedia.Clear();
-            LoadedWellVideos.Clear();
-            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 250.0);
+            // Не очищаем опубликованные коллекции в начале фоновой операции.
+            // Новый набор будет собран локально и опубликован одной заменой в конце.
+            var nextLoadedMedia = new List<FieldMediaItem>();
+            var nextLoadedWellVideos = new List<FieldMediaItem>();
+            var nextLoadedUnlocatedMedia = new List<FieldMediaItem>();
+            // One consistent 300 m object buffer is used for GPS media and related document discovery.
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
 
             var candidateItems = new List<FieldMediaItem>();
 
-            if (!hasArea)
+            // Идентификаторы объекта берём из названия проекта, исходных файлов и выбранных папок.
+            // Это используется только для отбора материалов текущего объекта, а не для изменения индекса.
+            static string NormalizeObjectKey(string value) =>
+                new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+            var objectKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddObjectKeys(string value)
             {
-                // В проекте ещё нет геометрии/границы (или открыт пустой проект):
-                // показываем ВСЁ, что есть в индексе, иначе «ничего не появилось».
-                candidateItems.AddRange(catalog);
+                if (string.IsNullOrWhiteSpace(value)) return;
+                string whole = NormalizeObjectKey(Path.GetFileNameWithoutExtension(value));
+                if (whole.Length >= 7 && whole.Any(char.IsLetter))
+                    objectKeys.Add(whole);
+
+                foreach (string token in Regex.Split(Path.GetFileNameWithoutExtension(value).ToLowerInvariant(), @"[^\p{L}\p{N}]+"))
+                {
+                    string key = NormalizeObjectKey(token);
+                    if (key.Length < 6) continue;
+                    if (key is "проект" or "рабочая" or "документы" or "документация" or "комплект" or "чертежи" or "топосъемка" or "топосъёмка")
+                        continue;
+                    int letters = key.Count(char.IsLetter);
+                    int digits = key.Count(char.IsDigit);
+                    if (letters >= 6 || (digits >= 4 && key.Length >= 6))
+                        objectKeys.Add(key);
+                }
             }
-            else
+
+            AddObjectKeys(project.ProjectName);
+            // Не использовать имена произвольных PDF/DOC/XLS/DWG из списка источников
+            // как ключи поиска полевых съёмок: совпадения вроде фамилий/названий посторонних
+            // документов подтягивали чужие папки. Для поиска по имени подходят только имя
+            // самого проекта и папки, которые пользователь явно открыл.
+            foreach (var folder in project.LoadedFolderPaths)
+                AddObjectKeys(Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+
+            bool FolderMatchesProject(string folder)
+            {
+                if (string.IsNullOrWhiteSpace(folder) || objectKeys.Count == 0) return false;
+                string normalizedFolder = NormalizeObjectKey(folder);
+                return objectKeys.Any(key => normalizedFolder.Contains(key, StringComparison.OrdinalIgnoreCase));
+            }
+
+            // Строгая привязка: только GPS-координаты внутри прямоугольника объекта,
+            // расширенного ровно на 300 м с каждой стороны. Имя папки/сессии не заменяет координаты.
+            var matchedSessionFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (hasArea)
             {
                 foreach (var item in catalog)
                 {
+                    if (item == null || !item.HasCoordinates ||
+                        !double.IsFinite(item.MskX) || !double.IsFinite(item.MskY))
+                        continue;
                     double e = item.MskX + GpsOffsetMsk25.ShiftE;
                     double n = item.MskY + GpsOffsetMsk25.ShiftN;
                     if (e < minE || e > maxE || n < minN || n > maxN) continue;
-                    if (project.ProjectBoundaryPolygon.Count >= 3 && !project.IsPointInsideProjectBoundary(e, n, 200.0)) continue;
+                    // Применяется прямоугольник min/max +300 м без дополнительного polygon clipping.
+                    string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(dir)) matchedSessionFolders.Add(dir);
                     candidateItems.Add(item);
                 }
-
-                // Страховка: если фильтр отсёк всё (например, сдвиг фотосъёмки сброшен),
-                // не оставляем пользователя с пустым экраном — грузим весь индекс.
-                if (candidateItems.Count == 0 && catalog.Count > 0)
-                {
-                    candidateItems.AddRange(catalog);
-                    try
-                    {
-                        SessionBlackBoxLogger.Log("Медиа",
-                            $"Фильтр по окну проекта отсёк все материалы ({catalog.Count} в индексе) — загружены все. " +
-                            "Проверьте привязку: 🎯 Привязать по DXF.");
-                    }
-                    catch { }
-                }
+            }
+            if (!hasArea)
+            {
+                try { SessionBlackBoxLogger.Log("Медиа", "Загрузка отменена: у проекта не определена корректная пространственная область."); }
+                catch { }
+            }
+            else if (candidateItems.Count == 0)
+            {
+                try { SessionBlackBoxLogger.Log("Медиа", $"В пределах границ объекта (+300 м) GPS-материалы не найдены; в индексе {catalog.Count}. Глобальный каталог не подставлялся."); }
+                catch { }
             }
 
             try
             {
+                string typeBreakdown = string.Join("; ", candidateItems
+                    .GroupBy(x => string.IsNullOrWhiteSpace(x.MediaType) ? "неизвестно" : x.MediaType,
+                        StringComparer.OrdinalIgnoreCase)
+                    .Select(g => $"{g.Key}: {g.Count()} (GPS {g.Count(x => x.HasCoordinates)}, без GPS {g.Count(x => !x.HasCoordinates)})"));
                 SessionBlackBoxLogger.Log("Медиа",
                     $"Загрузка съёмок: в индексе {catalog.Count}, к показу {candidateItems.Count}, " +
+                    $"без GPS {candidateItems.Count(x => !x.HasCoordinates)}, типы [{typeBreakdown}], " +
                     $"окно проекта {(hasArea ? "есть" : "нет")}, сдвиг ΔE={GpsOffsetMsk25.ShiftE:F2}, ΔN={GpsOffsetMsk25.ShiftN:F2}");
             }
             catch { }
@@ -507,13 +805,17 @@ namespace ExpertNormCAD.Engines
 
             foreach (var item in candidateItems)
             {
-                if (item.MediaType == "ВидеоКолодца") LoadedWellVideos.Add(item);
-                else LoadedMedia.Add(item);
+                if (item.MediaType == "ВидеоКолодца") nextLoadedWellVideos.Add(item);
+                else if (item.HasCoordinates) nextLoadedMedia.Add(item);
+                else nextLoadedUnlocatedMedia.Add(item);
             }
+
+            // Публикуем завершённый снимок без промежуточного состояния Clear/Add.
+            LoadedMedia = nextLoadedMedia;
+            LoadedWellVideos = nextLoadedWellVideos;
+            LoadedUnlocatedMedia = nextLoadedUnlocatedMedia;
             return LoadedMedia.Count + LoadedWellVideos.Count;
-        
-            System.Threading.Interlocked.Exchange(ref _mediaScanInProgress, 0);
-}
+        }
 
         /// <summary>
         /// Автоматически вычисляет и сохраняет системный сдвиг (10..140 м) между бытовым GPS (WGS-84)
@@ -599,29 +901,77 @@ namespace ExpertNormCAD.Engines
                     var (sessions, _, _) = LoadUnifiedIndex();
                     if (sessions.Count > 0)
                     {
-                        DatabaseSessions.Clear();
-                        DatabaseSessions.AddRange(sessions);
+                        // Атомарная замена списка сессий — не модифицируем коллекцию,
+                        // которую в это время могут читать окна и отрисовка.
+                        DatabaseSessions = sessions.ToList();
                     }
                 }
                 catch { }
             }
 
-            return DatabaseSessions
-                .Where(s =>
+            string configuredRoot = AppSettingsManager.Current.AdminTabletsRootFolder ?? string.Empty;
+            string normalizedRoot = string.Empty;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(configuredRoot))
+                    normalizedRoot = Path.GetFullPath(configuredRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch { normalizedRoot = string.Empty; }
+
+            bool IsInsideAdminRoot(string path)
+            {
+                if (string.IsNullOrWhiteSpace(normalizedRoot)) return false;
+                try
                 {
-                    string pathLow = (s.FolderPath ?? string.Empty).ToLowerInvariant();
-                    return pathLow.Contains("планшет") || pathLow.Contains("tablet") ||
-                           pathLow.Contains("мск") || pathLow.Contains("500") ||
-                           pathLow.Contains("2000") || pathLow.Contains("топо") ||
-                           pathLow.Contains("съемк") || pathLow.Contains("съёмк") ||
-                           pathLow.Contains("topo") || pathLow.Contains("survey");
-                })
-                .SelectMany(s => s.DxfFiles ?? new List<string>())
-                .Concat(TabletAndArchiveIndexEngine.ExtractMatchingArchivedTablets(
-                    double.MinValue, double.MaxValue, double.MinValue, double.MaxValue))
+                    string full = Path.GetFullPath(path);
+                    return full.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+                           full.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                           full.StartsWith(normalizedRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                }
+                catch { return false; }
+            }
+
+            bool IsNamedTabletFolder(string path)
+            {
+                string pathLow = (path ?? string.Empty).ToLowerInvariant();
+                return pathLow.Contains("планшет") || pathLow.Contains("tablet") ||
+                       pathLow.Contains("дежур") || pathLow.Contains("мск-влад") ||
+                       pathLow.Contains("msk-vlad") || pathLow.Contains("топооснов");
+            }
+
+            return DatabaseSessions
+                .Where(s => IsInsideAdminRoot(s.FolderPath) || IsNamedTabletFolder(s.FolderPath))
+                .SelectMany(GetIndexedTabletFilesForSession)
+                // Do not unpack the global archive bank here. This method has no project
+                // search window; passing Double.MinValue/MaxValue made every archived DXF
+                // look eligible and injected unrelated sheets into every opened project.
+                // Archive entries must be extracted only by the project-bounded archive path.
                 .Where(File.Exists)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        private static IEnumerable<string> GetIndexedTabletFilesForSession(SurveySessionRecord session)
+        {
+            var saved = (session.TabletFiles ?? new List<string>())
+                .Where(File.Exists)
+                .ToList();
+            if (saved.Count > 0) return saved;
+
+            // Совместимость со старыми индексами, где хранились только DXF:
+            // проверяем уже найденные папки сессий, не запускаем новый обход дисков.
+            if (Directory.Exists(session.FolderPath))
+            {
+                try
+                {
+                    return Directory.EnumerateFiles(session.FolderPath, "*.*", SearchOption.TopDirectoryOnly)
+                        .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".dwg" or ".dxf" or ".mif" or ".tab")
+                        .ToList();
+                }
+                catch { }
+            }
+
+            return session.DxfFiles ?? new List<string>();
         }
 
         /// <summary>
@@ -647,7 +997,14 @@ namespace ExpertNormCAD.Engines
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, marginMeters);
             if (!hasArea) return 0; // Защита: не грузим DXF со всего края, пока не открыт объект
 
-            var existingFiles = new HashSet<string>(project.SourceFiles.Select(f => f.FileName), StringComparer.OrdinalIgnoreCase);
+            static string NormalizeSourcePath(string path)
+            {
+                try { return Path.GetFullPath(path); }
+                catch { return path ?? string.Empty; }
+            }
+            var existingPaths = new HashSet<string>(
+                project.SourceFiles.Select(source => NormalizeSourcePath(source.FilePath)),
+                StringComparer.OrdinalIgnoreCase);
             var candidateDxfs = DatabaseSessions
                 .OrderByDescending(s => s.SurveyTime)
                 .SelectMany(s => s.DxfFiles)
@@ -660,15 +1017,16 @@ namespace ExpertNormCAD.Engines
             var toLoad = new List<string>();
             foreach (var dxfPath in candidateDxfs)
             {
-                string fileName = Path.GetFileName(dxfPath);
-                if (existingFiles.Contains(fileName)) continue;
+                if (CancelScanRequested) break;
+                string normalizedPath = NormalizeSourcePath(dxfPath);
+                if (existingPaths.Contains(normalizedPath)) continue;
                 if (!IsDxfInsideWindow(dxfPath, minE, maxE, minN, maxN)) continue;
 
                 toLoad.Add(dxfPath);
-                existingFiles.Add(fileName);
+                existingPaths.Add(normalizedPath);
             }
 
-            if (toLoad.Count == 0) return 0;
+            if (CancelScanRequested || toLoad.Count == 0) return 0;
 
             // Ограничиваем пачку, чтобы фоновая загрузка не блокировала работу
             const int maxBatch = 80;
@@ -679,24 +1037,127 @@ namespace ExpertNormCAD.Engines
             return toLoad.Count;
         }
 
+        /// <summary>
+        /// Возвращает документы, относящиеся к открытому объекту: документы уже загруженных
+        /// источников плюс документы из пространственно/именем подтверждённых полевых сессий.
+        /// Глобальный обход дисков не выполняется.
+        /// </summary>
+        public static List<string> GetIndexedProjectDocumentFiles(UnifiedProjectModel project)
+        {
+            // Эта панель предназначена только для журналов и исходных GNSS/flight-файлов
+            // подтверждённых полевых сессий. Произвольные PDF/DOC/XLS из комплекта проекта
+            // не являются GPS-данными и не должны попадать сюда по совпадению имени.
+            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (project == null) return result.ToList();
+
+            static bool IsFlightDataExtension(string path)
+            {
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                return ext is ".gpx" or ".csv" or ".kml" or ".kmz" or ".txt" or ".ubx" or ".jps" or
+                    ".tps" or ".obs" or ".nav" or ".pos" or ".dat" or ".log";
+            }
+
+            // Сохраняем только источники, уже явно классифицированные как полётные/GNSS.
+            foreach (var source in project.SourceFiles)
+            {
+                bool flightSource =
+                    source.DetectedDiscipline.Contains("Полёт", StringComparison.OrdinalIgnoreCase) ||
+                    source.DetectedDiscipline.Contains("GNSS", StringComparison.OrdinalIgnoreCase);
+                if (flightSource && IsFlightDataExtension(source.FilePath) && File.Exists(source.FilePath))
+                    result.Add(source.FilePath);
+            }
+
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
+            var mediaFolders = LoadedMedia
+                .Concat(LoadedWellVideos)
+                .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
+                .Select(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var session in DatabaseSessions)
+            {
+                if (string.IsNullOrWhiteSpace(session.FolderPath) || !Directory.Exists(session.FolderPath))
+                    continue;
+
+                bool mediaMatch = mediaFolders.Contains(session.FolderPath);
+                bool spatialMatch = hasArea &&
+                    double.IsFinite(session.CenterE) && double.IsFinite(session.CenterN) &&
+                    Math.Abs(session.CenterE) >= 1000 && Math.Abs(session.CenterN) >= 1000 &&
+                    Math.Abs(session.CenterE) <= 20_000_000 && Math.Abs(session.CenterN) <= 20_000_000 &&
+                    session.CenterE >= minE && session.CenterE <= maxE &&
+                    session.CenterN >= minN && session.CenterN <= maxN;
+                if (!mediaMatch && !spatialMatch) continue;
+
+                foreach (string path in session.FlightDataFiles ?? new List<string>())
+                    if (IsFlightDataExtension(path) && File.Exists(path))
+                        result.Add(path);
+            }
+
+            return result.OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
         private static (bool HasArea, double MinE, double MaxE, double MinN, double MaxN) GetProjectSearchWindow(UnifiedProjectModel project, double margin)
         {
-            var pts = project.ProjectBoundaryPolygon.Count >= 3
-? project.ProjectBoundaryPolygon.ToList()
-: project.CadEntities.SelectMany(e => e.Points).Where(p => Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100).ToList();
-            if (pts.Count == 0) return (false, 0, 0, 0, 0);
-            var sx = pts.Select(p => p.X).OrderBy(x => x).ToList();
-            var sy = pts.Select(p => p.Y).OrderBy(y => y).ToList();
-            double minE = sx.ElementAt((int)(sx.Count * 0.02)) - margin;
-            double maxE = sx.ElementAt(Math.Min(sx.Count - 1, (int)(sx.Count * 0.98))) + margin;
-            double minN = sy.ElementAt((int)(sy.Count * 0.02)) - margin;
-            double maxN = sy.ElementAt(Math.Min(sy.Count - 1, (int)(sy.Count * 0.98))) + margin;
-            return (true, minE, maxE, minN, maxN);
+            // Считаем прямоугольник потоково: на крупных проектах сотни тысяч CAD-сущностей
+            // и миллионы вершин. ToList() для всех точек создавал гигабайты временной памяти
+            // при каждом автоподхвате. Координаты и правило полного bbox при этом не меняются.
+            double minE = double.MaxValue;
+            double maxE = double.MinValue;
+            double minN = double.MaxValue;
+            double maxN = double.MinValue;
+            int validPoints = 0;
+
+            void IncludePoint(double x, double y)
+            {
+                if (!double.IsFinite(x) || !double.IsFinite(y) ||
+                    Math.Abs(x) <= 100 || Math.Abs(y) <= 100 ||
+                    Math.Abs(x) > 20_000_000 || Math.Abs(y) > 20_000_000)
+                    return;
+
+                if (x < minE) minE = x;
+                if (x > maxE) maxE = x;
+                if (y < minN) minN = y;
+                if (y > maxN) maxN = y;
+                validPoints++;
+            }
+
+            if (project.ProjectBoundaryPolygon.Count >= 3)
+            {
+                foreach (var point in project.ProjectBoundaryPolygon)
+                    IncludePoint(point.X, point.Y);
+            }
+            else
+            {
+                foreach (var entity in project.CadEntities)
+                {
+                    if (!entity.IsVisible) continue;
+                    foreach (var point in entity.Points)
+                        IncludePoint(point.X, point.Y);
+                }
+            }
+
+            if (validPoints == 0) return (false, 0, 0, 0, 0);
+
+            // Полный прямоугольник объекта без процентильного отсечения.
+            return (true, minE - margin, maxE + margin, minN - margin, maxN + margin);
         }
+
         private static bool IsDxfInsideWindow(string dxfPath, double minE, double maxE, double minN, double maxN)
         {
             try
             {
+                // DWG is binary and cannot be inspected with File.ReadLines().
+                // Use the CAD reader's geometry bounds so source DWG surveys participate
+                // in the same project-window matching as DXF files.
+                if (Path.GetExtension(dxfPath).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bounds = AdminTabletsEngine.ExtractQuickBoundingBox(dxfPath);
+                    return bounds.HasValue &&
+                           bounds.Value.MaxX >= minE && bounds.Value.MinX <= maxE &&
+                           bounds.Value.MaxY >= minN && bounds.Value.MinY <= maxN;
+                }
+
                 string lastCode = string.Empty;
                 double? lastX = null;
                 int checkedCoords = 0;
@@ -737,6 +1198,36 @@ namespace ExpertNormCAD.Engines
             return false;
         }
 
+        private static bool IsLikelyUavPath(string path)
+        {
+            string low = (path ?? string.Empty).ToLowerInvariant();
+            var tokens = Regex.Split(low, @"[^\p{L}\p{N}]+");
+            return low.Contains("dji") || low.Contains("autel") ||
+                   low.Contains("geoscan") || low.Contains("геоскан") ||
+                   low.Contains("бпла") || low.Contains("uav") || low.Contains("drone") ||
+                   low.Contains("полет") || low.Contains("полёт") ||
+                   tokens.Contains("бла");
+        }
+
+        private static bool LooksLikeFlightDataFile(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            string name = Path.GetFileName(path);
+            string low = path.ToLowerInvariant();
+            if (ext is ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat")
+                return true;
+            if (ext is ".txt" or ".log" or ".csv" or ".gpx" or ".kml" or ".kmz")
+            {
+                return name.Contains("DJIFlightRecord", StringComparison.OrdinalIgnoreCase) ||
+                       low.Contains("geoscan") || low.Contains("геоскан") ||
+                       low.Contains("бпла") || low.Contains("uav") || low.Contains("drone") ||
+                       low.Contains("flight") || low.Contains("полет") || low.Contains("полёт") ||
+                       low.Contains("gnss") || low.Contains("gps") || low.Contains("трек") ||
+                       low.Contains("маршрут") || low.Contains("rover") || low.Contains("base");
+            }
+            return false;
+        }
+
         private static void CollectSurveyFoldersSafe(string root, HashSet<string> result, int depth, DateTime modifiedAfterUtc)
         {
             if (depth > 14 || CancelScanRequested) return;
@@ -763,7 +1254,8 @@ namespace ExpertNormCAD.Engines
                                   f.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) ||
                                   f.EndsWith(".rar", StringComparison.OrdinalIgnoreCase) ||
                                   f.EndsWith(".mif", StringComparison.OrdinalIgnoreCase) ||
-                                  f.EndsWith(".tab", StringComparison.OrdinalIgnoreCase));
+                                  f.EndsWith(".tab", StringComparison.OrdinalIgnoreCase) ||
+                                  LooksLikeFlightDataFile(f));
 
                     if (hasValidSurveyFile)
                     {
@@ -779,6 +1271,42 @@ namespace ExpertNormCAD.Engines
         }
 
 
+
+        private static FieldMediaItem? ReadGpmfVideoGpsMetadata(string videoPath)
+        {
+            try
+            {
+                var track = GroundMediaEngine.ExtractGpmfTrackFromMp4(videoPath);
+                var points = track?.Samples
+                    .Where(s => s != null && double.IsFinite(s.Lat) && double.IsFinite(s.Lon) &&
+                                Math.Abs(s.Lat) > 0.1 && Math.Abs(s.Lon) > 0.1)
+                    .ToList();
+                if (points == null || points.Count == 0) return null;
+
+                double lat = points.Select(p => p.Lat).OrderBy(v => v).ElementAt(points.Count / 2);
+                double lon = points.Select(p => p.Lon).OrderBy(v => v).ElementAt(points.Count / 2);
+                double alt = points.Select(p => p.AltitudeM).OrderBy(v => v).ElementAt(points.Count / 2);
+                double heading = points.Select(p => p.HeadingDeg).OrderBy(v => v).ElementAt(points.Count / 2);
+                var msk = GeoAndRasterEngine.Wgs84ToMsk25(lat, lon);
+                bool isInsta = track!.DeviceKind.Contains("Insta360", StringComparison.OrdinalIgnoreCase);
+                return new FieldMediaItem
+                {
+                    FilePath = videoPath,
+                    FileName = Path.GetFileName(videoPath),
+                    MediaType = isInsta ? "Insta360" : "GoPro",
+                    SurveyTitle = Path.GetFileName(Path.GetDirectoryName(videoPath) ?? string.Empty),
+                    Lat = lat,
+                    Lon = lon,
+                    HasCoordinates = true,
+                    MskX = msk.CadX,
+                    MskY = msk.CadY,
+                    AltitudeM = alt,
+                    HeadingDeg = heading,
+                    CapturedAt = points[0].TimestampUtc.ToLocalTime()
+                };
+            }
+            catch { return null; }
+        }
 
         private static FieldMediaItem? ReadVideoGpsMetadata(string videoPath)
         {
@@ -926,39 +1454,42 @@ namespace ExpertNormCAD.Engines
                     }
                 }
 
-                if (Math.Abs(lat) > 0.1 && Math.Abs(lon) > 0.1)
+                string headText2 = Encoding.Latin1.GetString(buf, 0, read);
+                string fName = Path.GetFileName(filePath);
+
+                bool isPano360 = filePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                                 fName.StartsWith("GS__", StringComparison.OrdinalIgnoreCase) ||
+                                 fName.Contains("360", StringComparison.OrdinalIgnoreCase) ||
+                                 headText2.Contains("equirectangular", StringComparison.OrdinalIgnoreCase) ||
+                                 headText2.Contains("Insta360", StringComparison.OrdinalIgnoreCase);
+
+                bool isDrone = !isPano360 && (
+                               make.Contains("DJI", StringComparison.OrdinalIgnoreCase) ||
+                               make.Contains("Autel", StringComparison.OrdinalIgnoreCase) ||
+                               make.Contains("Geoscan", StringComparison.OrdinalIgnoreCase) ||
+                               make.Contains("Геоскан", StringComparison.OrdinalIgnoreCase) ||
+                               IsLikelyUavPath(filePath) ||
+                               alt > 160.0);
+
+                bool hasCoordinates = Math.Abs(lat) > 0.1 && Math.Abs(lon) > 0.1;
+                var msk = hasCoordinates
+                    ? GeoAndRasterEngine.Wgs84ToMsk25(lat, lon)
+                    : (CadX: 0.0, CadY: 0.0);
+
+                return new FieldMediaItem
                 {
-                    var msk = GeoAndRasterEngine.Wgs84ToMsk25(lat, lon);
-                    string headText2 = Encoding.Latin1.GetString(buf, 0, read);
-                    string fName = Path.GetFileName(filePath);
-
-                    bool isPano360 = filePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
-                                     fName.StartsWith("GS__", StringComparison.OrdinalIgnoreCase) ||
-                                     fName.Contains("360", StringComparison.OrdinalIgnoreCase) ||
-                                     headText2.Contains("equirectangular", StringComparison.OrdinalIgnoreCase) ||
-                                     headText2.Contains("Insta360", StringComparison.OrdinalIgnoreCase);
-
-                    bool isDrone = !isPano360 && (
-                                   make.Contains("DJI", StringComparison.OrdinalIgnoreCase) ||
-                                   make.Contains("Autel", StringComparison.OrdinalIgnoreCase) ||
-                                   filePath.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
-                                   filePath.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
-                                   alt > 160.0);
-
-                    return new FieldMediaItem
-                    {
-                        FilePath = filePath,
-                        FileName = fName,
-                        MediaType = isPano360 ? "Insta360" : (isDrone ? "БПЛА" : "GoPro"),
-                        SurveyTitle = Path.GetFileName(Path.GetDirectoryName(filePath) ?? string.Empty),
-                        Lat = lat,
-                        Lon = lon,
-                        MskX = msk.CadX,
-                        MskY = msk.CadY,
-                        AltitudeM = alt,
-                        HeadingDeg = heading
-                    };
-                }
+                    FilePath = filePath,
+                    FileName = fName,
+                    MediaType = isPano360 ? "Insta360" : (isDrone ? "БПЛА" : "GoPro"),
+                    SurveyTitle = Path.GetFileName(Path.GetDirectoryName(filePath) ?? string.Empty),
+                    Lat = hasCoordinates ? lat : 0,
+                    Lon = hasCoordinates ? lon : 0,
+                    HasCoordinates = hasCoordinates,
+                    MskX = msk.CadX,
+                    MskY = msk.CadY,
+                    AltitudeM = alt,
+                    HeadingDeg = heading
+                };
             }
             catch { }
             return null;

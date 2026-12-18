@@ -53,18 +53,24 @@ namespace ExpertNormCAD
             sp.Children.Add(srcRow);
 
             var selectedInputs = new List<string>();
+            var selectedTracks = new List<string>();
 
             btnPickFolder.Click += (_, _) =>
             {
                 var fd = new OpenFolderDialog { Title = "Выберите папку со снимками Insta360 (.insp)" };
                 if (fd.ShowDialog() == true)
                 {
+                    var all = Directory.EnumerateFiles(fd.FolderName, "*.*", SearchOption.AllDirectories).ToList();
                     selectedInputs.Clear();
-                    selectedInputs.AddRange(Directory.EnumerateFiles(fd.FolderName, "*.*", SearchOption.AllDirectories)
-                        .Where(f => f.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
-                                    f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
-                                    f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)));
-                    tbSrc.Text = $"{fd.FolderName} (найдено .insp: {selectedInputs.Count} шт.)";
+                    selectedTracks.Clear();
+                    selectedInputs.AddRange(all.Where(f =>
+                        f.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)));
+                    selectedTracks.AddRange(all.Where(f =>
+                        f.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)));
+                    tbSrc.Text = $"{fd.FolderName} (изображений: {selectedInputs.Count}, GPS-треков: {selectedTracks.Count})";
                     if (string.IsNullOrWhiteSpace(tbDst.Text))
                         tbDst.Text = Path.Combine(fd.FolderName, "GoPro_360_Export");
                 }
@@ -76,13 +82,20 @@ namespace ExpertNormCAD
                 {
                     Title = "Выберите снимки Insta360 (.insp)",
                     Multiselect = true,
-                    Filter = "Панорамы 360° (*.insp;*.jpg;*.jpeg)|*.insp;*.jpg;*.jpeg|Все файлы (*.*)|*.*"
+                    Filter = "Панорамы и GPS-треки (*.insp;*.jpg;*.jpeg;*.gpx;*.csv)|*.insp;*.jpg;*.jpeg;*.gpx;*.csv|Все файлы (*.*)|*.*"
                 };
                 if (ofd.ShowDialog() == true)
                 {
                     selectedInputs.Clear();
-                    selectedInputs.AddRange(ofd.FileNames);
-                    tbSrc.Text = $"Выбрано файлов: {selectedInputs.Count} шт.";
+                    selectedTracks.Clear();
+                    selectedInputs.AddRange(ofd.FileNames.Where(f =>
+                        f.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)));
+                    selectedTracks.AddRange(ofd.FileNames.Where(f =>
+                        f.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)));
+                    tbSrc.Text = $"Изображений: {selectedInputs.Count}, GPS-треков: {selectedTracks.Count}";
                     if (string.IsNullOrWhiteSpace(tbDst.Text) && selectedInputs.Count > 0)
                         tbDst.Text = Path.Combine(Path.GetDirectoryName(selectedInputs[0]) ?? "", "GoPro_360_Export");
                 }
@@ -164,10 +177,36 @@ namespace ExpertNormCAD
                 btnRun.IsEnabled = false;
                 int processed = 0;
                 var bag = new ConcurrentBag<string>();
+                var failures = new ConcurrentBag<string>();
+                var warnings = new ConcurrentBag<string>();
                 IProgress<string> uiProgress = new Progress<string>(msg => txtProgress.Text = msg);
 
                 await Task.Run(() =>
                 {
+                    foreach (string trackPath in selectedTracks)
+                    {
+                        try
+                        {
+                            var track = trackPath.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase)
+                                ? GroundMediaEngine.ParseGpxTrack(trackPath)
+                                : GroundMediaEngine.ParseCsvTrack(trackPath);
+                            if (track != null && track.Samples.Count >= 2)
+                            {
+                                GroundMediaEngine.Tracks.RemoveAll(t =>
+                                    string.Equals(t.SourceFilePath, track.SourceFilePath, StringComparison.OrdinalIgnoreCase));
+                                GroundMediaEngine.Tracks.Add(track);
+                            }
+                            else
+                            {
+                                failures.Add($"{Path.GetFileName(trackPath)}: не удалось прочитать GPS-трек или в нём меньше двух точек.");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            failures.Add($"{Path.GetFileName(trackPath)}: {ex.GetType().Name}: {ex.Message}");
+                        }
+                    }
+
                     Parallel.ForEach(
                         selectedInputs,
                         new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount - 1) },
@@ -177,8 +216,14 @@ namespace ExpertNormCAD
                             {
                                 string outJpg = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(src, outDir, asGoPro);
                                 bag.Add(outJpg);
+                                var exportedMeta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(outJpg, GroundMediaEngine.Tracks);
+                                if (exportedMeta == null)
+                                    warnings.Add($"{Path.GetFileName(src)}: JPG создан, но координаты не определены. Для геопривязанной сшивки нужен GPX/CSV с совпадающим временем либо GPS в исходном файле.");
                             }
-                            catch { }
+                            catch (Exception ex)
+                            {
+                                failures.Add($"{Path.GetFileName(src)}: {ex.GetType().Name}: {ex.Message}");
+                            }
 
                             int cur = System.Threading.Interlocked.Increment(ref processed);
                             uiProgress.Report($"Перекодировано {cur} из {selectedInputs.Count}...");
@@ -187,8 +232,26 @@ namespace ExpertNormCAD
 
                 var exportedFiles = bag.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
                 btnRun.IsEnabled = true;
-                txtProgress.Text = $"Готово! Сконвертировано панорам: {exportedFiles.Count} из {selectedInputs.Count}.";
-                TxtCameralStatus.Text = $"Конвертация 360°: сохранено {exportedFiles.Count} панорам формата GoPro в {outDir}";
+                txtProgress.Text = $"Готово! Сконвертировано: {exportedFiles.Count} из {selectedInputs.Count}; ошибок: {failures.Count}; без GPS: {warnings.Count}.";
+                TxtCameralStatus.Text = $"Конвертация 360°: {exportedFiles.Count}/{selectedInputs.Count}; ошибок {failures.Count}; без GPS {warnings.Count}. Папка: {outDir}";
+                if (!warnings.IsEmpty)
+                {
+                    string warningDetails = string.Join("\n", warnings.Take(12));
+                    MessageBox.Show(
+                        $"Файлы созданы, но у {warnings.Count} панорам не определены координаты. Они не попадут в геопривязанную сшивку до привязки треком.\n\n{warningDetails}",
+                        "Панорамы без GPS",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                if (!failures.IsEmpty)
+                {
+                    string details = string.Join("\n", failures.Take(12));
+                    MessageBox.Show(
+                        $"Не удалось обработать {failures.Count} файлов. Первые ошибки:\n\n{details}",
+                        "Ошибки конвертации Insta360",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
 
                 if (exportedFiles.Count > 0 && chkOpenAfter.IsChecked == true)
                 {

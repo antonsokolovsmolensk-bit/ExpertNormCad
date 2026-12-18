@@ -1,0 +1,347 @@
+using System;
+using System.IO;
+using System.Linq;
+using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
+using OpenCvSharp;
+
+static void Require(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException(message);
+}
+
+// Regression: project opening must invoke the automatic material discovery pipeline.
+// This guards against silently leaving the loader implemented but disconnected from import.
+string repoRoot = Directory.GetCurrentDirectory();
+if (!File.Exists(Path.Combine(repoRoot, "MainWindow.xaml.cs")))
+    repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
+string mainWindowSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml.cs"));
+string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml"));
+string fieldMediaSource = File.ReadAllText(Path.Combine(repoRoot, "Engines", "FieldMediaEngine.cs"));
+int importMethodStart = mainWindowSource.IndexOf("private async Task RunImportWithProgressAsync", StringComparison.Ordinal);
+int auditMethodStart = mainWindowSource.IndexOf("private async void BtnRunAudit_Click", importMethodStart, StringComparison.Ordinal);
+Require(importMethodStart >= 0 && auditMethodStart > importMethodStart &&
+        mainWindowSource.Substring(importMethodStart, auditMethodStart - importMethodStart)
+            .Contains("await AutoPopulateMatchedMaterialsForProjectAsync();", StringComparison.Ordinal),
+    "Project import no longer invokes automatic material discovery after the primary drawing is loaded.");
+int savedProjectMethodStart = mainWindowSource.IndexOf("private async void ApplyLoadedProjectFromFile", StringComparison.Ordinal);
+int promptMethodStart = mainWindowSource.IndexOf("private string? PromptText", savedProjectMethodStart, StringComparison.Ordinal);
+Require(savedProjectMethodStart >= 0 && promptMethodStart > savedProjectMethodStart &&
+        mainWindowSource.Substring(savedProjectMethodStart, promptMethodStart - savedProjectMethodStart)
+            .Contains("await AutoPopulateMatchedMaterialsForProjectAsync();", StringComparison.Ordinal),
+    "Reopening a saved .encproj does not invoke automatic material discovery.");
+int autoMethodStart = mainWindowSource.IndexOf("private async Task AutoPopulateMatchedMaterialsForProjectAsync", StringComparison.Ordinal);
+int nextMethodStart = mainWindowSource.IndexOf("private async Task RunImportWithProgressAsync", autoMethodStart, StringComparison.Ordinal);
+Require(autoMethodStart >= 0 && nextMethodStart > autoMethodStart &&
+        mainWindowSource.Substring(autoMethodStart, nextMethodStart - autoMethodStart)
+            .Contains("AutoScanAllDrivesAndMatchProject", StringComparison.Ordinal),
+    "Automatic material discovery does not refresh the survey index before matching the project.");
+Require(!mainWindowXaml.Contains("BtnLoadAdminTablets", StringComparison.Ordinal) &&
+        !mainWindowSource.Contains("BtnLoadAdminTablets", StringComparison.Ordinal),
+    "The obsolete manual + Tablets button or its handler has returned.");
+Require(fieldMediaSource.Contains("ext is \".dxf\" or \".dwg\"", StringComparison.Ordinal) &&
+        fieldMediaSource.Contains("CadFilesIndexed", StringComparison.Ordinal),
+    "Survey indexing does not include DWG sources or migrate existing sessions to the expanded CAD index.");
+
+var project = new UnifiedProjectModel();
+
+// Regression: administrative tablet coordinates are transformed for display only.
+// The source CAD vertices and Z values must remain untouched in the project model.
+var rawTabletEntity = new CadPolylineEntity
+{
+    LayerName = "[Планшет_Адм] TEST",
+    SourceFileName = "tablet-source.dxf",
+    IsVisible = true
+};
+rawTabletEntity.Points.Add((100000.0, 300000.0));
+rawTabletEntity.PointZ.Add(17.25);
+var rawTabletPointsBefore = rawTabletEntity.Points.ToArray();
+var rawTabletZBefore = rawTabletEntity.PointZ.ToArray();
+var tabletDisplayPoint = AdminTabletsEngine.TransformTabletCoordinatesForDisplay(
+    rawTabletEntity.Points[0].X, rawTabletEntity.Points[0].Y);
+Require(Math.Abs(tabletDisplayPoint.X - 1464758.135060789) < 1e-6 &&
+        Math.Abs(tabletDisplayPoint.Y - 618448.1161015213) < 1e-6,
+    "Administrative tablet display transform no longer matches the accepted Vladivostok-to-MSK-25 formula.");
+Require(rawTabletEntity.Points.SequenceEqual(rawTabletPointsBefore) &&
+        rawTabletEntity.PointZ.SequenceEqual(rawTabletZBefore),
+    "Display-only tablet transform modified source CAD XY/Z coordinates.");
+
+
+// Regression: the controller explicitly defines X=North and Y=East.
+// These expected geodetic coordinates are a code-path check, not a surveyed control point.
+var vladikProfile = GeoAndRasterEngine.MskVladik;
+Require(Math.Abs(vladikProfile.DxNorth - (-295819.208562371)) < 1e-9, "Verified Vladivostok DxNorth was not loaded.");
+Require(Math.Abs(vladikProfile.DyEast - (-1373948.08218182)) < 1e-9, "Verified Vladivostok DyEast was not loaded.");
+Require(Math.Abs(vladikProfile.RotationSec - (52.0 * 60.0 + 38.38231)) < 1e-9, "Verified Vladivostok rotation was not loaded.");
+Require(Math.Abs(vladikProfile.PlanScaleK - 0.999869774474568) < 1e-12, "Verified Vladivostok scale was not loaded.");
+var vladikGeo = GeoAndRasterEngine.MskVladivostokToWgs84(31000.0, 40000.0);
+Require(Math.Abs(vladikGeo.Lat - 43.0125266174) < 1e-6 &&
+        Math.Abs(vladikGeo.Lon - 132.0531884115) < 1e-6,
+    $"Vladivostok controller axis-order regression failed: {vladikGeo.Lat:F8}, {vladikGeo.Lon:F8}.");
+
+// Regression: tablet imports add new layer names after the ordinary project importer has run.
+// Those layers must immediately enter LayerStates so the map renderer and layer panel can see them.
+var tabletLayerProject = new UnifiedProjectModel();
+tabletLayerProject.CadEntities.Add(new CadPolylineEntity
+{
+    LayerName = "[Планшет_Адм] 0",
+    SourceFileName = "136-12.dwg",
+    IsVisible = true
+});
+tabletLayerProject.RebuildLayerStatesFromEntities();
+Require(tabletLayerProject.LayerStates.Any(x =>
+        x.LayerName == "[Планшет_Адм] 0" && x.IsVisible && x.EntityCount == 1),
+    "Imported administrative tablet layer was not registered as visible.");
+
+// Regression: GoPro/Insta360 markers must remain individually visible at overview scales.
+// Only UAV markers may be adaptively thinned.
+var mediaScaleItems = Enumerable.Range(0, 100).Select(i => new FieldMediaItem
+{
+    FilePath = $"C:\\test\\gopro_{i:D4}.jpg",
+    FileName = $"gopro_{i:D4}.jpg",
+    MediaType = "GoPro",
+    MskX = 1_400_000.0 + i * 0.1,
+    MskY = 360_000.0 + i * 0.1,
+    HasCoordinates = true
+}).ToList();
+var instaScaleItem = new FieldMediaItem
+{
+    FilePath = @"C:\test\insta_0001.jpg",
+    FileName = "insta_0001.jpg",
+    MediaType = "Insta360",
+    MskX = 1_400_000.0,
+    MskY = 360_000.0,
+    HasCoordinates = true
+};
+mediaScaleItems.Add(instaScaleItem);
+var mediaScaleVisible = FieldMediaScaleFilter.FilterMediaByScale(
+    mediaScaleItems, 0.1, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue);
+Require(mediaScaleVisible.Count == 101,
+    $"GoPro/Insta360 markers were hidden by scale filtering: expected 101, got {mediaScaleVisible.Count}.");
+
+var uavScaleItems = Enumerable.Range(0, 100).Select(i => new FieldMediaItem
+{
+    FilePath = $"C:\\test\\uav_{i:D4}.jpg",
+    FileName = $"uav_{i:D4}.jpg",
+    MediaType = "БПЛА",
+    MskX = 1_400_000.0 + i * 0.1,
+    MskY = 360_000.0 + i * 0.1,
+    HasCoordinates = true
+}).ToList();
+var uavScaleVisible = FieldMediaScaleFilter.FilterMediaByScale(
+    uavScaleItems, 0.1, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue);
+Require(uavScaleVisible.Count < uavScaleItems.Count,
+    "UAV overview decluttering unexpectedly stopped filtering UAV markers.");
+
+
+var accepted = new CadPolylineEntity
+{
+    LayerName = UnderlayVisionGuideEngine.GuideLayerName,
+    BlockName = "RASTER_ACCEPTED",
+    Material = "RASTER_RAW_CONTOUR",
+    FieldSemantics = "code=БОРДЮР;review=accepted",
+    NetworkType = "Бордюр",
+    IsUserEdited = true
+};
+accepted.Points.Add((100.125, 200.25));
+accepted.Points.Add((101.5, 202.75));
+accepted.PointZ.Add(12.345);
+accepted.PointZ.Add(12.456);
+project.CadEntities.Add(accepted);
+
+var preview = new CadPolylineEntity
+{
+    LayerName = UnderlayVisionGuideEngine.GuideLayerName,
+    BlockName = UnderlayVisionGuideEngine.GuideBlockTag,
+    Material = "RASTER_RAW_CONTOUR"
+};
+preview.Points.Add((1, 2));
+project.CadEntities.Add(preview);
+
+var reviewMarker = new CadPolylineEntity
+{
+    LayerName = UnderlayVisionGuideEngine.GuideLayerName,
+    BlockName = UnderlayVisionGuideEngine.GuideBlockTag,
+    Material = "NEEDS_REVIEW_Q",
+    FieldSemantics = "? shadow overlap"
+};
+reviewMarker.Points.Add((3, 4));
+project.CadEntities.Add(reviewMarker);
+
+var unrelatedGuideLayerEntity = new CadPolylineEntity
+{
+    LayerName = UnderlayVisionGuideEngine.GuideLayerName,
+    BlockName = "USER_OBJECT",
+    Material = "USER_DRAWING",
+    IsUserEdited = true
+};
+unrelatedGuideLayerEntity.Points.Add((5, 6));
+project.CadEntities.Add(unrelatedGuideLayerEntity);
+
+var sameTagDifferentLayer = new CadPolylineEntity
+{
+    LayerName = "USER_LAYER",
+    BlockName = UnderlayVisionGuideEngine.GuideBlockTag,
+    Material = "USER_OBJECT"
+};
+sameTagDifferentLayer.Points.Add((7, 8));
+project.CadEntities.Add(sameTagDifferentLayer);
+
+var sourceDxfEntity = new CadPolylineEntity
+{
+    LayerName = "DXF_SOURCE",
+    SourceFileName = "survey-original.dxf",
+    BlockName = "FIELD_SOURCE",
+    Material = "ORIGINAL"
+};
+sourceDxfEntity.Points.Add((9, 10));
+sourceDxfEntity.PointZ.Add(99.9);
+project.CadEntities.Add(sourceDxfEntity);
+
+var acceptedPoints = accepted.Points.ToArray();
+var acceptedZ = accepted.PointZ.ToArray();
+var acceptedSemantics = accepted.FieldSemantics;
+var acceptedMaterial = accepted.Material;
+var acceptedBlock = accepted.BlockName;
+var acceptedEdited = accepted.IsUserEdited;
+
+var removed = UnderlayVisionGuideEngine.ClearGuides(project);
+
+Require(removed == 2, $"Expected exactly 2 transient preview entities removed, got {removed}.");
+Require(!project.CadEntities.Contains(preview), "Transient preview contour was not removed.");
+Require(!project.CadEntities.Contains(reviewMarker), "Transient review marker was not removed.");
+Require(project.CadEntities.Contains(accepted), "Accepted raster contour was deleted.");
+Require(project.CadEntities.Contains(unrelatedGuideLayerEntity), "Unrelated user geometry on guide layer was deleted.");
+Require(project.CadEntities.Contains(sameTagDifferentLayer), "Entity outside guide layer was deleted.");
+Require(project.CadEntities.Contains(sourceDxfEntity), "Original DXF entity was deleted.");
+
+Require(accepted.Points.SequenceEqual(acceptedPoints), "Accepted contour XY geometry changed.");
+Require(accepted.PointZ.SequenceEqual(acceptedZ), "Accepted contour Z values changed.");
+Require(accepted.FieldSemantics == acceptedSemantics, "Accepted contour field metadata changed.");
+Require(accepted.Material == acceptedMaterial && accepted.BlockName == acceptedBlock, "Accepted contour classification metadata changed.");
+Require(accepted.IsUserEdited == acceptedEdited, "Accepted contour edit state changed.");
+
+var secondPassRemoved = UnderlayVisionGuideEngine.ClearGuides(project);
+Require(secondPassRemoved == 0, $"Repeated cleanup unexpectedly removed {secondPassRemoved} entities.");
+Require(project.CadEntities.Contains(accepted), "Accepted contour did not survive repeated cleanup.");
+
+
+static CadPolylineEntity AddRawLine(UnifiedProjectModel target,
+    (double X, double Y) a, (double X, double Y) b)
+{
+    var entity = new CadPolylineEntity
+    {
+        LayerName = "VISION_LINEAR_EDGE_REVIEW",
+        Material = "RASTER_RAW_LINE",
+        BlockName = "VISION_LINEAR_EDGE_STAGE_2",
+        NetworkType = "Raw linear edge test"
+    };
+    entity.Points.Add(a);
+    entity.PointZ.Add(0.0);
+    entity.Points.Add(b);
+    entity.PointZ.Add(0.0);
+    target.CadEntities.Add(entity);
+    return entity;
+}
+
+static UnifiedProjectModel BuildContinuityProject(
+    params ((double X, double Y) A, (double X, double Y) B)[] lines)
+{
+    var target = new UnifiedProjectModel();
+    foreach (var line in lines) AddRawLine(target, line.A, line.B);
+    return target;
+}
+
+// Synthetic image test: Canny/Hough must extract review-only segments using metric GSD.
+using (var syntheticImage = new Mat(256, 256, MatType.CV_8UC3, Scalar.Black))
+using (var labels = new Mat(256, 256, MatType.CV_8UC1, Scalar.Black))
+using (var invalidMask = new Mat(256, 256, MatType.CV_8UC1, Scalar.Black))
+{
+    Cv2.Line(syntheticImage, new Point(20, 128), new Point(235, 128), new Scalar(255, 255, 255), 3);
+    var edgeProject = new UnifiedProjectModel();
+    var extraction = SatelliteLinearEdgeCandidateEngine.AddReviewCandidates(
+        syntheticImage, labels, new[] { 0 }, invalidMask,
+        (x, y) => (x * 0.1, y * 0.1), edgeProject, stageId: 2);
+    Require(extraction.Candidates > 0, "Canny/Hough did not extract a synthetic linear edge.");
+    Require(edgeProject.CadEntities.All(e =>
+        e.Material == "RASTER_RAW_LINE" && e.Points.Count == 2 &&
+        (e.FieldSemantics ?? string.Empty).Contains("CLASS=UNASSIGNED", StringComparison.Ordinal)),
+        "Linear edge extraction produced a non-review or non-linear entity.");
+
+    var repeated = SatelliteLinearEdgeCandidateEngine.AddReviewCandidates(
+        syntheticImage, labels, new[] { 0 }, invalidMask,
+        (x, y) => (x * 0.1, y * 0.1), edgeProject, stageId: 2);
+    Require(repeated.Candidates == extraction.Candidates,
+        "Repeated linear edge extraction did not replace its own previous candidates.");
+    Require(edgeProject.CadEntities.Count == repeated.Candidates,
+        "Repeated extraction accumulated duplicate raw linear candidates.");
+}
+
+// Straight short gap: propose one chain while retaining both source segments.
+var straightProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((11.0, 0.0), (20.0, 0.0)));
+var straight = SatelliteLinearEdgeContinuityEngine.AddReviewProposals(straightProject);
+Require(straight.Proposals == 1, $"Straight short gap should produce one proposal, got {straight.Proposals}.");
+Require(straight.SegmentsInProposals == 2, "Straight proposal did not retain both source segments.");
+Require(straightProject.CadEntities.Count(e => e.Material == "RASTER_RAW_LINE") == 2,
+    "Continuity proposal removed source Hough segments.");
+var chain = straightProject.CadEntities.Single(e => e.Material == "RASTER_EDGE_CHAIN_PROPOSAL");
+Require(chain.Points.Count == 4 &&
+        (chain.FieldSemantics ?? string.Empty).Contains("REVIEW_REQUIRED=1", StringComparison.Ordinal),
+    "Continuity proposal geometry or review metadata is incomplete.");
+
+// Re-running continuity replaces only its own proposals.
+var straightAgain = SatelliteLinearEdgeContinuityEngine.AddReviewProposals(straightProject);
+Require(straightAgain.Proposals == 1 &&
+        straightProject.CadEntities.Count(e => e.Material == "RASTER_EDGE_CHAIN_PROPOSAL") == 1,
+    "Repeated continuity pass accumulated duplicate proposals.");
+
+// Real corners and long gaps must not be joined.
+var cornerProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((10.5, 0.0), (10.5, 10.0)));
+Require(SatelliteLinearEdgeContinuityEngine.AddReviewProposals(cornerProject).Proposals == 0,
+    "A genuine right-angle corner was incorrectly joined.");
+
+var longGapProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((12.0, 0.0), (20.0, 0.0)));
+Require(SatelliteLinearEdgeContinuityEngine.AddReviewProposals(longGapProject).Proposals == 0,
+    "A gap longer than the configured maximum was incorrectly joined.");
+
+// A junction with two plausible continuations is ambiguous and must remain unjoined.
+var branchProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((11.0, 0.0), (20.0, 0.0)),
+    ((11.0, 0.2), (20.0, 0.2)));
+var branchResult = SatelliteLinearEdgeContinuityEngine.AddReviewProposals(branchProject);
+Require(branchResult.Proposals == 0 && branchResult.AmbiguousEndpoints > 0,
+    "An ambiguous junction was automatically connected.");
+
+// A gentle curved continuation is eligible for review, not automatic acceptance.
+var curveProject = BuildContinuityProject(
+    ((0.0, 0.0), (10.0, 0.0)),
+    ((10.5, 0.2), (20.0, 2.0)));
+Require(SatelliteLinearEdgeContinuityEngine.AddReviewProposals(curveProject).Proposals == 1,
+    "A gentle continuation across a short gap was not proposed.");
+
+// Clearing the non-green pass removes only its raw/proposed lines, preserving accepted geometry.
+var acceptedLine = new CadPolylineEntity
+{
+    LayerName = "ROAD_EDGE_ACCEPTED",
+    Material = "RASTER_RAW_LINE",
+    BlockName = "RASTER_ACCEPTED",
+    IsUserEdited = true
+};
+acceptedLine.Points.Add((30, 0));
+acceptedLine.Points.Add((40, 0));
+straightProject.CadEntities.Add(acceptedLine);
+int cleared = UnderlayVisionGuideEngine.ClearVectorizationPass(
+    straightProject, RasterVectorizationPass.NonGreenContours);
+Require(cleared == 3, $"Expected two raw lines and one proposal cleared, got {cleared}.");
+Require(straightProject.CadEntities.Count == 1 &&
+        ReferenceEquals(straightProject.CadEntities[0], acceptedLine),
+    "Clearing non-green candidates deleted accepted geometry or left temporary line results.");
+
+Console.WriteLine("PASS: transient cleanup preserves accepted/source geometry; Canny/Hough extraction and conservative linear continuity tests passed.");

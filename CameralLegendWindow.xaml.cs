@@ -132,31 +132,21 @@ namespace ExpertNormCAD
 
         private UIElement BuildSubGroupSquare(string subGroupName)
         {
-            var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            content.Children.Add(GostLegendIconBuilder.BuildIcon(_sectionFilter ?? string.Empty, subGroupName));
-            content.Children.Add(new TextBlock
-            {
-                Text = subGroupName,
-                FontSize = 7.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.WhiteSmoke,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(3, 0, 0, 0),
-                MaxWidth = 62,
-                MaxHeight = 24
-            });
+            var icon = GostLegendIconBuilder.BuildIcon(_sectionFilter ?? string.Empty, subGroupName);
+            icon.Width = 30;
+            icon.Height = 30;
+
             var btn = new Button
             {
-                Width = 92,
-                Height = 29,
-                Margin = new Thickness(1.5),
-                Padding = new Thickness(2, 1, 2, 1),
+                Width = 52,
+                Height = 46,
+                Margin = new Thickness(1),
+                Padding = new Thickness(1),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
                 BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3B82F6")),
                 BorderThickness = new Thickness(1),
                 ToolTip = $"Подраздел: {subGroupName}\nНажмите, чтобы открыть условные знаки этой группы",
-                Content = content
+                Content = icon
             };
             btn.Click += (_, _) => { _subGroupFilter = subGroupName; RebuildGrid(); };
             return btn;
@@ -165,34 +155,21 @@ namespace ExpertNormCAD
         private UIElement BuildSectionIconSquare(string sectionName)
         {
             string displayName = GetSectionDisplayName(sectionName);
-            var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var sectionIcon = GostLegendIconBuilder.BuildIcon(sectionName);
-            sectionIcon.Width = 24;
-            sectionIcon.Height = 24;
-            content.Children.Add(sectionIcon);
-            content.Children.Add(new TextBlock
-            {
-                Text = displayName,
-                FontSize = 9,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(3, 0, 0, 0),
-                MaxWidth = 96,
-                MaxHeight = 24
-            });
+            sectionIcon.Width = 34;
+            sectionIcon.Height = 34;
+
             var btn = new Button
             {
-                Width = 136,
-                Height = 42,
-                Margin = new Thickness(1.5),
-                Padding = new Thickness(2, 1, 2, 1),
+                Width = 52,
+                Height = 46,
+                Margin = new Thickness(1),
+                Padding = new Thickness(1),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#17243A")),
                 BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2563EB")),
                 BorderThickness = new Thickness(1),
-                ToolTip = $"{displayName}\nВнутренний раздел каталога: {sectionName}\nНажмите, чтобы открыть подразделы и условные знаки",
-                Content = content
+                ToolTip = $"{displayName}\nРаздел: {sectionName}\nНажмите, чтобы открыть подразделы и условные знаки",
+                Content = sectionIcon
             };
             btn.Click += (_, _) => { _sectionFilter = sectionName; _subGroupFilter = null; RebuildGrid(); };
             return btn;
@@ -204,80 +181,28 @@ namespace ExpertNormCAD
             var stroke = new SolidColorBrush((Color)ColorConverter.ConvertFromString(IsProjectDesignMode ? "#F43F5E" : item.HexColor));
             var fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(IsProjectDesignMode ? "#33F43F5E" : item.FillHex));
             var pic = GostMiniIconBuilder.BuildIcon(item, stroke, fill);
+            pic.Width = 34;
+            pic.Height = 34;
             string targetLayer = IsProjectDesignMode ? $"{item.LayerName}_Проект" : item.LayerName;
             string normativeNumber = string.IsNullOrWhiteSpace(item.NormativeSymbolNumber) ? "не подтверждён" : item.NormativeSymbolNumber;
 
-            var content = new Grid { Margin = new Thickness(4, 3, 4, 3) };
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = compact ? new GridLength(34) : new GridLength(42) });
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var iconStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            iconStack.Children.Add(pic);
-            if (!compact)
-                iconStack.Children.Add(new TextBlock
-                {
-                    Text = item.GeomBadge,
-                    FontSize = 8,
-                    Foreground = Brushes.LightSkyBlue,
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-            Grid.SetColumn(iconStack, 0);
-            content.Children.Add(iconStack);
-
-            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 0, 0) };
-            labels.Children.Add(new TextBlock
-            {
-                Text = $"Код ENC: {item.Code}",
-                FontSize = compact ? 8.5 : 10,
-                FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            labels.Children.Add(new TextBlock
-            {
-                Text = item.Name,
-                FontSize = compact ? 8 : 9.5,
-                Foreground = Brushes.WhiteSmoke,
-                TextWrapping = TextWrapping.Wrap,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = compact ? 24 : 38
-            });
-            if (!compact)
-            {
-                labels.Children.Add(new TextBlock
-                {
-                    Text = $"Слой: {targetLayer}",
-                    FontSize = 8,
-                    Foreground = Brushes.LightSteelBlue,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-                labels.Children.Add(new TextBlock
-                {
-                    Text = $"Нормативный №: {normativeNumber}",
-                    FontSize = 8,
-                    Foreground = Brushes.LightGreen,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-            }
-            Grid.SetColumn(labels, 1);
-            content.Children.Add(labels);
-
             var btn = new Button
             {
-                Width = compact ? 158 : 218,
-                Height = compact ? 58 : 118,
-                Margin = new Thickness(3),
-                Padding = new Thickness(2),
+                Width = 52,
+                Height = 46,
+                Margin = new Thickness(1),
+                Padding = new Thickness(1),
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(active ? "#1D4ED8" : "#1E293B")),
                 BorderBrush = active ? Brushes.DeepSkyBlue : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#475569")),
                 BorderThickness = new Thickness(active ? 2 : 1),
                 ToolTip = $"{item.Code} · {item.Name} ({item.GeomBadge})\nСлой: {targetLayer}\nНормативный номер: {normativeNumber}\nИсточник: {item.CatalogOrigin}\nРежим: {(IsProjectDesignMode ? "ПРОЕКТНОЕ РЕШЕНИЕ" : "Существующая топографическая ситуация")}",
-                Content = content
+                Content = pic
             };
             btn.Click += (_, _) =>
             {
                 _selectedCode = item.Code;
                 CameralClassifierEngineV2.MarkUsed(item);
-                TxtSelectedInfo.Text = $"Код ENC {item.Code} · {item.Name} → слой [{targetLayer}] · нормативный № {normativeNumber}";
+                TxtSelectedInfo.Text = $"{item.Code} · {item.Name} → [{targetLayer}]";
                 RebuildGrid();
                 SymbolChosen?.Invoke(item, IsProjectDesignMode);
             };

@@ -20,6 +20,11 @@ namespace ExpertNormCAD
 
         private bool _isVisionBoxSelectMode;
         private (double X, double Y)? _visionBoxCorner1;
+        private RasterVectorizationPass _visionVectorizationPass = RasterVectorizationPass.GreenAreas;
+        private Button? _btnVisionPassMode;
+        private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
+        private SKBitmap? _lastVisionRaster;
+        private bool _visionCleanupHooked;
         private int _pencilStepFilter = 1; // 1 = Бордюры, 2 = Дороги/Плитка, 3 = Дома/Гаражи, 4 = Заборы/Сети
         private Button? _btnPencilStepMode;
 
@@ -30,6 +35,15 @@ namespace ExpertNormCAD
             if (TopToolsPanel == null) return;
 
             Panel topPanel = TopToolsPanel;
+            if (!_visionCleanupHooked)
+            {
+                Closed += (_, _) =>
+                {
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = null;
+                };
+                _visionCleanupHooked = true;
+            }
             int insertPos = 0;
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamBrushStitch"))
@@ -88,6 +102,34 @@ namespace ExpertNormCAD
                 };
                 btnVision.Click += BtnCamVisionUnderlay_Click;
                 topPanel.Children.Insert(insertPos++, btnVision);
+
+                _btnVisionPassMode = new Button
+                {
+                    Name = "BtnCamVisionPassMode",
+                    Content = "Проход 1: зелень ▾",
+                    Background = new SolidColorBrush(Color.FromRgb(22, 101, 52)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Переключает независимые проходы: 1) зелёные участки на отдельный слой; 2) остальные цветовые области на отдельный слой."
+                };
+                _btnVisionPassMode.Click += BtnCamVisionPassMode_Click;
+                topPanel.Children.Insert(insertPos++, _btnVisionPassMode);
+
+                var btnResidual = new Button
+                {
+                    Name = "BtnCamVisionResidual",
+                    Content = "② Остаточные цвета",
+                    Background = new SolidColorBrush(Color.FromRgb(91, 65, 145)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Второй проход по тому же сохранённому фрагменту растра: зелёные кластеры исключаются, первый проход не изменяется."
+                };
+                btnResidual.Click += BtnCamVisionResidual_Click;
+                topPanel.Children.Insert(insertPos++, btnResidual);
 
                 var btnAcceptVision = new Button
                 {
@@ -196,23 +238,50 @@ namespace ExpertNormCAD
                         return true;
                     }
 
+                    _lastVisionBoxBounds = (minE, minN, maxE, maxN);
+
                     if (CameralVisionEngine.SurveyPoints.Count == 0)
                         CameralVisionEngine.ExtractPointsFromProject(_project);
 
-                    // Резервный чистый снимок холста с временным скрытием всех векторных слоёв и пикетов
-                    SKBitmap? fallbackClean = CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
+                    // Предпочитаем полную мозаику локального кэша на максимальном доступном Z.
+                    // Если полного покрытия нет, используем чистый снимок текущей подложки.
+                    string rasterSource;
+                    SKBitmap? fallbackClean = null;
+                    try
+                    {
+                        var cachedRaster = GeoAndRasterEngine.BuildCachedSatelliteRasterForMskBox(
+                            minE, minN, maxE, maxN,
+                            (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
+                            maxZoom: 23, minZoom: 14);
+                        fallbackClean = cachedRaster.Bitmap;
+                        rasterSource = fallbackClean != null
+                            ? cachedRaster.Summary
+                            : "Полного покрытия локального кэша Z14–Z23 нет; использован снимок текущей подложки.";
+                    }
+                    catch (Exception cacheEx)
+                    {
+                        rasterSource = "Кэш не удалось собрать (" + cacheEx.Message + "); использован снимок текущей подложки.";
+                    }
+                    fallbackClean ??= CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = fallbackClean?.Copy();
 
+                    PushCameralUndoState(_visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                        ? "Векторизация — проход 1: зелёные участки"
+                        : "Векторизация — проход 2: незелёные контуры");
                     var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
                         minE, minN, maxE, maxN,
                         _project,
                         CameralVisionEngine.SurveyPoints,
                         (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
-                        fallbackClean);
+                        fallbackClean,
+                        pass: _visionVectorizationPass);
 
                     fallbackClean?.Dispose();
                     _sceneCacheDirty = true;
                     CameralCanvas?.InvalidateVisual();
-                    SetProminentTrackHint($"👁 {res.Summary} Нажмите [✔ Принять] или [✖ Убрать].", false);
+                    _onProjectUpdated?.Invoke();
+                    SetProminentTrackHint($"👁 {res.Summary} Источник: {rasterSource} Нажмите [✔ Принять] или [✖ Убрать].", false);
                     return true;
                 }
             }
@@ -409,6 +478,48 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
 
             SetProminentTrackHint($"✔ Построено по эскизу руки: «{dominantInfo.LayerName}» ({ent.Points.Count} вершин). Карандаш выключен.", false);
+        }
+
+        private void BtnCamVisionResidual_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_lastVisionBoxBounds.HasValue || _lastVisionRaster == null)
+            {
+                SetProminentTrackHint("Сначала выполните проход 1 и выберите рамку. Проход 2 использует сохранённый снимок и ту же рамку.", false);
+                return;
+            }
+
+            if (CameralVisionEngine.SurveyPoints.Count == 0)
+                CameralVisionEngine.ExtractPointsFromProject(_project);
+
+            var bounds = _lastVisionBoxBounds.Value;
+            PushCameralUndoState("Векторизация — проход 2: остаточные цвета");
+            var result = UnderlayVisionGuideEngine.ExtractRoofsInsideMskBox(
+                _lastVisionRaster,
+                bounds.MinE, bounds.MinN, bounds.MaxE, bounds.MaxN,
+                _project,
+                CameralVisionEngine.SurveyPoints,
+                pass: RasterVectorizationPass.NonGreenContours);
+
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+            SetProminentTrackHint(result.Summary, true);
+        }
+
+        private void BtnCamVisionPassMode_Click(object sender, RoutedEventArgs e)
+        {
+            _visionVectorizationPass = _visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                ? RasterVectorizationPass.NonGreenContours
+                : RasterVectorizationPass.GreenAreas;
+
+            if (_btnVisionPassMode != null)
+                _btnVisionPassMode.Content = _visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                    ? "Проход 1: зелень ▾"
+                    : "Проход 2: без зелени ▾";
+
+            SetProminentTrackHint(_visionVectorizationPass == RasterVectorizationPass.GreenAreas
+                ? "Выбран проход 1: зелёные участки будут записаны в отдельный слой. Результаты прохода 2 сохраняются."
+                : "Выбран проход 2: зелёные кластеры исключаются; контуры дорог, крыш и покрытий записываются отдельно. Результаты прохода 1 сохраняются.", false);
         }
 
         private void BtnCamVisionUnderlay_Click(object sender, RoutedEventArgs e)
