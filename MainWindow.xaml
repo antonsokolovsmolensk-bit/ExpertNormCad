@@ -243,9 +243,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                     <Button x:Name="BtnOpenObjectsRegistry" Content="🏢 Объекты" Background="#2563EB" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Реестр объектов и сервер" Click="BtnOpenObjectsRegistry_Click"/>
                     <Button x:Name="BtnOpenFolder" Content="+ Папка" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFolder_Click"/>
-                    <Button x:Name="BtnLoadAdminTablets" Content="+ Планшеты" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" ToolTip="Дежурные планшеты Администрации" Click="BtnLoadAdminTablets_Click"/>
                                         <Button x:Name="BtnForceFullRescan" Content="🔄 Индекс медиа" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
-                            ToolTip="Инкрементальное обновление GPS-фото/видео GoPro, Insta360 и полётных данных. Планшеты загружаются отдельно кнопкой «+ Планшеты»."
+                            ToolTip="Ручное обновление индекса GPS-фото/видео и полётных данных. При открытии проекта связанные материалы подхватываются автоматически."
                             Click="BtnForceFullRescan_Click"/>
                     <ToggleButton x:Name="TglTabletGrid" Content="⊞ Сетка" Padding="6,4" Margin="0,2,4,2"
                                   Background="#252B36" Foreground="White"
@@ -509,7 +508,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                             ToolTip="Подтвердить выделенные кандидаты растительности четвёртого этапа"
                                             Click="BtnConfirmVegetation_Click" Visibility="Collapsed"/>
                                     <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
-                                    <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
+                                    <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Повторно просканировать GPS-фото GoPro и полёты БПЛА; обычное открытие проекта выполняет автоподхват автоматически." Click="BtnLoadFieldMedia_Click"/>
                                     <Button x:Name="BtnCrossSection" Content="📏 Разрез" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Провести поперечник по 2 точкам и посмотреть реальный разрез земли и труб" Click="BtnCrossSection_Click"/>
                                     <Button x:Name="BtnDrawFragment3D" Content="🖍 Фото-3D: участок" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Отдельный инструмент фотограмметрии: удерживайте ЛКМ и обведите участок, затем отпустите. Не относится к четырём этапам 2D-векторизации; Esc отменяет." Click="BtnDrawFragment3D_Click"/>
                                     <Button x:Name="BtnBuildPhoto3D" Content="📷 Фото-3D" Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Построить/загрузить 3D-модель из фото GoPro/БПЛА" Click="BtnBuildPhoto3D_Click"/>
