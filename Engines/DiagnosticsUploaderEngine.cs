@@ -44,6 +44,10 @@ namespace ExpertNormCAD.Engines
                 File.WriteAllText(Path.Combine(workDir, "session-report.md"), safeReport, new UTF8Encoding(true));
                 if (File.Exists(report)) File.Delete(report);
 
+                // A user-triggered diagnostics upload also captures the visible ExpertNormCAD window
+                // and a textual inventory of visible windows, so the report includes UI state.
+                CaptureUiSnapshot(workDir);
+
                 string logsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs");
                 if (Directory.Exists(logsDir))
                 {
@@ -130,6 +134,53 @@ namespace ExpertNormCAD.Engines
             finally
             {
                 try { Directory.Delete(workDir, true); } catch { }
+            }
+        }
+
+        private static void CaptureUiSnapshot(string workDir)
+        {
+            var app = Application.Current;
+            if (app == null) return;
+
+            void Capture()
+            {
+                var windows = app.Windows.Cast<Window>().Where(w => w.IsVisible).ToArray();
+                var state = new StringBuilder();
+                state.AppendLine("# Состояние интерфейса на момент отправки диагностики");
+                state.AppendLine("- Снимок создаётся только при явной команде пользователя «Отправить диагностику».");
+                state.AppendLine("- Активное окно: " + (windows.FirstOrDefault(w => w.IsActive)?.Title ?? "(не определено)"));
+                foreach (var window in windows)
+                {
+                    state.AppendLine($"- Окно: «{window.Title}»; активное={window.IsActive}; " +
+                        $"состояние={window.WindowState}; размер={window.ActualWidth:F0}×{window.ActualHeight:F0}; " +
+                        $"видимость={window.Visibility}.");
+                }
+                File.WriteAllText(Path.Combine(workDir, "ui-state.md"), state.ToString(), new UTF8Encoding(true));
+
+                var main = app.MainWindow;
+                if (main == null || !main.IsVisible || main.WindowState == WindowState.Minimized ||
+                    main.ActualWidth < 2 || main.ActualHeight < 2)
+                    return;
+
+                int width = Math.Clamp((int)Math.Ceiling(main.ActualWidth), 1, 6000);
+                int height = Math.Clamp((int)Math.Ceiling(main.ActualHeight), 1, 6000);
+                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(main);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var stream = File.Create(Path.Combine(workDir, "ui-screenshot.png"));
+                encoder.Save(stream);
+            }
+
+            try
+            {
+                if (app.Dispatcher.CheckAccess()) Capture();
+                else app.Dispatcher.Invoke(Capture);
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(Path.Combine(workDir, "ui-state-capture-error.txt"),
+                    ex.ToString(), new UTF8Encoding(true));
             }
         }
 
