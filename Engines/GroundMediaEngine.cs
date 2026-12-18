@@ -179,7 +179,8 @@ namespace ExpertNormCAD.Engines
             IEnumerable<string> paths,
             UnifiedProjectModel project,
             IProgress<(int Done, int Total, string Current)>? progress = null,
-            bool respectCancellation = false)
+            bool respectCancellation = false,
+            bool onlyIndexedGpsVideos = false)
         {
             var summary = new GroundMediaImportSummary();
             var allFiles = new List<string>();
@@ -206,6 +207,30 @@ namespace ExpertNormCAD.Engines
             }
 
             allFiles = allFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (allFiles.Count == 0) return summary;
+
+            // Автоподхват уже располагает результатами GPS-индекса. Повторно разбирать
+            // десятки видео без подтверждённой GPMF-телеметрии не нужно: это занимало
+            // минуты и резко раздувало память. Ручной импорт папки по-прежнему проверяет все видео.
+            if (onlyIndexedGpsVideos)
+            {
+                var indexedGpsVideos = FieldMediaEngine.LoadedMedia
+                    .Where(item => item.HasCoordinates &&
+                        Path.GetExtension(item.FilePath).ToLowerInvariant() is ".mp4" or ".360" or ".insv")
+                    .Select(item => item.FilePath)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                int skippedVideos = allFiles.Count(file =>
+                    Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".360" or ".insv" &&
+                    !indexedGpsVideos.Contains(file));
+                allFiles = allFiles.Where(file =>
+                {
+                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    return ext is not (".mp4" or ".360" or ".insv") || indexedGpsVideos.Contains(file);
+                }).ToList();
+                if (skippedVideos > 0)
+                    SessionBlackBoxLogger.Log("GoPro",
+                        $"Автоподхват: пропущено видео без GPS в индексе {skippedVideos}; подтверждённых GPS-видео {indexedGpsVideos.Count}. Повторное дорогое чтение GPMF не выполнялось.");
+            }
             if (allFiles.Count == 0) return summary;
 
             // 1. Сначала разбираем внешние GPX/CSV треки — они нужны для геопривязки панорам без встроенного GPS
