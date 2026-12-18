@@ -91,6 +91,8 @@ namespace ExpertNormCAD.Engines
             var candidatePaths = Directory.EnumerateFiles(sessionFolder, "*.*", SearchOption.AllDirectories)
                 .Where(f =>
                 {
+                    // Не сканируем повторно папки, которые пользователь отключил в первом окне.
+                    if (!FieldMediaEngine.IsMediaFolderEnabled(f)) return false;
                     string ext = Path.GetExtension(f).ToLowerInvariant();
                     if (ext is not (".jpg" or ".jpeg" or ".insp")) return false;
                     string low = Path.GetFileName(f).ToLowerInvariant();
