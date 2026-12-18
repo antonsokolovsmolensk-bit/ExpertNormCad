@@ -84,7 +84,23 @@
                 </DockPanel>
 
                 <!-- Ряд инструментов оцифровки: WrapPanel переносит кнопки, ничего не обрезается -->
-                <WrapPanel x:Name="TopToolsPanel" Margin="0,0,0,3"/>
+                <WrapPanel x:Name="TopToolsPanel" Margin="0,0,0,3">
+                    <Button x:Name="BtnAutoFieldQuick" Content="⚡ Автообработка поля"
+                            Click="BtnAutoField_Click" Background="#7C3AED" Foreground="White"
+                            FontWeight="Bold" Padding="9,4" Margin="0,0,5,3"
+                            ToolTip="Автоматически извлечь полевые точки, распознать коды и построить предварительные линии/контуры. Проверяйте результат перед сдачей."/>
+                    <Button x:Name="BtnCamWizardNext" Content="▶ Построение по точкам: этап 1 (здания)"
+                            Click="BtnCamWizardNext_Click" Background="#2563EB" Foreground="White"
+                            FontWeight="Bold" Padding="9,4" Margin="0,0,5,3"
+                            ToolTip="Пошаговое построение CAD-геометрии из полевых GPS-точек: здания → дороги и бордюры → заборы и сети → рельеф и откосы. Каждый этап можно проверить и пересчитать."/>
+                    <Button x:Name="BtnCamCleanAuto" Content="🧹 Очистить автопостроение"
+                            Click="BtnCamCleanAuto_Click" Background="#78350F" Foreground="White"
+                            FontWeight="SemiBold" Padding="8,4" Margin="0,0,8,3"
+                            ToolTip="Удаляет только результаты AUTO_VISION и AUTO_STAGE_*. Ручные контуры USER_STITCHED и исходные полевые точки сохраняются."/>
+                    <TextBlock x:Name="TxtWizardStageStatus" Text="Построение: ещё не запускалось"
+                               Foreground="#BAE6FD" VerticalAlignment="Center" Margin="4,0,0,3"
+                               FontSize="11" FontWeight="SemiBold"/>
+                </WrapPanel>
 
                 <!-- Лента вкладок во всю длину окна -->
                 <TabControl Background="Transparent" BorderThickness="0">
