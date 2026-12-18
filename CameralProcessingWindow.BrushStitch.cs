@@ -20,6 +20,9 @@ namespace ExpertNormCAD
 
         private bool _isVisionBoxSelectMode;
         private (double X, double Y)? _visionBoxCorner1;
+        private (double MinE, double MinN, double MaxE, double MaxN)? _lastVisionBoxBounds;
+        private SKBitmap? _lastVisionRaster;
+        private bool _visionCleanupHooked;
         private int _pencilStepFilter = 1; // 1 = Бордюры, 2 = Дороги/Плитка, 3 = Дома/Гаражи, 4 = Заборы/Сети
         private Button? _btnPencilStepMode;
 
@@ -30,6 +33,15 @@ namespace ExpertNormCAD
             if (TopToolsPanel == null) return;
 
             Panel topPanel = TopToolsPanel;
+            if (!_visionCleanupHooked)
+            {
+                Closed += (_, _) =>
+                {
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = null;
+                };
+                _visionCleanupHooked = true;
+            }
             int insertPos = 0;
 
             if (!topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamBrushStitch"))
@@ -78,16 +90,30 @@ namespace ExpertNormCAD
                 var btnVision = new Button
                 {
                     Name = "BtnCamVisionUnderlay",
-                    Content = "🛰 Оцифровка космоса (рамка)",
+                    Content = "① Цветовые группы: зелень",
                     Background = new SolidColorBrush(Color.FromRgb(14, 116, 144)),
                     Foreground = Brushes.White,
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(6, 4, 6, 4),
                     Margin = new Thickness(0, 0, 3, 0),
-                    ToolTip = "Выделите рамкой область текущей открытой подложки: получить предварительные контуры без подмены источника. Затем проверьте и примите их."
+                    ToolTip = "Первый цветовой проход: зелёная группа сегментируется на отдельные цветовые кластеры/слои. Затем выполните остаточные цвета; сравнивайте слои отдельно."
                 };
                 btnVision.Click += BtnCamVisionUnderlay_Click;
                 topPanel.Children.Insert(insertPos++, btnVision);
+
+                var btnResidual = new Button
+                {
+                    Name = "BtnCamVisionResidual",
+                    Content = "② Остаточные цвета",
+                    Background = new SolidColorBrush(Color.FromRgb(91, 65, 145)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    ToolTip = "Второй цветовой проход по тому же фрагменту: зелёная группа исключается, каждый оставшийся цветовой кластер сохраняется в собственном слое. Первый проход не затрагивается."
+                };
+                btnResidual.Click += BtnCamVisionResidual_Click;
+                topPanel.Children.Insert(insertPos++, btnResidual);
 
                 var btnAcceptVision = new Button
                 {
@@ -118,16 +144,30 @@ namespace ExpertNormCAD
                 var btnPlay = new Button
                 {
                     Name = "BtnCamVisionPlay",
-                    Content = "▶ Плей: расставить по точкам",
+                    Content = "🔗 Привязать геометрию к точкам",
                     Background = new SolidColorBrush(Color.FromRgb(22, 101, 52)),
                     Foreground = Brushes.White,
                     FontWeight = FontWeights.Bold,
                     Padding = new Thickness(6, 4, 6, 4),
                     Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Второй шаг: перенести принятые контуры в рабочие слои и привязать их к полевым точкам OTXF, если они есть."
+                    ToolTip = "Отдельный геометрический этап: использовать координаты съёмочных точек для привязки контуров. Классификаторы здесь не назначаются."
                 };
                 btnPlay.Click += BtnCamVisionPlay_Click;
-                topPanel.Children.Insert(insertPos, btnPlay);
+                topPanel.Children.Insert(insertPos++, btnPlay);
+
+                var btnClassify = new Button
+                {
+                    Name = "BtnCamVisionClassify",
+                    Content = "🏷 Классифицировать по точкам",
+                    Background = new SolidColorBrush(Color.FromRgb(109, 72, 160)),
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    ToolTip = "Отдельный этап: передать полигонам классификаторы из ближайших съёмочных точек OTXF. При конфликте кодов полигон останется неклассифицированным."
+                };
+                btnClassify.Click += BtnCamVisionClassify_Click;
+                topPanel.Children.Insert(insertPos, btnClassify);
             }
         }
 
@@ -196,18 +236,25 @@ namespace ExpertNormCAD
                         return true;
                     }
 
+                    _lastVisionBoxBounds = (minE, minN, maxE, maxN);
+
                     if (CameralVisionEngine.SurveyPoints.Count == 0)
                         CameralVisionEngine.ExtractPointsFromProject(_project);
 
-                    // Резервный чистый снимок холста с временным скрытием всех векторных слоёв и пикетов
+                    // Один и тот же снимок используется обоими проходами: второй этап не
+                    // получает изменившийся после подгрузки тайлов фон и ту же рамку.
                     SKBitmap? fallbackClean = CaptureCleanUnderlayWithoutVectors(minE, minN, maxE, maxN);
+                    _lastVisionRaster?.Dispose();
+                    _lastVisionRaster = fallbackClean?.Copy();
 
+                    PushCameralUndoState("Векторизация — этап 1: растительность");
                     var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
                         minE, minN, maxE, maxN,
                         _project,
                         CameralVisionEngine.SurveyPoints,
                         (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
-                        fallbackClean);
+                        fallbackClean,
+                        stage: UnderlayVisionGuideEngine.VectorizationStage.Vegetation);
 
                     fallbackClean?.Dispose();
                     _sceneCacheDirty = true;
@@ -420,10 +467,48 @@ namespace ExpertNormCAD
             _pencilCursorWorld = null;
 
             SetProminentTrackHint(_isVisionBoxSelectMode
-                ? "РАМКА КОСМОСА Z21: кликните [ЛКМ] 1-й угол прямоугольника вокруг объекта → [ЛКМ] 2-й угол | [ПКМ / Esc] отмена"
+                ? "РАМКА КОСМОСА — максимальная доступная детализация (до Z23): кликните [ЛКМ] 1-й угол → [ЛКМ] 2-й угол | [ПКМ / Esc] отмена"
                 : "Выбор рамки космоса отменён.", _isVisionBoxSelectMode);
 
             CameralCanvas?.InvalidateVisual();
+        }
+
+        private void BtnCamVisionResidual_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_lastVisionBoxBounds.HasValue)
+            {
+                SetProminentTrackHint("Сначала выполните этап 1: выберите рамку и получите цветовые слои растительности.", false);
+                return;
+            }
+
+            var bounds = _lastVisionBoxBounds.Value;
+            if (CameralVisionEngine.SurveyPoints.Count == 0)
+                CameralVisionEngine.ExtractPointsFromProject(_project);
+
+            // Используем неизменённый снимок первого прохода. Если он недоступен,
+            // повторно захватываем ту же рамку из текущей чистой подложки.
+            SKBitmap? residualSource = _lastVisionRaster?.Copy()
+                ?? CaptureCleanUnderlayWithoutVectors(bounds.MinE, bounds.MinN, bounds.MaxE, bounds.MaxN);
+            if (residualSource == null)
+            {
+                SetProminentTrackHint("Не удалось восстановить исходный снимок первого этапа. Повторите этап 1.", false);
+                return;
+            }
+
+            PushCameralUndoState("Векторизация — этап 2: остаточные цвета");
+            var res = UnderlayVisionGuideEngine.ExtractRoofsFromSatelliteZoom(
+                bounds.MinE, bounds.MinN, bounds.MaxE, bounds.MaxN,
+                _project,
+                CameralVisionEngine.SurveyPoints,
+                (eCoord, nCoord) => GeoAndRasterEngine.Msk25ToWgs84(eCoord, nCoord),
+                residualSource,
+                stage: UnderlayVisionGuideEngine.VectorizationStage.ResidualColors);
+
+            residualSource.Dispose();
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+            SetProminentTrackHint($"② {res.Summary} Первый этап сохранён отдельным слоем.", false);
         }
 
         private void BtnCamVisionPlay_Click(object sender, RoutedEventArgs e)
@@ -431,8 +516,7 @@ namespace ExpertNormCAD
             if (CameralVisionEngine.SurveyPoints.Count == 0)
                 CameralVisionEngine.ExtractPointsFromProject(_project);
 
-            PushCameralUndoState("Плей: расстановка по пикетам");
-
+            PushCameralUndoState("Привязка геометрии к съёмочным точкам");
             int made = UnderlayVisionGuideEngine.ApplyRasterContoursToSurveyPoints(_project, CameralVisionEngine.SurveyPoints);
 
             _sceneCacheDirty = true;
@@ -440,8 +524,27 @@ namespace ExpertNormCAD
             _onProjectUpdated?.Invoke();
 
             SetProminentTrackHint(made > 0
-                ? $"✔ Плей: расставлено по вашим пикетам контуров: {made}."
-                : "Нечего расставлять: сначала выполните оцифровку рамкой и нажмите [✔ Принять].",
+                ? $"✔ Геометрия привязана: создано полигонов {made}. Классификаторы пока не назначены. Следующий отдельный этап — [🏷 Классифицировать по точкам]."
+                : "Нечего привязывать: сначала выполните векторизацию и нажмите [✔ Принять].",
+                false);
+        }
+
+        private void BtnCamVisionClassify_Click(object sender, RoutedEventArgs e)
+        {
+            if (CameralVisionEngine.SurveyPoints.Count == 0)
+                CameralVisionEngine.ExtractPointsFromProject(_project);
+
+            PushCameralUndoState("Классификация полигонов по съёмочным точкам");
+            int classified = UnderlayVisionGuideEngine.ClassifyRasterGeometryFromSurveyPoints(
+                _project, CameralVisionEngine.SurveyPoints);
+
+            _sceneCacheDirty = true;
+            CameralCanvas?.InvalidateVisual();
+            _onProjectUpdated?.Invoke();
+
+            SetProminentTrackHint(classified > 0
+                ? $"✔ Классификаторы переданы полигонам: {classified}. Геометрия не изменялась."
+                : "Нет однозначных классификаторов рядом с ожидающими полигонами. Проверьте точки или оставьте геометрию без класса.",
                 false);
         }
 
@@ -452,12 +555,15 @@ namespace ExpertNormCAD
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
-            SetProminentTrackHint($"✔ Принято предварительных контуров: {count}. Теперь нажмите [▶ Плей], чтобы отдельно выполнить посадку на полевые точки OTXF.", false);
+            SetProminentTrackHint($"✔ Принято предварительных контуров: {count}. Для следующего этапа нажмите [🔗 Привязать геометрию к точкам].", false);
         }
 
         private void BtnCamClearVision_Click(object sender, RoutedEventArgs e)
         {
             int removed = UnderlayVisionGuideEngine.ClearGuides(_project);
+            _lastVisionRaster?.Dispose();
+            _lastVisionRaster = null;
+            _lastVisionBoxBounds = null;
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             SetProminentTrackHint($"✖ Временные контуры и маркеры '?' удалены ({removed} шт.).", false);
