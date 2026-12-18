@@ -312,8 +312,15 @@ namespace ExpertNormCAD.Engines
                     foreach (var fi in dirInfo.EnumerateFiles("*.*", SearchOption.TopDirectoryOnly))
                     {
                         string ext = fi.Extension.ToLowerInvariant();
-                        if (ext == ".dxf") { dxfs.Add(fi.FullName); tabletFiles.Add(fi.FullName); continue; }
-                        if (ext is ".dwg" or ".mif" or ".tab") { tabletFiles.Add(fi.FullName); continue; }
+                        if (ext is ".dxf" or ".dwg")
+                        {
+                            // Исходные материалы съёмок должны попадать в пространственный
+                            // архивный поиск и для DXF, и для DWG.
+                            dxfs.Add(fi.FullName);
+                            tabletFiles.Add(fi.FullName);
+                            continue;
+                        }
+                        if (ext is ".mif" or ".tab") { tabletFiles.Add(fi.FullName); continue; }
                         if ((ext is ".mp4" or ".360" or ".insv") && fi.Length > 5_000_000) { videos.Add(fi.FullName); continue; }
                         if ((ext is ".jpg" or ".jpeg" or ".insp") && fi.Length > 250_000) { jpgs.Add(fi.FullName); continue; }
                         if (LooksLikeFlightDataFile(fi.FullName)) flightDataFiles.Add(fi.FullName);
@@ -739,22 +746,38 @@ namespace ExpertNormCAD.Engines
                 catch { }
             }
 
-            return DatabaseSessions
-                .Where(s =>
-                {
-                    // Explicitly indexed tablet files are authoritative even when their
-                    // parent folder has an arbitrary name with no "tablet/MSK/topo" token.
-                    if (s.TabletFiles != null && s.TabletFiles.Any(f => !string.IsNullOrWhiteSpace(f)))
-                        return true;
+            string configuredRoot = AppSettingsManager.Current.AdminTabletsRootFolder ?? string.Empty;
+            string normalizedRoot = string.Empty;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(configuredRoot))
+                    normalizedRoot = Path.GetFullPath(configuredRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch { normalizedRoot = string.Empty; }
 
-                    // Compatibility fallback for older indexes that only stored DXF paths.
-                    string pathLow = (s.FolderPath ?? string.Empty).ToLowerInvariant();
-                    return pathLow.Contains("планшет") || pathLow.Contains("tablet") ||
-                           pathLow.Contains("мск") || pathLow.Contains("500") ||
-                           pathLow.Contains("2000") || pathLow.Contains("топо") ||
-                           pathLow.Contains("съемк") || pathLow.Contains("съёмк") ||
-                           pathLow.Contains("topo") || pathLow.Contains("survey");
-                })
+            bool IsInsideAdminRoot(string path)
+            {
+                if (string.IsNullOrWhiteSpace(normalizedRoot)) return false;
+                try
+                {
+                    string full = Path.GetFullPath(path);
+                    return full.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+                           full.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                           full.StartsWith(normalizedRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                }
+                catch { return false; }
+            }
+
+            bool IsNamedTabletFolder(string path)
+            {
+                string pathLow = (path ?? string.Empty).ToLowerInvariant();
+                return pathLow.Contains("планшет") || pathLow.Contains("tablet") ||
+                       pathLow.Contains("дежур") || pathLow.Contains("мск-влад") ||
+                       pathLow.Contains("msk-vlad") || pathLow.Contains("топооснов");
+            }
+
+            return DatabaseSessions
+                .Where(s => IsInsideAdminRoot(s.FolderPath) || IsNamedTabletFolder(s.FolderPath))
                 .SelectMany(GetIndexedTabletFilesForSession)
                 // Do not unpack the global archive bank here. This method has no project
                 // search window; passing Double.MinValue/MaxValue made every archived DXF
