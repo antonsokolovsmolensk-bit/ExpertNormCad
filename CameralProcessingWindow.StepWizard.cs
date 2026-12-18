@@ -121,47 +121,64 @@ namespace ExpertNormCAD
                 // ЭТАП 1 «ДОМИКИ»: реальная форма с растра (любые углы), вершины сажаются на пикеты зданий.
                 // Никакого принудительного выравнивания под 90°.
                 var buildingPts = classified
-                    .Where(x => !consumedIds.Contains(x.Pt.Number) && x.Info.NormalizedCode is "ДОМ" or "ГАРАЖ" or "ПАВИЛЬОН" or "ТП")
+                    .Where(x => !consumedIds.Contains(x.Pt.Number) &&
+                                (x.Info.NormalizedCode is "ДОМ" or "ГАРАЖ" or "ПАВИЛЬОН" or "ТП"))
                     .Select(x => x.Pt)
                     .ToList();
 
-                var building2D = buildingPts.Select(p => new Point2D(p.X, p.Y)).ToList();
-
+                // Растровый контур получает тип не по умолчанию и не по цвету:
+                // код определяется по тем полевым пикетам, на которые реально садятся вершины.
                 var rawContours = _project.CadEntities
-                    .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) && e.Points.Count >= 3)
-                    .Select(e => e.Points.Select(p => new Point2D(p.X, p.Y)).ToList())
+                    .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                                e.Points.Count >= 3)
                     .ToList();
+                var processedRasterContours = new HashSet<CadPolylineEntity>();
 
-                foreach (var raw in rawContours)
+                foreach (var rawEntity in rawContours)
                 {
-                    var (poly, allMeasured, snapped) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
-                        raw, building2D, corridorM: 2.5, snapRadiusM: 2.0);
+                    var raw = rawEntity.Points
+                        .Select(p => new Point2D(p.X, p.Y))
+                        .ToList();
 
-                    if (poly.Count < 3 || snapped < 2) continue;
+                    if (!FieldPointContourBindingEngine.TryBind(
+                            raw, buildingPts, _project, out var binding,
+                            corridorMeters: 2.5, snapRadiusMeters: 2.0))
+                        continue;
+
+                    // На этапе «Домики» принимаем только соответствующие площадные коды.
+                    // Линейные и точечные коды не превращаем в площадь.
+                    if (binding.Type.NormalizedCode is not ("ДОМ" or "ГАРАЖ" or "ПАВИЛЬОН" or "ТП"))
+                        continue;
 
                     var entHouse = new CadPolylineEntity
                     {
-                        LayerName = "Здания_Дома",
-                        NetworkType = "Здания и сооружения",
-                        Material = "ДОМ",
+                        LayerName = binding.Type.LayerName,
+                        NetworkType = binding.Type.NetworkType,
+                        Material = binding.Type.NormalizedCode,
                         BlockName = stageTag,
-                        FieldSemantics = allMeasured
-                            ? $"STAGE={stageTag}|RASTER->PICKETS|Measured({snapped})"
-                            : $"STAGE={stageTag}|RASTER->PICKETS|Inferred({snapped})",
+                        FieldSemantics = $"STAGE={stageTag}|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|FIELD={binding.Type.ExtractedSemantics}|SNAPPED={binding.SnappedVertices}|ANCHORS={binding.AnchorPoints.Count}",
                         WorkStatus = EngineeringWorkStatus.Existing,
+                        IsEngineeringNetwork = binding.Type.IsEngineeringNetwork,
                         IsUserEdited = true
                     };
 
-                    foreach (var p in poly)
+                    for (int i = 0; i < binding.Coordinates.Count; i++)
                     {
-                        double z = buildingPointsNearestZ(buildingPts, p);
+                        var p = binding.Coordinates[i];
                         entHouse.Points.Add((p.X, p.Y));
-                        entHouse.PointZ.Add(z);
+                        entHouse.PointZ.Add(i < binding.ElevationsZ.Count ? binding.ElevationsZ[i] : 0.0);
                     }
 
                     _project.CadEntities.Add(entHouse);
+                    foreach (var anchor in binding.AnchorPoints)
+                        consumedIds.Add(anchor.Number);
+                    processedRasterContours.Add(rawEntity);
                     added++;
                 }
+
+                // Необработанные/неоднозначные контуры оставляем на экране для проверки.
+                foreach (var processed in processedRasterContours)
+                    _project.CadEntities.Remove(processed);
 
                 // Дома, снятые пикетами напрямую (если растр не использовался) — обход по ходу контура
                 foreach (var grp in classified
@@ -212,7 +229,7 @@ namespace ExpertNormCAD
                     added++;
                 }
 
-                _project.CadEntities.RemoveAll(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
+                // Unprocessed raster source contours remain available for review and later stages.
 
                 if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 2: Дороги [F7]";
                 SetProminentTrackHint(
