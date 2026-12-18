@@ -265,7 +265,24 @@ namespace ExpertNormCAD.Engines
             foreach (var configuredRoot in configuredRoots)
             {
                 if (CancelScanRequested) break;
-                CollectSurveyFoldersSafe(configuredRoot, foundFolders, 0, lastScanUtc);
+                string normalizedConfiguredRoot;
+                try { normalizedConfiguredRoot = Path.GetFullPath(configuredRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+                catch { normalizedConfiguredRoot = configuredRoot; }
+                bool rootAlreadyIndexed = sessions.Any(session =>
+                {
+                    try
+                    {
+                        string folder = Path.GetFullPath(session.FolderPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        return folder.Equals(normalizedConfiguredRoot, StringComparison.OrdinalIgnoreCase) ||
+                               folder.StartsWith(normalizedConfiguredRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                               folder.StartsWith(normalizedConfiguredRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch { return false; }
+                });
+                // Новоназначенный корень сканируем полностью один раз, даже если его
+                // содержимое старше глобальной отметки lastScanUtc.
+                CollectSurveyFoldersSafe(configuredRoot, foundFolders, 0,
+                    rootAlreadyIndexed ? lastScanUtc : DateTime.MinValue);
             }
 
             // Миграция уже известных сессий к новому инвентарю flight-файлов:
