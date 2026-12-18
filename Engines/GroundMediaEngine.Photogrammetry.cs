@@ -80,7 +80,7 @@ namespace ExpertNormCAD.Engines
             var frames = FieldMediaEngine.AllLoadedMedia
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
                 .Where(m => File.Exists(m.FilePath))
-                .Where(FieldMediaEngine.IsMediaFolderEnabled)
+                .Where(m => FieldMediaEngine.IsMediaFolderEnabled(m.FilePath))
                 .Where(LooksLikeGroundMedia)
                 .ToList();
 
