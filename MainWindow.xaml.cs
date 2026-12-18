@@ -189,11 +189,33 @@ namespace ExpertNormCAD
 
             int jobs = GroundColmapProcessSupervisor.ActiveOperationCount;
             int processes = GroundColmapProcessSupervisor.ActiveProcessCount;
+
+            if (processes == 0)
+            {
+                var preparationChoice = MessageBox.Show(
+                    $"Идёт задание фотограмметрии (активных заданий: {jobs}), но прямо сейчас внешний процесс COLMAP/OpenMVS не запущен.\n\n" +
+                    "На этом этапе оставить вычисление в фоне нельзя: после закрытия ExpertNormCAD оно не сможет продолжиться.\n\n" +
+                    "ДА — остановить задание и закрыть программу.\nНЕТ — вернуться в программу.",
+                    "ExpertNormCAD — подготовка фотограмметрии",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (preparationChoice != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Пользователь закрыл ExpertNormCAD во время подготовки фотограмметрии. Заданий: {jobs}; активных внешних процессов нет — запуск следующих стадий запрещён.");
+                GroundOrthophotoEngine.StopForApplicationExit();
+                return;
+            }
+
             string details = $"Активных заданий фотограмметрии: {jobs}.\nЗапущенных процессов COLMAP/OpenMVS: {processes}.";
             var choice = MessageBox.Show(
                 "Сейчас выполняется обработка COLMAP / OpenMVS.\n\n" + details +
-                "\n\nДА — оставить обработку работать в фоне после закрытия ExpertNormCAD. " +
-                "Процессы будут явно отсоединены от приложения.\n\n" +
+                "\n\nДА — оставить уже запущенные внешние процессы работать в фоне после закрытия ExpertNormCAD. " +
+                "Важно: последующие этапы, которые должна запускать сама ExpertNormCAD, после её закрытия не продолжатся.\n\n" +
                 "НЕТ — остановить все запущенные этим заданием процессы и закрыть программу.\n\n" +
                 "ОТМЕНА — вернуться в программу, ничего не закрывать.",
                 "ExpertNormCAD — активная фоновая обработка",
@@ -210,7 +232,7 @@ namespace ExpertNormCAD
             {
                 GroundColmapProcessSupervisor.DetachAll();
                 SessionBlackBoxLogger.Log("GoPro",
-                    $"Пользователь закрыл ExpertNormCAD и явно оставил обработку в фоне. Заданий: {jobs}; процессов: {processes}.");
+                    $"Пользователь закрыл ExpertNormCAD и явно оставил текущие внешние процессы в фоне. Заданий: {jobs}; процессов: {processes}. Последующие стадии приложения не продолжатся.");
                 return;
             }
 
