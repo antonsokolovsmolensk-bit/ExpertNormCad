@@ -756,14 +756,17 @@ namespace ExpertNormCAD.Engines
         {
             try
             {
-                onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах...");
+                int workerThreads = Math.Max(1, Math.Min(6, Environment.ProcessorCount / 2));
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Ограничение параллелизма COLMAP: {workerThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
+                onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах (потоков ЦП: {workerThreads})...");
                 // Интринсики соответствуют горизонтальному FOV нарезанных кадров.
                 double focalPx = sectorWidthForCalibration() / (2.0 * Math.Tan(100.0 * Math.PI / 360.0));
                 var r1 = RunColmapWithCompatibleCpuFlag(exePath, "feature_extractor",
                     $"--database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
                     $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
                     $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480",
-                    "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu");
+                    "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", workerThreads);
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
 
                 WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
@@ -772,11 +775,11 @@ namespace ExpertNormCAD.Engines
                 onProgress?.Invoke("GoPro COLMAP [2/4]: связка кадров вдоль трассы и по перекрытию...");
                 var rSpatial = RunColmapWithCompatibleCpuFlag(exePath, "spatial_matcher",
                     $"--database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120",
-                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu");
+                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
                 if (!rSpatial.Ok) return (false, null, $"Ошибка COLMAP spatial_matcher:\n{rSpatial.Log}");
                 var rSeq = RunColmapWithCompatibleCpuFlag(exePath, "sequential_matcher",
                     $"--database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1",
-                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu");
+                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
                 if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
@@ -888,20 +891,40 @@ namespace ExpertNormCAD.Engines
         /// legacy names only when the executable explicitly rejects the option.
         /// </summary>
         private static (bool Ok, string Log) RunColmapWithCompatibleCpuFlag(
-            string exePath, string command, string commonArgs, string currentFlag, string legacyFlag)
+            string exePath, string command, string commonArgs, string currentFlag, string legacyFlag,
+            int threadLimit)
         {
-            var current = RunProcessSync(exePath, $"{command} {commonArgs} {currentFlag} 0");
-            if (current.Ok || !IsColmapUnknownOption(current.Log, currentFlag))
-                return current;
+            string currentThreads = command == "feature_extractor"
+                ? "--FeatureExtraction.num_threads" : "--FeatureMatching.num_threads";
+            string legacyThreads = command == "feature_extractor"
+                ? "--SiftExtraction.num_threads" : "--SiftMatching.num_threads";
 
-            SessionBlackBoxLogger.Log("GoPro",
-                $"COLMAP отверг параметр {currentFlag}; повтор с параметром совместимости {legacyFlag}.");
-            var legacy = RunProcessSync(exePath, $"{command} {commonArgs} {legacyFlag} 0");
-            if (legacy.Ok) return legacy;
+            // COLMAP 4.x and 3.x use different option-group names. Retry only when
+            // the CLI explicitly reports an unknown option; never hide real failures.
+            foreach (string threadFlag in new[] { currentThreads, legacyThreads })
+            {
+                foreach (string gpuFlag in new[] { currentFlag, legacyFlag })
+                {
+                    var attempt = RunProcessSync(exePath,
+                        $"{command} {commonArgs} {threadFlag} {threadLimit} {gpuFlag} 0");
+                    if (attempt.Ok) return attempt;
 
-            return (false,
-                $"Современный параметр {currentFlag} отклонён: {current.Log}\n" +
-                $"Повтор со старым параметром {legacyFlag} также не прошёл: {legacy.Log}");
+                    bool unknownThread = IsColmapUnknownOption(attempt.Log, threadFlag);
+                    bool unknownGpu = IsColmapUnknownOption(attempt.Log, gpuFlag);
+                    if (unknownThread) break;
+                    if (unknownGpu) continue;
+                    return attempt;
+                }
+            }
+
+            // Final compatibility fallback for wrappers/builds that expose neither
+            // thread option group: retain the CPU-only switch and log the limitation.
+            SessionBlackBoxLogger.LogWarning("GoPro",
+                $"COLMAP не принял известные параметры ограничения потоков для команды {command}; запускается CPU-only совместимый режим без явного лимита потоков.");
+            var fallback = RunProcessSync(exePath, $"{command} {commonArgs} {currentFlag} 0");
+            if (fallback.Ok || !IsColmapUnknownOption(fallback.Log, currentFlag))
+                return fallback;
+            return RunProcessSync(exePath, $"{command} {commonArgs} {legacyFlag} 0");
         }
 
         private static bool IsColmapUnknownOption(string log, string option)
