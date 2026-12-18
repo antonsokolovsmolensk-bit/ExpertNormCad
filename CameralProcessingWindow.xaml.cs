@@ -855,6 +855,78 @@ namespace ExpertNormCAD
                     ? $"COLMAP: область лассо принята ({selectionPolygon.Count} вершин), фильтрация кадров по координатам..."
                     : $"COLMAP: выбран источник «{Path.GetFileName(primaryFolder)}», подготовка кадров...";
 
+                var modeDialog = new Window
+                {
+                    Title = "GoPro MAX — метод реконструкции",
+                    Width = 620,
+                    Height = 360,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Owner = this,
+                    ResizeMode = ResizeMode.NoResize,
+                    Background = new SolidColorBrush(Color.FromRgb(22, 26, 34)),
+                    Foreground = Brushes.White
+                };
+                var modePanel = new StackPanel { Margin = new Thickness(18) };
+                modePanel.Children.Add(new TextBlock
+                {
+                    Text = "Выберите способ обработки исходных панорам 360°:",
+                    FontSize = 16,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = Brushes.LightSkyBlue,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 12)
+                });
+                var rbRig = new RadioButton
+                {
+                    Content = "1. Перспективные сектора + camera rig (текущий проверенный маршрут)",
+                    IsChecked = true,
+                    Foreground = Brushes.White,
+                    Margin = new Thickness(0, 6, 0, 6)
+                };
+                var rbSphere = new RadioButton
+                {
+                    Content = "2. Нативная сферическая модель EQUIRECTANGULAR (эксперимент)",
+                    Foreground = Brushes.White,
+                    Margin = new Thickness(0, 6, 0, 6)
+                };
+                var rbCompare = new RadioButton
+                {
+                    Content = "3. Сравнить оба метода последовательно (сначала сфера, затем rig)",
+                    Foreground = Brushes.White,
+                    Margin = new Thickness(0, 6, 0, 6)
+                };
+                modePanel.Children.Add(rbRig);
+                modePanel.Children.Add(rbSphere);
+                modePanel.Children.Add(rbCompare);
+                modePanel.Children.Add(new TextBlock
+                {
+                    Text = "Сравнение запускает два независимых расчёта по очереди. Результаты не смешиваются. " +
+                           "Сферический этап пока сохраняет отдельную sparse-модель; 2D-орто и плотная MVS для него ещё не подключены.",
+                    Foreground = Brushes.LightGray,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 12, 0, 14)
+                });
+                var modeButtons = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right
+                };
+                var btnModeCancel = new Button { Content = "Отмена", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0) };
+                btnModeCancel.Click += (_, _) => modeDialog.DialogResult = false;
+                var btnModeStart = new Button { Content = "Запустить", Padding = new Thickness(18, 6, 18, 6), IsDefault = true };
+                btnModeStart.Click += (_, _) => modeDialog.DialogResult = true;
+                modeButtons.Children.Add(btnModeCancel);
+                modeButtons.Children.Add(btnModeStart);
+                modePanel.Children.Add(modeButtons);
+                modeDialog.Content = modePanel;
+                if (modeDialog.ShowDialog() != true) return;
+
+                var reconstructionMode = rbSphere.IsChecked == true
+                    ? GroundOrthophotoEngine.GoProReconstructionMode.SphericalNative
+                    : rbCompare.IsChecked == true
+                        ? GroundOrthophotoEngine.GoProReconstructionMode.CompareSequential
+                        : GroundOrthophotoEngine.GoProReconstructionMode.PerspectiveRig;
+
                 var res = await Task.Run(() => GroundOrthophotoEngine.BuildGoProOrthoFromSession(
                     primaryFolder,
                     _project,
@@ -864,7 +936,8 @@ namespace ExpertNormCAD
                     }),
                     additionalFolders,
                     selectionPolygon,
-                    explicitFolderSelection));
+                    explicitFolderSelection,
+                    reconstructionMode));
 
                 if (res.Success)
                 {
