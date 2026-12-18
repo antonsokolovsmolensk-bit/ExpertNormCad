@@ -252,6 +252,22 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
+            // Явно настроенные корни всегда проверяются напрямую. На системном диске C:\\
+            // общий обход ограничен пользовательскими папками, поэтому корень планшетов
+            // или базы съёмок вне профиля пользователя иначе мог бы никогда не попасть в индекс.
+            var configuredRoots = new[]
+            {
+                AppSettingsManager.Current.AdminTabletsRootFolder,
+                AppSettingsManager.Current.FieldMediaRootFolder
+            }.Concat(project.LoadedFolderPaths ?? new List<string>())
+             .Where(path => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+             .Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var configuredRoot in configuredRoots)
+            {
+                if (CancelScanRequested) break;
+                CollectSurveyFoldersSafe(configuredRoot, foundFolders, 0, lastScanUtc);
+            }
+
             // Миграция уже известных сессий к новому инвентарю flight-файлов:
             // старые папки могли не изменяться после прошлого сканирования, поэтому
             // добавляем их в очередь один раз независимо от lastScanUtc.
