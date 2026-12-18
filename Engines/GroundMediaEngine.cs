@@ -1592,7 +1592,10 @@ namespace ExpertNormCAD.Engines
             GroundPanoramaFrame? best = null;
             double bestDist = maxRadiusPx;
 
-            foreach (var p in Panoramas)
+            // The background indexer may append panorama frames while the UI performs hit-testing.
+            // Iterate a snapshot so a concurrent List<T> update cannot throw Collection was modified.
+            var panoramaSnapshot = Panoramas.ToArray();
+            foreach (var p in panoramaSnapshot)
             {
                 if (!p.HasCoordinates || !FieldMediaEngine.IsMediaFolderEnabled(p.FilePath)) continue;
                 double wx = p.MskE + shiftE;
