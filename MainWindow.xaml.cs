@@ -165,18 +165,11 @@ namespace ExpertNormCAD
             RefreshRecentProjectsCombo();
             ApplyAppearance(); // фоновая картинка/тема должны применяться и после перезапуска
 
-            // Восстанавливаем поведение официальных релизов: новые материалы в корне
-            // единой базы автоматически обнаруживаются и индексируются без ручной команды.
-            FieldMediaEngine.EnsureBackgroundMediaWatcher(_project, () =>
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    RefreshAllViews();
-                    CadCanvas?.InvalidateVisual();
-                    RefreshMediaFoldersSidebar();
-                })));
+            // Фоновый watcher отключён: новые файлы не индексируются без явного согласия пользователя.
+            SessionBlackBoxLogger.Log("Фоновый поиск",
+                "Автоматический watcher дисков отключён; поиск новых/изменённых материалов запускается только после подтверждения пользователя или вручную.");
 
-            // Без открытого объекта сканирование не запускается; после импорта/открытия проекта
-            // выполняется инкрементальный поиск материалов, а полная переиндексация остаётся ручной.
+            // Открытие объекта использует сохранённый индекс; новые поисковые проходы требуют подтверждения.
             Loaded += (_, _) =>
             {
                 if (_project.SourceFiles.Count == 0 && _project.CadEntities.Count == 0)
@@ -2188,8 +2181,31 @@ namespace ExpertNormCAD
                 if (TxtBackgroundSearch != null)
                     TxtBackgroundSearch.Visibility = Visibility.Visible;
 
-                // Тихий инкрементальный проход: известные неизменившиеся сессии пропускаются,
-                // новые/изменённые папки индексируются отдельно от открытия объекта.
+                // Сначала показываем все уже проиндексированные данные. Любой новый обход дисков
+                // выполняется только после явного согласия пользователя.
+                var scanApproval = MessageBox.Show(this,
+                    "Сохранённый индекс объекта уже подключён.\n\n" +
+                    "Выполнить дополнительный поиск новых и изменённых материалов на локальных дисках C:, D:, E: и F:?\n" +
+                    "Поиск может занять время и добавить новые записи в общую базу съёмок.\n\n" +
+                    "Без подтверждения никаких новых папок и файлов программа искать не будет.",
+                    "Разрешение на дополнительный поиск",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.No);
+                bool scanApproved = scanApproval == MessageBoxResult.Yes;
+                SessionBlackBoxLogger.Log("Подтверждение действий",
+                    scanApproved
+                        ? "Пользователь разрешил дополнительный инкрементальный поиск после открытия объекта."
+                        : "Пользователь отказал в дополнительном поиске; обход дисков не запускался.");
+                if (!scanApproved)
+                {
+                    if (TxtBackgroundSearch != null)
+                        TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                    TxtStatus.Text = "Подключён сохранённый индекс. Дополнительный поиск не запускался (нет разрешения).";
+                    return;
+                }
+
+                // Только после Yes выполняется инкрементальный поиск новых/изменённых данных.
                 var backgroundProject = _project;
                 _ = Task.Run(() => FieldMediaEngine.AutoScanAllDrivesAndMatchProject(
                         backgroundProject, forceFullRescan: false, progress: null, preserveCancellation: true))
