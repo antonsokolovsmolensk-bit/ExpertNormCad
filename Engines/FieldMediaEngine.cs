@@ -132,8 +132,8 @@ namespace ExpertNormCAD.Engines
         public static volatile bool CancelScanRequested;
 
         /// <summary>
-        /// Фоновая индексация по FileSystemWatcher намеренно отключена.
-        /// Индекс обновляется только по явной команде пользователя.
+        /// Фоновый FileSystemWatcher намеренно отключён.
+        /// Индекс обновляется инкрементально после открытия/импорта проекта и по ручной команде.
         /// Метод оставлен как совместимый no-op для старых вызовов.
         /// </summary>
         public static void EnsureBackgroundMediaWatcher(UnifiedProjectModel project, Action? onUpdated = null)
