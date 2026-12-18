@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 
 namespace ExpertNormCAD.Engines
@@ -204,6 +205,7 @@ namespace ExpertNormCAD.Engines
                     allFiles.Add(meta);
             }
 
+            var recognizedFrames = allFiles.ToList();
             int beforePolygonCount = allFiles.Count;
             if (selectionPolygon != null && selectionPolygon.Count >= 3)
             {
@@ -213,6 +215,7 @@ namespace ExpertNormCAD.Engines
                     $"Географическое лассо: до отбора {beforePolygonCount}, внутри области {allFiles.Count}, исключено {beforePolygonCount - allFiles.Count}.");
             }
 
+            var insideLassoFrames = allFiles.ToList();
             SessionBlackBoxLogger.Log("GoPro",
                 $"Отбор кадров: файлов-кандидатов {candidatePaths.Count}, панорам с координатами МСК-25 {allFiles.Count}, " +
                 $"GPX/CSV-треков загружено {gpsTracksLoaded}; папок-источников {sourceRoots.Length}.");
@@ -242,6 +245,10 @@ namespace ExpertNormCAD.Engines
             }
             if (route.Count < 2)
                 return (false, null, "После выбора области/папки осталось меньше двух разнесённых по координатам панорам.");
+
+            WritePhotoSelectionManifest(sourceRoots, candidatePaths, recognizedFrames,
+                insideLassoFrames, dayOrdered, route, targetDay, gpsTracksLoaded,
+                selectionPolygon, shiftE, shiftN);
 
             SessionBlackBoxLogger.Log("GoPro",
                 $"Финальный набор COLMAP: {route.Count} исходных панорам; виртуальных секторов будет до {route.Count * 4}.",
@@ -739,6 +746,91 @@ namespace ExpertNormCAD.Engines
             });
 
             return dst;
+        }
+
+        private static void WritePhotoSelectionManifest(
+            string[] sourceRoots,
+            List<string> candidatePaths,
+            List<GroundPanoramaFrame> recognizedFrames,
+            List<GroundPanoramaFrame> insideLassoFrames,
+            List<GroundPanoramaFrame> dayOrdered,
+            List<GroundPanoramaFrame> route,
+            DateTime targetDay,
+            int gpsTracksLoaded,
+            IReadOnlyList<(double E, double N)>? selectionPolygon,
+            double shiftE,
+            double shiftN)
+        {
+            try
+            {
+                string root = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    "ExpertNormCAD_GoPro_COLMAP");
+                Directory.CreateDirectory(root);
+                string sessionPath = Path.Combine(root,
+                    $"session_{targetDay:yyyyMMdd}_{DateTime.Now:HHmmss}");
+                Directory.CreateDirectory(sessionPath);
+
+                var recognized = new HashSet<string>(recognizedFrames.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+                var inside = new HashSet<string>(insideLassoFrames.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+                var inDay = new HashSet<string>(dayOrdered.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+                var inRoute = new HashSet<string>(route.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var candidates = candidatePaths.Select(path =>
+                {
+                    string status = !recognized.Contains(path) ? "not_recognized_as_georeferenced_360_panorama"
+                        : !inside.Contains(path) ? "outside_selection_polygon"
+                        : !inDay.Contains(path) ? "different_capture_day"
+                        : !inRoute.Contains(path) ? "decimated_by_2_2m_spacing"
+                        : "selected_for_colmap";
+                    long size = 0;
+                    try { size = new FileInfo(path).Length; } catch { }
+                    var frame = recognizedFrames.FirstOrDefault(f =>
+                        string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase));
+                    return new
+                    {
+                        file_name = Path.GetFileName(path),
+                        folder = Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty),
+                        extension = Path.GetExtension(path),
+                        size_bytes = size,
+                        status,
+                        capture_time_utc = frame?.CapturedAtUtc.ToString("O", CultureInfo.InvariantCulture),
+                        msk25_e = frame == null ? (double?)null : frame.MskE + shiftE,
+                        msk25_n = frame == null ? (double?)null : frame.MskN + shiftN
+                    };
+                }).ToArray();
+
+                var manifest = new
+                {
+                    created_utc = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                    source_folders = sourceRoots.Select(Path.GetFileName).ToArray(),
+                    capture_day_local = targetDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    gps_tracks_loaded = gpsTracksLoaded,
+                    selection_mode = selectionPolygon != null && selectionPolygon.Count >= 3 ? "geographic_lasso" : "folder_or_active_sources",
+                    selection_polygon_vertex_count = selectionPolygon?.Count ?? 0,
+                    candidate_count = candidatePaths.Count,
+                    georeferenced_panorama_count = recognizedFrames.Count,
+                    inside_lasso_count = insideLassoFrames.Count,
+                    day_group_count = dayOrdered.Count,
+                    selected_route_count = route.Count,
+                    planned_colmap_sector_count = route.Count * 4,
+                    candidates
+                };
+                File.WriteAllText(Path.Combine(sessionPath, "photo-selection-manifest.json"),
+                    JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }),
+                    new UTF8Encoding(false));
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Сохранён полный состав отбора кадров: {Path.Combine(sessionPath, "photo-selection-manifest.json")}; кандидатов={candidatePaths.Count}; в COLMAP={route.Count}.");
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.LogWarning("GoPro",
+                    "Не удалось сохранить манифест отбора фотографий: " + ex.Message);
+            }
         }
 
         private static bool IsInsideGroundSelectionPolygon(
