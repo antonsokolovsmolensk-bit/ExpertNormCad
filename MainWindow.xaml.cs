@@ -736,6 +736,93 @@ namespace ExpertNormCAD
             TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен в 0.00 м.";
         }
 
+        private async void BtnDownloadSatelliteArea_Click(object sender, RoutedEventArgs e)
+        {
+            if (_project.ProjectBoundaryPolygon == null || _project.ProjectBoundaryPolygon.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница». Нужен замкнутый контур минимум из трёх точек.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int zoom = 21;
+            if (CmbSatelliteDownloadZoom.SelectedItem is ComboBoxItem levelItem &&
+                int.TryParse(levelItem.Tag?.ToString(), out int selectedZoom))
+                zoom = selectedZoom;
+
+            var wgs = _project.ProjectBoundaryPolygon
+                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.X, p.Y))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878)
+                .ToList();
+
+            if (wgs.Count < 3)
+            {
+                MessageBox.Show(this, "Не удалось преобразовать границу проекта в WGS-84.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            double minLat = wgs.Min(p => p.Lat), maxLat = wgs.Max(p => p.Lat);
+            double minLon = wgs.Min(p => p.Lon), maxLon = wgs.Max(p => p.Lon);
+
+            BtnDownloadSatelliteArea.IsEnabled = false;
+            CmbSatelliteProvider.IsEnabled = false;
+            CmbSatelliteDownloadZoom.IsEnabled = false;
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.Minimum = 0;
+            OverlayProgressBar.Maximum = 1;
+            OverlayProgressBar.Value = 0;
+            TxtOverlayTitle.Text = $"Подготовка полной области Z{zoom}";
+            TxtOverlayDetail.Text = $"Источник: {GeoAndRasterEngine.CurrentProvider}. Рассчитываем все тайлы границы проекта...";
+
+            try
+            {
+                var progress = new Progress<SatelliteRegionDownloadProgress>(p =>
+                {
+                    OverlayProgressBar.Maximum = Math.Max(1, p.TotalTiles);
+                    OverlayProgressBar.Value = p.CompletedTiles;
+                    TxtOverlayTitle.Text = $"Загрузка спутниковых тайлов Z{p.Zoom}: {p.CompletedTiles:N0}/{p.TotalTiles:N0}";
+                    TxtOverlayDetail.Text = $"Доступно: {p.AvailableTiles:N0}; не получено: {p.FailedTiles:N0}. Источник: {GeoAndRasterEngine.CurrentProvider}.";
+                });
+
+                var result = await GeoAndRasterEngine.DownloadSatelliteRegionAsync(
+                    minLat, minLon, maxLat, maxLon, zoom, progress);
+
+                TxtStatus.Text = $"Область Z{result.Zoom}: получено {result.AvailableTiles:N0} из {result.TotalTiles:N0} тайлов; " +
+                                 $"не получено {result.FailedTiles:N0}. Манифест: {result.ManifestPath}";
+                if (result.FailedTiles > 0)
+                    MessageBox.Show(this,
+                        $"Загрузка завершена не полностью.\nПолучено: {result.AvailableTiles:N0} из {result.TotalTiles:N0}.\n" +
+                        $"Отсутствуют/недоступны: {result.FailedTiles:N0}.\n\nСписок всех тайлов сохранён в манифесте:\n{result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(this,
+                        $"Полная область Z{result.Zoom} загружена.\nТайлов: {result.AvailableTiles:N0}.\n\n" +
+                        $"Кэш: {result.CacheDirectory}\nМанифест: {result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                CadCanvas?.InvalidateVisual();
+            }
+            catch (OperationCanceledException)
+            {
+                TxtStatus.Text = "Загрузка спутниковой области отменена.";
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка загрузки спутниковой области: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Ошибка загрузки спутниковой области",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                CmbSatelliteProvider.IsEnabled = true;
+                CmbSatelliteDownloadZoom.IsEnabled = true;
+                BtnDownloadSatelliteArea.IsEnabled = true;
+            }
+        }
+
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
         {
             bool on = FieldMediaDragController.ToolMode == MediaMoveToolMode.MoveSinglePoint;
@@ -2893,9 +2980,21 @@ namespace ExpertNormCAD
                 }
             };
 
+            var btnDiagnosticsUpload = new Button
+            {
+                Content = "📤 Отправить диагностику",
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.Bold,
+                ToolTip = "Собрать MD-журналы, ошибки и выбранные экспорты и отправить в приватный GitHub-репозиторий"
+            };
+            btnDiagnosticsUpload.Click += async (_, _) => await UploadDiagnosticsFromSettingsAsync();
+
             var btnClearCache = new Button
             {
-                Content = "🧹 Сбросить кэш чертежей и PDF",
+                Content = "🧹 Очистить кэш чертежей, PDF и спутниковых тайлов",
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 0, 6),
                 Background = System.Windows.Media.Brushes.DarkRed,
@@ -2904,16 +3003,30 @@ namespace ExpertNormCAD
             };
             btnClearCache.Click += (_, _) =>
             {
+                var askClear = MessageBox.Show(
+                    "Будут удалены локальные спутниковые тайлы всех провайдеров и уровней Z, региональные манифесты, " +
+                    "а также кэш разбора чертежей и PDF. Исходные проекты и DXF/DWG не затрагиваются. Продолжить?",
+                    "Полная очистка кэша",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (askClear != MessageBoxResult.Yes) return;
+
                 var (count, mb) = Parsers.UniversalFileImporter.ClearAllParseCaches();
+                var satellite = GeoAndRasterEngine.ClearSatelliteCache();
+                double satelliteMb = satellite.BytesFreed / (1024.0 * 1024.0);
                 MessageBox.Show(
-                    $"Кэш очищен (удалено файлов: {count}, освобождено {mb:F1} МБ).\n" +
-                    "Теперь при открытии чертежа DXF/DWG файлы будут прочитаны с диска заново.",
-                    "Очистка кэша",
+                    $"Кэш разбора очищен: {count} файлов, {mb:F1} МБ.\n" +
+                    $"Спутниковый кэш: {satellite.FilesDeleted} файлов, {satelliteMb:F1} МБ.\n" +
+                    (satellite.Success
+                        ? "Тайлы и манифесты удалены. При следующем просмотре или загрузке они будут получены заново."
+                        : "При очистке спутникового кэша возникла ошибка: " + satellite.Message),
+                    "Результат очистки кэша",
                     MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    satellite.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
             };
 
             actionBtnsRow.Children.Add(btnCheckUpdate);
+            actionBtnsRow.Children.Add(btnDiagnosticsUpload);
             actionBtnsRow.Children.Add(btnClearCache);
             sp.Children.Add(actionBtnsRow);
 
