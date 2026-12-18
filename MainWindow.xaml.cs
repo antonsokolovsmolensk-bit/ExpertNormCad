@@ -746,8 +746,10 @@ namespace ExpertNormCAD
         private void SyncAdminTabletVisibilityToggle()
         {
             if (ChkShowAdminTablets == null) return;
+            // Переключатель управляет только отображением планшетов, а не их
+            // включением в рабочую модель. Показываем все найденные листы сразу;
+            // отдельный флаг IsIncluded остаётся решением пользователя для экспорта.
             ChkShowAdminTablets.IsChecked = _project.SourceFiles.Any(source =>
-                source.IsIncluded &&
                 string.Equals(source.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase));
         }
 
@@ -5718,25 +5720,6 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
         private void CmbWorkModule_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (CmbWorkModule?.SelectedItem is not ComboBoxItem item || item.Tag is not string tag || MainTabs == null) return;
-
-            if (tag == "Admin")
-            {
-                BtnOpenObjectsRegistry_Click(sender, e);
-                CmbWorkModule.SelectedIndex = 0;
-                HighlightWorkflowStep(tag);
-            SetNextStep(tag switch
-            {
-                "Audit" => "нажмите «+ Папка» или «+ Файлы», затем «Аудит».",
-                "Roads" => "откройте «Рельеф и ЦММ» или обведите коридор и нажмите «🛣 Коридор».",
-                "Concrete" => "откройте «🏗 Конструкции ↔ Грунт» или «🌐 3D-двойник объекта».",
-                "Pir" => "нажмите «🧾 По ТЗ» или «Пересчитать ПИР».",
-                "Cameral" => "загрузите GoPro/БПЛА или ортофото, затем «📷 Фото-3D».",
-                "ScanMerge" => "загрузите основной DWG/DXF; ScanMergeCAD получит тот же файл и спутниковую подложку.",
-                "Admin" => "откройте «🏢 Объекты» или автоматический подбор планшетов.",
-                _ => "выберите направление работы."
-            });
-                return;
-            }
 
             if (tag == "ScanMerge")
             {
