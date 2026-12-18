@@ -578,9 +578,10 @@ namespace ExpertNormCAD.Engines
         {
             if (project == null) return 0;
             var index = LoadUnifiedIndex();
+            int loaded = PublishIndexForProject(project, index.Sessions, index.Media);
             lock (_prefetchedIndexSync)
                 _prefetchedIndex = index;
-            return PublishIndexForProject(project, index.Sessions, index.Media);
+            return loaded;
         }
 
         private static int PublishIndexForProject(
