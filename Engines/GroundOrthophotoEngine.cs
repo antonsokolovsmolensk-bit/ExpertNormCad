@@ -18,8 +18,8 @@ namespace ExpertNormCAD.Engines
     /// <summary>
     /// Автономный движок ортофотопланов наземной съёмки GoPro / Insta360:
     /// 1) фильтр строго одного дня выезда;
-    /// 2) нарезка сферических панорам 360° (2:1) на 4 перекрывающихся плоских ракурса (PINHOLE);
-    /// 3) sector-major sequential matching без нулевого базиса и ортопроекция по GNSS priors в МСК-25.
+    /// 2) нарезка сферических панорам 360° на четыре перспективных сенсора одной COLMAP camera rig;
+    /// 3) rig-aware sequential matching, GNSS priors и ортопроекция в МСК-25.
     /// Надирный конвейер БПЛА (PhotogrammetryEngine) не затрагивается.
     /// </summary>
     public static partial class GroundOrthophotoEngine
@@ -328,26 +328,34 @@ namespace ExpertNormCAD.Engines
                         break;
                     }
 
-                    foreach (double sectorOffset in new[] { 0.0, 90.0, 180.0, 270.0 })
+                    // Four perspective views are stored in separate sensor folders.
+                    // COLMAP rig_configurator groups identical frame filenames across these folders.
+                    for (int cameraIndex = 0; cameraIndex < 4; cameraIndex++)
                     {
+                        double sectorOffset = -90.0 * cameraIndex;
+                        string cameraFolder = cameraIndex.ToString(CultureInfo.InvariantCulture);
+                        string relativeImageName = $"{cameraFolder}/p_{i + 1:D4}.jpg";
+                        string cameraDirectory = Path.Combine(colmapImages, cameraFolder);
+                        Directory.CreateDirectory(cameraDirectory);
+
                         using var view = SliceEquirectToPinhole(
-                            panorama, (headings[i] + sectorOffset) % 360.0,
-                            sectorPitchDeg, sectorHorizontalFovDeg, sectorWidth, sectorHeight);
-                        string imageName = $"s{(int)sectorOffset:D3}_p_{i + 1:D4}.jpg";
-                        string imagePath = Path.Combine(colmapImages, imageName);
+                            panorama, headings[i], sectorPitchDeg, sectorOffset,
+                            sectorHorizontalFovDeg, sectorWidth, sectorHeight);
+                        string imagePath = Path.Combine(cameraDirectory, $"p_{i + 1:D4}.jpg");
                         if (!Cv2.ImWrite(imagePath, view))
                         {
-                            colmapPreparationFailure = $"Не удалось сохранить подготовленный кадр COLMAP: {imageName}";
+                            colmapPreparationFailure = $"Не удалось сохранить подготовленный кадр COLMAP: {relativeImageName}";
                             break;
                         }
 
-                        colmapCameraPriors[imageName] = new GroundCamMeta
+                        double cameraYaw = ((headings[i] + sectorOffset) % 360.0 + 360.0) % 360.0;
+                        colmapCameraPriors[relativeImageName] = new GroundCamMeta
                         {
-                            FileName = imageName,
+                            FileName = relativeImageName,
                             MskE = frame.MskE + shiftE,
                             MskN = frame.MskN + shiftN,
                             Alt = assumedCameraHeightM,
-                            YawDeg = (headings[i] + sectorOffset) % 360.0,
+                            YawDeg = cameraYaw,
                             IsPanoSlice = true
                         };
                         colmapImageIndex++;
@@ -690,7 +698,8 @@ namespace ExpertNormCAD.Engines
         /// с заданным азимутом, наклоном вниз к дороге и углом обзора.
         /// </summary>
         private static unsafe Mat SliceEquirectToPinhole(
-            Mat equirectBgr, double yawDeg, double pitchDeg, double fovDeg, int outW, int outH)
+            Mat equirectBgr, double yawDeg, double pitchDeg, double rigYawOffsetDeg,
+            double fovDeg, int outW, int outH)
         {
             var dst = new Mat(outH, outW, MatType.CV_8UC3, Scalar.All(0));
             int srcW = equirectBgr.Width;
@@ -703,13 +712,16 @@ namespace ExpertNormCAD.Engines
 
             double yaw = yawDeg * Math.PI / 180.0;
             double pitch = pitchDeg * Math.PI / 180.0;
-            // fovDeg задаётся по горизонтали; вертикальный FOV выводится из aspect.
-            // Это совпадает с SIMPLE_PINHOLE focal, передаваемым в COLMAP.
+            double rigYaw = rigYawOffsetDeg * Math.PI / 180.0;
+            // Sector yaw is applied in the virtual sensor frame before the common pitch.
+            // This makes each sector's relative rotation a pure rig yaw, matching COLMAP's
+            // documented GoPro cubemap rig configuration.
             double tanHalfHorizontalFov = Math.Tan(fovDeg * 0.5 * Math.PI / 180.0);
             double tanHalfVerticalFov = tanHalfHorizontalFov * outH / outW;
 
             double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
             double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
+            double cosRigYaw = Math.Cos(rigYaw), sinRigYaw = Math.Sin(rigYaw);
             const double invTwoPi = 1.0 / (2.0 * Math.PI);
             const double invPi = 1.0 / Math.PI;
 
@@ -722,9 +734,12 @@ namespace ExpertNormCAD.Engines
                 {
                     double nx = (2.0 * (x + 0.5) / outW - 1.0) * tanHalfHorizontalFov;
 
-                    double vx = nx;
-                    double vy = ny * cosPitch + sinPitch;
-                    double vz = -ny * sinPitch + cosPitch;
+                    // Local sensor yaw (R_y), then common pitch (R_x), then route heading (R_y).
+                    double localX = nx * cosRigYaw + sinRigYaw;
+                    double localZ = -nx * sinRigYaw + cosRigYaw;
+                    double vx = localX;
+                    double vy = ny * cosPitch + localZ * sinPitch;
+                    double vz = -ny * sinPitch + localZ * cosPitch;
 
                     double wx = vx * cosYaw + vz * sinYaw;
                     double wy = vy;
@@ -858,12 +873,65 @@ namespace ExpertNormCAD.Engines
                 onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах (потоков ЦП: {workerThreads})...");
                 // Интринсики соответствуют горизонтальному FOV нарезанных кадров.
                 double focalPx = sectorWidthForCalibration() / (2.0 * Math.Tan(100.0 * Math.PI / 360.0));
-                var r1 = RunColmapWithCompatibleCpuFlag(exePath, "feature_extractor",
-                    $"--database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
-                    $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
-                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480",
+                var versionResult = RunProcessSync(exePath, "version");
+                if (versionResult.Ok)
+                    SessionBlackBoxLogger.Log("GoPro", "Версия COLMAP: " + versionResult.Log.Trim());
+                else
+                    SessionBlackBoxLogger.LogWarning("GoPro", "COLMAP не сообщил версию через команду version; проверка rig_configurator определит доступность rig-поддержки.");
+
+                var featureArgs = $"--database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
+                    $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera_per_folder 1 " +
+                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480";
+                var r1 = RunColmapWithCompatibleCpuFlag(exePath, "feature_extractor", featureArgs,
                     "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", workerThreads);
+                bool perFolderCameras = r1.Ok;
+                if (!r1.Ok && IsColmapUnknownOption(r1.Log, "--ImageReader.single_camera_per_folder"))
+                {
+                    // Older COLMAP builds do not know per-folder camera IDs. Recreate the fresh DB
+                    // with one shared camera and continue through the legacy non-rig route.
+                    foreach (string suffix in new[] { "", "-wal", "-shm" })
+                    {
+                        string staleDb = dbPath + suffix;
+                        if (File.Exists(staleDb)) File.Delete(staleDb);
+                    }
+                    var legacyArgs = $"--database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
+                        $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
+                        $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480";
+                    r1 = RunColmapWithCompatibleCpuFlag(exePath, "feature_extractor", legacyArgs,
+                        "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", workerThreads);
+                    perFolderCameras = false;
+                }
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
+
+                bool rigConfigured = false;
+                if (perFolderCameras)
+                {
+                    string rigConfigPath = Path.Combine(workDir, "gopro_rig_config.json");
+                    var rigConfig = new[]
+                    {
+                        new
+                        {
+                            cameras = new object[]
+                            {
+                                new { image_prefix = "0/", ref_sensor = true },
+                                new { image_prefix = "1/", cam_from_rig_rotation = new[] { 0.7071067811865475, 0.0, 0.7071067811865476, 0.0 }, cam_from_rig_translation = new[] { 0.0, 0.0, 0.0 } },
+                                new { image_prefix = "2/", cam_from_rig_rotation = new[] { 0.0, 0.0, 1.0, 0.0 }, cam_from_rig_translation = new[] { 0.0, 0.0, 0.0 } },
+                                new { image_prefix = "3/", cam_from_rig_rotation = new[] { -0.7071067811865475, 0.0, 0.7071067811865476, 0.0 }, cam_from_rig_translation = new[] { 0.0, 0.0, 0.0 } }
+                            }
+                        }
+                    };
+                    File.WriteAllText(rigConfigPath,
+                        JsonSerializer.Serialize(rigConfig, new JsonSerializerOptions { WriteIndented = true }),
+                        new UTF8Encoding(false));
+                    var rRig = RunProcessSync(exePath,
+                        $"rig_configurator --database_path \"{dbPath}\" --rig_config_path \"{rigConfigPath}\"");
+                    rigConfigured = rRig.Ok;
+                    if (rigConfigured)
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP: четыре виртуальных ракурса объединены в одну жёсткую camera rig; относительные повороты зафиксированы.");
+                    else
+                        SessionBlackBoxLogger.LogWarning("GoPro",
+                            "COLMAP rig_configurator не сработал; продолжение без rig-ограничений. " + rRig.Log);
+                }
 
                 int priorRowsWritten = WriteGroundPriorsToColmapDb(dbPath, mskCameras);
                 bool usePositionPriors = priorRowsWritten >= 3;
@@ -884,6 +952,7 @@ namespace ExpertNormCAD.Engines
                 var rMapper = RunProcessSync(exePath,
                     $"mapper --database_path \"{dbPath}\" --image_path \"{imgDir}\" --output_path \"{sparseDir}\" " +
                     (usePositionPriors ? "--Mapper.use_prior_position 1 " : string.Empty) +
+                    (rigConfigured ? "--Mapper.ba_refine_sensor_from_rig 0 " : string.Empty) +
                     "--Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
                 if (!rMapper.Ok) return (false, null, $"Ошибка COLMAP mapper:\n{rMapper.Log}");
 
@@ -898,8 +967,12 @@ namespace ExpertNormCAD.Engines
                 var refLines = new List<string>();
                 foreach (DictionaryEntry de in mskCameras)
                 {
+                    string imageName = Convert.ToString(de.Key, CultureInfo.InvariantCulture) ?? string.Empty;
+                    // Every sensor in one frame shares the same GNSS centre. Use only
+                    // the reference sensor once per station for similarity alignment.
+                    if (!imageName.StartsWith("0/", StringComparison.Ordinal)) continue;
                     if (de.Value is GroundCamMeta m)
-                        refLines.Add($"{de.Key} {m.MskE.ToString(CultureInfo.InvariantCulture)} {m.MskN.ToString(CultureInfo.InvariantCulture)} {m.Alt.ToString(CultureInfo.InvariantCulture)}");
+                        refLines.Add($"{imageName} {m.MskE.ToString(CultureInfo.InvariantCulture)} {m.MskN.ToString(CultureInfo.InvariantCulture)} {m.Alt.ToString(CultureInfo.InvariantCulture)}");
                 }
                 File.WriteAllLines(refFile, refLines, Encoding.ASCII);
 

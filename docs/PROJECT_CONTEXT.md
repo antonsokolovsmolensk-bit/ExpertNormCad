@@ -3598,7 +3598,7 @@ N_МСК25 = 0.01530446745877805 * E_Влад
 - убран spatial matcher с вырожденными нулевыми по базису парами; оставлен sequential matcher по временной последовательности;
 - mapper запускается с `--Mapper.use_prior_position 1`, если в SQLite действительно записано не менее трёх координатных priors.
 
-**Проверка build 1778:** CI run `50334388236`, commit `7bede5d73d31b85b157ab228500f9ca184791c87`. Компиляция и raster guide preservation regression прошли; опубликован prerelease `control-50334388236`. ZIP: `ExpertNormCAD-win-x64-1.10.15-build1778.zip`, SHA-256 `5629f08c0d94c45dd19669ef3640ccbc25ff21e9ff1614cbbf005d19ac37b2a9`. Это контрольная сборка, не стабильный релиз. Она проверяет компиляцию и регрессионный тест, но ещё не подтверждает качество реальной GoPro-реконструкции.
+**Проверка build 1778:** CI run `50334388236`, commit `7bede5d73d31b85b157ab228500f9ca184791c87`. Компиляция и raster guide preservation regression прошли; prerelease опубликован.\n\n**Проверка build 1779:** CI run `50335086537`, commit `c369446671020b576bcc5855c2790f7576c816ed`. Встроенная запись priors через `Microsoft.Data.Sqlite` прошла компиляцию и raster guide preservation regression; опубликован prerelease `control-50335086537`. ZIP `ExpertNormCAD-win-x64-1.10.15-build1779.zip`, размер 170,612,288 bytes, SHA-256 `1ebab2aa7f3ddf6ff43df72446e8d702a7022897aa4cdf562b7e9eb5d52f3ede`. Это контрольная сборка, не стабильный релиз. Реальная реконструкция на GoPro исходниках ещё не проверена.
 
 ### Python 9009 — устранение зависимости
 Windows errorlevel 9009 означает, что команда не найдена. Вместо дальнейшего усложнения поиска Python запись GNSS priors переведена на встроенный SQLite-драйвер .NET `Microsoft.Data.Sqlite 10.0.16`: приложение напрямую открывает базу COLMAP, проверяет наличие `prior_tx/prior_ty/prior_tz`, обновляет строки по имени изображения и считает реально затронутые записи. Флаг `Mapper.use_prior_position` включается только при наличии минимум трёх обновлённых строк. Для этого этапа внешний `python.exe`, `py.exe` и PATH больше не используются, поэтому именно здесь ошибка 9009 устранена архитектурно. Требуется отдельная CI-проверка этой новой реализации.
@@ -3617,3 +3617,15 @@ Windows errorlevel 9009 означает, что команда не найде�
 - COLMAP tutorial: https://colmap.github.io/tutorial.html — последовательное сопоставление и требования к перекрытию.
 
 Следующие технические шаги: реализовать разбор APP6 в JPEG; отдельно проверить, какие ориентационные поля действительно присутствуют в фото и видео пользователя; синхронизировать телеметрию по времени; заменить условные pitch/roll/heading на подтверждённые значения; добавить диагностические счётчики зарегистрированных камер, matches, sparse/dense points и размеры/покрытие ортофото. Нулевую плотную модель и маленькое размытое пятно нельзя считать успехом.
+
+### COLMAP camera rig — исправление следующего этапа
+Официальная документация COLMAP рекомендует для 360° панорам нарезать виртуальные pinhole views и объединять их в жёсткую camera rig с известными относительными поворотами. В исходнике COLMAP `src/colmap/scene/rig.h` есть прямой пример JSON-конфигурации GoPro cubemap с папками `0/`, `1/`, `2/` и относительными quaternion rotations. Ранее ExpertNormCAD создавал четыре сектора как независимые камеры без rig constraints; это оставляло COLMAP самому оценивать их взаимное положение, хотя относительная геометрия известна.
+
+В commit `c369446671020b576bcc5855c2790f7576c816ed` зафиксировано устранение Python-зависимости для priors. Следующая реализация готовит отдельные папки виртуальных сенсоров, задаёт известные повороты через `rig_configurator`, выполняет sequential matching уже после конфигурации rig и фиксирует относительные положения сенсоров через `Mapper.ba_refine_sensor_from_rig 0`. Для старых версий COLMAP предусмотрен fallback без rig.
+
+Источники:
+- COLMAP Rig Support / panorama workflow: https://colmap.github.io/rigs.html
+- COLMAP GoPro cubemap rig example: https://github.com/colmap/colmap/blob/main/src/colmap/scene/rig.h
+- COLMAP 4.1 spherical camera model and gravity priors: https://colmap.github.io/changelog.html
+- Agisoft Metashape official spherical camera workflow: https://agisoft.freshdesk.com/support/solutions/articles/31000161406-processing-spherical-panoramas-in-agisoft-metashape
+
