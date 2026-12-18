@@ -21,6 +21,12 @@ Require(importMethodStart >= 0 && auditMethodStart > importMethodStart &&
         mainWindowSource.Substring(importMethodStart, auditMethodStart - importMethodStart)
             .Contains("await AutoPopulateMatchedMaterialsForProjectAsync();", StringComparison.Ordinal),
     "Project import no longer invokes automatic material discovery after the primary drawing is loaded.");
+int savedProjectMethodStart = mainWindowSource.IndexOf("private async void ApplyLoadedProjectFromFile", StringComparison.Ordinal);
+int promptMethodStart = mainWindowSource.IndexOf("private string? PromptText", savedProjectMethodStart, StringComparison.Ordinal);
+Require(savedProjectMethodStart >= 0 && promptMethodStart > savedProjectMethodStart &&
+        mainWindowSource.Substring(savedProjectMethodStart, promptMethodStart - savedProjectMethodStart)
+            .Contains("await AutoPopulateMatchedMaterialsForProjectAsync();", StringComparison.Ordinal),
+    "Reopening a saved .encproj does not invoke automatic material discovery.");
 int autoMethodStart = mainWindowSource.IndexOf("private async Task AutoPopulateMatchedMaterialsForProjectAsync", StringComparison.Ordinal);
 int nextMethodStart = mainWindowSource.IndexOf("private async Task RunImportWithProgressAsync", autoMethodStart, StringComparison.Ordinal);
 Require(autoMethodStart >= 0 && nextMethodStart > autoMethodStart &&
