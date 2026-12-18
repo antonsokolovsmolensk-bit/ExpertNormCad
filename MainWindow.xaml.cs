@@ -736,6 +736,93 @@ namespace ExpertNormCAD
             TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен в 0.00 м.";
         }
 
+        private async void BtnDownloadSatelliteArea_Click(object sender, RoutedEventArgs e)
+        {
+            if (_project.ProjectBoundaryPolygon == null || _project.ProjectBoundaryPolygon.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница». Нужен замкнутый контур минимум из трёх точек.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int zoom = 21;
+            if (CmbSatelliteDownloadZoom.SelectedItem is ComboBoxItem levelItem &&
+                int.TryParse(levelItem.Tag?.ToString(), out int selectedZoom))
+                zoom = selectedZoom;
+
+            var wgs = _project.ProjectBoundaryPolygon
+                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.X, p.Y))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878)
+                .ToList();
+
+            if (wgs.Count < 3)
+            {
+                MessageBox.Show(this, "Не удалось преобразовать границу проекта в WGS-84.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            double minLat = wgs.Min(p => p.Lat), maxLat = wgs.Max(p => p.Lat);
+            double minLon = wgs.Min(p => p.Lon), maxLon = wgs.Max(p => p.Lon);
+
+            BtnDownloadSatelliteArea.IsEnabled = false;
+            CmbSatelliteProvider.IsEnabled = false;
+            CmbSatelliteDownloadZoom.IsEnabled = false;
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.Minimum = 0;
+            OverlayProgressBar.Maximum = 1;
+            OverlayProgressBar.Value = 0;
+            TxtOverlayTitle.Text = $"Подготовка полной области Z{zoom}";
+            TxtOverlayDetail.Text = $"Источник: {GeoAndRasterEngine.CurrentProvider}. Рассчитываем все тайлы границы проекта...";
+
+            try
+            {
+                var progress = new Progress<SatelliteRegionDownloadProgress>(p =>
+                {
+                    OverlayProgressBar.Maximum = Math.Max(1, p.TotalTiles);
+                    OverlayProgressBar.Value = p.CompletedTiles;
+                    TxtOverlayTitle.Text = $"Загрузка спутниковых тайлов Z{p.Zoom}: {p.CompletedTiles:N0}/{p.TotalTiles:N0}";
+                    TxtOverlayDetail.Text = $"Доступно: {p.AvailableTiles:N0}; не получено: {p.FailedTiles:N0}. Источник: {GeoAndRasterEngine.CurrentProvider}.";
+                });
+
+                var result = await GeoAndRasterEngine.DownloadSatelliteRegionAsync(
+                    minLat, minLon, maxLat, maxLon, zoom, progress);
+
+                TxtStatus.Text = $"Область Z{result.Zoom}: получено {result.AvailableTiles:N0} из {result.TotalTiles:N0} тайлов; " +
+                                 $"не получено {result.FailedTiles:N0}. Манифест: {result.ManifestPath}";
+                if (result.FailedTiles > 0)
+                    MessageBox.Show(this,
+                        $"Загрузка завершена не полностью.\nПолучено: {result.AvailableTiles:N0} из {result.TotalTiles:N0}.\n" +
+                        $"Отсутствуют/недоступны: {result.FailedTiles:N0}.\n\nСписок всех тайлов сохранён в манифесте:\n{result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(this,
+                        $"Полная область Z{result.Zoom} загружена.\nТайлов: {result.AvailableTiles:N0}.\n\n" +
+                        $"Кэш: {result.CacheDirectory}\nМанифест: {result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                CadCanvas?.InvalidateVisual();
+            }
+            catch (OperationCanceledException)
+            {
+                TxtStatus.Text = "Загрузка спутниковой области отменена.";
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка загрузки спутниковой области: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Ошибка загрузки спутниковой области",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                CmbSatelliteProvider.IsEnabled = true;
+                CmbSatelliteDownloadZoom.IsEnabled = true;
+                BtnDownloadSatelliteArea.IsEnabled = true;
+            }
+        }
+
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
         {
             bool on = FieldMediaDragController.ToolMode == MediaMoveToolMode.MoveSinglePoint;
