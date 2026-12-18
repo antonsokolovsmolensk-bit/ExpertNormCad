@@ -7,6 +7,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -300,17 +301,17 @@ namespace ExpertNormCAD.Engines
                     if (!inEntities) continue;
 
                     if (code is >= 10 and <= 13 &&
-                        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double x))
+                        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedX))
                     {
-                        pendingX[code] = x;
+                        pendingX[code] = parsedX;
                     }
                     else if (code is >= 20 and <= 23 &&
                         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
                     {
                         int xCode = code - 10;
-                        if (pendingX.TryGetValue(xCode, out double x))
+                        if (pendingX.TryGetValue(xCode, out double matchedX))
                         {
-                            Add(x, y);
+                            Add(matchedX, y);
                             pendingX.Remove(xCode);
                         }
                     }
