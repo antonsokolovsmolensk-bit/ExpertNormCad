@@ -305,6 +305,11 @@ namespace ExpertNormCAD.Engines
                 foreach (var sample in track.Samples)
                 {
                     if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
+                    // Автоматически используем только участок GPS-трека в пределах 100 м от объекта.
+                    // Иначе один близкий кадр/ролик мог импортировать весь маршрут длиной в километры.
+                    if (onlyIndexedGpsVideos &&
+                        !FieldMediaEngine.IsCoordinateInsideProjectWindow(sample.MskE, sample.MskN, project, 100.0))
+                        continue;
                     if (sample.CumulativeDistM < nextKeyDist) continue;
                     nextKeyDist += 25.0;
                     AddOrReplacePanorama(new GroundPanoramaFrame
