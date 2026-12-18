@@ -2175,7 +2175,7 @@ namespace ExpertNormCAD
                     if (matchedGroundFolders.Count > 0)
                     {
                         // Передаём каталоги сессий, чтобы вместе с кадрами подхватить парные GPX/CSV.
-                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundFolders, _project, null, respectCancellation: true);
+                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundFolders, _project, null, respectCancellation: true, onlyIndexedGpsVideos: true);
                         panos = gRes.PanoramasAdded + gRes.RegularPhotosAdded;
                     }
                     else
@@ -5770,7 +5770,10 @@ private async Task LaunchScanMergeCADAsync()
             FieldMediaEngine.CancelScanRequested = true;
             PhotogrammetryEngine.CancelReconstruction();
             _harvestCts?.Cancel();
-            TxtOverlayDetail.Text = "Остановка и сохранение уже найденных данных...";
+            SessionBlackBoxLogger.Log("Автоподхват",
+                "Пользователь нажал «Остановить и сохранить»: отмена поиска, индексации планшетов и импорта наземных медиа; уже сохранённый индекс не удаляется.");
+            TxtOverlayTitle.Text = "Останавливаем поиск...";
+            TxtOverlayDetail.Text = "Сохраняем уже найденные данные и завершаем текущий безопасный этап.";
         }
 
         // ---- Индикатор «программа работает» (крутящийся значок + время) ----
