@@ -332,7 +332,7 @@ namespace ExpertNormCAD.Engines
                         using var view = SliceEquirectToPinhole(
                             panorama, (headings[i] + sectorOffset) % 360.0,
                             sectorPitchDeg, sectorHorizontalFovDeg, sectorWidth, sectorHeight);
-                        string imageName = $"p_{i + 1:D4}_s{(int)sectorOffset:D3}.jpg";
+                        string imageName = $"s{(int)sectorOffset:D3}_p_{i + 1:D4}.jpg";
                         string imagePath = Path.Combine(colmapImages, imageName);
                         if (!Cv2.ImWrite(imagePath, view))
                         {
@@ -867,21 +867,21 @@ namespace ExpertNormCAD.Engines
                 WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
-                onProgress?.Invoke("GoPro COLMAP [2/4]: связка кадров вдоль трассы и по перекрытию...");
-                var rSpatial = RunColmapWithCompatibleCpuFlag(exePath, "spatial_matcher",
-                    $"--database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120",
-                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
-                if (!rSpatial.Ok) return (false, null, $"Ошибка COLMAP spatial_matcher:\n{rSpatial.Log}");
+                onProgress?.Invoke("GoPro COLMAP [2/4]: сопоставление последовательностей одинаковых ракурсов вдоль маршрута...");
+                // Четыре виртуальных ракурса одной сферы имеют общий оптический центр.
+                // Spatial matcher связывал бы их на одной станции без базиса, провоцируя
+                // вырожденные начальные пары. Имена sector-major (s000_p0001...) заставляют
+                // sequential matcher идти вдоль маршрута внутри каждого одинакового ракурса.
                 var rSeq = RunColmapWithCompatibleCpuFlag(exePath, "sequential_matcher",
-                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1",
+                    $"--database_path \\"{dbPath}\\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1",
                     "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
-                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
+                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\\n{rSeq.Log}");
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [3/4]: построение 3D-модели и посадка на трассу МСК-25...");
                 var rMapper = RunProcessSync(exePath,
                     $"mapper --database_path \"{dbPath}\" --image_path \"{imgDir}\" --output_path \"{sparseDir}\" " +
-                    "--Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
+                    "--Mapper.use_prior_position 1 --Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
                 if (!rMapper.Ok) return (false, null, $"Ошибка COLMAP mapper:\n{rMapper.Log}");
 
                 var modelSubDir = Directory.GetDirectories(sparseDir)
