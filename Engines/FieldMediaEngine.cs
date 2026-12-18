@@ -177,6 +177,7 @@ namespace ExpertNormCAD.Engines
                     {
                         // Ждём до 15 сек, пока прекратится активная запись/копирование файлов в папке
                         WaitUntilFolderWriteStabilizes(_lastWatcherFolder, 15000);
+                        if (CancelScanRequested) return;
                         int count = AutoScanAllDrivesAndMatchProject(project, forceFullRescan: false);
                         if (count > 0) onUpdated?.Invoke();
                     }
@@ -196,7 +197,7 @@ namespace ExpertNormCAD.Engines
             long prevBytes = -1;
             int prevCount = -1;
 
-            while (sw.ElapsedMilliseconds < maxWaitMs)
+            while (sw.ElapsedMilliseconds < maxWaitMs && !CancelScanRequested)
             {
                 var files = Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly).ToList();
                 long curBytes = 0;
@@ -617,8 +618,7 @@ namespace ExpertNormCAD.Engines
 
             // Обновляем публичный список после восстановления центров, чтобы автоподхват
             // GoPro/полётных сессий видел рассчитанные координаты уже в этом же проходе.
-            DatabaseSessions.Clear();
-            DatabaseSessions.AddRange(sessions.OrderByDescending(s => s.SurveyTime));
+            DatabaseSessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
 
             // Однократно мигрируем старые записи с нулевым/устаревшим центром.
             // Не переписываем большой field_media_catalog.json при каждом открытии проекта.
