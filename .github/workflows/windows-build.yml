@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: unified-windows-build-${{ github.ref }}
@@ -174,3 +174,52 @@ jobs:
             ${{ env.FULL_PACKAGE_ZIP }}.sha256
           if-no-files-found: error
           retention-days: 30
+
+      - name: Prepare updater-compatible control release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration/full-control-build-2026-12'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $alias = "ExpertNormCAD-Standard-win-x64.zip"
+          Copy-Item -LiteralPath $env:FULL_PACKAGE_ZIP -Destination $alias -Force
+          $sha = (Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash.ToLowerInvariant()
+          $publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+          $metadata = [ordered]@{
+            Tag = "control-$env:GITHUB_RUN_ID"
+            Name = "ExpertNormCAD control build $env:BUILD_VERSION build $env:BUILD_NUMBER"
+            Version = $env:BUILD_VERSION
+            BuildNumber = $env:BUILD_NUMBER
+            RunId = $env:GITHUB_RUN_ID
+            Commit = $env:GITHUB_SHA
+            Branch = $env:GITHUB_REF_NAME
+            PublishedAtUtc = $publishedAt
+            PackageFileName = $alias
+            FullPackageFileName = $env:FULL_PACKAGE_ZIP
+            Sha256 = $sha
+            PackageContents = @("ExpertNormCAD", "OpenMVS CPU-only 2.4.0")
+          }
+          $metadata | ConvertTo-Json -Depth 5 | Set-Content -Path "control-build.json" -Encoding utf8
+          Write-Host "Prepared updater alias $alias with SHA256 $sha"
+
+      - name: Publish updater-visible control prerelease
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration/full-control-build-2026-12'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: control-${{ github.run_id }}
+          name: ExpertNormCAD контрольная сборка — ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          body: |
+            Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
+
+            Состав: только ExpertNormCAD и необходимые ему runtime-файлы OpenMVS CPU-only 2.4.0. ScanMergeCAD, LicenseIssuer и Paddle не включены.
+            Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
+            Это prerelease для приёмочной проверки, не стабильный релиз.
+          files: |
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-win-x64-*.zip
+            ExpertNormCAD-win-x64-*.zip.sha256
+            control-build.json
+          fail_on_unmatched_files: true
