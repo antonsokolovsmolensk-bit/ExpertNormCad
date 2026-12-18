@@ -997,6 +997,7 @@ namespace ExpertNormCAD.Engines
             var toLoad = new List<string>();
             foreach (var dxfPath in candidateDxfs)
             {
+                if (CancelScanRequested) break;
                 string normalizedPath = NormalizeSourcePath(dxfPath);
                 if (existingPaths.Contains(normalizedPath)) continue;
                 if (!IsDxfInsideWindow(dxfPath, minE, maxE, minN, maxN)) continue;
@@ -1005,7 +1006,7 @@ namespace ExpertNormCAD.Engines
                 existingPaths.Add(normalizedPath);
             }
 
-            if (toLoad.Count == 0) return 0;
+            if (CancelScanRequested || toLoad.Count == 0) return 0;
 
             // Ограничиваем пачку, чтобы фоновая загрузка не блокировала работу
             const int maxBatch = 80;
