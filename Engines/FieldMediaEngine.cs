@@ -955,6 +955,17 @@ namespace ExpertNormCAD.Engines
         {
             try
             {
+                // DWG is binary and cannot be inspected with File.ReadLines().
+                // Use the CAD reader's geometry bounds so source DWG surveys participate
+                // in the same project-window matching as DXF files.
+                if (Path.GetExtension(dxfPath).Equals(".dwg", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bounds = AdminTabletsEngine.ExtractQuickBoundingBox(dxfPath);
+                    return bounds.HasValue &&
+                           bounds.Value.MaxX >= minE && bounds.Value.MinX <= maxE &&
+                           bounds.Value.MaxY >= minN && bounds.Value.MinY <= maxN;
+                }
+
                 string lastCode = string.Empty;
                 double? lastX = null;
                 int checkedCoords = 0;
