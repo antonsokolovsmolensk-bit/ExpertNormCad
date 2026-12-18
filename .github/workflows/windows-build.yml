@@ -8,8 +8,6 @@ on:
   push:
     branches:
       - integration/full-control-build-2026-12
-      - integration/full-control-build-2026-12-candidate
-      - integration/road-continuity-candidate-2026-12-17
     tags:
       - 'v*'
   workflow_dispatch:
