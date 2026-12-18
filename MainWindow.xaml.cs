@@ -501,15 +501,15 @@ namespace ExpertNormCAD
         {
             if (LstMediaFolders == null || MediaSessionsPanel == null) return;
 
-            var groups = FieldMediaEngine.AllLoadedMedia
-                .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
+            var groups = FieldMediaEngine.LoadedMedia
+                .Where(m => m.HasCoordinates && !string.IsNullOrWhiteSpace(m.FilePath))
                 .GroupBy(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Key.Contains("GoPro_360_Export", StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(g => g.Count())
                 .Select(g => new MediaFolderFilterItem
                 {
                     FolderPath = g.Key,
-                    DisplayTitle = $"{Path.GetFileName(g.Key)} ({g.Count()} шт.; без GPS {g.Count(m => !m.HasCoordinates)})",
+                    DisplayTitle = $"{Path.GetFileName(g.Key)} ({g.Count()} шт.)",
                     IsEnabled = !FieldMediaEngine.ExcludedMediaFolders.Contains(g.Key)
                 })
                 .ToList();
@@ -1996,6 +1996,10 @@ namespace ExpertNormCAD
                 SessionBlackBoxLogger.Log("Автоподхват",
                     $"Сохранённый индекс поднят без обхода дисков: GPS-материалов объекта {cachedMedia}; " +
                     $"сессий {FieldMediaEngine.DatabaseSessions.Count}.");
+                // Большой экран ожидания нужен только для чтения сохранённого индекса.
+                // Подключение уже известных материалов и последующее обновление идут без overlay.
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                TxtStatus.Text = "Сохранённый индекс объекта загружен. Подключение найденных материалов…";
                 // Не ждём построения каталога планшетов: уже известные GPS-материалы
                 // немедленно появляются на плане, пока следующие этапы работают в фоне.
                 RefreshAllViews();
@@ -2027,8 +2031,8 @@ namespace ExpertNormCAD
                     return AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
                 });
 
-                if (cachedTabletStats.AddedEntities > 0 && ChkShowAdminTablets != null)
-                    ChkShowAdminTablets.IsChecked = true;
+                // Автоматическое обнаружение не означает включение планшетов в рабочее окно.
+                // Видимость каждого листа определяется сохранённым выбором пользователя.
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
                 RefreshMediaFoldersSidebar();
@@ -2039,11 +2043,8 @@ namespace ExpertNormCAD
                     return;
                 }
 
-                // Сначала подключаем всё из готового индекса. Обход дисков не должен
-                // удерживать открытие объекта: тихое инкрементальное обновление запускается
-                // после подключения кэшированных материалов и не показывает BusyOverlay.
-                TxtOverlayTitle.Text = "Подключение найденных материалов объекта...";
-                TxtOverlayDetail.Text = "Планшеты, исходные DXF/DWG, GPS-медиа и наземные сессии";
+                // Подключаем снимок уже найденных материалов без отдельного большого окна.
+                // Длительное обновление индекса будет показано компактным индикатором в строке состояния.
                 var stats = await Task.Run(() =>
                 {
                     if (FieldMediaEngine.CancelScanRequested)
@@ -2167,17 +2168,14 @@ namespace ExpertNormCAD
                     return;
                 }
 
-                // Требование владельца: найденные планшеты должны быть видны сразу в «Аудите».
-                // Каждый источник остаётся индивидуально выключаемым через список источников проекта.
-                if (stats.Added > 0 && ChkShowAdminTablets != null)
-                    ChkShowAdminTablets.IsChecked = true;
-
+                // Найденные планшеты остаются выключенными, пока пользователь сам их не выберет.
+                // Сам факт автоматического обнаружения не меняет сохранённые настройки видимости.
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
 
-                TxtStatus.Text = $"Автоподхват по границе (+300 м): планшетов {stats.Tablets} листов, " +
-                                 $"GPS GoPro/БПЛА {stats.Media}, панорам/кадров наземной съёмки {stats.Panos}, " +
-                                 $"видео колодцев {stats.Wells}, исходных DXF/DWG {stats.ArchivedDxf}.";
+                TxtStatus.Text = "Материалы объекта подключены. Идёт фоновый поиск новых и изменённых данных…";
+                if (TxtBackgroundSearch != null)
+                    TxtBackgroundSearch.Visibility = Visibility.Visible;
 
                 // Тихий инкрементальный проход: известные неизменившиеся сессии пропускаются,
                 // новые/изменённые папки индексируются отдельно от открытия объекта.
@@ -2190,9 +2188,24 @@ namespace ExpertNormCAD
                         {
                             DesignLog("Фоновое обновление индекса: " +
                                 (scanTask.Exception?.GetBaseException().Message ?? "неизвестная ошибка"));
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск не завершён. Подробности записаны в диагностику.";
+                            }));
                             return;
                         }
-                        if (scanTask.IsCanceled || FieldMediaEngine.CancelScanRequested) return;
+                        if (scanTask.IsCanceled || FieldMediaEngine.CancelScanRequested)
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск остановлен.";
+                            }));
+                            return;
+                        }
 
                         Dispatcher.BeginInvoke(new Action(async () =>
                         {
@@ -2219,15 +2232,20 @@ namespace ExpertNormCAD
                                         backgroundProject, matchBufferMeters, null);
                                 });
 
-                                if (refreshedTablets.AddedEntities > 0 && ChkShowAdminTablets != null)
-                                    ChkShowAdminTablets.IsChecked = true;
+                                // Новые планшеты добавляются выключенными; ранее выбранные сохраняют видимость.
                                 RefreshAllViews();
                                 CadCanvas?.InvalidateVisual();
                                 RefreshMediaFoldersSidebar();
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск завершён. Данные объекта обновлены.";
                             }
                             catch (Exception refreshEx)
                             {
                                 DesignLog("Подключение новых материалов из фонового индекса: " + refreshEx.Message);
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск завершился с ошибкой. Подробности записаны в диагностику.";
                             }
                         }));
                     }, TaskScheduler.Default);
@@ -2235,6 +2253,8 @@ namespace ExpertNormCAD
             catch (Exception ex)
             {
                 DesignLog($"Автоподхват материалов: {ex.Message}");
+                if (TxtBackgroundSearch != null)
+                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
             }
             finally
             {

@@ -1242,6 +1242,9 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 <DockPanel Grid.Row="0">
                     <TextBlock x:Name="TxtStatus" Text="ExpertNormCAD v2.0 готов. Ключ: Владивосток МСК25 PRIN-VLVS."
                                Foreground="White" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="TxtBackgroundSearch" Text="◌ Фоновый поиск новых данных…" Foreground="#FDE68A"
+                               FontSize="11" VerticalAlignment="Center" DockPanel.Dock="Right"
+                               Margin="0,0,14,0" Visibility="Collapsed"/>
                     <TextBlock x:Name="TxtLicenseStatus" Text="" Foreground="#DBEAFE" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Right" Visibility="Collapsed"/>
                 </DockPanel>
                 <TextBlock x:Name="TxtNextStep" Grid.Row="1" Margin="0,3,0,0"

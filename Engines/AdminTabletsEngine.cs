@@ -534,8 +534,6 @@ namespace ExpertNormCAD.Engines
             int totalAdded = 0, totalLabelsAdded = 0, reusedEntities = 0;
             int missingPaths = 0, importErrors = 0, emptyImports = 0;
             var errorSamples = new List<string>();
-            const string displayMarker = "TabletDisplayTransform=MSK-Vladivostok-to-MSK25-v1";
-
             for (int idx = 0; idx < matched.Count; idx++)
             {
                 if (FieldMediaEngine.CancelScanRequested) break;
@@ -561,18 +559,20 @@ namespace ExpertNormCAD.Engines
                         label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase));
 
                     if (tabletSource != null &&
-                        tabletSource.Summary.Contains(displayMarker, StringComparison.Ordinal) &&
+                        string.Equals(tabletSource.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase) &&
                         existingEntities + existingLabels > 0)
                     {
-                        tabletSource.IsIncluded = true;
+                        // Не включаем лист повторно при каждом открытии проекта.
+                        // Источник является сохранённым признаком выбора пользователя.
+                        bool includeTablet = tabletSource.IsIncluded;
                         foreach (var ent in project.CadEntities.Where(e =>
                             string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
                             e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
-                            ent.IsVisible = true;
+                            ent.IsVisible = includeTablet;
                         foreach (var label in project.TextLabels.Where(label =>
                             string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
                             label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
-                            label.IsVisible = true;
+                            label.IsVisible = includeTablet;
 
                         reusedEntities += existingEntities + existingLabels;
                         continue;
@@ -608,7 +608,7 @@ namespace ExpertNormCAD.Engines
                             FormatType = Path.GetExtension(actualPath).TrimStart('.').ToUpperInvariant(),
                             DetectedDiscipline = "Планшет",
                             LoadedAt = DateTime.Now,
-                            IsIncluded = true,
+                            IsIncluded = false,
                             FileSizeBytes = fi.Exists ? fi.Length : 0,
                             LastWriteTimeUtc = fi.Exists ? fi.LastWriteTimeUtc : DateTime.MinValue
                         };
@@ -617,21 +617,19 @@ namespace ExpertNormCAD.Engines
                     else
                     {
                         tabletSource.FilePath = actualPath;
-                        tabletSource.IsIncluded = true;
+                        // Сохраняем IsIncluded: выбор пользователя не сбрасывается автопоиском.
                         tabletSource.DetectedDiscipline = "Планшет";
                     }
 
-                    tabletSource.Summary =
-                        "Планшет административной топоосновы. " + displayMarker +
-                        "; исходные DXF X/Y/Z и атрибуты сохранены; отдельное преобразование применяется только при отображении. " +
-                        tab.CrsDecision;
+                    // Короткое описание для списка источников; CRS и transform остаются в диагностике.
+                    tabletSource.Summary = $"Планшет {Path.GetExtension(actualPath).TrimStart('.').ToUpperInvariant()}.";
 
                     foreach (var ent in tempModel.CadEntities)
                     {
                         if (ent.Points.Count == 0) continue;
                         ent.LayerName = $"[Планшет_Адм] {ent.LayerName}";
                         ent.SourceFileName = tabletSource.FileName;
-                        ent.IsVisible = true;
+                        ent.IsVisible = tabletSource.IsIncluded;
                         project.CadEntities.Add(ent);
                         totalAdded++;
                     }
@@ -640,7 +638,7 @@ namespace ExpertNormCAD.Engines
                     {
                         label.LayerName = $"[Планшет_Адм] {label.LayerName}";
                         label.SourceFile = tabletSource.FileName;
-                        label.IsVisible = true;
+                        label.IsVisible = tabletSource.IsIncluded;
                         project.TextLabels.Add(label);
                         totalLabelsAdded++;
                     }
