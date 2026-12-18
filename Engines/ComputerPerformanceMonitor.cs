@@ -97,6 +97,8 @@ namespace ExpertNormCAD.Engines
                             ["ЦП_вся_система"] = systemCpu,
                             ["ЦП_процесс_процент_от_всех_ядер"] = processCpuPct.ToString("F1", CultureInfo.InvariantCulture) + "%",
                             ["ОЗУ_системы_свободно_всего"] = ram,
+                            ["ОЗУ_системы_свободно_ГБ"] = GlobalMemoryStatusEx(ref memory) ? (memory.ullAvailPhys / 1073741824.0).ToString("F2", CultureInfo.InvariantCulture) : "н/д",
+                            ["ОЗУ_системы_всего_ГБ"] = GlobalMemoryStatusEx(ref memory) ? (memory.ullTotalPhys / 1073741824.0).ToString("F2", CultureInfo.InvariantCulture) : "н/д",
                             ["ОЗУ_процесса_рабочий_набор_МБ"] = (_process.WorkingSet64 / 1048576.0).ToString("F0", CultureInfo.InvariantCulture),
                             ["ОЗУ_процесса_private_МБ"] = (_process.PrivateMemorySize64 / 1048576.0).ToString("F0", CultureInfo.InvariantCulture),
                             ["Потоки_процесса"] = _process.Threads.Count.ToString(CultureInfo.InvariantCulture),
