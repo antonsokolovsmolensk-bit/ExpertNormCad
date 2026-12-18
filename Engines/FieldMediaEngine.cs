@@ -711,7 +711,7 @@ namespace ExpertNormCAD.Engines
             var nextLoadedMedia = new List<FieldMediaItem>();
             var nextLoadedWellVideos = new List<FieldMediaItem>();
             var nextLoadedUnlocatedMedia = new List<FieldMediaItem>();
-            // One consistent 300 m object buffer is used for GPS media and related document discovery.
+            // GPS media and related flight documents are restricted to the agreed 100 m object buffer.
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 100.0);
 
             var candidateItems = new List<FieldMediaItem>();
@@ -758,7 +758,7 @@ namespace ExpertNormCAD.Engines
             }
 
             // Строгая привязка: только GPS-координаты внутри прямоугольника объекта,
-            // расширенного ровно на 300 м с каждой стороны. Имя папки/сессии не заменяет координаты.
+            // расширенного ровно на 100 м с каждой стороны. Имя папки/сессии не заменяет координаты.
             var matchedSessionFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (hasArea)
             {
@@ -770,7 +770,7 @@ namespace ExpertNormCAD.Engines
                     double e = item.MskX + GpsOffsetMsk25.ShiftE;
                     double n = item.MskY + GpsOffsetMsk25.ShiftN;
                     if (e < minE || e > maxE || n < minN || n > maxN) continue;
-                    // Применяется прямоугольник min/max +300 м без дополнительного polygon clipping.
+                    // Применяется прямоугольник min/max +100 м без дополнительного polygon clipping.
                     string dir = Path.GetDirectoryName(item.FilePath) ?? string.Empty;
                     if (!string.IsNullOrWhiteSpace(dir)) matchedSessionFolders.Add(dir);
                     candidateItems.Add(item);
@@ -783,7 +783,7 @@ namespace ExpertNormCAD.Engines
             }
             else if (candidateItems.Count == 0)
             {
-                try { SessionBlackBoxLogger.Log("Медиа", $"В пределах границ объекта (+300 м) GPS-материалы не найдены; в индексе {catalog.Count}. Глобальный каталог не подставлялся."); }
+                try { SessionBlackBoxLogger.Log("Медиа", $"В пределах границ объекта (+100 м) GPS-материалы не найдены; в индексе {catalog.Count}. Глобальный каталог не подставлялся."); }
                 catch { }
             }
 
