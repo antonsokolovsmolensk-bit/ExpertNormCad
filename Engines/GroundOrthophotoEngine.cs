@@ -246,10 +246,6 @@ namespace ExpertNormCAD.Engines
             if (route.Count < 2)
                 return (false, null, "После выбора области/папки осталось меньше двух разнесённых по координатам панорам.");
 
-            WritePhotoSelectionManifest(sourceRoots, candidatePaths, recognizedFrames,
-                insideLassoFrames, dayOrdered, route, targetDay, gpsTracksLoaded,
-                selectionPolygon, shiftE, shiftN);
-
             SessionBlackBoxLogger.Log("GoPro",
                 $"Финальный набор COLMAP: {route.Count} исходных панорам; виртуальных секторов будет до {route.Count * 4}.",
                 new Dictionary<string, string>
@@ -306,6 +302,9 @@ namespace ExpertNormCAD.Engines
                 Directory.CreateDirectory(colmapImages);
                 Directory.CreateDirectory(colmapSparse);
                 Directory.CreateDirectory(colmapTxt);
+                WritePhotoSelectionManifest(colmapRoot, sourceRoots, candidatePaths, recognizedFrames,
+                    insideLassoFrames, dayOrdered, route, targetDay, gpsTracksLoaded,
+                    selectionPolygon, shiftE, shiftN);
     
                 var colmapCameraPriors = new Hashtable();
                 int colmapImageIndex = 0;
@@ -749,6 +748,7 @@ namespace ExpertNormCAD.Engines
         }
 
         private static void WritePhotoSelectionManifest(
+            string sessionPath,
             string[] sourceRoots,
             List<string> candidatePaths,
             List<GroundPanoramaFrame> recognizedFrames,
@@ -763,12 +763,6 @@ namespace ExpertNormCAD.Engines
         {
             try
             {
-                string root = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                    "ExpertNormCAD_GoPro_COLMAP");
-                Directory.CreateDirectory(root);
-                string sessionPath = Path.Combine(root,
-                    $"session_{targetDay:yyyyMMdd}_{DateTime.Now:HHmmss}");
                 Directory.CreateDirectory(sessionPath);
 
                 var recognized = new HashSet<string>(recognizedFrames.Select(f => f.FilePath),
