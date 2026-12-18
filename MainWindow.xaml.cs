@@ -760,14 +760,22 @@ namespace ExpertNormCAD
 
             foreach (var ent in _project.CadEntities.ToArray())
             {
-                if (!string.IsNullOrEmpty(ent.SourceFileName))
+                if (ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Административные планшеты остаются доступными для просмотра/инспекции
+                    // независимо от включения источника в рабочую модель. Отображение регулирует
+                    // отдельный переключатель «Планшеты».
+                    ent.IsVisible = true;
+                }
+                else if (!string.IsNullOrEmpty(ent.SourceFileName))
                     ent.IsVisible = !excludedFiles.Contains(ent.SourceFileName);
-
             }
 
             foreach (var lbl in _project.TextLabels)
             {
-                if (!string.IsNullOrEmpty(lbl.SourceFile))
+                if (lbl.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase))
+                    lbl.IsVisible = true;
+                else if (!string.IsNullOrEmpty(lbl.SourceFile))
                     lbl.IsVisible = !excludedFiles.Contains(lbl.SourceFile);
             }
             FilterLayersList();
@@ -2714,14 +2722,30 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 length += Hypot2D(ent.Points[i + 1].X - ent.Points[i].X, ent.Points[i + 1].Y - ent.Points[i].Y);
 
             double depth = GetEntityDepthMeters(ent);
-            string diamText = ent.DiameterMm > 0 ? $" | Ø{ent.DiameterMm} мм" : "";
-            string matText = !string.IsNullOrWhiteSpace(ent.Material) ? $" | {ent.Material}" : "";
-            string slopeText = ent.SlopePermille > 0 ? $" | i={ent.SlopePermille:F1}‰" : "";
+            string source = string.IsNullOrWhiteSpace(ent.SourceFileName) ? "не указан" : ent.SourceFileName;
+            string handle = string.IsNullOrWhiteSpace(ent.HandleId) ? "не указан" : ent.HandleId;
+            string block = string.IsNullOrWhiteSpace(ent.BlockName) ? "не указан" : ent.BlockName;
+            string semantics = string.IsNullOrWhiteSpace(ent.FieldSemantics) ? "не заданы" : ent.FieldSemantics;
+            string material = string.IsNullOrWhiteSpace(ent.Material) ? "не указан" : ent.Material;
+            string holder = string.IsNullOrWhiteSpace(ent.BalanceHolder) ? "не указан" : ent.BalanceHolder;
+            string diameter = ent.DiameterMm > 0 ? $"{ent.DiameterMm:F1} мм" : "не указан";
+            string slope = ent.SlopePermille != 0 ? $"{ent.SlopePermille:F2}‰" : "не указан";
+            string firstPoint = ent.Points.Count > 0
+                ? $"E={ent.Points[0].X:F3}; N={ent.Points[0].Y:F3}"
+                : "нет координат";
+            string lastPoint = ent.Points.Count > 1
+                ? $"E={ent.Points[^1].X:F3}; N={ent.Points[^1].Y:F3}"
+                : firstPoint;
+            string sourceType = ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)
+                ? "Административный планшет"
+                : ent.IsEngineeringNetwork ? "Инженерная сеть" : "CAD-объект";
 
-            TxtSelectedTitle.Text = $"{ent.NetworkType} — слой «{ent.LayerName}»";
-            TxtSelectedDetails.Text = ent.IsEngineeringNetwork
-                ? $"Владелец: {ent.BalanceHolder} | Длина: {length:F1} м | Глубина: {depth:F2} м{diamText}{matText}{slopeText}"
-                : $"Элемент чертежа / Контур (длина {length:F1} м).";
+            TxtSelectedTitle.Text = $"{sourceType}: {ent.NetworkType} — слой «{ent.LayerName}»";
+            TxtSelectedDetails.Text =
+                $"Источник: {source} | Handle: {handle} | Блок: {block}\n" +
+                $"Материал: {material} | Владелец: {holder} | Диаметр: {diameter} | Глубина: {depth:F2} м | Уклон: {slope}\n" +
+                $"Длина: {length:F2} м | Вершин: {ent.Points.Count} | Начало: {firstPoint} | Конец: {lastPoint}\n" +
+                $"Семантика: {semantics}";
 
             BtnLetterForSelected.Visibility = ent.IsEngineeringNetwork ? Visibility.Visible : Visibility.Collapsed;
             SelectionInfoBanner.Visibility = Visibility.Visible;
@@ -10207,8 +10231,11 @@ private async Task LaunchScanMergeCADAsync()
             }
             var hiddenLayers = new HashSet<string>(_project.LayerStates.Where(l => !l.IsVisible).Select(l => l.LayerName));
 
+            bool showAdminTabletsForHitTest = ChkShowAdminTablets?.IsChecked == true;
             var visibleEntities = _project.CadEntities
-                .Where(e => e.IsVisible && !hiddenLayers.Contains(e.LayerName))
+                .Where(e => e.IsVisible && !hiddenLayers.Contains(e.LayerName) &&
+                    (!e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) ||
+                     showAdminTabletsForHitTest))
                 .ToList();
             // Сначала варианты трассы: иначе клик цепляет старую ось/сеть и «Применить» не срабатывает
             var variantHit = FindClosestEntity(visibleEntities.Where(e => _variantMap.ContainsKey(e)), sx, sy, 16.0);
