@@ -93,6 +93,29 @@ jobs:
           "COLMAP_SHA256=$actualSha256" >> $env:GITHUB_ENV
           Write-Host "COLMAP 4.1.1 CPU-only runtime passed CLI startup smoke test."
 
+          # Verify that this exact bundled binary accepts native 360-degree EQUIRECTANGULAR images.
+          $sphereRoot = Join-Path $env:RUNNER_TEMP "colmap-spherical-smoke"
+          $sphereImages = Join-Path $sphereRoot "images"
+          New-Item -ItemType Directory -Force -Path $sphereImages | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object System.Drawing.Bitmap(256,128)
+          try {
+            for ($y = 0; $y -lt 128; $y++) {
+              for ($x = 0; $x -lt 256; $x++) {
+                $v = (($x * 17 + $y * 31 + (($x - $y) * ($x - $y))) % 256)
+                $bitmap.SetPixel($x,$y,[System.Drawing.Color]::FromArgb($v,($v * 3) % 256,($v * 7) % 256))
+              }
+            }
+            $bitmap.Save((Join-Path $sphereImages "pano_test.jpg"),[System.Drawing.Imaging.ImageFormat]::Jpeg)
+          } finally { $bitmap.Dispose() }
+          $sphereDb = Join-Path $sphereRoot "database.db"
+          $sphereArgs = "feature_extractor --database_path `"$sphereDb`" --image_path `"$sphereImages`" --ImageReader.camera_model EQUIRECTANGULAR --ImageReader.single_camera 1 --FeatureExtraction.use_gpu 0 --FeatureExtraction.num_threads 1"
+          $sphereProbe = Start-Process -FilePath $env:ComSpec -ArgumentList @("/d","/c","`"$($wrapper.FullName)`" $sphereArgs") -PassThru -Wait -NoNewWindow
+          if ($sphereProbe.ExitCode -ne 0 -or -not (Test-Path $sphereDb)) {
+            throw "COLMAP 4.1.1 native EQUIRECTANGULAR feature extraction smoke test failed. ExitCode=$($sphereProbe.ExitCode)"
+          }
+          Write-Host "COLMAP 4.1.1 native EQUIRECTANGULAR camera model passed feature-extraction smoke test."
+
       - name: Restore and build ExpertNormCAD
         shell: pwsh
         run: |
