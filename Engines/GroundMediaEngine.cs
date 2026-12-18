@@ -214,22 +214,32 @@ namespace ExpertNormCAD.Engines
             // минуты и резко раздувало память. Ручной импорт папки по-прежнему проверяет все видео.
             if (onlyIndexedGpsVideos)
             {
-                var indexedGpsVideos = FieldMediaEngine.LoadedMedia
-                    .Where(item => item.HasCoordinates &&
-                        (Path.GetExtension(item.FilePath).ToLowerInvariant() is ".mp4" or ".360" or ".insv"))
+                // Для автоматического подхвата разрешены только конкретные файлы,
+                // чьи GPS-координаты уже прошли пространственный фильтр объекта (100 м).
+                // Нельзя импортировать все фотографии из папки лишь потому, что один
+                // ролик/кадр этой папки оказался рядом: в одной папке могут быть разные выезды.
+                var indexedGpsMedia = FieldMediaEngine.LoadedMedia
+                    .Where(item => item.HasCoordinates && double.IsFinite(item.MskX) && double.IsFinite(item.MskY))
                     .Select(item => item.FilePath)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                int skippedVideos = allFiles.Count(file =>
-                    (Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".360" or ".insv") &&
-                    !indexedGpsVideos.Contains(file));
+                int skippedUnmatchedMedia = allFiles.Count(file =>
+                {
+                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    return ext is ".mp4" or ".360" or ".insv" or ".jpg" or ".jpeg" or ".insp"
+                        ? !indexedGpsMedia.Contains(file)
+                        : false;
+                });
                 allFiles = allFiles.Where(file =>
                 {
                     string ext = Path.GetExtension(file).ToLowerInvariant();
-                    return ext is not (".mp4" or ".360" or ".insv") || indexedGpsVideos.Contains(file);
+                    // GPX/CSV оставляем как вспомогательные треки только в уже выбранных папках.
+                    return ext is ".gpx" or ".csv" ||
+                           (ext is ".mp4" or ".360" or ".insv" or ".jpg" or ".jpeg" or ".insp") &&
+                           indexedGpsMedia.Contains(file);
                 }).ToList();
-                if (skippedVideos > 0)
+                if (skippedUnmatchedMedia > 0)
                     SessionBlackBoxLogger.Log("GoPro",
-                        $"Автоподхват: пропущено видео без GPS в индексе {skippedVideos}; подтверждённых GPS-видео {indexedGpsVideos.Count}. Повторное дорогое чтение GPMF не выполнялось.");
+                        $"Автоподхват: отсечено файлов вне пространственного списка GPS-материалов объекта (100 м): {skippedUnmatchedMedia}; оставлено подтверждённых файлов: {indexedGpsMedia.Count}.");
             }
             if (allFiles.Count == 0) return summary;
 
