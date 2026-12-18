@@ -792,91 +792,91 @@ namespace ExpertNormCAD
         {
             try
             {
-                if (GroundMediaEngine.Sessions.Count == 0)
-                    GroundMediaEngine.BuildSessions();
+                // Повторно читаем именно текущие галочки фильтра «Фото и GoPro».
+                // Никакого второго выбора выезда и никакого чтения глобального каталога.
+                int count = GroundMediaEngine.BuildSessions();
+                var selectedSessions = GroundMediaEngine.Sessions
+                    .Where(s => !string.IsNullOrWhiteSpace(s.Folder) &&
+                                Directory.Exists(s.Folder) &&
+                                s.Frames.Count > 0 &&
+                                s.Frames.All(m => FieldMediaEngine.IsMediaFolderEnabled(m.FilePath)))
+                    .OrderBy(s => s.Folder.Length)
+                    .ToList();
 
-                string folder = string.Empty;
-
-                if (GroundMediaEngine.Sessions.Count > 0)
+                // Если выбрана родительская папка, её рекурсивный обход уже включает вложенные папки.
+                // Не запускаем одну и ту же съёмку повторно через вложенные записи.
+                var runSessions = new List<GroundSession>();
+                foreach (var session in selectedSessions)
                 {
-                    var dlg = new Window
-                    {
-                        Title = "📐 Орто-план GoPro (COLMAP) — выберите выезд",
-                        Width = 720,
-                        Height = 460,
-                        WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                        Owner = this,
-                        Background = new SolidColorBrush(Color.FromRgb(20, 24, 32)),
-                        Foreground = Brushes.White
-                    };
-
-                    var list = new ListBox
-                    {
-                        Margin = new Thickness(12),
-                        Background = new SolidColorBrush(Color.FromRgb(26, 32, 44)),
-                        Foreground = Brushes.LightCyan,
-                        ItemsSource = GroundMediaEngine.Sessions.Select(s => s.Summary).ToList()
-                    };
-                    if (list.Items.Count > 0) list.SelectedIndex = 0;
-
-                    var ok = new Button
-                    {
-                        Content = "📐 Построить орто-план (COLMAP)",
-                        Padding = new Thickness(12, 6, 12, 6),
-                        Margin = new Thickness(12, 0, 12, 12),
-                        Background = Brushes.RoyalBlue,
-                        Foreground = Brushes.White,
-                        FontWeight = FontWeights.Bold
-                    };
-
-                    var root = new DockPanel();
-                    DockPanel.SetDock(ok, Dock.Bottom);
-                    root.Children.Add(ok);
-                    root.Children.Add(list);
-                    dlg.Content = root;
-
-                    ok.Click += (_, _) => dlg.DialogResult = true;
-
-                    if (dlg.ShowDialog() != true) return;
-
-                    int idx = Math.Max(0, list.SelectedIndex);
-                    folder = GroundMediaEngine.Sessions[idx].Folder;
-                }
-                else
-                {
-                    var dlgFolder = new Microsoft.Win32.OpenFolderDialog
-                    {
-                        Title = "Выберите папку выезда GoPro / Insta360 для орто-плана"
-                    };
-                    if (dlgFolder.ShowDialog() != true) return;
-                    folder = dlgFolder.FolderName;
+                    bool coveredByParent = runSessions.Any(parent =>
+                        session.Folder.StartsWith(
+                            parent.Folder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar,
+                            StringComparison.OrdinalIgnoreCase) ||
+                        session.Folder.StartsWith(
+                            parent.Folder.TrimEnd('\\', '/') + Path.AltDirectorySeparatorChar,
+                            StringComparison.OrdinalIgnoreCase));
+                    if (!coveredByParent) runSessions.Add(session);
                 }
 
-                if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                if (runSessions.Count == 0)
                 {
-                    MessageBox.Show("Папка выезда не выбрана или не существует.", "Орто-план GoPro (COLMAP)");
+                    MessageBox.Show(
+                        "В текущем проекте нет включённых папок GoPro/Insta360 с доступными кадрами. " +
+                        "Вернитесь к первому окну и отметьте нужные папки в фильтре съёмок.",
+                        "COLMAP + плотная модель");
                     return;
                 }
 
-                if (TxtCameralStatus != null) TxtCameralStatus.Text = "Запуск орто-плана GoPro (COLMAP)...";
+                var completed = new List<string>();
+                var failed = new List<string>();
 
-                var res = await Task.Run(() => GroundOrthophotoEngine.BuildGoProOrthoFromSession(
-                    folder,
-                    _project,
-                    msg => Dispatcher.BeginInvoke(() => { if (TxtCameralStatus != null) TxtCameralStatus.Text = msg; })));
+                for (int i = 0; i < runSessions.Count; i++)
+                {
+                    var session = runSessions[i];
+                    TxtCameralStatus.Text =
+                        $"COLMAP + плотная модель: выезд {i + 1}/{runSessions.Count} — {session.Title} " +
+                        $"({session.Count} файлов)...";
 
-                if (TxtCameralStatus != null) TxtCameralStatus.Text = res.Message;
-                MessageBox.Show(res.Message, res.Success ? "Орто-план GoPro (COLMAP)" : "Орто-план GoPro — ошибка");
+                    var res = await Task.Run(() => GroundOrthophotoEngine.BuildGoProOrthoFromSession(
+                        session.Folder,
+                        _project,
+                        msg => Dispatcher.BeginInvoke(() =>
+                        {
+                            if (TxtCameralStatus != null)
+                                TxtCameralStatus.Text = $"Выезд {i + 1}/{runSessions.Count}: {msg}";
+                        })));
 
-                if (res.Success)
+                    if (res.Success)
+                        completed.Add($"{session.Title}: {res.Message}");
+                    else
+                        failed.Add($"{session.Title}: {res.Message}");
+                }
+
+                if (completed.Count > 0)
                 {
                     CameralCanvas?.InvalidateVisual();
                     _onProjectUpdated?.Invoke();
                 }
+
+                TxtCameralStatus.Text =
+                    $"COLMAP завершён: успешно {completed.Count} из {runSessions.Count}; ошибок {failed.Count}.";
+
+                var report = new List<string>
+                {
+                    $"Обработаны только папки, оставленные включёнными в первом окне.",
+                    $"Выездов: {runSessions.Count}; успешно: {completed.Count}; ошибок: {failed.Count}.",
+                    string.Empty
+                };
+                report.AddRange(completed.Select(x => "✓ " + x));
+                report.AddRange(failed.Select(x => "✗ " + x));
+
+                MessageBox.Show(string.Join("\n\n", report),
+                    failed.Count == 0 ? "COLMAP + плотная модель — готово" : "COLMAP + плотная модель — результат");
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Ошибка орто-плана GoPro (COLMAP): " + ex.Message, "Орто-план GoPro (COLMAP)");
+                MessageBox.Show("Ошибка COLMAP + плотная модель: " + ex.Message,
+                    "COLMAP + плотная модель");
             }
         }
 
