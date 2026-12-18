@@ -215,7 +215,7 @@ namespace ExpertNormCAD.Engines
 
         private static void CollectAutomaticPhotogrammetryArtifacts(string workDir)
         {
-            const long totalBudget = 18L * 1024 * 1024;
+            const long totalBudget = 12L * 1024 * 1024;
             const long perFileLimit = 8L * 1024 * 1024;
             long copiedBytes = 0;
             var copied = new System.Collections.Generic.List<string>();
@@ -234,7 +234,7 @@ namespace ExpertNormCAD.Engines
                     }
                     if (copiedBytes + length > totalBudget)
                     {
-                        skipped.Add(relativeTarget + " — превышен общий лимит 18 МБ");
+                        skipped.Add(relativeTarget + " — превышен общий лимит 12 МБ");
                         return;
                     }
                     string target = Path.Combine(workDir, "photogrammetry", relativeTarget);
@@ -313,7 +313,7 @@ namespace ExpertNormCAD.Engines
                         else
                         {
                             File.Delete(contact);
-                            skipped.Add("COLMAP sector contact sheet — превышен общий лимит 18 МБ");
+                            skipped.Add("COLMAP sector contact sheet — превышен общий лимит 12 МБ");
                         }
                     }
                 }
