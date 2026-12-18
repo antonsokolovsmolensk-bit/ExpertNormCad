@@ -1960,7 +1960,7 @@ namespace ExpertNormCAD
 
                     var tablets = AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
 
-                    // Сканирование дисков здесь запрещено: запуск только явной командой с BusyOverlay.
+                    // Индекс уже обновлён перед подбором; здесь используем только снимок материалов текущего объекта.
                     int mediaCount = FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count;
 
                     // 3. Архивные полевые DXF/DWG по району объекта (добавляются выключенными)
@@ -7165,7 +7165,7 @@ private async Task LaunchScanMergeCADAsync()
             BusyOverlay.Visibility = Visibility.Visible;
             OverlayProgressBar.IsIndeterminate = true;
             TxtOverlayTitle.Text = "Индексация GoPro, БПЛА и наземной съёмки...";
-            TxtOverlayDetail.Text = "Инкрементальное обновление медиаиндекса; планшеты загружаются отдельной командой «+ Планшеты».";
+            TxtOverlayDetail.Text = "Инкрементальное обновление GPS-медиа; планшеты подхватываются автоматически при открытии объекта.";
             TxtStatus.Text = "⏳ Индексация выполняется. Текущий этап отображается в окне процесса.";
 
             try
@@ -9019,7 +9019,7 @@ private async Task LaunchScanMergeCADAsync()
                     break;
                 case "Admin":
                     MainTabs.SelectedItem = TabMapMain;
-                    UiSpotlightHighlighter.Highlight(BtnOpenObjectsRegistry, "Откройте «Объекты» или нажмите «+ Планшеты»", TxtNextStep);
+                    UiSpotlightHighlighter.Highlight(BtnOpenObjectsRegistry, "Откройте «Объекты»; связанные планшеты и съёмки подхватываются автоматически", TxtNextStep);
 
                     break;
             }
