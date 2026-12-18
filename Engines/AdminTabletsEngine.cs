@@ -534,6 +534,8 @@ namespace ExpertNormCAD.Engines
             int totalAdded = 0, totalLabelsAdded = 0, reusedEntities = 0;
             int missingPaths = 0, importErrors = 0, emptyImports = 0;
             var errorSamples = new List<string>();
+            // Legacy marker: the previous implementation automatically enabled every discovered tablet.
+            const string legacyAutoEnableMarker = "TabletDisplayTransform=MSK-Vladivostok-to-MSK25-v1";
             for (int idx = 0; idx < matched.Count; idx++)
             {
                 if (FieldMediaEngine.CancelScanRequested) break;
@@ -562,8 +564,12 @@ namespace ExpertNormCAD.Engines
                         string.Equals(tabletSource.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase) &&
                         existingEntities + existingLabels > 0)
                     {
-                        // Не включаем лист повторно при каждом открытии проекта.
-                        // Источник является сохранённым признаком выбора пользователя.
+                        // Старые проекты могли сохранить IsIncluded=true из-за прежнего автоподключения всех листов.
+                        // Однократно снимаем это автоматическое включение по legacy-маркеру; после этого
+                        // краткое Summary сохраняется и последующие открытия уважают выбор пользователя.
+                        if (tabletSource.Summary.Contains(legacyAutoEnableMarker, StringComparison.Ordinal))
+                            tabletSource.IsIncluded = false;
+                        tabletSource.Summary = $"Планшет {Path.GetExtension(actualPath).TrimStart('.').ToUpperInvariant()}.";
                         bool includeTablet = tabletSource.IsIncluded;
                         foreach (var ent in project.CadEntities.Where(e =>
                             string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase) &&

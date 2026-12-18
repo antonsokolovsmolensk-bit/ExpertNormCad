@@ -750,8 +750,17 @@ namespace ExpertNormCAD
             }
         }
 
+        private void SyncAdminTabletVisibilityToggle()
+        {
+            if (ChkShowAdminTablets == null) return;
+            ChkShowAdminTablets.IsChecked = _project.SourceFiles.Any(source =>
+                source.IsIncluded &&
+                string.Equals(source.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase));
+        }
+
         private void SourceFileCheck_Changed(object sender, RoutedEventArgs e)
         {
+            SyncAdminTabletVisibilityToggle();
             var excludedFiles = new HashSet<string>(
                 _project.SourceFiles.Where(f => !f.IsIncluded).Select(f => f.FileName),
                 StringComparer.OrdinalIgnoreCase);
@@ -2031,8 +2040,8 @@ namespace ExpertNormCAD
                     return AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
                 });
 
-                // Автоматическое обнаружение не означает включение планшетов в рабочее окно.
-                // Видимость каждого листа определяется сохранённым выбором пользователя.
+                // Восстанавливаем общий переключатель по сохранённому выбору отдельных планшетов.
+                SyncAdminTabletVisibilityToggle();
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
                 RefreshMediaFoldersSidebar();
