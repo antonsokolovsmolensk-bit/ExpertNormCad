@@ -938,10 +938,9 @@ namespace ExpertNormCAD.Engines
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [2/4]: сопоставление последовательностей одинаковых ракурсов вдоль маршрута...");
-                // Четыре виртуальных ракурса одной сферы имеют общий оптический центр.
-                // Spatial matcher связывал бы их на одной станции без базиса, провоцируя
-                // вырожденные начальные пары. Имена sector-major (s000_p0001...) заставляют
-                // sequential matcher идти вдоль маршрута внутри каждого одинакового ракурса.
+                // The four views are configured as one rigid camera rig. Sequential matching
+                // follows the timestamped frames; spatial matching is only added after rig setup
+                // and explicitly skips pairs from the same frame.
                 var rSeq = RunColmapWithCompatibleCpuFlag(exePath, "sequential_matcher",
                     $"--database_path \"{dbPath}\" --SequentialMatching.overlap 8 --SequentialMatching.quadratic_overlap 1",
                     "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
@@ -1370,45 +1369,67 @@ namespace ExpertNormCAD.Engines
             }
 
             var camList = new List<GroundColmapCam>();
-            var imgLines = File.ReadLines(imgsFile).Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")).ToArray();
-
-            for (int i = 0; i < imgLines.Length; i += 2)
+            // Preserve blank POINTS2D lines: images.txt is a strict two-line record format.
+            // Filtering blank lines shifts records and can silently drop every second camera.
+            var imgLines = File.ReadAllLines(imgsFile);
+            for (int i = 0; i < imgLines.Length;)
             {
-                var p = imgLines[i].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length >= 10 &&
-                    double.TryParse(p[1], NumberStyles.Any, CultureInfo.InvariantCulture, out double qw) &&
-                    double.TryParse(p[2], NumberStyles.Any, CultureInfo.InvariantCulture, out double qx) &&
-                    double.TryParse(p[3], NumberStyles.Any, CultureInfo.InvariantCulture, out double qy) &&
-                    double.TryParse(p[4], NumberStyles.Any, CultureInfo.InvariantCulture, out double qz) &&
-                    double.TryParse(p[5], NumberStyles.Any, CultureInfo.InvariantCulture, out double tx) &&
-                    double.TryParse(p[6], NumberStyles.Any, CultureInfo.InvariantCulture, out double ty) &&
-                    double.TryParse(p[7], NumberStyles.Any, CultureInfo.InvariantCulture, out double tz))
+                string header = imgLines[i++].Trim();
+                if (header.Length == 0 || header.StartsWith("#", StringComparison.Ordinal)) continue;
+                if (i < imgLines.Length) i++; // skip the POINTS2D line, even when it is empty
+
+                var p = header.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length < 10 ||
+                    !double.TryParse(p[1], NumberStyles.Any, CultureInfo.InvariantCulture, out double qw) ||
+                    !double.TryParse(p[2], NumberStyles.Any, CultureInfo.InvariantCulture, out double qx) ||
+                    !double.TryParse(p[3], NumberStyles.Any, CultureInfo.InvariantCulture, out double qy) ||
+                    !double.TryParse(p[4], NumberStyles.Any, CultureInfo.InvariantCulture, out double qz) ||
+                    !double.TryParse(p[5], NumberStyles.Any, CultureInfo.InvariantCulture, out double tx) ||
+                    !double.TryParse(p[6], NumberStyles.Any, CultureInfo.InvariantCulture, out double ty) ||
+                    !double.TryParse(p[7], NumberStyles.Any, CultureInfo.InvariantCulture, out double tz))
+                    continue;
+
+                // COLMAP now stores the camera-folder prefix in NAME (e.g. 0/p_0001.jpg).
+                // Keep it: it is part of the key in mskCameras and the relative image path.
+                string name = p[9].Replace('\\', '/');
+                GroundCamMeta? msk = mskCameras[name] as GroundCamMeta;
+                if (msk == null)
                 {
-                    string name = Path.GetFileName(p[9]);
-                    if (mskCameras[name] is not GroundCamMeta msk) continue;
-
-                    double r00 = 1 - 2 * (qy * qy + qz * qz), r01 = 2 * (qx * qy - qw * qz), r02 = 2 * (qx * qz + qw * qy);
-                    double r10 = 2 * (qx * qy + qw * qz), r11 = 1 - 2 * (qx * qx + qz * qz), r12 = 2 * (qy * qz - qw * qx);
-                    double r20 = 2 * (qx * qz - qw * qy), r21 = 2 * (qy * qz + qw * qx), r22 = 1 - 2 * (qx * qx + qy * qy);
-
-                    camList.Add(new GroundColmapCam
-                    {
-                        FileName = name,
-                        R00 = r00, R01 = r01, R02 = r02, Tx = tx,
-                        R10 = r10, R11 = r11, R12 = r12, Ty = ty,
-                        R20 = r20, R21 = r21, R22 = r22, Tz = tz,
-                        Cx = -(r00 * tx + r10 * ty + r20 * tz),
-                        Cy = -(r01 * tx + r11 * ty + r21 * tz),
-                        Cz = -(r02 * tx + r12 * ty + r22 * tz),
-                        MskE = msk.MskE,
-                        MskN = msk.MskN,
-                        Alt = msk.Alt
-                    });
+                    // Compatibility with old flat-sector sessions.
+                    string basename = Path.GetFileName(name);
+                    msk = mskCameras[basename] as GroundCamMeta;
+                    if (msk == null) continue;
+                    name = basename;
                 }
+
+                double r00 = 1 - 2 * (qy * qy + qz * qz), r01 = 2 * (qx * qy - qw * qz), r02 = 2 * (qx * qz + qw * qy);
+                double r10 = 2 * (qx * qy + qw * qz), r11 = 1 - 2 * (qx * qx + qz * qz), r12 = 2 * (qy * qz - qw * qx);
+                double r20 = 2 * (qx * qz - qw * qy), r21 = 2 * (qy * qz + qw * qx), r22 = 1 - 2 * (qx * qx + qy * qy);
+
+                camList.Add(new GroundColmapCam
+                {
+                    FileName = name,
+                    R00 = r00, R01 = r01, R02 = r02, Tx = tx,
+                    R10 = r10, R11 = r11, R12 = r12, Ty = ty,
+                    R20 = r20, R21 = r21, R22 = r22, Tz = tz,
+                    Cx = -(r00 * tx + r10 * ty + r20 * tz),
+                    Cy = -(r01 * tx + r11 * ty + r21 * tz),
+                    Cz = -(r02 * tx + r12 * ty + r22 * tz),
+                    MskE = msk.MskE,
+                    MskN = msk.MskN,
+                    Alt = msk.Alt
+                });
             }
 
             var cams = camList.ToArray();
-            if (cams.Length < 3) return null;
+            if (cams.Length < 3)
+            {
+                SessionBlackBoxLogger.LogWarning("GoPro",
+                    $"COLMAP images.txt: удалось связать только {cams.Length} камер с GNSS-метаданными из {mskCameras.Count}; проверьте имена изображений/rig folders.");
+                return null;
+            }
+            SessionBlackBoxLogger.Log("GoPro",
+                $"COLMAP model: найдено камер для ортопроекции {cams.Length}/{mskCameras.Count}; camera rig folder paths сохранены.");
 
             // Вертикальная ось — по минимальному разбросу координат центров камер (плоскость траектории)
             double varX = cams.Max(c => c.Cx) - cams.Min(c => c.Cx);
