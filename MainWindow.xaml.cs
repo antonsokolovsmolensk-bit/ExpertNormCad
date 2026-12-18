@@ -2026,6 +2026,7 @@ namespace ExpertNormCAD
                     ChkShowAdminTablets.IsChecked = true;
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
+                RefreshMediaFoldersSidebar();
 
                 if (FieldMediaEngine.CancelScanRequested)
                 {
@@ -2174,7 +2175,7 @@ namespace ExpertNormCAD
                     if (matchedGroundFolders.Count > 0)
                     {
                         // Передаём каталоги сессий, чтобы вместе с кадрами подхватить парные GPX/CSV.
-                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundFolders, _project, null);
+                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundFolders, _project, null, respectCancellation: true);
                         panos = gRes.PanoramasAdded + gRes.RegularPhotosAdded;
                     }
                     else
@@ -3495,7 +3496,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
                 if (matchedFiles.Count > 0)
                 {
-                    var ground = GroundMediaEngine.ImportFilesAndFolders(matchedFiles, _project, null);
+                    var ground = GroundMediaEngine.ImportFilesAndFolders(matchedFiles, _project, null, respectCancellation: true);
                     groundFrames = ground.PanoramasAdded + ground.RegularPhotosAdded;
                 }
                 else
