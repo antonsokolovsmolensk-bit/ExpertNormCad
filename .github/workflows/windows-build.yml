@@ -3,10 +3,12 @@ name: Windows build
 on:
   push:
     branches:
+      - feature/vegetation-boundaries-and-passes
       - feature/robust-satellite-vectorization
   pull_request:
     branches:
       - main
+      - feature/vegetation-boundaries-and-passes
       - feature/robust-satellite-vectorization
   workflow_dispatch:
 
@@ -29,26 +31,34 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Set unique test build version
+        shell: pwsh
+        run: |
+          $version = "1.10.${{ github.run_number }}"
+          "BUILD_VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD_VERSION=$version" | Set-Content -Path build-info.txt -Encoding utf8
+
       - name: Restore
-        run: dotnet restore ExpertNormCAD.csproj
+        run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
       - name: Build
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:EnablePaddleOcr=false
 
       - name: Publish self-contained Windows package
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$env:BUILD_VERSION.0" -p:FileVersion="$env:BUILD_VERSION.0" -p:EnablePaddleOcr=false --output publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) {
             throw "ExpertNormCAD.exe was not found in the publish directory."
           }
-          Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_TestBuild_win-x64.zip" -CompressionLevel Optimal
+          Copy-Item build-info.txt publish/build-info.txt
+          Compress-Archive -Path "publish/*" -DestinationPath "ExpertNormCAD_TestBuild_$env:BUILD_VERSION_win-x64.zip" -CompressionLevel Optimal
 
       - name: Upload downloadable test package
         uses: actions/upload-artifact@v4
         with:
           name: ExpertNormCAD-TestBuild-win-x64
-          path: ExpertNormCAD_TestBuild_win-x64.zip
+          path: ExpertNormCAD_TestBuild_*.zip
           if-no-files-found: error
           retention-days: 14
