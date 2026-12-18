@@ -370,7 +370,7 @@ namespace ExpertNormCAD.Engines
                     }
                     else
                     {
-                        SessionBlackBoxLogger.Log("GoPro", "COLMAP успешно построил орто-план: " + colmapResult.Message);
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP завершил 2D-этап; полнота 3D оценивается отдельно: " + colmapResult.Message);
                         return (true, colmapResult.Ortho,
                             colmapResult.Message + "\\n\\nПлотное облако: " + LastDenseCloudPath);
                     }
@@ -831,12 +831,14 @@ namespace ExpertNormCAD.Engines
                 // Слой 2: плотная MVS-реконструкция. Не выдаём локальную модель за МСК-25,
                 // если COLMAP model_aligner не подтвердил привязку к координатам камер.
                 string denseStatus;
+                bool denseSucceeded = false;
                 if (!_cancelRequested)
                 {
                     onProgress?.Invoke("Слой 2/2: плотная 3D-реконструкция фасадов и высотных объектов...");
                     string denseDir = Path.Combine(workDir, "dense");
                     var denseResult = BuildDenseCloud(exePath, imgDir, finalSparse, denseDir,
                         alignmentTrusted, message => onProgress?.Invoke(message));
+                    denseSucceeded = denseResult.Ok;
                     denseStatus = denseResult.Message;
                     if (!denseResult.Ok)
                         denseStatus = "Плотное облако не прошло проверку: " + denseResult.Message;
@@ -849,8 +851,17 @@ namespace ExpertNormCAD.Engines
                 if (ortho == null)
                     return (false, null, "Не удалось сформировать 2D-ортоплан земли GoPro.");
 
+                string completionStatus = denseSucceeded
+                    ? "2D-слой сформирован; плотная реконструкция завершена."
+                    : "СФОРМИРОВАН ТОЛЬКО 2D-СЛОЙ. Плотная 3D-реконструкция НЕ завершена; полный фотограмметрический результат НЕ получен.";
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Итог COLMAP: denseSuccess={denseSucceeded}; denseVertices={LastDenseVertexCount}; " +
+                    $"displayPoints={LastDense3DPoints.Count}; alignmentTrusted={alignmentTrusted}; " +
+                    $"orthoLayerCreated={ortho != null}.");
+
                 return (true, ortho,
-                    $"Готово! Слой 1 (2D-земля) наложен на план МСК-25.\n" +
+                    $"{completionStatus}\n" +
+                    $"Слой 1 (2D-земля): слой сформирован, геометрическая полнота требует проверки качества.\n" +
                     $"Слой 2 (плотное облако): {denseStatus}\n" +
                     $"Точек в оперативном 3D-представлении: {LastDense3DPoints.Count:N0}.");
             }
