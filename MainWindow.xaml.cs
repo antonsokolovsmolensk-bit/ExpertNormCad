@@ -7404,6 +7404,30 @@ private async Task LaunchScanMergeCADAsync()
             CadCanvas?.InvalidateVisual();
         }
 
+        private void LstSources_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            // Большой список источников прокручивается сам, даже если колесо мыши
+            // иначе перехватывается внешним контейнером панели.
+            var viewer = FindDescendantScrollViewer(LstSources);
+            if (viewer == null) return;
+
+            viewer.ScrollToVerticalOffset(viewer.VerticalOffset - e.Delta * 0.75);
+            e.Handled = true;
+        }
+
+        private static ScrollViewer? FindDescendantScrollViewer(DependencyObject root)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is ScrollViewer viewer) return viewer;
+                var nested = FindDescendantScrollViewer(child);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
         private async void BtnForceFullRescan_Click(object sender, RoutedEventArgs e)
         {
             BusyOverlay.Visibility = Visibility.Visible;
