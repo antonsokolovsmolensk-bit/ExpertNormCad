@@ -50,6 +50,13 @@ namespace ExpertNormCAD.Engines
             public double CenterE, CenterN, Pad;
         }
 
+        public static void StopForApplicationExit()
+        {
+            _cancelRequested = true;
+            try { _denseCancellation.Cancel(); } catch { }
+            GroundColmapProcessSupervisor.StopAll(rejectFutureProcesses: true);
+        }
+
         public static void CancelReconstruction()
         {
             _cancelRequested = true;
