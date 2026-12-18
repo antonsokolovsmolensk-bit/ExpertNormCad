@@ -1097,6 +1097,18 @@ namespace ExpertNormCAD.Engines
             return result.OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
+        public static bool IsCoordinateInsideProjectWindow(
+            double mskE, double mskN, UnifiedProjectModel project, double marginMeters = 100.0)
+        {
+            if (project == null || !double.IsFinite(mskE) || !double.IsFinite(mskN)) return false;
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, marginMeters);
+            if (!hasArea) return false;
+            var shift = GpsOffsetMsk25;
+            double e = mskE + shift.ShiftE;
+            double n = mskN + shift.ShiftN;
+            return e >= minE && e <= maxE && n >= minN && n <= maxN;
+        }
+
         private static (bool HasArea, double MinE, double MaxE, double MinN, double MaxN) GetProjectSearchWindow(UnifiedProjectModel project, double margin)
         {
             // Считаем прямоугольник потоково: на крупных проектах сотни тысяч CAD-сущностей
