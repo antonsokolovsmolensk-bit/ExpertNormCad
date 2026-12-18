@@ -1996,6 +1996,11 @@ namespace ExpertNormCAD
                 SessionBlackBoxLogger.Log("Автоподхват",
                     $"Сохранённый индекс поднят без обхода дисков: GPS-материалов объекта {cachedMedia}; " +
                     $"сессий {FieldMediaEngine.DatabaseSessions.Count}.");
+                // Не ждём построения каталога планшетов: уже известные GPS-материалы
+                // немедленно появляются на плане, пока следующие этапы работают в фоне.
+                RefreshAllViews();
+                CadCanvas?.InvalidateVisual();
+                RefreshMediaFoldersSidebar();
 
                 if (FieldMediaEngine.CancelScanRequested)
                 {
