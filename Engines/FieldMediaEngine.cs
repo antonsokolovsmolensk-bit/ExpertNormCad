@@ -1099,23 +1099,48 @@ namespace ExpertNormCAD.Engines
 
         private static (bool HasArea, double MinE, double MaxE, double MinN, double MaxN) GetProjectSearchWindow(UnifiedProjectModel project, double margin)
         {
-            // Если явного контура нет, область строится только по видимой геометрии
-            // текущего объекта. Скрытые/отключённые планшеты и старые подложки не расширяют окно.
-            var sourcePts = project.ProjectBoundaryPolygon.Count >= 3
-                ? project.ProjectBoundaryPolygon.ToList()
-                : project.CadEntities.Where(e => e.IsVisible).SelectMany(e => e.Points).ToList();
-            var pts = sourcePts.Where(p =>
-                double.IsFinite(p.X) && double.IsFinite(p.Y) &&
-                Math.Abs(p.X) > 100 && Math.Abs(p.Y) > 100 &&
-                Math.Abs(p.X) <= 20_000_000 && Math.Abs(p.Y) <= 20_000_000).ToList();
-            if (pts.Count == 0) return (false, 0, 0, 0, 0);
+            // Считаем прямоугольник потоково: на крупных проектах сотни тысяч CAD-сущностей
+            // и миллионы вершин. ToList() для всех точек создавал гигабайты временной памяти
+            // при каждом автоподхвате. Координаты и правило полного bbox при этом не меняются.
+            double minE = double.MaxValue;
+            double maxE = double.MinValue;
+            double minN = double.MaxValue;
+            double maxN = double.MinValue;
+            int validPoints = 0;
+
+            void IncludePoint(double x, double y)
+            {
+                if (!double.IsFinite(x) || !double.IsFinite(y) ||
+                    Math.Abs(x) <= 100 || Math.Abs(y) <= 100 ||
+                    Math.Abs(x) > 20_000_000 || Math.Abs(y) > 20_000_000)
+                    return;
+
+                if (x < minE) minE = x;
+                if (x > maxE) maxE = x;
+                if (y < minN) minN = y;
+                if (y > maxN) maxN = y;
+                validPoints++;
+            }
+
+            if (project.ProjectBoundaryPolygon.Count >= 3)
+            {
+                foreach (var point in project.ProjectBoundaryPolygon)
+                    IncludePoint(point.X, point.Y);
+            }
+            else
+            {
+                foreach (var entity in project.CadEntities)
+                {
+                    if (!entity.IsVisible) continue;
+                    foreach (var point in entity.Points)
+                        IncludePoint(point.X, point.Y);
+                }
+            }
+
+            if (validPoints == 0) return (false, 0, 0, 0, 0);
 
             // Полный прямоугольник объекта без процентильного отсечения.
-            double minE = pts.Min(p => p.X) - margin;
-            double maxE = pts.Max(p => p.X) + margin;
-            double minN = pts.Min(p => p.Y) - margin;
-            double maxN = pts.Max(p => p.Y) + margin;
-            return (true, minE, maxE, minN, maxN);
+            return (true, minE - margin, maxE + margin, minN - margin, maxN + margin);
         }
 
         private static bool IsDxfInsideWindow(string dxfPath, double minE, double maxE, double minN, double maxN)
