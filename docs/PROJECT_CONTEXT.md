@@ -3682,3 +3682,14 @@ Windows errorlevel 9009 означает, что команда не найде�
 - COLMAP 4.1.1 release changelog: https://colmap.github.io/changelog.html — добавление spherical/equirectangular camera model.
 - COLMAP rig/panorama docs: https://colmap.github.io/rigs.html — официальный perspective virtual-camera rig и предупреждение использовать скрипт той же версии COLMAP.
 - COLMAP CLI docs: https://colmap.github.io/cli.html — feature extraction, matching, mapper и CPU options.
+
+
+### Итог CI для сферического режима и контрольной сборки 1790
+
+- Run 1788 завершился ошибкой не из-за камеры EQUIRECTANGULAR: ошибка была в способе запуска smoke-test через командную строку/обёртку COLMAP.bat (Windows сообщила неверный синтаксис пути). Проверка исправлена: тест вызывает colmap.exe напрямую с WorkingDirectory каталога бинарника.
+- Run 1790, CI `50341847920`, commit `e4fbfbf19b41abcc4aca9a20664754bc03537dc6` — **success**. Успешны: COLMAP 4.1.1 CPU-only startup, native EQUIRECTANGULAR feature-extraction smoke-test на синтетической 2:1 JPEG, .NET build, raster guide preservation regression, package verification, upload и updater-visible prerelease.
+- Контрольная сборка: `ExpertNormCAD-win-x64-1.10.15-build1790.zip`, размер 411,188,897 bytes, GitHub asset SHA-256 `19c0f029ce4e340f694f2cbed1babe1209a0fb2775a3388609b25c57a871bc47`.
+- Prerelease: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50341847920
+- ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-50341847920/ExpertNormCAD-win-x64-1.10.15-build1790.zip
+- Сборка содержит COLMAP 4.1.1 CPU-only и выбор трёх режимов GoPro. Это контрольная сборка, не стабильный релиз.
+- Важно: smoke-test доказывает, что COLMAP принимает модель EQUIRECTANGULAR и извлекает признаки; он не доказывает, что сферическая sparse-модель успешно строится на реальных GoPro MAX кадрах пользователя. Перед оценкой качества нужен реальный запуск на исходных кадрах.
