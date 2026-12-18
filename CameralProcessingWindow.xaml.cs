@@ -798,7 +798,13 @@ namespace ExpertNormCAD
         {
             try
             {
-                GroundMediaEngine.BuildSessions();
+                // Сбор сессий может пройти по десяткам тысяч уже проиндексированных
+                // медиафайлов и выполнять File.Exists для каждого. Не блокируем WPF UI:
+                // иначе окно белеет ещё до показа выбора «папка / лассо».
+                if (TxtCameralStatus != null)
+                    TxtCameralStatus.Text = "COLMAP: подготавливаю список включённых папок фото и GoPro...";
+                await Task.Run(() => GroundMediaEngine.BuildSessions());
+
                 var activeFolders = GroundMediaEngine.Sessions
                     .Where(s => !string.IsNullOrWhiteSpace(s.Folder) &&
                                 Directory.Exists(s.Folder) && s.Frames.Count > 0)
