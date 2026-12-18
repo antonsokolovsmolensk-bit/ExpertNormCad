@@ -3640,3 +3640,45 @@ Windows errorlevel 9009 означает, что команда не найде�
 - COLMAP 4.1 spherical camera model and gravity priors: https://colmap.github.io/changelog.html
 - Agisoft Metashape official spherical camera workflow: https://agisoft.freshdesk.com/support/solutions/articles/31000161406-processing-spherical-panoramas-in-agisoft-metashape
 
+
+
+## 2026-12-19 — GoPro MAX: отдельный нативный EQUIRECTANGULAR маршрут COLMAP 4.1.1
+
+### Принятое устройство двух реконструкторов
+
+Существующий маршрут **PerspectiveRig** сохраняется без подмены: исходная панорама нарезается на четыре перспективных вида, они группируются в жёсткую COLMAP camera rig, используются sequential/spatial matching, GNSS priors, sparse mapping, привязка и существующие 2D/OpenMVS этапы.
+
+Добавляется отдельный экспериментальный маршрут **SphericalNative** на официальной модели COLMAP EQUIRECTANGULAR:
+- исходные 2:1 панорамы копируются без перекодирования в отдельный workspace spherical_native/images;
+- создаётся отдельная database.db, не переиспользующая таблицы и image IDs perspective-rig расчёта;
+- feature_extractor запускается с --ImageReader.camera_model EQUIRECTANGULAR --ImageReader.single_camera 1;
+- затем запускаются CPU sequential matcher, при наличии не менее трёх GPS priors — spatial matcher, далее incremental mapper;
+- координаты GNSS записываются штатным .NET SQLite-кодом; попытка model_aligner выполняется отдельно, результат помечается геопривязанным только при наличии валидного aligned model;
+- результаты и диагностика хранятся отдельно в Documents/ExpertNormCAD_GoPro_COLMAP/session_.../spherical_native/.
+
+### Режимы запуска в интерфейсе
+
+В наземной команде COLMAP появляется выбор:
+1. **Перспективные сектора + rig** — прежний рабочий маршрут.
+2. **Нативная сферическая модель** — отдельный запуск EQUIRECTANGULAR.
+3. **Сравнить оба метода последовательно** — сначала сферическая реконструкция, затем текущий perspective-rig маршрут. Не запускать одновременно: на машине Ryzen 5 5560U / 16 GB RAM параллельный запуск двух SfM-процессов создаст конкуренцию за память и CPU.
+
+Модели не сливаются автоматически. Сравнение выполняется по числу исходных/зарегистрированных панорам, sparse 3D points, наличию GNSS priors и результату геопривязки. Оригиналы фото и ранее созданные workspace не перезаписываются.
+
+### Честные границы экспериментального spherical пути
+
+Нативный spherical маршрут на первом этапе формирует и проверяет отдельную **разреженную** модель. Существующий RenderGroundOrthoInMsk25 и OpenMVS dense pipeline рассчитаны на перспективные pinhole камеры; напрямую передавать туда equirectangular модель нельзя. Поэтому в spherical-only режиме программа пока не обещает готовый 2D ортофотоплан или плотное облако, а сообщает путь к sparse модели и диагностические показатели. Для полноценного spherical 2D/3D вывода требуется отдельная сферическая проекция/перепроецирование либо использование официального panorama_sfm.py perspective-overlapping режима с его PyCOLMAP-зависимостями. Никаких предположений о пригодности OpenMVS к сферическим камерам не делается.
+
+### CI и текущий статус
+
+- В Engines/GroundOrthophotoEngine.cs добавлен enum GoProReconstructionMode, изолированный helper RunGroundColmapSphericalNative и режимы SphericalNative / CompareSequential. Commit: 752697eb8e0596370d478067b88195d0852bca9b.
+- В CameralProcessingWindow.xaml.cs добавлен диалог выбора одного из трёх режимов. Commit: 9369af2f913daf48cd4e08cb3d40ac17e27fb350.
+- В workflow добавлен smoke-test: сгенерировать тестовую 2:1 JPEG и проверить, что именно COLMAP 4.1.1 CPU-only принимает EQUIRECTANGULAR в feature_extractor. Commit: c418023c1269c88add60b40d809cd90723b58b43.
+- CI run #1788 (50341682880) ожидает выполнения на момент записи; compile, smoke-test camera model, регрессионные тесты и публикация ещё не подтверждены.
+- Реальные GoPro MAX исходники пользователя ещё не прогонялись по новому spherical маршруту. Не утверждать, что качество spherical reconstruction доказано до реального теста.
+
+Официальные источники:
+- COLMAP 4.1.1 panorama_sfm.py: https://github.com/colmap/colmap/blob/4.1.1/python/examples/panorama_sfm.py — три режима: perspective-overlapping, perspective-non-overlapping и spherical native.
+- COLMAP 4.1.1 release changelog: https://colmap.github.io/changelog.html — добавление spherical/equirectangular camera model.
+- COLMAP rig/panorama docs: https://colmap.github.io/rigs.html — официальный perspective virtual-camera rig и предупреждение использовать скрипт той же версии COLMAP.
+- COLMAP CLI docs: https://colmap.github.io/cli.html — feature extraction, matching, mapper и CPU options.
