@@ -42,6 +42,9 @@ namespace ExpertNormCAD.Engines
         // Исходные журналы и GNSS-данные полёта (DJI TXT, GeoScan UBX/JPS/TPS, RINEX OBS/NAV и др.).
         public List<string> FlightDataFiles { get; set; } = new();
         public bool FlightFilesIndexed { get; set; }
+        // Версионируем обнаружение исходных CAD-съёмок отдельно от полётных файлов.
+        // Старые JSON-записи без этого флага однократно перечитываются, чтобы добавить DWG.
+        public bool CadFilesIndexed { get; set; }
         public int DronePhotosCount { get; set; }
         public int GroundPhotosCount { get; set; }
         public double CenterE { get; set; }
@@ -299,7 +302,7 @@ namespace ExpertNormCAD.Engines
 
                     if (!forceFullRescan && knownSession != null &&
                         knownSession.SurveyTime == dirInfo.LastWriteTime &&
-                        knownSession.FlightFilesIndexed)
+                        knownSession.FlightFilesIndexed && knownSession.CadFilesIndexed)
                         continue;
 
                     // Один проход по папке вместо трёх: длина берётся из записи каталога (без лишних stat-вызовов)
@@ -342,6 +345,7 @@ namespace ExpertNormCAD.Engines
                         VideoFiles = videos,
                         FlightDataFiles = flightDataFiles,
                         FlightFilesIndexed = true,
+                        CadFilesIndexed = true,
                         DronePhotosCount = jpgs.Count(IsLikelyUavPath),
                         GroundPhotosCount = jpgs.Count(f => !IsLikelyUavPath(f))
                     });
