@@ -2061,7 +2061,7 @@ namespace ExpertNormCAD
                         return (Tablets: 0, Added: 0, Media: FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count,
                             Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: 0);
 
-                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +100 м)
+                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +300 м)
                     var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
                     if (indexedTabletFiles.Count > 0)
                     {
