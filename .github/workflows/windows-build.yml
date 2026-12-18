@@ -2,9 +2,6 @@ name: Unified Windows control build
 # Keep the integration branch continuously build-checked before packaging.
 
 on:
-  pull_request:
-    branches:
-      - release/1.10.13
   push:
     branches:
       - integration/full-control-build-2026-12
