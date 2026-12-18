@@ -552,11 +552,14 @@ namespace ExpertNormCAD
         {
             if (LstPlaceDocuments == null || PlaceDocumentsPanel == null) return;
 
+            string sessionSpatialKey = string.Join(";", FieldMediaEngine.DatabaseSessions
+                .Select(s => $"{s.SessionId}:{s.CenterE:F1}:{s.CenterN:F1}"));
             string cacheKey = string.Join("|",
                 _project.ProjectName,
                 _project.SourceFiles.Count,
                 FieldMediaEngine.DatabaseSessions.Count,
                 FieldMediaEngine.DatabaseSessions.Sum(s => s.FlightDataFiles?.Count ?? 0),
+                sessionSpatialKey,
                 FieldMediaEngine.LoadedMedia.Count,
                 FieldMediaEngine.LoadedUnlocatedMedia.Count,
                 FieldMediaEngine.LoadedWellVideos.Count);
