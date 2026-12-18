@@ -245,6 +245,82 @@ namespace ExpertNormCAD.Engines
             return width * height;
         }
 
+        private static (double MinX, double MinY, double MaxX, double MaxY)? TryExtractDxfBoundsTolerant(string file)
+        {
+            try
+            {
+                var lines = File.ReadAllLines(file);
+                double minX = double.MaxValue, minY = double.MaxValue;
+                double maxX = double.MinValue, maxY = double.MinValue;
+                int count = 0;
+                bool inEntities = false;
+                var pendingX = new Dictionary<int, double>();
+
+                void Add(double x, double y)
+                {
+                    if (!double.IsFinite(x) || !double.IsFinite(y) ||
+                        (Math.Abs(x) < 10 && Math.Abs(y) < 10)) return;
+                    minX = Math.Min(minX, x);
+                    minY = Math.Min(minY, y);
+                    maxX = Math.Max(maxX, x);
+                    maxY = Math.Max(maxY, y);
+                    count++;
+                }
+
+                for (int i = 0; i + 1 < lines.Length;)
+                {
+                    if (!int.TryParse(lines[i].Trim(), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out int code))
+                    {
+                        // Resynchronise one line at a time; malformed code lines must not
+                        // cause the following valid entity marker/value pair to be lost.
+                        i++;
+                        continue;
+                    }
+
+                    string value = lines[i + 1].Trim();
+                    i += 2;
+                    if (code == 0 && value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (i + 1 < lines.Length &&
+                            int.TryParse(lines[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sectionCode) &&
+                            sectionCode == 2)
+                        {
+                            inEntities = lines[i + 1].Trim().Equals("ENTITIES", StringComparison.OrdinalIgnoreCase);
+                            i += 2;
+                        }
+                        continue;
+                    }
+                    if (code == 0 && value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inEntities = false;
+                        pendingX.Clear();
+                        continue;
+                    }
+                    if (!inEntities) continue;
+
+                    if (code is >= 10 and <= 13 &&
+                        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double x))
+                    {
+                        pendingX[code] = x;
+                    }
+                    else if (code is >= 20 and <= 23 &&
+                        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
+                    {
+                        int xCode = code - 10;
+                        if (pendingX.TryGetValue(xCode, out double x))
+                        {
+                            Add(x, y);
+                            pendingX.Remove(xCode);
+                        }
+                    }
+                }
+
+                return count >= 2 ? (minX, minY, maxX, maxY) : null;
+            }
+            catch { return null; }
+        }
+
         public static (double MinX, double MinY, double MaxX, double MaxY)? ExtractQuickBoundingBox(string file)
         {
             string ext = Path.GetExtension(file).ToLowerInvariant();
@@ -263,9 +339,24 @@ namespace ExpertNormCAD.Engines
 
             if (ext == ".dwg" || ext == ".dxf")
             {
-                CadDocument doc = ext == ".dwg"
-                    ? DwgReader.Read(file, new DwgReaderConfiguration { Failsafe = true })
-                    : DxfReader.Read(file, new DxfReaderConfiguration { Failsafe = true });
+                CadDocument doc;
+                if (ext == ".dwg")
+                {
+                    doc = DwgReader.Read(file, new DwgReaderConfiguration { Failsafe = true });
+                }
+                else
+                {
+                    try
+                    {
+                        doc = DxfReader.Read(file, new DxfReaderConfiguration { Failsafe = true });
+                    }
+                    catch when (TryExtractDxfBoundsTolerant(file) is { } fallbackBounds)
+                    {
+                        // Some legacy survey DXFs contain malformed group-code lines.
+                        // A tolerant ENTITIES-only pass still recovers their coordinate frame.
+                        return fallbackBounds;
+                    }
+                }
 
                 // Проверяем всю геометрию: первые 400 вершин не гарантируют,
                 // что рамка листа охватывает весь планшет.
@@ -669,7 +760,9 @@ namespace ExpertNormCAD.Engines
                 $"Планшеты: совпало листов {matched.Count}; новых сущностей {totalAdded}; новых подписей {totalLabelsAdded}; " +
                 $"повторно использовано без переимпорта {reusedEntities}; доступно для отображения {totalAdded + totalLabelsAdded + reusedEntities}; " +
                 $"источник МСК Владивосток → рамки МСК-25 зарегистрированы при индексации; геометрия DXF не изменялась; " +
-                $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}. " +
+                $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}; " +
+                $"не подошло по центру/радиусу {noMatchDiagnostics.Count}. " +
+                (noMatchDiagnostics.Count > 0 ? "Ближайшие неподходящие листы: " + string.Join(" | ", noMatchDiagnostics.Take(10)) + ". " : string.Empty) +
                 string.Join(" | ", matched.Select(tab => tab.FileName + ": " + tab.CrsDecision)) +
                 (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
             try { SessionBlackBoxLogger.Log("Планшеты", LastLoadDiagnostics); } catch { }
