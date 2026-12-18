@@ -498,6 +498,7 @@ namespace ExpertNormCAD.Engines
                 double minDistanceSquared = double.PositiveInfinity;
                 foreach (var point in projPts)
                 {
+                    if (FieldMediaEngine.CancelScanRequested) break;
                     double dx = tabletCenterX - point.X;
                     double dy = tabletCenterY - point.Y;
                     double distanceSquared = dx * dx + dy * dy;
@@ -507,6 +508,7 @@ namespace ExpertNormCAD.Engines
                         break;
                 }
 
+                if (FieldMediaEngine.CancelScanRequested) break;
                 if (minDistanceSquared <= maxDistanceSquared)
                     matched.Add(tab);
                 else
@@ -515,6 +517,9 @@ namespace ExpertNormCAD.Engines
                         $"расстояние до объекта {Math.Sqrt(minDistanceSquared):F1} м превышает буфер {bufferMeters:F0} м. " +
                         tab.CrsDecision);
             }
+
+            if (FieldMediaEngine.CancelScanRequested)
+                return (matched.Count, 0);
 
             if (matched.Count == 0)
             {
