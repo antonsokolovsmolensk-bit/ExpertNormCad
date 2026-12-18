@@ -1743,7 +1743,8 @@ namespace ExpertNormCAD
                 path.Rewind();
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
-                    var s = worldToScreen(ent.Points[i].X, ent.Points[i].Y);
+                    var displayPoint = GetDisplayCoordinates(ent.LayerName, ent.Points[i].X, ent.Points[i].Y);
+                    var s = worldToScreen(displayPoint.X, displayPoint.Y);
                     if (i == 0) path.MoveTo(s.SX, s.SY);
                     else path.LineTo(s.SX, s.SY);
                 }
