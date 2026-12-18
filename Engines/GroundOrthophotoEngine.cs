@@ -1015,6 +1015,10 @@ namespace ExpertNormCAD.Engines
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
             _activeProcess = proc;
             GroundColmapProcessSupervisor.Register(proc);
+            var stopwatch = Stopwatch.StartNew();
+            SessionBlackBoxLogger.Log("GoPro",
+                $"COLMAP процесс запущен: {Path.GetFileName(actualExePath)}; PID={proc.Id}; " +
+                $"команда={command}; аргументы={args}; рабочая папка={psi.WorkingDirectory}.");
             try
             {
                 var logLines = new ArrayList();
@@ -1033,8 +1037,13 @@ namespace ExpertNormCAD.Engines
                 proc.BeginErrorReadLine();
                 proc.WaitForExit();
 
+                stopwatch.Stop();
                 string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));
                 if (tail.Length > 450) tail = tail.Substring(tail.Length - 450);
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"COLMAP процесс завершён: {Path.GetFileName(actualExePath)}; PID={proc.Id}; " +
+                    $"ExitCode={proc.ExitCode}; время={stopwatch.Elapsed}; команда={command}; " +
+                    $"аргументы={args}; вывод={(string.IsNullOrWhiteSpace(tail) ? "<stdout/stderr пусты>" : tail)}.");
                 return (proc.ExitCode == 0, tail);
             }
             finally
