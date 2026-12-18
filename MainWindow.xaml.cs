@@ -2198,6 +2198,14 @@ namespace ExpertNormCAD
                     );
                 });
 
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    RefreshAllViews();
+                    CadCanvas?.InvalidateVisual();
+                    TxtStatus.Text = "Поиск остановлен. Уже найденные и сохранённые материалы оставлены в проекте.";
+                    return;
+                }
+
                 // Требование владельца: найденные планшеты должны быть видны сразу в «Аудите».
                 // Каждый источник остаётся индивидуально выключаемым через список источников проекта.
                 if (stats.Added > 0 && ChkShowAdminTablets != null)
