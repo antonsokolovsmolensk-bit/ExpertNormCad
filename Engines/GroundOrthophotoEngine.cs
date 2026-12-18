@@ -247,6 +247,36 @@ namespace ExpertNormCAD.Engines
             if (route.Count < 2)
                 return (false, null, "После выбора области/папки осталось меньше двух разнесённых по координатам панорам.");
 
+            // Probe GoPro MAX's own JPEG APP6 GPMF block before creating virtual views.
+            // We report raw orientation/calibration availability first; quaternion conventions
+            // are not applied to camera poses until validated against actual device samples.
+            var gpmfJpegSummaries = route
+                .Select(frame => (Frame: frame, Summary: GoProJpegGpmfParser.Read(frame.FilePath)))
+                .ToList();
+            int app6Photos = gpmfJpegSummaries.Count(x => x.Summary.HasApp6);
+            int orientationFlagPhotos = gpmfJpegSummaries.Count(x => x.Summary.OrientationDataPresent);
+            int coriRecords = gpmfJpegSummaries.Sum(x => x.Summary.CameraOrientationRecords);
+            int ioriRecords = gpmfJpegSummaries.Sum(x => x.Summary.ImageOrientationRecords);
+            int gravRecords = gpmfJpegSummaries.Sum(x => x.Summary.GravityRecords);
+            int gyroRecords = gpmfJpegSummaries.Sum(x => x.Summary.GyroRecords);
+            int accelRecords = gpmfJpegSummaries.Sum(x => x.Summary.AccelerometerRecords);
+            int calibratedPhotos = gpmfJpegSummaries.Count(x => x.Summary.HasMaxCalibration);
+            string gpmfTags = string.Join(", ",
+                gpmfJpegSummaries.SelectMany(x => x.Summary.Tags)
+                    .GroupBy(t => t, StringComparer.Ordinal)
+                    .OrderByDescending(g => g.Count())
+                    .Take(32)
+                    .Select(g => $"{g.Key}:{g.Count()}"));
+            SessionBlackBoxLogger.Log("GoPro",
+                $"GoPro MAX JPEG APP6 GPMF: APP6={app6Photos}/{route.Count}; ORDP={orientationFlagPhotos}; " +
+                $"CORI={coriRecords}; IORI={ioriRecords}; GRAV={gravRecords}; GYRO={gyroRecords}; ACCL={accelRecords}; " +
+                $"MAX calibration tags={calibratedPhotos}; tags={gpmfTags}.");
+            var gpmfPreview = gpmfJpegSummaries.FirstOrDefault(x =>
+                !string.IsNullOrWhiteSpace(x.Summary.OrientationPreview));
+            if (gpmfPreview.Frame != null)
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Пример встроенной телеметрии {gpmfPreview.Frame.FileName}: {gpmfPreview.Summary.OrientationPreview}");
+
             SessionBlackBoxLogger.Log("GoPro",
                 $"Финальный набор COLMAP: {route.Count} исходных панорам; виртуальных секторов будет до {route.Count * 4}.",
                 new Dictionary<string, string>
