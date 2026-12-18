@@ -279,8 +279,8 @@ namespace ExpertNormCAD.Engines
                     ? $"{sheet.SheetCode} ({sheet.ScaleText})"
                     : sheet.SheetCode;
                 float tw = font.MeasureText(label);
-                float cx = Math.Clamp((left + right) * 0.5f, viewport.Left + tw * 0.5f + 3f, viewport.Right - tw * 0.5f - 3f);
-                float cy = Math.Clamp((top + bottom) * 0.5f, viewport.Top + 10f, viewport.Bottom - 3f);
+                float cx = Math.Max(viewport.Left + 2f, Math.Min((left + right) * 0.5f, viewport.Right - 2f));
+                float cy = Math.Max(viewport.Top + 2f, Math.Min((top + bottom) * 0.5f, viewport.Bottom - 2f));
 
                 canvas.DrawRoundRect(new SkiaSharp.SKRect(cx - tw * 0.5f - 4f, cy - 9f, cx + tw * 0.5f + 4f, cy + 5f), 3f, 3f, badgeBg);
                 canvas.DrawText(label, cx, cy + 2f, SkiaSharp.SKTextAlign.Center, font, textPaint);
