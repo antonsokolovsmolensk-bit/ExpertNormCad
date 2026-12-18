@@ -65,16 +65,38 @@ namespace ExpertNormCAD.Engines
         public static (bool Success, OrthophotoLayer? Ortho, string Message) BuildGoProOrthoFromSession(
             string sessionFolder,
             UnifiedProjectModel project,
-            ProgressCallback? onProgress = null)
+            ProgressCallback? onProgress = null,
+            IReadOnlyList<string>? additionalSourceFolders = null,
+            IReadOnlyList<(double E, double N)>? selectionPolygon = null,
+            bool explicitFolderSelection = false)
         {
             try { _denseCancellation.Cancel(); _denseCancellation.Dispose(); } catch { }
             _denseCancellation = new CancellationTokenSource();
             _cancelRequested = false;
-            if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder))
-                return (false, null, "Папка выезда GoPro / Insta360 не найдена.");
+            var sourceRoots = new[] { sessionFolder }
+                .Concat(additionalSourceFolders ?? Array.Empty<string>())
+                .Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p))
+                .Select(p => Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (sourceRoots.Length == 0)
+                return (false, null, "Не найдены папки исходной съёмки GoPro / Insta360.");
 
-            int gpsTracksLoaded = GroundMediaEngine.LoadExternalGpsTracksFromFolder(sessionFolder);
-            onProgress?.Invoke($"Сбор панорам 360° (GPX/CSV загружено: {gpsTracksLoaded}; учёт расставленных по треку координат)...");
+            using var performanceMonitor = ComputerPerformanceMonitor.Start("COLMAP / GoPro / Insta360");
+            SessionBlackBoxLogger.Log("GoPro",
+                selectionPolygon != null && selectionPolygon.Count >= 3
+                    ? "Режим источника: активные папки + географическое лассо."
+                    : explicitFolderSelection ? "Режим источника: явно выбранная папка."
+                    : "Режим источника: активные папки проекта.",
+                new Dictionary<string, string>
+                {
+                    ["Папок_источников"] = sourceRoots.Length.ToString(CultureInfo.InvariantCulture),
+                    ["Вершин_лассо"] = (selectionPolygon?.Count ?? 0).ToString(CultureInfo.InvariantCulture),
+                    ["Папки"] = string.Join("; ", sourceRoots.Select(Path.GetFileName))
+                });
+
+            int gpsTracksLoaded = sourceRoots.Sum(folder => GroundMediaEngine.LoadExternalGpsTracksFromFolder(folder));
+            onProgress?.Invoke($"Сбор панорам 360° из {sourceRoots.Length} папок (GPX/CSV загружено: {gpsTracksLoaded}; учёт координат)...");
 
             var (shiftE, shiftN) = FieldMediaEngine.GpsOffsetMsk25;
 
@@ -88,11 +110,14 @@ namespace ExpertNormCAD.Engines
                 .GroupBy(p => p.FilePath, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-            var candidatePaths = Directory.EnumerateFiles(sessionFolder, "*.*", SearchOption.AllDirectories)
+            var candidatePaths = sourceRoots
+                .SelectMany(folder => Directory.EnumerateFiles(folder, "*.*", SearchOption.AllDirectories))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(f =>
                 {
-                    // Не сканируем повторно папки, которые пользователь отключил в первом окне.
-                    if (!FieldMediaEngine.IsMediaFolderEnabled(f)) return false;
+                    // В режиме явно выбранной папки пользователь сам разрешил именно это дерево.
+                    // В режиме лассо остаются только папки, включённые в первом окне.
+                    if (!explicitFolderSelection && !FieldMediaEngine.IsMediaFolderEnabled(f)) return false;
                     string ext = Path.GetExtension(f).ToLowerInvariant();
                     if (ext is not (".jpg" or ".jpeg" or ".insp")) return false;
                     string low = Path.GetFileName(f).ToLowerInvariant();
@@ -111,7 +136,7 @@ namespace ExpertNormCAD.Engines
                 {
                     try
                     {
-                        string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ConvertedInsta360", Path.GetFileName(sessionFolder));
+                        string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ConvertedInsta360", Path.GetFileName(Path.GetDirectoryName(sourcePath) ?? sessionFolder));
                         string converted = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(sourcePath, cacheDir, true);
                         preparedPaths.Add(converted);
                         SessionBlackBoxLogger.Log("GoPro", $"Insta360 .insp преобразован в equirectangular JPG: {Path.GetFileName(converted)}");
@@ -170,7 +195,18 @@ namespace ExpertNormCAD.Engines
                     allFiles.Add(meta);
             }
 
-            SessionBlackBoxLogger.Log("GoPro", $"Отбор кадров: файлов-кандидатов {candidatePaths.Count}, панорам с координатами МСК-25 {allFiles.Count}, GPX/CSV-треков загружено {gpsTracksLoaded}.");
+            int beforePolygonCount = allFiles.Count;
+            if (selectionPolygon != null && selectionPolygon.Count >= 3)
+            {
+                allFiles = allFiles.Where(frame =>
+                    IsInsideGroundSelectionPolygon(frame.MskE + shiftE, frame.MskN + shiftN, selectionPolygon)).ToList();
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Географическое лассо: до отбора {beforePolygonCount}, внутри области {allFiles.Count}, исключено {beforePolygonCount - allFiles.Count}.");
+            }
+
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Отбор кадров: файлов-кандидатов {candidatePaths.Count}, панорам с координатами МСК-25 {allFiles.Count}, " +
+                $"GPX/CSV-треков загружено {gpsTracksLoaded}; папок-источников {sourceRoots.Length}.");
             if (allFiles.Count < 2)
                 return (false, null,
                     $"Для геопривязанного орто-плана найдено только {allFiles.Count} панорам с координатами из {candidatePaths.Count} файлов-кандидатов. Загружено GPS-треков GPX/CSV: {gpsTracksLoaded}. Проверьте совпадение времени кадров и трека; если координат нет, сначала добавьте GPX/CSV или используйте режим плоской сшивки панорам без геопривязки.");
@@ -196,7 +232,25 @@ namespace ExpertNormCAD.Engines
                     route.Add(f);
             }
             if (route.Count < 2)
-                return (false, null, "Точки съёмки находятся в одной координате (< 2,2 м). Сначала разложите их по маршруту кнопкой «🧭 Трек + авторазнос фото».");
+                return (false, null, "После выбора области/папки осталось меньше двух разнесённых по координатам панорам.");
+
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Финальный набор COLMAP: {route.Count} исходных панорам; виртуальных секторов будет до {route.Count * 4}.",
+                new Dictionary<string, string>
+                {
+                    ["Папки_источников"] = string.Join("; ", sourceRoots.Select(Path.GetFileName)),
+                    ["Исходных_панорам"] = route.Count.ToString(CultureInfo.InvariantCulture),
+                    ["Секторов_COLMAP_план"] = (route.Count * 4).ToString(CultureInfo.InvariantCulture),
+                    ["Режим_отбора"] = selectionPolygon != null && selectionPolygon.Count >= 3 ? "LASSo" : explicitFolderSelection ? "FOLDER" : "ACTIVE_FOLDERS"
+                });
+            foreach (var frame in route)
+                SessionBlackBoxLogger.Log("GoPro",
+                    "Входная панорама COLMAP: " + frame.FileName,
+                    new Dictionary<string, string>
+                    {
+                        ["Папка"] = Path.GetFileName(Path.GetDirectoryName(frame.FilePath) ?? string.Empty),
+                        ["Время_съёмки"] = frame.CapturedAtUtc.ToString("O", CultureInfo.InvariantCulture)
+                    });
 
             // Сглаженный азимут движения по вектору трека
             var headings = new double[route.Count];
@@ -676,6 +730,21 @@ namespace ExpertNormCAD.Engines
             });
 
             return dst;
+        }
+
+        private static bool IsInsideGroundSelectionPolygon(
+            double x, double y, IReadOnlyList<(double E, double N)> polygon)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                var a = polygon[i];
+                var b = polygon[j];
+                if (((a.N > y) != (b.N > y)) &&
+                    (x < (b.E - a.E) * (y - a.N) / ((b.N - a.N) == 0 ? 1e-20 : (b.N - a.N)) + a.E))
+                    inside = !inside;
+            }
+            return inside;
         }
 
         private static int sectorWidthForCalibration() => 1280;
