@@ -109,8 +109,17 @@ jobs:
             $bitmap.Save((Join-Path $sphereImages "pano_test.jpg"),[System.Drawing.Imaging.ImageFormat]::Jpeg)
           } finally { $bitmap.Dispose() }
           $sphereDb = Join-Path $sphereRoot "database.db"
-          $sphereArgs = "feature_extractor --database_path `"$sphereDb`" --image_path `"$sphereImages`" --ImageReader.camera_model EQUIRECTANGULAR --ImageReader.single_camera 1 --FeatureExtraction.use_gpu 0 --FeatureExtraction.num_threads 1"
-          $sphereProbe = Start-Process -FilePath $env:ComSpec -ArgumentList @("/d","/c","`"$($wrapper.FullName)`" $sphereArgs") -PassThru -Wait -NoNewWindow
+          $env:PATH = "$($cli.DirectoryName);$env:PATH"
+          $sphereArgs = @(
+            "feature_extractor",
+            "--database_path", $sphereDb,
+            "--image_path", $sphereImages,
+            "--ImageReader.camera_model", "EQUIRECTANGULAR",
+            "--ImageReader.single_camera", "1",
+            "--FeatureExtraction.use_gpu", "0",
+            "--FeatureExtraction.num_threads", "1"
+          )
+          $sphereProbe = Start-Process -FilePath $cli.FullName -ArgumentList $sphereArgs -WorkingDirectory $cli.DirectoryName -PassThru -Wait -NoNewWindow
           if ($sphereProbe.ExitCode -ne 0 -or -not (Test-Path $sphereDb)) {
             throw "COLMAP 4.1.1 native EQUIRECTANGULAR feature extraction smoke test failed. ExitCode=$($sphereProbe.ExitCode)"
           }
