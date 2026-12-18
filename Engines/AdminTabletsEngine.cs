@@ -661,15 +661,17 @@ namespace ExpertNormCAD.Engines
                         if (tabletSource.Summary.Contains(legacyAutoEnableMarker, StringComparison.Ordinal))
                             tabletSource.IsIncluded = false;
                         tabletSource.Summary = $"Планшет {Path.GetExtension(actualPath).TrimStart('.').ToUpperInvariant()}.";
-                        bool includeTablet = tabletSource.IsIncluded;
+                        // IsIncluded означает участие источника в рабочей модели, а не право
+                        // пользователя просматривать его содержимое. Геометрия планшета доступна
+                        // для просмотра; общий переключатель «Планшеты» управляет её отображением.
                         foreach (var ent in project.CadEntities.Where(e =>
                             string.Equals(Path.GetFileName(e.SourceFileName), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
                             e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
-                            ent.IsVisible = includeTablet;
+                            ent.IsVisible = true;
                         foreach (var label in project.TextLabels.Where(label =>
                             string.Equals(Path.GetFileName(label.SourceFile), tab.FileName, StringComparison.OrdinalIgnoreCase) &&
                             label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)))
-                            label.IsVisible = includeTablet;
+                            label.IsVisible = true;
 
                         reusedEntities += existingEntities + existingLabels;
                         continue;
@@ -726,7 +728,9 @@ namespace ExpertNormCAD.Engines
                         if (ent.Points.Count == 0) continue;
                         ent.LayerName = $"[Планшет_Адм] {ent.LayerName}";
                         ent.SourceFileName = tabletSource.FileName;
-                        ent.IsVisible = tabletSource.IsIncluded;
+                        // Не прячем данные планшета из инспекции из-за IsIncluded=false.
+                        // Рабочее включение источника и доступность просмотра — разные состояния.
+                        ent.IsVisible = true;
                         project.CadEntities.Add(ent);
                         totalAdded++;
                     }
@@ -735,7 +739,7 @@ namespace ExpertNormCAD.Engines
                     {
                         label.LayerName = $"[Планшет_Адм] {label.LayerName}";
                         label.SourceFile = tabletSource.FileName;
-                        label.IsVisible = tabletSource.IsIncluded;
+                        label.IsVisible = true;
                         project.TextLabels.Add(label);
                         totalLabelsAdded++;
                     }
