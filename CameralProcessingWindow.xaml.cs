@@ -794,7 +794,7 @@ namespace ExpertNormCAD
             {
                 // Повторно читаем именно текущие галочки фильтра «Фото и GoPro».
                 // Никакого второго выбора выезда и никакого чтения глобального каталога.
-                int count = GroundMediaEngine.BuildSessions();
+                GroundMediaEngine.BuildSessions();
                 var selectedSessions = GroundMediaEngine.Sessions
                     .Where(s => !string.IsNullOrWhiteSpace(s.Folder) &&
                                 Directory.Exists(s.Folder) &&
