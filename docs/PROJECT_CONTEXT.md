@@ -3030,3 +3030,9 @@ N_МСК25 = 0.01530446745877805 * E_Влад
 
 ### Дополнение к ограничению CPU OpenMVS
 - `Engines/GroundOpenMvsCpuDenseEngine.cs`, commit `54dd7f4c778d56ef8a24e1219d84f7a867df00e7`: плотная CPU-реконструкция OpenMVS ограничена половиной логических процессоров, максимум 6 потоков (вместо прежнего лимита до 8). Фактическое число потоков записывается в чёрный ящик. Это оставляет ресурсы Windows и интерфейсу; этап COLMAP mapper отдельно зависит от внутреннего планировщика COLMAP.
+
+
+### Исправление CI regression harness
+- На commit `c1a688cac336e6270277242200832ca6fac0b7e7` приложение успешно скомпилировалось в Windows CI, но шаг `Run raster guide preservation regression` остановился до запуска проверок: в `tests/PreservationRegression/Program.cs` отсутствовали явные импорты `System`, `System.IO` и `System.Linq` (ошибки CS0103 для Directory/File/Path).
+- Добавлены явные using в `tests/PreservationRegression/Program.cs`, commit `412b808efb2c53830c64fea3e23fa46dca61a36f`. Это исправление тестового harness, не изменение производственной логики приложения.
+- Требуется повторный Windows CI по новому SHA. Пока тестовый шаг не пройдёт, контрольный ZIP не выдавать.
