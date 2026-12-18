@@ -159,6 +159,7 @@ namespace ExpertNormCAD.Engines
             string logPath,
             CancellationToken cancellationToken)
         {
+            string[] argumentList = arguments.ToArray();
             var psi = new ProcessStartInfo
             {
                 FileName = executable,
@@ -169,7 +170,7 @@ namespace ExpertNormCAD.Engines
                 CreateNoWindow = true
             };
 
-            foreach (string argument in arguments)
+            foreach (string argument in argumentList)
                 psi.ArgumentList.Add(argument);
 
             var output = new StringBuilder();
@@ -191,6 +192,10 @@ namespace ExpertNormCAD.Engines
                 return (false, "Не удалось запустить " + Path.GetFileName(executable));
 
             GroundColmapProcessSupervisor.Register(process);
+            var stopwatch = Stopwatch.StartNew();
+            SessionBlackBoxLogger.Log("GoPro",
+                $"OpenMVS процесс запущен: {Path.GetFileName(executable)}; PID={process.Id}; " +
+                $"аргументы={string.Join(" ", argumentList)}; рабочая папка={workingDirectory}; журнал={logPath}.");
             try
             {
                 process.BeginOutputReadLine();
@@ -201,7 +206,16 @@ namespace ExpertNormCAD.Engines
                     if (!cancellationToken.IsCancellationRequested) continue;
                     try { process.Kill(entireProcessTree: true); } catch { }
                     process.WaitForExit();
-                    lock (outputLock) File.WriteAllText(logPath, output.ToString(), Encoding.UTF8);
+                    string cancelledLog;
+                    lock (outputLock)
+                    {
+                        cancelledLog = output.ToString();
+                        File.WriteAllText(logPath, cancelledLog, Encoding.UTF8);
+                    }
+                    stopwatch.Stop();
+                    SessionBlackBoxLogger.Log("GoPro",
+                        $"OpenMVS процесс отменён: {Path.GetFileName(executable)}; PID={process.Id}; " +
+                        $"время={stopwatch.Elapsed}; журнал={logPath}; вывод={TailForDiagnostics(cancelledLog)}.");
                     throw new OperationCanceledException(cancellationToken);
                 }
 
@@ -213,7 +227,12 @@ namespace ExpertNormCAD.Engines
                     File.WriteAllText(logPath, log, Encoding.UTF8);
                 }
 
+                stopwatch.Stop();
                 string tail = log.Length > 1200 ? log.Substring(log.Length - 1200) : log;
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"OpenMVS процесс завершён: {Path.GetFileName(executable)}; PID={process.Id}; " +
+                    $"ExitCode={process.ExitCode}; время={stopwatch.Elapsed}; журнал={logPath}; " +
+                    $"аргументы={string.Join(" ", argumentList)}; вывод={TailForDiagnostics(log)}.");
                 return process.ExitCode == 0
                     ? (true, tail)
                     : (false, $"ExitCode={process.ExitCode}. {tail}");
@@ -293,6 +312,13 @@ namespace ExpertNormCAD.Engines
                 error = ex.Message;
                 return false;
             }
+        }
+
+        private static string TailForDiagnostics(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return "<stdout/stderr пусты>";
+            const int limit = 5000;
+            return value.Length <= limit ? value : value.Substring(value.Length - limit);
         }
 
         private static Result Fail(string message, string scenePath, string densePlyPath, string logDirectory) =>
