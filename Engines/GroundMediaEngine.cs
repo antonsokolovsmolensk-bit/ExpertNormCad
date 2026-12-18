@@ -216,11 +216,11 @@ namespace ExpertNormCAD.Engines
             {
                 var indexedGpsVideos = FieldMediaEngine.LoadedMedia
                     .Where(item => item.HasCoordinates &&
-                        Path.GetExtension(item.FilePath).ToLowerInvariant() is ".mp4" or ".360" or ".insv")
+                        (Path.GetExtension(item.FilePath).ToLowerInvariant() is ".mp4" or ".360" or ".insv"))
                     .Select(item => item.FilePath)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 int skippedVideos = allFiles.Count(file =>
-                    Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".360" or ".insv" &&
+                    (Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".360" or ".insv") &&
                     !indexedGpsVideos.Contains(file));
                 allFiles = allFiles.Where(file =>
                 {
