@@ -73,11 +73,14 @@ namespace ExpertNormCAD.Engines
         public static int BuildSessions()
         {
             Sessions.Clear();
-            var byFolder = new Dictionary<string, GroundSession>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Кадры, уже попавшие в окно открытого проекта
+            // COLMAP должен получать только папки, оставленные пользователем включёнными
+            // в фильтре «Фото и GoPro» текущего проекта. Глобальный DatabaseSessions —
+            // это каталог всех известных выездов, а не список выбранных исходников.
             var frames = FieldMediaEngine.AllLoadedMedia
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
+                .Where(m => File.Exists(m.FilePath))
+                .Where(FieldMediaEngine.IsMediaFolderEnabled)
                 .Where(LooksLikeGroundMedia)
                 .ToList();
 
@@ -91,7 +94,7 @@ namespace ExpertNormCAD.Engines
 
                 var session = new GroundSession
                 {
-                    Folder = group.Key,                 // полный путь, а не имя папки
+                    Folder = group.Key,
                     Frames = ordered,
                     Day = GetShotTime(ordered[0]).Date,
                     FirstShot = GetShotTime(ordered.First()),
@@ -106,47 +109,17 @@ namespace ExpertNormCAD.Engines
                     else session.WideCount++;
                 }
 
-                byFolder[group.Key] = session;
+                Sessions.Add(session);
             }
 
-            // 2. Все проиндексированные выезды из единой базы
-            int projectWindowSessionCount = byFolder.Count;
-            int databaseSessionAddedCount = 0;
-            foreach (var db in FieldMediaEngine.DatabaseSessions)
-            {
-                string dir = (db.FolderPath ?? string.Empty).TrimEnd('\\', '/');
-                if (string.IsNullOrWhiteSpace(dir) || byFolder.ContainsKey(dir)) continue;
-                if (db.DronePhotosCount > 0 && db.GroundPhotosCount == 0 && db.VideoFiles.Count == 0) continue;
-                if (db.GroundPhotosCount < 3 && db.VideoFiles.Count == 0) continue;
-
-                string low = dir.ToLowerInvariant();
-                bool isGroundDir = db.GroundPhotosCount > 0 || db.VideoFiles.Count > 0 ||
-                                   low.Contains("gopro") || low.Contains("гопро") || low.Contains("гоупро") ||
-                                   low.Contains("insta") || low.Contains("360") || low.Contains("колод");
-                if (!isGroundDir) continue;
-                if (low.Contains("музыка") || low.Contains("tanki") || low.Contains("thumbnail") ||
-                    low.Contains("accountpictures") || low.Contains("msscan") || low.Contains("downloads"))
-                    continue;
-
-                byFolder[dir] = new GroundSession
-                {
-                    Folder = dir,
-                    Day = db.SurveyTime.Date,
-                    FirstShot = db.SurveyTime,
-                    LastShot = db.SurveyTime,
-                    PanoramaCount = db.GroundPhotosCount,
-                    VideoCount = db.VideoFiles.Count
-                };
-                databaseSessionAddedCount++;
-            }
-
-            Sessions.AddRange(byFolder.Values.OrderByDescending(s => s.Day));
+            Sessions.Sort((a, b) => b.Day.CompareTo(a.Day));
 
             try
             {
                 SessionBlackBoxLogger.Log("GoPro",
-                    $"Выездов собрано: {Sessions.Count} (из окна проекта {projectWindowSessionCount}, " +
-                    $"добавлено из базы {databaseSessionAddedCount}; записей в базе {FieldMediaEngine.DatabaseSessions.Count})");
+                    $"Выезды для COLMAP: {Sessions.Count}; только активные папки текущего проекта; " +
+                    $"кадров в выбранных папках: {Sessions.Sum(s => s.Count)}; " +
+                    $"глобальные записи базы не добавлялись.");
             }
             catch { }
 
