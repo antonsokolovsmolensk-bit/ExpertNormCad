@@ -473,6 +473,16 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+        private static string GetTabletSheetIdentity(string fileName)
+        {
+            string identity = Path.GetFileNameWithoutExtension(fileName).Trim();
+            // Сети и основа планшета — два самостоятельных исходных DWG одного листа.
+            // Суффикс может быть записан как "_СЕТИ" или " СЕТИ".
+            if (identity.EndsWith("сети", StringComparison.OrdinalIgnoreCase))
+                identity = identity.Substring(0, identity.Length - 4).TrimEnd(' ', '_', '-');
+            return identity;
+        }
+
         public static (int MatchedTablets, int AddedEntities) LoadMatchingTabletsForProject(
             UnifiedProjectModel project,
             double bufferMeters = 250.0,
@@ -601,6 +611,39 @@ namespace ExpertNormCAD.Engines
                         $": рамка планшета МСК-25 не пересекает окно объекта с буфером {bufferMeters:F0} м; " +
                         $"расстояние от рамки до окна {distanceToProjectEnvelope:F1} м, " +
                         $"центр=({tabletCenterX:F3}; {tabletCenterY:F3}). " + tab.CrsDecision);
+                }
+            }
+
+            // Если одна версия планшета (например, *_СЕТИ.dwg) пространственно
+            // совпала с объектом, подключаем и парную версию без суффикса СЕТИ.
+            // Это разные исходные документы, а не дубликаты: обе версии должны
+            // оставаться отдельными источниками и отдельными наборами CAD-объектов.
+            if (matched.Count > 0)
+            {
+                var matchedDirectories = matched
+                    .Select(entry => Path.GetDirectoryName(entry.FilePath) ?? string.Empty)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var matchedIdentities = new HashSet<string>(
+                    matched.Select(entry => GetTabletSheetIdentity(entry.FileName)),
+                    StringComparer.OrdinalIgnoreCase);
+                var matchedPaths = new HashSet<string>(
+                    matched.Select(entry => Path.GetFullPath(entry.FilePath)),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var companion in CurrentCatalog.Entries)
+                {
+                    if (FieldMediaEngine.CancelScanRequested) break;
+                    if (!matchedIdentities.Contains(GetTabletSheetIdentity(companion.FileName)))
+                        continue;
+                    string companionDirectory = Path.GetDirectoryName(companion.FilePath) ?? string.Empty;
+                    if (!matchedDirectories.Contains(companionDirectory, StringComparer.OrdinalIgnoreCase))
+                        continue;
+                    string fullPath;
+                    try { fullPath = Path.GetFullPath(companion.FilePath); }
+                    catch { continue; }
+                    if (matchedPaths.Add(fullPath))
+                        matched.Add(companion);
                 }
             }
 
