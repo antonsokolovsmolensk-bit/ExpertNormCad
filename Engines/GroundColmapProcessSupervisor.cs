@@ -14,6 +14,7 @@ namespace ExpertNormCAD.Engines
     {
         private static readonly ConcurrentDictionary<int, Process> Processes = new();
         private static int _activeOperations;
+        private static int _rejectFutureProcesses;
 
         public static int ActiveOperationCount => Math.Max(0, Volatile.Read(ref _activeOperations));
         public static int ActiveProcessCount => Processes.Count;
@@ -31,7 +32,16 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (!process.HasExited)
+                {
                     Processes[process.Id] = process;
+                    // Closing can race with preparation of the next pipeline stage.
+                    // If the user chose STOP, kill any process that starts afterward too.
+                    if (Volatile.Read(ref _rejectFutureProcesses) != 0)
+                    {
+                        try { process.Kill(entireProcessTree: true); } catch { }
+                        Unregister(process);
+                    }
+                }
             }
             catch { }
         }
@@ -49,8 +59,11 @@ namespace ExpertNormCAD.Engines
         }
 
         /// <summary>Stops all tracked COLMAP/OpenMVS process trees before application exit.</summary>
-        public static void StopAll()
+        public static void StopAll(bool rejectFutureProcesses = false)
         {
+            if (rejectFutureProcesses)
+                Interlocked.Exchange(ref _rejectFutureProcesses, 1);
+
             foreach (var pair in Processes.ToArray())
             {
                 var process = pair.Value;
