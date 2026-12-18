@@ -127,6 +127,71 @@ namespace ExpertNormCAD.Engines
         /// <summary>Сброс кэша банка планшетов (после переиндексации).</summary>
         public static void InvalidateTabletBankCache() => _cachedBankForDraw = null;
 
+        /// <summary>
+        /// Обновляет карту наличия планшетов из основного CRS-aware каталога v3.
+        /// Вызывается после индексации/обновления каталога, не из PaintSurface.
+        /// Геометрия планшетов остаётся только в overlay-банке и не импортируется в проект.
+        /// </summary>
+        public static void RefreshUnifiedTabletBankFromAdminCatalog()
+        {
+            var catalog = AdminTabletsEngine.CurrentCatalog;
+            if (catalog == null) return;
+
+            var bank = catalog.Entries
+                .Where(e => e.IsMskVladivostok &&
+                            !string.IsNullOrWhiteSpace(e.FilePath) &&
+                            double.IsFinite(e.MinX_Msk25) && double.IsFinite(e.MinY_Msk25) &&
+                            double.IsFinite(e.MaxX_Msk25) && double.IsFinite(e.MaxY_Msk25) &&
+                            e.MaxX_Msk25 > e.MinX_Msk25 && e.MaxY_Msk25 > e.MinY_Msk25)
+                .Select(e =>
+                {
+                    string fileName = string.IsNullOrWhiteSpace(e.FileName)
+                        ? Path.GetFileName(e.FilePath)
+                        : e.FileName;
+                    string code = Path.GetFileNameWithoutExtension(fileName);
+                    double span = Math.Max(e.MaxX_Msk25 - e.MinX_Msk25, e.MaxY_Msk25 - e.MinY_Msk25);
+                    string scale = span <= 320.0 ? "1:500" : (span <= 1200.0 ? "1:2000" : "Обзорный");
+                    DateTime updated = File.Exists(e.FilePath)
+                        ? File.GetLastWriteTimeUtc(e.FilePath)
+                        : catalog.IndexedAtUtc;
+                    return new TabletSheetPassport
+                    {
+                        SheetCode = code,
+                        FileName = fileName,
+                        SourcePath = e.FilePath,
+                        ScaleText = scale,
+                        MinE = e.MinX_Msk25,
+                        MinN = e.MinY_Msk25,
+                        MaxE = e.MaxX_Msk25,
+                        MaxN = e.MaxY_Msk25,
+                        UpdatedUtc = updated
+                    };
+                })
+                .Where(s => !string.IsNullOrWhiteSpace(s.SheetCode))
+                .GroupBy(s => s.SheetCode, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderByDescending(s => s.UpdatedUtc).First())
+                .OrderBy(s => s.SheetCode, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            _cachedBankForDraw = bank;
+            try
+            {
+                string outJson = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "unified_tablet_bank_msk25.json");
+                File.WriteAllText(outJson, JsonSerializer.Serialize(bank, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex)
+            {
+                try { SessionBlackBoxLogger.Log("Сетка планшетов", "Не удалось сохранить банк разграфки: " + ex.Message); } catch { }
+            }
+
+            try
+            {
+                SessionBlackBoxLogger.Log("Сетка планшетов",
+                    $"Банк разграфки обновлён из каталога планшетов v{catalog.CoordinateTransformVersion}: листов {bank.Count}.");
+            }
+            catch { }
+        }
+
         /// <summary>Разграфка планшетов МСК-25: рамки и номера листов прямо на карте.</summary>
         public static void DrawTabletGridOverlay(
             SkiaSharp.SKCanvas canvas,
