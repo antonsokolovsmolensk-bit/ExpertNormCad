@@ -1057,42 +1057,43 @@ namespace ExpertNormCAD.Engines
                     ".tps" or ".obs" or ".nav" or ".pos" or ".dat" or ".log";
             }
 
-            // Сохраняем только источники, уже явно классифицированные как полётные/GNSS.
-            foreach (var source in project.SourceFiles)
-            {
-                bool flightSource =
-                    source.DetectedDiscipline.Contains("Полёт", StringComparison.OrdinalIgnoreCase) ||
-                    source.DetectedDiscipline.Contains("GNSS", StringComparison.OrdinalIgnoreCase);
-                if (flightSource && IsFlightDataExtension(source.FilePath) && File.Exists(source.FilePath))
-                    result.Add(source.FilePath);
-            }
-
+            // В выдачу попадают только полётные/GNSS-файлы из сессий,
+            // чей собственный центр подтверждён в пространственном окне объекта.
+            // Совпадение папки с одним близким GPS-кадром не разрешает добавлять
+            // остальные FlightDataFiles: в папках GeoScan могут лежать посторонние выезды.
             var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 100.0);
-            var mediaFolders = LoadedMedia
-                .Concat(LoadedWellVideos)
-                .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
-                .Select(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty)
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!hasArea) return result.ToList();
 
+            int acceptedSessions = 0;
+            int rejectedSessions = 0;
             foreach (var session in DatabaseSessions)
             {
-                if (string.IsNullOrWhiteSpace(session.FolderPath) || !Directory.Exists(session.FolderPath))
-                    continue;
-
-                bool mediaMatch = mediaFolders.Contains(session.FolderPath);
-                bool spatialMatch = hasArea &&
+                bool spatialMatch =
                     double.IsFinite(session.CenterE) && double.IsFinite(session.CenterN) &&
                     Math.Abs(session.CenterE) >= 1000 && Math.Abs(session.CenterN) >= 1000 &&
                     Math.Abs(session.CenterE) <= 20_000_000 && Math.Abs(session.CenterN) <= 20_000_000 &&
                     session.CenterE >= minE && session.CenterE <= maxE &&
                     session.CenterN >= minN && session.CenterN <= maxN;
-                if (!mediaMatch && !spatialMatch) continue;
+                if (!spatialMatch)
+                {
+                    rejectedSessions++;
+                    continue;
+                }
 
+                acceptedSessions++;
                 foreach (string path in session.FlightDataFiles ?? new List<string>())
                     if (IsFlightDataExtension(path) && File.Exists(path))
                         result.Add(path);
             }
+
+            // Не добавляем project.SourceFiles без проверки сессии: наличие файла
+            // в проектном списке не подтверждает, что его GNSS-данные относятся к месту.
+            try
+            {
+                SessionBlackBoxLogger.Log("Полётные данные",
+                    $"Документы GNSS/flight: подтверждено сессий {acceptedSessions}, отклонено по пространству {rejectedSessions}, файлов к показу {result.Count}. Окно объекта +100 м.");
+            }
+            catch { }
 
             return result.OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
