@@ -1,5 +1,6 @@
 ﻿using ExpertNormCAD.Core;
 using OpenCvSharp;
+using Microsoft.Data.Sqlite;
 using SkiaSharp;
 using System;
 using System.Collections;
@@ -18,7 +19,7 @@ namespace ExpertNormCAD.Engines
     /// Автономный движок ортофотопланов наземной съёмки GoPro / Insta360:
     /// 1) фильтр строго одного дня выезда;
     /// 2) нарезка сферических панорам 360° (2:1) на 4 перекрывающихся плоских ракурса (PINHOLE);
-    /// 3) наземный прогон COLMAP (spatial_matcher 35 м) и ортопроекция в МСК-25 по траектории камер.
+    /// 3) sector-major sequential matching без нулевого базиса и ортопроекция по GNSS priors в МСК-25.
     /// Надирный конвейер БПЛА (PhotogrammetryEngine) не затрагивается.
     /// </summary>
     public static partial class GroundOrthophotoEngine
@@ -864,7 +865,8 @@ namespace ExpertNormCAD.Engines
                     "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", workerThreads);
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
 
-                WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
+                int priorRowsWritten = WriteGroundPriorsToColmapDb(dbPath, mskCameras);
+                bool usePositionPriors = priorRowsWritten >= 3;
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [2/4]: сопоставление последовательностей одинаковых ракурсов вдоль маршрута...");
@@ -881,7 +883,8 @@ namespace ExpertNormCAD.Engines
                 onProgress?.Invoke("GoPro COLMAP [3/4]: построение 3D-модели и посадка на трассу МСК-25...");
                 var rMapper = RunProcessSync(exePath,
                     $"mapper --database_path \"{dbPath}\" --image_path \"{imgDir}\" --output_path \"{sparseDir}\" " +
-                    "--Mapper.use_prior_position 1 --Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
+                    (usePositionPriors ? "--Mapper.use_prior_position 1 " : string.Empty) +
+                    "--Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
                 if (!rMapper.Ok) return (false, null, $"Ошибка COLMAP mapper:\n{rMapper.Log}");
 
                 var modelSubDir = Directory.GetDirectories(sparseDir)
@@ -957,78 +960,84 @@ namespace ExpertNormCAD.Engines
             }
         }
 
-        private static void WriteGroundPriorsToColmapDb(string dbPath, Hashtable mskCameras, string colmapBatPath)
+        private static int WriteGroundPriorsToColmapDb(string dbPath, Hashtable mskCameras)
         {
+            int expected = mskCameras.Values.Cast<object>().Count(v => v is GroundCamMeta);
             try
             {
-                string pyScript = Path.Combine(Path.GetDirectoryName(dbPath)!, "write_ground_priors.py");
-                var sb = new StringBuilder();
-                sb.AppendLine("import sqlite3");
-                sb.AppendLine($"conn = sqlite3.connect(r'{dbPath}')");
-                sb.AppendLine("cur = conn.cursor()");
-                sb.AppendLine("cols = [r[1] for r in cur.execute('PRAGMA table_info(images)').fetchall()]");
-                sb.AppendLine("priors = {");
+                if (!File.Exists(dbPath))
+                    throw new FileNotFoundException("COLMAP database not found.", dbPath);
 
-                foreach (DictionaryEntry de in mskCameras)
+                // Update COLMAP's SQLite database in-process. No external Python runtime,
+                // launcher, PATH lookup, or generated script is required.
+                var connectionString = new SqliteConnectionStringBuilder
                 {
-                    if (de.Value is GroundCamMeta m)
-                        sb.AppendLine($"  '{de.Key}': ({m.MskE.ToString(CultureInfo.InvariantCulture)}, {m.MskN.ToString(CultureInfo.InvariantCulture)}, {m.Alt.ToString(CultureInfo.InvariantCulture)}),");
+                    DataSource = dbPath,
+                    Mode = SqliteOpenMode.ReadWrite,
+                    Pooling = false
+                }.ToString();
+
+                using var connection = new SqliteConnection(connectionString);
+                connection.Open();
+
+                var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var columnsCommand = connection.CreateCommand())
+                {
+                    columnsCommand.CommandText = "PRAGMA table_info(images);";
+                    using var reader = columnsCommand.ExecuteReader();
+                    while (reader.Read())
+                        columns.Add(reader.GetString(1));
                 }
 
-                sb.AppendLine("}");
-                sb.AppendLine("if 'prior_tx' in cols and 'prior_ty' in cols and 'prior_tz' in cols:");
-                sb.AppendLine("  for name, (x, y, z) in priors.items():");
-                sb.AppendLine("    cur.execute('UPDATE images SET prior_tx=?, prior_ty=?, prior_tz=? WHERE name=?', (x, y, z, name))");
-                sb.AppendLine("conn.commit()");
-                sb.AppendLine("conn.close()");
-                File.WriteAllText(pyScript, sb.ToString(), Encoding.UTF8);
-
-                // COLMAP bundles do not consistently ship Python. Prefer a bundled
-                // interpreter, then the Windows Python launcher, then python.exe/python3.exe on PATH.
-                string colmapDir = Path.GetDirectoryName(colmapBatPath) ?? "";
-                string embeddedPy = Path.Combine(colmapDir, "python", "python.exe");
-                string? pythonExe = File.Exists(embeddedPy) ? embeddedPy : null;
-                string pythonArgs = $"\"{pyScript}\"";
-
-                string? FindOnPath(string executable)
+                if (!columns.Contains("prior_tx") || !columns.Contains("prior_ty") || !columns.Contains("prior_tz"))
                 {
-                    foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-                        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        try
-                        {
-                            string candidate = Path.Combine(directory.Trim('"'), executable);
-                            if (File.Exists(candidate)) return candidate;
-                        }
-                        catch { }
-                    }
-                    return null;
+                    SessionBlackBoxLogger.LogWarning("GoPro",
+                        "В схеме COLMAP отсутствуют поля prior_tx/prior_ty/prior_tz; GPS priors не записаны.");
+                    return 0;
                 }
 
-                if (pythonExe == null)
-                {
-                    pythonExe = FindOnPath("py.exe");
-                    if (pythonExe != null) pythonArgs = $"-3 \"{pyScript}\"";
-                }
-                pythonExe ??= FindOnPath("python.exe") ?? FindOnPath("python3.exe");
+                using var transaction = connection.BeginTransaction();
+                using var update = connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = "UPDATE images SET prior_tx=$x, prior_ty=$y, prior_tz=$z WHERE name=$name;";
+                update.Parameters.Add("$x", SqliteType.Real);
+                update.Parameters.Add("$y", SqliteType.Real);
+                update.Parameters.Add("$z", SqliteType.Real);
+                update.Parameters.Add("$name", SqliteType.Text);
 
-                if (pythonExe == null)
+                int updated = 0;
+                foreach (DictionaryEntry entry in mskCameras)
                 {
-                    SessionBlackBoxLogger.Log("GoPro",
-                        "GNSS-приоритеты COLMAP не записаны: Python не найден (проверены встроенный интерпретатор, py.exe, python.exe и python3.exe). Продолжаем без GPS priors.");
-                    return;
+                    if (entry.Value is not GroundCamMeta meta) continue;
+                    update.Parameters["$x"].Value = meta.MskE;
+                    update.Parameters["$y"].Value = meta.MskN;
+                    update.Parameters["$z"].Value = meta.Alt;
+                    update.Parameters["$name"].Value = Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty;
+                    updated += Math.Max(0, update.ExecuteNonQuery());
                 }
 
-                var result = RunProcessSync(pythonExe, pythonArgs);
-                if (!result.Ok)
-                    SessionBlackBoxLogger.Log("GoPro",
-                        "Не удалось записать GNSS-priors в базу COLMAP; реконструкция продолжена без priors. " +
-                        result.Log);
+                transaction.Commit();
+
+                if (updated < expected)
+                    SessionBlackBoxLogger.LogWarning("GoPro",
+                        $"GNSS priors записаны для {updated} из {expected} кадров COLMAP; часть имён не совпала с таблицей images.");
+
+                if (updated < 3)
+                {
+                    SessionBlackBoxLogger.LogWarning("GoPro",
+                        $"Недостаточно GNSS priors для привязки COLMAP: записано {updated}, требуется не менее 3. Mapper будет запущен без priors.");
+                    return updated;
+                }
+
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"GNSS priors записаны непосредственно в SQLite COLMAP: {updated}/{expected} изображений (МСК-25).");
+                return updated;
             }
             catch (Exception ex)
             {
-                SessionBlackBoxLogger.Log("GoPro",
-                    "Ошибка подготовки GNSS-priors; реконструкция продолжена без priors: " + ex.Message);
+                SessionBlackBoxLogger.LogWarning("GoPro",
+                    "Не удалось записать GNSS priors непосредственно в SQLite COLMAP; Mapper продолжит без priors: " + ex.Message);
+                return 0;
             }
         }
 
