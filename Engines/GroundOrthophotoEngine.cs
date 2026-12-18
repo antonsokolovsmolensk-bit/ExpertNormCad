@@ -976,19 +976,60 @@ namespace ExpertNormCAD.Engines
                 }
 
                 sb.AppendLine("}");
-                sb.AppendLine("if 'prior_tx' in cols:");
+                sb.AppendLine("if 'prior_tx' in cols and 'prior_ty' in cols and 'prior_tz' in cols:");
                 sb.AppendLine("  for name, (x, y, z) in priors.items():");
                 sb.AppendLine("    cur.execute('UPDATE images SET prior_tx=?, prior_ty=?, prior_tz=? WHERE name=?', (x, y, z, name))");
                 sb.AppendLine("conn.commit()");
                 sb.AppendLine("conn.close()");
                 File.WriteAllText(pyScript, sb.ToString(), Encoding.UTF8);
 
+                // COLMAP bundles do not consistently ship Python. Prefer a bundled
+                // interpreter, then the Windows Python launcher, then python.exe/python3.exe on PATH.
                 string colmapDir = Path.GetDirectoryName(colmapBatPath) ?? "";
                 string embeddedPy = Path.Combine(colmapDir, "python", "python.exe");
-                string pyExe = File.Exists(embeddedPy) ? embeddedPy : "python";
-                RunProcessSync(pyExe, $"\"{pyScript}\"");
+                string? pythonExe = File.Exists(embeddedPy) ? embeddedPy : null;
+                string pythonArgs = $"\"{pyScript}\"";
+
+                string? FindOnPath(string executable)
+                {
+                    foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+                        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        try
+                        {
+                            string candidate = Path.Combine(directory.Trim('"'), executable);
+                            if (File.Exists(candidate)) return candidate;
+                        }
+                        catch { }
+                    }
+                    return null;
+                }
+
+                if (pythonExe == null)
+                {
+                    pythonExe = FindOnPath("py.exe");
+                    if (pythonExe != null) pythonArgs = $"-3 \"{pyScript}\"";
+                }
+                pythonExe ??= FindOnPath("python.exe") ?? FindOnPath("python3.exe");
+
+                if (pythonExe == null)
+                {
+                    SessionBlackBoxLogger.Log("GoPro",
+                        "GNSS-приоритеты COLMAP не записаны: Python не найден (проверены встроенный интерпретатор, py.exe, python.exe и python3.exe). Продолжаем без GPS priors.");
+                    return;
+                }
+
+                var result = RunProcessSync(pythonExe, pythonArgs);
+                if (!result.Ok)
+                    SessionBlackBoxLogger.Log("GoPro",
+                        "Не удалось записать GNSS-priors в базу COLMAP; реконструкция продолжена без priors. " +
+                        result.Log);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.Log("GoPro",
+                    "Ошибка подготовки GNSS-priors; реконструкция продолжена без priors: " + ex.Message);
+            }
         }
 
         /// <summary>
