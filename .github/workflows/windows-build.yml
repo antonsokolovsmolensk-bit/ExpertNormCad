@@ -71,6 +71,28 @@ jobs:
           "OPENMVS_SHA256=$actualSha256" >> $env:GITHUB_ENV
           Write-Host "OpenMVS CPU-only runtime v2.4.0 passed CLI startup smoke tests."
 
+      - name: Download and smoke-test COLMAP 4.1.1 CPU-only runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "colmap-x64-windows-nocuda-4.1.1.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "COLMAP_4.1.1_CPU"
+          $uri = "https://github.com/colmap/colmap/releases/download/4.1.1/colmap-x64-windows-nocuda.zip"
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          $expectedSha256 = "faf1247d2ec90933aa8bd003709790abf0211cdc132cceec4c831718f2e0895a"
+          $actualSha256 = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) { throw "COLMAP 4.1.1 archive SHA256 mismatch: $actualSha256" }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $wrapper = Get-ChildItem -Path $extract -Recurse -Filter "COLMAP.bat" | Select-Object -First 1
+          $cli = Get-ChildItem -Path $extract -Recurse -Filter "colmap.exe" | Select-Object -First 1
+          if ($null -eq $wrapper -or $null -eq $cli) { throw "COLMAP 4.1.1 archive does not contain COLMAP.bat and colmap.exe." }
+          $probe = Start-Process -FilePath $env:ComSpec -ArgumentList @("/d", "/c", "`"$($wrapper.FullName)`" -h") -PassThru -Wait -NoNewWindow
+          if ($probe.ExitCode -notin @(0, 1)) { throw "COLMAP 4.1.1 CLI failed to initialize. ExitCode=$($probe.ExitCode)" }
+          "COLMAP_RUNTIME_ROOT=$extract" >> $env:GITHUB_ENV
+          "COLMAP_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
+          "COLMAP_SHA256=$actualSha256" >> $env:GITHUB_ENV
+          Write-Host "COLMAP 4.1.1 CPU-only runtime passed CLI startup smoke test."
+
       - name: Restore and build ExpertNormCAD
         shell: pwsh
         run: |
@@ -112,6 +134,12 @@ jobs:
           Copy-Item $env:OPENMVS_ARCHIVE_PATH "publish-standard/OpenMVS/OpenMVS_Windows_x64.zip" -Force
           Set-Content "publish-standard/OpenMVS/OPENMVS_SHA256.txt" $env:OPENMVS_SHA256 -Encoding ASCII
 
+          $colmapTarget = "publish-standard/COLMAP"
+          New-Item -ItemType Directory -Force -Path $colmapTarget | Out-Null
+          Get-ChildItem -LiteralPath $env:COLMAP_RUNTIME_ROOT -Force | Copy-Item -Destination $colmapTarget -Recurse -Force
+          Copy-Item $env:COLMAP_ARCHIVE_PATH "publish-standard/COLMAP/colmap-x64-windows-nocuda-4.1.1.zip" -Force
+          Set-Content "publish-standard/COLMAP/COLMAP_SHA256.txt" $env:COLMAP_SHA256 -Encoding ASCII
+
       - name: Assemble ExpertNormCAD-only package
         shell: pwsh
         run: |
@@ -127,6 +155,7 @@ jobs:
           Package contents:
           - ExpertNormCAD.exe and all main application modules
           - OpenMVS/bin (CPU-only runtime 2.4.0, required by the ExpertNormCAD GoPro workflow)
+          - COLMAP (official CPU-only runtime 4.1.1, required by the ExpertNormCAD GoPro workflow)
           - PROJECT_CONTEXT.txt (main project document)
           - Russian launch instructions
 
@@ -153,6 +182,9 @@ jobs:
               throw "ExpertNormCAD-only ZIP is missing required file: $relativePath"
             }
           }
+          $colmapWrapper = Get-ChildItem -Path (Join-Path $verifyDir "COLMAP") -Recurse -Filter "COLMAP.bat" | Select-Object -First 1
+          $colmapCli = Get-ChildItem -Path (Join-Path $verifyDir "COLMAP") -Recurse -Filter "colmap.exe" | Select-Object -First 1
+          if ($null -eq $colmapWrapper -or $null -eq $colmapCli) { throw "ExpertNormCAD-only ZIP is missing the bundled COLMAP 4.1.1 runtime." }
           $forbidden = Get-ChildItem -LiteralPath $verifyDir -Recurse -Force | Where-Object {
             $_.FullName -match 'ScanMergeCAD|LicenseIssuer|Paddle'
           }
@@ -196,7 +228,7 @@ jobs:
             PackageFileName = $alias
             FullPackageFileName = $env:FULL_PACKAGE_ZIP
             Sha256 = $sha
-            PackageContents = @("ExpertNormCAD", "OpenMVS CPU-only 2.4.0")
+            PackageContents = @("ExpertNormCAD", "OpenMVS CPU-only 2.4.0", "COLMAP CPU-only 4.1.1")
           }
           $metadata | ConvertTo-Json -Depth 5 | Set-Content -Path "control-build.json" -Encoding utf8
           Write-Host "Prepared updater alias $alias with SHA256 $sha"
@@ -214,7 +246,7 @@ jobs:
           body: |
             Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
-            Состав: только ExpertNormCAD и необходимые ему runtime-файлы OpenMVS CPU-only 2.4.0. ScanMergeCAD, LicenseIssuer и Paddle не включены.
+            Состав: ExpertNormCAD, OpenMVS CPU-only 2.4.0 и официальный COLMAP CPU-only 4.1.1. ScanMergeCAD, LicenseIssuer и Paddle не включены.
             Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
             Это prerelease для приёмочной проверки, не стабильный релиз.
           files: |
