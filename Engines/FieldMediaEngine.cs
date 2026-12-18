@@ -217,6 +217,23 @@ namespace ExpertNormCAD.Engines
 
         /// <summary>1 — сканирование уже идёт (защита от наложения проходов друг на друга).</summary>
         private static int _mediaScanInProgress;
+        private static readonly object _prefetchedIndexSync = new();
+        private static (List<SurveySessionRecord> Sessions, List<FieldMediaItem> Media, DateTime LastScanUtc)? _prefetchedIndex;
+
+        private static (List<SurveySessionRecord> Sessions, List<FieldMediaItem> Media, DateTime LastScanUtc) TakeUnifiedIndexForScan()
+        {
+            lock (_prefetchedIndexSync)
+            {
+                if (_prefetchedIndex.HasValue)
+                {
+                    var cached = _prefetchedIndex.Value;
+                    _prefetchedIndex = null;
+                    return cached;
+                }
+            }
+
+            return LoadUnifiedIndex();
+        }
 
         public static int AutoScanAllDrivesAndMatchProject(
             UnifiedProjectModel project,
@@ -236,7 +253,7 @@ namespace ExpertNormCAD.Engines
             if (CancelScanRequested)
                 return LoadedMedia.Count + LoadedWellVideos.Count;
 
-            var (sessions, catalog, lastScanUtc) = LoadUnifiedIndex();
+            var (sessions, catalog, lastScanUtc) = TakeUnifiedIndexForScan();
             // Однократная очистка старого глобального каталога: no-GPS файлы не должны
             // оставаться в общем индексе. Они доступны только при ручном открытии папки
             // в отдельном модуле GroundMedia/GoPro.
@@ -560,8 +577,10 @@ namespace ExpertNormCAD.Engines
         public static int LoadCachedIndexForProject(UnifiedProjectModel project)
         {
             if (project == null) return 0;
-            var (sessions, catalog, _) = LoadUnifiedIndex();
-            return PublishIndexForProject(project, sessions, catalog);
+            var index = LoadUnifiedIndex();
+            lock (_prefetchedIndexSync)
+                _prefetchedIndex = index;
+            return PublishIndexForProject(project, index.Sessions, index.Media);
         }
 
         private static int PublishIndexForProject(
