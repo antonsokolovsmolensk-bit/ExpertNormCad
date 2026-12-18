@@ -220,7 +220,8 @@ namespace ExpertNormCAD.Engines
         public static int AutoScanAllDrivesAndMatchProject(
             UnifiedProjectModel project,
             bool forceFullRescan = false,
-            IProgress<(int Done, int Total, string FileName)>? progress = null)
+            IProgress<(int Done, int Total, string FileName)>? progress = null,
+            bool preserveCancellation = false)
         {
             // Если проход уже идёт — не запускаем второй: отдаём то, что уже загружено из индекса.
             // Иначе два сканирования конкурируют за диски и загрузка «уже имеющегося» стопорится.
@@ -229,7 +230,11 @@ namespace ExpertNormCAD.Engines
 
             try
             {
-            CancelScanRequested = false;
+            if (!preserveCancellation)
+                CancelScanRequested = false;
+            if (CancelScanRequested)
+                return LoadedMedia.Count + LoadedWellVideos.Count;
+
             var (sessions, catalog, lastScanUtc) = LoadUnifiedIndex();
             // Однократная очистка старого глобального каталога: no-GPS файлы не должны
             // оставаться в общем индексе. Они доступны только при ручном открытии папки
@@ -526,7 +531,17 @@ namespace ExpertNormCAD.Engines
                     .ToList();
                 catalog = merged;
                 sessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
-                SaveUnifiedIndex(sessions, catalog, CancelScanRequested ? DateTime.MinValue : scanStartUtc);
+                // При отмене сохраняем частичный результат, но оставляем прежнюю метку сканирования:
+                // следующий запуск продолжит поиск пропущенных/изменённых папок, а не сбросит весь индекс.
+                SaveUnifiedIndex(sessions, catalog, CancelScanRequested ? prevScanUtc : scanStartUtc);
+            }
+
+            if (CancelScanRequested)
+            {
+                DatabaseSessions = sessions.OrderByDescending(s => s.SurveyTime).ToList();
+                try { SessionBlackBoxLogger.Log("Медиа",
+                    $"Поиск остановлен пользователем. Частичный индекс сохранён; GPS-записей в каталоге {catalog.Count}."); } catch { }
+                return LoadedMedia.Count + LoadedWellVideos.Count;
             }
 
             return PublishIndexForProject(project, sessions, catalog);
