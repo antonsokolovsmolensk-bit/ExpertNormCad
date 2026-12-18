@@ -712,7 +712,7 @@ namespace ExpertNormCAD.Engines
             var nextLoadedWellVideos = new List<FieldMediaItem>();
             var nextLoadedUnlocatedMedia = new List<FieldMediaItem>();
             // One consistent 300 m object buffer is used for GPS media and related document discovery.
-            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 100.0);
 
             var candidateItems = new List<FieldMediaItem>();
 
@@ -1067,7 +1067,7 @@ namespace ExpertNormCAD.Engines
                     result.Add(source.FilePath);
             }
 
-            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 300.0);
+            var (hasArea, minE, maxE, minN, maxN) = GetProjectSearchWindow(project, 100.0);
             var mediaFolders = LoadedMedia
                 .Concat(LoadedWellVideos)
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
@@ -1132,6 +1132,11 @@ namespace ExpertNormCAD.Engines
                 foreach (var entity in project.CadEntities)
                 {
                     if (!entity.IsVisible) continue;
+                    // Administrative tablet sheets are context layers, not the survey footprint.
+                    // Including their large frames here expands the GPS search window by kilometres
+                    // and can pull tens of thousands of unrelated photos into the active project.
+                    if (entity.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase))
+                        continue;
                     foreach (var point in entity.Points)
                         IncludePoint(point.X, point.Y);
                 }
