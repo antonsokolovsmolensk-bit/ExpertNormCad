@@ -153,6 +153,7 @@ namespace ExpertNormCAD
         public MainWindow()
         {
             InitializeComponent();
+            Closing += OnMainWindowClosing;
             SetMainWindowTitle();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
             this.MaxWidth = SystemParameters.MaximizedPrimaryScreenWidth;
@@ -181,6 +182,42 @@ namespace ExpertNormCAD
         }
 
         
+
+        private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (!GroundColmapProcessSupervisor.IsBusy) return;
+
+            int jobs = GroundColmapProcessSupervisor.ActiveOperationCount;
+            int processes = GroundColmapProcessSupervisor.ActiveProcessCount;
+            string details = $"Активных заданий фотограмметрии: {jobs}.\nЗапущенных процессов COLMAP/OpenMVS: {processes}.";
+            var choice = MessageBox.Show(
+                "Сейчас выполняется обработка COLMAP / OpenMVS.\n\n" + details +
+                "\n\nДА — оставить обработку работать в фоне после закрытия ExpertNormCAD. " +
+                "Процессы будут явно отсоединены от приложения.\n\n" +
+                "НЕТ — остановить все запущенные этим заданием процессы и закрыть программу.\n\n" +
+                "ОТМЕНА — вернуться в программу, ничего не закрывать.",
+                "ExpertNormCAD — активная фоновая обработка",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Warning);
+
+            if (choice == MessageBoxResult.Cancel)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            if (choice == MessageBoxResult.Yes)
+            {
+                GroundColmapProcessSupervisor.DetachAll();
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Пользователь закрыл ExpertNormCAD и явно оставил обработку в фоне. Заданий: {jobs}; процессов: {processes}.");
+                return;
+            }
+
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Пользователь закрыл ExpertNormCAD и запросил остановку обработки. Заданий: {jobs}; процессов: {processes}.");
+            GroundOrthophotoEngine.CancelReconstruction();
+        }
 
         private (double ScaleX, double ScaleY) GetDpiScale()
         {
