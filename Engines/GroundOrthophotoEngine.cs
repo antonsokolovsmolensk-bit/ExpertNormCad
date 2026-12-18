@@ -310,7 +310,7 @@ namespace ExpertNormCAD.Engines
 
             // Сохраняем состояние всех backend до старта COLMAP: даже если sparse-этап упадёт,
             // диагностика покажет, был ли вообще доступен OpenMVS CPU runtime.
-            string colmapExe = AppSettingsManager.Current.PhotogrammetryExePath;
+            string colmapExe = ResolveColmapRuntimePath(AppSettingsManager.Current.PhotogrammetryExePath);
             var denseBackendPreflight = GroundDenseBackendDiscovery.Detect();
             SessionBlackBoxLogger.Log("GoPro",
                 $"Предпроверка backend: COLMAP={(File.Exists(colmapExe) ? "найден" : "не найден")}; " +
@@ -1214,6 +1214,45 @@ namespace ExpertNormCAD.Engines
         /// beside it. Some wrappers append obsolete SiftExtraction.use_gpu flags that
         /// cannot be overridden by arguments supplied by ExpertNormCAD.
         /// </summary>
+        /// <summary>
+        /// Prefer an explicitly configured COLMAP path, then discover the bundled
+        /// Windows runtime shipped beside ExpertNormCAD. The release archive layout
+        /// may contain a top-level directory, so search only inside the dedicated
+        /// application COLMAP folder rather than scanning the whole computer.
+        /// </summary>
+        private static string ResolveColmapRuntimePath(string configuredPath)
+        {
+            if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
+                return configuredPath;
+
+            string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            string[] roots =
+            {
+                Path.Combine(appDirectory, "COLMAP"),
+                Path.Combine(appDirectory, "Tools", "COLMAP")
+            };
+
+            foreach (string root in roots)
+            {
+                if (!Directory.Exists(root)) continue;
+
+                string? wrapper = Directory.EnumerateFiles(root, "COLMAP.bat", SearchOption.AllDirectories)
+                    .OrderBy(path => path.Length)
+                    .FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(wrapper))
+                    return wrapper;
+
+                string? executable = Directory.EnumerateFiles(root, "colmap.exe", SearchOption.AllDirectories)
+                    .Concat(Directory.EnumerateFiles(root, "COLMAP.exe", SearchOption.AllDirectories))
+                    .OrderBy(path => path.Length)
+                    .FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(executable))
+                    return executable;
+            }
+
+            return configuredPath ?? string.Empty;
+        }
+
         private static string ResolveColmapExecutable(string configuredPath)
         {
             string ext = Path.GetExtension(configuredPath);
