@@ -3507,7 +3507,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             }
         }
 
-        private void ApplyLoadedProjectFromFile(string path)
+        private async void ApplyLoadedProjectFromFile(string path)
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
 
@@ -3606,9 +3606,12 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             RefreshAllViews();
             TxtStatus.Text = $"Открыт проект «{_project.ProjectName}» (объектов: {_project.CadEntities.Count}, подписей: {_project.TextLabels.Count}, смет: {_project.EstimateItems.Count}).";
 
+            // Сохранённый .encproj — такой же вход в активный проект, как открытие DWG/DXF.
+            // После восстановления его геометрии запускаем тот же автоподхват связанных материалов.
+            await AutoPopulateMatchedMaterialsForProjectAsync();
+
             // Rebuild derived 3D surfaces from persisted, classified observations in the background.
             _ = RestoreLoadedSurfaceModelAsync();
-            // Автоматический подхват/сканирование после действий отключены; запуск — вручную.
         }
 
 
