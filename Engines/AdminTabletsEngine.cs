@@ -803,7 +803,7 @@ namespace ExpertNormCAD.Engines
                 $"повторно использовано без переимпорта {reusedEntities}; доступно для отображения {totalAdded + totalLabelsAdded + reusedEntities}; " +
                 $"источник МСК Владивосток → рамки МСК-25 зарегистрированы при индексации; геометрия DXF не изменялась; " +
                 $"недоступных путей {missingPaths}; пустых импортов {emptyImports}; ошибок импорта {importErrors}; " +
-                $"не подошло по центру/радиусу {noMatchDiagnostics.Count}. " +
+                $"не прошло пространственный фильтр до добавления парных версий {noMatchDiagnostics.Count}. " +
                 (noMatchDiagnostics.Count > 0 ? "Ближайшие неподходящие листы: " + string.Join(" | ", noMatchDiagnostics.Take(10)) + ". " : string.Empty) +
                 string.Join(" | ", matched.Select(tab => tab.FileName + ": " + tab.CrsDecision)) +
                 (errorSamples.Count > 0 ? " Примеры: " + string.Join(" | ", errorSamples) : string.Empty);
