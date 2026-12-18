@@ -190,30 +190,38 @@ namespace ExpertNormCAD.Engines
             if (!process.Start())
                 return (false, "Не удалось запустить " + Path.GetFileName(executable));
 
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-
-            while (!process.WaitForExit(250))
+            GroundColmapProcessSupervisor.Register(process);
+            try
             {
-                if (!cancellationToken.IsCancellationRequested) continue;
-                try { process.Kill(entireProcessTree: true); } catch { }
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+
+                while (!process.WaitForExit(250))
+                {
+                    if (!cancellationToken.IsCancellationRequested) continue;
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    process.WaitForExit();
+                    lock (outputLock) File.WriteAllText(logPath, output.ToString(), Encoding.UTF8);
+                    throw new OperationCanceledException(cancellationToken);
+                }
+
                 process.WaitForExit();
-                lock (outputLock) File.WriteAllText(logPath, output.ToString(), Encoding.UTF8);
-                throw new OperationCanceledException(cancellationToken);
-            }
+                string log;
+                lock (outputLock)
+                {
+                    log = output.ToString();
+                    File.WriteAllText(logPath, log, Encoding.UTF8);
+                }
 
-            process.WaitForExit();
-            string log;
-            lock (outputLock)
+                string tail = log.Length > 1200 ? log.Substring(log.Length - 1200) : log;
+                return process.ExitCode == 0
+                    ? (true, tail)
+                    : (false, $"ExitCode={process.ExitCode}. {tail}");
+            }
+            finally
             {
-                log = output.ToString();
-                File.WriteAllText(logPath, log, Encoding.UTF8);
+                GroundColmapProcessSupervisor.Unregister(process);
             }
-
-            string tail = log.Length > 1200 ? log.Substring(log.Length - 1200) : log;
-            return process.ExitCode == 0
-                ? (true, tail)
-                : (false, $"ExitCode={process.ExitCode}. {tail}");
         }
 
         private static bool TryReadPlyHeader(
