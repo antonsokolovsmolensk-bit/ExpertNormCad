@@ -943,9 +943,24 @@ namespace ExpertNormCAD.Engines
                 // вырожденные начальные пары. Имена sector-major (s000_p0001...) заставляют
                 // sequential matcher идти вдоль маршрута внутри каждого одинакового ракурса.
                 var rSeq = RunColmapWithCompatibleCpuFlag(exePath, "sequential_matcher",
-                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1",
+                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 8 --SequentialMatching.quadratic_overlap 1",
                     "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
-                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
+                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP sequential_matcher:\n{rSeq.Log}");
+
+                // With a calibrated rig, spatial matching is safe only when COLMAP excludes
+                // same-frame sensor pairs: those images have one optical centre and no baseline.
+                // This adds GPS-neighbour/return-pass loop matches without reintroducing degenerate pairs.
+                if (rigConfigured && usePositionPriors)
+                {
+                    var rSpatial = RunColmapWithCompatibleCpuFlag(exePath, "spatial_matcher",
+                        $"--database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120 --FeatureMatching.skip_image_pairs_in_same_frame 1",
+                        "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
+                    if (rSpatial.Ok)
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP spatial matcher: добавлены соседние по GNSS кадры и повторные проходы; пары внутри одной camera rig frame пропущены.");
+                    else
+                        SessionBlackBoxLogger.LogWarning("GoPro",
+                            "COLMAP spatial matcher недоступен/не завершился; остаются результаты sequential matcher. " + rSpatial.Log);
+                }
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [3/4]: построение 3D-модели и посадка на трассу МСК-25...");
