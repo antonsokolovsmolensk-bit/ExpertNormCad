@@ -60,6 +60,7 @@ namespace ExpertNormCAD.Engines
                     _activeProcess.Kill(entireProcessTree: true);
             }
             catch { }
+            GroundColmapProcessSupervisor.StopAll();
         }
 
         public static (bool Success, OrthophotoLayer? Ortho, string Message) BuildGoProOrthoFromSession(
@@ -70,6 +71,7 @@ namespace ExpertNormCAD.Engines
             IReadOnlyList<(double E, double N)>? selectionPolygon = null,
             bool explicitFolderSelection = false)
         {
+            using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
             try { _denseCancellation.Cancel(); _denseCancellation.Dispose(); } catch { }
             _denseCancellation = new CancellationTokenSource();
             _cancelRequested = false;
@@ -1005,27 +1007,34 @@ namespace ExpertNormCAD.Engines
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
             _activeProcess = proc;
-
-            var logLines = new ArrayList();
-            proc.OutputDataReceived += (_, e) =>
+            GroundColmapProcessSupervisor.Register(proc);
+            try
             {
-                if (!string.IsNullOrEmpty(e.Data))
-                    lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
-            };
-            proc.ErrorDataReceived += (_, e) =>
+                var logLines = new ArrayList();
+                proc.OutputDataReceived += (_, e) =>
+                {
+                    if (!string.IsNullOrEmpty(e.Data))
+                        lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
+                };
+                proc.ErrorDataReceived += (_, e) =>
+                {
+                    if (!string.IsNullOrEmpty(e.Data))
+                        lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
+                };
+
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
+                proc.WaitForExit();
+
+                string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));
+                if (tail.Length > 450) tail = tail.Substring(tail.Length - 450);
+                return (proc.ExitCode == 0, tail);
+            }
+            finally
             {
-                if (!string.IsNullOrEmpty(e.Data))
-                    lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
-            };
-
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-            proc.WaitForExit();
-            _activeProcess = null;
-
-            string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));
-            if (tail.Length > 450) tail = tail.Substring(tail.Length - 450);
-            return (proc.ExitCode == 0, tail);
+                GroundColmapProcessSupervisor.Unregister(proc);
+                if (ReferenceEquals(_activeProcess, proc)) _activeProcess = null;
+            }
         }
 
 
