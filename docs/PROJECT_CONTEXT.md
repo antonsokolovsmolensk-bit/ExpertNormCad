@@ -3036,3 +3036,14 @@ N_МСК25 = 0.01530446745877805 * E_Влад
 - На commit `c1a688cac336e6270277242200832ca6fac0b7e7` приложение успешно скомпилировалось в Windows CI, но шаг `Run raster guide preservation regression` остановился до запуска проверок: в `tests/PreservationRegression/Program.cs` отсутствовали явные импорты `System`, `System.IO` и `System.Linq` (ошибки CS0103 для Directory/File/Path).
 - Добавлены явные using в `tests/PreservationRegression/Program.cs`, commit `412b808efb2c53830c64fea3e23fa46dca61a36f`. Это исправление тестового harness, не изменение производственной логики приложения.
 - Требуется повторный Windows CI по новому SHA. Пока тестовый шаг не пройдёт, контрольный ZIP не выдавать.
+
+
+### Итоговая проверка и контрольная сборка
+- Итоговый кодовый SHA: `ce7282e112a3c50dfb057226956796ff40987c43`.
+- Unified Windows control build: run **#1638** (push) — **SUCCESS**; PR check run **#1639** — **SUCCESS**.
+- Подтверждены шаги: Restore/build ExpertNormCAD, PreservationRegression, Publish, проверка состава ZIP, upload artifact и updater-visible prerelease.
+- Контрольная версия: **1.10.15 build 1638**.
+- Контрольный prerelease: [ExpertNormCAD контрольная сборка — 1638](https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50198615134).
+- ZIP: `ExpertNormCAD-win-x64-1.10.15-build1638.zip`; SHA-256: `2bc87dc668e72db54531ca285d2b89a05b8cda9c37ae2e6ab8ac1cf4eec3a654`.
+- Контрольный alias для встроенного обновлятора: `ExpertNormCAD-Standard-win-x64.zip`.
+- Статус: **СДЕЛАНО В КОДЕ; СОБРАНО; CI И REGRESSION SUCCESS**. Проверка поведения UI/лассо и замеров нагрузки на ПК владельца остаётся отдельной приёмкой; она не имитировалась CI.
