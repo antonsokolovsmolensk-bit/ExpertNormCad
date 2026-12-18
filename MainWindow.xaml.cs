@@ -2039,48 +2039,9 @@ namespace ExpertNormCAD
                     return;
                 }
 
-                // Теперь обновляем индекс в фоне. Это инкрементальный проход, а не обязательный
-                // ручной поиск; уже показанные данные остаются доступными во время обновления.
-                OverlayProgressBar.IsIndeterminate = false;
-                TxtOverlayTitle.Text = "Обновление индекса материалов...";
-                TxtOverlayDetail.Text = "Проверка новых планшетов, DXF/DWG, GoPro и полётных данных";
-
-                // Восстанавливаем индекс и инкрементально обнаруживаем новые/изменённые
-                // папки съёмок. Без этого шага все последующие загрузчики читали пустые
-                // LoadedMedia/DatabaseSessions и автоподхват фактически ничего не находил.
-                BusyOverlay.Visibility = Visibility.Visible;
-                OverlayProgressBar.IsIndeterminate = false;
-                TxtOverlayTitle.Text = "Поиск материалов рядом с объектом...";
-                TxtOverlayDetail.Text = "Обновление индекса планшетов, DXF/DWG, GoPro и полётных данных";
-                var scanProgress = new Progress<(int Done, int Total, string FileName)>(p =>
-                {
-                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                    OverlayProgressBar.Value = p.Done;
-                    TxtOverlayTitle.Text = $"Индекс материалов: {p.Done} из {p.Total}";
-                    TxtOverlayDetail.Text = p.FileName;
-                });
-                try
-                {
-                    int indexedMedia = await Task.Run(() =>
-                        FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, progress: scanProgress, preserveCancellation: true));
-                    SessionBlackBoxLogger.Log("Автоподхват",
-                        $"Инкрементальный индекс завершён: GPS-материалов в области объекта {indexedMedia}; " +
-                        $"сессий в базе {FieldMediaEngine.DatabaseSessions.Count}.");
-                }
-                catch (Exception scanEx)
-                {
-                    DesignLog("Автоподхват: ошибка обновления индекса; пробуем сохранённый индекс: " + scanEx);
-                    SessionBlackBoxLogger.Log("Автоподхват", "Ошибка инкрементального индекса: " + scanEx.Message);
-                }
-
-                if (FieldMediaEngine.CancelScanRequested)
-                {
-                    SessionBlackBoxLogger.Log("Автоподхват",
-                        "Пользователь остановил поиск и сохранил текущий индекс; тяжёлые этапы подключения пропущены.");
-                    TxtStatus.Text = "Поиск остановлен. Уже найденные данные сохранены и подключены.";
-                    return;
-                }
-
+                // Сначала подключаем всё из готового индекса. Обход дисков не должен
+                // удерживать открытие объекта: тихое инкрементальное обновление запускается
+                // после подключения кэшированных материалов и не показывает BusyOverlay.
                 TxtOverlayTitle.Text = "Подключение найденных материалов объекта...";
                 TxtOverlayDetail.Text = "Планшеты, исходные DXF/DWG, GPS-медиа и наземные сессии";
                 var stats = await Task.Run(() =>
@@ -2217,6 +2178,59 @@ namespace ExpertNormCAD
                 TxtStatus.Text = $"Автоподхват по границе (+300 м): планшетов {stats.Tablets} листов, " +
                                  $"GPS GoPro/БПЛА {stats.Media}, панорам/кадров наземной съёмки {stats.Panos}, " +
                                  $"видео колодцев {stats.Wells}, исходных DXF/DWG {stats.ArchivedDxf}.";
+
+                // Тихий инкрементальный проход: известные неизменившиеся сессии пропускаются,
+                // новые/изменённые папки индексируются отдельно от открытия объекта.
+                var backgroundProject = _project;
+                _ = Task.Run(() => FieldMediaEngine.AutoScanAllDrivesAndMatchProject(
+                        backgroundProject, forceFullRescan: false, progress: null, preserveCancellation: true))
+                    .ContinueWith(scanTask =>
+                    {
+                        if (scanTask.IsFaulted)
+                        {
+                            DesignLog("Фоновое обновление индекса: " +
+                                (scanTask.Exception?.GetBaseException().Message ?? "неизвестная ошибка"));
+                            return;
+                        }
+                        if (scanTask.IsCanceled || FieldMediaEngine.CancelScanRequested) return;
+
+                        Dispatcher.BeginInvoke(new Action(async () =>
+                        {
+                            try
+                            {
+                                // Появившиеся в фоне планшеты также подключаются автоматически.
+                                var refreshedTablets = await Task.Run(() =>
+                                {
+                                    var files = FieldMediaEngine.GetIndexedAdminTabletDxfs();
+                                    if (files.Count > 0)
+                                    {
+                                        var fileSet = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+                                        var catalogSet = new HashSet<string>(
+                                            AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath)
+                                                ?? Enumerable.Empty<string>(),
+                                            StringComparer.OrdinalIgnoreCase);
+                                        if (AdminTabletsEngine.CurrentCatalog == null ||
+                                            !fileSet.SetEquals(catalogSet) ||
+                                            AdminTabletsEngine.CurrentCatalog.Entries.Any(e =>
+                                                !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
+                                            AdminTabletsEngine.BuildCatalogFromFiles(files, null);
+                                    }
+                                    return AdminTabletsEngine.LoadMatchingTabletsForProject(
+                                        backgroundProject, matchBufferMeters, null);
+                                });
+
+                                if (refreshedTablets.AddedEntities > 0 && ChkShowAdminTablets != null)
+                                    ChkShowAdminTablets.IsChecked = true;
+                                RefreshAllViews();
+                                CadCanvas?.InvalidateVisual();
+                                RefreshMediaFoldersSidebar();
+                            }
+                            catch (Exception refreshEx)
+                            {
+                                DesignLog("Подключение новых материалов из фонового индекса: " + refreshEx.Message);
+                            }
+                        }));
+                    }, TaskScheduler.Default);
             }
             catch (Exception ex)
             {
