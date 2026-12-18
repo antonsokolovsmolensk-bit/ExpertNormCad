@@ -1990,7 +1990,7 @@ namespace ExpertNormCAD
 
             _isAutoPopulating = true;
             FieldMediaEngine.CancelScanRequested = false;
-            const double matchBufferMeters = 100.0;
+            const double matchBufferMeters = 300.0;
 
             try
             {
@@ -2036,6 +2036,7 @@ namespace ExpertNormCAD
                             AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
                             AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
                     }
+                    TabletAndArchiveIndexEngine.RefreshUnifiedTabletBankFromAdminCatalog();
                     if (FieldMediaEngine.CancelScanRequested) return (MatchedTablets: 0, AddedEntities: 0);
                     return AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
                 });
@@ -2072,6 +2073,7 @@ namespace ExpertNormCAD
                             AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
                     }
 
+                    TabletAndArchiveIndexEngine.RefreshUnifiedTabletBankFromAdminCatalog();
                     var tablets = AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
                     if (FieldMediaEngine.CancelScanRequested)
                         return (Tablets: tablets.MatchedTablets, Added: tablets.AddedEntities,
@@ -2126,8 +2128,8 @@ namespace ExpertNormCAD
                         var ys = projectMediaPoints.Select(p => p.Y).OrderBy(y => y).ToList();
                         int lo = Math.Max(0, (int)(xs.Count * 0.05));
                         int hi = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
-                        double minE = xs[lo] - 100.0, maxE = xs[hi] + 100.0;
-                        double minN = ys[lo] - 100.0, maxN = ys[hi] + 100.0;
+                        double minE = xs[lo] - 300.0, maxE = xs[hi] + 300.0;
+                        double minN = ys[lo] - 300.0, maxN = ys[hi] + 300.0;
                         var mediaShift = FieldMediaEngine.GpsOffsetMsk25;
                         foreach (var db in FieldMediaEngine.DatabaseSessions)
                         {
@@ -2237,6 +2239,7 @@ namespace ExpertNormCAD
                                                 !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
                                             AdminTabletsEngine.BuildCatalogFromFiles(files, null);
                                     }
+                                    TabletAndArchiveIndexEngine.RefreshUnifiedTabletBankFromAdminCatalog();
                                     return AdminTabletsEngine.LoadMatchingTabletsForProject(
                                         backgroundProject, matchBufferMeters, null);
                                 });
