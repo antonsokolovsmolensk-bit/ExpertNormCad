@@ -533,24 +533,26 @@ namespace ExpertNormCAD.Engines
             double pMinX, pMaxX, pMinY, pMaxY;
             if (hasExplicitBoundary)
             {
-                pMinX = xs.Min() - bufferMeters;
-                pMaxX = xs.Max() + bufferMeters;
-                pMinY = ys.Min() - bufferMeters;
-                pMaxY = ys.Max() + bufferMeters;
+                // Храним геометрическую рамку без буфера; буфер применяется один раз
+                // при сравнении с рамкой планшета ниже.
+                pMinX = xs.Min();
+                pMaxX = xs.Max();
+                pMinY = ys.Min();
+                pMaxY = ys.Max();
             }
             else
             {
                 // На проектах без явной границы используем устойчивый диапазон видимых
                 // точек и предельный радиус 1500 м, чтобы единичные выбросы не втягивали
-                // удалённые листы из других районов.
+                // удалённые листы из других районов. Буфер применяется ниже ровно один раз.
                 int iLow = Math.Max(0, (int)(xs.Count * 0.05));
                 int iHigh = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
                 double cx = (xs[iLow] + xs[iHigh]) * 0.5;
                 double cy = (ys[iLow] + ys[iHigh]) * 0.5;
-                pMinX = Math.Max(xs[iLow] - bufferMeters, cx - 1500.0);
-                pMaxX = Math.Min(xs[iHigh] + bufferMeters, cx + 1500.0);
-                pMinY = Math.Max(ys[iLow] - bufferMeters, cy - 1500.0);
-                pMaxY = Math.Min(ys[iHigh] + bufferMeters, cy + 1500.0);
+                pMinX = Math.Max(xs[iLow], cx - 1500.0);
+                pMaxX = Math.Min(xs[iHigh], cx + 1500.0);
+                pMinY = Math.Max(ys[iLow], cy - 1500.0);
+                pMaxY = Math.Min(ys[iHigh], cy + 1500.0);
             }
 
             var projectBounds = (MinX: pMinX, MinY: pMinY, MaxX: pMaxX, MaxY: pMaxY);
