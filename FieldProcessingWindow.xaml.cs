@@ -19,6 +19,7 @@ namespace ExpertNormCAD
     {
         private string? _selectedRoot;
         private bool _isAnalyzing;
+        private bool _hce600StopAfterCurrentBlock;
         private CancellationTokenSource? _copyCancellation;
         private PortableDeviceContentInventory? _lastMtpInventory;
         private CancellationTokenSource? _frameCancellation;
@@ -552,9 +553,15 @@ namespace ExpertNormCAD
             string output = Path.Combine(parent, sourceName + "_ExpertNormCAD_Results", "HCE600_Stitch_Current");
 
             _isAnalyzing = true;
+            _hce600StopAfterCurrentBlock = false;
             BtnChooseFolder.IsEnabled = false;
             BtnRunHce600.IsEnabled = false;
             BtnStitchHceBlocks.IsEnabled = false;
+            BtnStopHce600.IsEnabled = true;
+            PrgHce600.Minimum = 0;
+            PrgHce600.Maximum = 1;
+            PrgHce600.Value = 0;
+            TxtHce600Progress.Text = "Прогресс очереди: подсчёт задач и блоков…";
             TxtScanStatus.Text = "Проверяю состав задач, ресурсы компьютера и план блоков…";
             try
             {
@@ -566,16 +573,22 @@ namespace ExpertNormCAD
                         TxtResourceStatus.Text = message.Substring("[РЕСУРСЫ] ".Length);
                         return;
                     }
+                    UpdateHce600Progress(message);
                     TxtScanStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
                 int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 6));
                 string report = await Hce600BlockStitchEngine.RunAsync(fullRoot, output,
-                    blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress);
+                    blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress,
+                    () => _hce600StopAfterCurrentBlock);
                 TxtInventory.Text = report;
-                TxtScanStatus.Text = "Блочная реконструкция завершена. Результаты сохранены: " + output +
-                    ". Важно: облака блоков пока не являются окончательно геопривязанной моделью.";
+                bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);
+                TxtScanStatus.Text = stoppedAtBoundary
+                    ? "Очередь остановлена после завершения блока. Готовые блоки сохранены; для продолжения снова запустите обработку."
+                    : "Блочная реконструкция завершена. Результаты сохранены: " + output +
+                      ". Важно: облака блоков пока не являются окончательно геопривязанной моделью.";
+                if (stoppedAtBoundary) TxtHce600Progress.Text += " · остановлено по команде";
             }
             catch (Exception ex)
             {
@@ -586,12 +599,58 @@ namespace ExpertNormCAD
             finally
             {
                 _isAnalyzing = false;
+                BtnStopHce600.IsEnabled = false;
                 BtnChooseFolder.IsEnabled = true;
                 BtnRunHce600.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnStitchHceBlocks.IsEnabled = true;
                 BtnPrepareModelCapture.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnAnalyze.IsEnabled = BtnPrepareModelCapture.IsEnabled;
             }
+        }
+
+        private void BtnStopHce600_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isAnalyzing) return;
+            _hce600StopAfterCurrentBlock = true;
+            BtnStopHce600.IsEnabled = false;
+            BtnStopHce600.Content = "ОСТАНОВКА ЗАПРОШЕНА";
+            TxtScanStatus.Text = "Запрошена остановка. Программа завершит текущий блок, сохранит его контрольную точку и остановит очередь.";
+        }
+
+        private void UpdateHce600Progress(string message)
+        {
+            if (message.StartsWith("План готов:", StringComparison.Ordinal))
+            {
+                string? blockPart = message.Split(',').FirstOrDefault(s => s.Contains("блоков", StringComparison.Ordinal));
+                if (blockPart != null)
+                {
+                    string digits = new string(blockPart.Where(char.IsDigit).ToArray());
+                    if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int total) && total > 0)
+                    {
+                        PrgHce600.Maximum = total;
+                        PrgHce600.Value = 0;
+                        TxtHce600Progress.Text = $"Прогресс очереди: 0 из {total} блоков (0%)";
+                    }
+                }
+            }
+
+            string? fraction = null;
+            if (message.StartsWith("Готово блоков: ", StringComparison.Ordinal))
+                fraction = message.Substring("Готово блоков: ".Length).Split(' ')[0];
+            else if (message.StartsWith("Очередь завершена: готово ", StringComparison.Ordinal))
+                fraction = message.Substring("Очередь завершена: готово ".Length).Split(' ')[0];
+
+            if (fraction == null) return;
+            string[] parts = fraction.Split('/');
+            if (parts.Length != 2 ||
+                !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int done) ||
+                !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int total) ||
+                total <= 0) return;
+
+            PrgHce600.Maximum = total;
+            PrgHce600.Value = Math.Clamp(done, 0, total);
+            double percent = 100.0 * done / total;
+            TxtHce600Progress.Text = $"Прогресс очереди: {done} из {total} блоков ({percent:F1}%)";
         }
 
         private async void BtnPrepareModelCapture_Click(object sender, RoutedEventArgs e)
