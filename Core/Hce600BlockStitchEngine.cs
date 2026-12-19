@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ExpertNormCAD.Engines;
 
 namespace ExpertNormCAD.Core
 {
@@ -24,7 +25,7 @@ namespace ExpertNormCAD.Core
             if (string.IsNullOrWhiteSpace(colmap))
                 throw new FileNotFoundException("COLMAP не найден. Укажите путь в Настройках или положите COLMAP в Tools/COLMAP рядом с программой.");
 
-            using var lease = GroundColmapProcessSupervisor.BeginOperation();
+            using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
             Directory.CreateDirectory(outputRoot);
             var tasks = DiscoverTasks(Path.GetFullPath(sourceRoot));
             if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены папки задач с тремя и более фотографиями.");
