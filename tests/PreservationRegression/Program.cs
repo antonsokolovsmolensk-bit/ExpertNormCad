@@ -912,3 +912,27 @@ finally
         Directory.Delete(imageTaskTemp, recursive: true);
 }
 Console.WriteLine("PASS: ImageTask inspector parses posFile/posFile_NE sidecars and reports exact image links without assigning a CRS.");
+
+
+// Video metadata reconnaissance must inventory unsupported/corrupt video containers without
+// modifying them or attempting frame extraction.
+string videoInspectTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_VideoInspectTest_" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(videoInspectTemp);
+string invalidVideoPath = Path.Combine(videoInspectTemp, "field_capture.mp4");
+File.WriteAllText(invalidVideoPath, "not a real video stream");
+try
+{
+    var videoInspection = FieldVideoMetadataInspector.InspectFolder(videoInspectTemp);
+    Require(videoInspection.Videos.Count == 1 &&
+            videoInspection.Videos[0].RelativePath == "field_capture.mp4" &&
+            !string.IsNullOrWhiteSpace(videoInspection.Videos[0].Error),
+        "Video metadata inspector did not safely report an unsupported or invalid video container.");
+    Require(File.ReadAllText(invalidVideoPath) == "not a real video stream",
+        "Video metadata inspection modified its source file.");
+}
+finally
+{
+    if (Directory.Exists(videoInspectTemp))
+        Directory.Delete(videoInspectTemp, recursive: true);
+}
+Console.WriteLine("PASS: video metadata inspection inventories invalid containers without modifying files or extracting frames.");
