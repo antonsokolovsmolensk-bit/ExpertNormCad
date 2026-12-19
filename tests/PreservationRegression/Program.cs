@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using System;
 using System.Text.Json;
 using System.IO;
@@ -751,3 +752,63 @@ Require(tabTable.Delimiter == '\t' && tabTable.Rows.Count == 1 &&
         tabTable.Rows[0].Fields["LocalN"] == "700.75",
     "Generic field table parser did not support tab-delimited local-coordinate metadata.");
 Console.WriteLine("PASS: generic LandStar/posFile_NE table reader preserves raw headers, values, delimiters and row provenance.");
+
+
+// Read-only LandStar database reconnaissance: detect SQLite by file signature even with
+// an unknown extension, inspect schema and quoted identifiers, and never read table rows.
+string dbInspectTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_FieldDbTest_" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(dbInspectTemp);
+string landStarDbPath = Path.Combine(dbInspectTemp, "LandStarProject.customdata");
+string secondDbPath = Path.Combine(dbInspectTemp, "SurveyCache.db");
+try
+{
+    var dbBuilder = new SqliteConnectionStringBuilder { DataSource = landStarDbPath };
+    using (var db = new SqliteConnection(dbBuilder.ToString()))
+    {
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText =
+            "CREATE TABLE \"Survey Points\" (\"Point Code\" TEXT PRIMARY KEY, \"Easting\" REAL NOT NULL, \"Northing\" REAL NOT NULL);" +
+            "CREATE VIEW \"Point View\" AS SELECT \"Point Code\", \"Easting\", \"Northing\" FROM \"Survey Points\";" +
+            "INSERT INTO \"Survey Points\" VALUES ('P-001', 500001.25, 7000001.50);";
+        command.ExecuteNonQuery();
+    }
+
+    var secondBuilder = new SqliteConnectionStringBuilder { DataSource = secondDbPath };
+    using (var db = new SqliteConnection(secondBuilder.ToString()))
+    {
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "CREATE TABLE MediaLinks (PointId TEXT, MediaPath TEXT);";
+        command.ExecuteNonQuery();
+    }
+
+    var dbInspection = FieldDatabaseInspector.InspectFolder(dbInspectTemp);
+    Require(dbInspection.OpenedDatabases == 2 && dbInspection.TotalTables == 2 && dbInspection.TotalViews == 1,
+        "Field database inspector did not detect both SQLite databases and their tables/views.");
+    var landStarDb = dbInspection.Files.Single(f => f.RelativePath == "LandStarProject.customdata");
+    Require(landStarDb.LooksLikeDatabase && landStarDb.Error == null &&
+            landStarDb.Tables.Any(t => t.ObjectType == "table" && t.Name == "Survey Points") &&
+            landStarDb.Tables.Any(t => t.ObjectType == "view" && t.Name == "Point View"),
+        "Field database inspector failed to detect a SQLite file with an unknown extension or its schema objects.");
+    var pointTable = landStarDb.Tables.Single(t => t.Name == "Survey Points");
+    Require(pointTable.Columns.Count == 3 &&
+            pointTable.Columns.Single(x => x.Name == "Point Code").PrimaryKeyOrder == 1 &&
+            pointTable.Columns.Single(x => x.Name == "Easting").NotNull,
+        "Field database inspector did not preserve column names, declared constraints or primary key metadata.");
+
+    using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = landStarDbPath, Mode = SqliteOpenMode.ReadOnly }.ToString()))
+    {
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM \"Survey Points\";";
+        Require(Convert.ToInt32(command.ExecuteScalar()) == 1,
+            "Read-only field database inspection unexpectedly changed project table rows.");
+    }
+}
+finally
+{
+    if (Directory.Exists(dbInspectTemp))
+        Directory.Delete(dbInspectTemp, recursive: true);
+}
+Console.WriteLine("PASS: read-only field database inspector detects unknown-extension SQLite files and preserves LandStar-style schema metadata.");
