@@ -377,7 +377,7 @@ public static class Hce600ColmapGeoreference
             buffer.WriteByte((byte)value);
         }
         if (value < 0 && buffer.Length == 0) return null;
-        return Encoding.ASCII.GetString(buffer.ToArray()).TrimEnd('\\r');
+        return Encoding.ASCII.GetString(buffer.ToArray()).TrimEnd('\r');
     }
 
     private static int TypeSize(string t) => t switch
