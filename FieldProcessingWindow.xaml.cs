@@ -34,6 +34,7 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             BtnDiscoverMtp.IsEnabled = false;
             BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             TxtMtpStatus.Text = "Запрашиваю список Windows Portable Devices…";
             _lastMtpInventory = null;
             BtnCopyMtpData.IsEnabled = false;
@@ -55,6 +56,7 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnDiscoverMtp.IsEnabled = true;
                 BtnInspectDatabases.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             }
         }
 
@@ -77,6 +79,7 @@ namespace ExpertNormCAD
             BtnDiscoverMtp.IsEnabled = false;
             BtnReadMtpContents.IsEnabled = false;
             BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnChooseFolder.IsEnabled = false;
             TxtMtpStatus.Text = "Открываю выбранное MTP-устройство только для чтения и перечисляю дерево объектов…";
             try
@@ -124,6 +127,7 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnDiscoverMtp.IsEnabled = true;
                 BtnInspectDatabases.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
                 BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
                     string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
@@ -163,6 +167,7 @@ namespace ExpertNormCAD
             BtnReadMtpContents.IsEnabled = false;
             BtnCopyMtpData.IsEnabled = false;
             BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnCancelMtpCopy.IsEnabled = true;
             BtnChooseFolder.IsEnabled = false;
             TxtMtpStatus.Text = "Читаю содержимое контроллера по MTP. Исходные данные на контроллере не изменяются…";
@@ -223,6 +228,7 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnDiscoverMtp.IsEnabled = true;
                 BtnInspectDatabases.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
                 BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
                     string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
@@ -252,6 +258,7 @@ namespace ExpertNormCAD
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
             BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
             TxtInventory.Clear();
@@ -266,6 +273,7 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
             BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnChooseFolder.IsEnabled = false;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
@@ -285,6 +293,7 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -299,6 +308,7 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
             BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -354,6 +364,75 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
+                BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
+        private async void BtnInspectImageTask_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                return;
+
+            _isAnalyzing = true;
+            BtnAnalyze.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = false;
+            BtnManifest.IsEnabled = false;
+            BtnCopyAll.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            TxtScanStatus.Text = "Ищу ImageTask и читаю posFile.txt / posFile_NE.txt без изменения исходников…";
+            try
+            {
+                var inspection = await Task.Run(() => FieldImageTaskInspector.InspectFolder(_selectedRoot));
+                var report = new StringBuilder();
+                report.AppendLine("IMAGE TASK / POSFILE — READ-ONLY ПРОВЕРКА");
+                report.AppendLine($"Папка: {inspection.RootDirectory}");
+                report.AppendLine($"Файлов метаданных: {inspection.Files.Count:N0}");
+                report.AppendLine($"Предупреждений обхода: {inspection.Warnings.Count:N0}");
+                report.AppendLine();
+
+                foreach (var file in inspection.Files)
+                {
+                    report.AppendLine($"{(file.IsLocalCoordinateSidecar ? "[posFile_NE]" : "[posFile]")} {file.RelativePath}");
+                    report.AppendLine($"    Записей: {file.RecordCount:N0}; разделитель: {(file.Delimiter == '\t' ? "TAB" : file.Delimiter.ToString())}; размер: {file.FileSizeBytes:N0} байт");
+                    if (!file.IsLocalCoordinateSidecar)
+                    {
+                        report.AppendLine($"    Ссылок на изображения: {file.ImageReferences:N0}; найдено: {file.MatchedImageNames.Count:N0}; отсутствует: {file.MissingImageNames.Count:N0}; неоднозначно: {file.AmbiguousImageNames.Count:N0}");
+                        report.AppendLine($"    Строк с Lat/Lon: {file.RowsWithLatitudeLongitude:N0}; с Altitude: {file.RowsWithAltitude:N0}; с Roll/Pitch/Yaw: {file.RowsWithOrientation:N0}");
+                        foreach (string missing in file.MissingImageNames.Take(100))
+                            report.AppendLine("    НЕ НАЙДЕНО ФОТО: " + missing);
+                        foreach (string ambiguous in file.AmbiguousImageNames.Take(100))
+                            report.AppendLine("    НЕОДНОЗНАЧНОЕ ФОТО: " + ambiguous);
+                    }
+                    report.AppendLine("    Столбцы: " + string.Join(", ", file.SourceColumns));
+                    report.AppendLine("    " + file.Note);
+                    foreach (string warning in file.Warnings)
+                        report.AppendLine("    ПРЕДУПРЕЖДЕНИЕ: " + warning);
+                    foreach (string error in file.Errors)
+                        report.AppendLine("    ОШИБКА: " + error);
+                }
+
+                foreach (string warning in inspection.Warnings)
+                    report.AppendLine("ПРЕДУПРЕЖДЕНИЕ ОБХОДА: " + warning);
+
+                TxtInventory.Text = report.ToString();
+                TxtScanStatus.Text = inspection.Files.Count == 0
+                    ? "Файлы ImageTask/posFile не найдены в выбранной папке."
+                    : "Проверка завершена. Сопоставление выполнялось только по именам файлов; координатная система и точность не назначались.";
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Не удалось проверить ImageTask / posFile: " + ex.Message;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -379,6 +458,7 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
             BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -405,6 +485,7 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -440,6 +521,7 @@ namespace ExpertNormCAD
             _copyCancellation = new CancellationTokenSource();
             BtnAnalyze.IsEnabled = false;
             BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnCancelCopy.IsEnabled = true;
@@ -480,6 +562,7 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+            BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
