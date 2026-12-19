@@ -279,11 +279,10 @@ public static class Hce600ColmapGeoreference
         {
             using var output = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
             output.Write(headerBytes);
-            using var reader = new StreamReader(input, Encoding.ASCII, false, 65536, true);
             using var writer = new StreamWriter(output, Encoding.ASCII, 65536, true);
             for (int i = 0; i < vertexCount; i++)
             {
-                string? row = reader.ReadLine();
+                string? row = ReadAsciiLine(input);
                 if (row is null) throw new InvalidDataException("PLY vertex data is truncated.");
                 string[] values = row.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (values.Length < vertexProperties) throw new InvalidDataException("Invalid ASCII PLY vertex row.");
@@ -325,6 +324,19 @@ public static class Hce600ColmapGeoreference
             }
             input.CopyTo(output);
         }
+    }
+
+    private static string? ReadAsciiLine(Stream stream)
+    {
+        using var buffer = new MemoryStream();
+        int value;
+        while ((value = stream.ReadByte()) >= 0)
+        {
+            if (value == 10) break;
+            buffer.WriteByte((byte)value);
+        }
+        if (value < 0 && buffer.Length == 0) return null;
+        return Encoding.ASCII.GetString(buffer.ToArray()).TrimEnd('\\r');
     }
 
     private static int TypeSize(string t) => t switch
