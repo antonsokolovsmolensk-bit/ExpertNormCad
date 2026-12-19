@@ -721,12 +721,15 @@ namespace ExpertNormCAD
                     $"Декодировано кадров: {extraction.DecodedFrames:N0}{Environment.NewLine}" +
                     $"Извлечено изображений: {extraction.Frames.Count:N0}{Environment.NewLine}" +
                     $"Манифест: {manifestName}{Environment.NewLine}" +
+                    (string.IsNullOrWhiteSpace(extraction.Error) ? string.Empty : "Ошибка извлечения: " + extraction.Error + Environment.NewLine) +
                     "Координаты/GPS/CRS не назначались; время кадра — смещение от начала видео.";
                 TxtScanStatus.Text = extraction.WasCancelled
                     ? "Извлечение остановлено. Уже записанные кадры и манифест сохранены."
-                    : extraction.WasTruncated
-                        ? "Достигнут заданный лимит кадров. Частичный набор сохранён; увеличьте лимит, если нужно продолжить."
-                        : "Извлечение завершено. Исходное видео не изменялось; кадры сохранены отдельно.";
+                    : !string.IsNullOrWhiteSpace(extraction.Error)
+                        ? "Извлечение завершилось с ошибкой. Уже записанные кадры и манифест сохранены; проверьте сообщение."
+                        : extraction.WasTruncated
+                            ? "Достигнут заданный лимит кадров. Частичный набор сохранён; увеличьте лимит, если нужно продолжить."
+                            : "Извлечение завершено. Исходное видео не изменялось; кадры сохранены отдельно.";
             }
             catch (Exception ex)
             {
