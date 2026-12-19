@@ -5220,3 +5220,99 @@ CI run #2007, run ID 50502893289, создан для последнего ко�
 ### Следующий шаг
 
 Дождаться run #2007. При успехе проверить artifact и release ZIP: точное число файлов, отсутствие COLMAP/OpenMVS, размер и SHA-256; отдельно проверить, что smoke tests движков прошли в runner. После этого продолжить интеграцию точной съёмки, ImageTask sidecars, CRS context и provenance, не смешивая их с задачей упаковки.
+
+
+## Подтверждение лёгкой сборки, внешний runtime и RW5-полевые наблюдения (20.12.2026)
+
+### Контрольная лёгкая поставка — фактические байты
+
+После изменения workflow выполнены две успешные сборки, обе в интеграционной ветке и как prerelease, без изменения stable/main:
+
+**Build 2013** — commit ce0db849d109d6a13bc35fc0ac702d6a1fc97c90, run 50503692505:
+- CI: Restore/Build, regression, publish, package verification и prerelease — SUCCESS.
+- Artifact 17316091953: 125 441 378 байт; SHA-256 77ef86312f404b044807490611b006b6dc117c27280fe03c5f12de7c5b40df09.
+- Release ZIP ExpertNormCAD-win-x64-1.10.15-build2013.zip: 126 137 211 байт; SHA-256 fb5e1e0531df2d82535029991a4b088063eca82ca1a493ba35a35c2411018e25.
+- 444 файла; 310 561 118 байт в распакованном содержимом; COLMAP/OpenMVS entries = 0.
+- Prerelease: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50503692505
+
+**Build 2019** — commit 1879062f2f08bcc2f6801e39d9bab4c0314e0d1d, run 50504221781:
+- CI: smoke tests COLMAP/OpenMVS во временной папке runner, Restore/Build, полный regression suite, publish, package verification и prerelease — SUCCESS.
+- Artifact 17315688292: 125 446 624 байта; SHA-256 906710954ab0105b5858d34d54153144b69cb1a9568701eb7e22b8165a27936d.
+- Release ZIP ExpertNormCAD-win-x64-1.10.15-build2019.zip: 126 143 366 байт; SHA-256 e761f62efd83526bfe170b497c68868f49c8dbcf5a768115a20f8dcc82e4a0ff.
+- 444 файла; 310 579 550 байт в распакованном содержимом; COLMAP/OpenMVS entries = 0.
+- Standard updater ZIP имеет тот же размер 126 143 366 байт.
+- Prerelease: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50504221781
+
+Сравнение с прежним release ZIP build 1995 (411 342 025 байт): build 2019 меньше на 285 198 659 байт, около 69,3%. Это достигнуто удалением внешних движков из пользовательского пакета, а не удалением нужных библиотек приложения. Размер 160 MB не вводился как жёсткий лимит; получившиеся 126,14 MB — фактический результат.
+
+Проверено содержимое скачанного artifact, а не только metadata: release ZIP действительно не содержит папок/бинарников COLMAP/OpenMVS. OpenCvSharp/OpenCV runtime остаётся, так как это используемые приложением библиотеки видео/медиа, а не COLMAP/OpenMVS.
+
+Статус: СДЕЛАНО В КОДЕ / СОБРАНО / ПРОВЕРЕНО ПО СОСТАВУ ZIP И SHA. Реальный запуск на ПК владельца и приёмка владельцем пока НЕ ПОДТВЕРЖДЕНЫ. Это control prerelease, не stable release.
+
+### Внешние движки — единая схема запуска
+
+- COLMAP 4.1.1 и OpenMVS 2.4.0 скачиваются только во временную папку GitHub Actions runner для smoke tests; publish-standard больше не получает ни распакованные файлы, ни исходные ZIP.
+- Настройки приложения хранят внешний путь COLMAP и каталог OpenMVS/bin. Для COLMAP.bat приложение предпочитает соседний bin/colmap.exe; если доступен только BAT/CMD wrapper, запускает его через cmd.exe.
+- GoPro/360 pipeline в GroundOrthophotoEngine использует COLMAP и затем OpenMVS CPU fallback; UAV pipeline в PhotogrammetryEngine остаётся отдельным. Оба используют общий GroundColmapProcessSupervisor и не запускаются одновременно.
+- Legacy sparse-only GoPro action в GroundMediaEngine.Photogrammetry теперь также разрешает внешний COLMAP path, поддерживает BAT/CMD fallback, регистрирует child process и берёт общий operation lease. Исправлен double-dispose lease, который мог повторно освободить semaphore и допустить параллельные тяжёлые процессы.
+- OpenMVS CPU engine ограничивает потоки до 1–2; ComputerPerformanceMonitor и supervisor продолжают контролировать тяжёлые процессы. Не устанавливать и не скачивать движки автоматически на пользовательском ПК.
+
+### Новая спецификация обычной полевой съёмки LandStar — разделение форматов
+
+Дополнительно изучены руководства CHCNAV LandStar 8.1/8.2 и материалы ПРИН:
+- LandStar позволяет экспортировать точки в TXT/CSV/DAT/XLS/XLSX; пользователь настраивает список и порядок колонок, разделитель и может отключить строку заголовков. Доступны плановые N/E/H, географические B/L/H, WGS84/local координаты, ECEF XYZ, высоты и дополнительные GNSS/приборные поля. Поэтому без заголовка нельзя безопасно угадать порядок колонок: для headerless-файла нужен выбранный экспортный шаблон.
+- Отчёты измерений имеют отдельные типы/записи (CO, GP, DF, CP, BP и др.), а Star*Net GPS/DAT, Trimble JXL и RAW — самостоятельные адаптеры, не обычные CSV-таблицы.
+- Файл .crd в контексте LandStar — файл калиброванной системы координат, который загружается из меню «СК» и содержит эллипсоид, проекцию, ИГД, плановую и высотную калибровки. Он не должен автоматически трактоваться как Carlson CRD database точек: одно расширение используется разными программами для разных структур. До чтения фактического заголовка/байтов формат .crd хранить как CRS/calibration source, не разбирать как таблицу точек.
+- Файл average-result.avr создаётся при включённом Log epoch coordinate и содержит координаты эпох для усреднённых GNSS-измерений. Точный публичный контракт AVR не найден; пока сохранять как отдельный тип исходника и не интерпретировать по догадке.
+- LandStar CHCNAV/Config/CoordinateSystem/User/Admin содержит пользовательские системы координат; CHCNAV/Config/Geoid — модели геоида. Эти файлы должны связываться с проектом и источниками измерений.
+- Файл .rw5 — отдельный ASCII raw survey формат Carlson SurvCE: записи JB/MO/OC/BK/LS/TR/SS/BD/BR/FD/FR/OF/SP, GNSS BP/GPS и векторы G0–G4. MO/UN задаёт единицы N/E/EL: 0=feet, 1=metres, 2=US survey feet. GPS/BP LA/LN/EL — WGS84 latitude/longitude и эллипсоидальная высота в метрах; G1 — геоцентрический вектор, G2/G3 — variance/covariance. Сырые SS/TR углы и расстояния нельзя автоматически редуцировать в координаты без станции, задней точки, единиц, угловых соглашений и корректной обработки.
+
+### RW5 — СДЕЛАНО В КОДЕ И ПРОВЕРЕНО CI
+
+Добавлен Core/FieldRw5RawParser.cs:
+- loss-preserving построчное чтение RW5, хранение исходной строки, типа записи, всех распознанных кодов полей, неизвестных токенов, дублей и комментариев;
+- typed поля для N/E/EL, LA/LN, HI/HR, углов/расстояний, OP/FP/PN, DX/DY/DZ, VX/VY/VZ, XY/XZ/YZ;
+- MO/UN и scale factor сохраняются отдельно; единицы не назначаются, если MO/UN отсутствует;
+- WGS84 GPS/BP, локальные N/E/EL, геоцентрические GNSS vectors и raw total-station observations остаются разными типами данных;
+- ни координатная система проекта, ни высотный датум, ни преобразование не назначаются автоматически; неизвестные record types не отбрасываются.
+- FieldTabularExportInspector теперь распознаёт .rw5 отдельно от CSV/DAT/TXT, показывает типы записей, известные поля и образцы исходных строк; FieldProcessingWindow показывает этот отчёт.
+- Regression tests проверяют JB/MO, OC/SP, SS, GPS, G1/G2/G3/G4, единицы, неизвестную запись и интеграцию инспектора.
+- Build 2019: Restore/Build + regression suite + package publish SUCCESS. Тесты используют официальные примеры формата, а не реальные байты русского3.rw5; проверка на реальной выгрузке ещё не выполнена.
+
+### Координатная модель — не создавать второй параллельный проектный граф
+
+В Core/UnifiedProjectModel.cs уже существует SpatialReconstructionScene (schema 1), который хранит:
+- Sources: source path/hash, source kind, per-source CoordinateSystem и VerticalDatum;
+- PointObservations: E/N/Z, uncertainty, accuracy kind/source, timestamp, media links и raw record reference;
+- Trajectories и samples;
+- ControlPoints с отдельными sigma и флагами использования для adjustment/independent check;
+- Registrations с engine, source/control point IDs, residuals и report path;
+- GeometryProducts с path, CRS/vertical datum, registration ID и source IDs.
+Следовательно, не создавать ещё один SpatialProjectGraph. Следующее расширение — явный CoordinateTransformRecord/CoordinateContext и отдельные camera-frame pose observations, а LandStarSurveyExportAdapter и ImageTaskAdapter должны заполнять существующий граф, сохраняя исходные raw строки и provenance.
+
+### Критическое разделение координатных преобразований
+
+Профили контроллера из docs/COORDINATE_SYSTEMS_VLADIVOSTOK_2026-12-17.md — два разных преобразования:
+1. «Владивосток МСК25 PRIN-VLVS»: эллипсоид Krasovsky, семипараметрический ИГД dX/dY/dZ/rX/rY/rZ/scale плюс отдельные плановая и высотная локализации.
+2. «МСК ВладивостокТочно»: WGS84 → Krasovsky 1940, отдельное 2D Helmert (два сдвига, поворот, масштаб) и отдельная высотная константа. На экране явно X→Север, Y→Восток.
+
+Переход планшетов МСК Владивосток → МСК-25, рассчитанный по паре DXF Борисенко 48, — ещё одна самостоятельная локальная эмпирическая 2D affine модель. Он применяется только к планшетам в AdminTabletsEngine/GeoAndRasterEngine. Не применять её к точным измерениям HCE600, ImageTask или GNSS координатам. Совпадение параметров проекции не означает совпадения датумных/плановых/высотных преобразований.
+
+### Обновлённая карта приоритетов проекта
+
+1. **HCE600/LandStar data adapters:** закончить camera/task/precision sidecars, posFile_NE, обычные headered и headerless point exports через явный export profile, отдельные отчёты, .avr и CRS calibration. Затем безопасный read-only row sampling выбранных таблиц SQLite после определения схемы.
+2. **Coordinate context/provenance:** расширить существующий SpatialReconstructionScene явными профилями CRS/vertical datum/transform; добавить ImageTask camera poses и adapter точных survey observations; связывать только при доказуемой CRS и ключах.
+3. **DSM/DTM/3D (P0 по PROGRAM_FULL_AUDIT):** текущий DTM TIN — обычная Делоне без принудительных breaklines; производные TIN/растр пересчитываются и ещё не сериализуются в проект. Нужны breaklines/границы бордюров и стен, сохранение surface products, CRS/vertical metadata и практическая Windows UI проверка.
+4. **Векторизация/Play и каталог высот:** единый завершённый процесс сопоставления полевых точек и полигонов пока не подтверждён; XML-каталог высот не найден/не реализован; measured/manual/catalog/unknown должны быть раздельными статусами.
+5. **Слои и полный функциональный аудит:** продолжить P1 проверку иерархии/видимости слоёв, затем P2 полный сценарный аудит; не смешивать это с импортом полевых файлов.
+6. **Лёгкая поставка:** контрольная сборка уже без COLMAP/OpenMVS; не возвращать движки в пакет. Следующие сборки должны сохранять запрет и CI gate отсутствия этих каталогов/бинарников.
+
+### Статусы на конец сессии
+
+- Build 2019 / run 50504221781: СДЕЛАНО / СОБРАНО / CI SUCCESS / состав ZIP и SHA проверены.
+- Пользовательская установка/реальный запуск и приёмка: НЕ ПРОВЕРЕНО.
+- Расширенные posFile поля: СДЕЛАНО В КОДЕ; синтетические regression tests прошли.
+- RW5 parser и field inspector: СДЕЛАНО В КОДЕ; regression tests и CI прошли; реальный русский3.rw5 ещё не прочитан.
+- .crd calibration, .avr epoch log, custom LandStar point export profiles, SQLite row sampling: классификация/контракт документированы; полноценные readers — ПЛАН.
+- Полный импорт точной съёмки и привязка к SpatialReconstructionScene: ПЛАН.
+- DSM/DTM breaklines и сериализация, XML-каталог высот, P1/P2 функциональный аудит: ОТКРЫТЫЕ ЗАДАЧИ.
