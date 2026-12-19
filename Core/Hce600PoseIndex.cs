@@ -10,8 +10,8 @@ namespace ExpertNormCAD.Core;
 
 /// <summary>
 /// Builds a task-scoped, loss-preserving HCE600 camera-pose index from posFile.txt.
-/// Coordinates remain WGS84 geodetic values; this index is not a projected CRS and
-/// does not claim that COLMAP camera centres/orientations have been adjusted.
+/// Preserves source WGS84 values and adds horizontal MSK-25 zone 1 PRIN-VLVS coordinates.
+/// Vertical datum conversion and COLMAP camera-pose adjustment are not performed here.
 /// </summary>
 public static class Hce600PoseIndex
 {
