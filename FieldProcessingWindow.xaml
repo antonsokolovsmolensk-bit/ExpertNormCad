@@ -74,9 +74,6 @@
                     <Button x:Name="BtnStitchHceBlocks" Content="СШИТЬ ФОТО HCE600 БЛОКАМИ"
                             Click="BtnStitchHceBlocks_Click" Background="#B45309" Foreground="White"
                             FontWeight="Bold" Padding="16,8" BorderThickness="0" Margin="8,0,0,0"/>
-                    <Button x:Name="BtnInstallPhotogrammetryRuntimes" Content="УСТАНОВИТЬ COLMAP + OpenMVS (CPU)"
-                            Click="BtnInstallPhotogrammetryRuntimes_Click" Background="#0E7490" Foreground="White"
-                            FontWeight="Bold" Padding="14,8" BorderThickness="0" Margin="8,0,0,0"/>
                     <Button x:Name="BtnInspectVideos" Content="Проверить видео…" Click="BtnInspectVideos_Click"
                             Background="#A16207" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <Button x:Name="BtnInspectTables" Content="Изучить CSV / DAT / TXT…" Click="BtnInspectTables_Click"
