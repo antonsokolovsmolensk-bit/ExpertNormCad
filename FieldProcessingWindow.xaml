@@ -1,0 +1,56 @@
+<Window x:Class="ExpertNormCAD.FieldProcessingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Полевая обработка — i30VR / LandStar 8"
+        Width="1180" Height="820" MinWidth="900" MinHeight="620"
+        WindowStartupLocation="CenterOwner" Background="#0B1220"
+        Foreground="#E5E7EB">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="ПОЛЕВАЯ ОБРАБОТКА" FontSize="22" FontWeight="Bold" Foreground="#67E8F9"/>
+            <TextBlock Text="Отдельный контур импорта и обработки i30VR / CHCNAV HCE600 / LandStar 8. Исходные данные не изменяются."
+                       Foreground="#94A3B8" Margin="0,5,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <Border Grid.Row="1" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="1. ИСТОЧНИК ПОЛЕВОЙ ВЫГРУЗКИ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
+                <DockPanel>
+                    <Button x:Name="BtnChooseFolder" Content="Выбрать папку выгрузки…" Click="BtnChooseFolder_Click"
+                            Background="#1D4ED8" Foreground="White" Padding="14,8" BorderThickness="0" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="TxtSelectedFolder" Text="Папка не выбрана" Foreground="#CBD5E1"
+                               VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="2" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="2. ПРЕДВАРИТЕЛЬНАЯ ИНВЕНТАРИЗАЦИЯ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
+                <WrapPanel>
+                    <Button x:Name="BtnAnalyze" Content="Проверить состав выгрузки" Click="BtnAnalyze_Click"
+                            Background="#0F766E" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False"/>
+                    <TextBlock x:Name="TxtScanStatus" Text="Содержимое не читалось. Выберите папку и запустите проверку."
+                               Foreground="#CBD5E1" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="3">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Text="Найденные группы и файлы" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
+            <TextBox x:Name="TxtInventory" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                     TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12"
+                     Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155" Padding="10"/>
+        </Grid>
+        <Border Grid.Row="4" Background="#1C2638" CornerRadius="6" Padding="10" Margin="0,10,0,0">
+            <TextBlock TextWrapping="Wrap" Foreground="#FBBF24"
+                       Text="Важно: сейчас этот этап только инвентаризирует выбранную выгрузку. Он не копирует и не меняет исходники, не запускает фотограмметрию и не объявляет связи точек с фото установленными. Следующие этапы — разбор LandStar, сопоставление Auto Photo, чтение ImageTask/posFile и отдельная обработка перспективного видео."/>
+        </Border>
+    </Grid>
+</Window>
