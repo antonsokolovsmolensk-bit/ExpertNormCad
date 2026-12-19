@@ -1119,3 +1119,38 @@ finally
     if (File.Exists(attachmentTemp)) File.Delete(attachmentTemp);
 }
 
+// Regression: ModelCapture intake preserves per-ImageTask grouping and raw sidecar previews.
+string modelCaptureRoot = Path.Combine(Path.GetTempPath(), "enc-modelcapture-" + Guid.NewGuid().ToString("N"));
+try
+{
+    string task10 = Path.Combine(modelCaptureRoot, "LandStar", "ImageTask", "Задача10");
+    string task11 = Path.Combine(modelCaptureRoot, "LandStar", "ImageTask", "Задача11");
+    Directory.CreateDirectory(task10);
+    Directory.CreateDirectory(task11);
+    File.WriteAllBytes(Path.Combine(task10, "frame001.jpg"), new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(Path.Combine(task10, "frame002.jpg"), new byte[] { 4, 5, 6 });
+    File.WriteAllBytes(Path.Combine(task11, "frame001.jpg"), new byte[] { 7, 8, 9 });
+    File.WriteAllText(Path.Combine(task10, "camera.txt"), "CameraModel,Width,Height\\nTest,1600,1200");
+    File.WriteAllText(Path.Combine(task10, "task_info.txt"), "TaskName=Задача10\\n");
+    File.WriteAllText(Path.Combine(task10, "precisionCoefficient.txt"), "Coefficient=1.0\\n");
+    File.WriteAllText(Path.Combine(task10, "posFile.txt"), "ImgName,Latitude,Longitude\\nframe001.jpg,43,131\\n");
+    File.WriteAllText(Path.Combine(task11, "posFile_NE.txt"), "ImgName,E,N\\nframe001.jpg,100,200\\n");
+
+    var intake = LandStarModelCaptureIntakeEngine.Inspect(modelCaptureRoot);
+    Require(intake.Tasks.Count == 2, "ModelCapture intake did not preserve separate ImageTask directories.");
+    Require(intake.Tasks.Sum(x => x.ImageCount) == 3, "ModelCapture intake did not count all task images.");
+    Require(intake.Tasks.Any(x => x.TaskName == "Задача10" && x.Sidecars.Any(y => y.FileName == "camera.txt")),
+        "ModelCapture intake did not discover camera.txt.");
+    Require(intake.Tasks.Any(x => x.TaskName == "Задача10" && x.Sidecars.Any(y => y.FileName == "precisionCoefficient.txt")),
+        "ModelCapture intake did not discover precisionCoefficient.txt.");
+    Require(intake.Tasks.Any(x => x.TaskName == "Задача11" && x.Sidecars.Any(y => y.FileName == "posFile_NE.txt")),
+        "ModelCapture intake did not discover posFile_NE.txt.");
+    Require(intake.Tasks.First(x => x.TaskName == "Задача10").Sidecars.First(x => x.FileName == "camera.txt")
+        .Preview.Contains("CameraModel", StringComparison.Ordinal),
+        "ModelCapture intake did not preserve the raw camera.txt preview.");
+}
+finally
+{
+    if (Directory.Exists(modelCaptureRoot)) Directory.Delete(modelCaptureRoot, true);
+}
+

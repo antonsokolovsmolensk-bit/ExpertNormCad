@@ -68,6 +68,9 @@
                             Background="#1D4ED8" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <Button x:Name="BtnInspectImageTask" Content="Проверить ImageTask / posFile…" Click="BtnInspectImageTask_Click"
                             Background="#7C3AED" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
+                    <Button x:Name="BtnPrepareModelCapture" Content="Паспорт ModelCapture для сшивки…"
+                            Click="BtnPrepareModelCapture_Click" Background="#0F766E" Foreground="White"
+                            Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <Button x:Name="BtnInspectVideos" Content="Проверить видео…" Click="BtnInspectVideos_Click"
                             Background="#A16207" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <Button x:Name="BtnInspectTables" Content="Изучить CSV / DAT / TXT…" Click="BtnInspectTables_Click"
@@ -85,7 +88,7 @@
         </Border>
         <Grid Grid.Row="3">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="Найденные группы и файлы" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
+            <TextBlock Grid.Row="0" Text="Найденные группы, задачи и отчёты" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
             <TextBox x:Name="TxtInventory" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                      TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12"

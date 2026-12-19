@@ -532,6 +532,75 @@ namespace ExpertNormCAD
             }
         }
 
+
+        private async void BtnPrepareModelCapture_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                return;
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "Сохранить паспорт ModelCapture для анализа",
+                Filter = "JSON отчёт|*.json",
+                FileName = "ModelCapture-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            _isAnalyzing = true;
+            BtnAnalyze.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = false;
+            BtnPrepareModelCapture.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            TxtScanStatus.Text = "Читаю структуру ImageTask, перечень фотографий и текстовые sidecar. Исходники не изменяются…";
+            try
+            {
+                var report = await Task.Run(() => LandStarModelCaptureIntakeEngine.Inspect(_selectedRoot));
+                var options = new JsonSerializerOptions { WriteIndented = true };
+                await File.WriteAllTextAsync(dialog.FileName,
+                    JsonSerializer.Serialize(report, options), new UTF8Encoding(false));
+
+                var summary = new StringBuilder();
+                summary.AppendLine("LANDSTAR MODELCAPTURE — ПАСПОРТ ВХОДНЫХ ДАННЫХ");
+                summary.AppendLine($"Папка: {report.RootDirectory}");
+                summary.AppendLine($"Файлов: {report.TotalFiles:N0}; фото: {report.TotalImageFiles:N0}; объём: {report.TotalBytes / 1024d / 1024d:N1} МБ");
+                summary.AppendLine($"Обнаружено задач ImageTask: {report.Tasks.Count:N0}");
+                summary.AppendLine();
+                foreach (var task in report.Tasks)
+                {
+                    summary.AppendLine($"{task.TaskName} | {task.ImageCount:N0} фото | {task.TotalBytes / 1024d / 1024d:N1} МБ");
+                    foreach (var sidecar in task.Sidecars)
+                        summary.AppendLine($"  [{sidecar.FileName}] {sidecar.RelativePath} ({sidecar.SizeBytes:N0} байт)");
+                }
+                summary.AppendLine();
+                summary.AppendLine($"Общие sidecar проекта: {report.ProjectSidecars.Count:N0}");
+                foreach (var sidecar in report.ProjectSidecars)
+                    summary.AppendLine($"  [{sidecar.FileName}] {sidecar.RelativePath}");
+                summary.AppendLine($"Пропущено reparse-point каталогов: {report.SkippedReparseDirectories.Count:N0}");
+                summary.AppendLine($"Предупреждений обхода: {report.Warnings.Count:N0}");
+                summary.AppendLine();
+                summary.AppendLine("Сырые первые строки camera.txt / task_info.txt / precisionCoefficient.txt / posFile*.txt сохранены в JSON, чтобы проверить реальный формат без догадок.");
+                summary.AppendLine("Это подготовительный паспорт, не запуск COLMAP и не реконструкция.");
+                summary.AppendLine($"Отчёт: {dialog.FileName}");
+                TxtInventory.Text = summary.ToString();
+                TxtScanStatus.Text = report.Tasks.Count == 0
+                    ? "Папки ImageTask не обнаружены. Проверьте выбранный корень."
+                    : $"Паспорт ModelCapture сохранён. Найдено задач: {report.Tasks.Count}; фото: {report.TotalImageFiles}.";
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Не удалось сформировать паспорт ModelCapture: " + ex.Message;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnInspectImageTask.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnPrepareModelCapture.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
         private async void BtnInspectImageTask_Click(object sender, RoutedEventArgs e)
         {
             if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
