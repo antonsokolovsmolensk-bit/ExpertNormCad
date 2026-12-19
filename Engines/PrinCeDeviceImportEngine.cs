@@ -117,10 +117,7 @@ namespace ExpertNormCAD.Engines
                 _lastImportedSources = result.Sources.Count;
             }
         }
-        private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
-        { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".mp4", ".mov", ".avi",
-          ".hcn", ".obs", ".nav", ".pos", ".dat", ".jps", ".ubx", ".rinex", ".txt",
-          ".csv", ".xml", ".json", ".bin" };
+
 
         public static PrinCeDeviceScanResult ScanConnectedStorage(CancellationToken token = default)
         {
@@ -178,7 +175,7 @@ namespace ExpertNormCAD.Engines
 
         private static void CountFiles(string root, PrinCeDeviceScanResult result, CancellationToken token)
         {
-            foreach (string file in EnumerateFiles(root, token))
+            foreach (string file in EnumerateFiles(root, token, message => result.Warnings.Add(message)))
             {
                 try { var i = new FileInfo(file); result.CandidateFiles++; result.CandidateBytes += i.Length; }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
@@ -186,18 +183,58 @@ namespace ExpertNormCAD.Engines
             }
         }
 
-        private static IEnumerable<string> EnumerateFiles(string root, CancellationToken token)
+        private static IEnumerable<string> EnumerateFiles(
+            string root, CancellationToken token, Action<string>? warning = null)
         {
-            var pending = new Stack<string>(); pending.Push(root);
+            var pending = new Stack<string>();
+            pending.Push(root);
             while (pending.Count > 0)
             {
                 token.ThrowIfCancellationRequested();
-                string dir = pending.Pop();
-                string[] dirs, files;
-                try { dirs = Directory.GetDirectories(dir); files = Directory.GetFiles(dir); }
-                catch { continue; }
-                foreach (string d in dirs) pending.Push(d);
-                foreach (string f in files) if (Extensions.Contains(Path.GetExtension(f))) yield return f;
+                string directory = pending.Pop();
+                string[] directories;
+                string[] files;
+                try { directories = Directory.GetDirectories(directory); }
+                catch (Exception ex)
+                {
+                    warning?.Invoke(directory + ": " + ex.GetType().Name + ": " + ex.Message);
+                    directories = Array.Empty<string>();
+                }
+                try { files = Directory.GetFiles(directory); }
+                catch (Exception ex)
+                {
+                    warning?.Invoke(directory + ": " + ex.GetType().Name + ": " + ex.Message);
+                    files = Array.Empty<string>();
+                }
+
+                foreach (string childDirectory in directories)
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if ((File.GetAttributes(childDirectory) & FileAttributes.ReparsePoint) == 0)
+                            pending.Push(childDirectory);
+                    }
+                    catch (Exception ex)
+                    {
+                        warning?.Invoke(childDirectory + ": " + ex.GetType().Name + ": " + ex.Message);
+                    }
+                }
+
+                foreach (string file in files)
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                            continue;
+                        yield return file;
+                    }
+                    catch (Exception ex)
+                    {
+                        warning?.Invoke(file + ": " + ex.GetType().Name + ": " + ex.Message);
+                    }
+                }
             }
         }
 
@@ -208,11 +245,18 @@ namespace ExpertNormCAD.Engines
         {
             if (scan == null) throw new ArgumentNullException(nameof(scan));
             Directory.CreateDirectory(projectDataRoot);
-            var roots = scan.ReceiverRoots.SelectMany(r => new[] { r })
-                .Concat(scan.LandStarProjectRoots).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var files = roots.SelectMany(r => EnumerateFiles(r, token).Select(f => (Root:r, File:f))).ToList();
+            var roots = scan.ReceiverRoots.Concat(scan.LandStarProjectRoots)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var result = new PrinCeDeviceImportResult();
-            SessionBlackBoxLogger.LogStep("PrinCeDeviceImport", "Начато копирование данных с выбранных устройств",
+            var files = new List<(string Root, string File)>();
+            foreach (string root in roots)
+            {
+                token.ThrowIfCancellationRequested();
+                files.AddRange(EnumerateFiles(root, token, message => result.Errors.Add(message))
+                    .Select(file => (Root: root, File: file)));
+            }
+
+            SessionBlackBoxLogger.LogStep("PrinCeDeviceImport", "Начато копирование всех файлов с выбранных устройств",
                 metrics: new Dictionary<string, string>
                 {
                     ["Источников"] = roots.Count.ToString(),
@@ -222,6 +266,7 @@ namespace ExpertNormCAD.Engines
             foreach (var item in files)
             {
                 token.ThrowIfCancellationRequested();
+                string? temp = null;
                 try
                 {
                     bool receiver = scan.ReceiverRoots.Any(r => item.Root.Equals(r, StringComparison.OrdinalIgnoreCase));
@@ -229,36 +274,82 @@ namespace ExpertNormCAD.Engines
                     string relative = Path.GetRelativePath(item.Root, item.File);
                     string target = Path.Combine(projectDataRoot, category, SafeName(Path.GetFileName(item.Root)), relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    var src = new FileInfo(item.File);
+
+                    var sourceInfo = new FileInfo(item.File);
+                    string sourceHash = await Hash(item.File, token);
                     bool same = false;
                     if (File.Exists(target))
                     {
-                        var dst = new FileInfo(target);
-                        same = dst.Length == src.Length && dst.LastWriteTimeUtc == src.LastWriteTimeUtc &&
-                            await Hash(item.File, token) == await Hash(target, token);
+                        var targetInfo = new FileInfo(target);
+                        same = targetInfo.Length == sourceInfo.Length &&
+                            string.Equals(await Hash(target, token), sourceHash, StringComparison.OrdinalIgnoreCase);
+                        if (!same)
+                        {
+                            target = await ResolveVersionedTargetAsync(target, sourceHash, token);
+                            if (File.Exists(target))
+                                same = string.Equals(await Hash(target, token), sourceHash, StringComparison.OrdinalIgnoreCase);
+                        }
                     }
-                    if (same) result.Unchanged++;
+
+                    if (same)
+                    {
+                        result.Unchanged++;
+                    }
                     else
                     {
-                        string temp = target + ".importing";
-                        await using (var input = new FileStream(item.File, FileMode.Open, FileAccess.Read, FileShare.Read, 1024*1024, true))
-                        await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 1024*1024, true))
-                            await input.CopyToAsync(output, 1024*1024, token);
-                        File.Move(temp, target, true);
-                        File.SetLastWriteTimeUtc(target, src.LastWriteTimeUtc);
-                        result.Copied++; result.CopiedBytes += src.Length;
+                        temp = target + ".expertNormCAD-" + Guid.NewGuid().ToString("N") + ".partial";
+                        await using (var input = new FileStream(item.File, FileMode.Open, FileAccess.Read,
+                            FileShare.Read, 1024 * 1024, true))
+                        await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write,
+                            FileShare.None, 1024 * 1024, true))
+                        {
+                            await input.CopyToAsync(output, 1024 * 1024, token);
+                            await output.FlushAsync(token);
+                            output.Flush(true);
+                        }
+
+                        var copiedInfo = new FileInfo(temp);
+                        string copiedHash = await Hash(temp, token);
+                        if (copiedInfo.Length != sourceInfo.Length ||
+                            !string.Equals(copiedHash, sourceHash, StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("Размер или SHA-256 копии не совпал с исходным файлом; копия не опубликована.");
+
+                        File.Move(temp, target, overwrite: false);
+                        temp = null;
+                        File.SetLastWriteTimeUtc(target, sourceInfo.LastWriteTimeUtc);
+                        result.Copied++;
+                        result.CopiedBytes += sourceInfo.Length;
                     }
+
                     var copied = new FileInfo(target);
-                    result.Sources.Add(new LoadedSourceFile {
-                        FilePath=target, FileName=Path.GetFileName(target), FormatType=Format(item.File),
-                        DetectedDiscipline="GNSS / фотограмметрия", LoadedAt=DateTime.Now,
-                        Summary="Копия с PrinCe i30VR / LandStar 8; исходник на устройстве не изменён.",
-                        IsIncluded=true, FileSizeBytes=copied.Length, LastWriteTimeUtc=copied.LastWriteTimeUtc
+                    result.Sources.Add(new LoadedSourceFile
+                    {
+                        FilePath = target,
+                        FileName = Path.GetFileName(target),
+                        FormatType = Format(item.File),
+                        DetectedDiscipline = "GNSS / фотограмметрия",
+                        LoadedAt = DateTime.Now,
+                        Summary = "Полная копия файла с PrinCe i30VR / LandStar 8; исходник на устройстве не изменён.",
+                        IsIncluded = true,
+                        FileSizeBytes = copied.Length,
+                        LastWriteTimeUtc = copied.LastWriteTimeUtc
                     });
                 }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                catch (OperationCanceledException)
                 {
-                    result.Errors.Add(item.File + ": " + ex.Message);
+                    if (temp != null && File.Exists(temp))
+                    {
+                        try { File.Delete(temp); } catch { }
+                    }
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    if (temp != null && File.Exists(temp))
+                    {
+                        try { File.Delete(temp); } catch { }
+                    }
+                    result.Errors.Add(item.File + ": " + ex.GetType().Name + ": " + ex.Message);
                     SessionBlackBoxLogger.LogWarning("PrinCeDeviceImport",
                         "Не удалось скопировать один из файлов устройства",
                         new Dictionary<string, string>
@@ -270,7 +361,7 @@ namespace ExpertNormCAD.Engines
                 progress?.Report((++done, files.Count, item.File));
             }
             RecordImportDiagnostics(result);
-            SessionBlackBoxLogger.LogStep("PrinCeDeviceImport", "Копирование данных с устройств завершено",
+            SessionBlackBoxLogger.LogStep("PrinCeDeviceImport", "Копирование всех файлов с устройств завершено",
                 metrics: new Dictionary<string, string>
                 {
                     ["Файлов_проверено"] = files.Count.ToString(),
@@ -281,6 +372,30 @@ namespace ExpertNormCAD.Engines
                     ["Скопировано_байт"] = result.CopiedBytes.ToString()
                 });
             return result;
+        }
+
+        private static async Task<string> ResolveVersionedTargetAsync(string target, string sourceHash, CancellationToken token)
+        {
+            string directory = Path.GetDirectoryName(target)!;
+            string name = Path.GetFileNameWithoutExtension(target);
+            string extension = Path.GetExtension(target);
+            string suffix = ".source-" + sourceHash[..12];
+            string candidate = Path.Combine(directory, name + suffix + extension);
+            if (!File.Exists(candidate) ||
+                string.Equals(await Hash(candidate, token), sourceHash, StringComparison.OrdinalIgnoreCase))
+                return candidate;
+
+            int index = 2;
+            do
+            {
+                candidate = Path.Combine(directory, name + suffix + "-" + index.ToString("D2") + extension);
+                if (!File.Exists(candidate) ||
+                    string.Equals(await Hash(candidate, token), sourceHash, StringComparison.OrdinalIgnoreCase))
+                    return candidate;
+                index++;
+            } while (index < 1000);
+
+            throw new IOException("Не удалось подобрать свободное имя для сохранения новой версии файла без перезаписи.");
         }
 
         private static async Task<string> Hash(string path, CancellationToken token)
