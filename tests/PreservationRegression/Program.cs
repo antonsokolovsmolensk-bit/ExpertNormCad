@@ -728,6 +728,41 @@ Require(invalidPosFile.Records.Count == 1 &&
         invalidPosFile.Records[0].RawValues["Latitude"] == "not-a-number" &&
         invalidPosFile.Warnings.Count > 0,
     "posFile parser did not preserve malformed numeric source data as unknown with a warning.");
+
+var realHceCompactPosFile = FieldPosFileParser.Parse(
+    "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\\n" +
+    "IMG0000.jpg,42.998128674635645,131.90066063129967,42.280641483908866,-165.3402349885111,-81.58607772936033,-179.22335057350804,0,2449,530696.0,530696.0,0.9707504,0.0019833,0.2400836,-0.2372183,-0.1463072,0.9603756,0.0370307,-0.9892368,-0.1415574,4,0.6253447071198494,0.0,0.0,0.0,0.0,0.0,0.0,2026-12-19 03:24:40\\n");
+Require(realHceCompactPosFile.Errors.Count == 0 && realHceCompactPosFile.Records.Count == 1,
+    "Real HCE600 compact-header posFile row was not read.");
+var realHcePose = realHceCompactPosFile.Records[0];
+Require(realHcePose.ImageName == "IMG0000.jpg" &&
+        Math.Abs(realHcePose.Latitude!.Value - 42.998128674635645) < 1e-12 &&
+        Math.Abs(realHcePose.Longitude!.Value - 131.90066063129967) < 1e-12 &&
+        Math.Abs(realHcePose.Altitude!.Value - 42.280641483908866) < 1e-9,
+    "HCE600 abbreviated Lat/Lon/Alt aliases were not mapped to the geographic pose.");
+Require(realHcePose.FS == "0" && realHcePose.GPSWeek == 2449 &&
+        realHcePose.ImgGPSTime == "530696.0" && realHcePose.IMUGPSTime == "530696.0" &&
+        realHcePose.RotationMatrix?.Split(',').Length == 9 &&
+        realHcePose.SolutionStatus == "4" &&
+        Math.Abs(realHcePose.Accuracy!.Value - 0.6253447071198494) < 1e-12 &&
+        realHcePose.CaptureTimestampRaw == "2026-12-19 03:24:40" &&
+        realHcePose.ExtraValues.Count == 22 &&
+        realHcePose.RawValues["GPSWeek"] == "2449",
+    "HCE600's 22 trailing GNSS/IMU, matrix, quality and timestamp fields were not mapped losslessly.");
+Require(!realHceCompactPosFile.Warnings.Any(x => x.Contains("отсутствует столбец Latitude", StringComparison.Ordinal)),
+    "HCE600 Lat alias incorrectly triggered a missing Latitude warning.");
+
+var realHceLocalPose = FieldPosNeFileParser.Parse(
+    "##ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\\n" +
+    "IMG0000.jpg,346657.9177310975,1396460.5791166266,15.63065734858791,-165.3402349885111,-81.58607772936033,-179.22335057350804\\n");
+Require(realHceLocalPose.Errors.Count == 0 && realHceLocalPose.Records.Count == 1 &&
+        realHceLocalPose.Records[0].ImageName == "IMG0000.jpg" &&
+        Math.Abs(realHceLocalPose.Records[0].Northing!.Value - 346657.9177310975) < 1e-9 &&
+        Math.Abs(realHceLocalPose.Records[0].Easting!.Value - 1396460.5791166266) < 1e-9 &&
+        Math.Abs(realHceLocalPose.Records[0].Elevation!.Value - 15.63065734858791) < 1e-9,
+    "HCE600 posFile_NE local Northing/Easting/Elevation fields were not parsed separately from WGS84.");
+Console.WriteLine("PASS: real HCE600 compact posFile and local posFile_NE layouts are parsed without conflating coordinate systems.");
+
 Console.WriteLine("PASS: i30VR posFile parser is header-driven, delimiter-aware and preserves raw fields without geodetic assumptions.");
 
 
