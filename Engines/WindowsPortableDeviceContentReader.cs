@@ -478,7 +478,7 @@ public static class WindowsPortableDeviceContentReader
         [PreserveSig] int EnumObjects(uint flags, [MarshalAs(UnmanagedType.LPWStr)] string parentObjectId,
             IntPtr filter, out IEnumPortableDeviceObjectIDs enumerator);
         [PreserveSig] int Properties(out IPortableDeviceProperties properties);
-        [PreserveSig] int Transfer(out IntPtr resources);
+        [PreserveSig] int Transfer(out IPortableDeviceResources resources);
         [PreserveSig] int CreateObjectWithPropertiesOnly(IntPtr values, out IntPtr objectId);
         [PreserveSig] int CreateObjectWithPropertiesAndData(IntPtr values, out IStream stream,
             ref uint optimalBufferSize, out IntPtr cookie);
