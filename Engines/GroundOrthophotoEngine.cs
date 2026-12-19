@@ -32,6 +32,7 @@ namespace ExpertNormCAD.Engines
         }
 
         public static List<OrthophotoLayer> BakedGoProOrthophotos { get; } = new();
+        public static List<(double E, double N)> LastSphericalSparseMapPoints { get; } = new();
         public static List<(double E, double N, double Z, uint ColorBgra)> LastDense3DPoints { get; } = new();
         private static volatile bool _cancelRequested;
         private static Process? _activeProcess;
@@ -89,6 +90,7 @@ namespace ExpertNormCAD.Engines
             GoProReconstructionMode reconstructionMode = GoProReconstructionMode.PerspectiveRig)
         {
             using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
+            LastSphericalSparseMapPoints.Clear();
             try { _denseCancellation.Cancel(); _denseCancellation.Dispose(); } catch { }
             _denseCancellation = new CancellationTokenSource();
             _cancelRequested = false;
@@ -184,6 +186,7 @@ namespace ExpertNormCAD.Engines
                         FilePath = f,
                         FileName = Path.GetFileName(f),
                         CapturedAtUtc = existingPano.CapturedAtUtc,
+                        AltitudeM = existingPano.AltitudeM,
                         MskE = existingPano.MskE - shiftE,
                         MskN = existingPano.MskN - shiftN,
                         PoseHeadingDeg = existingPano.PoseHeadingDeg,
@@ -201,6 +204,7 @@ namespace ExpertNormCAD.Engines
                         FilePath = f,
                         FileName = Path.GetFileName(f),
                         CapturedAtUtc = loadedItem.CapturedAt,
+                        AltitudeM = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(f, GroundMediaEngine.Tracks)?.AltitudeM ?? 0.0,
                         MskE = loadedItem.MskX,
                         MskN = loadedItem.MskY,
                         PoseHeadingDeg = loadedItem.HeadingDeg,
@@ -967,7 +971,8 @@ namespace ExpertNormCAD.Engines
                         FileName = imageName,
                         MskE = frame.MskE + shiftE,
                         MskN = frame.MskN + shiftN,
-                        Alt = 2.15,
+                        // Use the source image/track altitude. A fixed camera-height constant is not a geodetic camera position.
+                        Alt = frame.AltitudeM,
                         YawDeg = frame.PoseHeadingDeg,
                         IsPanoSlice = false
                     };
@@ -1031,17 +1036,25 @@ namespace ExpertNormCAD.Engines
                 var refLines = new List<string>();
                 foreach (DictionaryEntry entry in priors)
                 {
-                    if (entry.Value is GroundCamMeta meta)
+                    if (entry.Value is GroundCamMeta meta && double.IsFinite(meta.Alt) && meta.Alt > 0.1 && meta.Alt < 10000.0)
                         refLines.Add($"{meta.FileName} {meta.MskE.ToString(CultureInfo.InvariantCulture)} {meta.MskN.ToString(CultureInfo.InvariantCulture)} {meta.Alt.ToString(CultureInfo.InvariantCulture)}");
                 }
                 File.WriteAllLines(refPath, refLines, Encoding.ASCII);
 
                 string alignedDir = Path.Combine(workDir, "sparse_aligned");
                 Directory.CreateDirectory(alignedDir);
-                var align = RunProcessSync(exePath,
-                    $"model_aligner --input_path \"{modelDir}\" --output_path \"{alignedDir}\" " +
-                    $"--ref_images_path \"{refPath}\" --ref_is_gps 0 --alignment_type custom --robust_alignment_max_error 4.0");
-                bool aligned = align.Ok && File.Exists(Path.Combine(alignedDir, "images.bin"));
+                bool aligned = false;
+                string alignmentLog = "Недостаточно достоверных высотных координат: для 3D-посадки нужно не менее трёх кадров с GPS altitude.";
+                if (refLines.Count >= 3)
+                {
+                    var align = RunProcessSync(exePath,
+                        $"model_aligner --input_path \"{modelDir}\" --output_path \"{alignedDir}\" " +
+                        $"--ref_images_path \"{refPath}\" --ref_is_gps 0 --alignment_type custom --alignment_max_error 4.0");
+                    aligned = align.Ok && File.Exists(Path.Combine(alignedDir, "images.bin"));
+                    alignmentLog = align.Log;
+                }
+                if (!aligned)
+                    SessionBlackBoxLogger.LogWarning("GoPro", "Spherical model_aligner: геопривязка не подтверждена. " + alignmentLog);
                 string finalModel = aligned ? alignedDir : modelDir;
 
                 string exportDir = Path.Combine(workDir, "sparse_txt");
@@ -1062,8 +1075,27 @@ namespace ExpertNormCAD.Engines
                 }
                 int sparsePoints = File.ReadLines(Path.Combine(exportDir, "points3D.txt"))
                     .Count(line => !string.IsNullOrWhiteSpace(line) && !line.TrimStart().StartsWith("#", StringComparison.Ordinal));
+                int mapPointsLoaded = 0;
+                if (aligned)
+                {
+                    foreach (string pointLine in File.ReadLines(Path.Combine(exportDir, "points3D.txt")))
+                    {
+                        string value = pointLine.Trim();
+                        if (value.Length == 0 || value.StartsWith("#", StringComparison.Ordinal)) continue;
+                        string[] fields = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (fields.Length < 7 ||
+                            !double.TryParse(fields[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double east) ||
+                            !double.TryParse(fields[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double north) ||
+                            !double.TryParse(fields[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double height) ||
+                            !double.IsFinite(east) || !double.IsFinite(north) || !double.IsFinite(height)) continue;
+                        LastSphericalSparseMapPoints.Add((east, north));
+                    }
+                    mapPointsLoaded = LastSphericalSparseMapPoints.Count;
+                    if (mapPointsLoaded == 0)
+                        SessionBlackBoxLogger.LogWarning("GoPro", "Геопривязанная sparse-модель создана, но точки не удалось прочитать для 2D-слоя.");
+                }
                 string summary = $"COLMAP 4.1.1 EQUIRECTANGULAR: зарегистрировано {registeredImages}/{copiedNames.Count} панорам; sparse-точек {sparsePoints:N0}; " +
-                    $"GNSS priors {priorCount}/{copiedNames.Count}; геопривязка {(aligned ? "подтверждена model_aligner" : "не подтверждена")}. " +
+                    $"GNSS priors {priorCount}/{copiedNames.Count}; геопривязка {(aligned ? "подтверждена model_aligner" : "не подтверждена")}; точек карты {mapPointsLoaded:N0}. " +
                     $"Модель: {finalModel}";
                 SessionBlackBoxLogger.Log("GoPro", summary,
                     new Dictionary<string, string>
@@ -1080,7 +1112,9 @@ namespace ExpertNormCAD.Engines
                 if (!qualityOk)
                     return (false, summary + " Качество ниже минимального порога эксперимента (не менее 25% панорам и 50 3D-точек).");
 
-                return (true, summary + ". Плотная MVS и ортофотоплан пока не строились: текущие рендерер и OpenMVS требуют отдельной адаптации для сферической модели.");
+                return (true, summary + (aligned && mapPointsLoaded > 0
+                    ? ". Разреженные точки выведены в отдельный переключаемый 2D-слой карты. Это не плотная поверхность и не ортофотоплан."
+                    : ". Локальная sparse-модель сохранена, но в карту не выведена, потому что геопривязка не подтверждена. Плотная MVS и ортофотоплан для сферической проекции пока не реализованы."));
             }
             catch (Exception ex)
             {

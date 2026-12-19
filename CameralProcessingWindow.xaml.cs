@@ -939,6 +939,12 @@ namespace ExpertNormCAD
                     explicitFolderSelection,
                     reconstructionMode));
 
+                if (GroundOrthophotoEngine.LastSphericalSparseMapPoints.Count > 0)
+                {
+                    ChkShowSphericalSparse.IsChecked = true;
+                    CameralCanvas?.InvalidateVisual();
+                }
+
                 if (res.Success)
                 {
                     CameralCanvas?.InvalidateVisual();
@@ -946,10 +952,15 @@ namespace ExpertNormCAD
                 }
 
                 TxtCameralStatus.Text = res.Success
-                    ? "COLMAP завершён: ортофотоплан подготовлен."
-                    : "COLMAP завершён без готового результата.";
+                    ? reconstructionMode == GroundOrthophotoEngine.GoProReconstructionMode.SphericalNative
+                        ? $"Сферическая sparse-модель готова: {GroundOrthophotoEngine.LastSphericalSparseMapPoints.Count:N0} точек для карты."
+                        : "COLMAP завершён: результат подготовлен."
+                    : "COLMAP завершён без полного результата.";
+                string resultTitle = reconstructionMode == GroundOrthophotoEngine.GoProReconstructionMode.SphericalNative
+                    ? "COLMAP — сферическая sparse-модель"
+                    : "COLMAP + плотная модель";
                 MessageBox.Show(res.Message,
-                    res.Success ? "COLMAP + плотная модель — готово" : "COLMAP + плотная модель — результат",
+                    resultTitle,
                     MessageBoxButton.OK,
                     res.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
@@ -1844,6 +1855,23 @@ namespace ExpertNormCAD
                     sampleGroundZ: (_, _) => 0.0,
                     baseElevationZ: 0.0,
                     worldToScreen: (wx, wy, _) => worldToScreen(wx, wy));
+            }
+
+            // Разреженные точки нативной сферической модели: только после подтверждённой посадки в МСК-25.
+            if (ChkShowSphericalSparse?.IsChecked == true && GroundOrthophotoEngine.LastSphericalSparseMapPoints.Count > 0)
+            {
+                using var sparsePaint = new SKPaint
+                {
+                    Color = new SKColor(34, 211, 238, 190),
+                    Style = SKPaintStyle.Fill,
+                    IsAntialias = true
+                };
+                float radius = (float)Math.Clamp(_zoom * 1.15, 0.8, 2.2);
+                foreach (var point in GroundOrthophotoEngine.LastSphericalSparseMapPoints)
+                {
+                    var screen = worldToScreen(point.E, point.N);
+                    canvas.DrawCircle(screen.SX, screen.SY, radius, sparsePaint);
+                }
             }
 
             // Always show the committed download boundary; while drawing, show a live preview rectangle.

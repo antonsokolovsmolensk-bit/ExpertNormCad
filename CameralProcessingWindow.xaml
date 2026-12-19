@@ -246,6 +246,7 @@
                                 </Button.ContextMenu>
                             </Button>
                             <CheckBox x:Name="ChkShowPhotoMesh" Content="Фото 360°/БПЛА" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                            <CheckBox x:Name="ChkShowSphericalSparse" Content="Sparse-точки GoPro 360°" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#67E8F9" VerticalAlignment="Center" Margin="8,0,0,2" ToolTip="Показывать/скрывать разреженные 3D-точки нативной сферической реконструкции. Слой появляется только после подтверждённой геопривязки; это не плотное облако и не ортофотоплан."/>
                             <!-- Скрытые кнопки: на них ссылаются методы вставки новых кнопок и панель -->
                             <Button x:Name="BtnCamMovePoint" Content="🧲 Двигать точку" Click="BtnCamMovePoint_Click" Visibility="Collapsed"/>
                             <Button x:Name="BtnCamMoveBatch" Content="🧲 Весь трек" Click="BtnCamMoveBatch_Click" Visibility="Collapsed"/>
