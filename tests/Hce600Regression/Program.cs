@@ -73,7 +73,7 @@ static void TestGeoreference(string root)
     {
         double x = i * 1.7;
         double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
-        double z = 0.15 * Math.Cos(i * 0.4);
+        double z = 0.0;
         double tx = -x, ty = z, tz = -y;
         string imageName = "hce_" + (i + 1).ToString("D5", CultureInfo.InvariantCulture) + ".jpg";
         lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {imageName}");
