@@ -1,0 +1,102 @@
+using System.Globalization;
+using ExpertNormCAD.Core;
+using OpenCvSharp;
+
+static void Require(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException(message);
+}
+
+string root = Path.Combine(Path.GetTempPath(), "Hce600Regression_" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+try
+{
+    TestPhotoFilter(root);
+    TestGeoreference(root);
+    Console.WriteLine("HCE600 photo filter and EN georeference regression: PASS");
+}
+finally
+{
+    try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestPhotoFilter(string root)
+{
+    string task = Path.Combine(root, "filter");
+    Directory.CreateDirectory(task);
+    string[] names = { "same-a.jpg", "same-b.jpg", "different-near.jpg", "far-duplicate.jpg" };
+    for (int i = 0; i < names.Length; i++)
+    {
+        using var image = new Mat(180, 240, MatType.CV_8UC3);
+        for (int y = 0; y < image.Rows; y++)
+            for (int x = 0; x < image.Cols; x++)
+            {
+                Vec3b pixel = i == 2
+                    ? new Vec3b((byte)((x * 7 + y * 3) % 255), (byte)((x * 2 + y * 11) % 255), (byte)((x * 13 + y) % 255))
+                    : new Vec3b((byte)((x + y) % 255), (byte)((x * 2 + y) % 255), (byte)((x + y * 3) % 255));
+                image.Set(y, x, pixel);
+            }
+        Cv2.ImWrite(Path.Combine(task, names[i]), image);
+    }
+    string sidecar = "ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\n" +
+        "same-a.jpg,357000.00,140000.00,10,0,0,0\n" +
+        "same-b.jpg,357000.10,140000.10,10,0,0,0\n" +
+        "different-near.jpg,357000.20,140000.20,10,0,0,0\n" +
+        "far-duplicate.jpg,357010.00,140010.00,10,0,0,0\n";
+    File.WriteAllText(Path.Combine(task, "posFile_NE.txt"), sidecar);
+    string[] images = names.Select(n => Path.Combine(task, n)).ToArray();
+    string report = Path.Combine(root, "filter-report.csv");
+    var result = Hce600PhotoPreFilter.Filter(task, images, report);
+    Require(result.InputCount == 4, "Filter input count mismatch.");
+    Require(result.ExcludedCount == 1, "Expected exactly one near-identical frame to be excluded.");
+    Require(result.SelectedImages.Any(p => p.EndsWith("different-near.jpg", StringComparison.OrdinalIgnoreCase)),
+        "A visually different nearby frame must be retained.");
+    Require(result.SelectedImages.Any(p => p.EndsWith("far-duplicate.jpg", StringComparison.OrdinalIgnoreCase)),
+        "A spatially distant frame must be retained.");
+    Require(result.ElapsedMilliseconds >= 0 && File.Exists(report), "Filter timing/report missing.");
+}
+
+static void TestGeoreference(string root)
+{
+    string task = Path.Combine(root, "geo");
+    Directory.CreateDirectory(task);
+    string imagesTxt = Path.Combine(root, "images.txt");
+    string densePly = Path.Combine(root, "dense.ply");
+    string outputPly = Path.Combine(root, "geo.ply");
+    string report = Path.Combine(root, "geo-report.csv");
+    const double q = 0.7071067811865476;
+    const double scale = 2.4;
+    const double angle = 0.37;
+    var lines = new List<string>();
+    var poses = new List<string> { "ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw" };
+    for (int i = 0; i < 12; i++)
+    {
+        double x = i * 1.7;
+        double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
+        double z = 0.15 * Math.Cos(i * 0.4);
+        double tx = -x, ty = z, tz = -y;
+        string imageName = "hce_" + (i + 1).ToString("D5", CultureInfo.InvariantCulture) + ".jpg";
+        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {imageName}");
+        lines.Add("");
+        double east = 140000 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
+        double north = 357000 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
+        poses.Add($"{imageName},{north.ToString("R", CultureInfo.InvariantCulture)},{east.ToString("R", CultureInfo.InvariantCulture)},10,0,0,0");
+    }
+    File.WriteAllLines(imagesTxt, lines);
+    File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), poses);
+    File.WriteAllText(densePly, "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n2 3 1\n");
+    string[] sources = Enumerable.Range(1, 12).Select(i => Path.Combine(task, "source_" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg")).ToArray();
+    var result = Hce600ColmapGeoreference.TryGeoreferenceBlock(imagesTxt, sources, task, densePly, outputPly, report);
+    Require(result.Success, "Synthetic EN georeference failed: " + result.Message);
+    Require(result.InlierCameraControls == 12, "Synthetic control cameras were not all accepted.");
+    Require(result.RmsResidual < 0.001, "Synthetic transform residual is too large: " + result.RmsResidual);
+    Require(File.Exists(outputPly) && File.Exists(report) && File.Exists(report + ".json"),
+        "Georeference outputs/reports missing.");
+    string[] outputLines = File.ReadAllLines(outputPly);
+    int end = Array.IndexOf(outputLines, "end_header");
+    Require(end >= 0 && outputLines.Length > end + 1, "Transformed PLY is malformed.");
+    string[] xyz = outputLines[end + 1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    Require(double.Parse(xyz[0], CultureInfo.InvariantCulture) > 139000 &&
+            double.Parse(xyz[1], CultureInfo.InvariantCulture) > 356000,
+        "PLY vertices were not transformed into the expected local EN range.");
+}

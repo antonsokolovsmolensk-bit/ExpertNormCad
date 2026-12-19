@@ -55,7 +55,8 @@ public static class Hce600ColmapGeoreference
                 string sourceName = Path.GetFileName(sourcePath);
                 if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1 ||
                     !poseGroups.TryGetValue(sourceName, out var pose) || pose is null ||
-                    !pose.Easting.HasValue || !pose.Northing.HasValue) continue;
+                    !pose.Easting.HasValue || !pose.Northing.HasValue ||
+                    !HasExpectedLocalPrefix(pose.Easting.Value, "14") || !HasExpectedLocalPrefix(pose.Northing.Value, "35")) continue;
                 pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value));
             }
 
@@ -91,7 +92,7 @@ public static class Hce600ColmapGeoreference
             {
                 var residuals = inliers.Select(p => (Pair: p, Residual: Residual(p, fit, centroid, axisU, axisV))).ToList();
                 double median = Median(residuals.Select(x => x.Residual).ToArray());
-                double threshold = Math.Max(0.50, median * 3.0);
+                double threshold = Math.Max(0.25, median * 3.0);
                 var next = residuals.Where(x => x.Residual <= threshold).Select(x => x.Pair).ToList();
                 if (next.Count < 6 || next.Count == inliers.Count) break;
                 inliers = next;
@@ -101,7 +102,7 @@ public static class Hce600ColmapGeoreference
             var finalResiduals = inliers.Select(p => Residual(p, fit, centroid, axisU, axisV)).ToArray();
             double rms = Math.Sqrt(finalResiduals.Average(x => x * x));
             double medianResidual = Median(finalResiduals);
-            if (inliers.Count < 6 || !double.IsFinite(fit.Scale) || fit.Scale <= 0 || rms > 5.0)
+            if (inliers.Count < 6 || !double.IsFinite(fit.Scale) || fit.Scale <= 0 || rms > 1.0)
                 return Fail($"Привязка неустойчива: inliers={inliers.Count}, RMS={rms:F3} ед. E/N, median={medianResidual:F3} ед. E/N. Dense cloud не изменён.");
 
             if (!File.Exists(densePlyPath))
@@ -151,7 +152,7 @@ public static class Hce600ColmapGeoreference
                 !TryDouble(p[3], out double qy) || !TryDouble(p[4], out double qz) ||
                 !TryDouble(p[5], out double tx) || !TryDouble(p[6], out double ty) ||
                 !TryDouble(p[7], out double tz)) continue;
-            string imageName = p[9];
+            string imageName = string.Join(" ", p.Skip(9));
             double norm = Math.Sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
             if (norm < 1e-12) continue;
             qw /= norm; qx /= norm; qy /= norm; qz /= norm;
@@ -171,6 +172,13 @@ public static class Hce600ColmapGeoreference
             if (i + 1 < lines.Length) i++; // skip the following 2D point observations line
         }
         return result;
+    }
+
+    private static bool HasExpectedLocalPrefix(double value, string prefix)
+    {
+        if (!double.IsFinite(value) || value < 0) return false;
+        return Math.Truncate(value).ToString("0", CultureInfo.InvariantCulture)
+            .StartsWith(prefix, StringComparison.Ordinal);
     }
 
     private static Vec3 TransformPoint(Vec3 p, Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit)

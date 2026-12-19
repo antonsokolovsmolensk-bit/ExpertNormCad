@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -11,14 +12,15 @@ namespace ExpertNormCAD.Core;
 
 /// <summary>
 /// Conservative, read-only pre-filter. It removes a frame only when its camera centre
-/// is within one metre of the last retained frame AND a tiny perceptual hash is almost
-/// identical. Missing/ambiguous poses and unreadable images are always retained.
+/// is within one E/N coordinate unit of the last retained frame AND both coarse appearance
+/// hashes are nearly identical. Coordinate-missing and ambiguous frames are retained. Missing/ambiguous poses and unreadable images are always retained.
 /// </summary>
 public static class Hce600PhotoPreFilter
 {
-    public const string AlgorithmVersion = "pose-1-en-unit-ahash8x8-hamming2-v1";
+    public const string AlgorithmVersion = "pose-1-en-unit-ahash8x8-dhash9x8-strict-v2";
     private const double MaxCameraDistanceCoordinateUnits = 1.0;
-    private const int MaxHashDistance = 2;
+    private const int MaxAverageHashDistance = 1;
+    private const int MaxDifferenceHashDistance = 2;
 
     public static Hce600PhotoPreFilterResult Filter(
         string taskDirectory,
@@ -28,6 +30,7 @@ public static class Hce600PhotoPreFilter
         Action<string>? progress = null)
     {
         if (imagePaths is null) throw new ArgumentNullException(nameof(imagePaths));
+        var timer = Stopwatch.StartNew();
         var result = new Hce600PhotoPreFilterResult { InputCount = imagePaths.Count };
         result.SelectedImages.AddRange(imagePaths);
 
@@ -35,6 +38,7 @@ public static class Hce600PhotoPreFilter
         if (!File.Exists(posePath))
         {
             result.Notes.Add("posFile_NE.txt отсутствует: фильтрация по положению не выполнялась; все кадры сохранены.");
+            timer.Stop(); result.ElapsedMilliseconds = timer.ElapsedMilliseconds;
             WriteReport(reportCsvPath, imagePaths, null, null);
             result.ReportPath = reportCsvPath;
             return result;
@@ -45,6 +49,7 @@ public static class Hce600PhotoPreFilter
         catch (Exception ex)
         {
             result.Notes.Add("Не удалось прочитать posFile_NE.txt: " + ex.Message + "; все кадры сохранены.");
+            timer.Stop(); result.ElapsedMilliseconds = timer.ElapsedMilliseconds;
             WriteReport(reportCsvPath, imagePaths, null, null);
             result.ReportPath = reportCsvPath;
             return result;
@@ -61,7 +66,7 @@ public static class Hce600PhotoPreFilter
         var decisions = new Dictionary<string, (string Status, string Reason, double? Distance, string? ComparedTo)>(StringComparer.OrdinalIgnoreCase);
         string? lastKeptPath = null;
         FieldPosNeFileRecord? lastKeptPose = null;
-        ulong? lastKeptHash = null;
+        PerceptualSignature? lastKeptHash = null;
         int examinedCandidates = 0;
         int processedImages = 0;
 
@@ -74,7 +79,8 @@ public static class Hce600PhotoPreFilter
             string fileName = Path.GetFileName(imagePath);
             poseGroups.TryGetValue(fileName, out var pose);
             if (!sourceNameCounts.TryGetValue(fileName, out int sourceNameCount) || sourceNameCount != 1 ||
-                pose is null || !pose.Easting.HasValue || !pose.Northing.HasValue)
+                pose is null || !pose.Easting.HasValue || !pose.Northing.HasValue ||
+                !HasExpectedLocalPrefix(pose.Easting.Value, "14") || !HasExpectedLocalPrefix(pose.Northing.Value, "35"))
             {
                 selected.Add(imagePath);
                 decisions[imagePath] = ("KEEP", "Нет однозначной пары фото/E/N; безопасный пропуск фильтра", null, null);
@@ -92,18 +98,19 @@ public static class Hce600PhotoPreFilter
             if (lastKeptPath is not null && distance.HasValue && distance.Value <= MaxCameraDistanceCoordinateUnits)
             {
                 examinedCandidates++;
-                ulong? currentHash = TryComputeAverageHash(imagePath);
+                PerceptualSignature? currentHash = TryComputeSignature(imagePath);
                 if (currentHash.HasValue)
                 {
-                    lastKeptHash ??= TryComputeAverageHash(lastKeptPath);
+                    lastKeptHash ??= TryComputeSignature(lastKeptPath);
                     if (lastKeptHash.HasValue)
                     {
-                        int hashDistance = BitOperations.PopCount(currentHash.Value ^ lastKeptHash.Value);
-                        if (hashDistance <= MaxHashDistance)
+                        int averageDistance = BitOperations.PopCount(currentHash.Value.AverageHash ^ lastKeptHash.Value.AverageHash);
+                        int differenceDistance = BitOperations.PopCount(currentHash.Value.DifferenceHash ^ lastKeptHash.Value.DifferenceHash);
+                        if (averageDistance <= MaxAverageHashDistance && differenceDistance <= MaxDifferenceHashDistance)
                         {
                             result.ExcludedImages.Add(imagePath);
                             decisions[imagePath] = ("EXCLUDE",
-                                $"Камера смещена на {distance.Value:F3} ед. E/N; perceptual hash отличается на {hashDistance}/64 бит",
+                                $"Смещение {distance.Value:F3} ед. E/N; aHash={averageDistance}/64, dHash={differenceDistance}/64",
                                 distance, lastKeptPath);
                             continue;
                         }
@@ -132,8 +139,10 @@ public static class Hce600PhotoPreFilter
         result.InputCount = imagePaths.Count;
         result.ExcludedCount = result.ExcludedImages.Count;
         result.CandidatePairsCompared = examinedCandidates;
+        timer.Stop();
+        result.ElapsedMilliseconds = timer.ElapsedMilliseconds;
         result.Notes.Add($"Фильтр {AlgorithmVersion}: исключено {result.ExcludedCount} из {result.InputCount}; проверено близких пар {examinedCandidates}.");
-        result.Notes.Add("Направление взгляда не вычисляется из Roll/Pitch/Yaw: их единицы и конвенция для этого набора не подтверждены. Почти одинаковое направление проверяется косвенно по визуальному hash; при сомнении кадр сохраняется.");
+        result.Notes.Add("Roll/Pitch/Yaw не используются: их единицы и конвенция для этого набора не подтверждены. Направление/сцена проверяются консервативно двумя визуальными hash; при сомнении кадр сохраняется.");
 
         WriteReport(reportCsvPath, imagePaths, decisions, poseGroups);
         result.ReportPath = reportCsvPath;
@@ -141,31 +150,45 @@ public static class Hce600PhotoPreFilter
         return result;
     }
 
-    private static ulong? TryComputeAverageHash(string path)
+    private static PerceptualSignature? TryComputeSignature(string path)
     {
         try
         {
             using var gray = Cv2.ImRead(path, ImreadModes.ReducedGrayscale8);
             if (gray.Empty()) return null;
             using var tiny = new Mat();
-            Cv2.Resize(gray, tiny, new Size(8, 8), 0, 0, InterpolationFlags.Area);
+            Cv2.Resize(gray, tiny, new Size(9, 8), 0, 0, InterpolationFlags.Area);
+            var values = new byte[72];
             int sum = 0;
-            var values = new byte[64];
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 9; x++)
+                {
+                    byte value = tiny.At<byte>(y, x);
+                    values[y * 9 + x] = value;
+                    if (x < 8) sum += value;
+                }
+            int average = sum / 64;
+            ulong averageHash = 0, differenceHash = 0;
             for (int y = 0; y < 8; y++)
                 for (int x = 0; x < 8; x++)
                 {
-                    byte value = tiny.At<byte>(y, x);
-                    values[y * 8 + x] = value;
-                    sum += value;
+                    int bit = y * 8 + x;
+                    if (values[y * 9 + x] >= average) averageHash |= 1UL << bit;
+                    if (values[y * 9 + x] > values[y * 9 + x + 1]) differenceHash |= 1UL << bit;
                 }
-            int average = sum / 64;
-            ulong hash = 0;
-            for (int i = 0; i < values.Length; i++)
-                if (values[i] >= average) hash |= 1UL << i;
-            return hash;
+            return new PerceptualSignature(averageHash, differenceHash);
         }
         catch { return null; }
     }
+
+    private static bool HasExpectedLocalPrefix(double value, string prefix)
+    {
+        if (!double.IsFinite(value) || value < 0) return false;
+        return Math.Truncate(value).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            .StartsWith(prefix, StringComparison.Ordinal);
+    }
+
+    private readonly record struct PerceptualSignature(ulong AverageHash, ulong DifferenceHash);
 
     private static void WriteReport(
         string path,
@@ -201,5 +224,6 @@ public sealed class Hce600PhotoPreFilterResult
     public int InputCount { get; set; }
     public int ExcludedCount { get; set; }
     public int CandidatePairsCompared { get; set; }
+    public long ElapsedMilliseconds { get; set; }
     public string ReportPath { get; set; } = string.Empty;
 }

@@ -139,6 +139,12 @@ jobs:
           dotnet run --project tests/PreservationRegression/PreservationRegression.csproj --configuration Release -p:EnablePaddleOcr=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Run HCE600 filter and georeference regression
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Hce600Regression/Hce600Regression.csproj --configuration Release -p:EnablePaddleOcr=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Publish ExpertNormCAD
         shell: pwsh
         run: |
