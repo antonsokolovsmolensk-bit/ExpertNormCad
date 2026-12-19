@@ -870,3 +870,45 @@ finally
         Directory.Delete(receiverImportTemp, recursive: true);
 }
 Console.WriteLine("PASS: i30VR USB import copies every extension, preserves source versions and resumes without overwriting conflicts.");
+
+
+// ImageTask sidecar inspection: parse manufacturer posFile fields, preserve local sidecar columns,
+// and match only exact image filenames while reporting missing references.
+string imageTaskTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_ImageTaskTest_" + Guid.NewGuid().ToString("N"));
+string imageTaskRoot = Path.Combine(imageTaskTemp, "CHCNAV", "Projects", "SurveyA", "ImageTask");
+Directory.CreateDirectory(Path.Combine(imageTaskRoot, "images"));
+File.WriteAllText(Path.Combine(imageTaskRoot, "images", "frame_001.jpg"), "image-one");
+File.WriteAllText(Path.Combine(imageTaskRoot, "images", "frame_002.jpg"), "image-two");
+File.WriteAllText(Path.Combine(imageTaskRoot, "posFile.txt"),
+    "ImgName;Latitude;Longitude;Altitude;Roll;Pitch;Yaw;SolutionStatus;Accuracy\n" +
+    "frame_001.jpg;43.100;131.900;117.9;0;0;90;FIX;0.02\n" +
+    "images/frame_002.jpg;43.200;131.800;118.1;1;2;89;FIX;0.03\n" +
+    "missing.jpg;43.300;131.700;119.1;0;0;88;FIX;0.04\n");
+File.WriteAllText(Path.Combine(imageTaskRoot, "posFile_NE.txt"),
+    "ImgName;LocalE;LocalN;Heading\n" +
+    "frame_001.jpg;500001.25;7000001.50;90.0\n" +
+    "frame_002.jpg;500002.25;7000002.50;89.0\n");
+try
+{
+    var imageTaskInspection = FieldImageTaskInspector.InspectFolder(imageTaskTemp);
+    Require(imageTaskInspection.Files.Count == 2,
+        "ImageTask inspector did not find both posFile sidecars.");
+    var posFile = imageTaskInspection.Files.Single(f => !f.IsLocalCoordinateSidecar);
+    Require(posFile.RecordCount == 3 && posFile.ImageReferences == 3 &&
+            posFile.MatchedImageNames.Count == 2 && posFile.MissingImageNames.Count == 1 &&
+            posFile.RowsWithLatitudeLongitude == 3 && posFile.RowsWithAltitude == 3 &&
+            posFile.RowsWithOrientation == 3,
+        "ImageTask inspector did not parse posFile metadata or match exact image filenames.");
+    var posFileNe = imageTaskInspection.Files.Single(f => f.IsLocalCoordinateSidecar);
+    Require(posFileNe.RecordCount == 2 &&
+            posFileNe.SourceColumns.Contains("LocalE") &&
+            posFileNe.SourceColumns.Contains("LocalN") &&
+            posFileNe.SourceColumns.Contains("Heading"),
+        "ImageTask inspector did not preserve posFile_NE local coordinate and orientation columns.");
+}
+finally
+{
+    if (Directory.Exists(imageTaskTemp))
+        Directory.Delete(imageTaskTemp, recursive: true);
+}
+Console.WriteLine("PASS: ImageTask inspector parses posFile/posFile_NE sidecars and reports exact image links without assigning a CRS.");
