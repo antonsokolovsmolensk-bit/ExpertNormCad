@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 
 namespace ExpertNormCAD.Engines;
@@ -13,7 +12,6 @@ namespace ExpertNormCAD.Engines;
 public static class WindowsPortableDeviceDiscovery
 {
     private static readonly Guid PortableDeviceManagerClassId = new("0AF10CEC-2ECD-4B92-9581-34F6AE0637F3");
-    private static readonly int HResultOk = 0;
 
     public static IReadOnlyList<PortableDeviceDescriptor> Enumerate(CancellationToken cancellationToken = default)
     {
@@ -130,7 +128,8 @@ public static class WindowsPortableDeviceDiscovery
         [PreserveSig] int GetDeviceManufacturer([MarshalAs(UnmanagedType.LPWStr)] string pnpDeviceId,
             IntPtr manufacturer, ref uint characterCount);
         [PreserveSig] int GetDeviceProperty([MarshalAs(UnmanagedType.LPWStr)] string pnpDeviceId,
-            [MarshalAs(UnmanagedType.LPWStr)] string propertyName, IntPtr propertyValue, ref uint characterCount);
+            [MarshalAs(UnmanagedType.LPWStr)] string propertyName, IntPtr propertyValue,
+            ref uint byteCount, ref uint propertyType);
         [PreserveSig] int GetPrivateDevices(IntPtr pPnPDeviceIDs, ref uint pcPnPDeviceIDs);
     }
 }
