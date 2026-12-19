@@ -535,6 +535,51 @@ namespace ExpertNormCAD
         }
 
 
+
+        private async void BtnStitchHceBlocks_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+            {
+                MessageBox.Show(this, "Сначала выберите корневую папку уже выгруженного проекта HCE600.",
+                    "Блочная сшивка HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            var dialog = new OpenFolderDialog
+            {
+                Title = "Выберите папку для результатов блочной сшивки HCE600",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            string output = Path.Combine(dialog.FolderName, "HCE600_Stitch_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            _isAnalyzing = true;
+            BtnChooseFolder.IsEnabled = false; BtnStitchHceBlocks.IsEnabled = false;
+            BtnPrepareModelCapture.IsEnabled = false; BtnAnalyze.IsEnabled = false;
+            TxtScanStatus.Text = "Запускаю блочную сшивку HCE600…";
+            try
+            {
+                var progress = new Progress<string>(message => TxtScanStatus.Text = message);
+                string report = await Hce600BlockStitchEngine.RunAsync(_selectedRoot, output,
+                    blockSize: 200, overlap: 30, threads: 2, CancellationToken.None, progress);
+                TxtInventory.Text = report;
+                TxtScanStatus.Text = "Блочная обработка завершена. Результаты: " + output;
+                MessageBox.Show(this, "Обработка завершена.\n\n" + output,
+                    "HCE600 — блочная сшивка", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Ошибка блочной сшивки HCE600: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Ошибка блочной сшивки HCE600",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                _isAnalyzing = false; BtnChooseFolder.IsEnabled = true; BtnStitchHceBlocks.IsEnabled = true;
+                BtnPrepareModelCapture.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnAnalyze.IsEnabled = BtnPrepareModelCapture.IsEnabled;
+            }
+        }
+
         private async void BtnPrepareModelCapture_Click(object sender, RoutedEventArgs e)
         {
             if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
