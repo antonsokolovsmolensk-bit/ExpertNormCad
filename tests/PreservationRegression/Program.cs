@@ -454,7 +454,7 @@ Console.WriteLine("PASS: spatial scene legacy/new project persistence, point-pho
 var mediaSyncProject = new UnifiedProjectModel();
 var loadedMediaFixture = new FieldMediaItem
 {
-    FilePath = @"C:\\FieldData\\GoPro\\PANO001.jpg",
+    FilePath = @"C:\FieldData\GoPro\PANO001.jpg",
     FileName = "PANO001.jpg",
     MediaType = "GoPro",
     HasCoordinates = true,
@@ -465,7 +465,7 @@ var loadedMediaFixture = new FieldMediaItem
 };
 var loadedPanoramaFixture = new GroundPanoramaFrame
 {
-    FilePath = @"C:\\FieldData\\GoPro\\PANO001.jpg",
+    FilePath = @"C:\FieldData\GoPro\PANO001.jpg",
     FileName = "PANO001.jpg",
     IsEquirectangular360 = true,
     HasCoordinates = true,
