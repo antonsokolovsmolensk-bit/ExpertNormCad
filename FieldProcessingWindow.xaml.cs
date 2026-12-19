@@ -138,11 +138,16 @@ namespace ExpertNormCAD
                 return;
 
             string parent = dialog.FolderName;
-            string folderName = "ExpertNormCAD_FieldExport_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string sourceName = new DirectoryInfo(_selectedRoot).Name;
+            if (string.IsNullOrWhiteSpace(sourceName))
+                sourceName = "Root";
+            string folderName = "ExpertNormCAD_FieldExport_" + sourceName;
             string destination = Path.Combine(parent, folderName);
-            int suffix = 1;
-            while (Directory.Exists(destination) || File.Exists(destination))
-                destination = Path.Combine(parent, folderName + "_" + (suffix++).ToString("D2"));
+            if (File.Exists(destination))
+            {
+                TxtScanStatus.Text = "По выбранному пути уже существует файл с именем папки снимка.";
+                return;
+            }
 
             _isAnalyzing = true;
             _copyCancellation = new CancellationTokenSource();
