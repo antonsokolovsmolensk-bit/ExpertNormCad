@@ -43,9 +43,11 @@ namespace ExpertNormCAD.Core
             ValidateThresholds(settings);
             var plan = Classify(planAccuracyM, settings.PlanGreenMaxCm, settings.PlanYellowMaxCm);
             var height = Classify(heightAccuracyM, settings.HeightGreenMaxCm, settings.HeightYellowMaxCm);
-            var overall = plan == PointAccuracyBand.Unknown || height == PointAccuracyBand.Unknown
-                ? PointAccuracyBand.Unknown
-                : (PointAccuracyBand)Math.Max((int)plan, (int)height);
+            var overall = plan == PointAccuracyBand.Red || height == PointAccuracyBand.Red
+                ? PointAccuracyBand.Red
+                : plan == PointAccuracyBand.Unknown || height == PointAccuracyBand.Unknown
+                    ? PointAccuracyBand.Unknown
+                    : (PointAccuracyBand)Math.Max((int)plan, (int)height);
             return new SpatialPointAccuracyAssessment
             {
                 PlanBand = plan,
