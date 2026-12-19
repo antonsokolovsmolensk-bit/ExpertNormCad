@@ -584,3 +584,43 @@ Require(SpatialSceneValidator.Validate(trajectoryProject.SpatialScene).Count == 
     "A valid loaded GNSS trajectory failed scene validation.");
 
 Console.WriteLine("PASS: existing GNSS video tracks persist as timestamped trajectories without inventing vertical datum.");
+
+
+// GNSS base-station styling regression: identity colors are stable and independent
+// from the shared plan/height accuracy thresholds.
+var stationStyleScene = new SpatialReconstructionScene();
+var stationA = SpatialBaseStationStyleEngine.GetOrCreate(stationStyleScene, "BASE-01", "База 01");
+var stationB = SpatialBaseStationStyleEngine.GetOrCreate(stationStyleScene, "BASE-02", "База 02");
+Require(stationA.ColorHex == "#2F80ED" && stationB.ColorHex == "#F2994A" &&
+        stationA.ColorHex != stationB.ColorHex,
+    "Different GNSS base stations did not receive distinct stable display colors.");
+var stationAAgain = SpatialBaseStationStyleEngine.GetOrCreate(stationStyleScene, "BASE-01", "База 01 обновлена");
+Require(ReferenceEquals(stationA, stationAAgain) &&
+        stationAAgain.ColorHex == "#2F80ED" &&
+        stationAAgain.DisplayName == "База 01 обновлена" &&
+        stationStyleScene.BaseStationAppearances.Count == 2,
+    "Repeated base-station style lookup changed its color or duplicated the station.");
+var stationObservation = new SpatialPointObservation
+{
+    PointId = "P-001",
+    BaseStationId = "BASE-02",
+    PlanAccuracyM = 0.01,
+    HeightAccuracyM = 0.02
+};
+var stationSceneRoundTrip = JsonSerializer.Deserialize<SpatialReconstructionScene>(
+    JsonSerializer.Serialize(stationStyleScene));
+var stationObservationRoundTrip = JsonSerializer.Deserialize<SpatialPointObservation>(
+    JsonSerializer.Serialize(stationObservation));
+Require(stationSceneRoundTrip is not null &&
+        stationSceneRoundTrip.BaseStationAppearances.Count == 2 &&
+        SpatialBaseStationStyleEngine.GetColor(stationSceneRoundTrip, "BASE-02") == "#F2994A" &&
+        stationObservationRoundTrip?.BaseStationId == "BASE-02",
+    "Base-station identity or display colors were not preserved in project serialization.");
+var stationQuality = SpatialPointAccuracyEngine.Assess(
+    stationObservation.PlanAccuracyM, stationObservation.HeightAccuracyM, new SpatialPointQualitySettings());
+Require(stationQuality.PlanBand == PointAccuracyBand.Green &&
+        stationQuality.HeightBand == PointAccuracyBand.Green &&
+        stationStyleScene.PointQualitySettings.PlanGreenMaxCm == 3.0 &&
+        stationStyleScene.PointQualitySettings.HeightGreenMaxCm == 4.0,
+    "Base-station display styling altered the common point-quality thresholds or assessment.");
+Console.WriteLine("PASS: GNSS base stations have persistent distinct display colors; accuracy thresholds remain common across stations.");
