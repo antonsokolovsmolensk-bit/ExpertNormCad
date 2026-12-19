@@ -69,6 +69,7 @@ public static class FieldRw5RawParser
             if (recordType == "--")
             {
                 record.RecordType = "COMMENT";
+                record.IsKnownRecordType = true;
                 record.Notes = string.Join(",", tokens.Skip(1)).Trim();
             }
             else
@@ -142,7 +143,11 @@ public static class FieldRw5RawParser
 
     private static void PopulateTypedValues(FieldRw5Record record)
     {
-        record.PointName = GetField(record, "PN") ?? GetField(record, "OP") ?? GetField(record, "FP");
+        record.OccupyPointName = GetField(record, "OP");
+        record.ForesightPointName = GetField(record, "FP");
+        record.PointName = record.RecordType is "SS" or "TR" or "BD" or "BR" or "FD" or "FR"
+            ? record.ForesightPointName ?? GetField(record, "PN") ?? record.OccupyPointName
+            : GetField(record, "PN") ?? record.OccupyPointName ?? record.ForesightPointName;
         record.Northing = GetNumber(record, "N");
         record.Easting = GetNumber(record, "E");
         record.Elevation = GetNumber(record, "EL");
@@ -306,6 +311,8 @@ public sealed class FieldRw5Record
     public string Notes { get; set; } = string.Empty;
     public string CoordinateKind { get; set; } = string.Empty;
     public string? PointName { get; set; }
+    public string? OccupyPointName { get; set; }
+    public string? ForesightPointName { get; set; }
     public double? Northing { get; set; }
     public double? Easting { get; set; }
     public double? Elevation { get; set; }
