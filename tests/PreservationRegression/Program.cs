@@ -823,6 +823,57 @@ Require(tabTable.Delimiter == '\t' && tabTable.Rows.Count == 1 &&
 Console.WriteLine("PASS: generic LandStar/posFile_NE table reader preserves raw headers, values, delimiters and row provenance.");
 
 
+// Carlson RW5: preserve raw total-station/GNSS records, interpret only documented fields,
+// retain source units from MO/UN, and never reduce observations or assign a project CRS.
+var rw5Fixture =
+    "JB,NMSAMPLE,DT06-27-2003,TM14:21:53\n" +
+    "MO,AD0,UN1,SF1.00000000,EC1,EO0.0,AU0\n" +
+    "OC,OP1,N 5000.00000,E 5000.00000,EL100.000,--CP\n" +
+    "BK,OP1,BP2,BS315.0000,BC0.0044\n" +
+    "LS,HI5.000000,HR6.000000\n" +
+    "SS,OP1,FP2,AR0.044,ZE86.0133,SD10.313750,--FENCE1\n" +
+    "SP,PN100,N 5002.0000,E 5000.0000,EL100.0000,--PP\n" +
+    "GPS,PN701,LA42.214630920,LN-71.081409184,EL-21.8459,--CP\n" +
+    "G1,BP0,PN3,DX-3444.43582,DY-4918.56294,DZ3862.46787\n" +
+    "G2,VX0.00013303,VY0.00008997,VZ0.00014449\n" +
+    "G3,XY-0.00005549,XZ0.00010642,YZ-0.00005627\n" +
+    "G4,BVARP,RVAPC\n" +
+    "XX,FOO1,UNPARSED";
+var rw5 = FieldRw5RawParser.Parse(rw5Fixture);
+Require(rw5.Errors.Count == 0 && rw5.Records.Count == 13 &&
+        rw5.JobName == "SAMPLE" && rw5.JobDate == "06-27-2003" &&
+        rw5.JobTime == "14:21:53" && rw5.DistanceUnitCode == 1 &&
+        rw5.DistanceUnitName == "Metres" && rw5.ScaleFactor == 1.0,
+    "RW5 parser did not preserve job metadata and the documented MO/UN distance unit.");
+var rw5Occupy = rw5.Records.Single(x => x.RecordType == "OC");
+Require(rw5Occupy.PointName == "1" && rw5Occupy.Northing == 5000.0 &&
+        rw5Occupy.Easting == 5000.0 && rw5Occupy.Elevation == 100.0 &&
+        rw5Occupy.Notes == "CP" && rw5Occupy.CoordinateKind.StartsWith("Grid", StringComparison.Ordinal),
+    "RW5 parser did not read an OC grid-coordinate record and note.");
+var rw5SideShot = rw5.Records.Single(x => x.RecordType == "SS");
+Require(rw5SideShot.PointName == "2" && rw5SideShot.OccupyPointName == "1" &&
+        rw5SideShot.ForesightPointName == "2" && rw5SideShot.AngleRight == 0.044 &&
+        rw5SideShot.ZenithAngle == 86.0133 && rw5SideShot.SlopeDistance == 10.31375 &&
+        rw5SideShot.CoordinateKind.Contains("not reduced", StringComparison.Ordinal),
+    "RW5 parser incorrectly lost or reduced a total-station sideshot observation.");
+var rw5Gps = rw5.Records.Single(x => x.RecordType == "GPS");
+Require(rw5Gps.PointName == "701" && rw5Gps.Latitude == 42.214630920 &&
+        rw5Gps.Longitude == -71.081409184 && rw5Gps.Elevation == -21.8459 &&
+        rw5Gps.CoordinateKind.StartsWith("WGS84", StringComparison.Ordinal),
+    "RW5 parser did not distinguish WGS84 GNSS positions from local grid coordinates.");
+var rw5Vector = rw5.Records.Single(x => x.RecordType == "G1");
+Require(rw5Vector.DeltaX == -3444.43582 && rw5Vector.DeltaY == -4918.56294 &&
+        rw5Vector.DeltaZ == 3862.46787 &&
+        rw5.Records.Single(x => x.RecordType == "G2").VarianceX == 0.00013303 &&
+        rw5.Records.Single(x => x.RecordType == "G3").CovarianceXY == -0.00005549,
+    "RW5 parser did not preserve GNSS vector, variance and covariance records.");
+Require(rw5.UnknownRecordTypes.Contains("XX") &&
+        rw5.Records.Single(x => x.RecordType == "XX").UnknownTokens.Contains("FOO1") &&
+        rw5.FieldCodes.Count == rw5.FieldCodes.Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+    "RW5 parser did not preserve unknown record types/tokens or return unique field codes.");
+Console.WriteLine("PASS: Carlson RW5 parser preserves raw records, source units, GNSS vectors and total-station observations without coordinate reduction.");
+
+
 // Read-only LandStar database reconnaissance: detect SQLite by file signature even with
 // an unknown extension, inspect schema and quoted identifiers, and never read table rows.
 string dbInspectTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_FieldDbTest_" + Guid.NewGuid().ToString("N"));
@@ -1023,18 +1074,26 @@ File.WriteAllText(Path.Combine(tableInspectTemp, "LandStar_Points.csv"),
     "P-003;SPOT\n");
 File.WriteAllText(Path.Combine(tableInspectTemp, "SurveyAttributes.dat"),
     "Point\tAttribute\tValue\nP-001\tSurface\tAsphalt\n");
+File.WriteAllText(Path.Combine(tableInspectTemp, "SurveyRaw.rw5"), rw5Fixture);
 File.WriteAllText(Path.Combine(tableInspectTemp, "posFile.txt"),
     "ImgName;Latitude;Longitude\nframe.jpg;43.1;131.9\n");
 try
 {
     var tableInspection = FieldTabularExportInspector.InspectFolder(tableInspectTemp);
-    Require(tableInspection.Files.Count == 2,
+    Require(tableInspection.Files.Count == 3,
         "Tabular export inspector did not distinguish ordinary field tables from the dedicated posFile sidecar.");
     var pointExport = tableInspection.Files.Single(f => f.RelativePath == "LandStar_Points.csv");
     Require(pointExport.Columns.Contains("Easting") && pointExport.Columns.Contains("Quality") &&
             pointExport.RowCount == 3 && pointExport.ShortRows == 1 &&
             pointExport.SampleRows[0].Values[1] == "EDGE;CURB",
         "Tabular export inspector did not preserve LandStar columns, quoted values and incomplete rows.");
+    var rawSurveyExport = tableInspection.Files.Single(f => f.RelativePath == "SurveyRaw.rw5");
+    Require(rawSurveyExport.FormatKind == "Carlson RW5 raw survey" &&
+            rawSurveyExport.RowCount == 13 && rawSurveyExport.RecognizedRecordCount == 12 &&
+            rawSurveyExport.UnknownRecordCount == 1 &&
+            rawSurveyExport.RecordTypes.Contains("SS=1") &&
+            rawSurveyExport.Note.Contains("CRS", StringComparison.Ordinal),
+        "Tabular export inspector did not classify and summarize RW5 raw survey records.");
     var attributeExport = tableInspection.Files.Single(f => f.RelativePath == "SurveyAttributes.dat");
     Require(attributeExport.Delimiter == '\t' && attributeExport.Columns.Contains("Attribute") &&
             attributeExport.RowCount == 1,
