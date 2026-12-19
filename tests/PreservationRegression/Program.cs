@@ -30,6 +30,15 @@ Require(photogrammetryEngineSource.Contains("ResolveColmapExecutable", StringCom
         photogrammetryEngineSource.Contains("Path.Combine(directory, \"bin\", \"colmap.exe\")", StringComparison.Ordinal) &&
         photogrammetryEngineSource.Contains("psi.ArgumentList.Add(\"/c\")", StringComparison.Ordinal),
     "Photogrammetry must resolve an installed COLMAP CLI from its wrapper folder and support batch fallback.");
+var heavyOperationLease = GroundColmapProcessSupervisor.BeginOperation();
+heavyOperationLease.Dispose();
+heavyOperationLease.Dispose();
+var heavyGateField = typeof(GroundColmapProcessSupervisor).GetField(
+    "HeavyOperationGate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+var heavyGate = heavyGateField?.GetValue(null) as System.Threading.SemaphoreSlim;
+Require(heavyGate is not null && heavyGate.CurrentCount == 1 &&
+        GroundColmapProcessSupervisor.ActiveOperationCount == 0,
+    "Disposing a heavy photogrammetry operation lease twice over-released the global single-operation gate.");
 string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml"));
 string diagnosticsUploadSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.Diagnostics.cs"));
 string fieldProcessingSource = File.ReadAllText(Path.Combine(repoRoot, "FieldProcessingWindow.xaml.cs"));
