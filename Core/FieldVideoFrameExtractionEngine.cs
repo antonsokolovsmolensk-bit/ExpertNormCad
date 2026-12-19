@@ -65,60 +65,67 @@ public static class FieldVideoFrameExtractionEngine
 
         using var frame = new Mat();
         long frameIndex = 0;
-        while (true)
+        try
         {
-            if (token.IsCancellationRequested)
+            while (true)
             {
-                result.WasCancelled = true;
-                break;
-            }
-
-            bool read = capture.Read(frame);
-            if (!read || frame.Empty())
-                break;
-
-            if (frameIndex % frameStep == 0)
-            {
-                if (result.Frames.Count >= maximumFrames)
+                if (token.IsCancellationRequested)
                 {
-                    result.WasTruncated = true;
+                    result.WasCancelled = true;
                     break;
                 }
 
-                string fileName = $"frame_{frameIndex:D10}_{(long)Math.Round(frameIndex / fps * 1000):D12}ms.jpg";
-                string target = Path.Combine(destination, fileName);
-                string temp = Path.Combine(destination, fileName + ".partial.jpg");
-                try
-                {
-                    bool written = Cv2.ImWrite(temp, frame,
-                        new ImageEncodingParam(ImwriteFlags.JpegQuality, 95));
-                    if (!written || !File.Exists(temp))
-                        throw new IOException("OpenCV не смог записать выбранный кадр.");
+                bool read = capture.Read(frame);
+                if (!read || frame.Empty())
+                    break;
 
-                    long size = new FileInfo(temp).Length;
-                    string hash = ComputeSha256(temp);
-                    File.Move(temp, target, overwrite: false);
-                    result.Frames.Add(new FieldVideoExtractedFrame
+                if (frameIndex % frameStep == 0)
+                {
+                    if (result.Frames.Count >= maximumFrames)
                     {
-                        FileName = fileName,
-                        FrameIndex = frameIndex,
-                        VideoOffsetMilliseconds = frameIndex / fps * 1000.0,
-                        Width = frame.Width,
-                        Height = frame.Height,
-                        FileSizeBytes = size,
-                        Sha256 = hash
-                    });
-                    progress?.Report(new FieldVideoFrameExtractionProgress(result, frameIndex));
-                }
-                catch
-                {
-                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-                    throw;
-                }
-            }
+                        result.WasTruncated = true;
+                        break;
+                    }
 
-            frameIndex++;
-            result.DecodedFrames = frameIndex;
+                    string fileName = $"frame_{frameIndex:D10}_{(long)Math.Round(frameIndex / fps * 1000):D12}ms.jpg";
+                    string target = Path.Combine(destination, fileName);
+                    string temp = Path.Combine(destination, fileName + ".partial.jpg");
+                    try
+                    {
+                        bool written = Cv2.ImWrite(temp, frame,
+                            new ImageEncodingParam(ImwriteFlags.JpegQuality, 95));
+                        if (!written || !File.Exists(temp))
+                            throw new IOException("OpenCV не смог записать выбранный кадр.");
+
+                        long size = new FileInfo(temp).Length;
+                        string hash = ComputeSha256(temp);
+                        File.Move(temp, target, overwrite: false);
+                        result.Frames.Add(new FieldVideoExtractedFrame
+                        {
+                            FileName = fileName,
+                            FrameIndex = frameIndex,
+                            VideoOffsetMilliseconds = frameIndex / fps * 1000.0,
+                            Width = frame.Width,
+                            Height = frame.Height,
+                            FileSizeBytes = size,
+                            Sha256 = hash
+                        });
+                        progress?.Report(new FieldVideoFrameExtractionProgress(result, frameIndex));
+                    }
+                    catch
+                    {
+                        try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                        throw;
+                    }
+                }
+
+                frameIndex++;
+                result.DecodedFrames = frameIndex;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            result.Error = ex.GetType().Name + ": " + ex.Message;
         }
 
         result.CompletedUtc = DateTime.UtcNow;
@@ -147,6 +154,7 @@ public sealed class FieldVideoFrameExtractionResult
     public long DecodedFrames { get; set; }
     public bool WasCancelled { get; set; }
     public bool WasTruncated { get; set; }
+    public string? Error { get; set; }
     public List<FieldVideoExtractedFrame> Frames { get; } = new();
 }
 
