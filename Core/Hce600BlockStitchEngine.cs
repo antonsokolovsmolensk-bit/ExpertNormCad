@@ -48,7 +48,7 @@ namespace ExpertNormCAD.Core
                 var poseIndex = Hce600PoseIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
                 report.Add($"  GNSS/IMU index: rows={poseIndex.SourceRows}; matched={poseIndex.ImagesMatched}; " +
-                    $"WGS84 2D={poseIndex.ValidWgs84Positions}; WGS84 3D={poseIndex.ValidWgs84Positions3D}; " +
+                    $"WGS84 2D={poseIndex.ValidWgs84Positions}; WGS84 3D={poseIndex.ValidWgs84Positions3D}; MSK-25 2D={poseIndex.ProjectedMsk25Positions}; " +
                     $"ambiguous={poseIndex.ImagesAmbiguous}; no-pose={poseIndex.ImagesWithoutPose}; " +
                     $"invalid-WGS84={poseIndex.ImagesWithoutValidWgs84}");
                 if (!string.IsNullOrWhiteSpace(poseIndex.OutputPath))
@@ -139,7 +139,7 @@ namespace ExpertNormCAD.Core
             }
             report.Add($"Обработано блоков: {done}");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
-            report.Add("GNSS/IMU: создан task-scoped CSV-индекс исходных поз и временных меток с проверкой WGS84-диапазонов и неоднозначных имён. Данные пока не подаются в COLMAP pose-prior adjustment; повороты камеры, BaseId/ShiftId, локальная posFile_NE СК и вертикальный датум не преобразуются автоматически.");
+            report.Add("GNSS/IMU: создан task-scoped CSV-индекс исходных WGS84 поз; рассчитаны плановые координаты МСК-25 зона 1 PRIN-VLVS через геодезический профиль без display-shifts. Плановые позы пока не подаются в COLMAP pose-prior adjustment; ориентации камеры, BaseId/ShiftId, локальная posFile_NE СК и вертикальный датум не преобразуются автоматически.");
             report.Add("ВАЖНО: этот этап пока не выполняет геодезическую регистрацию, объединение соседних блоков, mesh/texture или выпуск ортофото/DSM/DTM. Dense облака остаются локальными SfM-блоками; результат нельзя считать геопривязанной моделью.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
