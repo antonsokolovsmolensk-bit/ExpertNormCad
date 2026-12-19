@@ -91,7 +91,6 @@ public static class FieldPosFileParser
             row.RollStd = GetNumber(values, index, "rollstd", row, result);
             row.YawStd = GetNumber(values, index, "yawstd", row, result);
 
-            bool mappedCompactHce600Tail = false;
             if (values.Count > headers.Count)
             {
                 row.ExtraValues.AddRange(values.Skip(headers.Count));
@@ -129,7 +128,6 @@ public static class FieldPosFileParser
                         "PitchStd", "RollStd", "YawStd", "CaptureTimestamp" };
                     for (int i = 0; i < tailNames.Length; i++)
                         row.RawValues[tailNames[i]] = values[i + 7];
-                    mappedCompactHce600Tail = true;
                 }
                 else
                 {
