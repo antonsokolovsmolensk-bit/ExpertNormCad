@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ExpertNormCAD.Core
+{
+    /// <summary>Read-only source intake and independent overlapping COLMAP blocks for CHCNAV/LandStar photos.</summary>
+    public static class Hce600BlockStitchEngine
+    {
+        private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
+            { ".jpg", ".jpeg", ".png", ".tif", ".tiff" };
+
+        public static async Task<string> RunAsync(string sourceRoot, string outputRoot, int blockSize,
+            int overlap, int threads, CancellationToken token, IProgress<string>? progress = null)
+        {
+            if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
+            if (blockSize < 20 || blockSize > 1000 || overlap < 3 || overlap >= blockSize)
+                throw new ArgumentOutOfRangeException(nameof(blockSize));
+            string colmap = ResolveColmap();
+            if (string.IsNullOrWhiteSpace(colmap))
+                throw new FileNotFoundException("COLMAP не найден. Укажите путь в Настройках или положите COLMAP в Tools/COLMAP рядом с программой.");
+
+            using var lease = GroundColmapProcessSupervisor.BeginOperation();
+            Directory.CreateDirectory(outputRoot);
+            var tasks = DiscoverTasks(Path.GetFullPath(sourceRoot));
+            if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены папки задач с тремя и более фотографиями.");
+            var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Источник: " + sourceRoot,
+                "COLMAP: " + colmap, $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
+                "Исходники не изменяются. ImageTask обрабатываются раздельно.", "" };
+            int done = 0;
+            foreach (var task in tasks)
+            {
+                token.ThrowIfCancellationRequested();
+                string taskOut = Path.Combine(outputRoot, SafeName(task.Name));
+                Directory.CreateDirectory(taskOut);
+                report.Add($"Задача {task.Name}: фото {task.Images.Count}");
+                int step = blockSize - overlap, blockNo = 0;
+                for (int start = 0; start < task.Images.Count; start += step)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var images = task.Images.Skip(start).Take(blockSize).ToList();
+                    if (images.Count < 3) break;
+                    blockNo++;
+                    string block = Path.Combine(taskOut, $"block_{blockNo:D4}");
+                    string imageDir = Path.Combine(block, "images");
+                    string db = Path.Combine(block, "database.db");
+                    string sparse = Path.Combine(block, "sparse");
+                    Directory.CreateDirectory(imageDir); Directory.CreateDirectory(sparse);
+                    progress?.Report($"{task.Name} / block {blockNo}: копирование {images.Count} кадров");
+                    for (int i = 0; i < images.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string dest = Path.Combine(imageDir, $"hce_{i + 1:D5}{Path.GetExtension(images[i]).ToLowerInvariant()}");
+                        if (!File.Exists(dest)) File.Copy(images[i], dest);
+                    }
+                    progress?.Report($"{task.Name} / block {blockNo}: извлечение признаков COLMAP");
+                    await Run(colmap, new[] { "feature_extractor", "--database_path", db, "--image_path", imageDir,
+                        "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
+                        "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(),
+                        "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", "12000" }, block, token);
+                    progress?.Report($"{task.Name} / block {blockNo}: сопоставление соседних кадров");
+                    await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
+                        "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
+                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token);
+                    progress?.Report($"{task.Name} / block {blockNo}: построение sparse-модели");
+                    await Run(colmap, new[] { "mapper", "--database_path", db, "--image_path", imageDir,
+                        "--output_path", sparse, "--Mapper.num_threads", Math.Max(1, threads).ToString() }, block, token);
+                    string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
+                        .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
+                        .FirstOrDefault() : null;
+                    if (model == null) report.Add($"  block_{blockNo:D4}: COLMAP не сформировал модель — проверьте перекрытие/резкость кадров.");
+                    else
+                    {
+                        string txt = Path.Combine(block, "sparse_txt"); Directory.CreateDirectory(txt);
+                        await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token);
+                        int cameras = File.Exists(Path.Combine(txt, "images.txt")) ? File.ReadLines(Path.Combine(txt, "images.txt"))
+                            .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#") && l.Contains("hce_")) : 0;
+                        int points = File.Exists(Path.Combine(txt, "points3D.txt")) ? File.ReadLines(Path.Combine(txt, "points3D.txt"))
+                            .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) : 0;
+                        report.Add($"  block_{blockNo:D4}: зарегистрировано камер {cameras}; sparse-точек {points:N0}; {block}");
+                    }
+                    done++;
+                    if (start + blockSize >= task.Images.Count) break;
+                }
+                report.Add("");
+            }
+            report.Add($"Обработано блоков: {done}");
+            report.Add("Это результат блочной sparse-фотограмметрии COLMAP. Плотное облако, mesh, ортофото и численная геодезическая привязка — отдельные последующие этапы.");
+            string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
+            await File.WriteAllLinesAsync(reportPath, report, token);
+            return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
+        }
+
+        private static List<TaskImages> DiscoverTasks(string root)
+        {
+            var found = new List<TaskImages>();
+            var stack = new Stack<string>(); stack.Push(root);
+            while (stack.Count > 0)
+            {
+                string dir = stack.Pop(); string[] files, dirs;
+                try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); } catch { continue; }
+                var photos = files.Where(f => Extensions.Contains(Path.GetExtension(f))).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+                bool sidecar = files.Any(f => new[] { "posFile.txt", "posFile_NE.txt", "camera.txt", "task_info.txt" }
+                    .Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase));
+                if (photos.Count >= 3 && (sidecar || Path.GetFileName(dir).Equals("ImageTask", StringComparison.OrdinalIgnoreCase) || dirs.Length == 0))
+                    found.Add(new TaskImages(Path.GetRelativePath(root, dir) == "." ? Path.GetFileName(root) : Path.GetRelativePath(root, dir), photos));
+                foreach (string child in dirs)
+                    try { if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) stack.Push(child); } catch { }
+            }
+            return found.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static string ResolveColmap()
+        {
+            string configured = AppSettingsManager.Current.PhotogrammetryExePath ?? "";
+            if (File.Exists(configured)) return configured;
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            foreach (string folder in new[] { Path.Combine(root, "COLMAP"), Path.Combine(root, "Tools", "COLMAP") })
+            {
+                if (!Directory.Exists(folder)) continue;
+                string? bat = Directory.GetFiles(folder, "COLMAP.bat", SearchOption.AllDirectories).FirstOrDefault();
+                if (bat != null) return bat;
+                string? exe = Directory.GetFiles(folder, "colmap.exe", SearchOption.AllDirectories).FirstOrDefault();
+                if (exe != null) return exe;
+            }
+            return "";
+        }
+
+        private static async Task Run(string executable, IEnumerable<string> args, string cwd, CancellationToken token)
+        {
+            bool batch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+            var psi = new ProcessStartInfo { FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
+                WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
+            foreach (string arg in args) psi.ArgumentList.Add(arg);
+            using var p = new Process { StartInfo = psi };
+            if (!p.Start()) throw new InvalidOperationException("Не удалось запустить COLMAP.");
+            GroundColmapProcessSupervisor.Register(p);
+            try
+            {
+                var stdout = p.StandardOutput.ReadToEndAsync(token); var stderr = p.StandardError.ReadToEndAsync(token);
+                using (token.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } }))
+                    await p.WaitForExitAsync(token);
+                string log = (await stdout) + Environment.NewLine + (await stderr);
+                if (p.ExitCode != 0) throw new InvalidOperationException($"COLMAP exit {p.ExitCode}: {(log.Length > 4000 ? log[^4000..] : log)}");
+            }
+            finally { GroundColmapProcessSupervisor.Unregister(p); }
+        }
+        private static string SafeName(string name) { foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }
+        private sealed record TaskImages(string Name, List<string> Images);
+    }
+}
