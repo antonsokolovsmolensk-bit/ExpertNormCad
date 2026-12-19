@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using System.IO;
 using System.Linq;
 using ExpertNormCAD.Core;
@@ -345,3 +346,105 @@ Require(straightProject.CadEntities.Count == 1 &&
     "Clearing non-green candidates deleted accepted geometry or left temporary line results.");
 
 Console.WriteLine("PASS: transient cleanup preserves accepted/source geometry; Canny/Hough extraction and conservative linear continuity tests passed.");
+
+// Spatial scene persistence regression: legacy project JSON without SpatialScene must remain readable.
+var legacyProject = JsonSerializer.Deserialize<UnifiedProjectModel>("{}");
+Require(legacyProject is not null && legacyProject.SpatialScene is not null &&
+        legacyProject.SpatialScene.SchemaVersion == 1 &&
+        legacyProject.SpatialScene.RegistrationStatus == "Unregistered",
+    "A legacy project without SpatialScene did not receive safe default scene metadata.");
+
+// New scene round-trip preserves disabled-by-default sources, point/media identities,
+// separate adjustment/check points and external geometry provenance.
+var spatialProject = new UnifiedProjectModel();
+var fieldSource = new SpatialSourceRecord
+{
+    Id = "source-landstar",
+    SourceKind = "LandStar8",
+    CoordinateSystem = "МСК-25, зона 1",
+    VerticalDatum = "TEST_DATUM",
+    IsIncluded = false
+};
+var lowerPhoto = new SpatialSourceRecord
+{
+    Id = "media-lower",
+    SourceKind = "i30VR-LowerPhoto",
+    CoordinateSystem = "МСК-25, зона 1",
+    VerticalDatum = "TEST_DATUM"
+};
+var frontPhoto = new SpatialSourceRecord
+{
+    Id = "media-front",
+    SourceKind = "i30VR-FrontPhoto",
+    CoordinateSystem = "МСК-25, зона 1",
+    VerticalDatum = "TEST_DATUM"
+};
+spatialProject.SpatialScene.Sources.AddRange(new[] { fieldSource, lowerPhoto, frontPhoto });
+spatialProject.SpatialScene.PointObservations.Add(new SpatialPointObservation
+{
+    SourceId = fieldSource.Id,
+    PointId = "P-001",
+    Easting = 1000.25,
+    Northing = 2000.5,
+    Height = 12.75,
+    CoordinateSystem = "МСК-25, зона 1",
+    VerticalDatum = "TEST_DATUM",
+    LowerCameraMediaSourceId = lowerPhoto.Id,
+    FrontCameraMediaSourceId = frontPhoto.Id,
+    MediaLinkStatus = "Verified"
+});
+spatialProject.SpatialScene.ControlPoints.Add(new SpatialControlPoint
+{
+    Id = "gcp-1", PointName = "GCP-1", Easting = 1000, Northing = 2000, Height = 12,
+    CoordinateSystem = "МСК-25, зона 1", VerticalDatum = "TEST_DATUM", UseForAdjustment = true
+});
+spatialProject.SpatialScene.ControlPoints.Add(new SpatialControlPoint
+{
+    Id = "check-1", PointName = "CHECK-1", Easting = 1010, Northing = 2010, Height = 13,
+    CoordinateSystem = "МСК-25, зона 1", VerticalDatum = "TEST_DATUM", UseAsIndependentCheck = true
+});
+spatialProject.SpatialScene.Registrations.Add(new SpatialRegistrationRecord
+{
+    Id = "registration-1", Status = "Verified",
+    CoordinateSystem = "МСК-25, зона 1", VerticalDatum = "TEST_DATUM",
+    SourceIds = new() { fieldSource.Id },
+    AdjustmentPointIds = new() { "gcp-1" },
+    IndependentCheckPointIds = new() { "check-1" },
+    RmsE = 0.01, RmsN = 0.02, RmsZ = 0.03
+});
+spatialProject.SpatialScene.GeometryProducts.Add(new SpatialGeometryProduct
+{
+    ProductKind = "PointCloud", DisplayName = "Combined preview",
+    RegistrationId = "registration-1", SourceIds = new() { fieldSource.Id },
+    GeometryStatus = "Georeferenced"
+});
+spatialProject.SpatialScene.RegistrationStatus = "Verified";
+var spatialJson = JsonSerializer.Serialize(spatialProject);
+var restoredSpatialProject = JsonSerializer.Deserialize<UnifiedProjectModel>(spatialJson);
+Require(restoredSpatialProject is not null &&
+        restoredSpatialProject.SpatialScene.Sources.Count == 3 &&
+        !restoredSpatialProject.SpatialScene.Sources.Single(x => x.Id == "source-landstar").IsIncluded &&
+        restoredSpatialProject.SpatialScene.PointObservations.Single().PointId == "P-001" &&
+        restoredSpatialProject.SpatialScene.PointObservations.Single().LowerCameraMediaSourceId == "media-lower" &&
+        restoredSpatialProject.SpatialScene.PointObservations.Single().FrontCameraMediaSourceId == "media-front" &&
+        restoredSpatialProject.SpatialScene.ControlPoints.Count == 2 &&
+        restoredSpatialProject.SpatialScene.Registrations.Single().IndependentCheckPointIds.Single() == "check-1" &&
+        restoredSpatialProject.SpatialScene.GeometryProducts.Single().RegistrationId == "registration-1",
+    "Spatial scene serialization lost source toggles, point/media links, control roles or geometry provenance.");
+Require(SpatialSceneValidator.Validate(restoredSpatialProject!.SpatialScene).Count == 0,
+    "A valid synthetic spatial scene failed validation.");
+
+// Safety regression: a point cannot be used for adjustment and independent checking simultaneously.
+restoredSpatialProject.SpatialScene.ControlPoints[0].UseAsIndependentCheck = true;
+Require(SpatialSceneValidator.Validate(restoredSpatialProject.SpatialScene)
+        .Any(x => x.Contains("both an adjustment point", StringComparison.Ordinal)),
+    "Spatial scene validator accepted a control point reused as an independent check point.");
+restoredSpatialProject.SpatialScene.ControlPoints[0].UseAsIndependentCheck = false;
+
+// Safety regression: an unverified registration must never support a georeferenced product.
+restoredSpatialProject.SpatialScene.Registrations[0].Status = "Unverified";
+Require(SpatialSceneValidator.Validate(restoredSpatialProject.SpatialScene)
+        .Any(x => x.Contains("without a verified registration", StringComparison.Ordinal)),
+    "Spatial scene validator accepted a georeferenced product backed only by an unverified registration.");
+
+Console.WriteLine("PASS: spatial scene legacy/new project persistence, point-photo provenance, GCP/check separation and georeference gating.");
