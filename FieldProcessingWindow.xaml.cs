@@ -140,7 +140,7 @@ namespace ExpertNormCAD
             string destination = Path.Combine(parent, folderName);
             int suffix = 1;
             while (Directory.Exists(destination) || File.Exists(destination))
-                destination = Path.Combine(parent, folderName + "_" + suffix++.ToString("D2"));
+                destination = Path.Combine(parent, folderName + "_" + (suffix++).ToString("D2"));
 
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
