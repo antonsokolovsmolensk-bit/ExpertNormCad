@@ -132,7 +132,29 @@ namespace ExpertNormCAD.Core
                 bool sidecar = files.Any(f => new[] { "posFile.txt", "posFile_NE.txt", "camera.txt", "task_info.txt" }
                     .Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase));
                 if (photos.Count >= 3 && (sidecar || Path.GetFileName(dir).Equals("ImageTask", StringComparison.OrdinalIgnoreCase) || dirs.Length == 0))
+                {
+                    // Preserve controller capture sequence when posFile rows identify image names.
+                    // Unmatched frames remain in deterministic filename order at the end.
+                    string? poseFile = files.FirstOrDefault(f =>
+                        Path.GetFileName(f).Equals("posFile.txt", StringComparison.OrdinalIgnoreCase));
+                    if (poseFile != null)
+                    {
+                        try
+                        {
+                            var pose = FieldPosFileParser.Parse(File.ReadAllText(poseFile));
+                            var order = pose.Records
+                                .Where(r => !string.IsNullOrWhiteSpace(r.ImageName))
+                                .Select((r, index) => new { Name = Path.GetFileName(r.ImageName!.Trim()), Index = index })
+                                .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                                .Where(g => g.Count() == 1)
+                                .ToDictionary(g => g.Key, g => g.First().Index, StringComparer.OrdinalIgnoreCase);
+                            photos = photos.OrderBy(p => order.TryGetValue(Path.GetFileName(p), out int index) ? index : int.MaxValue)
+                                .ThenBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+                        }
+                        catch { /* Intake/reporting layer records parse warnings; never discard photos. */ }
+                    }
                     found.Add(new TaskImages(Path.GetRelativePath(root, dir) == "." ? Path.GetFileName(root) : Path.GetRelativePath(root, dir), photos));
+                }
                 foreach (string child in dirs)
                     try { if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) stack.Push(child); } catch { }
             }
