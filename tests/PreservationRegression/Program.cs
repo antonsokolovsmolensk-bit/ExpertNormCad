@@ -499,3 +499,30 @@ Require(mediaAddedSecond == 0 &&
     "Repeated loaded-media sync duplicated the source or reset the user's layer toggle.");
 
 Console.WriteLine("PASS: existing in-memory ground media sync is deterministic, deduplicated and does not infer a vertical datum.");
+
+// Video/GNSS trajectory bridge regression: preserve the timestamped metric path separately
+// from image sources and leave vertical datum explicitly unresolved.
+var trajectoryProject = new UnifiedProjectModel();
+var trackFixture = new GroundTrackRecord
+{
+    SourceFilePath = @"C:\FieldData\GoPro\walkaround.mp4",
+    SourceFileName = "walkaround.mp4",
+    DeviceKind = "GoPro GPMF",
+    Samples = new List<GpsTrackSample>
+    {
+        new() { TimestampUtc = new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc), VideoOffsetSec = 0, MskE = 1400000, MskN = 360000, AltitudeM = 117.5, HeadingDeg = 10, SpeedMps = 0.8, FixQuality = 3, Dop = 1.2 },
+        new() { TimestampUtc = new DateTime(2026, 12, 19, 8, 0, 1, DateTimeKind.Utc), VideoOffsetSec = 1, MskE = 1400001, MskN = 360001, AltitudeM = 117.6, HeadingDeg = 12, SpeedMps = 0.9, FixQuality = 3, Dop = 1.1 }
+    }
+};
+int tracksAdded = SpatialSceneSyncEngine.SyncLoadedMedia(
+    trajectoryProject, Array.Empty<FieldMediaItem>(), Array.Empty<GroundPanoramaFrame>(), new[] { trackFixture });
+Require(tracksAdded == 1 &&
+        trajectoryProject.SpatialScene.Trajectories.Count == 1 &&
+        trajectoryProject.SpatialScene.Trajectories[0].Samples.Count == 2 &&
+        trajectoryProject.SpatialScene.Trajectories[0].CoordinateSystem == "МСК-25, зона 1" &&
+        string.IsNullOrEmpty(trajectoryProject.SpatialScene.Trajectories[0].VerticalDatum),
+    "Loaded GNSS video track was not persisted as a separate timestamped trajectory with explicit datum uncertainty.");
+Require(SpatialSceneValidator.Validate(trajectoryProject.SpatialScene).Count == 0,
+    "A valid loaded GNSS trajectory failed scene validation.");
+
+Console.WriteLine("PASS: existing GNSS video tracks persist as timestamped trajectories without inventing vertical datum.");
