@@ -41,6 +41,21 @@ namespace ExpertNormCAD.Core
             string fullRoot = Path.GetFullPath(sourceRoot);
             var tasks = DiscoverTasks(fullRoot);
             if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены ImageTask с фотографиями и служебными файлами задачи.");
+            var prefilterSummary = new List<string>();
+            foreach (var task in tasks)
+            {
+                token.ThrowIfCancellationRequested();
+                string filterDirectory = Path.Combine(outputRoot, SafeName(task.Name));
+                Directory.CreateDirectory(filterDirectory);
+                var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
+                    Path.Combine(filterDirectory, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
+                    message => progress?.Report($"Предварительный отбор {task.Name}: {message}"));
+                task.Images.Clear();
+                task.Images.AddRange(filter.SelectedImages);
+                prefilterSummary.Add($"Предварительный отбор {task.Name}: исходно {filter.InputCount}; оставлено {filter.SelectedImages.Count}; исключено {filter.ExcludedCount}; проверено близких пар {filter.CandidatePairsCompared}.");
+                foreach (string note in filter.Notes) prefilterSummary.Add("  FILTER: " + note);
+                prefilterSummary.Add("  FILTER CSV: " + filter.ReportPath);
+            }
             int totalImages = tasks.Sum(t => t.Images.Count);
             int plannedBlocks = tasks.Sum(t => CountPlannedBlocks(t.Images.Count, blockSize, overlap));
             int mediaImages = CountMediaImages(Path.Combine(fullRoot, "Media"));
@@ -50,7 +65,8 @@ namespace ExpertNormCAD.Core
                 $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
                 "Исходники не изменяются. ImageTask обрабатываются раздельно.",
                 "Каждый блок: COLMAP SfM -> undistorted COLMAP workspace -> OpenMVS CPU dense cloud.", "" };
-            report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото; {plannedBlocks:N0} блоков по {blockSize} кадров, перекрытие {overlap}; COLMAP/OpenMVS CPU, до {threads} потоков.");
+            report.AddRange(prefilterSummary);
+            report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото после предварительного отбора; {plannedBlocks:N0} блоков по {blockSize} кадров, перекрытие {overlap}; COLMAP/OpenMVS CPU, до {threads} потоков.");
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
             int attempted = 0, completed = 0, resumed = 0, newlyCompleted = 0;
@@ -353,7 +369,7 @@ namespace ExpertNormCAD.Core
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\n"));
-            Append($"checkpoint-v1|{blockSize}|{overlap}|{threads}|{images.Count}");
+            Append($"checkpoint-v1|{Hce600PhotoPreFilter.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
             foreach (string sidecarName in new[] { "camera.txt", "posFile.txt", "posFile_NE.txt", "task_info.txt", "task_info.json" })
             {
                 string sidecar = Path.Combine(taskDirectory, sidecarName);
