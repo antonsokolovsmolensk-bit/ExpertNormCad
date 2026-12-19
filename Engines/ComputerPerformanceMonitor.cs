@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -13,6 +14,52 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     internal sealed class ComputerPerformanceMonitor : IDisposable
     {
+        private static readonly ConcurrentDictionary<int, Process> ChildProcesses = new();
+
+        public static void RegisterHeavyChild(Process process)
+        {
+            if (process == null) return;
+            try
+            {
+                if (process.HasExited) return;
+                process.PriorityClass = ProcessPriorityClass.BelowNormal;
+                ChildProcesses[process.Id] = process;
+                ApplyChildLimits(process, highLoad: false);
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.LogWarning("Ресурсы компьютера",
+                    "Не удалось применить начальное ограничение дочернего процесса: " + ex.GetType().Name);
+            }
+        }
+
+        public static void UnregisterHeavyChild(Process process)
+        {
+            if (process == null) return;
+            try { ChildProcesses.TryRemove(process.Id, out _); } catch { }
+        }
+
+        private static void ApplyChildLimits(Process process, bool highLoad)
+        {
+            try
+            {
+                if (process.HasExited) { ChildProcesses.TryRemove(process.Id, out _); return; }
+                int logical = Math.Max(1, Environment.ProcessorCount);
+                int allowed = logical <= 2 ? logical : (highLoad ? Math.Min(2, logical) : Math.Min(4, logical));
+                long mask = allowed >= 63 ? long.MaxValue : ((1L << allowed) - 1L);
+                process.ProcessorAffinity = new IntPtr(mask);
+                process.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch { }
+        }
+
+        private static void ApplyAdaptiveLimits(double systemCpuPct, double availableRamGb)
+        {
+            bool highLoad = systemCpuPct >= 82.0 ||
+                            (!double.IsNaN(availableRamGb) && availableRamGb < 3.0);
+            foreach (var pair in ChildProcesses.ToArray())
+                ApplyChildLimits(pair.Value, highLoad);
+        }
         private readonly string _operation;
         private readonly Process _process;
         private readonly Timer _timer;
@@ -72,6 +119,7 @@ namespace ExpertNormCAD.Engines
                         (elapsedMs * Math.Max(1, Environment.ProcessorCount)) * 100.0, 0.0, 100.0);
 
                     string systemCpu = "н/д";
+                    double systemCpuPct = double.NaN;
                     if (GetSystemTimes(out var idle, out var kernel, out var user))
                     {
                         ulong idleNow = ToUInt64(idle), kernelNow = ToUInt64(kernel), userNow = ToUInt64(user);
@@ -80,8 +128,10 @@ namespace ExpertNormCAD.Engines
                         ulong userDelta = userNow >= _lastUser ? userNow - _lastUser : 0;
                         ulong totalDelta = kernelDelta + userDelta;
                         if (totalDelta > 0)
-                            systemCpu = Math.Clamp((1.0 - (double)idleDelta / totalDelta) * 100.0, 0.0, 100.0)
-                                .ToString("F1", CultureInfo.InvariantCulture) + "%";
+                        {
+                            systemCpuPct = Math.Clamp((1.0 - (double)idleDelta / totalDelta) * 100.0, 0.0, 100.0);
+                            systemCpu = systemCpuPct.ToString("F1", CultureInfo.InvariantCulture) + "%";
+                        }
                         _lastIdle = idleNow; _lastKernel = kernelNow; _lastUser = userNow;
                     }
 
@@ -95,6 +145,9 @@ namespace ExpertNormCAD.Engines
                         ram = $"{availableRamGb:F1}/{totalRamGb:F1} ГБ свободно/всего";
                     }
 
+                    if (!double.IsNaN(systemCpuPct))
+                        ApplyAdaptiveLimits(systemCpuPct, availableRamGb);
+
                     SessionBlackBoxLogger.Log("Ресурсы компьютера",
                         $"Снимок нагрузки: {_operation}.",
                         new System.Collections.Generic.Dictionary<string, string>
@@ -107,7 +160,8 @@ namespace ExpertNormCAD.Engines
                             ["ОЗУ_процесса_рабочий_набор_МБ"] = (_process.WorkingSet64 / 1048576.0).ToString("F0", CultureInfo.InvariantCulture),
                             ["ОЗУ_процесса_private_МБ"] = (_process.PrivateMemorySize64 / 1048576.0).ToString("F0", CultureInfo.InvariantCulture),
                             ["Потоки_процесса"] = _process.Threads.Count.ToString(CultureInfo.InvariantCulture),
-                            ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture)
+                            ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
+                            ["Адаптивное_ограничение_дочерних_процессов"] = "BelowNormal; 2 CPU при загрузке >=82% или свободной RAM <3 ГБ, иначе до 4 CPU"
                         });
 
                     _lastProcessCpu = processCpu;
