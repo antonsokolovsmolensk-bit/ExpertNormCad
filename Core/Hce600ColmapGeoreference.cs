@@ -243,7 +243,7 @@ public static class Hce600ColmapGeoreference
             headerBuffer.WriteByte((byte)b);
             if (b == 10)
             {
-                line = Encoding.ASCII.GetString(headerBuffer.ToArray()).Split('\n').LastOrDefault() ?? "";
+                line = Encoding.ASCII.GetString(headerBuffer.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
                 if (line.TrimEnd('\r', '\n') == "end_header") break;
             }
             if (headerBuffer.Length > 1024 * 1024) throw new InvalidDataException("PLY header is unexpectedly large.");
