@@ -204,7 +204,7 @@ namespace ExpertNormCAD.Core
                         if (georeference.Success)
                         {
                             checkpointDensePath = georeference.GeoreferencedPlyPath;
-                            report.Add($"  GEOREFERENCING QA: controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS={georeference.RmsResidualMetres:F3} m; median={georeference.MedianResidualMetres:F3} m; vertical sign known={georeference.VerticalSignKnown}; absolute Z datum=NOT SET.");
+                            report.Add($"  GEOREFERENCING QA: controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS={georeference.RmsResidual:F3} E/N units; median={georeference.MedianResidual:F3} E/N units; vertical sign known={georeference.VerticalSignKnown}; absolute Z datum=NOT SET.");
                             report.Add("  GEOREFERENCED PLY: " + checkpointDensePath);
                         }
                         SaveBlockCheckpoint(checkpointPath, new BlockCheckpoint(
