@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,10 +65,24 @@ namespace ExpertNormCAD.Core
                         if (!File.Exists(dest)) File.Copy(images[i], dest);
                     }
                     progress?.Report($"{task.Name} / block {blockNo}: извлечение признаков COLMAP");
-                    await Run(colmap, new[] { "feature_extractor", "--database_path", db, "--image_path", imageDir,
+                    var calibration = ReadCameraCalibration(Path.Combine(task.Directory, "camera.txt"));
+                    var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
                         "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
-                        "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(),
-                        "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", "12000" }, block, token);
+                        "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                        "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", "12000" };
+                    if (calibration.IsUsable)
+                    {
+                        featureArgs.Add("--ImageReader.camera_model");
+                        featureArgs.Add("OPENCV");
+                        featureArgs.Add("--ImageReader.camera_params");
+                        featureArgs.Add(calibration.ToColmapParameters());
+                        report.Add($"  camera.txt: OPENCV {calibration.Width}x{calibration.Height}; fx={calibration.Fx:G8}; fy={calibration.Fy:G8}; cx={calibration.Cx:G8}; cy={calibration.Cy:G8}; k1={calibration.K1:G6}; k2={calibration.K2:G6}; p1={calibration.P1:G6}; p2={calibration.P2:G6}");
+                    }
+                    else
+                    {
+                        report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
+                    }
+                    await Run(colmap, featureArgs, block, token);
                     progress?.Report($"{task.Name} / block {blockNo}: сопоставление соседних кадров");
                     await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
                         "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
@@ -159,6 +174,48 @@ namespace ExpertNormCAD.Core
                     try { if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) stack.Push(child); } catch { }
             }
             return found.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static CameraCalibration ReadCameraCalibration(string path)
+        {
+            if (!File.Exists(path)) return CameraCalibration.Invalid("camera.txt отсутствует");
+            var values = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (string raw in File.ReadLines(path))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                    int split = line.IndexOfAny(new[] { ' ', '\\t', '=', ':' });
+                    if (split <= 0) continue;
+                    string key = line.Substring(0, split).Trim();
+                    string rawValue = line.Substring(split + 1).Trim();
+                    if (double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) &&
+                        double.IsFinite(value)) values[key] = value;
+                }
+            }
+            catch (Exception ex) { return CameraCalibration.Invalid("ошибка чтения: " + ex.Message); }
+
+            double Get(string key) => values.TryGetValue(key, out double value) ? value : 0;
+            int width = (int)Get("width"), height = (int)Get("height");
+            double fx = Get("fx"), fy = Get("fy"), cx = values.TryGetValue("cx", out double cxValue) ? cxValue : Get("px");
+            double cy = values.TryGetValue("cy", out double cyValue) ? cyValue : Get("py");
+            if (width <= 0 || height <= 0 || fx <= 0 || fy <= 0 ||
+                cx < 0 || cy < 0 || cx >= width || cy >= height)
+                return CameraCalibration.Invalid("неполные или выходящие за размер кадра width/height/fx/fy/cx/cy");
+            return new CameraCalibration(true, string.Empty, width, height, fx, fy, cx, cy,
+                Get("k1"), Get("k2"), Get("p1"), Get("p2"));
+        }
+
+        private sealed record CameraCalibration(bool IsUsable, string Message, int Width, int Height,
+            double Fx, double Fy, double Cx, double Cy, double K1, double K2, double P1, double P2)
+        {
+            public static CameraCalibration Invalid(string message) =>
+                new(false, message, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+            public string ToColmapParameters() => string.Join(",",
+                new[] { Fx, Fy, Cx, Cy, K1, K2, P1, P2 }
+                    .Select(x => x.ToString("R", CultureInfo.InvariantCulture)));
         }
 
         private static string ResolveOpenMvsBin()
