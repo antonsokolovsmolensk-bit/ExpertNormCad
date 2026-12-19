@@ -100,7 +100,9 @@ public static class Hce600ColmapGeoreference
                 return Fail("Dense PLY не найден; параметры привязки рассчитаны, но облако не преобразовано.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPlyPath))!);
-            TransformPly(densePlyPath, outputPlyPath, point => TransformPoint(point, centroid, axisU, axisV, normal, fit));
+            TransformPly(densePlyPath, outputPlyPath,
+                point => TransformPoint(point, centroid, axisU, axisV, normal, fit),
+                direction => TransformDirection(direction, axisU, axisV, normal, fit));
             result.Success = true;
             result.GeoreferencedPlyPath = outputPlyPath;
             result.InlierCameraControls = inliers.Count;
@@ -171,6 +173,15 @@ public static class Hce600ColmapGeoreference
         return new Vec3(east, north, fit.Scale * z);
     }
 
+    private static Vec3 TransformDirection(Vec3 direction, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit)
+    {
+        double x = Dot(direction, u), y = Dot(direction, v), z = Dot(direction, normal);
+        return Normalize(new Vec3(
+            fit.Scale * (fit.Cos * x - fit.Sin * y),
+            fit.Scale * (fit.Sin * x + fit.Cos * y),
+            fit.Scale * z));
+    }
+
     private static Similarity2D FitSimilarity(List<ControlPair> pairs, Vec3 origin, Vec3 u, Vec3 v)
     {
         var projected = pairs.Select(p =>
@@ -231,7 +242,7 @@ public static class Hce600ColmapGeoreference
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
     }
 
-    private static void TransformPly(string inputPath, string outputPath, Func<Vec3, Vec3> transform)
+    private static void TransformPly(string inputPath, string outputPath, Func<Vec3, Vec3> transform, Func<Vec3, Vec3> transformNormal)
     {
         using var input = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var headerBuffer = new MemoryStream();
@@ -251,7 +262,7 @@ public static class Hce600ColmapGeoreference
         byte[] headerBytes = headerBuffer.ToArray();
         string header = Encoding.ASCII.GetString(headerBytes);
         string format = header.Split('\n').FirstOrDefault(x => x.StartsWith("format ", StringComparison.Ordinal)) ?? "";
-        int vertexCount = 0, vertexProperties = 0, xIndex = -1, yIndex = -1, zIndex = -1;
+        int vertexCount = 0, vertexProperties = 0, xIndex = -1, yIndex = -1, zIndex = -1, nxIndex = -1, nyIndex = -1, nzIndex = -1;
         var propertyTypes = new List<string>();
         bool inVertex = false;
         foreach (string raw in header.Split('\n'))
@@ -269,6 +280,9 @@ public static class Hce600ColmapGeoreference
                 if (p[2] == "x") xIndex = vertexProperties;
                 if (p[2] == "y") yIndex = vertexProperties;
                 if (p[2] == "z") zIndex = vertexProperties;
+                if (p[2] == "nx" || p[2] == "normal_x") nxIndex = vertexProperties;
+                if (p[2] == "ny" || p[2] == "normal_y") nyIndex = vertexProperties;
+                if (p[2] == "nz" || p[2] == "normal_z") nzIndex = vertexProperties;
                 propertyTypes.Add(p[1]);
                 vertexProperties++;
             }
@@ -291,6 +305,13 @@ public static class Hce600ColmapGeoreference
                 values[xIndex] = q.X.ToString("R", CultureInfo.InvariantCulture);
                 values[yIndex] = q.Y.ToString("R", CultureInfo.InvariantCulture);
                 values[zIndex] = q.Z.ToString("R", CultureInfo.InvariantCulture);
+                if (nxIndex >= 0 && nyIndex >= 0 && nzIndex >= 0)
+                {
+                    Vec3 normal = transformNormal(new Vec3(Parse(values[nxIndex]), Parse(values[nyIndex]), Parse(values[nzIndex])));
+                    values[nxIndex] = normal.X.ToString("R", CultureInfo.InvariantCulture);
+                    values[nyIndex] = normal.Y.ToString("R", CultureInfo.InvariantCulture);
+                    values[nzIndex] = normal.Z.ToString("R", CultureInfo.InvariantCulture);
+                }
                 writer.WriteLine(string.Join(" ", values));
             }
             writer.Flush();
@@ -320,6 +341,16 @@ public static class Hce600ColmapGeoreference
                 WriteFloat(record, offsets[xIndex], propertyTypes[xIndex], q.X);
                 WriteFloat(record, offsets[yIndex], propertyTypes[yIndex], q.Y);
                 WriteFloat(record, offsets[zIndex], propertyTypes[zIndex], q.Z);
+                if (nxIndex >= 0 && nyIndex >= 0 && nzIndex >= 0 &&
+                    IsFloat(propertyTypes[nxIndex]) && IsFloat(propertyTypes[nyIndex]) && IsFloat(propertyTypes[nzIndex]))
+                {
+                    Vec3 normal = transformNormal(new Vec3(ReadFloat(record, offsets[nxIndex], propertyTypes[nxIndex]),
+                        ReadFloat(record, offsets[nyIndex], propertyTypes[nyIndex]),
+                        ReadFloat(record, offsets[nzIndex], propertyTypes[nzIndex])));
+                    WriteFloat(record, offsets[nxIndex], propertyTypes[nxIndex], normal.X);
+                    WriteFloat(record, offsets[nyIndex], propertyTypes[nyIndex], normal.Y);
+                    WriteFloat(record, offsets[nzIndex], propertyTypes[nzIndex], normal.Z);
+                }
                 output.Write(record);
             }
             input.CopyTo(output);
