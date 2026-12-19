@@ -1323,10 +1323,12 @@ try
     File.WriteAllBytes(Path.Combine(task10, "frame001.jpg"), new byte[] { 1, 2, 3 });
     File.WriteAllBytes(Path.Combine(task10, "frame002.jpg"), new byte[] { 4, 5, 6 });
     File.WriteAllBytes(Path.Combine(task11, "frame001.jpg"), new byte[] { 7, 8, 9 });
-    File.WriteAllText(Path.Combine(task10, "camera.txt"), "CameraModel,Width,Height\\nTest,1600,1200");
-    File.WriteAllText(Path.Combine(task10, "task_info.txt"), "TaskName=Задача10\\n");
-    File.WriteAllText(Path.Combine(task10, "precisionCoefficient.txt"), "Coefficient=1.0\\n");
-    File.WriteAllText(Path.Combine(task10, "posFile.txt"), "ImgName,Latitude,Longitude\\nframe001.jpg,43,131\\n");
+    File.WriteAllText(Path.Combine(task10, "camera.txt"),
+        "SN 4111344\\nwidth 1600\\nheight 1200\\nfx 1565.1\\nfy 1565.1\\npx 777.3\\npy 603.0\\nk1 -0.0472270\\n");
+    File.WriteAllText(Path.Combine(task10, "task_info.txt"),
+        "{\\"mBaseId\\":14625,\\"mCorsShiftId\\":2,\\"mFid\\":\\"fid-task10\\",\\"mTaskWorkMode\\":\\"MODELLING\\",\\"mVrtkComputeWay\\":\\"LOCAL_COMPUTE\\"}");
+    File.WriteAllText(Path.Combine(task10, "precisionCoefficient.txt"), "1.352,0.018,0.024");
+    File.WriteAllText(Path.Combine(task10, "posFile.txt"), "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\\nframe001.jpg,43,131,12,0,0,90\\n");
     File.WriteAllText(Path.Combine(task11, "posFile_NE.txt"), "ImgName,E,N\\nframe001.jpg,100,200\\n");
 
     var intake = LandStarModelCaptureIntakeEngine.Inspect(modelCaptureRoot);
@@ -1338,8 +1340,20 @@ try
         "ModelCapture intake did not discover precisionCoefficient.txt.");
     Require(intake.Tasks.Any(x => x.TaskName == "Задача11" && x.Sidecars.Any(y => y.FileName == "posFile_NE.txt")),
         "ModelCapture intake did not discover posFile_NE.txt.");
-    Require(intake.Tasks.First(x => x.TaskName == "Задача10").Sidecars.First(x => x.FileName == "camera.txt")
-        .Preview.Contains("CameraModel", StringComparison.Ordinal),
+    var typedTask10 = intake.Tasks.First(x => x.TaskName == "Задача10");
+    Require(typedTask10.BaseId == "14625" && typedTask10.CoordinateShiftId == "2" &&
+            typedTask10.TaskFid == "fid-task10" && typedTask10.WorkMode == "MODELLING" &&
+            typedTask10.ComputeWay == "LOCAL_COMPUTE",
+        "ModelCapture intake did not preserve per-task BaseId/coordinate shift identity.");
+    Require(typedTask10.CameraSerialNumber == "4111344" && typedTask10.CameraWidth == 1600 &&
+            typedTask10.CameraHeight == 1200 && typedTask10.CameraFx == 1565.1 &&
+            typedTask10.CameraCx == 777.3 && typedTask10.CameraK1 == -0.0472270,
+        "ModelCapture intake did not parse the camera calibration sidecar.");
+    Require(typedTask10.GeographicPoseRows == 1 && typedTask10.GeographicPoseImageMatches == 1 &&
+            typedTask10.GeographicPoseImagesMissing == 0 &&
+            typedTask10.PrecisionCoefficientRaw == "1.352,0.018,0.024",
+        "ModelCapture intake did not type the task pose count, task-scoped image match or raw precision coefficient.");
+    Require(typedTask10.Sidecars.First(x => x.FileName == "camera.txt").Preview.Contains("SN 4111344", StringComparison.Ordinal),
         "ModelCapture intake did not preserve the raw camera.txt preview.");
 }
 finally
