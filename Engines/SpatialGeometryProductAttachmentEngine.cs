@@ -62,11 +62,17 @@ namespace ExpertNormCAD.Engines
                 sha256 = Convert.ToHexString(SHA256.HashData(stream));
 
             var existing = project.SpatialScene.GeometryProducts.FirstOrDefault(x =>
-                string.Equals(NormalizePath(x.FilePath), NormalizePath(fullPath), StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(x.Notes?.Split('|').FirstOrDefault(), "SHA256=" + sha256, StringComparison.OrdinalIgnoreCase));
+                string.Equals(NormalizePath(x.FilePath), NormalizePath(fullPath), StringComparison.OrdinalIgnoreCase));
 
             if (existing != null)
-                return new SpatialGeometryProductAttachmentResult(existing, false, sha256);
+            {
+                if (existing.Notes?.Contains("SHA256=" + sha256, StringComparison.OrdinalIgnoreCase) == true)
+                    return new SpatialGeometryProductAttachmentResult(existing, false, sha256);
+
+                throw new InvalidOperationException(
+                    "A product is already registered at this path, but its content hash has changed. " +
+                    "The existing project reference was preserved; review or detach it before attaching the changed file.");
+            }
 
             var product = new SpatialGeometryProduct
             {
