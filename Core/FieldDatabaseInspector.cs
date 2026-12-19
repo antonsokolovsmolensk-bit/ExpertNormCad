@@ -50,6 +50,16 @@ public static class FieldDatabaseInspector
                 foreach (string file in Directory.EnumerateFiles(current))
                 {
                     token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                            continue;
+                    }
+                    catch (Exception ex)
+                    {
+                        result.Warnings.Add(Path.GetRelativePath(fullRoot, file) + " — " + ex.Message);
+                        continue;
+                    }
                     string extension = Path.GetExtension(file);
                     bool extensionSuggestsDatabase = CommonDatabaseExtensions.Contains(extension);
                     bool hasHeader;
@@ -115,8 +125,8 @@ public static class FieldDatabaseInspector
         if (stream.Length < SqliteHeader.Length)
             return false;
         Span<byte> header = stackalloc byte[16];
-        int read = stream.Read(header);
-        return read == SqliteHeader.Length && header.SequenceEqual(SqliteHeader);
+        stream.ReadExactly(header);
+        return header.SequenceEqual(SqliteHeader);
     }
 
     private static long SafeFileLength(string path)
