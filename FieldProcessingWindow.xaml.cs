@@ -411,8 +411,9 @@ namespace ExpertNormCAD
             BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
             BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
-            TxtInventory.Clear();
-            TxtScanStatus.Text = "Папка выбрана. Содержимое будет прочитано только после нажатия кнопки проверки.";
+            TxtScanStatus.Text = string.IsNullOrWhiteSpace(TxtInventory.Text)
+                ? "Папка выбрана. Содержимое будет прочитано только после нажатия кнопки проверки."
+                : "Папка выбрана. Предыдущий отчёт оставлен на экране; новый результат заменит его после проверки.";
         }
 
         private async void BtnAnalyze_Click(object sender, RoutedEventArgs e)
