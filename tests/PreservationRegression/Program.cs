@@ -1326,7 +1326,7 @@ try
     File.WriteAllText(Path.Combine(task10, "camera.txt"),
         "SN 4111344\nwidth 1600\nheight 1200\nfx 1565.1\nfy 1565.1\npx 777.3\npy 603.0\nk1 -0.0472270\n");
     File.WriteAllText(Path.Combine(task10, "task_info.txt"),
-        "{\\"mBaseId\\":14625,\\"mCorsShiftId\\":2,\\"mFid\\":\\"fid-task10\\",\\"mTaskWorkMode\\":\\"MODELLING\\",\\"mVrtkComputeWay\\":\\"LOCAL_COMPUTE\\"}");
+        "{\"mBaseId\":14625,\"mCorsShiftId\":2,\"mFid\":\"fid-task10\",\"mTaskWorkMode\":\"MODELLING\",\"mVrtkComputeWay\":\"LOCAL_COMPUTE\"}");
     File.WriteAllText(Path.Combine(task10, "precisionCoefficient.txt"), "1.352,0.018,0.024");
     File.WriteAllText(Path.Combine(task10, "posFile.txt"), "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\nframe001.jpg,43,131,12,0,0,90\n");
     File.WriteAllText(Path.Combine(task11, "posFile_NE.txt"), "ImgName,E,N\nframe001.jpg,100,200\n");
