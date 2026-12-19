@@ -229,6 +229,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         <ComboBoxItem Content="4. Объект по ТЗ (ПИР)" Tag="Pir"/>
                         <ComboBoxItem Content="5. Камеральная обработка" Tag="Cameral"/>
                         <ComboBoxItem Content="6. ScanMergeCAD — планшеты и схемы" Tag="ScanMerge"/>
+                        <ComboBoxItem Content="8. Полевая обработка — i30VR / LandStar" Tag="FieldProcessing"/>
                     </ComboBox>
                 </StackPanel>
 
