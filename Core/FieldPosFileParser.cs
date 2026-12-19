@@ -95,7 +95,12 @@ public static class FieldPosFileParser
                 row.ExtraValues.AddRange(values.Skip(headers.Count));
             if (string.IsNullOrWhiteSpace(row.ImageName) &&
                 row.Latitude is null && row.Longitude is null && row.Altitude is null &&
-                row.Roll is null && row.Pitch is null && row.Yaw is null)
+                row.Roll is null && row.Pitch is null && row.Yaw is null &&
+                row.FS is null && row.GPSWeek is null && row.ImgGPSTime is null &&
+                row.IMUGPSTime is null && row.RotationMatrix is null &&
+                row.SolutionStatus is null && row.Accuracy is null &&
+                row.LatStd is null && row.LonStd is null && row.AltStd is null &&
+                row.PitchStd is null && row.RollStd is null && row.YawStd is null)
             {
                 result.Warnings.Add($"Строка {row.SourceLineNumber}: нет распознанных значений; строка сохранена как исходные данные.");
             }
