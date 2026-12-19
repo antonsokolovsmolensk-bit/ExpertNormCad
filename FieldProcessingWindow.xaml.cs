@@ -70,6 +70,8 @@ namespace ExpertNormCAD
                 return;
 
             _isAnalyzing = true;
+            _lastMtpInventory = null;
+            BtnCopyMtpData.IsEnabled = false;
             BtnDiscoverMtp.IsEnabled = false;
             BtnReadMtpContents.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
