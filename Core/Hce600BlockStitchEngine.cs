@@ -56,8 +56,8 @@ namespace ExpertNormCAD.Core
                     report.Add("  Local NE CSV (source coordinates, no transformation): " + localNeIndex.OutputPath);
                 foreach (string warning in localNeIndex.Warnings) report.Add("  LOCAL NE WARNING: " + warning);
                 foreach (string error in localNeIndex.Errors) report.Add("  LOCAL NE ERROR: " + error);
-                report.Add($"  GNSS/IMU index: rows={poseIndex.SourceRows}; matched={poseIndex.ImagesMatched}; " +
-                    $"WGS84 2D={poseIndex.ValidWgs84Positions}; WGS84 3D={poseIndex.ValidWgs84Positions3D}; MSK-25 2D={poseIndex.ProjectedMsk25Positions}; " +
+                report.Add($"  GNSS/IMU diagnostic index: rows={poseIndex.SourceRows}; matched={poseIndex.ImagesMatched}; " +
+                    $"WGS84 2D={poseIndex.ValidWgs84Positions}; WGS84 3D={poseIndex.ValidWgs84Positions3D}; " +
                     $"ambiguous={poseIndex.ImagesAmbiguous}; no-pose={poseIndex.ImagesWithoutPose}; " +
                     $"invalid-WGS84={poseIndex.ImagesWithoutValidWgs84}");
                 if (!string.IsNullOrWhiteSpace(poseIndex.OutputPath))
