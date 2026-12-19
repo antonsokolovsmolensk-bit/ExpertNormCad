@@ -72,9 +72,9 @@ public static class Hce600PhotoPreFilter
             if (processedImages % 250 == 0)
                 progress?.Invoke($"просмотрено {processedImages}/{imagePaths.Count}; исключено {result.ExcludedImages.Count}");
             string fileName = Path.GetFileName(imagePath);
+            poseGroups.TryGetValue(fileName, out var pose);
             if (!sourceNameCounts.TryGetValue(fileName, out int sourceNameCount) || sourceNameCount != 1 ||
-                !poseGroups.TryGetValue(fileName, out var pose) || pose is null ||
-                !pose.Easting.HasValue || !pose.Northing.HasValue)
+                pose is null || !pose.Easting.HasValue || !pose.Northing.HasValue)
             {
                 selected.Add(imagePath);
                 decisions[imagePath] = ("KEEP", "Нет однозначной пары фото/E/N; безопасный пропуск фильтра", null, null);
