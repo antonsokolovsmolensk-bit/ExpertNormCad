@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows;
+using ExpertNormCAD.Core;
 
 namespace ExpertNormCAD
 {
@@ -36,6 +37,7 @@ namespace ExpertNormCAD
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+            BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
             TxtInventory.Clear();
             TxtScanStatus.Text = "Папка выбрана. Содержимое будет прочитано только после нажатия кнопки проверки.";
         }
@@ -49,6 +51,7 @@ namespace ExpertNormCAD
             BtnAnalyze.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
             BtnManifest.IsEnabled = false;
+            BtnCopyAll.IsEnabled = false;
             TxtScanStatus.Text = "Проверяю выбранную папку…";
             try
             {
@@ -65,6 +68,7 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
             }
         }
@@ -88,6 +92,7 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
             BtnManifest.IsEnabled = false;
+            BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
             TxtScanStatus.Text = "Считаю SHA-256. Большие видеофайлы могут обрабатываться несколько минут…";
             try
@@ -112,6 +117,64 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
+        private async void BtnCopyAll_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                return;
+
+            var dialog = new OpenFolderDialog
+            {
+                Title = "Выберите папку, в которую сохранить полную копию полевой выгрузки",
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true)
+                return;
+
+            string parent = dialog.FolderName;
+            string folderName = "ExpertNormCAD_FieldExport_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string destination = Path.Combine(parent, folderName);
+            int suffix = 1;
+            while (Directory.Exists(destination) || File.Exists(destination))
+                destination = Path.Combine(parent, folderName + "_" + suffix++.ToString("D2"));
+
+            _isAnalyzing = true;
+            BtnAnalyze.IsEnabled = false;
+            BtnManifest.IsEnabled = false;
+            BtnCopyAll.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            TxtScanStatus.Text = "Создаю полную копию всех файлов. Исходная папка открыта только для чтения…";
+            try
+            {
+                var copy = await Task.Run(() => FieldExportCopyEngine.CopyAll(_selectedRoot, destination));
+                TxtInventory.Text =
+                    $"ПОЛНАЯ КОПИЯ ВЫГРУЗКИ: {copy.DestinationRoot}{Environment.NewLine}" +
+                    $"Всего файлов обнаружено: {copy.TotalFiles:N0}{Environment.NewLine}" +
+                    $"Скопировано и проверено SHA-256: {copy.CopiedFiles:N0}{Environment.NewLine}" +
+                    $"Уже присутствовали с тем же SHA-256: {copy.AlreadyPresent:N0}{Environment.NewLine}" +
+                    $"Общий размер исходников: {copy.TotalBytes:N0} байт{Environment.NewLine}" +
+                    $"Скопировано: {copy.CopiedBytes:N0} байт{Environment.NewLine}" +
+                    $"Пропущено reparse points: {copy.SkippedReparsePoints:N0}{Environment.NewLine}" +
+                    $"Ошибок: {copy.Errors.Count:N0}" +
+                    (copy.Errors.Count == 0 ? string.Empty : Environment.NewLine + string.Join(Environment.NewLine, copy.Errors));
+                TxtScanStatus.Text = copy.Errors.Count == 0
+                    ? "Полная копия завершена; SHA-256 каждой новой копии проверен."
+                    : "Копирование завершено с ошибками. Исходники не изменялись; проверьте список ошибок.";
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Не удалось создать полную копию: " + ex.Message;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
             }
         }
