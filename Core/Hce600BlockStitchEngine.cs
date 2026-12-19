@@ -4,6 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ExpertNormCAD.Engines;
@@ -31,6 +34,8 @@ namespace ExpertNormCAD.Core
 
             using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
             using var resourceMonitor = ComputerPerformanceMonitor.Start("HCE600 — блочная фотограмметрия");
+            string preflight = ComputerPerformanceMonitor.GetPreflightSummary(outputRoot);
+            progress?.Report("Проверка компьютера: " + preflight);
             Directory.CreateDirectory(outputRoot);
             string fullRoot = Path.GetFullPath(sourceRoot);
             var tasks = DiscoverTasks(fullRoot);
@@ -39,7 +44,7 @@ namespace ExpertNormCAD.Core
             int plannedBlocks = tasks.Sum(t => CountPlannedBlocks(t.Images.Count, blockSize, overlap));
             int mediaImages = CountMediaImages(Path.Combine(fullRoot, "Media"));
             var totalTimer = Stopwatch.StartNew();
-            var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Источник: " + sourceRoot,
+            var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Аппаратная проверка: " + preflight, "Источник: " + sourceRoot,
                 "COLMAP: " + colmap, "OpenMVS bin: " + openMvsBin,
                 $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
                 "Исходники не изменяются. ImageTask обрабатываются раздельно.",
@@ -47,7 +52,7 @@ namespace ExpertNormCAD.Core
             report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото; {plannedBlocks:N0} блоков по {blockSize} кадров, перекрытие {overlap}; COLMAP/OpenMVS CPU, до {threads} потоков.");
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
-            int done = 0;
+            int attempted = 0, completed = 0, resumed = 0, newlyCompleted = 0;
             foreach (var task in tasks)
             {
                 token.ThrowIfCancellationRequested();
@@ -80,20 +85,35 @@ namespace ExpertNormCAD.Core
                     var images = task.Images.Skip(start).Take(blockSize).ToList();
                     if (images.Count < 3) break;
                     blockNo++;
-                    var blockTimer = Stopwatch.StartNew();
                     string block = Path.Combine(taskOut, $"block_{blockNo:D4}");
+                    string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
+                    string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, threads);
+                    attempted++;
+                    if (TryLoadBlockCheckpoint(checkpointPath, block, fingerprint, blockSize, overlap, threads, images.Count, out var savedCheckpoint))
+                    {
+                        completed++;
+                        resumed++;
+                        report.Add($"  block_{blockNo:D4}: уже готов, пропущен при возобновлении; dense={savedCheckpoint!.DensePlyPath}");
+                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} уже готов — повторный расчёт не требуется.");
+                        if (start + blockSize >= task.Images.Count) break;
+                        continue;
+                    }
+                    // An incomplete block is rebuilt from its immutable source images;
+                    // completed sibling blocks remain checkpointed and are not recalculated.
+                    if (Directory.Exists(block)) Directory.Delete(block, recursive: true);
+                    var blockTimer = Stopwatch.StartNew();
                     string imageDir = Path.Combine(block, "images");
                     string db = Path.Combine(block, "database.db");
                     string sparse = Path.Combine(block, "sparse");
                     Directory.CreateDirectory(imageDir); Directory.CreateDirectory(sparse);
-                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — копирование {images.Count} кадров");
+                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — копирование {images.Count} кадров");
                     for (int i = 0; i < images.Count; i++)
                     {
                         token.ThrowIfCancellationRequested();
                         string dest = Path.Combine(imageDir, $"hce_{i + 1:D5}{Path.GetExtension(images[i]).ToLowerInvariant()}");
                         if (!File.Exists(dest)) File.Copy(images[i], dest);
                     }
-                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
+                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
                     var calibration = ReadCameraCalibration(Path.Combine(task.Directory, "camera.txt"));
                     var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
                         "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
@@ -112,11 +132,11 @@ namespace ExpertNormCAD.Core
                         report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
                     }
                     await Run(colmap, featureArgs, block, token);
-                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
+                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
                     await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
                         "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
                         "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token);
-                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
+                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                     await Run(colmap, new[] { "mapper", "--database_path", db, "--image_path", imageDir,
                         "--output_path", sparse, "--Mapper.num_threads", Math.Max(1, threads).ToString() }, block, token);
                     string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
@@ -134,40 +154,48 @@ namespace ExpertNormCAD.Core
                         report.Add($"  block_{blockNo:D4}: зарегистрировано камер {cameras}; sparse-точек {points:N0}; {block}");
 
                         string denseWorkspace = Path.Combine(block, "colmap_dense");
-                        progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — подготовка dense workspace COLMAP");
+                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — подготовка dense workspace COLMAP");
                         await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
                             "--input_path", model, "--output_path", denseWorkspace,
                             "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token);
 
-                        progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
+                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
                         var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                             openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
                             GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                            message => progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token), token);
+                            message => progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token), token);
                         if (!dense.Success)
                         {
                             report.Add($"  block_{blockNo:D4}: OpenMVS DENSE FAILED: {dense.Message}");
                             throw new InvalidOperationException($"OpenMVS не построил плотное облако для {task.Name}/block_{blockNo:D4}: {dense.Message}");
                         }
                         report.Add($"  block_{blockNo:D4}: OpenMVS dense vertices {dense.VertexCount:N0}; RGB={dense.HasRgb}; backend={dense.Backend}; PLY={dense.DensePlyPath}");
+                        SaveBlockCheckpoint(checkpointPath, new BlockCheckpoint(
+                            Version: 1, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap,
+                            Threads: threads, ImageCount: images.Count, DensePlyPath: dense.DensePlyPath,
+                            CompletedUtc: DateTime.UtcNow));
+                        completed++;
+                        newlyCompleted++;
                     }
-                    done++;
                     blockTimer.Stop();
-                    double averageSeconds = totalTimer.Elapsed.TotalSeconds / Math.Max(1, done);
-                    TimeSpan eta = TimeSpan.FromSeconds(Math.Max(0, averageSeconds * (plannedBlocks - done)));
-                    double percent = plannedBlocks == 0 ? 100.0 : done * 100.0 / plannedBlocks;
-                    report.Add($"  Время блока: {FormatDuration(blockTimer.Elapsed)}; общий прогресс: {done}/{plannedBlocks} ({percent:F1}%); предварительный остаток: {FormatDuration(eta)}.");
-                    progress?.Report($"Готово блоков: {done}/{plannedBlocks} ({percent:F1}%). Последний блок: {FormatDuration(blockTimer.Elapsed)}; осталось примерно {FormatDuration(eta)}. Расчёт уточняется по фактической скорости.");
+                    double percent = plannedBlocks == 0 ? 100.0 : completed * 100.0 / plannedBlocks;
+                    string etaText = newlyCompleted > 0
+                        ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0,
+                            totalTimer.Elapsed.TotalSeconds / newlyCompleted * (plannedBlocks - completed))))
+                        : "уточняется после первого успешно завершённого блока";
+                    report.Add($"  Время блока: {FormatDuration(blockTimer.Elapsed)}; готово: {completed}/{plannedBlocks} ({percent:F1}%); предварительный остаток: {etaText}.");
+                    progress?.Report($"Готово блоков: {completed}/{plannedBlocks} ({percent:F1}%). Последний блок: {FormatDuration(blockTimer.Elapsed)}; осталось примерно {etaText}. Оценка пересчитывается по фактической скорости.");
                     if (start + blockSize >= task.Images.Count) break;
                 }
                 report.Add("");
             }
-            report.Add($"Обработано блоков: {done} из {plannedBlocks}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
+            report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             report.Add($"Media-фото, отложенные до подтверждения парности: {mediaImages:N0}.");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
             report.Add("ВАЖНО: локальные E/N уже извлечены напрямую, но COLMAP camera priors, регистрация блоков, mesh/texture и ортофото/DSM/DTM ещё не завершены. Dense облака пока остаются локальными SfM-блоками; готовой геопривязанной 3D-моделью результат не является.");
+            progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
@@ -276,6 +304,67 @@ namespace ExpertNormCAD.Core
             if (value.TotalDays >= 1) return $"{(int)value.TotalDays} д {value.Hours:D2}:{value.Minutes:D2}";
             if (value.TotalHours >= 1) return $"{(int)value.TotalHours} ч {value.Minutes:D2} мин";
             return $"{Math.Max(0, (int)value.TotalMinutes)} мин";
+        }
+
+        private sealed record BlockCheckpoint(
+            int Version, string Fingerprint, int BlockSize, int Overlap, int Threads,
+            int ImageCount, string DensePlyPath, DateTime CompletedUtc);
+
+        private static string ComputeBlockFingerprint(
+            string taskDirectory, IReadOnlyList<string> images, int blockSize, int overlap, int threads)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\n"));
+            Append($"checkpoint-v1|{blockSize}|{overlap}|{threads}|{images.Count}");
+            foreach (string sidecarName in new[] { "camera.txt", "posFile.txt", "posFile_NE.txt", "task_info.txt", "task_info.json" })
+            {
+                string sidecar = Path.Combine(taskDirectory, sidecarName);
+                if (!File.Exists(sidecar)) { Append(sidecarName + "|missing"); continue; }
+                var info = new FileInfo(sidecar);
+                Append($"{sidecarName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}");
+            }
+            foreach (string image in images)
+            {
+                var info = new FileInfo(image);
+                Append($"{Path.GetRelativePath(taskDirectory, image)}|{info.Length}|{info.LastWriteTimeUtc.Ticks}");
+            }
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+
+        private static bool TryLoadBlockCheckpoint(
+            string checkpointPath, string blockDirectory, string fingerprint,
+            int blockSize, int overlap, int threads, int imageCount, out BlockCheckpoint? checkpoint)
+        {
+            checkpoint = null;
+            try
+            {
+                if (!File.Exists(checkpointPath)) return false;
+                var saved = JsonSerializer.Deserialize<BlockCheckpoint>(File.ReadAllText(checkpointPath));
+                if (saved == null || saved.Version != 1 ||
+                    !string.Equals(saved.Fingerprint, fingerprint, StringComparison.Ordinal) ||
+                    saved.BlockSize != blockSize || saved.Overlap != overlap ||
+                    saved.Threads != threads || saved.ImageCount != imageCount ||
+                    string.IsNullOrWhiteSpace(saved.DensePlyPath))
+                    return false;
+
+                string blockRoot = Path.GetFullPath(blockDirectory) + Path.DirectorySeparatorChar;
+                string densePath = Path.GetFullPath(saved.DensePlyPath);
+                if (!densePath.StartsWith(blockRoot, StringComparison.OrdinalIgnoreCase)) return false;
+                var denseInfo = new FileInfo(densePath);
+                if (!denseInfo.Exists || denseInfo.Length < 128) return false;
+                checkpoint = saved;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static void SaveBlockCheckpoint(string checkpointPath, BlockCheckpoint checkpoint)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(checkpointPath)!);
+            string temporary = checkpointPath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(checkpoint), new UTF8Encoding(false));
+            if (File.Exists(checkpointPath)) File.Delete(checkpointPath);
+            File.Move(temporary, checkpointPath);
         }
 
         private static CameraCalibration ReadCameraCalibration(string path)

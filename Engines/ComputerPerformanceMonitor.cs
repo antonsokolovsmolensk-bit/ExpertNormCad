@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -83,6 +84,29 @@ namespace ExpertNormCAD.Engines
                     ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
                     ["Интервал_сэмплирования_сек"] = "3"
                 });
+        }
+
+        public static string GetPreflightSummary(string workingDirectory)
+        {
+            string ram = "RAM н/д";
+            var memory = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            if (GlobalMemoryStatusEx(ref memory))
+                ram = $"RAM {memory.ullAvailPhys / 1073741824.0:F1}/{memory.ullTotalPhys / 1073741824.0:F1} ГБ свободно/всего";
+
+            string disk = "свободное место н/д";
+            try
+            {
+                string root = Path.GetPathRoot(Path.GetFullPath(workingDirectory)) ?? string.Empty;
+                var drive = DriveInfo.GetDrives().FirstOrDefault(d =>
+                    d.IsReady && string.Equals(d.Name, root, StringComparison.OrdinalIgnoreCase));
+                if (drive != null)
+                    disk = $"на диске свободно {drive.AvailableFreeSpace / 1073741824.0:F1} ГБ";
+            }
+            catch { }
+
+            int logical = Math.Max(1, Environment.ProcessorCount);
+            int threads = Math.Max(1, Math.Min(2, logical / 6));
+            return $"CPU {logical} логических потоков; COLMAP/OpenMVS до {threads} рабочих потоков; {ram}; {disk}; GPU backend: CPU-only, CUDA отключён.";
         }
 
         public static ComputerPerformanceMonitor Start(string operation)

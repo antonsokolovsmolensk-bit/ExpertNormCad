@@ -403,6 +403,7 @@ namespace ExpertNormCAD
             _selectedRoot = dialog.FolderName;
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+            BtnRunHce600.IsEnabled = BtnAnalyze.IsEnabled;
             BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnPrepareModelCapture.IsEnabled = BtnAnalyze.IsEnabled;
@@ -412,8 +413,8 @@ namespace ExpertNormCAD
             BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
             BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
             TxtScanStatus.Text = string.IsNullOrWhiteSpace(TxtInventory.Text)
-                ? "Папка выбрана. Содержимое будет прочитано только после нажатия кнопки проверки."
-                : "Папка выбрана. Предыдущий отчёт оставлен на экране; новый результат заменит его после проверки.";
+                ? "Папка выбрана. Нажмите «Запустить обработку» — программа сама построит план блоков."
+                : "Папка выбрана. Предыдущие результаты сохранены; запуск продолжит работу по готовым контрольным точкам.";
         }
 
         private async void BtnAnalyze_Click(object sender, RoutedEventArgs e)
@@ -548,8 +549,7 @@ namespace ExpertNormCAD
             string parent = Directory.GetParent(fullRoot)?.FullName ??
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string sourceName = new DirectoryInfo(fullRoot).Name;
-            string output = Path.Combine(parent, sourceName + "_ExpertNormCAD_Results",
-                "HCE600_Stitch_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            string output = Path.Combine(parent, sourceName + "_ExpertNormCAD_Results", "HCE600_Stitch_Current");
 
             _isAnalyzing = true;
             BtnChooseFolder.IsEnabled = false;
@@ -558,7 +558,13 @@ namespace ExpertNormCAD
             TxtScanStatus.Text = "Проверяю состав задач, ресурсы компьютера и план блоков…";
             try
             {
-                var progress = new Progress<string>(message => TxtScanStatus.Text = message);
+                TxtInventory.Clear();
+                var progress = new Progress<string>(message =>
+                {
+                    TxtScanStatus.Text = message;
+                    TxtInventory.AppendText(message + Environment.NewLine);
+                    TxtInventory.ScrollToEnd();
+                });
                 int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 6));
                 string report = await Hce600BlockStitchEngine.RunAsync(fullRoot, output,
                     blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress);
