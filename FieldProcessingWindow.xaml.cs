@@ -137,7 +137,7 @@ namespace ExpertNormCAD
                             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
                                 pending.Push(directory);
                         }
-                        catch { /* inaccessible directory is represented in the manifest */ }
+                        catch (Exception ex) { manifest.Errors.Add(directory + " — " + ex.Message); }
                     }
                     foreach (string path in Directory.EnumerateFiles(current))
                     {
@@ -169,6 +169,14 @@ namespace ExpertNormCAD
                 }
             }
             manifest.Files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.RelativePath, b.RelativePath));
+            var firstPathByHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in manifest.Files.Where(f => !string.IsNullOrWhiteSpace(f.Sha256)))
+            {
+                if (firstPathByHash.TryGetValue(file.Sha256!, out string? firstPath))
+                    file.DuplicateOf = firstPath;
+                else
+                    firstPathByHash[file.Sha256!] = file.RelativePath;
+            }
             return manifest;
         }
 
@@ -207,6 +215,7 @@ namespace ExpertNormCAD
             public long SizeBytes { get; set; }
             public DateTime? LastWriteTimeUtc { get; set; }
             public string? Sha256 { get; set; }
+            public string? DuplicateOf { get; set; }
             public string? Error { get; set; }
         }
 
