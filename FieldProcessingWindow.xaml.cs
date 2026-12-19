@@ -159,7 +159,7 @@ namespace ExpertNormCAD
             TxtScanStatus.Text = "Создаю полную копию всех файлов. Исходная папка открыта только для чтения…";
             try
             {
-                var progress = new Progress<FieldExportCopyProgress>(p =>
+                IProgress<FieldExportCopyProgress> progress = new Progress<FieldExportCopyProgress>(p =>
                     TxtScanStatus.Text = $"Копирование: {p.CopiedFiles:N0} файлов, {p.CopiedBytes:N0} байт; сейчас: {p.CurrentRelativePath}");
                 var token = _copyCancellation.Token;
                 var copy = await Task.Run(() => FieldExportCopyEngine.CopyAll(_selectedRoot, destination,
