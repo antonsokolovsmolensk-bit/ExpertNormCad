@@ -329,9 +329,9 @@ namespace ExpertNormCAD.Engines
                             !string.Equals(copiedHash, sourceHash, StringComparison.OrdinalIgnoreCase))
                             throw new IOException("Размер или SHA-256 копии не совпал с исходным файлом; копия не опубликована.");
 
+                        File.SetLastWriteTimeUtc(temp, sourceInfo.LastWriteTimeUtc);
                         File.Move(temp, target, overwrite: false);
                         temp = null;
-                        File.SetLastWriteTimeUtc(target, sourceInfo.LastWriteTimeUtc);
                         result.Copied++;
                         result.CopiedBytes += sourceInfo.Length;
                     }
