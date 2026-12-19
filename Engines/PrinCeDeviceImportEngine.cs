@@ -77,7 +77,7 @@ namespace ExpertNormCAD.Engines
                 collection_policy = "No new device scan is started during diagnostics. Only counters from explicit user-initiated scan/import actions in this application session are included. No device paths, serial numbers, point coordinates, filenames, or original media are included.",
                 implementation = new
                 {
-                    prince_i30vr_usb_mass_storage = "partial_file_discovery_and_copy",
+                    prince_i30vr_usb_mass_storage = "full_file_tree_copy_all_extensions_reparse_point_safe_conflict_preserving_sha256_verified",
                     prince_i30vr_wifi_ftp = "not_implemented",
                     hce600_android_mtp_wpd = "read_only_device_discovery_content_tree_inventory_and_file_stream_export_with_size_check_sha256_manifest",
                     landstar_point_database_parser = "not_implemented_pending_real_export",
