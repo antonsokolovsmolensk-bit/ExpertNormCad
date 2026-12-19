@@ -164,7 +164,7 @@ namespace ExpertNormCAD
             try
             {
                 IProgress<PortableDeviceCopyProgress> progress = new Progress<PortableDeviceCopyProgress>(p =>
-                    TxtMtpStatus.Text = $"MTP-копирование: {p.CopiedFiles:N0} файлов, {p.CopiedBytes:N0} байт; сейчас: {p.CurrentRelativePath}");
+                    TxtMtpStatus.Text = $"MTP-копирование: {p.CopiedFiles:N0} файлов, {p.CopiedBytes:N0} байт завершено; текущий файл {p.CurrentFileBytes:N0} байт: {p.CurrentRelativePath}");
                 var token = _copyCancellation.Token;
                 var copy = await Task.Run(() => WindowsPortableDeviceContentReader.CopyAll(
                     selectedDevice, _lastMtpInventory, destination, progress, token));
