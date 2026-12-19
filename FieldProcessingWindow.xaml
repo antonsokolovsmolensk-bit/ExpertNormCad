@@ -102,7 +102,23 @@
                             Padding="12,7" BorderThickness="0"/>
                 </WrapPanel>
                 <ListBox x:Name="LstSpatialProducts" Height="66" Margin="0,7,0,0"
-                         Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"/>
+                         Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel LastChildFill="True" Margin="2">
+                                <CheckBox Content="Использовать" IsChecked="{Binding IsIncluded, Mode=TwoWay}"
+                                          Checked="SpatialProductInclude_Changed" Unchecked="SpatialProductInclude_Changed"
+                                          Foreground="#86EFAC" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Text="{Binding DisplayName}" Foreground="#E2E8F0"
+                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="{Binding ProductKind}" Foreground="#93C5FD"
+                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="{Binding GeometryStatus}" Foreground="#FBBF24"
+                                           VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
                 <TextBlock x:Name="TxtSpatialProductStatus" Text="Готовые облака точек/поверхности пока не подключены. Подключение не запускает реконструкцию."
                            Foreground="#FBBF24" Margin="0,6,0,0" TextWrapping="Wrap"/>
                 <TextBlock Text="Инвентаризация и подключение продукта не меняют исходные фото/треки. Новый продукт добавляется выключенным; его включение для камеральной обработки и аудита будет отдельным действием."

@@ -38,12 +38,17 @@ namespace ExpertNormCAD
         {
             if (LstSpatialProducts == null) return;
             var products = _project?.SpatialScene?.GeometryProducts ?? new List<SpatialGeometryProduct>();
-            LstSpatialProducts.ItemsSource = products.Select(p =>
-                $"{p.DisplayName} | {p.ProductKind} | {p.GeometryStatus} | {(p.IsIncluded ? "Включён" : "Выключен")}").ToList();
+            LstSpatialProducts.ItemsSource = products;
             if (TxtSpatialProductStatus != null)
                 TxtSpatialProductStatus.Text = products.Count == 0
                     ? "Готовые облака точек/поверхности пока не подключены."
                     : $"В проекте зарегистрировано продуктов: {products.Count}. Новые продукты по умолчанию выключены.";
+        }
+
+        private void SpatialProductInclude_Changed(object sender, RoutedEventArgs e)
+        {
+            // IsIncluded is bound two-way to the project product. Saving is delegated to the owner window.
+            _projectUpdated?.Invoke();
         }
 
         private void BtnAttachSpatialProduct_Click(object sender, RoutedEventArgs e)
@@ -108,8 +113,8 @@ namespace ExpertNormCAD
                 string productName = $"{setName} — {Path.GetFileNameWithoutExtension(dlg.FileName)}";
                 var attached = SpatialGeometryProductAttachmentEngine.Attach(
                     _project, dlg.FileName, productName, productKind,
-                    new[] { source.Id }, _project.SpatialScene.ProjectCoordinateSystem,
-                    string.Empty, notes: "Explicitly attached by user from Field Processing window.");
+                    new[] { source.Id }, string.Empty,
+                    string.Empty, notes: "Explicitly attached by user from Field Processing window; CRS/vertical datum remain unassigned until verified.");
 
                 RefreshSpatialProducts();
                 _projectUpdated?.Invoke();
