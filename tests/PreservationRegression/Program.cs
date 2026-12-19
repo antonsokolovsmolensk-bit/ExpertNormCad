@@ -1061,3 +1061,61 @@ finally
     if (Directory.Exists(syntheticFrameTemp))
         Directory.Delete(syntheticFrameTemp, recursive: true);
 }
+
+// Regression: attaching a derived spatial product is explicit, provenance-aware and idempotent.
+var attachmentProject = new UnifiedProjectModel();
+var attachmentSource = new SpatialSourceRecord
+{
+    Id = "capture-russky3-task10",
+    SourceKind = "LandStarImageTask",
+    DisplayName = "Русский 3 — Задача10",
+    OriginalPath = "C:\\capture\\Русский 3\\ImageTask\\Задача10"
+};
+attachmentProject.SpatialScene.Sources.Add(attachmentSource);
+string attachmentTemp = Path.Combine(Path.GetTempPath(), "enc-spatial-product-" + Guid.NewGuid().ToString("N") + ".ply");
+try
+{
+    File.WriteAllText(attachmentTemp, "ply\\nformat ascii 1.0\\nelement vertex 1\\nend_header\\n0 0 0\\n");
+    var firstAttachment = SpatialGeometryProductAttachmentEngine.Attach(
+        attachmentProject, attachmentTemp, "Русский 3 — облако точек", "PointCloud",
+        new[] { attachmentSource.Id }, "МСК-25, зона 1", "", notes: "synthetic regression");
+    Require(firstAttachment.Added, "First spatial product attachment was not added.");
+    Require(firstAttachment.Product.DisplayName == "Русский 3 — облако точек",
+        "Spatial product display name did not preserve the LandStar project name.");
+    Require(firstAttachment.Product.SourceIds.SequenceEqual(new[] { attachmentSource.Id }),
+        "Spatial product did not preserve source provenance.");
+    Require(!firstAttachment.Product.IsIncluded && firstAttachment.Product.GeometryStatus == "Preview",
+        "Newly attached product must remain disabled and unverified until explicitly reviewed.");
+    Require(firstAttachment.Product.Notes.Contains("SHA256=", StringComparison.Ordinal),
+        "Attached product does not retain a content hash.");
+
+    var repeatedAttachment = SpatialGeometryProductAttachmentEngine.Attach(
+        attachmentProject, attachmentTemp, "Русский 3 — облако точек", "PointCloud",
+        new[] { attachmentSource.Id }, "МСК-25, зона 1");
+    Require(!repeatedAttachment.Added && repeatedAttachment.Product.Id == firstAttachment.Product.Id,
+        "Reattaching the same file/hash created a duplicate product.");
+
+    bool rejectedMissingSource = false;
+    try
+    {
+        SpatialGeometryProductAttachmentEngine.Attach(
+            attachmentProject, attachmentTemp, "Invalid source product", "PointCloud",
+            new[] { "missing-source-id" });
+    }
+    catch (InvalidOperationException) { rejectedMissingSource = true; }
+    Require(rejectedMissingSource, "Attachment accepted an unknown provenance source ID.");
+
+    bool rejectedMissingFile = false;
+    try
+    {
+        SpatialGeometryProductAttachmentEngine.Attach(
+            attachmentProject, attachmentTemp + ".missing", "Missing product", "PointCloud");
+    }
+    catch (FileNotFoundException) { rejectedMissingFile = true; }
+    Require(rejectedMissingFile, "Attachment accepted a product file that does not exist.");
+}
+finally
+{
+    if (File.Exists(attachmentTemp)) File.Delete(attachmentTemp);
+}
+
