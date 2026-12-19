@@ -195,9 +195,21 @@ namespace ExpertNormCAD.Core
                             throw new InvalidOperationException($"OpenMVS не построил плотное облако для {task.Name}/block_{blockNo:D4}: {dense.Message}");
                         }
                         report.Add($"  block_{blockNo:D4}: OpenMVS dense vertices {dense.VertexCount:N0}; RGB={dense.HasRgb}; backend={dense.Backend}; PLY={dense.DensePlyPath}");
+                        string checkpointDensePath = dense.DensePlyPath;
+                        string georeferencedPly = Path.Combine(block, "openmvs", "dense_georeferenced_EN_relativeZ.ply");
+                        var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
+                            Path.Combine(txt, "images.txt"), images, task.Directory, dense.DensePlyPath,
+                            georeferencedPly, Path.Combine(block, "HCE600_GEOREFERENCING_REPORT.csv"));
+                        report.Add("  GEOREFERENCING: " + georeference.Message);
+                        if (georeference.Success)
+                        {
+                            checkpointDensePath = georeference.GeoreferencedPlyPath;
+                            report.Add($"  GEOREFERENCING QA: controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS={georeference.RmsResidualMetres:F3} m; median={georeference.MedianResidualMetres:F3} m; vertical sign known={georeference.VerticalSignKnown}; absolute Z datum=NOT SET.");
+                            report.Add("  GEOREFERENCED PLY: " + checkpointDensePath);
+                        }
                         SaveBlockCheckpoint(checkpointPath, new BlockCheckpoint(
                             Version: 1, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap,
-                            Threads: threads, ImageCount: images.Count, DensePlyPath: dense.DensePlyPath,
+                            Threads: threads, ImageCount: images.Count, DensePlyPath: checkpointDensePath,
                             CompletedUtc: DateTime.UtcNow));
                         completed++;
                         newlyCompleted++;
@@ -369,7 +381,7 @@ namespace ExpertNormCAD.Core
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\n"));
-            Append($"checkpoint-v1|{Hce600PhotoPreFilter.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
+            Append($"checkpoint-v1|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
             foreach (string sidecarName in new[] { "camera.txt", "posFile.txt", "posFile_NE.txt", "task_info.txt", "task_info.json" })
             {
                 string sidecar = Path.Combine(taskDirectory, sidecarName);
