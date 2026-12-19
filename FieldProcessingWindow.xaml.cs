@@ -19,6 +19,7 @@ namespace ExpertNormCAD
         private string? _selectedRoot;
         private bool _isAnalyzing;
         private CancellationTokenSource? _copyCancellation;
+        private PortableDeviceContentInventory? _lastMtpInventory;
 
         public FieldProcessingWindow()
         {
@@ -33,6 +34,8 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             BtnDiscoverMtp.IsEnabled = false;
             TxtMtpStatus.Text = "Запрашиваю список Windows Portable Devices…";
+            _lastMtpInventory = null;
+            BtnCopyMtpData.IsEnabled = false;
             LstPortableDevices.ItemsSource = null;
             try
             {
@@ -55,7 +58,10 @@ namespace ExpertNormCAD
 
         private void LstPortableDevices_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
-            BtnReadMtpContents.IsEnabled = !_isAnalyzing && LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
+            bool hasSelectedDevice = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
+            BtnReadMtpContents.IsEnabled = !_isAnalyzing && hasSelectedDevice;
+            BtnCopyMtpData.IsEnabled = !_isAnalyzing && hasSelectedDevice && _lastMtpInventory != null &&
+                string.Equals(((PortableDeviceDescriptor)LstPortableDevices.SelectedItem!).DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
         }
 
         private async void BtnReadMtpContents_Click(object sender, RoutedEventArgs e)
@@ -71,6 +77,7 @@ namespace ExpertNormCAD
             try
             {
                 var inventory = await Task.Run(() => WindowsPortableDeviceContentReader.Read(selectedDevice));
+                _lastMtpInventory = inventory;
                 int folders = inventory.Objects.Count(o => o.IsFolder);
                 int files = inventory.Objects.Count - folders;
                 var report = new StringBuilder();
@@ -97,9 +104,11 @@ namespace ExpertNormCAD
                         report.AppendLine(warning);
                 }
                 TxtInventory.Text = report.ToString();
-                TxtMtpStatus.Text = inventory.ReadCompletedUtc.HasValue
-                    ? "Чтение структуры завершено. На контроллере ничего не изменялось; содержимое файлов пока не копировалось."
-                    : "Чтение структуры завершилось не полностью. Проверьте предупреждения.";
+                BtnCopyMtpData.IsEnabled = inventory.ReadCompletedUtc.HasValue && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
+                    string.Equals(current.DeviceId, inventory.DeviceId, StringComparison.Ordinal);
+                TxtMtpStatus.Text = inventory.Warnings.Count == 0
+                    ? "Чтение структуры завершено. На контроллере ничего не изменялось; файлы пока не копировались."
+                    : $"Структура прочитана с {inventory.Warnings.Count:N0} предупреждениями. Копирование доступных объектов возможно, но проверьте список.";
             }
             catch (Exception ex)
             {
@@ -110,8 +119,113 @@ namespace ExpertNormCAD
                 _isAnalyzing = false;
                 BtnDiscoverMtp.IsEnabled = true;
                 BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
+                BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
+                    string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
                 BtnChooseFolder.IsEnabled = true;
             }
+        }
+
+        private async void BtnCopyMtpData_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || LstPortableDevices.SelectedItem is not PortableDeviceDescriptor selectedDevice ||
+                _lastMtpInventory == null || !string.Equals(selectedDevice.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal))
+                return;
+
+            var dialog = new OpenFolderDialog
+            {
+                Title = "Выберите папку, куда выгрузить все файлы контроллера HCE600",
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true)
+                return;
+
+            string deviceFolderName = string.IsNullOrWhiteSpace(selectedDevice.FriendlyName)
+                ? "HCE600"
+                : selectedDevice.FriendlyName;
+            foreach (char invalid in Path.GetInvalidFileNameChars())
+                deviceFolderName = deviceFolderName.Replace(invalid, '_');
+            string destination = Path.Combine(dialog.FolderName, "ExpertNormCAD_HCE600_" + deviceFolderName.Trim());
+            if (File.Exists(destination))
+            {
+                TxtMtpStatus.Text = "В выбранной папке уже существует файл с именем каталога выгрузки.";
+                return;
+            }
+
+            _isAnalyzing = true;
+            _copyCancellation = new CancellationTokenSource();
+            BtnDiscoverMtp.IsEnabled = false;
+            BtnReadMtpContents.IsEnabled = false;
+            BtnCopyMtpData.IsEnabled = false;
+            BtnCancelMtpCopy.IsEnabled = true;
+            BtnChooseFolder.IsEnabled = false;
+            TxtMtpStatus.Text = "Читаю содержимое контроллера по MTP. Исходные данные на контроллере не изменяются…";
+            try
+            {
+                IProgress<PortableDeviceCopyProgress> progress = new Progress<PortableDeviceCopyProgress>(p =>
+                    TxtMtpStatus.Text = $"MTP-копирование: {p.CopiedFiles:N0} файлов, {p.CopiedBytes:N0} байт; сейчас: {p.CurrentRelativePath}");
+                var token = _copyCancellation.Token;
+                var copy = await Task.Run(() => WindowsPortableDeviceContentReader.CopyAll(
+                    selectedDevice, _lastMtpInventory, destination, progress, token));
+
+                Directory.CreateDirectory(destination);
+                var manifest = new
+                {
+                    schema = "ExpertNormCAD.HCE600.WpdImportManifest",
+                    schema_version = 1,
+                    generated_utc = DateTime.UtcNow,
+                    device_name = _lastMtpInventory.DeviceName,
+                    manufacturer = _lastMtpInventory.Manufacturer,
+                    inventory_read_started_utc = _lastMtpInventory.ReadStartedUtc,
+                    inventory_read_completed_utc = _lastMtpInventory.ReadCompletedUtc,
+                    objects = _lastMtpInventory.Objects,
+                    inventory_warnings = _lastMtpInventory.Warnings,
+                    copy_result = copy
+                };
+                string manifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
+                await File.WriteAllTextAsync(Path.Combine(destination, "HCE600-ImportManifest.json"),
+                    manifestJson, new UTF8Encoding(false));
+
+                TxtInventory.Text =
+                    $"ВЫГРУЗКА HCE600 / MTP: {copy.DestinationRoot}{Environment.NewLine}" +
+                    $"Объектов в прочитанной структуре: {_lastMtpInventory.Objects.Count:N0}{Environment.NewLine}" +
+                    $"Файлов к копированию: {copy.TotalFiles:N0}{Environment.NewLine}" +
+                    $"Скопировано и проверено по размеру/SHA-256: {copy.CopiedFiles:N0}{Environment.NewLine}" +
+                    $"Уже имелись с тем же SHA-256: {copy.AlreadyPresent:N0}{Environment.NewLine}" +
+                    $"Создано папок: {copy.CreatedFolders:N0}{Environment.NewLine}" +
+                    $"Скопировано байт: {copy.CopiedBytes:N0}{Environment.NewLine}" +
+                    $"Ошибок: {copy.Errors.Count:N0}{Environment.NewLine}" +
+                    $"Предупреждений чтения структуры: {_lastMtpInventory.Warnings.Count:N0}{Environment.NewLine}" +
+                    $"Манифест: HCE600-ImportManifest.json" +
+                    (copy.Errors.Count == 0 ? string.Empty : Environment.NewLine + string.Join(Environment.NewLine, copy.Errors));
+                TxtMtpStatus.Text = copy.WasCancelled
+                    ? "Копирование остановлено по команде. Уже проверенные файлы и манифест сохранены; повторный запуск сверит их по SHA-256."
+                    : copy.Errors.Count == 0
+                        ? "Выгрузка завершена. Каждый скопированный файл проверен по размеру и SHA-256; источник на контроллере не изменён."
+                        : "Выгрузка завершена с ошибками. Ничего на контроллере не изменялось; проверьте список и повторите после устранения причины.";
+            }
+            catch (Exception ex)
+            {
+                TxtMtpStatus.Text = "Не удалось выполнить полную выгрузку MTP: " + ex.Message;
+            }
+            finally
+            {
+                _copyCancellation?.Dispose();
+                _copyCancellation = null;
+                BtnCancelMtpCopy.IsEnabled = false;
+                _isAnalyzing = false;
+                BtnDiscoverMtp.IsEnabled = true;
+                BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
+                BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
+                    string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
+        private void BtnCancelMtpCopy_Click(object sender, RoutedEventArgs e)
+        {
+            _copyCancellation?.Cancel();
+            BtnCancelMtpCopy.IsEnabled = false;
+            TxtMtpStatus.Text = "Запрошена отмена MTP-копирования. Текущий блок завершится, временный незавершённый файл не будет опубликован.";
         }
 
         private void BtnChooseFolder_Click(object sender, RoutedEventArgs e)
