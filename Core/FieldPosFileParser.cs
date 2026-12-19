@@ -74,6 +74,23 @@ public static class FieldPosFileParser
             row.Pitch = GetNumber(values, index, "pitch", row, result);
             row.Yaw = GetNumber(values, index, "yaw", row, result);
 
+            // Extended LandStar/PrinCe columns documented for ImageTask.
+            // Preserve source text and avoid assigning undocumented units or conventions.
+            row.FS = GetValue(values, index, "fs");
+            row.GPSWeek = GetNumber(values, index, "gpsweek", row, result);
+            row.ImgGPSTime = GetValue(values, index, "imggpstime");
+            row.IMUGPSTime = GetValue(values, index, "imugpstime");
+            row.RotationMatrix = GetValue(values, index, "rcn");
+            row.SolutionStatus = GetValue(values, index, "solutionstatus");
+            row.Accuracy = GetNumber(values, index, "accuracy", row, result);
+            row.LatStd = GetNumber(values, index, "latstd", row, result);
+            row.LonStd = GetNumber(values, index, "lonstd", row, result);
+            row.AltStd = GetNumber(values, index, "altstd", row, result);
+            row.PitchStd = GetNumber(values, index, "pitchstd", row, result)
+                ?? GetNumber(values, index, "pithstd", row, result);
+            row.RollStd = GetNumber(values, index, "rollstd", row, result);
+            row.YawStd = GetNumber(values, index, "yawstd", row, result);
+
             if (values.Count > headers.Count)
                 row.ExtraValues.AddRange(values.Skip(headers.Count));
             if (string.IsNullOrWhiteSpace(row.ImageName) &&
@@ -200,6 +217,19 @@ public sealed class FieldPosFileRecord
     public double? Roll { get; set; }
     public double? Pitch { get; set; }
     public double? Yaw { get; set; }
+    public string? FS { get; set; }
+    public double? GPSWeek { get; set; }
+    public string? ImgGPSTime { get; set; }
+    public string? IMUGPSTime { get; set; }
+    public string? RotationMatrix { get; set; }
+    public string? SolutionStatus { get; set; }
+    public double? Accuracy { get; set; }
+    public double? LatStd { get; set; }
+    public double? LonStd { get; set; }
+    public double? AltStd { get; set; }
+    public double? PitchStd { get; set; }
+    public double? RollStd { get; set; }
+    public double? YawStd { get; set; }
     public Dictionary<string, string> RawValues { get; } = new(StringComparer.Ordinal);
     public List<string> ExtraValues { get; } = new();
 }
