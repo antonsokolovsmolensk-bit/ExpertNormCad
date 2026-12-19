@@ -54,6 +54,8 @@ public static class Hce600PhotoPreFilter
             .Where(p => !string.IsNullOrWhiteSpace(p.ImageName))
             .GroupBy(p => Path.GetFileName(p.ImageName!.Trim()), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count() == 1 ? g.Single() : null, StringComparer.OrdinalIgnoreCase);
+        var sourceNameCounts = imagePaths.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
 
         var selected = new List<string>(imagePaths.Count);
         var decisions = new Dictionary<string, (string Status, string Reason, double? Distance, string? ComparedTo)>(StringComparer.OrdinalIgnoreCase);
@@ -70,7 +72,8 @@ public static class Hce600PhotoPreFilter
             if (processedImages % 250 == 0)
                 progress?.Invoke($"просмотрено {processedImages}/{imagePaths.Count}; исключено {result.ExcludedImages.Count}");
             string fileName = Path.GetFileName(imagePath);
-            if (!poseGroups.TryGetValue(fileName, out var pose) || pose is null ||
+            if (!sourceNameCounts.TryGetValue(fileName, out int sourceNameCount) || sourceNameCount != 1 ||
+                !poseGroups.TryGetValue(fileName, out var pose) || pose is null ||
                 !pose.Easting.HasValue || !pose.Northing.HasValue)
             {
                 selected.Add(imagePath);
