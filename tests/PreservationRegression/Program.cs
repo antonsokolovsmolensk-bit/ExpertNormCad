@@ -387,6 +387,14 @@ spatialProject.SpatialScene.PointObservations.Add(new SpatialPointObservation
     Easting = 1000.25,
     Northing = 2000.5,
     Height = 12.75,
+    PlanAccuracyM = 0.025,
+    HeightAccuracyM = 0.052,
+    SigmaEastM = 0.012,
+    SigmaNorthM = 0.018,
+    SigmaHeightM = 0.031,
+    TiltDeg = 1.4,
+    AccuracyValueKind = "ControllerReported",
+    AccuracySourceField = "GNSSAccuracy",
     CoordinateSystem = "МСК-25, зона 1",
     VerticalDatum = "TEST_DATUM",
     LowerCameraMediaSourceId = lowerPhoto.Id,
@@ -425,6 +433,10 @@ Require(restoredSpatialProject is not null &&
         restoredSpatialProject.SpatialScene.Sources.Count == 3 &&
         !restoredSpatialProject.SpatialScene.Sources.Single(x => x.Id == "source-landstar").IsIncluded &&
         restoredSpatialProject.SpatialScene.PointObservations.Single().PointId == "P-001" &&
+        restoredSpatialProject.SpatialScene.PointObservations.Single().PlanAccuracyM == 0.025 &&
+        restoredSpatialProject.SpatialScene.PointObservations.Single().HeightAccuracyM == 0.052 &&
+        restoredSpatialProject.SpatialScene.PointObservations.Single().TiltDeg == 1.4 &&
+        restoredSpatialProject.SpatialScene.PointObservations.Single().AccuracySourceField == "GNSSAccuracy" &&
         restoredSpatialProject.SpatialScene.PointObservations.Single().LowerCameraMediaSourceId == "media-lower" &&
         restoredSpatialProject.SpatialScene.PointObservations.Single().FrontCameraMediaSourceId == "media-front" &&
         restoredSpatialProject.SpatialScene.ControlPoints.Count == 2 &&
@@ -479,6 +491,9 @@ Console.WriteLine("PASS: spatial scene legacy/new project persistence, point-pho
  Require(unknownQuality.PlanBand == PointAccuracyBand.Unknown &&
          unknownQuality.OverallBand == PointAccuracyBand.Unknown,
      "Missing controller accuracy was incorrectly classified as acceptable.");
+ var knownCriticalWithMissingAxis = SpatialPointAccuracyEngine.Assess(0.08, null);
+ Require(knownCriticalWithMissingAxis.OverallBand == PointAccuracyBand.Red,
+     "A known critical plan error was hidden by a missing height accuracy value.");
  pointQualitySettings.PlanGreenMaxCm = 4.0;
  pointQualitySettings.PlanYellowMaxCm = 7.0;
  pointQualitySettings.HeightGreenMaxCm = 5.0;
