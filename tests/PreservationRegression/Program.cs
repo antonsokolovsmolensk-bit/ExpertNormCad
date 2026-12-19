@@ -971,3 +971,16 @@ finally
         Directory.Delete(tableInspectTemp, recursive: true);
 }
 Console.WriteLine("PASS: tabular export inspector preserves LandStar CSV/DAT headers and raw values without guessing column semantics.");
+
+
+// Video frame extraction validates the sampling plan before opening or modifying the source.
+bool invalidFrameIntervalRejected = false;
+try
+{
+    FieldVideoFrameExtractionEngine.ExtractFrames(invalidVideoPath,
+        Path.Combine(videoInspectTemp, "frames"), 0, 10);
+}
+catch (ArgumentOutOfRangeException) { invalidFrameIntervalRejected = true; }
+Require(invalidFrameIntervalRejected,
+    "Video frame extraction accepted a zero-second sampling interval.");
+Console.WriteLine("PASS: video frame extraction rejects invalid sampling intervals before touching source media.");
