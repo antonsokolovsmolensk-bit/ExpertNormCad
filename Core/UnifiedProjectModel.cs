@@ -433,6 +433,7 @@ namespace ExpertNormCAD.Core
         public string RegistrationStatus { get; set; } = "Unregistered";
         public List<SpatialSourceRecord> Sources { get; set; } = new();
         public List<SpatialPointObservation> PointObservations { get; set; } = new();
+        public List<SpatialTrajectoryRecord> Trajectories { get; set; } = new();
         public List<SpatialControlPoint> ControlPoints { get; set; } = new();
         public List<SpatialRegistrationRecord> Registrations { get; set; } = new();
         public List<SpatialGeometryProduct> GeometryProducts { get; set; } = new();
@@ -479,6 +480,30 @@ namespace ExpertNormCAD.Core
         public string FrontCameraMediaSourceId { get; set; } = string.Empty;
         public string MediaLinkStatus { get; set; } = "Unresolved";
         public string RawRecordReference { get; set; } = string.Empty;
+    }
+
+    /// <summary>Georeferenced trajectory sampled from an existing video/GNSS track.</summary>
+    public sealed class SpatialTrajectoryRecord
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string SourceId { get; set; } = string.Empty;
+        public string DeviceKind { get; set; } = string.Empty;
+        public string CoordinateSystem { get; set; } = string.Empty;
+        public string VerticalDatum { get; set; } = string.Empty;
+        public List<SpatialTrajectorySample> Samples { get; set; } = new();
+    }
+
+    public sealed class SpatialTrajectorySample
+    {
+        public DateTime TimestampUtc { get; set; }
+        public double VideoOffsetSec { get; set; }
+        public double Easting { get; set; }
+        public double Northing { get; set; }
+        public double? HeightM { get; set; }
+        public double HeadingDeg { get; set; }
+        public double SpeedMps { get; set; }
+        public int FixQuality { get; set; }
+        public double Dop { get; set; }
     }
 
     /// <summary>Ground control or independent check point. A point must not serve both roles.</summary>
