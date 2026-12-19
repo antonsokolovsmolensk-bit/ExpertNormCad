@@ -168,7 +168,7 @@ namespace ExpertNormCAD.Core
                         }
                         catch { /* Intake/reporting layer records parse warnings; never discard photos. */ }
                     }
-                    found.Add(new TaskImages(Path.GetRelativePath(root, dir) == "." ? Path.GetFileName(root) : Path.GetRelativePath(root, dir), photos));
+                    found.Add(new TaskImages(Path.GetRelativePath(root, dir) == "." ? Path.GetFileName(root) : Path.GetRelativePath(root, dir), dir, photos));
                 }
                 foreach (string child in dirs)
                     try { if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) stack.Push(child); } catch { }
@@ -275,6 +275,6 @@ namespace ExpertNormCAD.Core
             finally { GroundColmapProcessSupervisor.Unregister(p); }
         }
         private static string SafeName(string name) { foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }
-        private sealed record TaskImages(string Name, List<string> Images);
+        private sealed record TaskImages(string Name, string Directory, List<string> Images);
     }
 }
