@@ -556,6 +556,13 @@ namespace ExpertNormCAD.Core
             var controlIds = new HashSet<string>(controls.Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id), StringComparer.Ordinal);
             var registrationIds = new HashSet<string>(registrations.Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id), StringComparer.Ordinal);
 
+            if (sources.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != sources.Count)
+                errors.Add("Spatial source IDs must be unique.");
+            if (controls.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != controls.Count)
+                errors.Add("Control/check point IDs must be unique.");
+            if (registrations.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != registrations.Count)
+                errors.Add("Registration IDs must be unique.");
+
             if (sources.Any(x => x.IsIncluded && string.IsNullOrWhiteSpace(x.CoordinateSystem)))
                 errors.Add("An included source has no declared coordinate system.");
             if (sources.Any(x => x.IsIncluded && string.IsNullOrWhiteSpace(x.VerticalDatum)))
@@ -599,15 +606,17 @@ namespace ExpertNormCAD.Core
             {
                 if (!string.Equals(registration.Status, "Verified", StringComparison.OrdinalIgnoreCase))
                     continue;
-                if (registration.SourceIds.Count == 0 || registration.AdjustmentPointIds.Count == 0 ||
-                    registration.IndependentCheckPointIds.Count == 0)
+                var registrationSources = registration.SourceIds ?? new List<string>();
+                var adjustmentIds = registration.AdjustmentPointIds ?? new List<string>();
+                var independentIds = registration.IndependentCheckPointIds ?? new List<string>();
+                if (registrationSources.Count == 0 || adjustmentIds.Count == 0 || independentIds.Count == 0)
                     errors.Add($"Verified registration '{registration.Id}' must reference sources, adjustment points and independent check points.");
-                if (registration.AdjustmentPointIds.Intersect(registration.IndependentCheckPointIds, StringComparer.Ordinal).Any())
+                if (adjustmentIds.Intersect(independentIds, StringComparer.Ordinal).Any())
                     errors.Add($"Verified registration '{registration.Id}' reuses an adjustment point as an independent check point.");
-                if (registration.AdjustmentPointIds.Any(id => !controlIds.Contains(id)) ||
-                    registration.IndependentCheckPointIds.Any(id => !controlIds.Contains(id)))
+                if (adjustmentIds.Any(id => !controlIds.Contains(id)) ||
+                    independentIds.Any(id => !controlIds.Contains(id)))
                     errors.Add($"Verified registration '{registration.Id}' references an unknown control/check point.");
-                if (registration.SourceIds.Any(id => !sourceIds.Contains(id)))
+                if (registrationSources.Any(id => !sourceIds.Contains(id)))
                     errors.Add($"Verified registration '{registration.Id}' references an unknown source.");
                 if (string.IsNullOrWhiteSpace(registration.CoordinateSystem) ||
                     string.IsNullOrWhiteSpace(registration.VerticalDatum))
@@ -619,7 +628,8 @@ namespace ExpertNormCAD.Core
 
             foreach (var product in products)
             {
-                if (product.SourceIds.Any(id => !sourceIds.Contains(id)))
+                var productSourceIds = product.SourceIds ?? new List<string>();
+                if (productSourceIds.Any(id => !sourceIds.Contains(id)))
                     errors.Add($"Geometry product '{product.DisplayName}' references an unknown source.");
                 if (string.Equals(product.GeometryStatus, "Georeferenced", StringComparison.OrdinalIgnoreCase) &&
                     (string.IsNullOrWhiteSpace(product.RegistrationId) ||
