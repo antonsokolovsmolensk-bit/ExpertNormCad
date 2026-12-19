@@ -20,16 +20,16 @@ public static class FieldDelimitedTableParser
             return result;
         }
 
-        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n')
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length == 0)
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        int headerLineIndex = Array.FindIndex(lines, line => !string.IsNullOrWhiteSpace(line));
+        if (headerLineIndex < 0)
         {
             result.Errors.Add("Не найдена строка заголовка.");
             return result;
         }
 
-        char delimiter = DetectDelimiter(lines[0]);
-        var headers = ParseLine(lines[0], delimiter);
+        char delimiter = DetectDelimiter(lines[headerLineIndex]);
+        var headers = ParseLine(lines[headerLineIndex], delimiter);
         if (headers.Count == 0 || headers.All(string.IsNullOrWhiteSpace))
         {
             result.Errors.Add("Не удалось прочитать заголовок таблицы.");
@@ -41,7 +41,7 @@ public static class FieldDelimitedTableParser
         result.Columns.AddRange(headers);
         var uniqueNames = MakeUniqueColumnNames(headers);
 
-        for (int lineIndex = 1; lineIndex < lines.Length; lineIndex++)
+        for (int lineIndex = headerLineIndex + 1; lineIndex < lines.Length; lineIndex++)
         {
             var values = ParseLine(lines[lineIndex], delimiter);
             if (values.All(string.IsNullOrWhiteSpace))
@@ -93,12 +93,6 @@ public static class FieldDelimitedTableParser
     {
         bool quoted = false;
         int count = 0;
-        for (int i = 0; i < line.Length; i++)
-        {
-            if (line[i] != '"') continue;
-            if (quoted && i + 1 < line.Length && line[i + 1] == '"') { i++; continue; }
-            quoted = !quoted;
-        }
         // Count delimiters separately so quoted delimiters remain part of a field.
         quoted = false;
         for (int i = 0; i < line.Length; i++)
