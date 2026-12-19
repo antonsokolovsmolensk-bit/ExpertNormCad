@@ -473,6 +473,7 @@ namespace ExpertNormCAD.Engines
             string baseWorkDir,
             ProgressCallback? onProgress = null)
         {
+            using var performanceMonitor = ComputerPerformanceMonitor.Start("Фотограмметрия / блоки");
             _cancelRequested = false;
             LoadedMeshTriangles.Clear();
             string polyDir = Path.Combine(baseWorkDir, $"ortho_seam_{DateTime.Now:HHmmss}");
@@ -1213,6 +1214,7 @@ namespace ExpertNormCAD.Engines
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
             _activeProcess = proc;
+            ComputerPerformanceMonitor.RegisterHeavyChild(proc);
 
             var logLines = new ArrayList();
             proc.OutputDataReceived += (_, e) =>
@@ -1229,6 +1231,7 @@ namespace ExpertNormCAD.Engines
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
             proc.WaitForExit();
+            ComputerPerformanceMonitor.UnregisterHeavyChild(proc);
             _activeProcess = null;
 
             string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));
