@@ -5585,3 +5585,32 @@ Build 2056 (run `50519173480`) прошёл CI, но содержал ошибо
 - `media/media-manifest.json`: `original_count=0`, исходные медиа не приложены;
 - в дереве этой загрузки нет отдельно зеркалированных session.md/manifest.json/project-snapshot/user-exports; бинарный ZIP не удалось декодировать средствами текстового GitHub fetch, поэтому его внутреннее содержимое не объявляется прочитанным.
 - Следовательно, загрузка 04:00 не добавляет новых кадров HCE600 и не заменяет пакет 02:00. В пакете 02:00 подтверждены три оригинальных кадра IMG0000–IMG0002; это не весь набор из 9 270 JPG. Не просить владельца повторно отправлять весь архив и не трактовать 04:00 как новый импорт HCE600.
+
+### Build 2062 — проверка удаления дублирующей установки
+
+Build 2062 завершился `success`: run `50521055374`, commit `9f3ef5126a25d9d1428181434c3ba6dd1694bc88`.
+Успешны Restore/build, raster preservation regression, publish, package, upload и updater prerelease.
+
+Контрольный ZIP: `ExpertNormCAD-win-x64-1.10.15-build2062.zip`, размер 126 185 856 bytes (≈120.3 MiB), SHA-256 `39b148f17e66e05eaf0150e5450b0169ae6b16f25d66561e9751a8f703033252`.
+Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50521055374
+
+В ZIP входят только приложение и его необходимые runtime-компоненты. COLMAP и OpenMVS остаются внешними программами; повторный установщик/кнопка удалены. Эта сборка подтверждает компиляцию и регрессионные тесты после очистки интерфейса, но не содержит новой 3D-геопривязки HCE600 и не является приёмкой полного архива.
+
+### Дополнительный аудит HCE600: существующие парсеры и пропущенная связь
+
+В коде уже имеются:
+- `LandStarModelCaptureIntakeEngine`: read-only inventory ImageTask; разбор `task_info.txt` (включая `mBaseId` и `mCorsShiftId`), `camera.txt`, `precisionCoefficient.txt`, `posFile.txt`, `posFile_NE.txt`; task-scoped image matching;
+- `FieldPosFileParser`: сохраняет WGS84 Lat/Lon/Altitude, Roll/Pitch/Yaw и сырой GNSS/IMU хвост без присвоения неподтверждённых единиц;
+- `FieldPosNeFileParser`: сохраняет локальные Northing/Easting/Elevation без назначения CRS/vertical datum;
+- `SpatialReconstructionScene`: уже хранит источники, наблюдения, траектории, контрольные точки, регистрации и продукты.
+
+Выявленный разрыв: `Hce600BlockStitchEngine` пока выполняет собственный `DiscoverTasks` и напрямую строит блоки; он не использует typed passport `LandStarModelCaptureIntakeEngine`, поэтому BaseId/ShiftId и локальный NE-контекст не проходят в отчёт/идентификатор блока. Сами ImageTask сейчас обрабатываются отдельно, но их координатный контекст не закреплён в выходных продуктах. Это нужно исправить до объединения блоков.
+
+Следующий безопасный шаг геопривязки:
+1. Подключить существующий typed intake к HCE600 block engine; сохранять BaseId/ShiftId/Fid и точный ImageTask context в block manifest.
+2. Сопоставить `posFile.txt` и `posFile_NE.txt` по точному ImageName только внутри одной задачи; сформировать диагностический отчёт разностей E/N и отдельно высот, не объявляя NE целевой системой автоматически.
+3. Проверить, соответствует ли локальная NE-система профилю PRIN-VLVS, и проверить вертикальную локализацию на парных значениях. Только после этого разрешать Z для COLMAP priors.
+4. После подтверждения covariance и координатного контекста писать настоящие COLMAP 4.1.1 `pose_priors` (data ID + sensor ID/type, Cartesian metres); затем регистрировать блоки и проверять независимые checkpoints.
+
+Официальная справка ПРИН по файлам видеосъёмки: https://support.prin.ru/knowledge_base/item/309286 — `posFile.txt` содержит имя кадра, Latitude/Longitude/Altitude и ориентацию; для стороннего ПО указано использовать первые семь полей; `posFile_NE.txt` описан как локальная (заданная в проекте) система. Поэтому Accuracy/LatStd/LonStd/AltStd нельзя автоматически превращать в COLMAP covariance без подтверждения единиц.
+Справка CHCNAV LandStar по Height Fitting описывает отдельную высотную модель с Origin N/E, Slope N/E и dH Const; знак/применение нужно проверить по парным координатам, а не угадывать: https://chcnav.es/productos/software-chc-landstar-7/chc-Manual-Software-LandStar-7-1-2-en.pdf
