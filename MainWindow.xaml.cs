@@ -4112,6 +4112,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                     "Внутри:\n• session.md — полный журнал программы в Markdown\n" +
                     "• manifest.json — версия, ОС и сводка проекта\n" +
                     "• runtime-structure.txt — структура и размеры файлов приложения\n" +
+                    "• equipment-integration.json — статусы интеграции и итоги последнего ручного поиска/импорта (без нового сканирования)\n" +
                     (snapshotPath != null ? "• project-snapshot.json — полный проект, включая координаты\n" : "") +
                     (attachments.Count > 0 ? $"• user-exports — выбранные файлы результата ({attachments.Count})\n" : "") +
                     "\nПакет будет отправлен только в приватный репозиторий " + GitHubDiagnosticsEngine.Repository +
