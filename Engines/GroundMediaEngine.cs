@@ -395,7 +395,7 @@ namespace ExpertNormCAD.Engines
 
             // Persist provenance for media already imported by this explicit/import-reuse path.
             // This consumes in-memory indexes only: no new disk scan, device access or file copy.
-            SpatialSceneSyncEngine.SyncLoadedMedia(project, FieldMediaEngine.AllLoadedMedia, Panoramas);
+            SpatialSceneSyncEngine.SyncLoadedMedia(project, FieldMediaEngine.AllLoadedMedia, Panoramas, Tracks);
 
             return summary;
 }
