@@ -33,6 +33,7 @@ namespace ExpertNormCAD
 
             _isAnalyzing = true;
             BtnDiscoverMtp.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
             TxtMtpStatus.Text = "Запрашиваю список Windows Portable Devices…";
             _lastMtpInventory = null;
             BtnCopyMtpData.IsEnabled = false;
@@ -53,6 +54,7 @@ namespace ExpertNormCAD
             {
                 _isAnalyzing = false;
                 BtnDiscoverMtp.IsEnabled = true;
+                BtnInspectDatabases.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             }
         }
 
@@ -74,6 +76,7 @@ namespace ExpertNormCAD
             BtnCopyMtpData.IsEnabled = false;
             BtnDiscoverMtp.IsEnabled = false;
             BtnReadMtpContents.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
             TxtMtpStatus.Text = "Открываю выбранное MTP-устройство только для чтения и перечисляю дерево объектов…";
             try
@@ -120,6 +123,7 @@ namespace ExpertNormCAD
             {
                 _isAnalyzing = false;
                 BtnDiscoverMtp.IsEnabled = true;
+                BtnInspectDatabases.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
                 BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
                     string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
@@ -158,6 +162,7 @@ namespace ExpertNormCAD
             BtnDiscoverMtp.IsEnabled = false;
             BtnReadMtpContents.IsEnabled = false;
             BtnCopyMtpData.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
             BtnCancelMtpCopy.IsEnabled = true;
             BtnChooseFolder.IsEnabled = false;
             TxtMtpStatus.Text = "Читаю содержимое контроллера по MTP. Исходные данные на контроллере не изменяются…";
@@ -217,6 +222,7 @@ namespace ExpertNormCAD
                 BtnCancelMtpCopy.IsEnabled = false;
                 _isAnalyzing = false;
                 BtnDiscoverMtp.IsEnabled = true;
+                BtnInspectDatabases.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
                 BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
                     string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
