@@ -579,6 +579,7 @@ namespace ExpertNormCAD.Core
 
             var sources = scene.Sources ?? new List<SpatialSourceRecord>();
             var observations = scene.PointObservations ?? new List<SpatialPointObservation>();
+            var trajectories = scene.Trajectories ?? new List<SpatialTrajectoryRecord>();
             var controls = scene.ControlPoints ?? new List<SpatialControlPoint>();
             var registrations = scene.Registrations ?? new List<SpatialRegistrationRecord>();
             var products = scene.GeometryProducts ?? new List<SpatialGeometryProduct>();
@@ -615,6 +616,22 @@ namespace ExpertNormCAD.Core
                     (string.IsNullOrWhiteSpace(observation.LowerCameraMediaSourceId) ||
                      string.IsNullOrWhiteSpace(observation.FrontCameraMediaSourceId)))
                     errors.Add($"Point observation '{observation.PointId}' is marked as media-verified without both camera images.");
+            }
+
+            foreach (var trajectory in trajectories)
+            {
+                if (!sourceIds.Contains(trajectory.SourceId))
+                    errors.Add($"Trajectory '{trajectory.Id}' references an unknown source.");
+                if (trajectory.Samples.Count > 0 && string.IsNullOrWhiteSpace(trajectory.CoordinateSystem))
+                    errors.Add($"Trajectory '{trajectory.Id}' has samples but no coordinate system.");
+                foreach (var sample in trajectory.Samples)
+                {
+                    if (!double.IsFinite(sample.Easting) || !double.IsFinite(sample.Northing) ||
+                        (sample.HeightM.HasValue && !double.IsFinite(sample.HeightM.Value)) ||
+                        !double.IsFinite(sample.VideoOffsetSec) || !double.IsFinite(sample.HeadingDeg) ||
+                        !double.IsFinite(sample.SpeedMps) || !double.IsFinite(sample.Dop))
+                        errors.Add($"Trajectory '{trajectory.Id}' contains a non-finite sample value.");
+                }
             }
 
             foreach (var point in controls)
