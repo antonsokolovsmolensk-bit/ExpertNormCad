@@ -763,6 +763,37 @@ Require(realHceLocalPose.Errors.Count == 0 && realHceLocalPose.Records.Count == 
     "HCE600 posFile_NE local Northing/Easting/Elevation fields were not parsed separately from WGS84.");
 Console.WriteLine("PASS: real HCE600 compact posFile and local posFile_NE layouts are parsed without conflating coordinate systems.");
 
+string hceInspectorRoot = Path.Combine(Path.GetTempPath(), "enc-hce-inspector-" + Guid.NewGuid().ToString("N"));
+try
+{
+    string taskRoot = Path.Combine(hceInspectorRoot, "ImageTask", "Задача1");
+    string imagesRoot = Path.Combine(taskRoot, "Images");
+    Directory.CreateDirectory(imagesRoot);
+    File.WriteAllBytes(Path.Combine(imagesRoot, "IMG0000.jpg"), new byte[] { 1, 2, 3 });
+    File.WriteAllText(Path.Combine(taskRoot, "posFile.txt"),
+        "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\\n" +
+        "IMG0000.jpg,42.998128674635645,131.90066063129967,42.280641483908866,-165.3402349885111,-81.58607772936033,-179.22335057350804,0,2449,530696.0,530696.0,0.9707504,0.0019833,0.2400836,-0.2372183,-0.1463072,0.9603756,0.0370307,-0.9892368,-0.1415574,4,0.6253447071198494,0,0,0,0,0,0,2026-12-19 03:24:40\\n");
+    File.WriteAllText(Path.Combine(taskRoot, "posFile_NE.txt"),
+        "##ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\\n" +
+        "IMG0000.jpg,346657.9177310975,1396460.5791166266,15.63065734858791,-165.3402349885111,-81.58607772936033,-179.22335057350804\\n");
+    var inspection = FieldImageTaskInspector.InspectFolder(hceInspectorRoot);
+    var geographic = inspection.Files.Single(x => !x.IsLocalCoordinateSidecar);
+    var local = inspection.Files.Single(x => x.IsLocalCoordinateSidecar);
+    Require(geographic.RowsWithLatitudeLongitude == 1 && geographic.RowsWithAltitude == 1 &&
+            geographic.MatchedImageNames.Contains("IMG0000.jpg") &&
+            geographic.TimeReferenceSamples[0].GpsWeek == "2449",
+        "HCE600 ImageTask inspector did not interpret and match the real compact geographic pose row.");
+    Require(local.RowsWithNorthingEasting == 1 && local.RowsWithAltitude == 1 &&
+            local.MatchedImageNames.Contains("IMG0000.jpg"),
+        "HCE600 ImageTask inspector did not interpret and match the separate local NE pose row.");
+}
+finally
+{
+    if (Directory.Exists(hceInspectorRoot)) Directory.Delete(hceInspectorRoot, true);
+}
+Console.WriteLine("PASS: ImageTask inspector matches both geographic and local pose sidecars to task-scoped image files.");
+
+
 Console.WriteLine("PASS: i30VR posFile parser is header-driven, delimiter-aware and preserves raw fields without geodetic assumptions.");
 
 
