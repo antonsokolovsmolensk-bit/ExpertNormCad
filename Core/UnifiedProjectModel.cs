@@ -437,8 +437,19 @@ namespace ExpertNormCAD.Core
         public List<SpatialControlPoint> ControlPoints { get; set; } = new();
         public List<SpatialRegistrationRecord> Registrations { get; set; } = new();
         public List<SpatialGeometryProduct> GeometryProducts { get; set; } = new();
-        /// <summary>Configurable warning/critical thresholds for reported field-point accuracy.</summary>
+        /// <summary>Stable per-base-station display colors; independent of point-quality thresholds.</summary>
+        public List<SpatialBaseStationAppearance> BaseStationAppearances { get; set; } = new();
+        /// <summary>Configurable warning/critical thresholds for reported field-point accuracy, shared by all stations.</summary>
         public SpatialPointQualitySettings PointQualitySettings { get; set; } = new();
+    }
+
+    /// <summary>Persistent visual identity for one GNSS base station. Color is presentation only.</summary>
+    public sealed class SpatialBaseStationAppearance
+    {
+        public string StationId { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string ColorHex { get; set; } = "#2F80ED";
+        public bool IsVisible { get; set; } = true;
     }
 
     /// <summary>One imported field or photogrammetric source; disabled until explicitly enabled by the user.</summary>
@@ -481,6 +492,8 @@ namespace ExpertNormCAD.Core
         public string SourceId { get; set; } = string.Empty;
         public string PointId { get; set; } = string.Empty;
         public string PointCode { get; set; } = string.Empty;
+        /// <summary>Explicit GNSS base-station identifier; empty when the source does not identify a station.</summary>
+        public string BaseStationId { get; set; } = string.Empty;
         public double Easting { get; set; }
         public double Northing { get; set; }
         public double? Height { get; set; }
