@@ -448,3 +448,54 @@ Require(SpatialSceneValidator.Validate(restoredSpatialProject.SpatialScene)
     "Spatial scene validator accepted a georeferenced product backed only by an unverified registration.");
 
 Console.WriteLine("PASS: spatial scene legacy/new project persistence, point-photo provenance, GCP/check separation and georeference gating.");
+
+// Loaded-media bridge regression: copy only existing in-memory indexes, never initiate a scan.
+// Repeated sync must preserve source identity and the user's include/exclude toggle.
+var mediaSyncProject = new UnifiedProjectModel();
+var loadedMediaFixture = new FieldMediaItem
+{
+    FilePath = @"C:\\FieldData\\GoPro\\PANO001.jpg",
+    FileName = "PANO001.jpg",
+    MediaType = "GoPro",
+    HasCoordinates = true,
+    MskX = 1400000.25,
+    MskY = 360000.75,
+    AltitudeM = 117.9,
+    HeadingDeg = 45.0
+};
+var loadedPanoramaFixture = new GroundPanoramaFrame
+{
+    FilePath = @"C:\\FieldData\\GoPro\\PANO001.jpg",
+    FileName = "PANO001.jpg",
+    IsEquirectangular360 = true,
+    HasCoordinates = true,
+    MskE = 1400000.25,
+    MskN = 360000.75,
+    AltitudeM = 117.9,
+    PoseHeadingDeg = 45.0,
+    CapturedAtUtc = new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc)
+};
+int mediaAddedFirst = SpatialSceneSyncEngine.SyncLoadedMedia(
+    mediaSyncProject, new[] { loadedMediaFixture }, new[] { loadedPanoramaFixture });
+Require(mediaAddedFirst == 1 && mediaSyncProject.SpatialScene.Sources.Count == 1,
+    "Loaded-media bridge did not deduplicate the same image from the two in-memory indexes.");
+var syncedMediaSource = mediaSyncProject.SpatialScene.Sources.Single();
+Require(syncedMediaSource.SourceKind == "Spherical360" &&
+        syncedMediaSource.HasPlanCoordinates &&
+        Math.Abs(syncedMediaSource.Easting - 1400000.25) < 1e-9 &&
+        Math.Abs(syncedMediaSource.Northing - 360000.75) < 1e-9 &&
+        syncedMediaSource.CoordinateSystem == "МСК-25, зона 1" &&
+        string.IsNullOrEmpty(syncedMediaSource.VerticalDatum) &&
+        !syncedMediaSource.IsIncluded,
+    "Loaded-media bridge lost source type/plan coordinates or incorrectly inferred vertical datum/include state.");
+string stableMediaSourceId = syncedMediaSource.Id;
+syncedMediaSource.IsIncluded = true;
+int mediaAddedSecond = SpatialSceneSyncEngine.SyncLoadedMedia(
+    mediaSyncProject, new[] { loadedMediaFixture }, new[] { loadedPanoramaFixture });
+Require(mediaAddedSecond == 0 &&
+        mediaSyncProject.SpatialScene.Sources.Count == 1 &&
+        mediaSyncProject.SpatialScene.Sources[0].Id == stableMediaSourceId &&
+        mediaSyncProject.SpatialScene.Sources[0].IsIncluded,
+    "Repeated loaded-media sync duplicated the source or reset the user's layer toggle.");
+
+Console.WriteLine("PASS: existing in-memory ground media sync is deterministic, deduplicated and does not infer a vertical datum.");
