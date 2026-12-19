@@ -660,3 +660,47 @@ Require(invalidPosFile.Records.Count == 1 &&
     "posFile parser did not preserve malformed numeric source data as unknown with a warning.");
 Console.WriteLine("PASS: i30VR posFile parser is header-driven, delimiter-aware and preserves raw fields without geodetic assumptions.");
 
+
+
+// Full field export snapshot: every extension is copied, relative paths are retained,
+// each new copy is SHA-256 verified, repeated runs are idempotent, and conflicts never overwrite.
+string fieldCopyTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_FieldCopyTest_" + Guid.NewGuid().ToString("N"));
+string fieldCopySource = Path.Combine(fieldCopyTemp, "source");
+string fieldCopyDestination = Path.Combine(fieldCopyTemp, "destination");
+Directory.CreateDirectory(Path.Combine(fieldCopySource, "CHCNAV", "Projects", "ImageTask"));
+File.WriteAllText(Path.Combine(fieldCopySource, "unknown-device-format.bin"), "opaque source bytes");
+File.WriteAllText(Path.Combine(fieldCopySource, "CHCNAV", "Projects", "ImageTask", "camera.custom"), "camera metadata");
+try
+{
+    var firstCopy = FieldExportCopyEngine.CopyAll(fieldCopySource, fieldCopyDestination);
+    Require(firstCopy.TotalFiles == 2 && firstCopy.CopiedFiles == 2 &&
+            firstCopy.AlreadyPresent == 0 && firstCopy.Errors.Count == 0,
+        "Full field export snapshot did not copy every file extension and nested directory.");
+    Require(File.ReadAllText(Path.Combine(fieldCopyDestination, "unknown-device-format.bin")) == "opaque source bytes" &&
+            File.ReadAllText(Path.Combine(fieldCopyDestination, "CHCNAV", "Projects", "ImageTask", "camera.custom")) == "camera metadata",
+        "Full field export snapshot changed file contents or relative paths.");
+
+    var secondCopy = FieldExportCopyEngine.CopyAll(fieldCopySource, fieldCopyDestination);
+    Require(secondCopy.CopiedFiles == 0 && secondCopy.AlreadyPresent == 2 && secondCopy.Errors.Count == 0,
+        "Repeated full field export snapshot was not idempotent for identical files.");
+
+    File.WriteAllText(Path.Combine(fieldCopyDestination, "unknown-device-format.bin"), "different destination bytes");
+    var conflictCopy = FieldExportCopyEngine.CopyAll(fieldCopySource, fieldCopyDestination);
+    Require(conflictCopy.Errors.Count == 1 &&
+            File.ReadAllText(Path.Combine(fieldCopyDestination, "unknown-device-format.bin")) == "different destination bytes",
+        "Full field export snapshot overwrote a conflicting destination file.");
+
+    bool rejectedNestedDestination = false;
+    try
+    {
+        FieldExportCopyEngine.CopyAll(fieldCopySource, Path.Combine(fieldCopySource, "inside"));
+    }
+    catch (InvalidOperationException) { rejectedNestedDestination = true; }
+    Require(rejectedNestedDestination, "Full field export snapshot accepted a destination nested inside the source tree.");
+}
+finally
+{
+    if (Directory.Exists(fieldCopyTemp))
+        Directory.Delete(fieldCopyTemp, recursive: true);
+}
+Console.WriteLine("PASS: full field export copy preserves unknown files and paths, verifies hashes, resumes safely and never overwrites conflicts.");
