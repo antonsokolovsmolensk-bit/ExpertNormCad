@@ -99,7 +99,7 @@ namespace ExpertNormCAD.Engines
 
                 // Leave at least half of the logical processors available to Windows and
                 // the interactive application; cap OpenMVS at six worker threads.
-                int cpuThreads = Math.Max(1, Math.Min(6, Environment.ProcessorCount / 2));
+                int cpuThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
                 SessionBlackBoxLogger.Log("GoPro",
                     $"OpenMVS CPU: ограничение плотной реконструкции до {cpuThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
                 var densifyArgs = new List<string> { scenePath, "--cuda-device", "-2", "--max-threads", cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture) };
@@ -192,6 +192,7 @@ namespace ExpertNormCAD.Engines
                 return (false, "Не удалось запустить " + Path.GetFileName(executable));
 
             GroundColmapProcessSupervisor.Register(process);
+            ComputerPerformanceMonitor.RegisterHeavyChild(process);
             var stopwatch = Stopwatch.StartNew();
             SessionBlackBoxLogger.Log("GoPro",
                 $"OpenMVS процесс запущен: {Path.GetFileName(executable)}; PID={process.Id}; " +
@@ -239,6 +240,7 @@ namespace ExpertNormCAD.Engines
             }
             finally
             {
+                ComputerPerformanceMonitor.UnregisterHeavyChild(process);
                 GroundColmapProcessSupervisor.Unregister(process);
             }
         }
