@@ -936,3 +936,38 @@ finally
         Directory.Delete(videoInspectTemp, recursive: true);
 }
 Console.WriteLine("PASS: video metadata inspection inventories invalid containers without modifying files or extracting frames.");
+
+
+// Structural inspection of LandStar ASCII/CSV exports keeps unknown columns and raw sample values.
+string tableInspectTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_TableInspectTest_" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(tableInspectTemp);
+File.WriteAllText(Path.Combine(tableInspectTemp, "LandStar_Points.csv"),
+    "PointName;Code;Easting;Northing;Height;Quality\n" +
+    "P-001;\"EDGE;CURB\";500001.25;7000001.50;12.75;FIX\n" +
+    "P-002;WALL;500002.25;7000002.50;13.75;FIX\n" +
+    "P-003;SPOT\n");
+File.WriteAllText(Path.Combine(tableInspectTemp, "SurveyAttributes.dat"),
+    "Point\tAttribute\tValue\nP-001\tSurface\tAsphalt\n");
+File.WriteAllText(Path.Combine(tableInspectTemp, "posFile.txt"),
+    "ImgName;Latitude;Longitude\nframe.jpg;43.1;131.9\n");
+try
+{
+    var tableInspection = FieldTabularExportInspector.InspectFolder(tableInspectTemp);
+    Require(tableInspection.Files.Count == 2,
+        "Tabular export inspector did not distinguish ordinary field tables from the dedicated posFile sidecar.");
+    var pointExport = tableInspection.Files.Single(f => f.RelativePath == "LandStar_Points.csv");
+    Require(pointExport.Columns.Contains("Easting") && pointExport.Columns.Contains("Quality") &&
+            pointExport.RowCount == 3 && pointExport.ShortRows == 1 &&
+            pointExport.SampleRows[0].Values[1] == "EDGE;CURB",
+        "Tabular export inspector did not preserve LandStar columns, quoted values and incomplete rows.");
+    var attributeExport = tableInspection.Files.Single(f => f.RelativePath == "SurveyAttributes.dat");
+    Require(attributeExport.Delimiter == '\t' && attributeExport.Columns.Contains("Attribute") &&
+            attributeExport.RowCount == 1,
+        "Tabular export inspector did not read tab-separated DAT field exports.");
+}
+finally
+{
+    if (Directory.Exists(tableInspectTemp))
+        Directory.Delete(tableInspectTemp, recursive: true);
+}
+Console.WriteLine("PASS: tabular export inspector preserves LandStar CSV/DAT headers and raw values without guessing column semantics.");
