@@ -93,6 +93,13 @@ namespace ExpertNormCAD
             BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnChooseFolder.IsEnabled = false;
             TxtMtpStatus.Text = "Открываю выбранное MTP-устройство только для чтения и перечисляю дерево объектов…";
+            SessionBlackBoxLogger.LogStep("Полевая обработка / HCE600 MTP", "Начато чтение структуры выбранного устройства", null,
+                new System.Collections.Generic.Dictionary<string, string>
+                {
+                    ["Устройство"] = selectedDevice.FriendlyName ?? string.Empty,
+                    ["Производитель"] = selectedDevice.Manufacturer ?? string.Empty,
+                    ["Этап"] = "ReadContentTree"
+                });
             try
             {
                 var inventory = await Task.Run(() => WindowsPortableDeviceContentReader.Read(selectedDevice));
@@ -125,12 +132,30 @@ namespace ExpertNormCAD
                 TxtInventory.Text = report.ToString();
                 BtnCopyMtpData.IsEnabled = inventory.ReadCompletedUtc.HasValue && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
                     string.Equals(current.DeviceId, inventory.DeviceId, StringComparison.Ordinal);
+                SessionBlackBoxLogger.LogStep("Полевая обработка / HCE600 MTP", "Чтение структуры завершено",
+                    (inventory.ReadCompletedUtc - inventory.ReadStartedUtc)?.TotalMilliseconds,
+                    new System.Collections.Generic.Dictionary<string, string>
+                    {
+                        ["Устройство"] = inventory.DeviceName ?? string.Empty,
+                        ["Объектов"] = inventory.Objects.Count.ToString(),
+                        ["Предупреждений"] = inventory.Warnings.Count.ToString()
+                    });
                 TxtMtpStatus.Text = inventory.Warnings.Count == 0
                     ? "Чтение структуры завершено. На контроллере ничего не изменялось; файлы пока не копировались."
                     : $"Структура прочитана с {inventory.Warnings.Count:N0} предупреждениями. Копирование доступных объектов возможно, но проверьте список.";
             }
             catch (Exception ex)
             {
+                SessionBlackBoxLogger.LogError("Полевая обработка / HCE600 MTP",
+                    "Не удалось прочитать структуру контроллера на этапе ReadContentTree", ex,
+                    new System.Collections.Generic.Dictionary<string, string>
+                    {
+                        ["Устройство"] = selectedDevice.FriendlyName ?? string.Empty,
+                        ["Производитель"] = selectedDevice.Manufacturer ?? string.Empty,
+                        ["Этап"] = "ReadContentTree",
+                        ["HRESULT_или_тип"] = ex.HResult.ToString("X8"),
+                        ["Полный_ID_устройства_не_записывался"] = "true"
+                    });
                 TxtMtpStatus.Text = "Не удалось прочитать структуру контроллера: " + ex.Message;
             }
             finally
