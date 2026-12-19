@@ -91,10 +91,9 @@ public static class FieldPosNeFileParser
             .Select(char.ToLowerInvariant).ToArray());
         return normalized switch
         {
-            "n" => "northing",
-            "e" => "easting",
-            "el" => "elevation",
-            "z" => "elevation",
+            "n" or "localn" or "northinglocal" => "northing",
+            "e" or "locale" or "eastinglocal" => "easting",
+            "el" or "z" or "localh" or "localz" or "localel" or "localheight" => "elevation",
             _ => normalized
         };
     }
