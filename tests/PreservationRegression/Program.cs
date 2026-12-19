@@ -627,8 +627,8 @@ Console.WriteLine("PASS: GNSS base stations have persistent distinct display col
 
 // i30VR posFile parser: header-driven columns, quoted filenames, invariant numbers,
 // preservation of every original field, and no inferred CRS or vertical datum.
-var posFileFixture = "ImgName,Latitude,Longitude,Altitude,Roll,Pitch,Yaw,FS,GPSWeek,ImgGPSTime,IMUGPSTime,R_c^n,SolutionStatus,Accuracy,LatStd,LonStd,AltStd,PitchStd,RollStd,YawStd\\n" +
-    "\\"IMG,0001.jpg\\",43.104,131.963,117.984,1.25,-2.5,179.75,0,2440,123456.5,123456.4,raw-matrix,FIX,0.02,0.01,0.01,0.03,0.1,0.1,0.2\\n";
+var posFileFixture = "ImgName,Latitude,Longitude,Altitude,Roll,Pitch,Yaw,FS,GPSWeek,ImgGPSTime,IMUGPSTime,R_c^n,SolutionStatus,Accuracy,LatStd,LonStd,AltStd,PitchStd,RollStd,YawStd\n" +
+    "\"IMG,0001.jpg\",43.104,131.963,117.984,1.25,-2.5,179.75,0,2440,123456.5,123456.4,raw-matrix,FIX,0.02,0.01,0.01,0.03,0.1,0.1,0.2\n";
 var parsedPosFile = FieldPosFileParser.Parse(posFileFixture);
 Require(parsedPosFile.Errors.Count == 0 && parsedPosFile.Records.Count == 1,
     "posFile parser did not read the synthetic documented-header fixture.");
@@ -644,15 +644,15 @@ Require(parsedPose.RawValues["SolutionStatus"] == "FIX" &&
         parsedPosFile.SourceColumns.Count == 20,
     "posFile parser failed to preserve source fields beyond the interpreted camera pose.");
 var reorderedPosFile = FieldPosFileParser.Parse(
-    "Yaw;ImgName;Longitude;Latitude;Altitude;Roll;Pitch;SolutionStatus\\n" +
-    "90;frame_02.jpg;132.5;43.2;12.3;0;1;FLOAT\\n");
+    "Yaw;ImgName;Longitude;Latitude;Altitude;Roll;Pitch;SolutionStatus\n" +
+    "90;frame_02.jpg;132.5;43.2;12.3;0;1;FLOAT\n");
 Require(reorderedPosFile.Records.Count == 1 &&
         reorderedPosFile.Records[0].ImageName == "frame_02.jpg" &&
         reorderedPosFile.Records[0].Latitude == 43.2 &&
         reorderedPosFile.Records[0].Yaw == 90,
     "posFile parser depended on fixed column order or comma delimiter.");
 var invalidPosFile = FieldPosFileParser.Parse(
-    "ImgName,Latitude,Longitude,Altitude,Roll,Pitch,Yaw\\nframe.jpg,not-a-number,132.0,,0,0,0\\n");
+    "ImgName,Latitude,Longitude,Altitude,Roll,Pitch,Yaw\nframe.jpg,not-a-number,132.0,,0,0,0\n");
 Require(invalidPosFile.Records.Count == 1 &&
         invalidPosFile.Records[0].Latitude is null &&
         invalidPosFile.Records[0].RawValues["Latitude"] == "not-a-number" &&
