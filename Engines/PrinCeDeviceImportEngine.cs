@@ -186,6 +186,20 @@ namespace ExpertNormCAD.Engines
         private static IEnumerable<string> EnumerateFiles(
             string root, CancellationToken token, Action<string>? warning = null)
         {
+            try
+            {
+                if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+                {
+                    warning?.Invoke(root + ": reparse-point root skipped.");
+                    yield break;
+                }
+            }
+            catch (Exception ex)
+            {
+                warning?.Invoke(root + ": " + ex.GetType().Name + ": " + ex.Message);
+                yield break;
+            }
+
             var pending = new Stack<string>();
             pending.Push(root);
             while (pending.Count > 0)
@@ -224,16 +238,15 @@ namespace ExpertNormCAD.Engines
                 foreach (string file in files)
                 {
                     token.ThrowIfCancellationRequested();
-                    try
-                    {
-                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
-                            continue;
-                        yield return file;
-                    }
+                    bool isReparsePoint;
+                    try { isReparsePoint = (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0; }
                     catch (Exception ex)
                     {
                         warning?.Invoke(file + ": " + ex.GetType().Name + ": " + ex.Message);
+                        continue;
                     }
+                    if (!isReparsePoint)
+                        yield return file;
                 }
             }
         }
@@ -293,6 +306,7 @@ namespace ExpertNormCAD.Engines
 
                     if (same)
                     {
+                        File.SetLastWriteTimeUtc(target, sourceInfo.LastWriteTimeUtc);
                         result.Unchanged++;
                     }
                     else
