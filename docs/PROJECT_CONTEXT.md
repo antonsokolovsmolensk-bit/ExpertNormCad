@@ -4845,7 +4845,7 @@ Windows errorlevel 9009 означает, что команда не найде�
 
 | Upload ID (папка) | ZIP | Размер, байт | SHA-256 совпал |
 |---|---|---:|---|
-| 20261219_001524_82d6678e4f9847fe9377d1b3ea1b407d | ExpertNormCAD_Diagnostics_20261219_001519.zip | 40 386 | Да |
+| 20261219_001524_ea60375944e348dfb64a8271cbdc5517 | ExpertNormCAD_Diagnostics_20261219_001519.zip | 40 386 | Да |
 | 20261219_004834_cb6e652efd074f4a9172e5212d811312 | ExpertNormCAD_Diagnostics_20261219_004826.zip | 1 822 298 | Да |
 | 20261219_013535_94dde138afd84e789d4e85bb7513d34f | ExpertNormCAD_Diagnostics_20261219_013529.zip | 1 838 775 | Да |
 | 20261219_110708_e83c81fea9624bcfbb86d7bbcec18c4b | ExpertNormCAD_Diagnostics_20261219_110654.zip | 20 789 | Да |
