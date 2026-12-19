@@ -145,7 +145,7 @@ public static class Hce600PhotoPreFilter
     {
         try
         {
-            using var gray = Cv2.ImRead(path, ImreadModes.Grayscale);
+            using var gray = Cv2.ImRead(path, ImreadModes.ReducedGrayscale8);
             if (gray.Empty()) return null;
             using var tiny = new Mat();
             Cv2.Resize(gray, tiny, new Size(8, 8), 0, 0, InterpolationFlags.Area);
