@@ -42,8 +42,20 @@
                 <ListBox x:Name="LstPortableDevices" Height="88" Margin="0,8,0,0"
                          Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"
                          SelectionChanged="LstPortableDevices_SelectionChanged"/>
-                <TextBlock Text="Поиск использует Windows Portable Devices API. На этом этапе только обнаружение: содержимое контроллера не читается и не копируется."
+                <TextBlock Text="Поиск использует Windows Portable Devices API. Копирование начинается только после выбора устройства и отдельного подтверждения операции."
                            Foreground="#FBBF24" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="Шаг выборки, сек:" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="TxtFrameInterval" Text="1.0" Width="58" Padding="5,3" Margin="0,0,14,0"/>
+                    <TextBlock Text="Максимум кадров:" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="TxtFrameLimit" Text="3000" Width="72" Padding="5,3" Margin="0,0,14,0"/>
+                    <Button x:Name="BtnExtractFrames" Content="Извлечь кадры для 3D…" Click="BtnExtractFrames_Click"
+                            Background="#0F766E" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False"/>
+                    <Button x:Name="BtnCancelFrames" Content="Отменить извлечение" Click="BtnCancelFrames_Click"
+                            Background="#991B1B" Foreground="White" Padding="14,8" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
+                </WrapPanel>
+                <TextBlock Text="Извлечение работает последовательно и сохраняет кадры отдельно от исходного видео. Метки времени — только смещение от начала ролика; GPS, CRS и положение камеры не назначаются."
+                           Foreground="#94A3B8" Margin="0,6,0,0" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
         <Border Grid.Row="2" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
