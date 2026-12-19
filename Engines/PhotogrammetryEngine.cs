@@ -1254,7 +1254,7 @@ namespace ExpertNormCAD.Engines
                 psi.ArgumentList.Add("/d");
                 psi.ArgumentList.Add("/s");
                 psi.ArgumentList.Add("/c");
-                psi.ArgumentList.Add($"\\"{exePath}\\" {args}");
+                psi.ArgumentList.Add($"\"{exePath}\" {args}");
             }
             else
             {
