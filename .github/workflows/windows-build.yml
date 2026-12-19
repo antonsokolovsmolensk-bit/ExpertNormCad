@@ -160,17 +160,9 @@ jobs:
           else {
             Write-Warning "Overview video is not yet present. The package will not contain a placeholder video."
           }
-          $openMvsTarget = "publish-standard/OpenMVS/bin"
-          New-Item -ItemType Directory -Force -Path $openMvsTarget | Out-Null
-          Get-ChildItem -LiteralPath $env:OPENMVS_BIN_DIR -Force | Copy-Item -Destination $openMvsTarget -Recurse -Force
-          Copy-Item $env:OPENMVS_ARCHIVE_PATH "publish-standard/OpenMVS/OpenMVS_Windows_x64.zip" -Force
-          Set-Content "publish-standard/OpenMVS/OPENMVS_SHA256.txt" $env:OPENMVS_SHA256 -Encoding ASCII
-
-          $colmapTarget = "publish-standard/COLMAP"
-          New-Item -ItemType Directory -Force -Path $colmapTarget | Out-Null
-          Get-ChildItem -LiteralPath $env:COLMAP_RUNTIME_ROOT -Force | Copy-Item -Destination $colmapTarget -Recurse -Force
-          Copy-Item $env:COLMAP_ARCHIVE_PATH "publish-standard/COLMAP/colmap-x64-windows-nocuda-4.1.1.zip" -Force
-          Set-Content "publish-standard/COLMAP/COLMAP_SHA256.txt" $env:COLMAP_SHA256 -Encoding ASCII
+          # COLMAP/OpenMVS are smoke-tested from RUNNER_TEMP above, but are external
+          # optional tools and must never be copied into the ExpertNormCAD distribution.
+          Write-Host "External COLMAP/OpenMVS runtimes remain outside publish-standard."
 
       - name: Assemble ExpertNormCAD-only package
         shell: pwsh
@@ -186,8 +178,8 @@ jobs:
 
           Package contents:
           - ExpertNormCAD.exe and all main application modules
-          - OpenMVS/bin (CPU-only runtime 2.4.0, required by the ExpertNormCAD GoPro workflow)
-          - COLMAP (official CPU-only runtime 4.1.1, required by the ExpertNormCAD GoPro workflow)
+          - COLMAP and OpenMVS are external optional tools and are NOT bundled.
+          - Configure paths to already-installed COLMAP and OpenMVS in Settings for full photogrammetry.
           - PROJECT_CONTEXT.txt (main project document)
           - Russian launch instructions
 
@@ -202,8 +194,6 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath $verifyDir -Force
           $requiredFiles = @(
             "ExpertNormCAD.exe",
-            "OpenMVS/bin/InterfaceCOLMAP.exe",
-            "OpenMVS/bin/DensifyPointCloud.exe",
             "PROJECT_CONTEXT.txt",
             "CONTROL_BUILD_README.txt",
             "Запустить ExpertNormCAD.bat",
@@ -214,9 +204,11 @@ jobs:
               throw "ExpertNormCAD-only ZIP is missing required file: $relativePath"
             }
           }
-          $colmapWrapper = Get-ChildItem -Path (Join-Path $verifyDir "COLMAP") -Recurse -Filter "COLMAP.bat" | Select-Object -First 1
-          $colmapCli = Get-ChildItem -Path (Join-Path $verifyDir "COLMAP") -Recurse -Filter "colmap.exe" | Select-Object -First 1
-          if ($null -eq $colmapWrapper -or $null -eq $colmapCli) { throw "ExpertNormCAD-only ZIP is missing the bundled COLMAP 4.1.1 runtime." }
+          $bundledEngines = Get-ChildItem -LiteralPath $verifyDir -Recurse -Force | Where-Object {
+            $_.FullName -match '[\\/](COLMAP|OpenMVS)([\\/]|$)' -or
+            $_.Name -in @('colmap.exe','InterfaceCOLMAP.exe','DensifyPointCloud.exe')
+          }
+          if ($bundledEngines) { throw "External photogrammetry engines must not be bundled: $($bundledEngines.FullName -join ', ')" }
           $forbidden = Get-ChildItem -LiteralPath $verifyDir -Recurse -Force | Where-Object {
             $_.FullName -match 'ScanMergeCAD|LicenseIssuer|Paddle'
           }
@@ -226,8 +218,7 @@ jobs:
           "FULL_PACKAGE_ZIP=$zip" >> $env:GITHUB_ENV
           Write-Host "ExpertNormCAD-only package: $zip"
           Write-Host "SHA256: $sha"
-          if (-not (Test-Path "$package/OpenMVS/bin/InterfaceCOLMAP.exe")) { throw "OpenMVS runtime missing from package." }
-          if (-not (Test-Path "$package/OpenMVS/bin/DensifyPointCloud.exe")) { throw "OpenMVS DensifyPointCloud missing from package." }
+          Write-Host "Verified: no COLMAP/OpenMVS binaries or directories are present in the distributable."
 
       - name: Upload the single full control build
         uses: actions/upload-artifact@v4
@@ -260,7 +251,7 @@ jobs:
             PackageFileName = $alias
             FullPackageFileName = $env:FULL_PACKAGE_ZIP
             Sha256 = $sha
-            PackageContents = @("ExpertNormCAD", "OpenMVS CPU-only 2.4.0", "COLMAP CPU-only 4.1.1")
+            PackageContents = @("ExpertNormCAD; external COLMAP/OpenMVS are not bundled")
           }
           $metadata | ConvertTo-Json -Depth 5 | Set-Content -Path "control-build.json" -Encoding utf8
           Write-Host "Prepared updater alias $alias with SHA256 $sha"
@@ -278,7 +269,7 @@ jobs:
           body: |
             Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
-            Состав: ExpertNormCAD, OpenMVS CPU-only 2.4.0 и официальный COLMAP CPU-only 4.1.1. ScanMergeCAD, LicenseIssuer и Paddle не включены.
+            Состав: только ExpertNormCAD и необходимые runtime-компоненты приложения. COLMAP и OpenMVS не включены: приложение использует уже установленные внешние инструменты, указанные в Настройках. ScanMergeCAD, LicenseIssuer и Paddle не включены.
             Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
             Это prerelease для приёмочной проверки, не стабильный релиз.
           files: |
