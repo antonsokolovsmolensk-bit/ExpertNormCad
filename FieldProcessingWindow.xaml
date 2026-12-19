@@ -32,10 +32,12 @@
                             Background="#0E7490" Foreground="White" Padding="14,8" BorderThickness="0" DockPanel.Dock="Left"/>
                     <TextBlock x:Name="TxtMtpStatus" Text="MTP-устройства ещё не проверялись."
                                Foreground="#CBD5E1" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
+                    <Button x:Name="BtnReadMtpContents" Content="Прочитать структуру выбранного контроллера" Click="BtnReadMtpContents_Click"
+                            Background="#166534" Foreground="White" Padding="14,8" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
                 </DockPanel>
                 <ListBox x:Name="LstPortableDevices" Height="88" Margin="0,8,0,0"
                          Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"
-                         />
+                         SelectionChanged="LstPortableDevices_SelectionChanged"/>
                 <TextBlock Text="Поиск использует Windows Portable Devices API. На этом этапе только обнаружение: содержимое контроллера не читается и не копируется."
                            Foreground="#FBBF24" Margin="0,6,0,0" TextWrapping="Wrap"/>
             </StackPanel>
