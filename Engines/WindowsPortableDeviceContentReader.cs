@@ -60,10 +60,14 @@ public static class WindowsPortableDeviceContentReader
             object keyObject = Activator.CreateInstance(keyType)
                 ?? throw new InvalidOperationException("Не удалось создать WPD KeyCollection.");
             keys = (IPortableDeviceKeyCollection)keyObject;
-            Marshal.ThrowExceptionForHR(keys.Add(ref UnsafeKey(ObjectName)));
-            Marshal.ThrowExceptionForHR(keys.Add(ref UnsafeKey(OriginalFileName)));
-            Marshal.ThrowExceptionForHR(keys.Add(ref UnsafeKey(ContentType)));
-            Marshal.ThrowExceptionForHR(keys.Add(ref UnsafeKey(ObjectSize)));
+            WpdPropertyKey objectNameKey = ObjectName;
+            WpdPropertyKey originalFileNameKey = OriginalFileName;
+            WpdPropertyKey contentTypeKey = ContentType;
+            WpdPropertyKey objectSizeKey = ObjectSize;
+            Marshal.ThrowExceptionForHR(keys.Add(ref objectNameKey));
+            Marshal.ThrowExceptionForHR(keys.Add(ref originalFileNameKey));
+            Marshal.ThrowExceptionForHR(keys.Add(ref contentTypeKey));
+            Marshal.ThrowExceptionForHR(keys.Add(ref objectSizeKey));
 
             var pending = new Stack<(string ObjectId, string ParentPath, int Depth)>();
             pending.Push((DeviceRootObjectId, string.Empty, 0));
@@ -231,13 +235,6 @@ public static class WindowsPortableDeviceContentReader
             value = value.Replace(invalid, '_');
         value = value.Replace(Path.DirectorySeparatorChar, '_').Replace(Path.AltDirectorySeparatorChar, '_');
         return value.Trim().TrimEnd('.');
-    }
-
-    private static ref WpdPropertyKey UnsafeKey(WpdPropertyKey key)
-    {
-        // This helper returns a reference to a caller-local copy; the COM Add method
-        // consumes the PROPERTYKEY synchronously and does not retain the pointer.
-        return ref key;
     }
 
     private static void ReleaseCom(object? value)
