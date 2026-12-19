@@ -20,6 +20,17 @@ if (!File.Exists(Path.Combine(repoRoot, "MainWindow.xaml.cs")))
     repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
 string mainWindowSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml.cs"));
 string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml"));
+string diagnosticsUploadSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.Diagnostics.cs"));
+int legacyDiagnosticsStart = mainWindowSource.IndexOf("private async Task UploadDiagnosticsToPrivateGitHubAsync", StringComparison.Ordinal);
+int legacyDiagnosticsEnd = mainWindowSource.IndexOf("private void BtnAppSettings_Click", legacyDiagnosticsStart, StringComparison.Ordinal);
+Require(legacyDiagnosticsStart >= 0 && legacyDiagnosticsEnd > legacyDiagnosticsStart &&
+        mainWindowSource.Substring(legacyDiagnosticsStart, legacyDiagnosticsEnd - legacyDiagnosticsStart)
+            .Contains("await UploadDiagnosticsFromSettingsAsync();", StringComparison.Ordinal),
+    "Legacy diagnostics entry point no longer delegates to the media-aware upload flow.");
+Require(diagnosticsUploadSource.Contains("Отдельно выберите оригинальные фото и видео", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.UploadAsync(zipPath, mediaFiles, token)", StringComparison.Ordinal),
+    "Diagnostics upload no longer offers separate original-media selection and upload.");
+
 string fieldMediaSource = File.ReadAllText(Path.Combine(repoRoot, "Engines", "FieldMediaEngine.cs"));
 int importMethodStart = mainWindowSource.IndexOf("private async Task RunImportWithProgressAsync", StringComparison.Ordinal);
 int auditMethodStart = mainWindowSource.IndexOf("private async void BtnRunAudit_Click", importMethodStart, StringComparison.Ordinal);
