@@ -159,6 +159,20 @@ namespace ExpertNormCAD.Engines
             if (result.LandStarProjectRoots.Count == 0)
                 result.Warnings.Add("LandStar/CHCNAV Projects не обнаружен на дисках. Android MTP не имеет буквы диска и требует отдельного доступа Windows Portable Devices.");
             RecordScanDiagnostics(result);
+            SessionBlackBoxLogger.LogStep("PrinCeDeviceImport",
+                "Завершён поиск доступных USB-хранилищ i30VR и папок LandStar",
+                metrics: new Dictionary<string, string>
+                {
+                    ["Корней_i30VR"] = result.ReceiverRoots.Count.ToString(),
+                    ["Корней_LandStar"] = result.LandStarProjectRoots.Count.ToString(),
+                    ["Файлов-кандидатов"] = result.CandidateFiles.ToString(),
+                    ["Объём_кандидатов_байт"] = result.CandidateBytes.ToString(),
+                    ["Предупреждений"] = result.Warnings.Count.ToString()
+                });
+            if (result.Warnings.Count > 0)
+                SessionBlackBoxLogger.LogWarning("PrinCeDeviceImport",
+                    "При поиске оборудования обнаружены предупреждения; подробности доступны в результате операции",
+                    new Dictionary<string, string> { ["Количество"] = result.Warnings.Count.ToString() });
             return result;
         }
 
@@ -198,6 +212,12 @@ namespace ExpertNormCAD.Engines
                 .Concat(scan.LandStarProjectRoots).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var files = roots.SelectMany(r => EnumerateFiles(r, token).Select(f => (Root:r, File:f))).ToList();
             var result = new PrinCeDeviceImportResult();
+            SessionBlackBoxLogger.LogStep("PrinCeDeviceImport", "Начато копирование данных с выбранных устройств",
+                metrics: new Dictionary<string, string>
+                {
+                    ["Источников"] = roots.Count.ToString(),
+                    ["Файлов_к_проверке"] = files.Count.ToString()
+                });
             int done = 0;
             foreach (var item in files)
             {
@@ -237,10 +257,29 @@ namespace ExpertNormCAD.Engines
                     });
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                { result.Errors.Add(item.File + ": " + ex.Message); }
+                {
+                    result.Errors.Add(item.File + ": " + ex.Message);
+                    SessionBlackBoxLogger.LogWarning("PrinCeDeviceImport",
+                        "Не удалось скопировать один из файлов устройства",
+                        new Dictionary<string, string>
+                        {
+                            ["Тип_ошибки"] = ex.GetType().Name,
+                            ["Расширение"] = Path.GetExtension(item.File).ToLowerInvariant()
+                        });
+                }
                 progress?.Report((++done, files.Count, item.File));
             }
             RecordImportDiagnostics(result);
+            SessionBlackBoxLogger.LogStep("PrinCeDeviceImport", "Копирование данных с устройств завершено",
+                metrics: new Dictionary<string, string>
+                {
+                    ["Файлов_проверено"] = files.Count.ToString(),
+                    ["Скопировано"] = result.Copied.ToString(),
+                    ["Без_изменений"] = result.Unchanged.ToString(),
+                    ["Ошибок"] = result.Errors.Count.ToString(),
+                    ["Источников_добавлено"] = result.Sources.Count.ToString(),
+                    ["Скопировано_байт"] = result.CopiedBytes.ToString()
+                });
             return result;
         }
 
