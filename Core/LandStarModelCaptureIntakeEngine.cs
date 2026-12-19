@@ -277,7 +277,7 @@ namespace ExpertNormCAD.Core
                 {
                     string line = rawLine.Trim();
                     if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
-                    int split = line.IndexOfAny(new[] { ' ', '\\t', '=', ':' });
+                    int split = line.IndexOfAny(new[] { ' ', '\t', '=', ':' });
                     if (split <= 0) continue;
                     string key = line.Substring(0, split).Trim().ToLowerInvariant();
                     string value = line.Substring(split + 1).Trim();
