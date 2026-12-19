@@ -1095,7 +1095,7 @@ namespace ExpertNormCAD.Engines
         {
             try
             {
-                int workerThreads = Math.Max(1, Math.Min(6, Environment.ProcessorCount / 2));
+                int workerThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
                 SessionBlackBoxLogger.Log("GoPro",
                     $"Ограничение параллелизма COLMAP: {workerThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
                 onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах (потоков ЦП: {workerThreads})...");
