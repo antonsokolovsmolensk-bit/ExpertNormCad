@@ -31,10 +31,12 @@
         </Border>
         <Border Grid.Row="2" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
             <StackPanel>
-                <TextBlock Text="2. ПРЕДВАРИТЕЛЬНАЯ ИНВЕНТАРИЗАЦИЯ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
+                <TextBlock Text="2. ИНВЕНТАРИЗАЦИЯ И КОНТРОЛЬ ЦЕЛОСТНОСТИ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
                 <WrapPanel>
                     <Button x:Name="BtnAnalyze" Content="Проверить состав выгрузки" Click="BtnAnalyze_Click"
                             Background="#0F766E" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False"/>
+                    <Button x:Name="BtnManifest" Content="Создать манифест SHA-256…" Click="BtnManifest_Click"
+                            Background="#475569" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <TextBlock x:Name="TxtScanStatus" Text="Содержимое не читалось. Выберите папку и запустите проверку."
                                Foreground="#CBD5E1" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
                 </WrapPanel>
@@ -50,7 +52,7 @@
         </Grid>
         <Border Grid.Row="4" Background="#1C2638" CornerRadius="6" Padding="10" Margin="0,10,0,0">
             <TextBlock TextWrapping="Wrap" Foreground="#FBBF24"
-                       Text="Важно: сейчас этот этап только инвентаризирует выбранную выгрузку. Он не копирует и не меняет исходники, не запускает фотограмметрию и не объявляет связи точек с фото установленными. Следующие этапы — разбор LandStar, сопоставление Auto Photo, чтение ImageTask/posFile и отдельная обработка перспективного видео."/>
+                       Text="Инвентаризация читает имена и расширения. Манифест дополнительно читает содержимое каждого файла для SHA-256 и сохраняет отдельный JSON-отчёт в выбранное вами место. Исходные файлы не изменяются. Это ещё не разбор форматов, не связывание точек с фото и не запуск фотограмметрии. Следующие этапы — разбор LandStar, сопоставление Auto Photo, чтение ImageTask/posFile и отдельная обработка перспективного видео."/>
         </Border>
     </Grid>
 </Window>
