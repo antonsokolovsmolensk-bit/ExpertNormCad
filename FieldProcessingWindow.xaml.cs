@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows;
 
@@ -33,6 +35,7 @@ namespace ExpertNormCAD
             _selectedRoot = dialog.FolderName;
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+            BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
             TxtInventory.Clear();
             TxtScanStatus.Text = "Папка выбрана. Содержимое будет прочитано только после нажатия кнопки проверки.";
         }
@@ -45,6 +48,7 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
+            BtnManifest.IsEnabled = false;
             TxtScanStatus.Text = "Проверяю выбранную папку…";
             try
             {
@@ -60,8 +64,150 @@ namespace ExpertNormCAD
             {
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
             }
+        }
+
+        private async void BtnManifest_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                return;
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "Сохранить манифест полевой выгрузки",
+                Filter = "JSON manifest (*.json)|*.json",
+                FileName = "FieldExportManifest.json",
+                AddExtension = true,
+                DefaultExt = ".json"
+            };
+            if (dialog.ShowDialog(this) != true)
+                return;
+
+            _isAnalyzing = true;
+            BtnAnalyze.IsEnabled = false;
+            BtnManifest.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            TxtScanStatus.Text = "Считаю SHA-256. Большие видеофайлы могут обрабатываться несколько минут…";
+            try
+            {
+                var manifest = await Task.Run(() => CreateManifest(_selectedRoot));
+                var options = new JsonSerializerOptions { WriteIndented = true };
+                string json = JsonSerializer.Serialize(manifest, options);
+                await File.WriteAllTextAsync(dialog.FileName, json, new UTF8Encoding(false));
+                TxtInventory.Text = $"МАНИФЕСТ СОЗДАН: {dialog.FileName}{Environment.NewLine}" +
+                    $"Файлов: {manifest.Files.Count}{Environment.NewLine}" +
+                    $"Успешно рассчитан SHA-256: {manifest.Files.Count(f => f.Sha256 != null)}{Environment.NewLine}" +
+                    $"Ошибок чтения: {manifest.Files.Count(f => f.Error != null)}{Environment.NewLine}" +
+                    $"Общий размер: {manifest.Files.Sum(f => f.SizeBytes):N0} байт";
+                TxtScanStatus.Text = "Манифест сохранён отдельно. Исходная выгрузка не изменена.";
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Не удалось создать манифест: " + ex.Message;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
+        private static FieldExportManifest CreateManifest(string root)
+        {
+            var manifest = new FieldExportManifest
+            {
+                RootDirectory = root,
+                CreatedUtc = DateTime.UtcNow
+            };
+            var pending = new Stack<string>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                string current = pending.Pop();
+                try
+                {
+                    foreach (string directory in Directory.EnumerateDirectories(current))
+                    {
+                        try
+                        {
+                            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
+                                pending.Push(directory);
+                        }
+                        catch { /* inaccessible directory is represented in the manifest */ }
+                    }
+                    foreach (string path in Directory.EnumerateFiles(current))
+                    {
+                        var entry = new FieldExportManifestFile
+                        {
+                            RelativePath = Path.GetRelativePath(root, path),
+                            Extension = Path.GetExtension(path).ToLowerInvariant()
+                        };
+                        try
+                        {
+                            var info = new FileInfo(path);
+                            entry.SizeBytes = info.Length;
+                            entry.LastWriteTimeUtc = info.LastWriteTimeUtc;
+                            entry.Category = ClassifyFile(path);
+                            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                                1024 * 1024, FileOptions.SequentialScan);
+                            entry.Sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+                        }
+                        catch (Exception ex)
+                        {
+                            entry.Error = ex.GetType().Name + ": " + ex.Message;
+                        }
+                        manifest.Files.Add(entry);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    manifest.Errors.Add(current + " — " + ex.Message);
+                }
+            }
+            manifest.Files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.RelativePath, b.RelativePath));
+            return manifest;
+        }
+
+        private static string ClassifyFile(string path)
+        {
+            string name = Path.GetFileName(path).ToLowerInvariant();
+            string ext = Path.GetExtension(path);
+            if (new[] { ".mp4", ".mov", ".avi", ".mkv", ".insv", ".360" }.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                return "Видео";
+            if (new[] { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".webp" }.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                return "Фотографии";
+            if (name.Contains("posfile") || name.Contains("imagetask") || name.Contains("camera") ||
+                name.Contains("trajectory") || name.Contains("event") || name.EndsWith(".mrk"))
+                return "Координаты и ориентация камер";
+            if (new[] { ".db", ".sqlite", ".sqlite3", ".dat", ".csv", ".txt", ".xml", ".json" }.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                return "Базы / проекты LandStar";
+            if (new[] { ".hcn", ".obs", ".o", ".nav", ".25o", ".26o", ".rinex" }.Contains(ext, StringComparer.OrdinalIgnoreCase))
+                return "GNSS / сырые наблюдения";
+            return "Архивы и прочее";
+        }
+
+        private sealed class FieldExportManifest
+        {
+            public string SchemaVersion { get; set; } = "1.0";
+            public string RootDirectory { get; set; } = string.Empty;
+            public DateTime CreatedUtc { get; set; }
+            public List<FieldExportManifestFile> Files { get; set; } = new();
+            public List<string> Errors { get; set; } = new();
+        }
+
+        private sealed class FieldExportManifestFile
+        {
+            public string RelativePath { get; set; } = string.Empty;
+            public string Extension { get; set; } = string.Empty;
+            public string Category { get; set; } = string.Empty;
+            public long SizeBytes { get; set; }
+            public DateTime? LastWriteTimeUtc { get; set; }
+            public string? Sha256 { get; set; }
+            public string? Error { get; set; }
         }
 
         private static string BuildInventory(string root)
