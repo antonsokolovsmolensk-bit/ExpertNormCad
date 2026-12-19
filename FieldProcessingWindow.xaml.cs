@@ -626,11 +626,11 @@ namespace ExpertNormCAD
                 if (blockPart != null)
                 {
                     string digits = new string(blockPart.Where(char.IsDigit).ToArray());
-                    if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int total) && total > 0)
+                    if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int plannedTotal) && plannedTotal > 0)
                     {
-                        PrgHce600.Maximum = total;
+                        PrgHce600.Maximum = plannedTotal;
                         PrgHce600.Value = 0;
-                        TxtHce600Progress.Text = $"Прогресс очереди: 0 из {total} блоков (0%)";
+                        TxtHce600Progress.Text = $"Прогресс очереди: 0 из {plannedTotal} блоков (0%)";
                     }
                 }
             }
