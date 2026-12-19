@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Microsoft.Data.Sqlite;
 using System;
 using System.Text.Json;
@@ -783,14 +784,23 @@ try
         command.ExecuteNonQuery();
     }
 
+    string backupZipPath = Path.Combine(dbInspectTemp, "system_prj_backup.zip");
+    using (var archive = ZipFile.Open(backupZipPath, ZipArchiveMode.Create))
+        archive.CreateEntryFromFile(landStarDbPath, "backup/ProjectDB.dat");
+
     var dbInspection = FieldDatabaseInspector.InspectFolder(dbInspectTemp);
-    Require(dbInspection.OpenedDatabases == 2 && dbInspection.TotalTables == 2 && dbInspection.TotalViews == 1,
+    Require(dbInspection.OpenedDatabases == 3 && dbInspection.TotalTables == 3 && dbInspection.TotalViews == 2,
         "Field database inspector did not detect both SQLite databases and their tables/views.");
     var landStarDb = dbInspection.Files.Single(f => f.RelativePath == "LandStarProject.customdata");
     Require(landStarDb.LooksLikeDatabase && landStarDb.Error == null &&
             landStarDb.Tables.Any(t => t.ObjectType == "table" && t.Name == "Survey Points") &&
             landStarDb.Tables.Any(t => t.ObjectType == "view" && t.Name == "Point View"),
         "Field database inspector failed to detect a SQLite file with an unknown extension or its schema objects.");
+    var embeddedDb = dbInspection.Files.Single(f => f.RelativePath == "system_prj_backup.zip!/backup/ProjectDB.dat");
+    Require(embeddedDb.LooksLikeDatabase && embeddedDb.Error == null &&
+            embeddedDb.Tables.Any(t => t.Name == "Survey Points"),
+        "Field database inspector did not inspect a SQLite database embedded in a LandStar-style ZIP backup.");
+
     var pointTable = landStarDb.Tables.Single(t => t.Name == "Survey Points");
     Require(pointTable.Columns.Count == 3 &&
             pointTable.Columns.Single(x => x.Name == "Point Code").PrimaryKeyOrder == 1 &&
