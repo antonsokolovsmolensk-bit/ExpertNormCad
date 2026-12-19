@@ -37,6 +37,8 @@
                             Background="#0F766E" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False"/>
                     <Button x:Name="BtnManifest" Content="Создать манифест SHA-256…" Click="BtnManifest_Click"
                             Background="#475569" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
+                    <Button x:Name="BtnCopyAll" Content="Сохранить полную копию выгрузки…" Click="BtnCopyAll_Click"
+                            Background="#7C3AED" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <TextBlock x:Name="TxtScanStatus" Text="Содержимое не читалось. Выберите папку и запустите проверку."
                                Foreground="#CBD5E1" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
                 </WrapPanel>
