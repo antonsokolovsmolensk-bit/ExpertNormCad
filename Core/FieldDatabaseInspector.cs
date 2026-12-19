@@ -146,24 +146,31 @@ public static class FieldDatabaseInspector
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT type, name, tbl_name, sql FROM sqlite_master " +
                               "WHERE type IN ('table','view') ORDER BY type, name;";
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
+        var objects = new List<FieldDatabaseObjectInspection>();
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                string objectType = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+                string name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                string tableName = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                string sql = reader.IsDBNull(3) ? string.Empty : reader.GetString(3);
+                objects.Add(new FieldDatabaseObjectInspection
+                {
+                    ObjectType = objectType,
+                    Name = name,
+                    TableName = tableName,
+                    CreateSql = sql.Length > 8000 ? sql[..8000] : sql
+                });
+            }
+        }
+
+        foreach (var item in objects)
         {
             token.ThrowIfCancellationRequested();
-            string objectType = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
-            string name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
-            string tableName = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
-            string sql = reader.IsDBNull(3) ? string.Empty : reader.GetString(3);
-            var item = new FieldDatabaseObjectInspection
-            {
-                ObjectType = objectType,
-                Name = name,
-                TableName = tableName,
-                CreateSql = sql.Length > 8000 ? sql[..8000] : sql
-            };
-
-            if (objectType == "table")
-                ReadColumns(connection, name, item, token);
+            if (item.ObjectType == "table")
+                ReadColumns(connection, item.Name, item, token);
             entry.Tables.Add(item);
         }
     }
