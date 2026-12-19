@@ -4432,7 +4432,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                     ? "\nNVIDIA: " + detected.NvidiaDeviceName
                     : "\nNVIDIA/CUDA: не обнаружена — будет выбран CPU путь";
                 status += string.IsNullOrWhiteSpace(openMvsBin)
-                    ? "\nOpenMVS CPU: НЕ НАЙДЕН. В полной сборке проверьте OpenMVS\\bin."
+                    ? "\nOpenMVS CPU: НЕ НАЙДЕН. Укажите папку уже установленного OpenMVS\\bin или установите его отдельно."
                     : "\nOpenMVS CPU: найден — " + openMvsBin;
                 bool ready = colmapFound && !string.IsNullOrWhiteSpace(openMvsBin);
                 MessageBox.Show(status + "\n\nЕсли вы только что выбрали пути, нажмите «Сохранить настройки».",
@@ -4442,7 +4442,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             sp.Children.Add(btnCheckGroundBackends);
             sp.Children.Add(new TextBlock
             {
-                Text = "Для полноценной 3D-реконструкции нужны два движка: COLMAP (SfM — выберите COLMAP.bat или colmap.exe выше) и OpenMVS (плотное CPU-облако). Полная контрольная сборка уже содержит OpenMVS 2.4.0 в OpenMVS\\bin и ищет его автоматически. Если COLMAP не найден или не запускается, программа может показать только предварительный GPS-просмотр — не принимайте его за готовое ортофото.",
+                Text = "Для полноценной 3D-реконструкции нужны два движка: COLMAP (SfM — выберите COLMAP.bat или colmap.exe выше) и OpenMVS (плотное CPU-облако). COLMAP и OpenMVS не входят в дистрибутив ExpertNormCAD: используются уже установленные на компьютере внешние программы. Укажите их пути здесь. Если движок не найден или не запускается, программа может показать только предварительный GPS-просмотр — не принимайте его за готовое ортофото.",
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = System.Windows.Media.Brushes.LightGray,
                 FontSize = 10,
@@ -4467,7 +4467,7 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             });
             openMvsInstallPanel.Children.Add(new TextBlock
             {
-                Text = "Для компьютеров без NVIDIA/CUDA. Скачайте официальный ZIP, распакуйте его в постоянную папку (например, C:\\Tools\\OpenMVS-2.4.0), затем нажмите «Выбрать папку OpenMVS bin» выше и укажите именно каталог, где лежат InterfaceCOLMAP.exe и DensifyPointCloud.exe. После этого нажмите «Проверить доступность GoPro / CUDA / CPU» и сохраните настройки. Полная контрольная сборка уже включает OpenMVS 2.4.0 в папку OpenMVS\\bin, и программа находит его автоматически; скачивание ниже — запасной вариант, если папка отсутствует.",
+                Text = "Для компьютеров без NVIDIA/CUDA. Скачайте официальный ZIP, распакуйте его в постоянную папку (например, C:\\Tools\\OpenMVS-2.4.0), затем нажмите «Выбрать папку OpenMVS bin» выше и укажите именно каталог, где лежат InterfaceCOLMAP.exe и DensifyPointCloud.exe. После этого нажмите «Проверить доступность GoPro / CUDA / CPU» и сохраните настройки. OpenMVS не включается в дистрибутив ExpertNormCAD. Сначала укажите уже установленную папку OpenMVS\\bin; скачивание ниже — отдельный запасной вариант только если движок действительно отсутствует.",
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = System.Windows.Media.Brushes.White,
                 Margin = new Thickness(0, 0, 0, 8)
