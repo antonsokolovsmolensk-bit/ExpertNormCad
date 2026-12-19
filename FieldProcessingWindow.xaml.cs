@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Threading;
 using System.Windows;
 using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
 
 namespace ExpertNormCAD
 {
@@ -22,6 +23,34 @@ namespace ExpertNormCAD
         public FieldProcessingWindow()
         {
             InitializeComponent();
+        }
+
+        private async void BtnDiscoverMtp_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing)
+                return;
+
+            _isAnalyzing = true;
+            BtnDiscoverMtp.IsEnabled = false;
+            TxtMtpStatus.Text = "Запрашиваю список Windows Portable Devices…";
+            LstPortableDevices.ItemsSource = null;
+            try
+            {
+                var devices = await Task.Run(() => WindowsPortableDeviceDiscovery.Enumerate());
+                LstPortableDevices.ItemsSource = devices;
+                TxtMtpStatus.Text = devices.Count == 0
+                    ? "Windows не обнаружила MTP/WPD-устройств. Проверьте USB-C, режим «Передача данных» на HCE600 и разрешение доступа на экране контроллера."
+                    : $"Найдено MTP/WPD-устройств: {devices.Count}. Выберите контроллер для следующего этапа чтения.";
+            }
+            catch (Exception ex)
+            {
+                TxtMtpStatus.Text = "Не удалось запросить Windows Portable Devices: " + ex.Message;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnDiscoverMtp.IsEnabled = true;
+            }
         }
 
         private void BtnChooseFolder_Click(object sender, RoutedEventArgs e)
