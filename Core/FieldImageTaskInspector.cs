@@ -123,7 +123,23 @@ public static class FieldImageTaskInspector
                     item.RowsWithAltitude = parsed.Records.Count(r => r.Altitude.HasValue);
                     item.RowsWithOrientation = parsed.Records.Count(r => r.Roll.HasValue || r.Pitch.HasValue || r.Yaw.HasValue);
                     MatchImages(Path.GetDirectoryName(file)!, parsed.Records, item, token);
-                    item.Note = "Широта/долгота/высота/ориентация сохранены как исходные поля posFile; CRS, точность и вертикальный датум не подтверждаются этим отчётом.";
+                    foreach (var record in parsed.Records.Take(10))
+                    {
+                        item.TimeReferenceSamples.Add(new FieldPosFileTimingSample
+                        {
+                            SourceLineNumber = record.SourceLineNumber,
+                            ImageName = record.ImageName,
+                            GpsWeek = FindRaw(record, "gpsweek"),
+                            ImageGpsTime = FindRaw(record, "imggpstime"),
+                            ImuGpsTime = FindRaw(record, "imugpstime"),
+                            SolutionStatus = FindRaw(record, "solutionstatus"),
+                            Accuracy = FindRaw(record, "accuracy"),
+                            LatitudeStd = FindRaw(record, "latstd"),
+                            LongitudeStd = FindRaw(record, "lonstd"),
+                            AltitudeStd = FindRaw(record, "altstd")
+                        });
+                    }
+                    item.Note = "Широта/долгота/высота/ориентация и GPS/IMU-времена сохранены как исходные поля posFile; CRS, точность и вертикальный датум не подтверждаются этим отчётом.";
                 }
             }
             catch (Exception ex)
@@ -138,6 +154,18 @@ public static class FieldImageTaskInspector
 
         result.CompletedUtc = DateTime.UtcNow;
         return result;
+    }
+
+    private static string? FindRaw(FieldPosFileRecord record, string normalizedName)
+    {
+        foreach (var pair in record.RawValues)
+        {
+            string key = new string(pair.Key.Where(char.IsLetterOrDigit)
+                .Select(char.ToLowerInvariant).ToArray());
+            if (key == normalizedName)
+                return string.IsNullOrWhiteSpace(pair.Value) ? null : pair.Value;
+        }
+        return null;
     }
 
     private static void MatchImages(string baseDirectory, IReadOnlyList<FieldPosFileRecord> records,
@@ -238,10 +266,26 @@ public sealed class FieldImageTaskMetadataFile
     public int RowsWithAltitude { get; set; }
     public int RowsWithOrientation { get; set; }
     public List<string> SourceColumns { get; } = new();
+    public List<FieldPosFileTimingSample> TimeReferenceSamples { get; } = new();
     public List<string> MatchedImageNames { get; } = new();
     public List<string> MissingImageNames { get; } = new();
     public List<string> AmbiguousImageNames { get; } = new();
     public List<string> Warnings { get; } = new();
     public List<string> Errors { get; } = new();
     public string Note { get; set; } = string.Empty;
+}
+
+
+public sealed class FieldPosFileTimingSample
+{
+    public int SourceLineNumber { get; set; }
+    public string? ImageName { get; set; }
+    public string? GpsWeek { get; set; }
+    public string? ImageGpsTime { get; set; }
+    public string? ImuGpsTime { get; set; }
+    public string? SolutionStatus { get; set; }
+    public string? Accuracy { get; set; }
+    public string? LatitudeStd { get; set; }
+    public string? LongitudeStd { get; set; }
+    public string? AltitudeStd { get; set; }
 }
