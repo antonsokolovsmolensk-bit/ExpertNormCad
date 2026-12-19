@@ -310,3 +310,20 @@ Build 2047 (run `50516862533`) завершился ошибкой компил�
 Это пока **только горизонтальная 2D-проекция поз в CSV**, а не полная геопривязка реконструкции. Высота пока raw/untransformed; вертикальный датум/geoid не назначен. COLMAP pose priors, camera orientation convention, BaseId/ShiftId, local NE, трансформация локальных dense clouds, block merge и регистрация GCP/check points остаются обязательными следующими этапами. Не выдавать текущий CSV за геопривязанный облачный/mesh продукт.
 
 Изменения: Hce600PoseIndex.cs commit 45e18c7f; Hce600BlockStitchEngine.cs commit 1ffc5780. CI Build 2049 (run 50518005420) ожидает завершения.
+
+
+### 2.5. Подтверждённый механизм position priors в COLMAP 4.1.1
+
+По официальной документации и исходному коду COLMAP 4.1.1:
+
+- позиционные priors хранятся в отдельной таблице SQLite pose_priors; это не простое поле GPS у строки images;
+- запись связывается с frame/data ID и sensor/camera ID, содержит 3D position, 3×3 covariance и CoordinateSystem;
+- CoordinateSystem имеет значения WGS84 и CARTESIAN; для уже преобразованных координат МСК-25 следует использовать Cartesian-представление в целевой системе, а не передавать Easting/Northing как широту/долготу;
+- для mapper используется параметр Mapper.use_prior_position=1; для bundle_adjuster поддерживается BundleAdjustment.use_prior_position=1;
+- priors должны быть связаны с правильными frame/camera IDs именно той database.db, на которой построена реконструкция. Нельзя создать отдельную несвязанную таблицу или подать CSV без импорта в базу;
+- covariance — часть определения prior. Не подставлять в неё неизвестные единицы Accuracy/LatStd/LonStd из posFile. Сначала подтвердить единицы и смысл; иначе использовать только явно обоснованный консервативный режим и фиксировать неопределённость;
+- официальная документация указывает, что минимум три валидных priors нужны для выравнивания реконструкции в систему priors. Если нужна конкретная проектная система, нужно контролировать координатную систему prior и последующую георегистрацию.
+
+Источники: [COLMAP FAQ — Reconstruction with pose priors and Geo-registration](https://github.com/colmap/colmap/blob/4.1.1/doc/faq.rst), [COLMAP 4.1.1 pose_prior.h](https://github.com/colmap/colmap/blob/4.1.1/src/colmap/geometry/pose_prior.h), [COLMAP 4.1.1 database_sqlite.cc](https://github.com/colmap/colmap/blob/4.1.1/src/colmap/scene/database_sqlite.cc).
+
+Следующий этап разработки: после camera/image registration и формирования стабильной database.db добавить в неё корректные CARTESIAN priors с координатами МСК-25 зона 1 PRIN-VLVS и подтверждённой covariance; запускать mapper с priors и проверять, что выходная модель действительно находится в целевой системе. Не считать текущий CSV сам по себе подключённым COLMAP prior.
