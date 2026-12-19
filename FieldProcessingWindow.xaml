@@ -35,7 +35,7 @@
                 </DockPanel>
                 <ListBox x:Name="LstPortableDevices" Height="88" Margin="0,8,0,0"
                          Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"
-                         DisplayMemberPath="FriendlyName"/>
+                         />
                 <TextBlock Text="Поиск использует Windows Portable Devices API. На этом этапе только обнаружение: содержимое контроллера не читается и не копируется."
                            Foreground="#FBBF24" Margin="0,6,0,0" TextWrapping="Wrap"/>
             </StackPanel>
