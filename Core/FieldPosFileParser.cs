@@ -91,8 +91,51 @@ public static class FieldPosFileParser
             row.RollStd = GetNumber(values, index, "rollstd", row, result);
             row.YawStd = GetNumber(values, index, "yawstd", row, result);
 
+            bool mappedCompactHce600Tail = false;
             if (values.Count > headers.Count)
+            {
                 row.ExtraValues.AddRange(values.Skip(headers.Count));
+                for (int extraIndex = 0; extraIndex < row.ExtraValues.Count; extraIndex++)
+                    row.RawValues["Extra[" + extraIndex.ToString(CultureInfo.InvariantCulture) + "]"] = row.ExtraValues[extraIndex];
+
+                // Real HCE600 ModelCapture exports may retain the seven-column legacy header
+                // while appending the documented GNSS/IMU pose tail to each data row.
+                // Map it only for the exact observed 29-field layout; otherwise keep it opaque.
+                if (headers.Count == 7 && values.Count == 29 &&
+                    index.ContainsKey("imgname") && index.ContainsKey("latitude") &&
+                    index.ContainsKey("longitude") && index.ContainsKey("altitude") &&
+                    index.ContainsKey("roll") && index.ContainsKey("pitch") &&
+                    index.ContainsKey("yaw"))
+                {
+                    row.FS = values[7];
+                    row.GPSWeek = ParseTrailingNumber(values[8], "GPSWeek", row, result);
+                    row.ImgGPSTime = values[9];
+                    row.IMUGPSTime = values[10];
+                    row.RotationMatrix = string.Join(",", values.Skip(11).Take(9));
+                    row.SolutionStatus = values[20];
+                    row.Accuracy = ParseTrailingNumber(values[21], "Accuracy", row, result);
+                    row.LatStd = ParseTrailingNumber(values[22], "LatStd", row, result);
+                    row.LonStd = ParseTrailingNumber(values[23], "LonStd", row, result);
+                    row.AltStd = ParseTrailingNumber(values[24], "AltStd", row, result);
+                    row.PitchStd = ParseTrailingNumber(values[25], "PitchStd", row, result);
+                    row.RollStd = ParseTrailingNumber(values[26], "RollStd", row, result);
+                    row.YawStd = ParseTrailingNumber(values[27], "YawStd", row, result);
+                    row.CaptureTimestampRaw = values[28];
+
+                    string[] tailNames = { "FS", "GPSWeek", "ImgGPSTime", "IMUGPSTime",
+                        "R_c^n[0]", "R_c^n[1]", "R_c^n[2]", "R_c^n[3]", "R_c^n[4]",
+                        "R_c^n[5]", "R_c^n[6]", "R_c^n[7]", "R_c^n[8]",
+                        "SolutionStatus", "Accuracy", "LatStd", "LonStd", "AltStd",
+                        "PitchStd", "RollStd", "YawStd", "CaptureTimestamp" };
+                    for (int i = 0; i < tailNames.Length; i++)
+                        row.RawValues[tailNames[i]] = values[i + 7];
+                    mappedCompactHce600Tail = true;
+                }
+                else
+                {
+                    result.Warnings.Add($"Строка {row.SourceLineNumber}: {row.ExtraValues.Count} дополнительных полей сохранены без интерпретации; схема хвоста не совпала с подтверждённым HCE600 layout.");
+                }
+            }
             if (string.IsNullOrWhiteSpace(row.ImageName) &&
                 row.Latitude is null && row.Longitude is null && row.Altitude is null &&
                 row.Roll is null && row.Pitch is null && row.Yaw is null &&
@@ -125,8 +168,26 @@ public static class FieldPosFileParser
 
     private static string NormalizeHeader(string value)
     {
-        return new string((value ?? string.Empty).Where(char.IsLetterOrDigit)
+        string normalized = new string((value ?? string.Empty).Where(char.IsLetterOrDigit)
             .Select(char.ToLowerInvariant).ToArray());
+        return normalized switch
+        {
+            "lat" => "latitude",
+            "lon" => "longitude",
+            "alt" => "altitude",
+            _ => normalized
+        };
+    }
+
+    private static double? ParseTrailingNumber(string raw, string fieldName,
+        FieldPosFileRecord row, FieldPosFileParseResult result)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (double.TryParse(raw, NumberStyles.Float | NumberStyles.AllowThousands,
+                CultureInfo.InvariantCulture, out double value) && double.IsFinite(value))
+            return value;
+        result.Warnings.Add($"Строка {row.SourceLineNumber}: дополнительное поле {fieldName} не распознано как конечное число; исходное значение сохранено.");
+        return null;
     }
 
     private static string? GetValue(IReadOnlyList<string> values, IReadOnlyDictionary<string, int> map, string key)
@@ -235,6 +296,7 @@ public sealed class FieldPosFileRecord
     public double? PitchStd { get; set; }
     public double? RollStd { get; set; }
     public double? YawStd { get; set; }
+    public string? CaptureTimestampRaw { get; set; }
     public Dictionary<string, string> RawValues { get; } = new(StringComparer.Ordinal);
     public List<string> ExtraValues { get; } = new();
 }
