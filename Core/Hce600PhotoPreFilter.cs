@@ -16,8 +16,8 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600PhotoPreFilter
 {
-    public const string AlgorithmVersion = "pose-1m-ahash8x8-hamming2-v1";
-    private const double MaxCameraDistanceMetres = 1.0;
+    public const string AlgorithmVersion = "pose-1-en-unit-ahash8x8-hamming2-v1";
+    private const double MaxCameraDistanceCoordinateUnits = 1.0;
     private const int MaxHashDistance = 2;
 
     public static Hce600PhotoPreFilterResult Filter(
@@ -89,7 +89,7 @@ public static class Hce600PhotoPreFilter
                             Math.Pow(pose.Northing.Value - lastKeptPose.Northing!.Value, 2))
                 : null;
 
-            if (lastKeptPath is not null && distance.HasValue && distance.Value <= MaxCameraDistanceMetres)
+            if (lastKeptPath is not null && distance.HasValue && distance.Value <= MaxCameraDistanceCoordinateUnits)
             {
                 examinedCandidates++;
                 ulong? currentHash = TryComputeAverageHash(imagePath);
@@ -103,7 +103,7 @@ public static class Hce600PhotoPreFilter
                         {
                             result.ExcludedImages.Add(imagePath);
                             decisions[imagePath] = ("EXCLUDE",
-                                $"Камера смещена на {distance.Value:F3} м; perceptual hash отличается на {hashDistance}/64 бит",
+                                $"Камера смещена на {distance.Value:F3} ед. E/N; perceptual hash отличается на {hashDistance}/64 бит",
                                 distance, lastKeptPath);
                             continue;
                         }
@@ -120,7 +120,7 @@ public static class Hce600PhotoPreFilter
 
             selected.Add(imagePath);
             decisions[imagePath] = ("KEEP", distance.HasValue
-                ? $"Смещение камеры {distance.Value:F3} м превышает порог либо нет кандидата"
+                ? $"Смещение камеры {distance.Value:F3} ед. E/N превышает порог либо нет кандидата"
                 : "Нет предыдущей достоверной позиции камеры", distance, lastKeptPath);
             lastKeptPath = imagePath;
             lastKeptPose = pose;
