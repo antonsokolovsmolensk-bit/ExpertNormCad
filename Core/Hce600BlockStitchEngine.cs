@@ -30,14 +30,23 @@ namespace ExpertNormCAD.Core
                 throw new FileNotFoundException("OpenMVS runtime не найден. Укажите папку bin в Настройках или положите OpenMVS в Tools/OpenMVS рядом с программой.");
 
             using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
+            using var resourceMonitor = ComputerPerformanceMonitor.Start("HCE600 — блочная фотограмметрия");
             Directory.CreateDirectory(outputRoot);
-            var tasks = DiscoverTasks(Path.GetFullPath(sourceRoot));
-            if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены папки задач с тремя и более фотографиями.");
+            string fullRoot = Path.GetFullPath(sourceRoot);
+            var tasks = DiscoverTasks(fullRoot);
+            if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены ImageTask с фотографиями и служебными файлами задачи.");
+            int totalImages = tasks.Sum(t => t.Images.Count);
+            int plannedBlocks = tasks.Sum(t => CountPlannedBlocks(t.Images.Count, blockSize, overlap));
+            int mediaImages = CountMediaImages(Path.Combine(fullRoot, "Media"));
+            var totalTimer = Stopwatch.StartNew();
             var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Источник: " + sourceRoot,
                 "COLMAP: " + colmap, "OpenMVS bin: " + openMvsBin,
                 $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
                 "Исходники не изменяются. ImageTask обрабатываются раздельно.",
                 "Каждый блок: COLMAP SfM -> undistorted COLMAP workspace -> OpenMVS CPU dense cloud.", "" };
+            report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото; {plannedBlocks:N0} блоков по {blockSize} кадров, перекрытие {overlap}; COLMAP/OpenMVS CPU, до {threads} потоков.");
+            if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
+            progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
             int done = 0;
             foreach (var task in tasks)
             {
@@ -71,19 +80,20 @@ namespace ExpertNormCAD.Core
                     var images = task.Images.Skip(start).Take(blockSize).ToList();
                     if (images.Count < 3) break;
                     blockNo++;
+                    var blockTimer = Stopwatch.StartNew();
                     string block = Path.Combine(taskOut, $"block_{blockNo:D4}");
                     string imageDir = Path.Combine(block, "images");
                     string db = Path.Combine(block, "database.db");
                     string sparse = Path.Combine(block, "sparse");
                     Directory.CreateDirectory(imageDir); Directory.CreateDirectory(sparse);
-                    progress?.Report($"{task.Name} / block {blockNo}: копирование {images.Count} кадров");
+                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — копирование {images.Count} кадров");
                     for (int i = 0; i < images.Count; i++)
                     {
                         token.ThrowIfCancellationRequested();
                         string dest = Path.Combine(imageDir, $"hce_{i + 1:D5}{Path.GetExtension(images[i]).ToLowerInvariant()}");
                         if (!File.Exists(dest)) File.Copy(images[i], dest);
                     }
-                    progress?.Report($"{task.Name} / block {blockNo}: извлечение признаков COLMAP");
+                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
                     var calibration = ReadCameraCalibration(Path.Combine(task.Directory, "camera.txt"));
                     var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
                         "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
@@ -102,11 +112,11 @@ namespace ExpertNormCAD.Core
                         report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
                     }
                     await Run(colmap, featureArgs, block, token);
-                    progress?.Report($"{task.Name} / block {blockNo}: сопоставление соседних кадров");
+                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
                     await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
                         "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
                         "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token);
-                    progress?.Report($"{task.Name} / block {blockNo}: построение sparse-модели");
+                    progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                     await Run(colmap, new[] { "mapper", "--database_path", db, "--image_path", imageDir,
                         "--output_path", sparse, "--Mapper.num_threads", Math.Max(1, threads).ToString() }, block, token);
                     string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
@@ -124,16 +134,16 @@ namespace ExpertNormCAD.Core
                         report.Add($"  block_{blockNo:D4}: зарегистрировано камер {cameras}; sparse-точек {points:N0}; {block}");
 
                         string denseWorkspace = Path.Combine(block, "colmap_dense");
-                        progress?.Report($"{task.Name} / block {blockNo}: подготовка undistorted workspace COLMAP");
+                        progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — подготовка dense workspace COLMAP");
                         await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
                             "--input_path", model, "--output_path", denseWorkspace,
                             "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token);
 
-                        progress?.Report($"{task.Name} / block {blockNo}: плотная реконструкция OpenMVS CPU");
+                        progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
                         var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                             openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
                             GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                            message => progress?.Report($"{task.Name} / block {blockNo}: {message}"), token), token);
+                            message => progress?.Report($"Блок {done + 1}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token), token);
                         if (!dense.Success)
                         {
                             report.Add($"  block_{blockNo:D4}: OpenMVS DENSE FAILED: {dense.Message}");
@@ -142,11 +152,18 @@ namespace ExpertNormCAD.Core
                         report.Add($"  block_{blockNo:D4}: OpenMVS dense vertices {dense.VertexCount:N0}; RGB={dense.HasRgb}; backend={dense.Backend}; PLY={dense.DensePlyPath}");
                     }
                     done++;
+                    blockTimer.Stop();
+                    double averageSeconds = totalTimer.Elapsed.TotalSeconds / Math.Max(1, done);
+                    TimeSpan eta = TimeSpan.FromSeconds(Math.Max(0, averageSeconds * (plannedBlocks - done)));
+                    double percent = plannedBlocks == 0 ? 100.0 : done * 100.0 / plannedBlocks;
+                    report.Add($"  Время блока: {FormatDuration(blockTimer.Elapsed)}; общий прогресс: {done}/{plannedBlocks} ({percent:F1}%); предварительный остаток: {FormatDuration(eta)}.");
+                    progress?.Report($"Готово блоков: {done}/{plannedBlocks} ({percent:F1}%). Последний блок: {FormatDuration(blockTimer.Elapsed)}; осталось примерно {FormatDuration(eta)}. Расчёт уточняется по фактической скорости.");
                     if (start + blockSize >= task.Images.Count) break;
                 }
                 report.Add("");
             }
-            report.Add($"Обработано блоков: {done}");
+            report.Add($"Обработано блоков: {done} из {plannedBlocks}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
+            report.Add($"Media-фото, отложенные до подтверждения парности: {mediaImages:N0}.");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
@@ -159,18 +176,37 @@ namespace ExpertNormCAD.Core
         private static List<TaskImages> DiscoverTasks(string root)
         {
             var found = new List<TaskImages>();
-            var stack = new Stack<string>(); stack.Push(root);
+            var stack = new Stack<string>();
+            stack.Push(root);
+
             while (stack.Count > 0)
             {
-                string dir = stack.Pop(); string[] files, dirs;
-                try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); } catch { continue; }
-                var photos = files.Where(f => Extensions.Contains(Path.GetExtension(f))).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
-                bool sidecar = files.Any(f => new[] { "posFile.txt", "posFile_NE.txt", "camera.txt", "task_info.txt" }
-                    .Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase));
-                if (photos.Count >= 3 && (sidecar || Path.GetFileName(dir).Equals("ImageTask", StringComparison.OrdinalIgnoreCase) || dirs.Length == 0))
+                string dir = stack.Pop();
+                string[] files, dirs;
+                try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
+                catch { continue; }
+
+                bool hasTaskSidecar = files.Any(f =>
                 {
-                    // Preserve controller capture sequence when posFile rows identify image names.
-                    // Unmatched frames remain in deterministic filename order at the end.
+                    string name = Path.GetFileName(f);
+                    return new[] { "posFile.txt", "posFile_NE.txt", "camera.txt", "task_info.txt", "task_info.json" }
+                        .Contains(name, StringComparer.OrdinalIgnoreCase);
+                });
+
+                string? imagesDirectory = dirs.FirstOrDefault(d =>
+                    Path.GetFileName(d).Equals("images", StringComparison.OrdinalIgnoreCase));
+                List<string> photos = imagesDirectory != null
+                    ? Directory.GetFiles(imagesDirectory).Where(f => Extensions.Contains(Path.GetExtension(f)))
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList()
+                    : files.Where(f => Extensions.Contains(Path.GetExtension(f)))
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+
+                // A task is the parent directory containing camera/pose/task sidecars.
+                // Its images/ child is only a photo container, never a separate task.
+                // Media\Picture and other arbitrary leaf folders are deliberately not
+                // promoted to ImageTask: they need their own verified pairing metadata.
+                if (hasTaskSidecar && photos.Count >= 3)
+                {
                     string? poseFile = files.FirstOrDefault(f =>
                         Path.GetFileName(f).Equals("posFile.txt", StringComparison.OrdinalIgnoreCase));
                     if (poseFile != null)
@@ -187,14 +223,59 @@ namespace ExpertNormCAD.Core
                             photos = photos.OrderBy(p => order.TryGetValue(Path.GetFileName(p), out int index) ? index : int.MaxValue)
                                 .ThenBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
                         }
-                        catch { /* Intake/reporting layer records parse warnings; never discard photos. */ }
+                        catch { /* Preserve every source photo; parser diagnostics are handled by the intake report. */ }
                     }
-                    found.Add(new TaskImages(Path.GetRelativePath(root, dir) == "." ? Path.GetFileName(root) : Path.GetRelativePath(root, dir), dir, photos));
+
+                    string relative = Path.GetRelativePath(root, dir);
+                    found.Add(new TaskImages(relative == "." ? Path.GetFileName(root) : relative, dir, photos));
                 }
+
                 foreach (string child in dirs)
-                    try { if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) stack.Push(child); } catch { }
+                {
+                    if (imagesDirectory != null && string.Equals(child, imagesDirectory, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    try
+                    {
+                        if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0)
+                            stack.Push(child);
+                    }
+                    catch { }
+                }
             }
+
             return found.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static int CountPlannedBlocks(int imageCount, int blockSize, int overlap)
+        {
+            int step = blockSize - overlap;
+            int count = 0;
+            for (int start = 0; start < imageCount; start += step)
+            {
+                if (Math.Min(blockSize, imageCount - start) < 3) break;
+                count++;
+                if (start + blockSize >= imageCount) break;
+            }
+            return count;
+        }
+
+        private static int CountMediaImages(string mediaRoot)
+        {
+            if (!Directory.Exists(mediaRoot)) return 0;
+            try
+            {
+                return Directory.EnumerateFiles(mediaRoot, "*.*", SearchOption.AllDirectories)
+                    .Count(f => Extensions.Contains(Path.GetExtension(f)));
+            }
+            catch { return 0; }
+        }
+
+        private static string FormatDuration(TimeSpan value)
+        {
+            if (value < TimeSpan.Zero) value = TimeSpan.Zero;
+            if (value.TotalDays >= 1) return $"{(int)value.TotalDays} д {value.Hours:D2}:{value.Minutes:D2}";
+            if (value.TotalHours >= 1) return $"{(int)value.TotalHours} ч {value.Minutes:D2} мин";
+            return $"{Math.Max(0, (int)value.TotalMinutes)} мин";
         }
 
         private static CameraCalibration ReadCameraCalibration(string path)
@@ -285,6 +366,7 @@ namespace ExpertNormCAD.Core
             using var p = new Process { StartInfo = psi };
             if (!p.Start()) throw new InvalidOperationException("Не удалось запустить COLMAP.");
             GroundColmapProcessSupervisor.Register(p);
+            ComputerPerformanceMonitor.RegisterHeavyChild(p);
             try
             {
                 var stdout = p.StandardOutput.ReadToEndAsync(token); var stderr = p.StandardError.ReadToEndAsync(token);
@@ -293,7 +375,11 @@ namespace ExpertNormCAD.Core
                 string log = (await stdout) + Environment.NewLine + (await stderr);
                 if (p.ExitCode != 0) throw new InvalidOperationException($"COLMAP exit {p.ExitCode}: {(log.Length > 4000 ? log[^4000..] : log)}");
             }
-            finally { GroundColmapProcessSupervisor.Unregister(p); }
+            finally
+            {
+                ComputerPerformanceMonitor.UnregisterHeavyChild(p);
+                GroundColmapProcessSupervisor.Unregister(p);
+            }
         }
         private static string SafeName(string name) { foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }
         private sealed record TaskImages(string Name, string Directory, List<string> Images);

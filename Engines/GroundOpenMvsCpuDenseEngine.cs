@@ -97,8 +97,8 @@ namespace ExpertNormCAD.Engines
                     ? "OpenMVS CPU 2/2: PatchMatch — расчёт плотных карт глубины и объединение..."
                     : "OpenMVS CPU 2/2: Semi-Global Matching — CPU расчёт и объединение карт глубины...");
 
-                // Leave at least half of the logical processors available to Windows and
-                // the interactive application; cap OpenMVS at six worker threads.
+                // Keep dense reconstruction deliberately quiet on the owner laptop; the shared
+                // monitor also applies BelowNormal priority and adaptive CPU affinity.
                 int cpuThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
                 SessionBlackBoxLogger.Log("GoPro",
                     $"OpenMVS CPU: ограничение плотной реконструкции до {cpuThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");

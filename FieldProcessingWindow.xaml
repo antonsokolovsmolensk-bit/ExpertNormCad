@@ -20,14 +20,21 @@
         </StackPanel>
         <Border Grid.Row="1" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
             <StackPanel>
-                <TextBlock Text="1. ИСТОЧНИК ПОЛЕВОЙ ВЫГРУЗКИ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
+                <TextBlock Text="ВЫБЕРИТЕ ПАПКУ ВЫГРУЗКИ HCE600" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
                 <DockPanel>
                     <Button x:Name="BtnChooseFolder" Content="Выбрать папку выгрузки…" Click="BtnChooseFolder_Click"
                             Background="#1D4ED8" Foreground="White" Padding="14,8" BorderThickness="0" DockPanel.Dock="Left"/>
+                    <Button x:Name="BtnRunHce600" Content="ЗАПУСТИТЬ ОБРАБОТКУ" Click="BtnStitchHceBlocks_Click"
+                            Background="#0F766E" Foreground="White" FontWeight="Bold" Padding="16,8"
+                            BorderThickness="0" Margin="10,0,0,0" IsEnabled="False" DockPanel.Dock="Right"/>
                     <TextBlock x:Name="TxtSelectedFolder" Text="Папка не выбрана" Foreground="#CBD5E1"
                                VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
                 </DockPanel>
-                <WrapPanel Margin="0,10,0,0">
+                <TextBlock x:Name="TxtScanStatus" Text="Выберите корневую папку HCE600. После запуска программа сама построит план блоков и покажет ход обработки."
+                           Foreground="#CBD5E1" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Щадящий режим: низкий приоритет фоновых процессов, ограничение CPU-потоков, контроль свободной оперативной памяти. Исходные фото не изменяются."
+                           Foreground="#94A3B8" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                <WrapPanel Margin="0,10,0,0" Visibility="Collapsed">
                     <Button x:Name="BtnDiscoverMtp" Content="Обнаружить HCE600 / MTP…" Click="BtnDiscoverMtp_Click"
                             Background="#0E7490" Foreground="White" Padding="14,8" BorderThickness="0"/>
                     <Button x:Name="BtnReadMtpContents" Content="Прочитать структуру контроллера" Click="BtnReadMtpContents_Click"
@@ -37,14 +44,14 @@
                     <Button x:Name="BtnCancelMtpCopy" Content="Отменить копирование" Click="BtnCancelMtpCopy_Click"
                             Background="#991B1B" Foreground="White" Padding="14,8" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
                 </WrapPanel>
-                <TextBlock x:Name="TxtMtpStatus" Text="MTP-устройства ещё не проверялись."
+                <TextBlock x:Name="TxtMtpStatus" Visibility="Collapsed" Text="MTP-устройства ещё не проверялись."
                            Foreground="#CBD5E1" Margin="0,8,0,0" TextWrapping="Wrap"/>
-                <ListBox x:Name="LstPortableDevices" Height="88" Margin="0,8,0,0"
+                <ListBox x:Name="LstPortableDevices" Visibility="Collapsed" Height="88" Margin="0,8,0,0"
                          Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"
                          SelectionChanged="LstPortableDevices_SelectionChanged"/>
-                <TextBlock Text="Поиск использует Windows Portable Devices API. Копирование начинается только после выбора устройства и отдельного подтверждения операции."
+                <TextBlock Visibility="Collapsed" Text="Поиск использует Windows Portable Devices API. Копирование начинается только после выбора устройства и отдельного подтверждения операции."
                            Foreground="#FBBF24" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
+                <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center" Visibility="Collapsed">
                     <TextBlock Text="Шаг выборки, сек:" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <TextBox x:Name="TxtFrameInterval" Text="1.0" Width="58" Padding="5,3" Margin="0,0,14,0"/>
                     <TextBlock Text="Максимум кадров:" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0"/>
@@ -54,11 +61,11 @@
                     <Button x:Name="BtnCancelFrames" Content="Отменить извлечение" Click="BtnCancelFrames_Click"
                             Background="#991B1B" Foreground="White" Padding="14,8" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
                 </WrapPanel>
-                <TextBlock Text="Извлечение работает последовательно и сохраняет кадры отдельно от исходного видео. Метки времени — только смещение от начала ролика; GPS, CRS и положение камеры не назначаются."
+                <TextBlock Visibility="Collapsed" Text="Извлечение работает последовательно и сохраняет кадры отдельно от исходного видео. Метки времени — только смещение от начала ролика; GPS, CRS и положение камеры не назначаются."
                            Foreground="#94A3B8" Margin="0,6,0,0" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
-        <Border Grid.Row="2" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+        <Border Grid.Row="2" Visibility="Collapsed" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
             <StackPanel>
                 <TextBlock Text="2. ИНВЕНТАРИЗАЦИЯ И КОНТРОЛЬ ЦЕЛОСТНОСТИ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
                 <WrapPanel>
@@ -84,20 +91,18 @@
                             Background="#7C3AED" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <Button x:Name="BtnCancelCopy" Content="Отменить копирование" Click="BtnCancelCopy_Click"
                             Background="#991B1B" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
-                    <TextBlock x:Name="TxtScanStatus" Text="Содержимое не читалось. Выберите папку и запустите проверку."
-                               Foreground="#CBD5E1" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
                 </WrapPanel>
             </StackPanel>
         </Border>
         <Grid Grid.Row="3">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="Найденные группы, задачи и отчёты" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
+            <TextBlock Grid.Row="0" Text="ХОД ОБРАБОТКИ И ОТЧЁТ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
             <TextBox x:Name="TxtInventory" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                      TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12"
                      Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155" Padding="10"/>
         </Grid>
-        <Border Grid.Row="4" Background="#1C2638" CornerRadius="6" Padding="10" Margin="0,10,0,0">
+        <Border Grid.Row="4" Visibility="Collapsed" Background="#1C2638" CornerRadius="6" Padding="10" Margin="0,10,0,0">
             <StackPanel>
                 <TextBlock Text="3. ГОТОВЫЕ ПРОСТРАНСТВЕННЫЕ ПРОДУКТЫ ПРОЕКТА" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,6"/>
                 <WrapPanel VerticalAlignment="Center">

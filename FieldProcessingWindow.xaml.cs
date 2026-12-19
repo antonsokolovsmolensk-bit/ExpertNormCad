@@ -540,41 +540,44 @@ namespace ExpertNormCAD
         {
             if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
             {
-                MessageBox.Show(this, "Сначала выберите корневую папку уже выгруженного проекта HCE600.",
-                    "Блочная сшивка HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
+                TxtScanStatus.Text = "Сначала выберите корневую папку выгрузки HCE600.";
                 return;
             }
-            var dialog = new OpenFolderDialog
-            {
-                Title = "Выберите папку для результатов блочной сшивки HCE600",
-                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                Multiselect = false
-            };
-            if (dialog.ShowDialog(this) != true) return;
-            string output = Path.Combine(dialog.FolderName, "HCE600_Stitch_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+
+            string fullRoot = Path.GetFullPath(_selectedRoot);
+            string parent = Directory.GetParent(fullRoot)?.FullName ??
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string sourceName = new DirectoryInfo(fullRoot).Name;
+            string output = Path.Combine(parent, sourceName + "_ExpertNormCAD_Results",
+                "HCE600_Stitch_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+
             _isAnalyzing = true;
-            BtnChooseFolder.IsEnabled = false; BtnStitchHceBlocks.IsEnabled = false;
-            BtnPrepareModelCapture.IsEnabled = false; BtnAnalyze.IsEnabled = false;
-            TxtScanStatus.Text = "Запускаю блочную сшивку HCE600…";
+            BtnChooseFolder.IsEnabled = false;
+            BtnRunHce600.IsEnabled = false;
+            BtnStitchHceBlocks.IsEnabled = false;
+            TxtScanStatus.Text = "Проверяю состав задач, ресурсы компьютера и план блоков…";
             try
             {
                 var progress = new Progress<string>(message => TxtScanStatus.Text = message);
-                string report = await Hce600BlockStitchEngine.RunAsync(_selectedRoot, output,
-                    blockSize: 200, overlap: 30, threads: 2, CancellationToken.None, progress);
+                int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 6));
+                string report = await Hce600BlockStitchEngine.RunAsync(fullRoot, output,
+                    blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress);
                 TxtInventory.Text = report;
-                TxtScanStatus.Text = "Блочная обработка завершена. Результаты: " + output;
-                MessageBox.Show(this, "Обработка завершена.\n\n" + output,
-                    "HCE600 — блочная сшивка", MessageBoxButton.OK, MessageBoxImage.Information);
+                TxtScanStatus.Text = "Блочная реконструкция завершена. Результаты сохранены: " + output +
+                    ". Важно: облака блоков пока не являются окончательно геопривязанной моделью.";
             }
             catch (Exception ex)
             {
-                TxtScanStatus.Text = "Ошибка блочной сшивки HCE600: " + ex.Message;
-                MessageBox.Show(this, ex.Message, "Ошибка блочной сшивки HCE600",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                TxtScanStatus.Text = "Обработка остановлена с ошибкой: " + ex.Message;
+                TxtInventory.Text = "Результаты/журналы могут находиться здесь: " + output +
+                    Environment.NewLine + ex;
             }
             finally
             {
-                _isAnalyzing = false; BtnChooseFolder.IsEnabled = true; BtnStitchHceBlocks.IsEnabled = true;
+                _isAnalyzing = false;
+                BtnChooseFolder.IsEnabled = true;
+                BtnRunHce600.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnStitchHceBlocks.IsEnabled = true;
                 BtnPrepareModelCapture.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnAnalyze.IsEnabled = BtnPrepareModelCapture.IsEnabled;
             }
