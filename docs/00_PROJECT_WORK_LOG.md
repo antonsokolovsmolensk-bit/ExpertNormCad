@@ -237,3 +237,17 @@
 6. Добавить объединение блоков и геодезическую регистрацию с отдельными GCP/check points, CRS/vertical datum и численными остатками.
 7. Подключить dense cloud, mesh/texture и допустимые orthophoto/DSM/DTM к общей SpatialReconstructionScene и продуктовому каталогу.
 8. Проверить CI и артефакт; затем провести end-to-end проверку на реальной HCE600 выгрузке и на ПК владельца. Не заявлять эти проверки до фактического выполнения.
+
+
+## 2026-12-20 — HCE600: подключён OpenMVS dense этап к каждому блоку
+
+В integration/full-control-build-2026-12 изменён Core/Hce600BlockStitchEngine.cs (commit 8e1cb577b7b94aa0bf43be32a1ddf5335c27e350):
+- Обязательный поиск OpenMVS runtime по AppSettingsManager.Current.OpenMvsBinDirectory либо Tools/OpenMVS рядом с приложением.
+- Для каждого успешного COLMAP sparse блока вызывается COLMAP image_undistorter с output_type=COLMAP.
+- Затем вызывается существующий GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace с CPU PatchMatch; OpenMVS dense PLY и число вершин добавляются в отчёт.
+- Ошибка OpenMVS теперь завершает задачу явной ошибкой вместо молчаливого отчёта о частичном результате.
+- Источники остаются read-only; dense workspace, логи и результаты каждого блока лежат в его каталоге.
+
+Проверка: GitHub Actions Build 2042 запущен для commit 8e1cb577; на момент записи выполняется. Код не считать собранным до завершения CI.
+
+Ограничения, которые намеренно не маскируются: текущий этап ещё не передаёт camera.txt и GNSS/IMU pose в COLMAP camera/pose priors, не выполняет геодезическую регистрацию, объединение блоков, mesh/texture или ортофото/DSM/DTM. Это следующий набор реализации. Плотный OpenMVS PLY сам по себе не является геопривязанным продуктом.
