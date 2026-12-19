@@ -9,8 +9,9 @@ namespace ExpertNormCAD.Engines
 {
     /// <summary>
     /// Samples whole-machine and ExpertNormCAD process load during long-running photogrammetry.
-    /// Uses Windows kernel counters and GlobalMemoryStatusEx; sampling is lightweight and never
-    /// changes process priority or the user's power plan.
+    /// Uses Windows kernel counters and GlobalMemoryStatusEx; sampling is lightweight.
+    /// Heavy registered child processes receive a below-normal priority and adaptive CPU affinity;
+    /// the user's power plan and sleep settings are never changed.
     /// </summary>
     internal sealed class ComputerPerformanceMonitor : IDisposable
     {
