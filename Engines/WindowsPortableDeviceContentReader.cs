@@ -56,7 +56,11 @@ public static class WindowsPortableDeviceContentReader
             // interface or command is called anywhere in this reader.
             Marshal.ThrowExceptionForHR(portableDevice.Open(device.DeviceId, null));
             Marshal.ThrowExceptionForHR(portableDevice.Content(out content));
+            if (content == null)
+                throw new InvalidOperationException("WPD Content() вернул пустой COM-объект при успешном HRESULT.");
             Marshal.ThrowExceptionForHR(content.Properties(out properties));
+            if (properties == null)
+                throw new InvalidOperationException("WPD Properties() вернул пустой COM-объект при успешном HRESULT.");
 
             var keyType = Type.GetTypeFromCLSID(KeyCollectionClassId, throwOnError: true)
                 ?? throw new InvalidOperationException("Не найден WPD KeyCollection.");
@@ -380,6 +384,12 @@ public static class WindowsPortableDeviceContentReader
     private static PortableDeviceObjectRecord ReadObjectProperties(
         IPortableDeviceProperties properties, IPortableDeviceKeyCollection keys, string objectId)
     {
+        if (properties == null)
+            throw new InvalidOperationException("WPD Properties interface is null before GetValues.");
+        if (keys == null)
+            throw new InvalidOperationException("WPD key collection is null before GetValues.");
+        if (string.IsNullOrWhiteSpace(objectId))
+            throw new ArgumentException("WPD object ID is empty.", nameof(objectId));
         var record = new PortableDeviceObjectRecord { ObjectId = objectId };
         IPortableDeviceValues? values = null;
         try
