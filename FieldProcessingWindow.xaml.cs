@@ -571,6 +571,14 @@ namespace ExpertNormCAD
                 foreach (var task in report.Tasks)
                 {
                     summary.AppendLine($"{task.TaskName} | {task.ImageCount:N0} фото | {task.TotalBytes / 1024d / 1024d:N1} МБ");
+                    summary.AppendLine($"  Контекст задачи: Base={task.BaseId}; Shift={task.CoordinateShiftId}; Mode={task.WorkMode}; Compute={task.ComputeWay}");
+                    summary.AppendLine($"  Камера: SN={task.CameraSerialNumber}; {task.CameraWidth}×{task.CameraHeight}; fx/fy={task.CameraFx}/{task.CameraFy}; cx/cy={task.CameraCx}/{task.CameraCy}");
+                    summary.AppendLine($"  posFile WGS84: строк={task.GeographicPoseRows}; фото сопоставлено={task.GeographicPoseImageMatches}; нет фото={task.GeographicPoseImagesMissing}; неоднозначно={task.GeographicPoseImagesAmbiguous}");
+                    summary.AppendLine($"  posFile_NE local: строк={task.LocalPoseRows}; фото сопоставлено={task.LocalPoseImageMatches}; нет фото={task.LocalPoseImagesMissing}; неоднозначно={task.LocalPoseImagesAmbiguous}");
+                    if (!string.IsNullOrWhiteSpace(task.PrecisionCoefficientRaw))
+                        summary.AppendLine($"  precisionCoefficient (raw): {task.PrecisionCoefficientRaw}");
+                    foreach (string warning in task.Warnings.Concat(task.GeographicPoseWarnings).Concat(task.LocalPoseWarnings))
+                        summary.AppendLine("  ПРЕДУПРЕЖДЕНИЕ: " + warning);
                     foreach (var sidecar in task.Sidecars)
                         summary.AppendLine($"  [{sidecar.FileName}] {sidecar.RelativePath} ({sidecar.SizeBytes:N0} байт)");
                 }
