@@ -184,25 +184,26 @@ namespace ExpertNormCAD
                     copy_result = copy
                 };
                 string manifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
-                await File.WriteAllTextAsync(Path.Combine(destination, "HCE600-ImportManifest.json"),
+                string manifestName = "HCE600-ImportManifest_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmssfff") + ".json";
+                await File.WriteAllTextAsync(Path.Combine(destination, manifestName),
                     manifestJson, new UTF8Encoding(false));
 
                 TxtInventory.Text =
                     $"ВЫГРУЗКА HCE600 / MTP: {copy.DestinationRoot}{Environment.NewLine}" +
                     $"Объектов в прочитанной структуре: {_lastMtpInventory.Objects.Count:N0}{Environment.NewLine}" +
                     $"Файлов к копированию: {copy.TotalFiles:N0}{Environment.NewLine}" +
-                    $"Скопировано и проверено по размеру/SHA-256: {copy.CopiedFiles:N0}{Environment.NewLine}" +
+                    $"Скопировано; размер проверен, SHA-256 записан: {copy.CopiedFiles:N0}{Environment.NewLine}" +
                     $"Уже имелись с тем же SHA-256: {copy.AlreadyPresent:N0}{Environment.NewLine}" +
                     $"Создано папок: {copy.CreatedFolders:N0}{Environment.NewLine}" +
                     $"Скопировано байт: {copy.CopiedBytes:N0}{Environment.NewLine}" +
                     $"Ошибок: {copy.Errors.Count:N0}{Environment.NewLine}" +
                     $"Предупреждений чтения структуры: {_lastMtpInventory.Warnings.Count:N0}{Environment.NewLine}" +
-                    $"Манифест: HCE600-ImportManifest.json" +
+                    $"Манифест: {manifestName}" +
                     (copy.Errors.Count == 0 ? string.Empty : Environment.NewLine + string.Join(Environment.NewLine, copy.Errors));
                 TxtMtpStatus.Text = copy.WasCancelled
                     ? "Копирование остановлено по команде. Уже проверенные файлы и манифест сохранены; повторный запуск сверит их по SHA-256."
                     : copy.Errors.Count == 0
-                        ? "Выгрузка завершена. Каждый скопированный файл проверен по размеру и SHA-256; источник на контроллере не изменён."
+                        ? "Выгрузка завершена. Размер каждого файла сверяется с данными устройства, SHA-256 вычислен и записан в манифест; источник на контроллере не изменён."
                         : "Выгрузка завершена с ошибками. Ничего на контроллере не изменялось; проверьте список и повторите после устранения причины.";
             }
             catch (Exception ex)
