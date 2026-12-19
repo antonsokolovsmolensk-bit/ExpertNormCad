@@ -762,7 +762,7 @@ string landStarDbPath = Path.Combine(dbInspectTemp, "LandStarProject.customdata"
 string secondDbPath = Path.Combine(dbInspectTemp, "SurveyCache.db");
 try
 {
-    var dbBuilder = new SqliteConnectionStringBuilder { DataSource = landStarDbPath };
+    var dbBuilder = new SqliteConnectionStringBuilder { DataSource = landStarDbPath, Pooling = false };
     using (var db = new SqliteConnection(dbBuilder.ToString()))
     {
         db.Open();
@@ -774,7 +774,7 @@ try
         command.ExecuteNonQuery();
     }
 
-    var secondBuilder = new SqliteConnectionStringBuilder { DataSource = secondDbPath };
+    var secondBuilder = new SqliteConnectionStringBuilder { DataSource = secondDbPath, Pooling = false };
     using (var db = new SqliteConnection(secondBuilder.ToString()))
     {
         db.Open();
@@ -797,7 +797,7 @@ try
             pointTable.Columns.Single(x => x.Name == "Easting").NotNull,
         "Field database inspector did not preserve column names, declared constraints or primary key metadata.");
 
-    using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = landStarDbPath, Mode = SqliteOpenMode.ReadOnly }.ToString()))
+    using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = landStarDbPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
     {
         db.Open();
         using var command = db.CreateCommand();
