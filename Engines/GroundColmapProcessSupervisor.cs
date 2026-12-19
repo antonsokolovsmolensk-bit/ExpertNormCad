@@ -13,6 +13,7 @@ namespace ExpertNormCAD.Engines
     public static class GroundColmapProcessSupervisor
     {
         private static readonly ConcurrentDictionary<int, Process> Processes = new();
+        private static readonly SemaphoreSlim HeavyOperationGate = new(1, 1);
         private static int _activeOperations;
         private static int _rejectFutureProcesses;
 
@@ -22,6 +23,9 @@ namespace ExpertNormCAD.Engines
 
         public static IDisposable BeginOperation()
         {
+            // One heavy photogrammetry operation per workstation. Callers must enter
+            // from a worker thread, never synchronously from the WPF dispatcher.
+            HeavyOperationGate.Wait();
             Interlocked.Increment(ref _activeOperations);
             return new OperationLease();
         }
@@ -90,6 +94,7 @@ namespace ExpertNormCAD.Engines
             {
                 if (Interlocked.Exchange(ref _disposed, 1) == 0)
                     Interlocked.Decrement(ref _activeOperations);
+                    HeavyOperationGate.Release();
             }
         }
     }
