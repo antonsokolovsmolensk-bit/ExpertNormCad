@@ -449,6 +449,11 @@ namespace ExpertNormCAD.Core
         public string Sha256 { get; set; } = string.Empty;
         public string CoordinateSystem { get; set; } = string.Empty;
         public string VerticalDatum { get; set; } = string.Empty;
+        public bool HasPlanCoordinates { get; set; }
+        public double Easting { get; set; }
+        public double Northing { get; set; }
+        public double? HeightM { get; set; }
+        public double? HeadingDeg { get; set; }
         public string ImportAdapter { get; set; } = string.Empty;
         public string ImportStatus { get; set; } = "Discovered";
         public bool IsIncluded { get; set; }
