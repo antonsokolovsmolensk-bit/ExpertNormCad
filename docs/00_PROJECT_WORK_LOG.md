@@ -335,3 +335,10 @@ Build 2047 (`50516862533`) выявил CS1012 в символьном лите�
 Проверены официальные FAQ и исходный код COLMAP 4.1.1. Механизм priors — таблица SQLite pose_priors с привязкой к frame/data ID и camera sensor ID, 3D position, covariance 3×3 и enum CoordinateSystem (WGS84 или CARTESIAN). Для МСК-25 нужно передавать Cartesian координаты в целевой системе, а не обозначать проекционные метры как WGS84. Используются Mapper.use_prior_position=1 и BundleAdjustment.use_prior_position=1; требуется не менее трёх валидных priors для выравнивания. Covariance нельзя вычислять из сырых Accuracy/LatStd/LonStd без подтверждения единиц. Источники и подробные требования внесены в HCE600_FULL_RECONSTRUCTION_REQUIREMENTS.md, раздел 2.5.
 
 Это определяет технически корректный следующий шаг после 2D CSV: связывание WGS84→МСК-25 поз с точными COLMAP frame/camera IDs и запись Cartesian priors в ту же database.db, с covariance и проверкой итоговой системы координат.
+
+
+### Дополнение к записи 2026-12-20 — единая СК для GoPro/Insta360 и итоговый статус изменений
+
+- В docs/GOPRO_METADATA_AND_FALLBACK_PIPELINE.md добавлен раздел 9: GPS/телеметрия GoPro и Insta360 хранятся как WGS84 и перед проектным размещением переводятся в МСК-25 зона 1 PRIN-VLVS; отсутствие GPS не порождает фиктивные координаты; планшетный переход МСК Владивосток для этих кадров не применяется. Commit документа: 6629b2aa22a57949965768bc9351ce2a47804670.
+- Уточнён XML-summary комментарий Hce600PoseIndex.cs: commit 7cdd08e8fc4563260e16256989e819395b78afd1. CSV хранит исходный WGS84 и добавляет плановые координаты МСК-25; вертикальная привязка и COLMAP adjustment здесь не выполняются.
+- Build 2049 и 2050 были автоматически отменены последующими push в ту же ветку до завершения полного CI. Актуальная проверка Build 2051, run 50518065983, head commit 7cdd08e8fc4563260e16256989e819395b78afd1: на момент записи выполняется этап Restore and build ExpertNormCAD; предыдущие шаги и smoke-tests COLMAP/OpenMVS завершились успешно. Окончательный результат сборки ещё не получен.
