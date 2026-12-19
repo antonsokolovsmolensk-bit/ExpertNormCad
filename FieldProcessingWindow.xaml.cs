@@ -536,46 +536,6 @@ namespace ExpertNormCAD
 
 
 
-        private async void BtnInstallPhotogrammetryRuntimes_Click(object sender, RoutedEventArgs e)
-        {
-            if (_isAnalyzing) return;
-            var confirm = MessageBox.Show(this,
-                "Будут загружены официальные CPU-only архивы COLMAP 4.1.1 и OpenMVS 2.4.0 (примерно несколько сотен мегабайт). " +
-                "Перед распаковкой каждый архив проверяется по SHA-256; исходные проекты и фотографии не затрагиваются. Продолжить?",
-                "Установка движков фотограмметрии", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
-
-            _isAnalyzing = true;
-            BtnInstallPhotogrammetryRuntimes.IsEnabled = false;
-            BtnStitchHceBlocks.IsEnabled = false;
-            BtnChooseFolder.IsEnabled = false;
-            TxtScanStatus.Text = "Подготавливаю установку COLMAP и OpenMVS…";
-            try
-            {
-                var progress = new Progress<string>(message => TxtScanStatus.Text = message);
-                var installed = await PhotogrammetryRuntimeInstaller.InstallAsync(progress, CancellationToken.None);
-                TxtScanStatus.Text = "Движки установлены и проверены. COLMAP: " + installed.ColmapExecutable +
-                    "; OpenMVS bin: " + installed.OpenMvsBinDirectory;
-                MessageBox.Show(this,
-                    "COLMAP 4.1.1 и OpenMVS 2.4.0 успешно установлены и прошли проверку запуска. " +
-                    "Пути сохранены в настройках ExpertNormCAD. Теперь можно запускать блочную обработку HCE600.",
-                    "Фотограмметрия готова к запуску", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                TxtScanStatus.Text = "Установка движков не завершена: " + ex.Message;
-                MessageBox.Show(this, ex.Message, "Не удалось установить движки фотограмметрии",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                _isAnalyzing = false;
-                BtnInstallPhotogrammetryRuntimes.IsEnabled = true;
-                BtnStitchHceBlocks.IsEnabled = true;
-                BtnChooseFolder.IsEnabled = true;
-            }
-        }
-
         private async void BtnStitchHceBlocks_Click(object sender, RoutedEventArgs e)
         {
             if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
