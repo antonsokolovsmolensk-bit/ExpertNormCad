@@ -600,6 +600,7 @@ namespace ExpertNormCAD
             {
                 _isAnalyzing = false;
                 BtnStopHce600.IsEnabled = false;
+                BtnStopHce600.Content = "ОСТАНОВИТЬ ПОСЛЕ ТЕКУЩЕГО БЛОКА";
                 BtnChooseFolder.IsEnabled = true;
                 BtnRunHce600.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnStitchHceBlocks.IsEnabled = true;
