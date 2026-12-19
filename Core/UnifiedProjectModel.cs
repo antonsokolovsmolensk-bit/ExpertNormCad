@@ -622,9 +622,10 @@ namespace ExpertNormCAD.Core
             {
                 if (!sourceIds.Contains(trajectory.SourceId))
                     errors.Add($"Trajectory '{trajectory.Id}' references an unknown source.");
-                if (trajectory.Samples.Count > 0 && string.IsNullOrWhiteSpace(trajectory.CoordinateSystem))
+                var trajectorySamples = trajectory.Samples ?? new List<SpatialTrajectorySample>();
+                if (trajectorySamples.Count > 0 && string.IsNullOrWhiteSpace(trajectory.CoordinateSystem))
                     errors.Add($"Trajectory '{trajectory.Id}' has samples but no coordinate system.");
-                foreach (var sample in trajectory.Samples)
+                foreach (var sample in trajectorySamples)
                 {
                     if (!double.IsFinite(sample.Easting) || !double.IsFinite(sample.Northing) ||
                         (sample.HeightM.HasValue && !double.IsFinite(sample.HeightM.Value)) ||
