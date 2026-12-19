@@ -277,6 +277,7 @@ public static class WindowsPortableDeviceContentReader
                                     if (bytesRead == 0) break;
                                     output.Write(buffer, 0, bytesRead);
                                     bytesWritten += bytesRead;
+                                    progress?.Report(new PortableDeviceCopyProgress(result, item.RelativePath, bytesWritten));
                                 }
                                 output.Flush(true);
                             }
@@ -644,13 +645,14 @@ public sealed class PortableDeviceCopiedFile
 
 public sealed class PortableDeviceCopyProgress
 {
-    public PortableDeviceCopyProgress(PortableDeviceCopyResult result, string currentRelativePath)
+    public PortableDeviceCopyProgress(PortableDeviceCopyResult result, string currentRelativePath, long currentFileBytes = 0)
     {
         TotalFiles = result.TotalFiles;
         CopiedFiles = result.CopiedFiles;
         AlreadyPresent = result.AlreadyPresent;
         CopiedBytes = result.CopiedBytes;
         CurrentRelativePath = currentRelativePath;
+        CurrentFileBytes = currentFileBytes;
     }
 
     public int TotalFiles { get; }
@@ -658,4 +660,5 @@ public sealed class PortableDeviceCopyProgress
     public int AlreadyPresent { get; }
     public long CopiedBytes { get; }
     public string CurrentRelativePath { get; }
+    public long CurrentFileBytes { get; }
 }
