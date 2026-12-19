@@ -107,7 +107,13 @@ public static class FieldVideoMetadataInspector
             if (double.IsFinite(height) && height > 0) result.Height = (int)Math.Round(height);
             if (double.IsFinite(fourcc) && fourcc > 0) result.FourCc = DecodeFourCc((int)fourcc);
             if (result.FramesPerSecond.HasValue && result.FrameCount.HasValue)
-                result.DurationSeconds = result.FrameCount.Value / result.FramesPerSecond.Value;
+            {
+                double duration = result.FrameCount.Value / result.FramesPerSecond.Value;
+                if (double.IsFinite(duration) && duration >= 0)
+                    result.DurationSeconds = duration;
+                else
+                    result.Warnings.Add("Контейнер вернул некорректную длительность; значение не используется.");
+            }
 
             if (!result.FramesPerSecond.HasValue || !result.FrameCount.HasValue)
                 result.Warnings.Add("Контейнер не предоставил FPS или число кадров; длительность не вычислена.");
