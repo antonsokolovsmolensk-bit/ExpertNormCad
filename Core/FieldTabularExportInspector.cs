@@ -13,7 +13,7 @@ namespace ExpertNormCAD.Core;
 public static class FieldTabularExportInspector
 {
     private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
-    { ".csv", ".tsv", ".dat", ".txt", ".asc" };
+    { ".csv", ".tsv", ".dat", ".txt", ".asc", ".rw5" };
     private const long MaximumTextFileBytes = 32L * 1024 * 1024;
     private const int SampleRowLimit = 5;
 
@@ -81,20 +81,46 @@ public static class FieldTabularExportInspector
                         }
                         else
                         {
-                            var parsed = FieldDelimitedTableParser.Parse(File.ReadAllText(file));
-                            item.Delimiter = parsed.Delimiter;
-                            item.Columns.AddRange(parsed.Columns);
-                            item.RowCount = parsed.Rows.Count;
-                            item.Warnings.AddRange(parsed.Warnings);
-                            item.Errors.AddRange(parsed.Errors);
-                            foreach (var row in parsed.Rows.Take(SampleRowLimit))
-                                item.SampleRows.Add(new FieldTabularExportSampleRow
-                                {
-                                    SourceLineNumber = row.SourceLineNumber,
-                                    Values = row.Values.ToList()
-                                });
-                            item.ShortRows = parsed.Rows.Count(r => r.MissingValueCount > 0);
-                            item.ExtraCellRows = parsed.Rows.Count(r => r.ExtraValues.Count > 0);
+                            string sourceText = File.ReadAllText(file);
+                            if (Path.GetExtension(file).Equals(".rw5", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var parsed = FieldRw5RawParser.Parse(sourceText);
+                                item.FormatKind = "Carlson RW5 raw survey";
+                                item.RowCount = parsed.Records.Count;
+                                item.RecognizedRecordCount = parsed.Records.Count(r => r.IsKnownRecordType);
+                                item.UnknownRecordCount = parsed.Records.Count(r => !r.IsKnownRecordType);
+                                item.Columns.AddRange(parsed.FieldCodes);
+                                item.RecordTypes.AddRange(parsed.RecordTypeCounts
+                                    .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+                                    .Select(x => x.Key + "=" + x.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                                item.Warnings.AddRange(parsed.Warnings);
+                                item.Errors.AddRange(parsed.Errors);
+                                item.Note = "Сырые наблюдения сохранены по типам записей. Единицы N/E/EL берутся только из MO/UN; GPS/BP EL — эллипсоидальная высота в метрах. CRS и преобразования не назначаются.";
+                                foreach (var record in parsed.Records.Take(SampleRowLimit))
+                                    item.SampleRows.Add(new FieldTabularExportSampleRow
+                                    {
+                                        SourceLineNumber = record.SourceLineNumber,
+                                        Values = new List<string> { record.RecordType, record.PointName ?? string.Empty, record.CoordinateKind, record.RawLine }
+                                    });
+                            }
+                            else
+                            {
+                                var parsed = FieldDelimitedTableParser.Parse(sourceText);
+                                item.FormatKind = "Delimited field table";
+                                item.Delimiter = parsed.Delimiter;
+                                item.Columns.AddRange(parsed.Columns);
+                                item.RowCount = parsed.Rows.Count;
+                                item.Warnings.AddRange(parsed.Warnings);
+                                item.Errors.AddRange(parsed.Errors);
+                                foreach (var row in parsed.Rows.Take(SampleRowLimit))
+                                    item.SampleRows.Add(new FieldTabularExportSampleRow
+                                    {
+                                        SourceLineNumber = row.SourceLineNumber,
+                                        Values = row.Values.ToList()
+                                    });
+                                item.ShortRows = parsed.Rows.Count(r => r.MissingValueCount > 0);
+                                item.ExtraCellRows = parsed.Rows.Count(r => r.ExtraValues.Count > 0);
+                            }
                         }
                     }
                     catch (Exception ex)
@@ -127,11 +153,16 @@ public sealed class FieldTabularExportInspectionResult
 public sealed class FieldTabularExportFile
 {
     public string RelativePath { get; set; } = string.Empty;
+    public string FormatKind { get; set; } = "Delimited field table";
     public long FileSizeBytes { get; set; }
     public char Delimiter { get; set; } = ',';
     public int RowCount { get; set; }
     public int ShortRows { get; set; }
     public int ExtraCellRows { get; set; }
+    public int RecognizedRecordCount { get; set; }
+    public int UnknownRecordCount { get; set; }
+    public string Note { get; set; } = string.Empty;
+    public List<string> RecordTypes { get; } = new();
     public List<string> Columns { get; } = new();
     public List<FieldTabularExportSampleRow> SampleRows { get; } = new();
     public List<string> Warnings { get; } = new();
