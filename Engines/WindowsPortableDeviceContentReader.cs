@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Threading;
+using System.Runtime.InteropServices.ComTypes;
 
 namespace ExpertNormCAD.Engines;
 
@@ -20,6 +22,7 @@ public static class WindowsPortableDeviceContentReader
     private static readonly WpdPropertyKey OriginalFileName = new(new Guid("EF6B490D-5CD8-437A-AFFC-DA8B60EE4A3C"), 12);
     private static readonly WpdPropertyKey ContentType = new(new Guid("EF6B490D-5CD8-437A-AFFC-DA8B60EE4A3C"), 7);
     private static readonly WpdPropertyKey ObjectSize = new(new Guid("EF6B490D-5CD8-437A-AFFC-DA8B60EE4A3C"), 11);
+    private static readonly WpdPropertyKey DefaultResource = new(new Guid("E81E79BE-34F0-41BF-B53F-F1A06AE87842"), 0);
     private const int MaximumObjects = 200000;
     private const int MaximumDepth = 96;
     private const string DeviceRootObjectId = "DEVICE";
@@ -38,6 +41,7 @@ public static class WindowsPortableDeviceContentReader
         {
             DeviceName = device.FriendlyName,
             Manufacturer = device.Manufacturer,
+            DeviceId = device.DeviceId,
             ReadStartedUtc = DateTime.UtcNow
         };
 
@@ -83,6 +87,7 @@ public static class WindowsPortableDeviceContentReader
                 }
 
                 IEnumPortableDeviceObjectIDs? enumerator = null;
+                var siblingComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     Marshal.ThrowExceptionForHR(content.EnumObjects(0, parent.ObjectId, IntPtr.Zero, out enumerator));
@@ -126,6 +131,12 @@ public static class WindowsPortableDeviceContentReader
                                         : item.Name);
                                 if (string.IsNullOrWhiteSpace(component))
                                     component = item.IsFolder ? "Folder" : "Object";
+                                if (!siblingComponents.Add(component))
+                                {
+                                    string suffix = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(objectId))).Substring(0, 8);
+                                    component = Path.GetFileNameWithoutExtension(component) + "__" + suffix + Path.GetExtension(component);
+                                    siblingComponents.Add(component);
+                                }
                                 item.RelativePath = string.IsNullOrEmpty(parent.ParentPath)
                                     ? component
                                     : Path.Combine(parent.ParentPath, component);
@@ -172,6 +183,188 @@ public static class WindowsPortableDeviceContentReader
                 !ReferenceEquals(deviceObject, portableDevice))
                 Marshal.ReleaseComObject(deviceObject);
         }
+    }
+
+    public static PortableDeviceCopyResult CopyAll(
+        PortableDeviceDescriptor device,
+        PortableDeviceContentInventory inventory,
+        string destinationRoot,
+        IProgress<PortableDeviceCopyProgress>? progress = null,
+        CancellationToken token = default)
+    {
+        if (device == null) throw new ArgumentNullException(nameof(device));
+        if (inventory == null) throw new ArgumentNullException(nameof(inventory));
+        if (!string.Equals(device.DeviceId, inventory.DeviceId, StringComparison.Ordinal))
+            throw new InvalidOperationException("Выбранное MTP-устройство отличается от устройства, для которого прочитана структура.");
+        if (string.IsNullOrWhiteSpace(destinationRoot))
+            throw new ArgumentException("Не задана папка назначения.", nameof(destinationRoot));
+
+        string root = Path.GetFullPath(destinationRoot);
+        Directory.CreateDirectory(root);
+        var result = new PortableDeviceCopyResult { DestinationRoot = root };
+        object? deviceObject = null;
+        IPortableDevice? portableDevice = null;
+        IPortableDeviceContent? content = null;
+        IPortableDeviceResources? resources = null;
+        try
+        {
+            var deviceType = Type.GetTypeFromCLSID(PortableDeviceClassId, throwOnError: true)
+                ?? throw new InvalidOperationException("Windows Portable Device API недоступен.");
+            deviceObject = Activator.CreateInstance(deviceType)
+                ?? throw new InvalidOperationException("Не удалось создать WPD-сеанс.");
+            portableDevice = (IPortableDevice)deviceObject;
+            Marshal.ThrowExceptionForHR(portableDevice.Open(device.DeviceId, null));
+            Marshal.ThrowExceptionForHR(portableDevice.Content(out content));
+            Marshal.ThrowExceptionForHR(content.Transfer(out resources));
+
+            foreach (var folder in inventory.Objects)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!folder.IsFolder) continue;
+                string folderPath = ResolveDestinationPath(root, folder.RelativePath);
+                Directory.CreateDirectory(folderPath);
+                result.CreatedFolders++;
+            }
+
+            foreach (var item in inventory.Objects)
+            {
+                token.ThrowIfCancellationRequested();
+                if (item.IsFolder) continue;
+                result.TotalFiles++;
+                string target = ResolveDestinationPath(root, item.RelativePath);
+                string? temp = null;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    WpdPropertyKey resourceKey = DefaultResource;
+                    uint optimalBufferSize = 0;
+                    IStream? sourceStream = null;
+                    Marshal.ThrowExceptionForHR(resources.GetStream(item.ObjectId, ref resourceKey, 0,
+                        ref optimalBufferSize, out sourceStream));
+                    if (sourceStream == null)
+                        throw new IOException("Устройство не предоставило поток данных файла.");
+
+                    try
+                    {
+                        temp = target + ".expertNormCAD-" + Guid.NewGuid().ToString("N") + ".partial";
+                        long bytesWritten = 0;
+                        using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                            1024 * 1024, FileOptions.SequentialScan))
+                        {
+                            byte[] buffer = new byte[optimalBufferSize is > 0 and <= 4 * 1024 * 1024
+                                ? Math.Max(64 * 1024, (int)optimalBufferSize)
+                                : 1024 * 1024];
+                            IntPtr bytesReadPointer = Marshal.AllocHGlobal(sizeof(int));
+                            try
+                            {
+                                while (true)
+                                {
+                                    token.ThrowIfCancellationRequested();
+                                    Marshal.WriteInt32(bytesReadPointer, 0);
+                                    sourceStream.Read(buffer, buffer.Length, bytesReadPointer);
+                                    int bytesRead = Marshal.ReadInt32(bytesReadPointer);
+                                    if (bytesRead < 0 || bytesRead > buffer.Length)
+                                        throw new IOException("WPD вернул некорректный размер блока данных.");
+                                    if (bytesRead == 0) break;
+                                    output.Write(buffer, 0, bytesRead);
+                                    bytesWritten += bytesRead;
+                                }
+                                output.Flush(true);
+                            }
+                            finally
+                            {
+                                Marshal.FreeHGlobal(bytesReadPointer);
+                            }
+                        }
+
+                        if (item.SizeBytes.HasValue && item.SizeBytes.Value != (ulong)bytesWritten)
+                            throw new IOException($"Размер копии ({bytesWritten:N0}) не совпал с размером устройства ({item.SizeBytes.Value:N0}); файл не опубликован.");
+
+                        string hash = ComputeSha256(temp);
+                        if (File.Exists(target))
+                        {
+                            string existingHash = ComputeSha256(target);
+                            if (string.Equals(hash, existingHash, StringComparison.OrdinalIgnoreCase))
+                            {
+                                File.Delete(temp);
+                                temp = null;
+                                result.AlreadyPresent++;
+                            }
+                            else
+                            {
+                                throw new IOException("В папке назначения уже есть файл с другим содержимым; исходный файл назначения не перезаписан.");
+                            }
+                        }
+                        else
+                        {
+                            File.Move(temp, target, overwrite: false);
+                            temp = null;
+                            result.CopiedFiles++;
+                            result.CopiedBytes += bytesWritten;
+                        }
+
+                        result.Files.Add(new PortableDeviceCopiedFile
+                        {
+                            RelativePath = item.RelativePath,
+                            SizeBytes = bytesWritten,
+                            Sha256 = hash,
+                            AlreadyPresent = result.AlreadyPresent > 0 && File.Exists(target)
+                        });
+                    }
+                    finally
+                    {
+                        ReleaseCom(sourceStream);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (temp != null && File.Exists(temp)) File.Delete(temp);
+                    result.WasCancelled = true;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    if (temp != null && File.Exists(temp))
+                    {
+                        try { File.Delete(temp); } catch { }
+                    }
+                    result.Errors.Add(item.RelativePath + " — " + ex.GetType().Name + ": " + ex.Message);
+                }
+                progress?.Report(new PortableDeviceCopyProgress(result, item.RelativePath));
+            }
+            result.WasCancelled |= token.IsCancellationRequested;
+            return result;
+        }
+        finally
+        {
+            ReleaseCom(resources);
+            ReleaseCom(content);
+            if (portableDevice != null)
+            {
+                try { portableDevice.Close(); } catch { }
+            }
+            ReleaseCom(portableDevice);
+            if (deviceObject != null && Marshal.IsComObject(deviceObject) &&
+                !ReferenceEquals(deviceObject, portableDevice))
+                Marshal.ReleaseComObject(deviceObject);
+        }
+    }
+
+    private static string ResolveDestinationPath(string root, string relativePath)
+    {
+        string fullRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        string fullPath = Path.GetFullPath(Path.Combine(root, relativePath));
+        if (!fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Путь объекта выходит за пределы выбранной папки назначения.");
+        return fullPath;
+    }
+
+    private static string ComputeSha256(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
     private static PortableDeviceObjectRecord ReadObjectProperties(
@@ -286,6 +479,19 @@ public static class WindowsPortableDeviceContentReader
         [PreserveSig] int Copy(IntPtr objectIds, [MarshalAs(UnmanagedType.LPWStr)] string destinationFolderObjectId, out IntPtr results);
     }
 
+    [ComImport, Guid("FD8878AC-D841-4D17-891C-E6829CDB6934"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPortableDeviceResources
+    {
+        [PreserveSig] int GetSupportedResources([MarshalAs(UnmanagedType.LPWStr)] string objectId, out IntPtr keys);
+        [PreserveSig] int GetResourceAttributes([MarshalAs(UnmanagedType.LPWStr)] string objectId, ref WpdPropertyKey key, out IPortableDeviceValues attributes);
+        [PreserveSig] int GetStream([MarshalAs(UnmanagedType.LPWStr)] string objectId, ref WpdPropertyKey key,
+            uint mode, ref uint optimalBufferSize, out IStream stream);
+        [PreserveSig] int Delete([MarshalAs(UnmanagedType.LPWStr)] string objectId, IntPtr keys);
+        [PreserveSig] int Cancel();
+        [PreserveSig] int CreateResource(IPortableDeviceValues attributes, out IStream data,
+            ref uint optimalWriteBufferSize, out IntPtr cookie);
+    }
+
     [ComImport, Guid("10ECE955-CF41-4728-BFA0-41EEDF1BBF19"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IEnumPortableDeviceObjectIDs
     {
@@ -365,6 +571,7 @@ public static class WindowsPortableDeviceContentReader
 
 public sealed class PortableDeviceContentInventory
 {
+    internal string DeviceId { get; set; } = string.Empty;
     public string DeviceName { get; set; } = string.Empty;
     public string Manufacturer { get; set; } = string.Empty;
     public DateTime ReadStartedUtc { get; set; }
