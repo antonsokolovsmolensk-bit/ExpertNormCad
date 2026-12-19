@@ -45,6 +45,16 @@ namespace ExpertNormCAD.Core
                 string taskOut = Path.Combine(outputRoot, SafeName(task.Name));
                 Directory.CreateDirectory(taskOut);
                 report.Add($"Задача {task.Name}: фото {task.Images.Count}");
+                var poseIndex = Hce600PoseIndex.Build(task.Directory, task.Images,
+                    Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
+                report.Add($"  GNSS/IMU index: rows={poseIndex.SourceRows}; matched={poseIndex.ImagesMatched}; " +
+                    $"WGS84 2D={poseIndex.ValidWgs84Positions}; WGS84 3D={poseIndex.ValidWgs84Positions3D}; " +
+                    $"ambiguous={poseIndex.ImagesAmbiguous}; no-pose={poseIndex.ImagesWithoutPose}; " +
+                    $"invalid-WGS84={poseIndex.ImagesWithoutValidWgs84}");
+                if (!string.IsNullOrWhiteSpace(poseIndex.OutputPath))
+                    report.Add("  Pose index CSV: " + poseIndex.OutputPath);
+                foreach (string warning in poseIndex.Warnings) report.Add("  POSE WARNING: " + warning);
+                foreach (string error in poseIndex.Errors) report.Add("  POSE ERROR: " + error);
                 int step = blockSize - overlap, blockNo = 0;
                 for (int start = 0; start < task.Images.Count; start += step)
                 {
@@ -129,7 +139,8 @@ namespace ExpertNormCAD.Core
             }
             report.Add($"Обработано блоков: {done}");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
-            report.Add("ВАЖНО: этот этап пока не выполняет геодезическую регистрацию, объединение соседних блоков, mesh/texture или выпуск ортофото/DSM/DTM. GNSS/IMU, временные метки и camera.txt пока сохраняются в исходной выгрузке, но ещё не передаются в расчёт поз COLMAP; результат нельзя считать геопривязанной моделью.");
+            report.Add("GNSS/IMU: создан task-scoped CSV-индекс исходных поз и временных меток с проверкой WGS84-диапазонов и неоднозначных имён. Данные пока не подаются в COLMAP pose-prior adjustment; повороты камеры, BaseId/ShiftId, локальная posFile_NE СК и вертикальный датум не преобразуются автоматически.");
+            report.Add("ВАЖНО: этот этап пока не выполняет геодезическую регистрацию, объединение соседних блоков, mesh/texture или выпуск ортофото/DSM/DTM. Dense облака остаются локальными SfM-блоками; результат нельзя считать геопривязанной моделью.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
