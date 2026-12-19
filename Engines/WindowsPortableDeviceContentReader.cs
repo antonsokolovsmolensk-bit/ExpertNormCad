@@ -3,15 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
 using System.Threading;
 using System.Runtime.InteropServices.ComTypes;
 
 namespace ExpertNormCAD.Engines;
 
 /// <summary>
-/// Read-only WPD content-tree reader. It enumerates names, object types and sizes;
-/// it does not transfer file payloads or modify the device.
+/// WPD reader and exporter. It enumerates metadata and streams file payloads off-device;
+/// it never invokes a device-side write, delete, move or copy operation.
 /// </summary>
 public static class WindowsPortableDeviceContentReader
 {
