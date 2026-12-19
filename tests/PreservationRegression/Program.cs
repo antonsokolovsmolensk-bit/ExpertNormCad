@@ -449,6 +449,49 @@ Require(SpatialSceneValidator.Validate(restoredSpatialProject.SpatialScene)
 
 Console.WriteLine("PASS: spatial scene legacy/new project persistence, point-photo provenance, GCP/check separation and georeference gating.");
 
+ // Field-point accuracy assessment: configurable plan/height bands, independent axis status,
+ // exact inclusive boundaries, and explicit unknown state for missing controller values.
+ var pointQualitySettings = new SpatialPointQualitySettings();
+ Require(pointQualitySettings.PlanGreenMaxCm == 3.0 &&
+         pointQualitySettings.PlanYellowMaxCm == 5.0 &&
+         pointQualitySettings.HeightGreenMaxCm == 4.0 &&
+         pointQualitySettings.HeightYellowMaxCm == 6.0,
+     "Default field point quality thresholds do not match the agreed plan/height limits.");
+ var planAtGreen = SpatialPointAccuracyEngine.Classify(0.03, 3.0, 5.0);
+ var planAtYellow = SpatialPointAccuracyEngine.Classify(0.05, 3.0, 5.0);
+ var planAboveYellow = SpatialPointAccuracyEngine.Classify(0.050001, 3.0, 5.0);
+ var heightAtGreen = SpatialPointAccuracyEngine.Classify(0.04, 4.0, 6.0);
+ var heightAtYellow = SpatialPointAccuracyEngine.Classify(0.06, 4.0, 6.0);
+ var heightAboveYellow = SpatialPointAccuracyEngine.Classify(0.060001, 4.0, 6.0);
+ Require(planAtGreen == PointAccuracyBand.Green &&
+         planAtYellow == PointAccuracyBand.Yellow &&
+         planAboveYellow == PointAccuracyBand.Red &&
+         heightAtGreen == PointAccuracyBand.Green &&
+         heightAtYellow == PointAccuracyBand.Yellow &&
+         heightAboveYellow == PointAccuracyBand.Red,
+     "Field point quality thresholds do not classify inclusive green/yellow boundaries correctly.");
+ var mixedQuality = SpatialPointAccuracyEngine.Assess(0.02, 0.08);
+ Require(mixedQuality.PlanBand == PointAccuracyBand.Green &&
+         mixedQuality.HeightBand == PointAccuracyBand.Red &&
+         mixedQuality.OverallBand == PointAccuracyBand.Red,
+     "Overall point quality did not take the worse axis while preserving plan/height details.");
+ var unknownQuality = SpatialPointAccuracyEngine.Assess(null, 0.02);
+ Require(unknownQuality.PlanBand == PointAccuracyBand.Unknown &&
+         unknownQuality.OverallBand == PointAccuracyBand.Unknown,
+     "Missing controller accuracy was incorrectly classified as acceptable.");
+ pointQualitySettings.PlanGreenMaxCm = 4.0;
+ pointQualitySettings.PlanYellowMaxCm = 7.0;
+ pointQualitySettings.HeightGreenMaxCm = 5.0;
+ pointQualitySettings.HeightYellowMaxCm = 8.0;
+ spatialProject.SpatialScene.PointQualitySettings = pointQualitySettings;
+ var qualityRoundTrip = JsonSerializer.Deserialize<UnifiedProjectModel>(JsonSerializer.Serialize(spatialProject));
+ Require(qualityRoundTrip is not null &&
+         qualityRoundTrip.SpatialScene.PointQualitySettings.PlanGreenMaxCm == 4.0 &&
+         qualityRoundTrip.SpatialScene.PointQualitySettings.HeightYellowMaxCm == 8.0,
+     "Custom field point quality thresholds were not preserved in the project file.");
+ Console.WriteLine("PASS: field point quality thresholds, independent plan/height bands, unknown-state handling and project persistence.");
+
+
 // Loaded-media bridge regression: copy only existing in-memory indexes, never initiate a scan.
 // Repeated sync must preserve source identity and the user's include/exclude toggle.
 var mediaSyncProject = new UnifiedProjectModel();
