@@ -67,14 +67,18 @@ public static class Hce600ColmapGeoreference
             double[,] covariance = Covariance(pairs.Select(x => x.Center), centroid);
             var eigen = SymmetricEigenvectors(covariance);
             var order = Enumerable.Range(0, 3).OrderByDescending(i => eigen.Values[i]).ToArray();
-            if (eigen.Values[order[1]] <= Math.Max(1e-12, eigen.Values[order[0]] * 1e-5))
-                return Fail("Траектория камер почти линейная: недостаточно двумерного пространственного охвата для надёжной привязки E/N.");
-
             Vec3 axisU = Normalize(Column(eigen.Vectors, order[0]));
-            Vec3 axisV = Normalize(Column(eigen.Vectors, order[1]));
             Vec3 upMean = Normalize(Mean(pairs.Select(x => x.Up)));
-            Vec3 normal = Normalize(Cross(axisU, axisV));
             bool verticalSignKnown = upMean.Length > 0.5;
+            Vec3 axisV = verticalSignKnown ? Normalize(Cross(upMean, axisU)) : new Vec3(0, 0, 0);
+            if (axisV.Length < 0.5)
+            {
+                verticalSignKnown = false;
+                if (eigen.Values[order[1]] <= Math.Max(1e-12, eigen.Values[order[0]] * 1e-5))
+                    return Fail("Траектория камер почти линейная, а надёжное направление камеры вверх не получено; привязка E/N неоднозначна.");
+                axisV = Normalize(Column(eigen.Vectors, order[1]));
+            }
+            Vec3 normal = Normalize(Cross(axisU, axisV));
             if (verticalSignKnown && Dot(normal, upMean) < 0)
             {
                 axisV = axisV * -1;
@@ -279,9 +283,10 @@ public static class Hce600ColmapGeoreference
                 if (inVertex && !int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out vertexCount))
                     throw new InvalidDataException("Invalid PLY vertex count.");
             }
+            else if (inVertex && p.Length >= 2 && p[0] == "property" && p[1] == "list")
+                throw new InvalidDataException("List properties inside PLY vertex records are unsupported.");
             else if (inVertex && p.Length == 3 && p[0] == "property")
             {
-                if (p[1] == "list") throw new InvalidDataException("List properties inside PLY vertex records are unsupported.");
                 if (p[2] == "x") xIndex = vertexProperties;
                 if (p[2] == "y") yIndex = vertexProperties;
                 if (p[2] == "z") zIndex = vertexProperties;
