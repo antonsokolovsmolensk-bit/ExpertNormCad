@@ -84,6 +84,7 @@ namespace ExpertNormCAD
 
             try
             {
+                _project.SpatialScene ??= new SpatialReconstructionScene();
                 string root = Path.GetFullPath(_selectedRoot);
                 string sourceId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                     root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant()))).Substring(0, 32);

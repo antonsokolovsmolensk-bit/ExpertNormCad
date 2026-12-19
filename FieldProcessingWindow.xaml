@@ -99,7 +99,7 @@
                     <TextBox x:Name="TxtSpatialProductName" Text="Русский 3" Width="190" Padding="5,3" Margin="0,0,8,0"/>
                     <Button x:Name="BtnAttachSpatialProduct" Content="Подключить готовый продукт к проекту…"
                             Click="BtnAttachSpatialProduct_Click" Background="#0F766E" Foreground="White"
-                            Padding="12,7" BorderThickness="0" IsEnabled="{Binding IsEnabled, RelativeSource={RelativeSource Self}}"/>
+                            Padding="12,7" BorderThickness="0"/>
                 </WrapPanel>
                 <ListBox x:Name="LstSpatialProducts" Height="66" Margin="0,7,0,0"
                          Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"/>

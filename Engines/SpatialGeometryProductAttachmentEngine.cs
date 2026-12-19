@@ -58,7 +58,7 @@ namespace ExpertNormCAD.Engines
                     $"Registration '{registrationId}' is not present in the project spatial scene.");
 
             string sha256;
-            using (var stream = new File.OpenRead(fullPath))
+            using (var stream = System.IO.File.OpenRead(fullPath))
                 sha256 = Convert.ToHexString(SHA256.HashData(stream));
 
             var existing = project.SpatialScene.GeometryProducts.FirstOrDefault(x =>
