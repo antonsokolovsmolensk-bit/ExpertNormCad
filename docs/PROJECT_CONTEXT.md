@@ -6007,5 +6007,18 @@ CI Build 2071 (run 50526203913, commit 47482d2b) завершился success: R
 
 - Изменены: `FieldProcessingWindow.xaml`, `FieldProcessingWindow.xaml.cs`, `Core/Hce600BlockStitchEngine.cs`.
 - Первая CI-проверка выявила ошибку области видимости локальной переменной в разборе прогресса (CS0136). Ошибка исправлена отдельным коммитом.
-- CI для исправленного HEAD запущен: run **2083**, ID `50529552790`; на момент этой записи статус pending. До завершения успешной сборки и проверки job logs это изменение считается внесённым в исходный код, но не подтверждённым успешной сборкой.
+- CI run **2083** (ID `50529552790`) был отменён последующим push и не является итоговой проверкой. Для HEAD `68c4ebef9c8d89158ebe1b99073e945decdda099` выполнен run **2084**, ID `50529599964`; все шаги job завершились `success`, включая компиляцию, raster regression, публикацию, упаковку и updater-visible prerelease.
 - Рабочая ветка остаётся `integration/full-control-build-2026-12`; `main` и стабильная ветка не затрагивались.
+
+
+### Дополнение по результату CI 2084 и опубликованному пакету
+
+- Проверенный HEAD: `68c4ebef9c8d89158ebe1b99073e945decdda099`, ветка `integration/full-control-build-2026-12`.
+- GitHub Actions run **2084** / ID `50529599964`: job `build` завершён с `success`; все 14 основных шагов, включая Restore/build, raster guide preservation regression, publish, package, upload и updater-visible prerelease, завершены успешно.
+- Actions artifact: `ExpertNormCAD-win-x64-2084`, artifact ID `17326351858`, размер 125,518,756 байт, срок хранения до 2027-01-18. Digest внешнего ZIP-архива Actions artifact: `sha256:f57ac52eb27ecb187ea5aba0499012c24993231793fe00bc8329ac3e66601e3c`.
+- Опубликован prerelease: [control-50529599964](https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50529599964), название «ExpertNormCAD контрольная сборка — 2084», target commit совпадает с проверенным HEAD, `prerelease=true`. Это контрольная сборка, не stable release.
+- ZIP приложения: `ExpertNormCAD-win-x64-1.10.15-build2084.zip`, размер 126,215,151 байт, GitHub asset digest `sha256:6b8aed71f8e68a49b6cfbc2671216a3ab553589d3ea99f6fce171f7e2aad0d68`. Совместимый для экрана «Контрольные сборки» asset `ExpertNormCAD-Standard-win-x64.zip` имеет тот же размер и тот же digest, то есть это два имени одного содержимого, а не разные сборки.
+- Отдельный checksum asset `ExpertNormCAD-win-x64-1.10.15-build2084.zip.sha256` опубликован. Digest самого checksum-файла: `sha256:5c1168dff63f80e1b4bb08a4b24e6e23e56b57d03d8ca9c7f7945b3b3b221d6b`.
+- Состав по release notes: только ExpertNormCAD и необходимые runtime-компоненты. COLMAP и OpenMVS в ZIP не включены; используются уже установленные внешние инструменты, указанные в настройках приложения.
+- **Что это подтверждает:** сборка и публикация updater-visible prerelease успешны; пакет доступен как контрольная сборка.
+- **Что это не подтверждает:** фактическая установка/обновление на компьютере владельца, выполнение HCE600 на полном исходном наборе, межпроходная геопривязка, глобальная регистрация, единое облако, DSM/DTM/ЦМР и ортофотоплан. Эти инженерные результаты остаются отдельными незавершёнными задачами.
