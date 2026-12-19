@@ -55,6 +55,11 @@ public static class FieldExportCopyEngine
                     string targetFile = Path.Combine(destination, relativeFile);
                     try
                     {
+                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            result.SkippedReparsePoints++;
+                            continue;
+                        }
                         var info = new FileInfo(file);
                         result.TotalFiles++;
                         result.TotalBytes += info.Length;
