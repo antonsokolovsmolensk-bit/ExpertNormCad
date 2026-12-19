@@ -880,10 +880,10 @@ Directory.CreateDirectory(Path.Combine(imageTaskRoot, "images"));
 File.WriteAllText(Path.Combine(imageTaskRoot, "images", "frame_001.jpg"), "image-one");
 File.WriteAllText(Path.Combine(imageTaskRoot, "images", "frame_002.jpg"), "image-two");
 File.WriteAllText(Path.Combine(imageTaskRoot, "posFile.txt"),
-    "ImgName;Latitude;Longitude;Altitude;Roll;Pitch;Yaw;SolutionStatus;Accuracy\n" +
-    "frame_001.jpg;43.100;131.900;117.9;0;0;90;FIX;0.02\n" +
-    "images/frame_002.jpg;43.200;131.800;118.1;1;2;89;FIX;0.03\n" +
-    "missing.jpg;43.300;131.700;119.1;0;0;88;FIX;0.04\n");
+    "ImgName;Latitude;Longitude;Altitude;Roll;Pitch;Yaw;SolutionStatus;Accuracy;GPSWeek;ImgGPSTime;IMUGPSTime;LatStd;LonStd;AltStd\n" +
+    "frame_001.jpg;43.100;131.900;117.9;0;0;90;FIX;0.02;2415;345600.125;345600.100;0.005;0.006;0.010\n" +
+    "images/frame_002.jpg;43.200;131.800;118.1;1;2;89;FIX;0.03;2415;345601.125;345601.100;0.005;0.006;0.010\n" +
+    "missing.jpg;43.300;131.700;119.1;0;0;88;FIX;0.04;2415;345602.125;345602.100;0.005;0.006;0.010\n");
 File.WriteAllText(Path.Combine(imageTaskRoot, "posFile_NE.txt"),
     "ImgName;LocalE;LocalN;Heading\n" +
     "frame_001.jpg;500001.25;7000001.50;90.0\n" +
@@ -899,6 +899,13 @@ try
             posFile.RowsWithLatitudeLongitude == 3 && posFile.RowsWithAltitude == 3 &&
             posFile.RowsWithOrientation == 3,
         "ImageTask inspector did not parse posFile metadata or match exact image filenames.");
+    Require(posFile.TimeReferenceSamples.Count == 3 &&
+            posFile.TimeReferenceSamples[0].GpsWeek == "2415" &&
+            posFile.TimeReferenceSamples[0].ImageGpsTime == "345600.125" &&
+            posFile.TimeReferenceSamples[0].ImuGpsTime == "345600.100" &&
+            posFile.TimeReferenceSamples[0].AltitudeStd == "0.010",
+        "ImageTask inspector did not preserve raw GPS/IMU timing and standard-deviation fields from posFile.");
+
     var posFileNe = imageTaskInspection.Files.Single(f => f.IsLocalCoordinateSidecar);
     Require(posFileNe.RecordCount == 2 &&
             posFileNe.SourceColumns.Contains("LocalE") &&
