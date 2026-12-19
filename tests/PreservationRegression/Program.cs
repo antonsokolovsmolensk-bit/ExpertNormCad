@@ -730,8 +730,8 @@ Require(invalidPosFile.Records.Count == 1 &&
     "posFile parser did not preserve malformed numeric source data as unknown with a warning.");
 
 var realHceCompactPosFile = FieldPosFileParser.Parse(
-    "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\\n" +
-    "IMG0000.jpg,42.998128674635645,131.90066063129967,42.280641483908866,-165.3402349885111,-81.58607772936033,-179.22335057350804,0,2449,530696.0,530696.0,0.9707504,0.0019833,0.2400836,-0.2372183,-0.1463072,0.9603756,0.0370307,-0.9892368,-0.1415574,4,0.6253447071198494,0.0,0.0,0.0,0.0,0.0,0.0,2026-12-19 03:24:40\\n");
+    "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\n" +
+    "IMG0000.jpg,42.998128674635645,131.90066063129967,42.280641483908866,-165.3402349885111,-81.58607772936033,-179.22335057350804,0,2449,530696.0,530696.0,0.9707504,0.0019833,0.2400836,-0.2372183,-0.1463072,0.9603756,0.0370307,-0.9892368,-0.1415574,4,0.6253447071198494,0.0,0.0,0.0,0.0,0.0,0.0,2026-12-19 03:24:40\n");
 Require(realHceCompactPosFile.Errors.Count == 0 && realHceCompactPosFile.Records.Count == 1,
     "Real HCE600 compact-header posFile row was not read.");
 var realHcePose = realHceCompactPosFile.Records[0];
@@ -753,8 +753,8 @@ Require(!realHceCompactPosFile.Warnings.Any(x => x.Contains("отсутству�
     "HCE600 Lat alias incorrectly triggered a missing Latitude warning.");
 
 var realHceLocalPose = FieldPosNeFileParser.Parse(
-    "##ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\\n" +
-    "IMG0000.jpg,346657.9177310975,1396460.5791166266,15.63065734858791,-165.3402349885111,-81.58607772936033,-179.22335057350804\\n");
+    "##ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\n" +
+    "IMG0000.jpg,346657.9177310975,1396460.5791166266,15.63065734858791,-165.3402349885111,-81.58607772936033,-179.22335057350804\n");
 Require(realHceLocalPose.Errors.Count == 0 && realHceLocalPose.Records.Count == 1 &&
         realHceLocalPose.Records[0].ImageName == "IMG0000.jpg" &&
         Math.Abs(realHceLocalPose.Records[0].Northing!.Value - 346657.9177310975) < 1e-9 &&
@@ -771,11 +771,11 @@ try
     Directory.CreateDirectory(imagesRoot);
     File.WriteAllBytes(Path.Combine(imagesRoot, "IMG0000.jpg"), new byte[] { 1, 2, 3 });
     File.WriteAllText(Path.Combine(taskRoot, "posFile.txt"),
-        "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\\n" +
-        "IMG0000.jpg,42.998128674635645,131.90066063129967,42.280641483908866,-165.3402349885111,-81.58607772936033,-179.22335057350804,0,2449,530696.0,530696.0,0.9707504,0.0019833,0.2400836,-0.2372183,-0.1463072,0.9603756,0.0370307,-0.9892368,-0.1415574,4,0.6253447071198494,0,0,0,0,0,0,2026-12-19 03:24:40\\n");
+        "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\n" +
+        "IMG0000.jpg,42.998128674635645,131.90066063129967,42.280641483908866,-165.3402349885111,-81.58607772936033,-179.22335057350804,0,2449,530696.0,530696.0,0.9707504,0.0019833,0.2400836,-0.2372183,-0.1463072,0.9603756,0.0370307,-0.9892368,-0.1415574,4,0.6253447071198494,0,0,0,0,0,0,2026-12-19 03:24:40\n");
     File.WriteAllText(Path.Combine(taskRoot, "posFile_NE.txt"),
-        "##ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\\n" +
-        "IMG0000.jpg,346657.9177310975,1396460.5791166266,15.63065734858791,-165.3402349885111,-81.58607772936033,-179.22335057350804\\n");
+        "##ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\n" +
+        "IMG0000.jpg,346657.9177310975,1396460.5791166266,15.63065734858791,-165.3402349885111,-81.58607772936033,-179.22335057350804\n");
     var inspection = FieldImageTaskInspector.InspectFolder(hceInspectorRoot);
     var geographic = inspection.Files.Single(x => !x.IsLocalCoordinateSidecar);
     var local = inspection.Files.Single(x => x.IsLocalCoordinateSidecar);
@@ -1268,7 +1268,7 @@ attachmentProject.SpatialScene.Sources.Add(attachmentSource);
 string attachmentTemp = Path.Combine(Path.GetTempPath(), "enc-spatial-product-" + Guid.NewGuid().ToString("N") + ".ply");
 try
 {
-    File.WriteAllText(attachmentTemp, "ply\\nformat ascii 1.0\\nelement vertex 1\\nend_header\\n0 0 0\\n");
+    File.WriteAllText(attachmentTemp, "ply\nformat ascii 1.0\nelement vertex 1\nend_header\n0 0 0\n");
     var firstAttachment = SpatialGeometryProductAttachmentEngine.Attach(
         attachmentProject, attachmentTemp, "Русский 3 — облако точек", "PointCloud",
         new[] { attachmentSource.Id }, "МСК-25, зона 1", "", notes: "synthetic regression");
@@ -1324,12 +1324,12 @@ try
     File.WriteAllBytes(Path.Combine(task10, "frame002.jpg"), new byte[] { 4, 5, 6 });
     File.WriteAllBytes(Path.Combine(task11, "frame001.jpg"), new byte[] { 7, 8, 9 });
     File.WriteAllText(Path.Combine(task10, "camera.txt"),
-        "SN 4111344\\nwidth 1600\\nheight 1200\\nfx 1565.1\\nfy 1565.1\\npx 777.3\\npy 603.0\\nk1 -0.0472270\\n");
+        "SN 4111344\nwidth 1600\nheight 1200\nfx 1565.1\nfy 1565.1\npx 777.3\npy 603.0\nk1 -0.0472270\n");
     File.WriteAllText(Path.Combine(task10, "task_info.txt"),
         "{\\"mBaseId\\":14625,\\"mCorsShiftId\\":2,\\"mFid\\":\\"fid-task10\\",\\"mTaskWorkMode\\":\\"MODELLING\\",\\"mVrtkComputeWay\\":\\"LOCAL_COMPUTE\\"}");
     File.WriteAllText(Path.Combine(task10, "precisionCoefficient.txt"), "1.352,0.018,0.024");
-    File.WriteAllText(Path.Combine(task10, "posFile.txt"), "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\\nframe001.jpg,43,131,12,0,0,90\\n");
-    File.WriteAllText(Path.Combine(task11, "posFile_NE.txt"), "ImgName,E,N\\nframe001.jpg,100,200\\n");
+    File.WriteAllText(Path.Combine(task10, "posFile.txt"), "##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw\nframe001.jpg,43,131,12,0,0,90\n");
+    File.WriteAllText(Path.Combine(task11, "posFile_NE.txt"), "ImgName,E,N\nframe001.jpg,100,200\n");
 
     var intake = LandStarModelCaptureIntakeEngine.Inspect(modelCaptureRoot);
     Require(intake.Tasks.Count == 2, "ModelCapture intake did not preserve separate ImageTask directories.");
