@@ -52,6 +52,8 @@
                 <WrapPanel>
                     <Button x:Name="BtnAnalyze" Content="Проверить состав выгрузки" Click="BtnAnalyze_Click"
                             Background="#0F766E" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False"/>
+                    <Button x:Name="BtnInspectDatabases" Content="Исследовать базы LandStar…" Click="BtnInspectDatabases_Click"
+                            Background="#1D4ED8" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <Button x:Name="BtnManifest" Content="Создать манифест SHA-256…" Click="BtnManifest_Click"
                             Background="#475569" Foreground="White" Padding="14,8" BorderThickness="0" IsEnabled="False" Margin="8,0,0,0"/>
                     <Button x:Name="BtnCopyAll" Content="Сохранить полную копию выгрузки…" Click="BtnCopyAll_Click"
