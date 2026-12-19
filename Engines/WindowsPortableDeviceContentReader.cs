@@ -219,7 +219,11 @@ public static class WindowsPortableDeviceContentReader
 
             foreach (var folder in inventory.Objects)
             {
-                token.ThrowIfCancellationRequested();
+                if (token.IsCancellationRequested)
+                {
+                    result.WasCancelled = true;
+                    return result;
+                }
                 if (!folder.IsFolder) continue;
                 string folderPath = ResolveDestinationPath(root, folder.RelativePath);
                 Directory.CreateDirectory(folderPath);
@@ -228,7 +232,11 @@ public static class WindowsPortableDeviceContentReader
 
             foreach (var item in inventory.Objects)
             {
-                token.ThrowIfCancellationRequested();
+                if (token.IsCancellationRequested)
+                {
+                    result.WasCancelled = true;
+                    break;
+                }
                 if (item.IsFolder) continue;
                 result.TotalFiles++;
                 string target = ResolveDestinationPath(root, item.RelativePath);
@@ -586,8 +594,14 @@ public sealed class PortableDeviceContentInventory
         {
             long total = 0;
             foreach (var item in Objects)
-                if (!item.IsFolder && item.SizeBytes.HasValue && item.SizeBytes.Value <= long.MaxValue)
-                    total += (long)item.SizeBytes.Value;
+            {
+                if (item.IsFolder || !item.SizeBytes.HasValue || item.SizeBytes.Value > long.MaxValue)
+                    continue;
+                long size = (long)item.SizeBytes.Value;
+                if (total > long.MaxValue - size)
+                    return long.MaxValue;
+                total += size;
+            }
             return total;
         }
     }
