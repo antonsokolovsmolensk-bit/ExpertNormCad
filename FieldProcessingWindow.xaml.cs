@@ -53,6 +53,67 @@ namespace ExpertNormCAD
             }
         }
 
+        private void LstPortableDevices_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            BtnReadMtpContents.IsEnabled = !_isAnalyzing && LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
+        }
+
+        private async void BtnReadMtpContents_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || LstPortableDevices.SelectedItem is not PortableDeviceDescriptor selectedDevice)
+                return;
+
+            _isAnalyzing = true;
+            BtnDiscoverMtp.IsEnabled = false;
+            BtnReadMtpContents.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            TxtMtpStatus.Text = "Открываю выбранное MTP-устройство только для чтения и перечисляю дерево объектов…";
+            try
+            {
+                var inventory = await Task.Run(() => WindowsPortableDeviceContentReader.Read(selectedDevice));
+                int folders = inventory.Objects.Count(o => o.IsFolder);
+                int files = inventory.Objects.Count - folders;
+                var report = new StringBuilder();
+                report.AppendLine("СТРУКТУРА WINDOWS PORTABLE DEVICE / MTP");
+                report.AppendLine($"Устройство: {inventory.DeviceName}");
+                report.AppendLine($"Производитель: {inventory.Manufacturer}");
+                report.AppendLine($"Объектов: {inventory.Objects.Count:N0}; папок: {folders:N0}; файлов: {files:N0}");
+                report.AppendLine($"Известный суммарный размер файлов: {inventory.TotalFileBytes:N0} байт");
+                report.AppendLine($"Предупреждений: {inventory.Warnings.Count:N0}");
+                report.AppendLine();
+                foreach (var item in inventory.Objects)
+                {
+                    string kind = item.IsFolder ? "[ПАПКА]" : "[ФАЙЛ]";
+                    string size = item.SizeBytes.HasValue ? item.SizeBytes.Value.ToString("N0") + " байт" : "размер неизвестен";
+                    report.AppendLine($"{kind} {item.RelativePath}    {size}");
+                    if (!string.IsNullOrWhiteSpace(item.MetadataError))
+                        report.AppendLine("    Метаданные: " + item.MetadataError);
+                }
+                if (inventory.Warnings.Count > 0)
+                {
+                    report.AppendLine();
+                    report.AppendLine("ПРЕДУПРЕЖДЕНИЯ:");
+                    foreach (string warning in inventory.Warnings)
+                        report.AppendLine(warning);
+                }
+                TxtInventory.Text = report.ToString();
+                TxtMtpStatus.Text = inventory.ReadCompletedUtc.HasValue
+                    ? "Чтение структуры завершено. На контроллере ничего не изменялось; содержимое файлов пока не копировалось."
+                    : "Чтение структуры завершилось не полностью. Проверьте предупреждения.";
+            }
+            catch (Exception ex)
+            {
+                TxtMtpStatus.Text = "Не удалось прочитать структуру контроллера: " + ex.Message;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnDiscoverMtp.IsEnabled = true;
+                BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
         private void BtnChooseFolder_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFolderDialog
