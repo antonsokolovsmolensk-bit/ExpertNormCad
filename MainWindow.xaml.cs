@@ -5734,6 +5734,15 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 return;
             }
 
+            if (tag == "FieldProcessing")
+            {
+                var fieldWindow = new FieldProcessingWindow { Owner = this };
+                fieldWindow.Show();
+                HighlightWorkflowStep(tag);
+                SetNextStep("В отдельном окне «Полевая обработка» выберите корневую папку выгрузки LandStar/i30VR и выполните предварительную инвентаризацию.");
+                return;
+            }
+
             if (tag == "Cameral")
             {
                 // Камеральная обработка — самостоятельное шестое направление.
