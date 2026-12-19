@@ -996,3 +996,61 @@ finally
         Directory.Delete(invalidFrameTemp, recursive: true);
 }
 Console.WriteLine("PASS: video frame extraction rejects invalid sampling intervals before touching source media.");
+
+
+// Exercise real frame extraction when the CI OpenCV build has a working MJPEG encoder/decoder.
+// The test is skipped only when that optional codec is unavailable.
+string syntheticFrameTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_FrameExtractTest_" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(syntheticFrameTemp);
+string syntheticVideo = Path.Combine(syntheticFrameTemp, "synthetic.avi");
+try
+{
+    bool writerOpened = false;
+    try
+    {
+        using var writer = new VideoWriter(syntheticVideo, FourCC.MJPG, 10.0, new Size(64, 48));
+        writerOpened = writer.IsOpened();
+        if (writerOpened)
+        {
+            using var syntheticFrame = new Mat(48, 64, MatType.CV_8UC3, Scalar.All(96));
+            for (int frameIndex = 0; frameIndex < 30; frameIndex++)
+                writer.Write(syntheticFrame);
+        }
+    }
+    catch (OpenCvSharpException) { writerOpened = false; }
+
+    bool decoderOpened = false;
+    if (writerOpened && File.Exists(syntheticVideo))
+    {
+        using var capture = new VideoCapture(syntheticVideo, VideoCaptureAPIs.ANY);
+        decoderOpened = capture.IsOpened();
+    }
+
+    if (decoderOpened)
+    {
+        string extractedFrames = Path.Combine(syntheticFrameTemp, "frames");
+        var extraction = FieldVideoFrameExtractionEngine.ExtractFrames(
+            syntheticVideo, extractedFrames, 1.0, 10);
+        Require(string.IsNullOrWhiteSpace(extraction.Error) && extraction.Frames.Count >= 2 &&
+                extraction.Frames.Count <= 10,
+            "Video frame extraction did not produce the expected sampled frame set.");
+        Require(extraction.Frames.All(frame =>
+                File.Exists(Path.Combine(extractedFrames, frame.FileName)) &&
+                frame.Sha256.Length == 64 && frame.Width == 64 && frame.Height == 48),
+            "Video frame extraction produced missing, unhashed or incorrectly sized frame files.");
+        Require(extraction.Frames.Zip(extraction.Frames.Skip(1),
+                (left, right) => right.FrameIndex > left.FrameIndex &&
+                                 right.VideoOffsetMilliseconds > left.VideoOffsetMilliseconds).All(x => x),
+            "Video frame extraction did not preserve monotonic frame indexes and video offsets.");
+        Console.WriteLine("PASS: synthetic MJPEG video frames were sampled, written separately and SHA-256 recorded.");
+    }
+    else
+    {
+        Console.WriteLine("SKIP: synthetic MJPEG frame extraction because the optional CI video codec is unavailable.");
+    }
+}
+finally
+{
+    if (Directory.Exists(syntheticFrameTemp))
+        Directory.Delete(syntheticFrameTemp, recursive: true);
+}
