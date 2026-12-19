@@ -47,6 +47,15 @@ namespace ExpertNormCAD.Core
                 report.Add($"Задача {task.Name}: фото {task.Images.Count}");
                 var poseIndex = Hce600PoseIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
+                var localNeIndex = Hce600LocalNeIndex.Build(task.Directory, task.Images,
+                    Path.Combine(taskOut, "HCE600_LOCAL_NE_COORDINATES.csv"));
+                report.Add($"  Local NE: rows={localNeIndex.SourceRows}; matched={localNeIndex.ImagesMatched}; " +
+                    $"valid E/N prefix 14/35={localNeIndex.ExpectedPrefixRows}; prefix mismatch={localNeIndex.PrefixMismatchRows}; " +
+                    $"ambiguous={localNeIndex.ImagesAmbiguous}; missing={localNeIndex.ImagesMissing}");
+                if (!string.IsNullOrWhiteSpace(localNeIndex.OutputPath))
+                    report.Add("  Local NE CSV (source coordinates, no transformation): " + localNeIndex.OutputPath);
+                foreach (string warning in localNeIndex.Warnings) report.Add("  LOCAL NE WARNING: " + warning);
+                foreach (string error in localNeIndex.Errors) report.Add("  LOCAL NE ERROR: " + error);
                 report.Add($"  GNSS/IMU index: rows={poseIndex.SourceRows}; matched={poseIndex.ImagesMatched}; " +
                     $"WGS84 2D={poseIndex.ValidWgs84Positions}; WGS84 3D={poseIndex.ValidWgs84Positions3D}; MSK-25 2D={poseIndex.ProjectedMsk25Positions}; " +
                     $"ambiguous={poseIndex.ImagesAmbiguous}; no-pose={poseIndex.ImagesWithoutPose}; " +
@@ -139,8 +148,9 @@ namespace ExpertNormCAD.Core
             }
             report.Add($"Обработано блоков: {done}");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
-            report.Add("GNSS/IMU: создан task-scoped CSV-индекс исходных WGS84 поз; рассчитаны плановые координаты МСК-25 зона 1 PRIN-VLVS через геодезический профиль без display-shifts. Плановые позы пока не подаются в COLMAP pose-prior adjustment; ориентации камеры, BaseId/ShiftId, локальная posFile_NE СК и вертикальный датум не преобразуются автоматически.");
-            report.Add("ВАЖНО: этот этап пока не выполняет геодезическую регистрацию, объединение соседних блоков, mesh/texture или выпуск ортофото/DSM/DTM. Dense облака остаются локальными SfM-блоками; результат нельзя считать геопривязанной моделью.");
+            report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
+            report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
+            report.Add("ВАЖНО: локальные E/N уже извлечены напрямую, но COLMAP camera priors, регистрация блоков, mesh/texture и ортофото/DSM/DTM ещё не завершены. Dense облака пока остаются локальными SfM-блоками; готовой геопривязанной 3D-моделью результат не является.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
