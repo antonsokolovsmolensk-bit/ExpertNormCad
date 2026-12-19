@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using System.Threading;
 using System.Windows;
 using ExpertNormCAD.Core;
 
@@ -16,6 +17,7 @@ namespace ExpertNormCAD
     {
         private string? _selectedRoot;
         private bool _isAnalyzing;
+        private CancellationTokenSource? _copyCancellation;
 
         public FieldProcessingWindow()
         {
@@ -143,14 +145,20 @@ namespace ExpertNormCAD
                 destination = Path.Combine(parent, folderName + "_" + (suffix++).ToString("D2"));
 
             _isAnalyzing = true;
+            _copyCancellation = new CancellationTokenSource();
             BtnAnalyze.IsEnabled = false;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
+            BtnCancelCopy.IsEnabled = true;
             BtnChooseFolder.IsEnabled = false;
             TxtScanStatus.Text = "Создаю полную копию всех файлов. Исходная папка открыта только для чтения…";
             try
             {
-                var copy = await Task.Run(() => FieldExportCopyEngine.CopyAll(_selectedRoot, destination));
+                var progress = new Progress<FieldExportCopyProgress>(p =>
+                    TxtScanStatus.Text = $"Копирование: {p.CopiedFiles:N0} файлов, {p.CopiedBytes:N0} байт; сейчас: {p.CurrentRelativePath}");
+                var token = _copyCancellation.Token;
+                var copy = await Task.Run(() => FieldExportCopyEngine.CopyAll(_selectedRoot, destination,
+                    p => progress.Report(p), token));
                 TxtInventory.Text =
                     $"ПОЛНАЯ КОПИЯ ВЫГРУЗКИ: {copy.DestinationRoot}{Environment.NewLine}" +
                     $"Всего файлов обнаружено: {copy.TotalFiles:N0}{Environment.NewLine}" +
@@ -161,9 +169,11 @@ namespace ExpertNormCAD
                     $"Пропущено reparse points: {copy.SkippedReparsePoints:N0}{Environment.NewLine}" +
                     $"Ошибок: {copy.Errors.Count:N0}" +
                     (copy.Errors.Count == 0 ? string.Empty : Environment.NewLine + string.Join(Environment.NewLine, copy.Errors));
-                TxtScanStatus.Text = copy.Errors.Count == 0
-                    ? "Полная копия завершена; SHA-256 каждой новой копии проверен."
-                    : "Копирование завершено с ошибками. Исходники не изменялись; проверьте список ошибок.";
+                TxtScanStatus.Text = copy.WasCancelled
+                    ? "Копирование остановлено по команде. Уже проверенные файлы сохранены; повторный запуск продолжит без дублирования."
+                    : copy.Errors.Count == 0
+                        ? "Полная копия завершена; SHA-256 каждой новой копии проверен."
+                        : "Копирование завершено с ошибками. Исходники не изменялись; проверьте список ошибок.";
             }
             catch (Exception ex)
             {
@@ -171,12 +181,22 @@ namespace ExpertNormCAD
             }
             finally
             {
+                _copyCancellation?.Dispose();
+                _copyCancellation = null;
+                BtnCancelCopy.IsEnabled = false;
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
             }
+        }
+
+        private void BtnCancelCopy_Click(object sender, RoutedEventArgs e)
+        {
+            _copyCancellation?.Cancel();
+            BtnCancelCopy.IsEnabled = false;
+            TxtScanStatus.Text = "Запрошена отмена. Текущий файл будет завершён и проверен, затем копирование остановится.";
         }
 
         private static FieldExportManifest CreateManifest(string root)
