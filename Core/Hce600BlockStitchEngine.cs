@@ -20,7 +20,8 @@ namespace ExpertNormCAD.Core
             { ".jpg", ".jpeg", ".png", ".tif", ".tiff" };
 
         public static async Task<string> RunAsync(string sourceRoot, string outputRoot, int blockSize,
-            int overlap, int threads, CancellationToken token, IProgress<string>? progress = null)
+            int overlap, int threads, CancellationToken token, IProgress<string>? progress = null,
+            Func<bool>? stopAfterCurrentBlock = null)
         {
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             if (blockSize < 20 || blockSize > 1000 || overlap < 3 || overlap >= blockSize)
@@ -53,6 +54,7 @@ namespace ExpertNormCAD.Core
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
             int attempted = 0, completed = 0, resumed = 0, newlyCompleted = 0;
+            bool stopRequested = false;
             foreach (var task in tasks)
             {
                 token.ThrowIfCancellationRequested();
@@ -95,6 +97,12 @@ namespace ExpertNormCAD.Core
                         resumed++;
                         report.Add($"  block_{blockNo:D4}: уже готов, пропущен при возобновлении; dense={savedCheckpoint!.DensePlyPath}");
                         progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} уже готов — повторный расчёт не требуется.");
+                        if (stopAfterCurrentBlock?.Invoke() == true)
+                        {
+                            stopRequested = true;
+                            report.Add("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА после проверки готового блока.");
+                            break;
+                        }
                         if (start + blockSize >= task.Images.Count) break;
                         continue;
                     }
@@ -186,9 +194,26 @@ namespace ExpertNormCAD.Core
                         : "уточняется после первого успешно завершённого блока";
                     report.Add($"  Время блока: {FormatDuration(blockTimer.Elapsed)}; готово: {completed}/{plannedBlocks} ({percent:F1}%); предварительный остаток: {etaText}.");
                     progress?.Report($"Готово блоков: {completed}/{plannedBlocks} ({percent:F1}%). Последний блок: {FormatDuration(blockTimer.Elapsed)}; осталось примерно {etaText}. Оценка пересчитывается по фактической скорости.");
+                    if (stopAfterCurrentBlock?.Invoke() == true)
+                    {
+                        stopRequested = true;
+                        report.Add("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА после сохранения контрольной точки текущего блока.");
+                        break;
+                    }
                     if (start + blockSize >= task.Images.Count) break;
                 }
+                if (stopRequested) break;
                 report.Add("");
+            }
+            if (stopRequested)
+            {
+                report.Add($"Готовых блоков на момент остановки: {completed} из {plannedBlocks}; восстановлено из контрольных точек: {resumed}; новых завершено в этой сессии: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
+                report.Add("Очередь можно возобновить повторным запуском: валидные завершённые блоки будут пропущены.");
+                string stoppedReportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
+                await File.WriteAllLinesAsync(stoppedReportPath, report, token);
+                progress?.Report($"Очередь остановлена после блока. Готово {completed}/{plannedBlocks}; повторный запуск продолжит с незавершённого блока.");
+                return "ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА" + Environment.NewLine +
+                    string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + stoppedReportPath;
             }
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             report.Add($"Media-фото, отложенные до подтверждения парности: {mediaImages:N0}.");
