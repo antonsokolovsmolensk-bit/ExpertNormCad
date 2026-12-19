@@ -473,6 +473,7 @@ namespace ExpertNormCAD.Engines
             string baseWorkDir,
             ProgressCallback? onProgress = null)
         {
+            using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
             using var performanceMonitor = ComputerPerformanceMonitor.Start("Фотограмметрия / блоки");
             _cancelRequested = false;
             LoadedMeshTriangles.Clear();
