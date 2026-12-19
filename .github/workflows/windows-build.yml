@@ -178,8 +178,7 @@ jobs:
 
           Package contents:
           - ExpertNormCAD.exe and all main application modules
-          - COLMAP and OpenMVS are external optional tools and are NOT bundled.
-          - Configure paths to already-installed COLMAP and OpenMVS in Settings for full photogrammetry.
+          - COLMAP and OpenMVS are not bundled. In "Полевая обработка", use "УСТАНОВИТЬ COLMAP + OpenMVS (CPU)" to download the pinned official CPU runtimes, verify SHA-256, smoke-test them, and save their paths.
           - PROJECT_CONTEXT.txt (main project document)
           - Russian launch instructions
 
@@ -269,7 +268,7 @@ jobs:
           body: |
             Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
-            Состав: только ExpertNormCAD и необходимые runtime-компоненты приложения. COLMAP и OpenMVS не включены: приложение использует уже установленные внешние инструменты, указанные в Настройках. ScanMergeCAD, LicenseIssuer и Paddle не включены.
+            Состав: только ExpertNormCAD и необходимые runtime-компоненты приложения. COLMAP и OpenMVS не включены; их можно установить из окна «Полевая обработка» кнопкой «УСТАНОВИТЬ COLMAP + OpenMVS (CPU)» с проверкой SHA-256 и запуском CLI. ScanMergeCAD, LicenseIssuer и Paddle не включены.
             Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
             Это prerelease для приёмочной проверки, не стабильный релиз.
           files: |
