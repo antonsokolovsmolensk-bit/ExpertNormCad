@@ -726,3 +726,28 @@ finally
         Directory.Delete(fieldCancelTemp, recursive: true);
 }
 Console.WriteLine("PASS: field export snapshot cancellation is cooperative and leaves a resumable verified partial copy.");
+
+
+// Generic LandStar/posFile_NE delimited table reader: preserve all raw columns, duplicate headers,
+// quoted delimiters, sparse rows, extra cells and physical source line numbers.
+var landStarTableFixture = "\nPoint ID;Code;Easting;Northing;Height;Point ID\n" +
+    "P-001;\\"EDGE;CURB\\";360001.25;1400001.5;12.75;source-id-1\n" +
+    "P-002;WALL;360002.0;1400002.0;13.0;source-id-2\n" +
+    "P-003;SPOT\n";
+var landStarTable = FieldDelimitedTableParser.Parse(landStarTableFixture);
+Require(landStarTable.Errors.Count == 0 && landStarTable.Delimiter == ';' &&
+        landStarTable.Columns.Count == 6 && landStarTable.Rows.Count == 3,
+    "Generic field table parser did not read a semicolon-delimited LandStar fixture.");
+Require(landStarTable.Rows[0].Fields["Code"] == "EDGE;CURB" &&
+        landStarTable.Rows[0].Fields["Point ID#2"] == "source-id-1" &&
+        landStarTable.Rows[0].SourceLineNumber == 3,
+    "Generic field table parser lost quoted content, duplicate header identity or source line number.");
+Require(landStarTable.Rows[2].MissingValueCount == 4 &&
+        landStarTable.Rows[2].SourceLineNumber == 5,
+    "Generic field table parser did not retain sparse rows and physical line numbers.");
+var tabTable = FieldDelimitedTableParser.Parse("Image\tLocalE\tLocalN\nframe.jpg\t500.25\t700.75\n");
+Require(tabTable.Delimiter == '\t' && tabTable.Rows.Count == 1 &&
+        tabTable.Rows[0].Fields["LocalE"] == "500.25" &&
+        tabTable.Rows[0].Fields["LocalN"] == "700.75",
+    "Generic field table parser did not support tab-delimited local-coordinate metadata.");
+Console.WriteLine("PASS: generic LandStar/posFile_NE table reader preserves raw headers, values, delimiters and row provenance.");
