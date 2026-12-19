@@ -264,9 +264,13 @@ namespace ExpertNormCAD.Engines
         /// </summary>
         public static (bool Ok, string Message) RunReconstruction(GroundSession session, int maxFrames = 150, Action<string>? onProgress = null)
         {
-            string exePath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string configuredPath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string exePath = ResolveGroundColmapExecutable(configuredPath);
             if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
-                return (false, "Не указан путь к COLMAP.bat в Настройках.");
+                return (false, "Не найден COLMAP. Укажите путь к установленному COLMAP.bat или colmap.exe в Настройках.");
+
+            // Keep the legacy sparse-only GoPro action serialized with the full GoPro and UAV pipelines.
+            using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
 
             var wide = session.Frames
                 .Where(m => PhotoExtensions.Contains(Path.GetExtension(m.FilePath).ToLowerInvariant()))
@@ -543,33 +547,85 @@ namespace ExpertNormCAD.Engines
             return string.IsNullOrWhiteSpace(name) ? "ground" : name;
         }
 
+        private static string ResolveGroundColmapExecutable(string? configuredPath)
+        {
+            if (string.IsNullOrWhiteSpace(configuredPath))
+                return string.Empty;
+
+            string fullPath;
+            try { fullPath = Path.GetFullPath(configuredPath.Trim().Trim('"')); }
+            catch { return string.Empty; }
+            if (!File.Exists(fullPath))
+                return string.Empty;
+
+            string extension = Path.GetExtension(fullPath);
+            if (extension.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+            {
+                string directory = Path.GetDirectoryName(fullPath) ?? string.Empty;
+                string? nativeCli = new[]
+                {
+                    Path.Combine(directory, "bin", "colmap.exe"),
+                    Path.Combine(directory, "colmap.exe")
+                }.FirstOrDefault(File.Exists);
+                return nativeCli ?? fullPath;
+            }
+
+            return fullPath;
+        }
+
         private static (bool Ok, string Log) RunColmap(string exePath, string args)
         {
             try
             {
+                bool isCommandScript =
+                    Path.GetExtension(exePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetExtension(exePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
                 var psi = new System.Diagnostics.ProcessStartInfo
                 {
-                    FileName = exePath,
-                    Arguments = args,
+                    FileName = isCommandScript
+                        ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe")
+                        : exePath,
+                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true
                 };
+                if (isCommandScript)
+                {
+                    psi.ArgumentList.Add("/d");
+                    psi.ArgumentList.Add("/s");
+                    psi.ArgumentList.Add("/c");
+                    psi.ArgumentList.Add($"\\"{exePath}\\" {args}");
+                }
+                else
+                {
+                    psi.Arguments = args;
+                }
 
                 using var proc = System.Diagnostics.Process.Start(psi);
                 if (proc == null) return (false, "Не удалось запустить COLMAP.");
+                GroundColmapProcessSupervisor.Register(proc);
+                ComputerPerformanceMonitor.RegisterHeavyChild(proc);
+                try
+                {
+                    var log = new System.Text.StringBuilder();
+                    proc.OutputDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
+                    proc.ErrorDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.WaitForExit();
 
-                var log = new System.Text.StringBuilder();
-                proc.OutputDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
-                proc.ErrorDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
-                proc.BeginOutputReadLine();
-                proc.BeginErrorReadLine();
-                proc.WaitForExit();
-
-                string tail = log.ToString();
-                if (tail.Length > 500) tail = tail.Substring(tail.Length - 500);
-                return (proc.ExitCode == 0, tail);
+                    string tail = log.ToString();
+                    if (tail.Length > 500) tail = tail.Substring(tail.Length - 500);
+                    return (proc.ExitCode == 0, tail);
+                }
+                finally
+                {
+                    ComputerPerformanceMonitor.UnregisterHeavyChild(proc);
+                    GroundColmapProcessSupervisor.Unregister(proc);
+                }
             }
             catch (Exception ex)
             {
