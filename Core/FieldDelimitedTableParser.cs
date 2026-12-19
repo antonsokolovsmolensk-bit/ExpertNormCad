@@ -93,8 +93,7 @@ public static class FieldDelimitedTableParser
     {
         bool quoted = false;
         int count = 0;
-        // Count delimiters separately so quoted delimiters remain part of a field.
-        quoted = false;
+        // Count delimiters outside quoted fields.
         for (int i = 0; i < line.Length; i++)
         {
             if (line[i] == '"')
