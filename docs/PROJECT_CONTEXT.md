@@ -5479,3 +5479,47 @@ uploads/20261220_020024_0993184e/.
 - Commit sequence: beb025f (compact posFile fix), b0b00d6 (new posFile_NE parser), a14b2b4 (inspector local pose), 875ceba (UI metrics), affd49c (report branch correction), ec443b0 (parser cleanup), 42bf7be (regression fixtures). Последний commit на момент записи: 42bf7be54939e83f5d74476f81b479e441b47550; GitHub Actions run 2028 / ID 50509242900 выполняется. Пока run не завершён, не отмечать изменения как CI-проверенные.
 
 **Ближайший инженерный шаг:** получить успешный CI для parser fixes; затем расширить ModelCapture intake из inventory в typed task manifest (camera calibration, task_info/baseId/shiftId, WGS84 poses, local poses, точное сопоставление изображений), выполнить read-only SQLite schema inspection и подготовить первый block planner. Только после этого безопасно запускать COLMAP по выбранной задаче/сегменту. Полный ночной запуск dense/MVS для всех 9 270 кадров сейчас НЕ ГОТОВ.
+
+
+### Контрольная сборка после HCE600 parser/task-passport изменений — Build 2036
+
+**CI завершён успешно:** GitHub Actions run 50510236500, build 2036, commit 8c91bc65135234e9b39bf8bf86963d1c389b5bda. Restore/Build, PreservationRegression, Publish, package assembly, artifact upload, updater-compatible control release и публикация prerelease завершились success.
+
+**Контрольный prerelease:** https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50510236500
+
+**Проверенный артефакт:**
+- Artifact ID 17318348234, имя ExpertNormCAD-win-x64-2036.zip.
+- Внешний artifact ZIP: 125 470 000 байт; SHA-256 3d2ce906106132a5a8db8ef8651ec8e6b5b27337d2dbb4389dee3d7017cfedff.
+- Внутренний релизный ZIP ExpertNormCAD-win-x64-1.10.15-build2036.zip: 126 166 443 байта; SHA-256 d04976f2acdf94ab657e4de2b924a95529120a88a5f07cee2d7a26da5da18265.
+- Внутренний ZIP проверен после скачивания: 444 entries, распакованный размер 310 658 617 байт; 0 COLMAP/OpenMVS directory/executable entries. Движки не включены в пользовательскую сборку.
+- Artifact содержит один внутренний ZIP; внешняя упаковка не меняет состав релиза.
+
+**Новые HCE600 функции в Build 2036, теперь CI-verified:**
+- FieldPosFileParser корректно читает реальный сокращённый заголовок Lat/Lon/Alt и подтверждённый 29-полевой HCE600 row layout; 22 trailing values сохраняются и типизируются только при точном совпадении схемы.
+- FieldPosNeFileParser отдельно читает local Northing/Easting/Elevation и не присваивает ему WGS84/CRS/units/vertical datum.
+- FieldImageTaskInspector проверяет обе позные таблицы, считает строки и сопоставляет кадры с изображениями внутри соответствующей задачи; повторяющиеся IMG0000.jpg между разными задачами не объединяются.
+- LandStarModelCaptureIntakeEngine теперь создаёт typed task passport: mBaseId, mCorsShiftId, mFid, mName, task time, work mode, compute way, camera SN/intrinsics/distortion, raw precisionCoefficient, counts WGS84/local pose rows, task-scoped image matches/missing/ambiguous и parser warnings/errors.
+- FieldProcessingWindow показывает эти сведения в «Паспорте ModelCapture» и раздельно выводит WGS84/local pose match statistics в инспекторе ImageTask.
+- Regression fixtures проверяют compact posFile, 22-field tail, local posFile_NE, matching frames, camera calibration, task_info coordinate IDs и raw precision coefficient. Весь regression suite прошёл.
+
+**Важное ограничение, не скрывать:** Build 2036 — контрольная сборка с исправленным чтением/паспортизацией реальной структуры HCE600. Она НЕ содержит завершённый HCE600 reconstruction queue и НЕ запускает COLMAP/MVS по этим 9 270 кадрам. Существующий PhotogrammetryEngine.RunNightQueue относится к уже загруженным polygon media (UAV/GoPro) и не должен выдаваться за обработку LandStar ImageTask. Также пока не реализованы end-to-end автоматическое построение фасадных блоков, dense cloud/mesh/orthophoto/DTM/DSM из этих задач, их геодезическая GCP-регистрация и двустороннее подключение результатов в «Аудит» и «Камералка». Это следующий P0 этап.
+
+**Безопасный первый запуск Build 2036 на реальном контроллере:**
+1. Подключить HCE600 по USB в режиме передачи файлов (MTP), запустить read-only scan и импортировать полный корень проекта в локальную папку проекта. Ожидаемый паспорт — около 9 405 файлов / 9 270 изображений / 26 ImageTask / 3.32 GB; точное совпадение проверить по факту импорта и SHA manifest.
+2. Запустить «Паспорт ModelCapture» и проверить per-task BaseId/CorsShiftId, камеру, количество поз и image matches.
+3. Запустить «Проверить ImageTask / posFile…» и проверить WGS84 и local matches, missing/ambiguous кадры, предупреждения. Не смешивать задачи с BaseId/shiftId 14625/2 и 17725/3.
+4. На этом Build 2036 безопасно закончить подготовку/индексацию. Не запускать существующую drone/GoPro Night Queue как будто это HCE600 reconstruction. Полный ночной photogrammetry job включать только после появления отдельного HCE600 task/block queue, resource limits, checkpoint/resume и корректной регистрации продуктов.
+
+**Аппаратный профиль:** диагностика подтверждает Windows 10 build 19045, x64 и 12 logical processors reported to .NET. Она НЕ содержит объём RAM, модель CPU, GPU/VRAM или свободное место на диске. 77 MB в session report — пиковая память процесса ExpertNormCAD в диагностической сессии, не RAM ПК. Поэтому окончательные memory/disk caps должны вычисляться runtime по реальному оборудованию; не зашивать предположительные характеристики.
+
+**Статусы на момент Build 2036:**
+- HCE600 device discovery / MTP copy engine: реализован; реальный scan/import этой выгрузки ещё не выполнялся.
+- HCE600 ModelCapture typed task passport: сделано в коде, собрано, CI/regression passed.
+- Real HCE600 folder ingestion into project: не проверено на ПК владельца.
+- Track/task segmentation and HCE600 block queue: open P0.
+- COLMAP sparse/dense, OpenMVS mesh/texture, facade orthophoto, DSM/DTM: open P0 for HCE600.
+- GCP/checkpoint registration and CRS/vertical datum chain: open P0.
+- Product connection toggle in Audit 3D and Camералька: open P0.
+- User PC runtime and owner acceptance: not verified.
+
+Последние code commits до Build 2036: 57ad4de79d048f4e9150f3a7d978e3a06e6a6636 (typed task/camera passport), 7bc6967954205d174b0b81af73351027b0f1dc66 (UI passport), 0bb42e477816cb457a00107d5bb623a899744d9e (task passport regression), fa02f43eca5ef14d9293f9eac443f778a30e755c (fixture newlines), ebb277d842ce4993f2f016fed405123424b8a421 (camera tab parser), 8c91bc65135234e9b39bf8bf86963d1c389b5bda (JSON fixture correction / Build 2036 head).
