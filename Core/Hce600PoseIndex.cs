@@ -4,14 +4,13 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using ExpertNormCAD.Engines;
 
 namespace ExpertNormCAD.Core;
 
 /// <summary>
-/// Builds a task-scoped, loss-preserving HCE600 camera-pose index from posFile.txt.
-/// Preserves source WGS84 values and adds horizontal MSK-25 zone 1 PRIN-VLVS coordinates.
-/// Vertical datum conversion and COLMAP camera-pose adjustment are not performed here.
+/// Builds a task-scoped, loss-preserving diagnostic index from posFile.txt.
+/// WGS84 values are retained as source diagnostics only. They are never projected
+/// or substituted for the already-established local coordinates in posFile_NE.txt.
 /// </summary>
 public static class Hce600PoseIndex
 {
@@ -47,7 +46,7 @@ public static class Hce600PoseIndex
             .Where(r => !string.IsNullOrWhiteSpace(r.ImageName))
             .GroupBy(r => Path.GetFileName(r.ImageName!.Trim()), StringComparer.OrdinalIgnoreCase);
 
-        var rows = new List<(string Image, FieldPosFileRecord Pose, string Status, double? Easting, double? Northing)>();
+        var rows = new List<(string Image, FieldPosFileRecord Pose, string Status)>();
         foreach (var group in rowsByName)
         {
             if (!images.TryGetValue(group.Key, out var matches))
@@ -66,34 +65,9 @@ public static class Hce600PoseIndex
                                pose.Longitude is >= -180 and <= 180;
             bool validAlt = pose.Altitude.HasValue && double.IsFinite(pose.Altitude.Value);
             string status = validLatLon ? (validAlt ? "WGS84_3D_CANDIDATE" : "WGS84_2D_ONLY") : "NO_VALID_WGS84";
-            double? msk25Easting = null;
-            double? msk25Northing = null;
-            if (validLatLon)
-            {
-                try
-                {
-                    // Use the project geodesy transform, not the map-display transform:
-                    // manual satellite display shifts must never move survey coordinates.
-                    var projected = GeoAndRasterEngine.Wgs84ToMsk25ForGeodesy(
-                        pose.Latitude!.Value, pose.Longitude!.Value);
-                    if (double.IsFinite(projected.CadX) && double.IsFinite(projected.CadY))
-                    {
-                        msk25Easting = projected.CadX;
-                        msk25Northing = projected.CadY;
-                        result.ProjectedMsk25Positions++;
-                    }
-                    else
-                    {
-                        result.Errors.Add($"Некорректный результат WGS84 → МСК-25 для {Path.GetFileName(matches[0])}.");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    result.Errors.Add($"Ошибка преобразования WGS84 → МСК-25 для {Path.GetFileName(matches[0])}: {ex.Message}");
-                }
-            }
 
-            rows.Add((matches[0], pose, status, msk25Easting, msk25Northing));
+
+            rows.Add((matches[0], pose, status));
             result.ImagesMatched++;
             if (validLatLon) result.ValidWgs84Positions++;
             if (validLatLon && validAlt) result.ValidWgs84Positions3D++;
@@ -103,15 +77,14 @@ public static class Hce600PoseIndex
         result.ImagesWithoutPose = Math.Max(0, images.Values.Sum(x => x.Count) - result.ImagesMatched - result.ImagesAmbiguous);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputCsvPath))!);
         var csv = new StringBuilder();
-        csv.AppendLine("ImagePath,ImageName,Latitude_deg_WGS84,Longitude_deg_WGS84,Altitude_raw,Easting_m_MSK25_Zone1,Northing_m_MSK25_Zone1,HorizontalTransformStatus,VerticalTransformStatus,Roll_raw,Pitch_raw,Yaw_raw,GPSWeek,ImgGPSTime,IMUGPSTime,Accuracy_raw,LatStd_raw,LonStd_raw,AltStd_raw,RotationMatrix_raw,CoordinateStatus,SourceLine");
+        csv.AppendLine("ImagePath,ImageName,Latitude_deg_WGS84,Longitude_deg_WGS84,Altitude_raw,Roll_raw,Pitch_raw,Yaw_raw,GPSWeek,ImgGPSTime,IMUGPSTime,Accuracy_raw,LatStd_raw,LonStd_raw,AltStd_raw,RotationMatrix_raw,CoordinateStatus,SourceLine");
         foreach (var item in rows.OrderBy(x => x.Image, StringComparer.OrdinalIgnoreCase))
         {
             var p = item.Pose;
             csv.AppendLine(string.Join(",", new[]
             {
                 Q(item.Image), Q(Path.GetFileName(item.Image)), N(p.Latitude), N(p.Longitude), N(p.Altitude),
-                N(item.Easting), N(item.Northing), Q(item.Easting.HasValue && item.Northing.HasValue ? "MSK25_ZONE1_2D" : "NOT_PROJECTED"),
-                Q("NOT_TRANSFORMED"), N(p.Roll), N(p.Pitch), N(p.Yaw), N(p.GPSWeek), Q(p.ImgGPSTime), Q(p.IMUGPSTime),
+                N(p.Roll), N(p.Pitch), N(p.Yaw), N(p.GPSWeek), Q(p.ImgGPSTime), Q(p.IMUGPSTime),
                 N(p.Accuracy), N(p.LatStd), N(p.LonStd), N(p.AltStd), Q(p.RotationMatrix),
                 Q(item.Status), p.SourceLineNumber.ToString(CultureInfo.InvariantCulture)
             }));
@@ -120,8 +93,8 @@ public static class Hce600PoseIndex
         result.OutputPath = outputCsvPath;
         if (result.ImagesAmbiguous > 0)
             result.Warnings.Add($"Неоднозначные пары фото/строка posFile пропущены: {result.ImagesAmbiguous}.");
-        result.Warnings.Add("WGS84 Lat/Lon преобразованы в плановые Easting/Northing МСК-25 зона 1 профиля PRIN-VLVS через Wgs84ToMsk25ForGeodesy; исходные значения сохранены. Геодезические display-shifts подложки не применяются.");
-        result.Warnings.Add("Высота Altitude сохранена как исходная; вертикальный датум/geoid и вертикальное преобразование пока не установлены и не применены. Выходные координаты МСК-25 на этом этапе являются только плановыми 2D.");
+        result.Warnings.Add("WGS84 Lat/Lon/Altitude сохранены только как исходные GNSS/IMU диагностические значения; преобразования в проектную или локальную систему не выполняются.");
+        result.Warnings.Add("Рабочие плановые координаты берутся только из posFile_NE.txt. Высота из posFile.txt не используется как целевая высота.");
         result.Warnings.Add("Плановые координаты ещё не переданы в COLMAP pose priors и не зарегистрировали локальные dense clouds; CSV не означает завершённую 3D-геопривязку.");
         return result;
     }
@@ -141,7 +114,6 @@ public sealed class Hce600PoseIndexResult
     public int ImagesWithoutPose { get; set; }
     public int ValidWgs84Positions { get; set; }
     public int ValidWgs84Positions3D { get; set; }
-    public int ProjectedMsk25Positions { get; set; }
     public int ImagesWithoutValidWgs84 { get; set; }
     public string OutputPath { get; set; } = string.Empty;
     public List<string> Warnings { get; } = new();
