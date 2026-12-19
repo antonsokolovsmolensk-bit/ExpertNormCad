@@ -127,7 +127,10 @@ public static class FieldRw5RawParser
             }
         }
 
-        result.FieldCodes.Sort(StringComparer.OrdinalIgnoreCase);
+        var uniqueFieldCodes = result.FieldCodes.Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+        result.FieldCodes.Clear();
+        result.FieldCodes.AddRange(uniqueFieldCodes);
         foreach (string unknownType in result.UnknownRecordTypes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
             result.Warnings.Add($"Неизвестный тип RW5-записи '{unknownType}' сохранён без интерпретации.");
 
@@ -256,8 +259,7 @@ public static class FieldRw5RawParser
         string? raw = GetField(record, code);
         if (raw == null)
             return false;
-        return double.TryParse(raw, NumberStyles.Float | NumberStyles.AllowThousands,
-                   CultureInfo.InvariantCulture, out value) ||
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
                double.TryParse(raw, NumberStyles.Float, CultureInfo.GetCultureInfo("ru-RU"), out value);
     }
 
@@ -283,7 +285,7 @@ public sealed class FieldRw5ParseResult
     public int? DistanceUnitCode { get; set; }
     public string DistanceUnitName => DistanceUnitCode switch
     {
-        0 => "International feet",
+        0 => "Feet",
         1 => "Metres",
         2 => "US survey feet",
         _ => "Unknown (MO/UN not supplied)"
