@@ -561,6 +561,11 @@ namespace ExpertNormCAD
                 TxtInventory.Clear();
                 var progress = new Progress<string>(message =>
                 {
+                    if (message.StartsWith("[РЕСУРСЫ] ", StringComparison.Ordinal))
+                    {
+                        TxtResourceStatus.Text = message.Substring("[РЕСУРСЫ] ".Length);
+                        return;
+                    }
                     TxtScanStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();

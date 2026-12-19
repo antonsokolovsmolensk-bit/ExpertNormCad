@@ -33,7 +33,7 @@ namespace ExpertNormCAD.Core
                 throw new FileNotFoundException("OpenMVS runtime не найден. Укажите папку bin в Настройках или положите OpenMVS в Tools/OpenMVS рядом с программой.");
 
             using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
-            using var resourceMonitor = ComputerPerformanceMonitor.Start("HCE600 — блочная фотограмметрия");
+            using var resourceMonitor = ComputerPerformanceMonitor.Start("HCE600 — блочная фотограмметрия", snapshot => progress?.Report("[РЕСУРСЫ] " + snapshot));
             string preflight = ComputerPerformanceMonitor.GetPreflightSummary(outputRoot);
             progress?.Report("Проверка компьютера: " + preflight);
             Directory.CreateDirectory(outputRoot);
@@ -98,6 +98,7 @@ namespace ExpertNormCAD.Core
                         if (start + blockSize >= task.Images.Count) break;
                         continue;
                     }
+                    await WaitForMemoryHeadroomAsync(token, progress);
                     // An incomplete block is rebuilt from its immutable source images;
                     // completed sibling blocks remain checkpointed and are not recalculated.
                     if (Directory.Exists(block)) Directory.Delete(block, recursive: true);
@@ -272,6 +273,18 @@ namespace ExpertNormCAD.Core
             }
 
             return found.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static async Task WaitForMemoryHeadroomAsync(CancellationToken token, IProgress<string>? progress)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                double availableGb = ComputerPerformanceMonitor.GetAvailableMemoryGb();
+                if (double.IsNaN(availableGb) || availableGb >= 3.5) return;
+                progress?.Report($"[РЕСУРСЫ] Автопауза между блоками: свободно RAM {availableGb:F1} ГБ; продолжу, когда станет не менее 3,5 ГБ.");
+                await Task.Delay(TimeSpan.FromSeconds(15), token);
+            }
         }
 
         private static int CountPlannedBlocks(int imageCount, int blockSize, int overlap)

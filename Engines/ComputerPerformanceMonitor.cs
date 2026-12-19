@@ -11,7 +11,7 @@ namespace ExpertNormCAD.Engines
     /// <summary>
     /// Samples whole-machine and ExpertNormCAD process load during long-running photogrammetry.
     /// Uses Windows kernel counters and GlobalMemoryStatusEx; sampling is lightweight.
-    /// Heavy registered child processes receive a below-normal priority and adaptive CPU affinity;
+    /// Heavy registered child processes receive below-normal priority, or idle priority under high system load / low free RAM, plus adaptive CPU affinity;
     /// the user's power plan and sleep settings are never changed.
     /// </summary>
     internal sealed class ComputerPerformanceMonitor : IDisposable
@@ -50,7 +50,7 @@ namespace ExpertNormCAD.Engines
                 int allowed = logical <= 2 ? logical : (highLoad ? Math.Min(2, logical) : Math.Min(4, logical));
                 long mask = allowed >= 63 ? long.MaxValue : ((1L << allowed) - 1L);
                 process.ProcessorAffinity = new IntPtr(mask);
-                process.PriorityClass = ProcessPriorityClass.BelowNormal;
+                process.PriorityClass = highLoad ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
             }
             catch { }
         }
@@ -63,6 +63,7 @@ namespace ExpertNormCAD.Engines
                 ApplyChildLimits(pair.Value, highLoad);
         }
         private readonly string _operation;
+        private readonly Action<string>? _snapshotCallback;
         private readonly Process _process;
         private readonly Timer _timer;
         private readonly object _sync = new();
@@ -71,9 +72,10 @@ namespace ExpertNormCAD.Engines
         private long _lastSampleTicks;
         private bool _disposed;
 
-        private ComputerPerformanceMonitor(string operation)
+        private ComputerPerformanceMonitor(string operation, Action<string>? snapshotCallback)
         {
             _operation = operation;
+            _snapshotCallback = snapshotCallback;
             _process = Process.GetCurrentProcess();
             CaptureCounters();
             _timer = new Timer(Sample, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3));
@@ -109,8 +111,14 @@ namespace ExpertNormCAD.Engines
             return $"CPU {logical} логических потоков; COLMAP/OpenMVS до {threads} рабочих потоков; {ram}; {disk}; GPU backend: CPU-only, CUDA отключён.";
         }
 
-        public static ComputerPerformanceMonitor Start(string operation)
-            => new ComputerPerformanceMonitor(operation);
+        public static ComputerPerformanceMonitor Start(string operation, Action<string>? snapshotCallback = null)
+            => new ComputerPerformanceMonitor(operation, snapshotCallback);
+
+        public static double GetAvailableMemoryGb()
+        {
+            var memory = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            return GlobalMemoryStatusEx(ref memory) ? memory.ullAvailPhys / 1073741824.0 : double.NaN;
+        }
 
         private void CaptureCounters()
         {
@@ -189,6 +197,7 @@ namespace ExpertNormCAD.Engines
                             ["Адаптивное_ограничение_дочерних_процессов"] = "BelowNormal; 2 CPU при загрузке >=82% или свободной RAM <3 ГБ, иначе до 4 CPU"
                         });
 
+                    _snapshotCallback?.Invoke($"CPU системы {systemCpu}; CPU ExpertNormCAD {processCpuPct:F1}%; RAM {ram}; память процесса {_process.WorkingSet64 / 1048576.0:F0} МБ; COLMAP/OpenMVS CPU-only.");
                     _lastProcessCpu = processCpu;
                     _lastSampleTicks = nowTicks;
                 }
