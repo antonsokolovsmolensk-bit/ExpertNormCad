@@ -1,0 +1,446 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+
+namespace ExpertNormCAD.Core;
+
+/// <summary>
+/// Estimates a robust similarity transform from COLMAP camera centres to the task's
+/// local Easting/Northing observations and applies it to the dense PLY. Z is relative
+/// to the camera trajectory plane: no vertical datum is invented.
+/// </summary>
+public static class Hce600ColmapGeoreference
+{
+    public const string AlgorithmVersion = "colmap-camera-pca-similarity-en-v1";
+
+    public static Hce600GeoreferenceResult TryGeoreferenceBlock(
+        string colmapImagesTxt,
+        IReadOnlyList<string> sourceImages,
+        string taskDirectory,
+        string densePlyPath,
+        string outputPlyPath,
+        string reportPath)
+    {
+        var result = new Hce600GeoreferenceResult();
+        try
+        {
+            string nePath = Path.Combine(taskDirectory, "posFile_NE.txt");
+            if (!File.Exists(nePath))
+                return Fail("posFile_NE.txt отсутствует; облако оставлено в локальной системе COLMAP.");
+
+            var parsed = FieldPosNeFileParser.Parse(File.ReadAllText(nePath));
+            var poseGroups = parsed.Records
+                .Where(x => !string.IsNullOrWhiteSpace(x.ImageName))
+                .GroupBy(x => Path.GetFileName(x.ImageName!.Trim()), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count() == 1 ? g.Single() : null, StringComparer.OrdinalIgnoreCase);
+
+            var imageMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < sourceImages.Count; i++)
+                imageMap["hce_" + (i + 1).ToString("D5", CultureInfo.InvariantCulture)] = sourceImages[i];
+
+            var cameras = ReadColmapCameraPoses(colmapImagesTxt);
+            var pairs = new List<ControlPair>();
+            foreach (var camera in cameras)
+            {
+                string key = Path.GetFileNameWithoutExtension(camera.ImageName);
+                if (!imageMap.TryGetValue(key, out string? sourcePath)) continue;
+                if (!poseGroups.TryGetValue(Path.GetFileName(sourcePath), out var pose) || pose is null ||
+                    !pose.Easting.HasValue || !pose.Northing.HasValue) continue;
+                pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value));
+            }
+
+            result.MatchedCameraControls = pairs.Count;
+            if (pairs.Count < 6)
+                return Fail($"Недостаточно однозначных камер с E/N: {pairs.Count}; требуется минимум 6. Dense cloud не изменён.");
+
+            Vec3 centroid = Mean(pairs.Select(x => x.Center));
+            double[,] covariance = Covariance(pairs.Select(x => x.Center), centroid);
+            var eigen = SymmetricEigenvectors(covariance);
+            var order = Enumerable.Range(0, 3).OrderByDescending(i => eigen.Values[i]).ToArray();
+            if (eigen.Values[order[1]] <= Math.Max(1e-12, eigen.Values[order[0]] * 1e-5))
+                return Fail("Траектория камер почти линейная: недостаточно двумерного пространственного охвата для надёжной привязки E/N.");
+
+            Vec3 axisU = Normalize(Column(eigen.Vectors, order[0]));
+            Vec3 axisV = Normalize(Column(eigen.Vectors, order[1]));
+            Vec3 upMean = Normalize(Mean(pairs.Select(x => x.Up)));
+            Vec3 normal = Normalize(Cross(axisU, axisV));
+            bool verticalSignKnown = upMean.Length > 0.5;
+            if (verticalSignKnown && Dot(normal, upMean) < 0)
+            {
+                axisV = axisV * -1;
+                normal = normal * -1;
+            }
+
+            var inliers = pairs.ToList();
+            Similarity2D fit = FitSimilarity(inliers, centroid, axisU, axisV);
+            for (int iteration = 0; iteration < 4; iteration++)
+            {
+                var residuals = inliers.Select(p => (Pair: p, Residual: Residual(p, fit, centroid, axisU, axisV))).ToList();
+                double median = Median(residuals.Select(x => x.Residual).ToArray());
+                double threshold = Math.Max(0.50, median * 3.0);
+                var next = residuals.Where(x => x.Residual <= threshold).Select(x => x.Pair).ToList();
+                if (next.Count < 6 || next.Count == inliers.Count) break;
+                inliers = next;
+                fit = FitSimilarity(inliers, centroid, axisU, axisV);
+            }
+
+            var finalResiduals = inliers.Select(p => Residual(p, fit, centroid, axisU, axisV)).ToArray();
+            double rms = Math.Sqrt(finalResiduals.Average(x => x * x));
+            double medianResidual = Median(finalResiduals);
+            if (inliers.Count < 6 || !double.IsFinite(fit.Scale) || fit.Scale <= 0 || rms > 5.0)
+                return Fail($"Привязка неустойчива: inliers={inliers.Count}, RMS={rms:F3} м, median={medianResidual:F3} м. Dense cloud не изменён.");
+
+            if (!File.Exists(densePlyPath))
+                return Fail("Dense PLY не найден; параметры привязки рассчитаны, но облако не преобразовано.");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPlyPath))!);
+            TransformPly(densePlyPath, outputPlyPath, point => TransformPoint(point, centroid, axisU, axisV, normal, fit));
+            result.Success = true;
+            result.GeoreferencedPlyPath = outputPlyPath;
+            result.InlierCameraControls = inliers.Count;
+            result.RmsResidualMetres = rms;
+            result.MedianResidualMetres = medianResidual;
+            result.Scale = fit.Scale;
+            result.VerticalSignKnown = verticalSignKnown;
+            result.Message = $"Горизонтальная привязка E/N выполнена: камер {inliers.Count}/{pairs.Count}; RMS={rms:F3} м; медиана={medianResidual:F3} м; scale={fit.Scale:G8}. Z оставлена относительной к плоскости траектории.";
+            WriteReports(reportPath, reportPath + ".json", pairs, inliers, centroid, axisU, axisV, normal, fit, rms, medianResidual, verticalSignKnown, outputPlyPath);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            return Fail("Ошибка геопривязки; исходное облако сохранено: " + ex.Message);
+        }
+
+        Hce600GeoreferenceResult Fail(string message)
+        {
+            result.Success = false;
+            result.Message = message;
+            return result;
+        }
+    }
+
+    private static List<CameraPose> ReadColmapCameraPoses(string path)
+    {
+        var result = new List<CameraPose>();
+        if (!File.Exists(path)) return result;
+        string[] lines = File.ReadAllLines(path);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+            string[] p = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length < 10 || !int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) continue;
+            if (!TryDouble(p[1], out double qw) || !TryDouble(p[2], out double qx) ||
+                !TryDouble(p[3], out double qy) || !TryDouble(p[4], out double qz) ||
+                !TryDouble(p[5], out double tx) || !TryDouble(p[6], out double ty) ||
+                !TryDouble(p[7], out double tz)) continue;
+            string imageName = p[9];
+            double norm = Math.Sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
+            if (norm < 1e-12) continue;
+            qw /= norm; qx /= norm; qy /= norm; qz /= norm;
+            double[,] r =
+            {
+                { 1 - 2*qy*qy - 2*qz*qz, 2*qx*qy - 2*qz*qw, 2*qx*qz + 2*qy*qw },
+                { 2*qx*qy + 2*qz*qw, 1 - 2*qx*qx - 2*qz*qz, 2*qy*qz - 2*qx*qw },
+                { 2*qx*qz - 2*qy*qw, 2*qy*qz + 2*qx*qw, 1 - 2*qx*qx - 2*qy*qy }
+            };
+            Vec3 center = new(
+                -(r[0,0] * tx + r[1,0] * ty + r[2,0] * tz),
+                -(r[0,1] * tx + r[1,1] * ty + r[2,1] * tz),
+                -(r[0,2] * tx + r[1,2] * ty + r[2,2] * tz));
+            // COLMAP camera coordinates use +Y down; world camera-up is R^T * (0,-1,0).
+            Vec3 up = Normalize(new Vec3(-r[1,0], -r[1,1], -r[1,2]));
+            result.Add(new CameraPose(imageName, center, up));
+            if (i + 1 < lines.Length) i++; // skip the following 2D point observations line
+        }
+        return result;
+    }
+
+    private static Vec3 TransformPoint(Vec3 p, Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit)
+    {
+        Vec3 d = p - origin;
+        double x = Dot(d, u), y = Dot(d, v), z = Dot(d, normal);
+        double east = fit.MeanEast + fit.Scale * (fit.Cos * (x - fit.MeanU) - fit.Sin * (y - fit.MeanV));
+        double north = fit.MeanNorth + fit.Scale * (fit.Sin * (x - fit.MeanU) + fit.Cos * (y - fit.MeanV));
+        return new Vec3(east, north, fit.Scale * z);
+    }
+
+    private static Similarity2D FitSimilarity(List<ControlPair> pairs, Vec3 origin, Vec3 u, Vec3 v)
+    {
+        var projected = pairs.Select(p =>
+        {
+            Vec3 d = p.Center - origin;
+            return (U: Dot(d, u), V: Dot(d, v), E: p.East, N: p.North);
+        }).ToList();
+        double mu = projected.Average(x => x.U), mv = projected.Average(x => x.V);
+        double me = projected.Average(x => x.E), mn = projected.Average(x => x.N);
+        double a = 0, b = 0, denominator = 0;
+        foreach (var p in projected)
+        {
+            double x = p.U - mu, y = p.V - mv, e = p.E - me, n = p.N - mn;
+            a += x * e + y * n;
+            b += x * n - y * e;
+            denominator += x * x + y * y;
+        }
+        if (denominator < 1e-12) throw new InvalidDataException("Недостаточный разброс координат камер.");
+        double magnitude = Math.Sqrt(a * a + b * b);
+        if (magnitude < 1e-12) throw new InvalidDataException("Не удалось определить поворот и масштаб геопривязки.");
+        return new Similarity2D(magnitude / denominator, a / magnitude, b / magnitude, mu, mv, me, mn);
+    }
+
+    private static double Residual(ControlPair p, Similarity2D fit, Vec3 origin, Vec3 u, Vec3 v)
+    {
+        Vec3 d = p.Center - origin;
+        double x = Dot(d, u) - fit.MeanU, y = Dot(d, v) - fit.MeanV;
+        double e = fit.MeanEast + fit.Scale * (fit.Cos * x - fit.Sin * y);
+        double n = fit.MeanNorth + fit.Scale * (fit.Sin * x + fit.Cos * y);
+        return Math.Sqrt((e - p.East) * (e - p.East) + (n - p.North) * (n - p.North));
+    }
+
+    private static void WriteReports(string csvPath, string jsonPath, List<ControlPair> all, List<ControlPair> inliers,
+        Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit, double rms, double median, bool verticalSignKnown, string outputPly)
+    {
+        var set = new HashSet<string>(inliers.Select(x => x.ImagePath), StringComparer.OrdinalIgnoreCase);
+        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Residual_m,Used\r\n");
+        foreach (var p in all)
+        {
+            double residual = Residual(p, fit, origin, u, v);
+            csv.AppendLine(string.Join(",", Q(p.ImagePath), N(p.Center.X), N(p.Center.Y), N(p.Center.Z),
+                N(p.East), N(p.North), N(residual), set.Contains(p.ImagePath) ? "1" : "0"));
+        }
+        File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
+        var json = new
+        {
+            algorithm = AlgorithmVersion,
+            coordinateFields = "Easting/Northing copied from posFile_NE.txt; CRS name and units are not inferred",
+            horizontal = new { fit.Scale, fit.Cos, fit.Sin, fit.MeanEast, fit.MeanNorth },
+            vertical = new { mode = "relative-to-camera-trajectory-plane", signKnown = verticalSignKnown, absoluteDatum = false },
+            cameraPlane = new { origin = new[] { origin.X, origin.Y, origin.Z }, axisU = new[] { u.X, u.Y, u.Z }, axisV = new[] { v.X, v.Y, v.Z }, normal = new[] { normal.X, normal.Y, normal.Z } },
+            matched = all.Count,
+            inliers = inliers.Count,
+            rmsResidualMetres = rms,
+            medianResidualMetres = median,
+            outputPly
+        };
+        File.WriteAllText(jsonPath, JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+    }
+
+    private static void TransformPly(string inputPath, string outputPath, Func<Vec3, Vec3> transform)
+    {
+        using var input = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var headerBuffer = new MemoryStream();
+        string line = "";
+        while (true)
+        {
+            int b = input.ReadByte();
+            if (b < 0) throw new InvalidDataException("PLY header is truncated.");
+            headerBuffer.WriteByte((byte)b);
+            if (b == 10)
+            {
+                line = Encoding.ASCII.GetString(headerBuffer.ToArray()).Split('\n').LastOrDefault() ?? "";
+                if (line.TrimEnd('\r', '\n') == "end_header") break;
+            }
+            if (headerBuffer.Length > 1024 * 1024) throw new InvalidDataException("PLY header is unexpectedly large.");
+        }
+        byte[] headerBytes = headerBuffer.ToArray();
+        string header = Encoding.ASCII.GetString(headerBytes);
+        string format = header.Split('\n').FirstOrDefault(x => x.StartsWith("format ", StringComparison.Ordinal)) ?? "";
+        int vertexCount = 0, vertexProperties = 0, xIndex = -1, yIndex = -1, zIndex = -1;
+        var propertyTypes = new List<string>();
+        bool inVertex = false;
+        foreach (string raw in header.Split('\n'))
+        {
+            string[] p = raw.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length >= 3 && p[0] == "element")
+            {
+                inVertex = p[1] == "vertex";
+                if (inVertex && !int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out vertexCount))
+                    throw new InvalidDataException("Invalid PLY vertex count.");
+            }
+            else if (inVertex && p.Length == 3 && p[0] == "property")
+            {
+                if (p[1] == "list") throw new InvalidDataException("List properties inside PLY vertex records are unsupported.");
+                if (p[2] == "x") xIndex = vertexProperties;
+                if (p[2] == "y") yIndex = vertexProperties;
+                if (p[2] == "z") zIndex = vertexProperties;
+                propertyTypes.Add(p[1]);
+                vertexProperties++;
+            }
+        }
+        if (vertexCount <= 0 || xIndex < 0 || yIndex < 0 || zIndex < 0)
+            throw new InvalidDataException("PLY does not contain a valid vertex element with x/y/z.");
+        if (format.Contains("ascii", StringComparison.Ordinal))
+        {
+            using var output = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            output.Write(headerBytes);
+            using var reader = new StreamReader(input, Encoding.ASCII, false, 65536, true);
+            using var writer = new StreamWriter(output, Encoding.ASCII, 65536, true);
+            for (int i = 0; i < vertexCount; i++)
+            {
+                string? row = reader.ReadLine();
+                if (row is null) throw new InvalidDataException("PLY vertex data is truncated.");
+                string[] values = row.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (values.Length < vertexProperties) throw new InvalidDataException("Invalid ASCII PLY vertex row.");
+                Vec3 p = new(Parse(values[xIndex]), Parse(values[yIndex]), Parse(values[zIndex]));
+                Vec3 q = transform(p);
+                values[xIndex] = q.X.ToString("R", CultureInfo.InvariantCulture);
+                values[yIndex] = q.Y.ToString("R", CultureInfo.InvariantCulture);
+                values[zIndex] = q.Z.ToString("R", CultureInfo.InvariantCulture);
+                writer.WriteLine(string.Join(" ", values));
+            }
+            writer.Flush();
+            input.CopyTo(output);
+            return;
+        }
+
+        if (!format.Contains("binary_little_endian", StringComparison.Ordinal))
+            throw new InvalidDataException("Only ASCII and binary_little_endian PLY are supported.");
+        int[] sizes = propertyTypes.Select(TypeSize).ToArray();
+        int recordSize = sizes.Sum();
+        int[] offsets = new int[propertyTypes.Count];
+        for (int i = 1; i < offsets.Length; i++) offsets[i] = offsets[i - 1] + sizes[i - 1];
+        if (!IsFloat(propertyTypes[xIndex]) || !IsFloat(propertyTypes[yIndex]) || !IsFloat(propertyTypes[zIndex]))
+            throw new InvalidDataException("PLY x/y/z must be float or double.");
+        using (var output = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            output.Write(headerBytes);
+            byte[] record = new byte[recordSize];
+            for (int i = 0; i < vertexCount; i++)
+            {
+                ReadExactly(input, record);
+                Vec3 p = new(ReadFloat(record, offsets[xIndex], propertyTypes[xIndex]),
+                    ReadFloat(record, offsets[yIndex], propertyTypes[yIndex]),
+                    ReadFloat(record, offsets[zIndex], propertyTypes[zIndex]));
+                Vec3 q = transform(p);
+                WriteFloat(record, offsets[xIndex], propertyTypes[xIndex], q.X);
+                WriteFloat(record, offsets[yIndex], propertyTypes[yIndex], q.Y);
+                WriteFloat(record, offsets[zIndex], propertyTypes[zIndex], q.Z);
+                output.Write(record);
+            }
+            input.CopyTo(output);
+        }
+    }
+
+    private static int TypeSize(string t) => t switch
+    {
+        "char" or "int8" or "uchar" or "uint8" => 1,
+        "short" or "int16" or "ushort" or "uint16" => 2,
+        "int" or "int32" or "uint" or "uint32" or "float" or "float32" => 4,
+        "long" or "int64" or "ulong" or "uint64" or "double" or "float64" => 8,
+        _ => throw new InvalidDataException("Unsupported PLY property type: " + t)
+    };
+    private static bool IsFloat(string t) => t is "float" or "float32" or "double" or "float64";
+    private static double ReadFloat(byte[] b, int o, string t) => t is "float" or "float32"
+        ? BinaryPrimitives.ReadSingleLittleEndian(b.AsSpan(o, 4))
+        : BinaryPrimitives.ReadDoubleLittleEndian(b.AsSpan(o, 8));
+    private static void WriteFloat(byte[] b, int o, string t, double v)
+    {
+        if (t is "float" or "float32") BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(o, 4), (float)v);
+        else BinaryPrimitives.WriteDoubleLittleEndian(b.AsSpan(o, 8), v);
+    }
+    private static void ReadExactly(Stream s, byte[] b)
+    {
+        int offset = 0;
+        while (offset < b.Length)
+        {
+            int n = s.Read(b, offset, b.Length - offset);
+            if (n == 0) throw new EndOfStreamException("PLY vertex data is truncated.");
+            offset += n;
+        }
+    }
+    private static double Parse(string value) => double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture);
+    private static bool TryDouble(string value, out double result) => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out result) && double.IsFinite(result);
+    private static string N(double value) => value.ToString("R", CultureInfo.InvariantCulture);
+    private static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+
+    private static double[,] Covariance(IEnumerable<Vec3> points, Vec3 mean)
+    {
+        var a = new double[3,3];
+        foreach (var p in points)
+        {
+            Vec3 d = p - mean;
+            double[] v = { d.X, d.Y, d.Z };
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) a[i,j] += v[i] * v[j];
+        }
+        return a;
+    }
+    private static (double[] Values, double[,] Vectors) SymmetricEigenvectors(double[,] source)
+    {
+        var a = (double[,])source.Clone();
+        var v = new double[,] { {1,0,0}, {0,1,0}, {0,0,1} };
+        for (int iteration = 0; iteration < 64; iteration++)
+        {
+            int p = 0, q = 1;
+            double max = Math.Abs(a[0,1]);
+            if (Math.Abs(a[0,2]) > max) { p = 0; q = 2; max = Math.Abs(a[0,2]); }
+            if (Math.Abs(a[1,2]) > max) { p = 1; q = 2; max = Math.Abs(a[1,2]); }
+            if (max < 1e-12) break;
+            double angle = 0.5 * Math.Atan2(2 * a[p,q], a[q,q] - a[p,p]);
+            double c = Math.Cos(angle), s = Math.Sin(angle);
+            double app = c*c*a[p,p] - 2*s*c*a[p,q] + s*s*a[q,q];
+            double aqq = s*s*a[p,p] + 2*s*c*a[p,q] + c*c*a[q,q];
+            for (int k = 0; k < 3; k++)
+            {
+                if (k == p || k == q) continue;
+                double akp = a[k,p], akq = a[k,q];
+                a[k,p] = a[p,k] = c*akp - s*akq;
+                a[k,q] = a[q,k] = s*akp + c*akq;
+            }
+            a[p,p] = app; a[q,q] = aqq; a[p,q] = a[q,p] = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                double vkp = v[k,p], vkq = v[k,q];
+                v[k,p] = c*vkp - s*vkq;
+                v[k,q] = s*vkp + c*vkq;
+            }
+        }
+        return (new[] { a[0,0], a[1,1], a[2,2] }, v);
+    }
+    private static Vec3 Column(double[,] m, int c) => new(m[0,c], m[1,c], m[2,c]);
+    private static Vec3 Mean(IEnumerable<Vec3> points)
+    {
+        var list = points.ToList();
+        return list.Count == 0 ? new Vec3(0,0,0) :
+            new Vec3(list.Average(x => x.X), list.Average(x => x.Y), list.Average(x => x.Z));
+    }
+    private static double Median(double[] values)
+    {
+        if (values.Length == 0) return double.PositiveInfinity;
+        Array.Sort(values);
+        int m = values.Length / 2;
+        return values.Length % 2 == 0 ? (values[m-1] + values[m]) / 2 : values[m];
+    }
+    private static Vec3 Normalize(Vec3 v) => v.Length < 1e-12 ? new Vec3(0,0,0) : v * (1.0 / v.Length);
+    private static double Dot(Vec3 a, Vec3 b) => a.X*b.X + a.Y*b.Y + a.Z*b.Z;
+    private static Vec3 Cross(Vec3 a, Vec3 b) => new(a.Y*b.Z-a.Z*b.Y, a.Z*b.X-a.X*b.Z, a.X*b.Y-a.Y*b.X);
+
+    private sealed record CameraPose(string ImageName, Vec3 Center, Vec3 Up);
+    private sealed record ControlPair(string ImagePath, Vec3 Center, Vec3 Up, double East, double North);
+    private sealed record Similarity2D(double Scale, double Cos, double Sin, double MeanU, double MeanV, double MeanEast, double MeanNorth);
+    private readonly record struct Vec3(double X, double Y, double Z)
+    {
+        public double Length => Math.Sqrt(X*X + Y*Y + Z*Z);
+        public static Vec3 operator +(Vec3 a, Vec3 b) => new(a.X+b.X,a.Y+b.Y,a.Z+b.Z);
+        public static Vec3 operator -(Vec3 a, Vec3 b) => new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
+        public static Vec3 operator *(Vec3 a, double s) => new(a.X*s,a.Y*s,a.Z*s);
+    }
+}
+
+public sealed class Hce600GeoreferenceResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public string GeoreferencedPlyPath { get; set; } = string.Empty;
+    public int MatchedCameraControls { get; set; }
+    public int InlierCameraControls { get; set; }
+    public double RmsResidualMetres { get; set; }
+    public double MedianResidualMetres { get; set; }
+    public double Scale { get; set; }
+    public bool VerticalSignKnown { get; set; }
+}
