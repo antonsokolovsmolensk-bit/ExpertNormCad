@@ -405,6 +405,7 @@ namespace ExpertNormCAD
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
+            BtnPrepareModelCapture.IsEnabled = BtnAnalyze.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
             BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
