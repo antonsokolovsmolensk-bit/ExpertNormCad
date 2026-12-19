@@ -440,6 +440,8 @@ namespace ExpertNormCAD
                     {
                         report.AppendLine($"    Ссылок на изображения: {file.ImageReferences:N0}; найдено: {file.MatchedImageNames.Count:N0}; отсутствует: {file.MissingImageNames.Count:N0}; неоднозначно: {file.AmbiguousImageNames.Count:N0}");
                         report.AppendLine($"    Строк с Lat/Lon: {file.RowsWithLatitudeLongitude:N0}; с Altitude: {file.RowsWithAltitude:N0}; с Roll/Pitch/Yaw: {file.RowsWithOrientation:N0}");
+                        foreach (var timing in file.TimeReferenceSamples)
+                            report.AppendLine($"    Время/качество, строка {timing.SourceLineNumber}: Img={timing.ImageName}; GPSWeek={timing.GpsWeek}; ImgGPSTime={timing.ImageGpsTime}; IMUGPSTime={timing.ImuGpsTime}; Status={timing.SolutionStatus}; Accuracy={timing.Accuracy}; Lat/Lon/AltStd={timing.LatitudeStd}/{timing.LongitudeStd}/{timing.AltitudeStd}");
                         foreach (string missing in file.MissingImageNames.Take(100))
                             report.AppendLine("    НЕ НАЙДЕНО ФОТО: " + missing);
                         foreach (string ambiguous in file.AmbiguousImageNames.Take(100))
