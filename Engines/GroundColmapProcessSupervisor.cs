@@ -93,8 +93,10 @@ namespace ExpertNormCAD.Engines
             public void Dispose()
             {
                 if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                {
                     Interlocked.Decrement(ref _activeOperations);
                     HeavyOperationGate.Release();
+                }
             }
         }
     }
