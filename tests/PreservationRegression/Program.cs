@@ -974,13 +974,25 @@ Console.WriteLine("PASS: tabular export inspector preserves LandStar CSV/DAT hea
 
 
 // Video frame extraction validates the sampling plan before opening or modifying the source.
-bool invalidFrameIntervalRejected = false;
+string invalidFrameTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_InvalidFrameTest_" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(invalidFrameTemp);
+string invalidFrameVideo = Path.Combine(invalidFrameTemp, "source.mp4");
+File.WriteAllText(invalidFrameVideo, "dummy");
 try
 {
-    FieldVideoFrameExtractionEngine.ExtractFrames(invalidVideoPath,
-        Path.Combine(videoInspectTemp, "frames"), 0, 10);
+    bool invalidFrameIntervalRejected = false;
+    try
+    {
+        FieldVideoFrameExtractionEngine.ExtractFrames(invalidFrameVideo,
+            Path.Combine(invalidFrameTemp, "frames"), 0, 10);
+    }
+    catch (ArgumentOutOfRangeException) { invalidFrameIntervalRejected = true; }
+    Require(invalidFrameIntervalRejected,
+        "Video frame extraction accepted a zero-second sampling interval.");
 }
-catch (ArgumentOutOfRangeException) { invalidFrameIntervalRejected = true; }
-Require(invalidFrameIntervalRejected,
-    "Video frame extraction accepted a zero-second sampling interval.");
+finally
+{
+    if (Directory.Exists(invalidFrameTemp))
+        Directory.Delete(invalidFrameTemp, recursive: true);
+}
 Console.WriteLine("PASS: video frame extraction rejects invalid sampling intervals before touching source media.");
