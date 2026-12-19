@@ -52,7 +52,7 @@ namespace ExpertNormCAD.Core
                     message => progress?.Report($"Предварительный отбор {task.Name}: {message}"));
                 task.Images.Clear();
                 task.Images.AddRange(filter.SelectedImages);
-                prefilterSummary.Add($"Предварительный отбор {task.Name}: исходно {filter.InputCount}; оставлено {filter.SelectedImages.Count}; исключено {filter.ExcludedCount}; проверено близких пар {filter.CandidatePairsCompared}.");
+                prefilterSummary.Add($"Предварительный отбор {task.Name}: исходно {filter.InputCount}; оставлено {filter.SelectedImages.Count}; исключено {filter.ExcludedCount}; проверено близких пар {filter.CandidatePairsCompared}; время {filter.ElapsedMilliseconds} мс.");
                 foreach (string note in filter.Notes) prefilterSummary.Add("  FILTER: " + note);
                 prefilterSummary.Add("  FILTER CSV: " + filter.ReportPath);
             }

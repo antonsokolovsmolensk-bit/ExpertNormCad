@@ -80,7 +80,8 @@ static void TestGeoreference(string root)
         lines.Add("");
         double east = 140000 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
         double north = 357000 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
-        poses.Add($"{imageName},{north.ToString("R", CultureInfo.InvariantCulture)},{east.ToString("R", CultureInfo.InvariantCulture)},10,0,0,0");
+        string sourceName = "source_" + (i + 1).ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
+        poses.Add($"{sourceName},{north.ToString("R", CultureInfo.InvariantCulture)},{east.ToString("R", CultureInfo.InvariantCulture)},10,0,0,0");
     }
     File.WriteAllLines(imagesTxt, lines);
     File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), poses);
