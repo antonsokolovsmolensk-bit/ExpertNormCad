@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -20,6 +21,7 @@ namespace ExpertNormCAD
         private bool _isAnalyzing;
         private CancellationTokenSource? _copyCancellation;
         private PortableDeviceContentInventory? _lastMtpInventory;
+        private CancellationTokenSource? _frameCancellation;
 
         public FieldProcessingWindow()
         {
@@ -37,6 +39,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             TxtMtpStatus.Text = "Запрашиваю список Windows Portable Devices…";
             _lastMtpInventory = null;
             BtnCopyMtpData.IsEnabled = false;
@@ -61,6 +64,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             }
         }
 
@@ -86,6 +90,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnChooseFolder.IsEnabled = false;
             TxtMtpStatus.Text = "Открываю выбранное MTP-устройство только для чтения и перечисляю дерево объектов…";
             try
@@ -136,6 +141,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
                 BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
                     string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
@@ -178,6 +184,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnCancelMtpCopy.IsEnabled = true;
             BtnChooseFolder.IsEnabled = false;
             TxtMtpStatus.Text = "Читаю содержимое контроллера по MTP. Исходные данные на контроллере не изменяются…";
@@ -241,6 +248,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
                 BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor current &&
                     string.Equals(current.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
@@ -273,6 +281,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
             BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
             TxtInventory.Clear();
@@ -290,6 +299,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnChooseFolder.IsEnabled = false;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
@@ -312,6 +322,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -329,6 +340,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -387,6 +399,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -404,6 +417,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = false;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -459,6 +473,7 @@ namespace ExpertNormCAD
                 BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -476,6 +491,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = false;
             BtnInspectVideos.IsEnabled = false;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -530,6 +546,7 @@ namespace ExpertNormCAD
                 BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -547,6 +564,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = false;
             BtnInspectVideos.IsEnabled = false;
             BtnInspectTables.IsEnabled = false;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -595,10 +613,160 @@ namespace ExpertNormCAD
                 BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
                 BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
                 BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
             }
+        }
+
+        private async void BtnExtractFrames_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                return;
+
+            if (!TryParsePositiveDouble(TxtFrameInterval.Text, out double intervalSeconds) ||
+                intervalSeconds > 3600)
+            {
+                TxtScanStatus.Text = "Укажите шаг выборки в секундах: число больше 0 и не более 3600.";
+                return;
+            }
+            if (!int.TryParse(TxtFrameLimit.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int maximumFrames) ||
+                maximumFrames < 1 || maximumFrames > 100000)
+            {
+                TxtScanStatus.Text = "Лимит кадров должен быть целым числом от 1 до 100 000.";
+                return;
+            }
+
+            var videoDialog = new OpenFileDialog
+            {
+                Title = "Выберите видео из выбранной полевой выгрузки",
+                Filter = "Видеофайлы|*.mp4;*.mov;*.avi;*.mkv;*.m4v;*.3gp;*.mts;*.m2ts|Все файлы|*.*",
+                CheckFileExists = true,
+                Multiselect = false,
+                InitialDirectory = _selectedRoot
+            };
+            if (videoDialog.ShowDialog(this) != true)
+                return;
+
+            string sourceVideo = Path.GetFullPath(videoDialog.FileName);
+            string rootPrefix = Path.GetFullPath(_selectedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            if (!sourceVideo.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                TxtScanStatus.Text = "Выберите видео внутри ранее выбранной папки полевой выгрузки.";
+                return;
+            }
+
+            var folderDialog = new OpenFolderDialog
+            {
+                Title = "Выберите папку, куда сохранить извлечённые кадры",
+                Multiselect = false
+            };
+            if (folderDialog.ShowDialog(this) != true)
+                return;
+
+            string videoBaseName = Path.GetFileNameWithoutExtension(sourceVideo);
+            foreach (char invalid in Path.GetInvalidFileNameChars())
+                videoBaseName = videoBaseName.Replace(invalid, '_');
+            string outputFolderName = "ExpertNormCAD_Frames_" + videoBaseName + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string destination = Path.Combine(folderDialog.FolderName, outputFolderName);
+            int suffix = 1;
+            while (Directory.Exists(destination) || File.Exists(destination))
+                destination = Path.Combine(folderDialog.FolderName, outputFolderName + "_" + (suffix++).ToString("D2"));
+
+            _isAnalyzing = true;
+            _frameCancellation = new CancellationTokenSource();
+            BtnAnalyze.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
+            BtnInspectImageTask.IsEnabled = false;
+            BtnInspectVideos.IsEnabled = false;
+            BtnInspectTables.IsEnabled = false;
+            BtnExtractFrames.IsEnabled = false;
+            BtnManifest.IsEnabled = false;
+            BtnCopyAll.IsEnabled = false;
+            BtnDiscoverMtp.IsEnabled = false;
+            BtnReadMtpContents.IsEnabled = false;
+            BtnCopyMtpData.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            BtnCancelFrames.IsEnabled = true;
+            TxtScanStatus.Text = "Последовательно декодирую видео и сохраняю выбранные кадры. Исходный ролик не изменяется…";
+            try
+            {
+                IProgress<FieldVideoFrameExtractionProgress> progress = new Progress<FieldVideoFrameExtractionProgress>(p =>
+                    TxtScanStatus.Text = $"Кадры: {p.ExtractedFrames:N0}; просмотрено кадров: {p.DecodedFrames:N0}; позиция: {TimeSpan.FromMilliseconds(p.CurrentVideoOffsetMilliseconds):hh\\:mm\\:ss}");
+                var token = _frameCancellation.Token;
+                var extraction = await Task.Run(() => FieldVideoFrameExtractionEngine.ExtractFrames(
+                    sourceVideo, destination, intervalSeconds, maximumFrames, progress, token));
+
+                string manifestName = "FrameExtractionManifest_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmssfff") + ".json";
+                var manifest = new
+                {
+                    schema = "ExpertNormCAD.FieldVideoFrames",
+                    schema_version = 1,
+                    source_video_relative_path = Path.GetRelativePath(_selectedRoot, sourceVideo),
+                    source_video_size_bytes = new FileInfo(sourceVideo).Length,
+                    source_video_last_write_utc = File.GetLastWriteTimeUtc(sourceVideo),
+                    extraction
+                };
+                await File.WriteAllTextAsync(Path.Combine(destination, manifestName),
+                    JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }),
+                    new UTF8Encoding(false));
+
+                TxtInventory.Text =
+                    $"ИЗВЛЕЧЕНИЕ КАДРОВ: {destination}{Environment.NewLine}" +
+                    $"Исходное видео: {Path.GetRelativePath(_selectedRoot, sourceVideo)}{Environment.NewLine}" +
+                    $"FPS: {extraction.FramesPerSecond.ToString("0.###", CultureInfo.InvariantCulture)}{Environment.NewLine}" +
+                    $"Шаг выборки: {extraction.IntervalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} сек. (~каждые {extraction.FrameStep} кадров){Environment.NewLine}" +
+                    $"Декодировано кадров: {extraction.DecodedFrames:N0}{Environment.NewLine}" +
+                    $"Извлечено изображений: {extraction.Frames.Count:N0}{Environment.NewLine}" +
+                    $"Манифест: {manifestName}{Environment.NewLine}" +
+                    "Координаты/GPS/CRS не назначались; время кадра — смещение от начала видео.";
+                TxtScanStatus.Text = extraction.WasCancelled
+                    ? "Извлечение остановлено. Уже записанные кадры и манифест сохранены."
+                    : extraction.WasTruncated
+                        ? "Достигнут заданный лимит кадров. Частичный набор сохранён; увеличьте лимит, если нужно продолжить."
+                        : "Извлечение завершено. Исходное видео не изменялось; кадры сохранены отдельно.";
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Не удалось извлечь кадры: " + ex.Message;
+            }
+            finally
+            {
+                _frameCancellation?.Dispose();
+                _frameCancellation = null;
+                BtnCancelFrames.IsEnabled = false;
+                _isAnalyzing = false;
+                BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
+                BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
+                BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+                BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
+                BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnDiscoverMtp.IsEnabled = true;
+                BtnReadMtpContents.IsEnabled = LstPortableDevices.SelectedItem is PortableDeviceDescriptor;
+                BtnCopyMtpData.IsEnabled = _lastMtpInventory != null && LstPortableDevices.SelectedItem is PortableDeviceDescriptor selected &&
+                    string.Equals(selected.DeviceId, _lastMtpInventory.DeviceId, StringComparison.Ordinal);
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
+        private void BtnCancelFrames_Click(object sender, RoutedEventArgs e)
+        {
+            _frameCancellation?.Cancel();
+            BtnCancelFrames.IsEnabled = false;
+            TxtScanStatus.Text = "Запрошена отмена. Текущий кадр завершится, затем сохранятся все уже извлечённые кадры и манифест.";
+        }
+
+        private static bool TryParsePositiveDouble(string? text, out double value)
+        {
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) ||
+                   double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                   ? double.IsFinite(value) && value > 0
+                   : false;
         }
 
         private async void BtnManifest_Click(object sender, RoutedEventArgs e)
@@ -623,6 +791,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -652,6 +821,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -690,6 +860,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnCancelCopy.IsEnabled = true;
@@ -733,6 +904,7 @@ namespace ExpertNormCAD
             BtnInspectImageTask.IsEnabled = BtnInspectDatabases.IsEnabled;
             BtnInspectVideos.IsEnabled = BtnInspectImageTask.IsEnabled;
             BtnInspectTables.IsEnabled = BtnInspectVideos.IsEnabled;
+            BtnExtractFrames.IsEnabled = BtnInspectTables.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
