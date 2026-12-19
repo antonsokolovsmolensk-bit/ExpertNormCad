@@ -19,6 +19,17 @@ string repoRoot = Directory.GetCurrentDirectory();
 if (!File.Exists(Path.Combine(repoRoot, "MainWindow.xaml.cs")))
     repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
 string mainWindowSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml.cs"));
+string buildWorkflowSource = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "windows-build.yml"));
+string photogrammetryEngineSource = File.ReadAllText(Path.Combine(repoRoot, "Engines", "PhotogrammetryEngine.cs"));
+Require(buildWorkflowSource.Contains("External COLMAP/OpenMVS runtimes remain outside publish-standard.", StringComparison.Ordinal) &&
+        !buildWorkflowSource.Contains("publish-standard/COLMAP", StringComparison.Ordinal) &&
+        !buildWorkflowSource.Contains("publish-standard/OpenMVS", StringComparison.Ordinal) &&
+        buildWorkflowSource.Contains("External photogrammetry engines must not be bundled", StringComparison.Ordinal),
+    "The main distribution workflow must exclude external COLMAP/OpenMVS runtimes and reject accidental bundling.");
+Require(photogrammetryEngineSource.Contains("ResolveColmapExecutable", StringComparison.Ordinal) &&
+        photogrammetryEngineSource.Contains("Path.Combine(directory, \"bin\", \"colmap.exe\")", StringComparison.Ordinal) &&
+        photogrammetryEngineSource.Contains("psi.ArgumentList.Add(\"/c\")", StringComparison.Ordinal),
+    "Photogrammetry must resolve an installed COLMAP CLI from its wrapper folder and support batch fallback.");
 string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml"));
 string diagnosticsUploadSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.Diagnostics.cs"));
 string fieldProcessingSource = File.ReadAllText(Path.Combine(repoRoot, "FieldProcessingWindow.xaml.cs"));
@@ -666,6 +677,27 @@ Require(parsedPose.RawValues["SolutionStatus"] == "FIX" &&
         parsedPose.RawValues["Accuracy"] == "0.02" &&
         parsedPosFile.SourceColumns.Count == 20,
     "posFile parser failed to preserve source fields beyond the interpreted camera pose.");
+Require(parsedPose.FS == "0" && parsedPose.GPSWeek == 2440 &&
+        parsedPose.ImgGPSTime == "123456.5" && parsedPose.IMUGPSTime == "123456.4" &&
+        parsedPose.RotationMatrix == "raw-matrix" && parsedPose.SolutionStatus == "FIX" &&
+        parsedPose.Accuracy == 0.02 && parsedPose.LatStd == 0.01 &&
+        parsedPose.LonStd == 0.01 && parsedPose.AltStd == 0.03 &&
+        parsedPose.PitchStd == 0.1 && parsedPose.RollStd == 0.1 && parsedPose.YawStd == 0.2,
+    "posFile parser did not expose the documented extended timing, quality and uncertainty fields as typed properties.");
+var misspelledPitchStd = FieldPosFileParser.Parse(
+    "ImgName,PithStd,RollStd,YawStd\nframe.jpg,0.12,0.13,0.14\n");
+Require(misspelledPitchStd.Records.Count == 1 &&
+        misspelledPitchStd.Records[0].PitchStd == 0.12 &&
+        misspelledPitchStd.Records[0].RollStd == 0.13 &&
+        misspelledPitchStd.Records[0].YawStd == 0.14,
+    "posFile parser did not accept the documented PithStd spelling.");
+var extendedOnlyPosFile = FieldPosFileParser.Parse(
+    "ImgName,Latitude,Longitude,Altitude,Roll,Pitch,Yaw,FS,GPSWeek,ImgGPSTime,IMUGPSTime,R_c^n,SolutionStatus,Accuracy,LatStd,LonStd,AltStd,PithStd,RollStd,YawStd\n" +
+    ",,,,,,,1,2440,123,122,matrix,FIX,0.02,0.01,0.01,0.03,0.1,0.1,0.2\n");
+Require(extendedOnlyPosFile.Records.Count == 1 &&
+        extendedOnlyPosFile.Records[0].SolutionStatus == "FIX" &&
+        !extendedOnlyPosFile.Warnings.Any(x => x.Contains("нет распознанных значений", StringComparison.Ordinal)),
+    "posFile parser incorrectly treated a row with only extended documented fields as unrecognized.");
 var reorderedPosFile = FieldPosFileParser.Parse(
     "Yaw;ImgName;Longitude;Latitude;Altitude;Roll;Pitch;SolutionStatus\n" +
     "90;frame_02.jpg;132.5;43.2;12.3;0;1;FLOAT\n");
