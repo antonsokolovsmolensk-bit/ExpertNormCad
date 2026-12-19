@@ -41,6 +41,8 @@ public static class Hce600ColmapGeoreference
                 .ToDictionary(g => g.Key, g => g.Count() == 1 ? g.Single() : null, StringComparer.OrdinalIgnoreCase);
 
             var imageMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var sourceNameCounts = sourceImages.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < sourceImages.Count; i++)
                 imageMap["hce_" + (i + 1).ToString("D5", CultureInfo.InvariantCulture)] = sourceImages[i];
 
@@ -50,7 +52,9 @@ public static class Hce600ColmapGeoreference
             {
                 string key = Path.GetFileNameWithoutExtension(camera.ImageName);
                 if (!imageMap.TryGetValue(key, out string? sourcePath)) continue;
-                if (!poseGroups.TryGetValue(Path.GetFileName(sourcePath), out var pose) || pose is null ||
+                string sourceName = Path.GetFileName(sourcePath);
+                if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1 ||
+                    !poseGroups.TryGetValue(sourceName, out var pose) || pose is null ||
                     !pose.Easting.HasValue || !pose.Northing.HasValue) continue;
                 pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value));
             }
@@ -116,6 +120,7 @@ public static class Hce600ColmapGeoreference
         }
         catch (Exception ex)
         {
+            try { if (File.Exists(outputPlyPath)) File.Delete(outputPlyPath); } catch { }
             return Fail("Ошибка геопривязки; исходное облако сохранено: " + ex.Message);
         }
 
