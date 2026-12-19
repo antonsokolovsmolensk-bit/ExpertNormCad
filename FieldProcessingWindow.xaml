@@ -92,8 +92,22 @@
                      Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155" Padding="10"/>
         </Grid>
         <Border Grid.Row="4" Background="#1C2638" CornerRadius="6" Padding="10" Margin="0,10,0,0">
-            <TextBlock TextWrapping="Wrap" Foreground="#FBBF24"
-                       Text="Инвентаризация читает имена и расширения. Манифест дополнительно читает содержимое каждого файла для SHA-256 и сохраняет отдельный JSON-отчёт в выбранное вами место. Исходные файлы не изменяются. Это ещё не разбор форматов, не связывание точек с фото и не запуск фотограмметрии. Следующие этапы — разбор LandStar, сопоставление Auto Photo, чтение ImageTask/posFile и отдельная обработка перспективного видео."/>
+            <StackPanel>
+                <TextBlock Text="3. ГОТОВЫЕ ПРОСТРАНСТВЕННЫЕ ПРОДУКТЫ ПРОЕКТА" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,6"/>
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="Имя набора:" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="TxtSpatialProductName" Text="Русский 3" Width="190" Padding="5,3" Margin="0,0,8,0"/>
+                    <Button x:Name="BtnAttachSpatialProduct" Content="Подключить готовый продукт к проекту…"
+                            Click="BtnAttachSpatialProduct_Click" Background="#0F766E" Foreground="White"
+                            Padding="12,7" BorderThickness="0" IsEnabled="{Binding IsEnabled, RelativeSource={RelativeSource Self}}"/>
+                </WrapPanel>
+                <ListBox x:Name="LstSpatialProducts" Height="66" Margin="0,7,0,0"
+                         Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"/>
+                <TextBlock x:Name="TxtSpatialProductStatus" Text="Готовые облака точек/поверхности пока не подключены. Подключение не запускает реконструкцию."
+                           Foreground="#FBBF24" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Инвентаризация и подключение продукта не меняют исходные фото/треки. Новый продукт добавляется выключенным; его включение для камеральной обработки и аудита будет отдельным действием."
+                           Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
         </Border>
     </Grid>
 </Window>

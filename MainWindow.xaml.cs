@@ -5736,7 +5736,26 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             if (tag == "FieldProcessing")
             {
-                var fieldWindow = new FieldProcessingWindow { Owner = this };
+                var fieldWindow = new FieldProcessingWindow(_project, () =>
+                {
+                    RefreshAllViews();
+                    if (!string.IsNullOrWhiteSpace(_currentProjectFilePath))
+                    {
+                        try
+                        {
+                            AppSettingsManager.SaveProjectToFile(_currentProjectFilePath, _project);
+                            TxtStatus.Text = "Пространственный продукт подключён и сохранён в активном проекте.";
+                        }
+                        catch (Exception ex)
+                        {
+                            TxtStatus.Text = "Продукт подключён в текущем сеансе, но автосохранение проекта не удалось: " + ex.Message;
+                        }
+                    }
+                    else
+                    {
+                        TxtStatus.Text = "Продукт подключён в текущем сеансе. Сохраните проект (.encproj), чтобы сохранить подключение.";
+                    }
+                }) { Owner = this };
                 fieldWindow.Show();
                 HighlightWorkflowStep(tag);
                 SetNextStep("В отдельном окне «Полевая обработка» выберите корневую папку выгрузки LandStar/i30VR и выполните предварительную инвентаризацию.");

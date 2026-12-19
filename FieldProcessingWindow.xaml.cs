@@ -22,10 +22,105 @@ namespace ExpertNormCAD
         private CancellationTokenSource? _copyCancellation;
         private PortableDeviceContentInventory? _lastMtpInventory;
         private CancellationTokenSource? _frameCancellation;
+        private readonly UnifiedProjectModel? _project;
+        private readonly Action? _projectUpdated;
 
-        public FieldProcessingWindow()
+        public FieldProcessingWindow(UnifiedProjectModel? project = null, Action? projectUpdated = null)
         {
             InitializeComponent();
+            _project = project;
+            _projectUpdated = projectUpdated;
+            RefreshSpatialProducts();
+        }
+
+
+        private void RefreshSpatialProducts()
+        {
+            if (LstSpatialProducts == null) return;
+            var products = _project?.SpatialScene?.GeometryProducts ?? new List<SpatialGeometryProduct>();
+            LstSpatialProducts.ItemsSource = products.Select(p =>
+                $"{p.DisplayName} | {p.ProductKind} | {p.GeometryStatus} | {(p.IsIncluded ? "Включён" : "Выключен")}").ToList();
+            if (TxtSpatialProductStatus != null)
+                TxtSpatialProductStatus.Text = products.Count == 0
+                    ? "Готовые облака точек/поверхности пока не подключены."
+                    : $"В проекте зарегистрировано продуктов: {products.Count}. Новые продукты по умолчанию выключены.";
+        }
+
+        private void BtnAttachSpatialProduct_Click(object sender, RoutedEventArgs e)
+        {
+            if (_project == null)
+            {
+                MessageBox.Show("Окно открыто без активного проекта. Подключение продукта недоступно.",
+                    "Пространственный продукт", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+            {
+                MessageBox.Show("Сначала выберите корневую папку копии LandStar, чтобы сохранить происхождение продукта.",
+                    "Пространственный продукт", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var dlg = new OpenFileDialog
+            {
+                Title = "Выберите уже построенный пространственный продукт",
+                Filter = "Пространственные продукты|*.ply;*.las;*.laz;*.pcd;*.xyz;*.e57;*.obj;*.tif;*.tiff|Облака точек|*.ply;*.las;*.laz;*.pcd;*.xyz;*.e57|Сетка / поверхность|*.obj;*.tif;*.tiff|Все файлы|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            string setName = string.IsNullOrWhiteSpace(TxtSpatialProductName.Text)
+                ? Path.GetFileName(_selectedRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                : TxtSpatialProductName.Text.Trim();
+            string extension = Path.GetExtension(dlg.FileName).ToLowerInvariant();
+            string productKind = extension switch
+            {
+                ".ply" or ".las" or ".laz" or ".pcd" or ".xyz" or ".e57" => "PointCloud",
+                ".obj" => "Mesh",
+                ".tif" or ".tiff" => "RasterSurfaceOrOrthophoto",
+                _ => "SpatialFile"
+            };
+
+            try
+            {
+                string root = Path.GetFullPath(_selectedRoot);
+                string sourceId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant()))).Substring(0, 32);
+                var source = _project.SpatialScene.Sources.FirstOrDefault(x => x.Id == sourceId);
+                if (source == null)
+                {
+                    source = new SpatialSourceRecord
+                    {
+                        Id = sourceId,
+                        SourceKind = "LandStarProject",
+                        DisplayName = setName,
+                        OriginalPath = root,
+                        ImportAdapter = "FieldProcessingWindow",
+                        ImportStatus = "Discovered",
+                        IsIncluded = false,
+                        Notes = "Root folder selected by user; source files remain read-only."
+                    };
+                    _project.SpatialScene.Sources.Add(source);
+                }
+
+                string productName = $"{setName} — {Path.GetFileNameWithoutExtension(dlg.FileName)}";
+                var attached = SpatialGeometryProductAttachmentEngine.Attach(
+                    _project, dlg.FileName, productName, productKind,
+                    new[] { source.Id }, _project.SpatialScene.ProjectCoordinateSystem,
+                    string.Empty, notes: "Explicitly attached by user from Field Processing window.");
+
+                RefreshSpatialProducts();
+                _projectUpdated?.Invoke();
+                TxtSpatialProductStatus.Text = attached.Added
+                    ? $"Подключён: {attached.Product.DisplayName}. SHA-256 проверен; статус Preview; продукт выключен."
+                    : $"Этот файл уже подключён: {attached.Product.DisplayName}. Дубликат не создан.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Не удалось подключить пространственный продукт:\n" + ex.Message,
+                    "Пространственный продукт", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private async void BtnDiscoverMtp_Click(object sender, RoutedEventArgs e)
