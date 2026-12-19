@@ -731,7 +731,7 @@ Console.WriteLine("PASS: field export snapshot cancellation is cooperative and l
 // Generic LandStar/posFile_NE delimited table reader: preserve all raw columns, duplicate headers,
 // quoted delimiters, sparse rows, extra cells and physical source line numbers.
 var landStarTableFixture = "\nPoint ID;Code;Easting;Northing;Height;Point ID\n" +
-    "P-001;\\"EDGE;CURB\\";360001.25;1400001.5;12.75;source-id-1\n" +
+    "P-001;\"EDGE;CURB\";360001.25;1400001.5;12.75;source-id-1\n" +
     "P-002;WALL;360002.0;1400002.0;13.0;source-id-2\n" +
     "P-003;SPOT\n";
 var landStarTable = FieldDelimitedTableParser.Parse(landStarTableFixture);
