@@ -245,6 +245,7 @@ namespace ExpertNormCAD
             _selectedRoot = dialog.FolderName;
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+            BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
             BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
             BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
             TxtInventory.Clear();
@@ -258,6 +259,7 @@ namespace ExpertNormCAD
 
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
@@ -276,6 +278,76 @@ namespace ExpertNormCAD
             {
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
+        private async void BtnInspectDatabases_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                return;
+
+            _isAnalyzing = true;
+            BtnAnalyze.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
+            BtnManifest.IsEnabled = false;
+            BtnCopyAll.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            TxtScanStatus.Text = "Ищу SQLite-базы в выбранной выгрузке и читаю только схему таблиц…";
+            try
+            {
+                var inspection = await Task.Run(() => FieldDatabaseInspector.InspectFolder(_selectedRoot));
+                var report = new StringBuilder();
+                report.AppendLine("READ-ONLY ИССЛЕДОВАНИЕ БАЗ ПОЛЕВОГО ПРОЕКТА");
+                report.AppendLine($"Папка: {inspection.RootDirectory}");
+                report.AppendLine($"Открыто SQLite-баз: {inspection.OpenedDatabases:N0}");
+                report.AppendLine($"Таблиц: {inspection.TotalTables:N0}; представлений: {inspection.TotalViews:N0}");
+                report.AppendLine($"Ошибок обхода: {inspection.Warnings.Count:N0}");
+                report.AppendLine();
+
+                if (inspection.Files.Count == 0)
+                    report.AppendLine("Файлы с SQLite-сигнатурой или типичными расширениями БД не найдены.");
+
+                foreach (var file in inspection.Files)
+                {
+                    report.AppendLine($"{(file.LooksLikeDatabase ? "[SQLITE]" : "[КАНДИДАТ]")} {file.RelativePath} — {file.FileSizeBytes:N0} байт");
+                    if (!string.IsNullOrWhiteSpace(file.Error))
+                        report.AppendLine("    " + file.Error);
+                    foreach (var table in file.Tables)
+                    {
+                        report.AppendLine($"    {table.ObjectType}: {table.Name}");
+                        foreach (var column in table.Columns)
+                        {
+                            string flags = column.PrimaryKeyOrder > 0 ? $" PK#{column.PrimaryKeyOrder}" : string.Empty;
+                            if (column.NotNull) flags += " NOT NULL";
+                            if (!string.IsNullOrWhiteSpace(column.DefaultValue)) flags += " DEFAULT=" + column.DefaultValue;
+                            report.AppendLine($"        {column.Name} : {column.DeclaredType}{flags}");
+                        }
+                    }
+                }
+                if (inspection.Warnings.Count > 0)
+                {
+                    report.AppendLine();
+                    report.AppendLine("ПРЕДУПРЕЖДЕНИЯ:");
+                    foreach (string warning in inspection.Warnings)
+                        report.AppendLine(warning);
+                }
+
+                TxtInventory.Text = report.ToString();
+                TxtScanStatus.Text = "Исследование завершено. Базы открывались только для чтения; строки таблиц и BLOB-файлы не загружались.";
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Не удалось исследовать базы полевого проекта: " + ex.Message;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -300,6 +372,7 @@ namespace ExpertNormCAD
 
             _isAnalyzing = true;
             BtnAnalyze.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
@@ -325,6 +398,7 @@ namespace ExpertNormCAD
             {
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
@@ -359,6 +433,7 @@ namespace ExpertNormCAD
             _isAnalyzing = true;
             _copyCancellation = new CancellationTokenSource();
             BtnAnalyze.IsEnabled = false;
+            BtnInspectDatabases.IsEnabled = false;
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnCancelCopy.IsEnabled = true;
@@ -398,6 +473,7 @@ namespace ExpertNormCAD
                 BtnCancelCopy.IsEnabled = false;
                 _isAnalyzing = false;
                 BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnInspectDatabases.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
                 BtnChooseFolder.IsEnabled = true;
