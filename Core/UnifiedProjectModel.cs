@@ -532,4 +532,110 @@ namespace ExpertNormCAD.Core
         public string Notes { get; set; } = string.Empty;
     }
 
+    /// <summary>
+    /// Validates scene referential integrity and prevents an unadjusted preview from being
+    /// represented as a verified georeferenced product.
+    /// </summary>
+    public static class SpatialSceneValidator
+    {
+        public static List<string> Validate(SpatialReconstructionScene? scene)
+        {
+            var errors = new List<string>();
+            if (scene is null)
+            {
+                errors.Add("Spatial scene is missing.");
+                return errors;
+            }
+
+            var sources = scene.Sources ?? new List<SpatialSourceRecord>();
+            var observations = scene.PointObservations ?? new List<SpatialPointObservation>();
+            var controls = scene.ControlPoints ?? new List<SpatialControlPoint>();
+            var registrations = scene.Registrations ?? new List<SpatialRegistrationRecord>();
+            var products = scene.GeometryProducts ?? new List<SpatialGeometryProduct>();
+            var sourceIds = new HashSet<string>(sources.Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id), StringComparer.Ordinal);
+            var controlIds = new HashSet<string>(controls.Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id), StringComparer.Ordinal);
+            var registrationIds = new HashSet<string>(registrations.Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id), StringComparer.Ordinal);
+
+            if (sources.Any(x => x.IsIncluded && string.IsNullOrWhiteSpace(x.CoordinateSystem)))
+                errors.Add("An included source has no declared coordinate system.");
+            if (sources.Any(x => x.IsIncluded && string.IsNullOrWhiteSpace(x.VerticalDatum)))
+                errors.Add("An included source has no declared vertical datum.");
+
+            foreach (var observation in observations)
+            {
+                if (!sourceIds.Contains(observation.SourceId))
+                    errors.Add($"Point observation '{observation.PointId}' references an unknown source.");
+                if (!double.IsFinite(observation.Easting) || !double.IsFinite(observation.Northing) ||
+                    (observation.Height.HasValue && !double.IsFinite(observation.Height.Value)))
+                    errors.Add($"Point observation '{observation.PointId}' contains non-finite coordinates.");
+                if (!string.IsNullOrWhiteSpace(observation.LowerCameraMediaSourceId) &&
+                    !sourceIds.Contains(observation.LowerCameraMediaSourceId))
+                    errors.Add($"Point observation '{observation.PointId}' references an unknown lower-camera media source.");
+                if (!string.IsNullOrWhiteSpace(observation.FrontCameraMediaSourceId) &&
+                    !sourceIds.Contains(observation.FrontCameraMediaSourceId))
+                    errors.Add($"Point observation '{observation.PointId}' references an unknown front-camera media source.");
+                if (string.Equals(observation.MediaLinkStatus, "Verified", StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrWhiteSpace(observation.LowerCameraMediaSourceId) ||
+                     string.IsNullOrWhiteSpace(observation.FrontCameraMediaSourceId)))
+                    errors.Add($"Point observation '{observation.PointId}' is marked as media-verified without both camera images.");
+            }
+
+            foreach (var point in controls)
+            {
+                if (point.UseForAdjustment && point.UseAsIndependentCheck)
+                    errors.Add($"Control point '{point.PointName}' cannot be both an adjustment point and an independent check point.");
+                if (!double.IsFinite(point.Easting) || !double.IsFinite(point.Northing) || !double.IsFinite(point.Height))
+                    errors.Add($"Control point '{point.PointName}' contains non-finite coordinates.");
+                if (point.UseForAdjustment || point.UseAsIndependentCheck)
+                {
+                    if (string.IsNullOrWhiteSpace(point.CoordinateSystem))
+                        errors.Add($"Control point '{point.PointName}' has no coordinate system.");
+                    if (string.IsNullOrWhiteSpace(point.VerticalDatum))
+                        errors.Add($"Control point '{point.PointName}' has no vertical datum.");
+                }
+            }
+
+            foreach (var registration in registrations)
+            {
+                if (!string.Equals(registration.Status, "Verified", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (registration.SourceIds.Count == 0 || registration.AdjustmentPointIds.Count == 0 ||
+                    registration.IndependentCheckPointIds.Count == 0)
+                    errors.Add($"Verified registration '{registration.Id}' must reference sources, adjustment points and independent check points.");
+                if (registration.AdjustmentPointIds.Intersect(registration.IndependentCheckPointIds, StringComparer.Ordinal).Any())
+                    errors.Add($"Verified registration '{registration.Id}' reuses an adjustment point as an independent check point.");
+                if (registration.AdjustmentPointIds.Any(id => !controlIds.Contains(id)) ||
+                    registration.IndependentCheckPointIds.Any(id => !controlIds.Contains(id)))
+                    errors.Add($"Verified registration '{registration.Id}' references an unknown control/check point.");
+                if (registration.SourceIds.Any(id => !sourceIds.Contains(id)))
+                    errors.Add($"Verified registration '{registration.Id}' references an unknown source.");
+                if (string.IsNullOrWhiteSpace(registration.CoordinateSystem) ||
+                    string.IsNullOrWhiteSpace(registration.VerticalDatum))
+                    errors.Add($"Verified registration '{registration.Id}' has no coordinate system or vertical datum.");
+                var rms = new[] { registration.RmsE, registration.RmsN, registration.RmsZ };
+                if (rms.Any(x => !x.HasValue || !double.IsFinite(x.Value) || x.Value < 0))
+                    errors.Add($"Verified registration '{registration.Id}' has incomplete or invalid RMS values.");
+            }
+
+            foreach (var product in products)
+            {
+                if (product.SourceIds.Any(id => !sourceIds.Contains(id)))
+                    errors.Add($"Geometry product '{product.DisplayName}' references an unknown source.");
+                if (string.Equals(product.GeometryStatus, "Georeferenced", StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrWhiteSpace(product.RegistrationId) ||
+                     !registrations.Any(r => r.Id == product.RegistrationId &&
+                         string.Equals(r.Status, "Verified", StringComparison.OrdinalIgnoreCase))))
+                    errors.Add($"Geometry product '{product.DisplayName}' is marked georeferenced without a verified registration.");
+                if (!string.IsNullOrWhiteSpace(product.RegistrationId) && !registrationIds.Contains(product.RegistrationId))
+                    errors.Add($"Geometry product '{product.DisplayName}' references an unknown registration.");
+            }
+
+            if (string.Equals(scene.RegistrationStatus, "Verified", StringComparison.OrdinalIgnoreCase) &&
+                !registrations.Any(x => string.Equals(x.Status, "Verified", StringComparison.OrdinalIgnoreCase)))
+                errors.Add("The scene is marked verified but has no verified registration record.");
+
+            return errors;
+        }
+    }
+
 }
