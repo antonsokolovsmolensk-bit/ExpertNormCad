@@ -30,6 +30,12 @@ Require(photogrammetryEngineSource.Contains("ResolveColmapExecutable", StringCom
         photogrammetryEngineSource.Contains("Path.Combine(directory, \"bin\", \"colmap.exe\")", StringComparison.Ordinal) &&
         photogrammetryEngineSource.Contains("psi.ArgumentList.Add(\"/c\")", StringComparison.Ordinal),
     "Photogrammetry must resolve an installed COLMAP CLI from its wrapper folder and support batch fallback.");
+string groundPhotogrammetrySource = File.ReadAllText(Path.Combine(repoRoot, "Engines", "GroundMediaEngine.Photogrammetry.cs"));
+Require(groundPhotogrammetrySource.Contains("ResolveGroundColmapExecutable", StringComparison.Ordinal) &&
+        groundPhotogrammetrySource.Contains("GroundColmapProcessSupervisor.BeginOperation()", StringComparison.Ordinal) &&
+        groundPhotogrammetrySource.Contains("psi.ArgumentList.Add(\"/c\")", StringComparison.Ordinal) &&
+        groundPhotogrammetrySource.Contains("GroundColmapProcessSupervisor.Register(proc)", StringComparison.Ordinal),
+    "The legacy sparse GoPro runner must use the installed COLMAP wrapper, shared operation gate and child-process supervisor.");
 var heavyOperationLease = GroundColmapProcessSupervisor.BeginOperation();
 heavyOperationLease.Dispose();
 heavyOperationLease.Dispose();
