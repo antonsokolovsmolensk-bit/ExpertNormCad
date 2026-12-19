@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.Json;
 
 namespace ExpertNormCAD.Engines
 {
@@ -30,6 +31,92 @@ namespace ExpertNormCAD.Engines
     /// <summary>Read-only discovery and copy. No files are deleted or changed on connected devices.</summary>
     public static class PrinCeDeviceImportEngine
     {
+        // Populated only by the user's explicit device scan/import action. Diagnostics never
+        // starts a scan and never reads connected media.
+        private static readonly object DiagnosticsSync = new();
+        private static DateTimeOffset? _lastScanUtc;
+        private static int _lastReceiverRootCount, _lastLandStarRootCount, _lastCandidateFiles, _lastWarningCount;
+        private static long _lastCandidateBytes;
+        private static DateTimeOffset? _lastImportUtc;
+        private static int _lastCopied, _lastUnchanged, _lastImportErrors, _lastImportedSources;
+        private static long _lastCopiedBytes;
+
+        public static string CreateDiagnosticsSnapshotJson()
+        {
+            Dictionary<string, object?> scan;
+            Dictionary<string, object?> import;
+            lock (DiagnosticsSync)
+            {
+                scan = new Dictionary<string, object?>
+                {
+                    ["status"] = _lastScanUtc.HasValue ? "completed" : "not_run_in_this_session",
+                    ["completed_utc"] = _lastScanUtc?.ToString("O"),
+                    ["receiver_storage_roots"] = _lastReceiverRootCount,
+                    ["landstar_project_roots"] = _lastLandStarRootCount,
+                    ["candidate_files"] = _lastCandidateFiles,
+                    ["candidate_bytes"] = _lastCandidateBytes,
+                    ["warning_count"] = _lastWarningCount
+                };
+                import = new Dictionary<string, object?>
+                {
+                    ["status"] = _lastImportUtc.HasValue ? "completed" : "not_run_in_this_session",
+                    ["completed_utc"] = _lastImportUtc?.ToString("O"),
+                    ["copied_files"] = _lastCopied,
+                    ["unchanged_files"] = _lastUnchanged,
+                    ["copied_bytes"] = _lastCopiedBytes,
+                    ["error_count"] = _lastImportErrors,
+                    ["project_sources_added"] = _lastImportedSources
+                };
+            }
+
+            var snapshot = new
+            {
+                schema = "ExpertNormCAD.EquipmentIntegrationDiagnostics",
+                schema_version = 1,
+                generated_utc = DateTimeOffset.UtcNow.ToString("O"),
+                collection_policy = "No new device scan is started during diagnostics. Only counters from explicit user-initiated scan/import actions in this application session are included. No device paths, serial numbers, point coordinates, filenames, or original media are included.",
+                implementation = new
+                {
+                    prince_i30vr_usb_mass_storage = "partial_file_discovery_and_copy",
+                    prince_i30vr_wifi_ftp = "not_implemented",
+                    hce600_android_mtp_wpd = "not_implemented",
+                    landstar_point_database_parser = "not_implemented_pending_real_export",
+                    landstar_point_auto_photo_pairing = "not_implemented_pending_real_export",
+                    landstar_video_image_task_parser = "not_implemented",
+                    landstar_model_capture_parser = "not_implemented",
+                    project_reopen_index_restore = "not_verified_for_device_imports"
+                },
+                last_scan = scan,
+                last_import = import
+            };
+            return JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+        }
+
+        private static void RecordScanDiagnostics(PrinCeDeviceScanResult result)
+        {
+            lock (DiagnosticsSync)
+            {
+                _lastScanUtc = DateTimeOffset.UtcNow;
+                _lastReceiverRootCount = result.ReceiverRoots.Count;
+                _lastLandStarRootCount = result.LandStarProjectRoots.Count;
+                _lastCandidateFiles = result.CandidateFiles;
+                _lastCandidateBytes = result.CandidateBytes;
+                _lastWarningCount = result.Warnings.Count;
+            }
+        }
+
+        private static void RecordImportDiagnostics(PrinCeDeviceImportResult result)
+        {
+            lock (DiagnosticsSync)
+            {
+                _lastImportUtc = DateTimeOffset.UtcNow;
+                _lastCopied = result.Copied;
+                _lastUnchanged = result.Unchanged;
+                _lastCopiedBytes = result.CopiedBytes;
+                _lastImportErrors = result.Errors.Count;
+                _lastImportedSources = result.Sources.Count;
+            }
+        }
         private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".mp4", ".mov", ".avi",
           ".hcn", ".obs", ".nav", ".pos", ".dat", ".jps", ".ubx", ".rinex", ".txt",
@@ -71,6 +158,7 @@ namespace ExpertNormCAD.Engines
                 result.Warnings.Add("i30VR не обнаружен как USB-накопитель. Проверьте кабель, включение прибора и режим USB.");
             if (result.LandStarProjectRoots.Count == 0)
                 result.Warnings.Add("LandStar/CHCNAV Projects не обнаружен на дисках. Android MTP не имеет буквы диска и требует отдельного доступа Windows Portable Devices.");
+            RecordScanDiagnostics(result);
             return result;
         }
 
@@ -152,6 +240,7 @@ namespace ExpertNormCAD.Engines
                 { result.Errors.Add(item.File + ": " + ex.Message); }
                 progress?.Report((++done, files.Count, item.File));
             }
+            RecordImportDiagnostics(result);
             return result;
         }
 
