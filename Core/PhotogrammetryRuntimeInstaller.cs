@@ -56,7 +56,12 @@ public static class PhotogrammetryRuntimeInstaller
         AppSettingsManager.Current.PhotogrammetryExePath = colmapBat;
         AppSettingsManager.Current.OpenMvsBinDirectory = bin;
         AppSettingsManager.Save();
-        progress?.Report("COLMAP и OpenMVS проверены. Пути сохранены в настройках ExpertNormCAD.");
+        var persisted = AppSettingsManager.Load();
+        if (!string.Equals(persisted.PhotogrammetryExePath, colmapBat, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(persisted.OpenMvsBinDirectory, bin, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Движки установлены, но ExpertNormCAD не смог сохранить их пути в app_settings.json. " +
+                "Проверьте право записи в папку приложения. Установленные файлы сохранены и повторно загружать их не потребуется.");
+        progress?.Report("COLMAP и OpenMVS проверены. Пути сохранены и повторно прочитаны из настроек ExpertNormCAD.");
         return new InstallResult(colmapBat, bin, root);
     }
 
