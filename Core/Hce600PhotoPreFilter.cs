@@ -28,7 +28,7 @@ public static class Hce600PhotoPreFilter
         Action<string>? progress = null)
     {
         if (imagePaths is null) throw new ArgumentNullException(nameof(imagePaths));
-        var result = new Hce600PhotoPreFilterResult();
+        var result = new Hce600PhotoPreFilterResult { InputCount = imagePaths.Count };
         result.SelectedImages.AddRange(imagePaths);
 
         string posePath = Path.Combine(taskDirectory, "posFile_NE.txt");
@@ -61,10 +61,14 @@ public static class Hce600PhotoPreFilter
         FieldPosNeFileRecord? lastKeptPose = null;
         ulong? lastKeptHash = null;
         int examinedCandidates = 0;
+        int processedImages = 0;
 
         foreach (string imagePath in imagePaths)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            processedImages++;
+            if (processedImages % 250 == 0)
+                progress?.Invoke($"просмотрено {processedImages}/{imagePaths.Count}; исключено {result.ExcludedImages.Count}");
             string fileName = Path.GetFileName(imagePath);
             if (!poseGroups.TryGetValue(fileName, out var pose) || pose is null ||
                 !pose.Easting.HasValue || !pose.Northing.HasValue)
