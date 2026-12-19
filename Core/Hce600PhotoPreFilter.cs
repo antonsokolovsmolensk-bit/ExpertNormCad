@@ -84,7 +84,7 @@ public static class Hce600PhotoPreFilter
                 continue;
             }
 
-            double? distance = lastKeptPose?.Easting.HasValue == true && lastKeptPose?.Northing.HasValue == true
+            double? distance = lastKeptPose is not null && lastKeptPose.Easting.HasValue && lastKeptPose.Northing.HasValue
                 ? Math.Sqrt(Math.Pow(pose.Easting.Value - lastKeptPose.Easting!.Value, 2) +
                             Math.Pow(pose.Northing.Value - lastKeptPose.Northing!.Value, 2))
                 : null;
@@ -175,7 +175,7 @@ public static class Hce600PhotoPreFilter
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var csv = new StringBuilder();
-        csv.AppendLine("ImagePath,Decision,Reason,DistanceToComparedCamera_m,ComparedTo");
+        csv.AppendLine("ImagePath,Decision,Reason,DistanceToComparedCamera_EN_units,ComparedTo");
         foreach (string image in images)
         {
             var decision = decisions is not null && decisions.TryGetValue(image, out var d)
