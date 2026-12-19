@@ -822,3 +822,51 @@ finally
         Directory.Delete(dbInspectTemp, recursive: true);
 }
 Console.WriteLine("PASS: read-only field database inspector detects unknown-extension SQLite files and preserves LandStar-style schema metadata.");
+
+
+// i30VR USB Mass Storage export must copy unknown file extensions as well as GNSS files,
+// preserve source files and never overwrite a previously imported different version.
+string receiverImportTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_ReceiverImportTest_" + Guid.NewGuid().ToString("N"));
+string receiverRoot = Path.Combine(receiverImportTemp, "repo_TEST");
+string receiverData = Path.Combine(receiverRoot, "record_1", "20261219", "hcn");
+string receiverDestination = Path.Combine(receiverImportTemp, "project-data");
+Directory.CreateDirectory(receiverData);
+string unknownReceiverFile = Path.Combine(receiverData, "opaque-device-payload.qxyz");
+string rinexReceiverFile = Path.Combine(receiverData, "station.obs");
+File.WriteAllText(unknownReceiverFile, "unknown binary payload placeholder");
+File.WriteAllText(rinexReceiverFile, "RINEX observation placeholder");
+try
+{
+    var receiverScan = new PrinCeDeviceScanResult();
+    receiverScan.ReceiverRoots.Add(receiverRoot);
+
+    var firstImport = await PrinCeDeviceImportEngine.CopyAsync(receiverScan, receiverDestination);
+    string importedUnknown = Path.Combine(receiverDestination, "PrinCe_i30VR", "repo_TEST",
+        "record_1", "20261219", "hcn", "opaque-device-payload.qxyz");
+    string importedRinex = Path.Combine(receiverDestination, "PrinCe_i30VR", "repo_TEST",
+        "record_1", "20261219", "hcn", "station.obs");
+    Require(firstImport.Copied == 2 && firstImport.Errors.Count == 0 &&
+            File.ReadAllText(importedUnknown) == "unknown binary payload placeholder" &&
+            File.ReadAllText(importedRinex) == "RINEX observation placeholder",
+        "i30VR USB importer did not preserve all extensions and relative directory structure.");
+
+    var secondImport = await PrinCeDeviceImportEngine.CopyAsync(receiverScan, receiverDestination);
+    Require(secondImport.Unchanged == 2 && secondImport.Copied == 0,
+        "i30VR USB importer did not detect already imported identical files.");
+
+    File.WriteAllText(unknownReceiverFile, "newer unknown device payload");
+    var thirdImport = await PrinCeDeviceImportEngine.CopyAsync(receiverScan, receiverDestination);
+    string[] importedVersions = Directory.GetFiles(Path.GetDirectoryName(importedUnknown)!,
+        "opaque-device-payload.source-*.qxyz");
+    Require(thirdImport.Copied == 1 && thirdImport.Unchanged == 1 &&
+            File.ReadAllText(importedUnknown) == "unknown binary payload placeholder" &&
+            importedVersions.Length == 1 &&
+            File.ReadAllText(importedVersions[0]) == "newer unknown device payload",
+        "i30VR USB importer overwrote an older version instead of preserving both source versions.");
+}
+finally
+{
+    if (Directory.Exists(receiverImportTemp))
+        Directory.Delete(receiverImportTemp, recursive: true);
+}
+Console.WriteLine("PASS: i30VR USB import copies every extension, preserves source versions and resumes without overwriting conflicts.");
