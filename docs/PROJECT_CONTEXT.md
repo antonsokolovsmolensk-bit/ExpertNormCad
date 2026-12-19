@@ -5433,3 +5433,49 @@ uploads/20261220_020024_0993184e/.
 8. Сохранить внешние COLMAP/OpenMVS и CI gate, запрещающий их включение в release ZIP.
 
 **Срочность:** владелец обозначил ограниченное окно около одного часа для подготовки запуска в ночь 20.12.2026. Приоритет — быстро довести до запускаемый минимальный реальный блок и не обещать весь цикл, если он ещё не реализован/проверен. В первую очередь нужны диагностика, ingest, очередь/лимиты и видимый статус обработки.
+
+
+### Углублённый разбор ZIP и фактической структуры HCE600 (20.12.2026, 02:10 local)
+
+Внутренние файлы свежего ZIP успешно извлечены и прочитаны после проверки центрального каталога ZIP. Это уже не только перечень имён:
+
+**Окружение владельца, подтверждённое диагностикой:**
+- Приложение 1.10.15.0, Windows 10 build 19045, .NET 10.0.16, x64.
+- В диагностике указано 12 ядер CPU. RAM, модель CPU, GPU/VRAM и свободное место не переданы. Пиковые 77 МБ — это память процесса приложения в короткой сессии диагностики, не объём RAM ПК.
+- Корень фактической выгрузки в ModelCapture: E:\\владивосток\\контроллер_HCE600\\русский3.
+- Два ModelCapture scan прошли последовательно; оба зафиксировали одинаковый результат: 9 405 файлов, 9 270 изображений, 3 317 475 908 байт, 26 ImageTask, 0 ошибок обхода, 0 пропущенных reparse-point каталогов. 25 задач имеют изображения, Задача26 — 0 изображений и только служебные sidecar.
+- Все 26 задач имеют раздельную структуру каталогов и повторяющиеся имена IMG0000.jpg и т. п. Поэтому уникальный ключ кадра — Task ID/относительный путь + image name; один только basename IMG0000.jpg глобально неоднозначен.
+- В каждой задаче обнаружены camera.txt, posFile.txt, posFile_NE.txt, precisionCoefficient.txt и task_info.txt. Camera SN 4111344; кадр 1600×1200; camera intrinsic fx=1565.1, fy=1565.1, px=777.3, py=603.0; distortion k1=-0.0472270, k2=0.2573310, p1=-0.0012720, p2=0.0010820, k3=-0.4776070; SensorSize=4.8, FocalLength=4.69541. Эти параметры нужно хранить как camera calibration source, не подменять универсальной камерой.
+- Реальный posFile.txt имеет заголовок ##ImgName,Lat,Lon,Alt,Roll,Pitch,Yaw, но строки содержат 29 полей: 7 базовых + FS, GPSWeek, ImgGPSTime, IMUGPSTime, 9 элементов R_c^n, SolutionStatus, Accuracy, LatStd, LonStd, AltStd, PitchStd, RollStd, YawStd и timestamp. Ранее существующий FieldPosFileParser ожидал полные имена Latitude/Longitude/Altitude и значения только по заголовку; следовательно, он не интерпретировал реальный сокращённый заголовок и хвостовые значения, хотя сохранял часть raw extras. Это подтверждённый дефект, найденный по реальным байтам/preview, а не предположение.
+- Реальный posFile_NE.txt имеет заголовок ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw и аналогичный pose-tail. Эти N/E/Elevation — отдельный локальный контекст, не WGS84 Lat/Lon/Alt. Не подменять одно другим и не назначать CRS только по величине чисел.
+- task_info.json содержит mBaseId, mCorsShiftId, mFid, mName, mTaskCreateTime, mTaskWorkMode=MODELLING, mVrtkComputeWay=LOCAL_COMPUTE и флаги качества. В просмотренных задачах наблюдаются как минимум два сочетания: Задачи1–2 используют mBaseId=14625 / mCorsShiftId=2; более поздние задачи используют mBaseId=17725 / mCorsShiftId=3. При импорте нужно сохранить эти ключи на уровне каждой задачи и не объединять координаты разных shift profiles без явного преобразования.
+- precisionCoefficient.txt содержит три значения, например 1.352,0.018,0.024. Семантика/единицы этих коэффициентов в данном экспорте не подтверждены; сохранять исходную строку и не переименовывать числа в sigma/метры без доказательства.
+- FieldExportManifest.json: 9 405 записей, Errors=0; расширения: JPG 9 270, TXT 127, DB 2, AVR 1, JSON 1, CRD 1, MGDB 1, TEMP 1, RW5 1. Категории: фотографии 9 270, координаты/ориентация камер 75, базы/проекты LandStar 55, прочее 5.
+- Крупные корневые файлы: русский3.db 27 081 728 байт; русский3.rw5 20 345 414; average-result.avr 19 852 523; projectlog.txt 16 713 101; FieldExportManifest.json 4 154 740. У manifest ошибок 0. Содержимое SQLite/AVR/CRD/MGDB/RW5 ещё не импортировано в граф проекта; для SQLite сначала выполнить read-only schema inspection, затем bounded row sampling.
+- ProjectSidecars=0 в ModelCapture не означает отсутствие sidecar: они обнаружены внутри каждого Task. Корневые и task-level источники нужно различать.
+
+**Реальное состояние интеграции по equipment-integration.json:**
+- HCE600 Android MTP/WPD: реализованы read-only device discovery, inventory дерева и потоковый экспорт файлов с проверкой размера и SHA-256 manifest.
+- LandStar point database parser: NOT IMPLEMENTED pending real export.
+- LandStar point auto-photo pairing: NOT IMPLEMENTED pending real export.
+- LandStar video/ImageTask parser: есть sidecar inspection и точный аудит image names; последовательное извлечение видео-кадров и SfM не реализованы.
+- LandStar ModelCapture parser: NOT IMPLEMENTED.
+- Project reopen/index restore для device imports: NOT VERIFIED.
+- В сессии диагностики last_scan=not_run_in_this_session и last_import=not_run_in_this_session; найдено 0 корней при сканировании, скопировано 0 файлов, project_sources_added=0. Следовательно, 3.32 GB пока только проинвентаризированы в диагностике; приложение не копировало и не подключало эти 9 405 файлов в проект.
+- Автоматическая фотограмметрическая подборка в диагностике содержит только старый GoPro ortho PNG+PGW (183 489 байт). Все 9 270 исходных фото не были вложены в диагностический пакет. Для обработки полного набора нужен реальный read-only MTP import из HCE600 в проектную папку, а не чтение диагностики как замены оригиналам.
+
+**Подтверждённые пробелы UI и движка:**
+- FieldProcessingWindow имеет кнопки «Проверить ImageTask / posFile…» и «Паспорт ModelCapture для сшивки…». Вторая создаёт инвентаризационный JSON и прямо сообщает, что это не запуск COLMAP и не реконструкция.
+- Вкладка подключения готовых spatial products умеет прикрепить уже существующий PLY/продукт с provenance и выключенным по умолчанию IsIncluded; она не строит облако/mesh сама.
+- В текущем коде есть отдельный GoPro/360 pipeline и отдельный UAV pipeline, но нет end-to-end LandStar ImageTask → tracks/poses → SfM/MVS → facade blocks → persisted products → both UI tabs.
+- Crash log содержит исторические ошибки конкурентного изменения коллекций в CameralProcessingWindow и MainWindow, а также DXF parse exceptions. В CameralProcessingWindow уже добавлена защита PaintSurface с сохранением предыдущего кэша; однако MainWindow hit-test/selection и параллельные списки требуют отдельного thread-safety аудита. Нельзя считать старые crash logs доказательством текущего падения без повторного запуска, но это известные точки проверки.
+
+**СДЕЛАНО В КОДЕ после анализа реального HCE600 layout (ожидает CI):**
+- FieldPosFileParser: алиасы Lat/Lon/Alt теперь нормализуются в Latitude/Longitude/Altitude.
+- Для подтверждённого реального compact layout с 7 заголовочными колонками и ровно 29 значениями в строке добавлено типизированное чтение 22 хвостовых значений: FS, GPSWeek, ImgGPSTime, IMUGPSTime, 9 элементов R_c^n, SolutionStatus, Accuracy, LatStd/LonStd/AltStd/PitchStd/RollStd/YawStd и сырой timestamp. Каждое исходное дополнительное значение остаётся в ExtraValues и RawValues. Для другого количества значений хвост не интерпретируется и остаётся raw с предупреждением.
+- Добавлен отдельный FieldPosNeFileParser для Northing/Easting/Elevation; он не переводит эти поля в WGS84 и не назначает CRS/единицы/вертикальный датум.
+- FieldImageTaskInspector теперь типизированно читает posFile_NE, считает локальные координатные строки и выполняет отдельную сверку image names с файлами задачи; FieldProcessingWindow показывает эти метрики отдельно от WGS84 Lat/Lon.
+- Добавлены regression fixtures по реальному HCE600 abbreviated posFile/tail и posFile_NE layout. Они проверяют именно схему, найденную в свежем ModelCapture.
+- Commit sequence: beb025f (compact posFile fix), b0b00d6 (new posFile_NE parser), a14b2b4 (inspector local pose), 875ceba (UI metrics), affd49c (report branch correction), ec443b0 (parser cleanup), 42bf7be (regression fixtures). Последний commit на момент записи: 42bf7be54939e83f5d74476f81b479e441b47550; GitHub Actions run 2028 / ID 50509242900 выполняется. Пока run не завершён, не отмечать изменения как CI-проверенные.
+
+**Ближайший инженерный шаг:** получить успешный CI для parser fixes; затем расширить ModelCapture intake из inventory в typed task manifest (camera calibration, task_info/baseId/shiftId, WGS84 poses, local poses, точное сопоставление изображений), выполнить read-only SQLite schema inspection и подготовить первый block planner. Только после этого безопасно запускать COLMAP по выбранной задаче/сегменту. Полный ночной запуск dense/MVS для всех 9 270 кадров сейчас НЕ ГОТОВ.
