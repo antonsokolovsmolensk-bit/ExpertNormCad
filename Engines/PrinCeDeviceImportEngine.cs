@@ -79,7 +79,7 @@ namespace ExpertNormCAD.Engines
                 {
                     prince_i30vr_usb_mass_storage = "partial_file_discovery_and_copy",
                     prince_i30vr_wifi_ftp = "not_implemented",
-                    hce600_android_mtp_wpd = "not_implemented",
+                    hce600_android_mtp_wpd = "read_only_device_discovery_and_content_tree_inventory_no_payload_transfer_yet",
                     landstar_point_database_parser = "not_implemented_pending_real_export",
                     landstar_point_auto_photo_pairing = "not_implemented_pending_real_export",
                     landstar_video_image_task_parser = "not_implemented",
