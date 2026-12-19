@@ -553,9 +553,10 @@ namespace ExpertNormCAD.Engines
             string workDir,
             ProgressCallback? onProgress = null)
         {
-            string exePath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string configuredColmapPath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string exePath = ResolveColmapExecutable(configuredColmapPath);
             if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
-                return (false, "Не указан путь к COLMAP.bat в Настройках.");
+                return (false, "Не найден COLMAP. Укажите путь к установленному COLMAP.bat или colmap.exe в Настройках.");
 
             var existing = frames.Where(m => File.Exists(m.FilePath))
                 .OrderBy(m => ReadExifCaptureTime(m.FilePath))
@@ -1201,17 +1202,64 @@ namespace ExpertNormCAD.Engines
             return HighResTerrainTexture != null;
         }
 
+        private static string ResolveColmapExecutable(string? configuredPath)
+        {
+            if (string.IsNullOrWhiteSpace(configuredPath))
+                return string.Empty;
+
+            string fullPath;
+            try { fullPath = Path.GetFullPath(configuredPath.Trim().Trim('"')); }
+            catch { return string.Empty; }
+
+            if (!File.Exists(fullPath))
+                return string.Empty;
+
+            string extension = Path.GetExtension(fullPath);
+            if (extension.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+            {
+                string directory = Path.GetDirectoryName(fullPath) ?? string.Empty;
+                string[] adjacentExecutables =
+                {
+                    Path.Combine(directory, "bin", "colmap.exe"),
+                    Path.Combine(directory, "colmap.exe")
+                };
+                string? executable = adjacentExecutables.FirstOrDefault(File.Exists);
+                // Prefer the native CLI beside its DLLs; retain the wrapper as a fallback.
+                return executable ?? fullPath;
+            }
+
+            return fullPath;
+        }
+
         private static (bool Ok, string Log) RunProcessSync(string exePath, string args)
         {
             if (_cancelRequested) return (false, "Остановлено.");
-            var psi = new ProcessStartInfo(exePath, args)
+            bool isCommandScript =
+                Path.GetExtension(exePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                Path.GetExtension(exePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
+            var psi = new ProcessStartInfo
             {
+                FileName = isCommandScript
+                    ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe")
+                    : exePath,
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            if (isCommandScript)
+            {
+                psi.ArgumentList.Add("/d");
+                psi.ArgumentList.Add("/s");
+                psi.ArgumentList.Add("/c");
+                psi.ArgumentList.Add($"\\"{exePath}\\" {args}");
+            }
+            else
+            {
+                psi.Arguments = args;
+            }
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
             _activeProcess = proc;
