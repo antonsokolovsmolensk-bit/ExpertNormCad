@@ -143,7 +143,7 @@ public static class FieldDatabaseInspector
                 try
                 {
                     using var entryStream = zipEntry.Open();
-                    Span<byte> header = stackalloc byte[16];
+                    byte[] header = new byte[16];
                     entryStream.ReadExactly(header);
                     hasHeader = header.SequenceEqual(SqliteHeader);
                 }
