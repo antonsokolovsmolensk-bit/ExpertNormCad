@@ -767,12 +767,12 @@ namespace ExpertNormCAD
             BtnManifest.IsEnabled = false;
             BtnCopyAll.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
-            TxtScanStatus.Text = "Читаю заголовки и несколько строк CSV/DAT/TXT. Значения координат не интерпретируются…";
+            TxtScanStatus.Text = "Читаю CSV/DAT/TXT и структуру сырых RW5-наблюдений. Координаты не преобразуются…";
             try
             {
                 var inspection = await Task.Run(() => FieldTabularExportInspector.InspectFolder(_selectedRoot));
                 var report = new StringBuilder();
-                report.AppendLine("ТАБЛИЧНЫЕ ЭКСПОРТЫ LANDSTAR / ПОЛЕВОЙ ВЫГРУЗКИ");
+                report.AppendLine("ТАБЛИЧНЫЕ ЭКСПОРТЫ И RW5 LANDSTAR / ПОЛЕВОЙ ВЫГРУЗКИ");
                 report.AppendLine($"Папка: {inspection.RootDirectory}");
                 report.AppendLine($"Табличных файлов: {inspection.Files.Count:N0}");
                 report.AppendLine($"Предупреждений обхода: {inspection.Warnings.Count:N0}");
@@ -780,10 +780,21 @@ namespace ExpertNormCAD
 
                 foreach (var file in inspection.Files)
                 {
-                    report.AppendLine("[TABLE] " + file.RelativePath);
-                    report.AppendLine($"    Размер: {file.FileSizeBytes:N0} байт; строк: {file.RowCount:N0}; столбцов: {file.Columns.Count:N0}; разделитель: {(file.Delimiter == '\t' ? "TAB" : file.Delimiter.ToString())}");
-                    report.AppendLine($"    Коротких строк: {file.ShortRows:N0}; лишних ячеек: {file.ExtraCellRows:N0}");
-                    report.AppendLine("    Заголовки: " + string.Join(" | ", file.Columns));
+                    report.AppendLine("[FILE] " + file.RelativePath);
+                    report.AppendLine($"    Формат: {file.FormatKind}; размер: {file.FileSizeBytes:N0} байт; записей/строк: {file.RowCount:N0}");
+                    if (file.FormatKind.Contains("RW5", StringComparison.OrdinalIgnoreCase))
+                    {
+                        report.AppendLine($"    Распознанных типов записей: {file.RecognizedRecordCount:N0}; неизвестных типов: {file.UnknownRecordCount:N0}");
+                        report.AppendLine("    Типы записей: " + string.Join(" | ", file.RecordTypes));
+                    }
+                    else
+                    {
+                        report.AppendLine($"    Столбцов: {file.Columns.Count:N0}; разделитель: {(file.Delimiter == '\t' ? "TAB" : file.Delimiter.ToString())}");
+                        report.AppendLine($"    Коротких строк: {file.ShortRows:N0}; лишних ячеек: {file.ExtraCellRows:N0}");
+                        report.AppendLine("    Заголовки: " + string.Join(" | ", file.Columns));
+                    }
+                    if (!string.IsNullOrWhiteSpace(file.Note))
+                        report.AppendLine("    Примечание: " + file.Note);
                     foreach (var sample in file.SampleRows)
                         report.AppendLine($"    Строка {sample.SourceLineNumber}: " + string.Join(" | ", sample.Values));
                     foreach (string warning in file.Warnings)
@@ -797,8 +808,8 @@ namespace ExpertNormCAD
 
                 TxtInventory.Text = report.ToString();
                 TxtScanStatus.Text = inspection.Files.Count == 0
-                    ? "Табличные файлы CSV/DAT/TXT не найдены."
-                    : "Структура таблиц прочитана. Данные не изменялись, координатные поля не интерпретировались.";
+                    ? "Табличные CSV/DAT/TXT и RW5-файлы не найдены."
+                    : "Структура табличных и RW5-файлов прочитана. Данные не изменялись, CRS-преобразования не выполнялись.";
             }
             catch (Exception ex)
             {
