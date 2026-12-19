@@ -980,7 +980,7 @@ namespace ExpertNormCAD.Engines
                 SessionBlackBoxLogger.Log("GoPro",
                     $"COLMAP native EQUIRECTANGULAR: исходных панорам {copiedNames.Count}; файлы не нарезались и не перекодировались.");
 
-                int threads = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2));
+                int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
                 onProgress?.Invoke($"Сферическая COLMAP 4.1: извлечение признаков из {copiedNames.Count} исходных панорам (CPU, {threads} потока)...");
                 var feature = RunColmapWithCompatibleCpuFlag(
                     exePath, "feature_extractor",
@@ -1516,6 +1516,7 @@ namespace ExpertNormCAD.Engines
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
             _activeProcess = proc;
             GroundColmapProcessSupervisor.Register(proc);
+            ComputerPerformanceMonitor.RegisterHeavyChild(proc);
             var stopwatch = Stopwatch.StartNew();
             string operation = args.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "unknown";
             SessionBlackBoxLogger.Log("GoPro",
@@ -1550,6 +1551,7 @@ namespace ExpertNormCAD.Engines
             }
             finally
             {
+                ComputerPerformanceMonitor.UnregisterHeavyChild(proc);
                 GroundColmapProcessSupervisor.Unregister(proc);
                 if (ReferenceEquals(_activeProcess, proc)) _activeProcess = null;
             }
