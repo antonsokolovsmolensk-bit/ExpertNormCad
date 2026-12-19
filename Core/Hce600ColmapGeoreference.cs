@@ -98,7 +98,7 @@ public static class Hce600ColmapGeoreference
             double rms = Math.Sqrt(finalResiduals.Average(x => x * x));
             double medianResidual = Median(finalResiduals);
             if (inliers.Count < 6 || !double.IsFinite(fit.Scale) || fit.Scale <= 0 || rms > 5.0)
-                return Fail($"Привязка неустойчива: inliers={inliers.Count}, RMS={rms:F3} м, median={medianResidual:F3} м. Dense cloud не изменён.");
+                return Fail($"Привязка неустойчива: inliers={inliers.Count}, RMS={rms:F3} ед. E/N, median={medianResidual:F3} ед. E/N. Dense cloud не изменён.");
 
             if (!File.Exists(densePlyPath))
                 return Fail("Dense PLY не найден; параметры привязки рассчитаны, но облако не преобразовано.");
@@ -110,11 +110,11 @@ public static class Hce600ColmapGeoreference
             result.Success = true;
             result.GeoreferencedPlyPath = outputPlyPath;
             result.InlierCameraControls = inliers.Count;
-            result.RmsResidualMetres = rms;
-            result.MedianResidualMetres = medianResidual;
+            result.RmsResidual = rms;
+            result.MedianResidual = medianResidual;
             result.Scale = fit.Scale;
             result.VerticalSignKnown = verticalSignKnown;
-            result.Message = $"Горизонтальная привязка E/N выполнена: камер {inliers.Count}/{pairs.Count}; RMS={rms:F3} м; медиана={medianResidual:F3} м; scale={fit.Scale:G8}. Z оставлена относительной к плоскости траектории.";
+            result.Message = $"Горизонтальная привязка E/N выполнена: камер {inliers.Count}/{pairs.Count}; RMS={rms:F3} ед. E/N; медиана={medianResidual:F3} ед. E/N; scale={fit.Scale:G8}. Z оставлена относительной к плоскости траектории.";
             WriteReports(reportPath, reportPath + ".json", pairs, inliers, centroid, axisU, axisV, normal, fit, rms, medianResidual, verticalSignKnown, outputPlyPath);
             return result;
         }
@@ -223,7 +223,7 @@ public static class Hce600ColmapGeoreference
         Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit, double rms, double median, bool verticalSignKnown, string outputPly)
     {
         var set = new HashSet<string>(inliers.Select(x => x.ImagePath), StringComparer.OrdinalIgnoreCase);
-        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Residual_m,Used\r\n");
+        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Residual_EN_units,Used\r\n");
         foreach (var p in all)
         {
             double residual = Residual(p, fit, origin, u, v);
@@ -240,8 +240,8 @@ public static class Hce600ColmapGeoreference
             cameraPlane = new { origin = new[] { origin.X, origin.Y, origin.Z }, axisU = new[] { u.X, u.Y, u.Z }, axisV = new[] { v.X, v.Y, v.Z }, normal = new[] { normal.X, normal.Y, normal.Z } },
             matched = all.Count,
             inliers = inliers.Count,
-            rmsResidualMetres = rms,
-            medianResidualMetres = median,
+            rmsResidualENUnits = rms,
+            medianResidualENUnits = median,
             outputPly
         };
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
@@ -487,8 +487,8 @@ public sealed class Hce600GeoreferenceResult
     public string GeoreferencedPlyPath { get; set; } = string.Empty;
     public int MatchedCameraControls { get; set; }
     public int InlierCameraControls { get; set; }
-    public double RmsResidualMetres { get; set; }
-    public double MedianResidualMetres { get; set; }
+    public double RmsResidual { get; set; }
+    public double MedianResidual { get; set; }
     public double Scale { get; set; }
     public bool VerticalSignKnown { get; set; }
 }
