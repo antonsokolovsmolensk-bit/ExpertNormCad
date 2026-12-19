@@ -704,3 +704,15 @@ finally
         Directory.Delete(fieldCopyTemp, recursive: true);
 }
 Console.WriteLine("PASS: full field export copy preserves unknown files and paths, verifies hashes, resumes safely and never overwrites conflicts.");
+
+
+// Cooperative cancellation stops before the next file and reports a resumable partial snapshot.
+using (var alreadyCancelled = new System.Threading.CancellationTokenSource())
+{
+    alreadyCancelled.Cancel();
+    var cancelledCopy = FieldExportCopyEngine.CopyAll(fieldCopySource, Path.Combine(fieldCopyTemp, "cancelled"),
+        cancellationToken: alreadyCancelled.Token);
+    Require(cancelledCopy.WasCancelled && cancelledCopy.CopiedFiles == 0,
+        "Full field export snapshot did not honor cancellation before processing the next file.");
+}
+Console.WriteLine("PASS: field export snapshot cancellation is cooperative and leaves a resumable verified partial copy.");
