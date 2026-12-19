@@ -82,7 +82,7 @@ namespace ExpertNormCAD.Engines
                     hce600_android_mtp_wpd = "read_only_device_discovery_content_tree_inventory_and_file_stream_export_with_size_check_sha256_manifest",
                     landstar_point_database_parser = "not_implemented_pending_real_export",
                     landstar_point_auto_photo_pairing = "not_implemented_pending_real_export",
-                    landstar_video_image_task_parser = "not_implemented",
+                    landstar_video_image_task_parser = "posFile_and_posFile_NE_sidecar_inspection_exact_image_name_audit_video_frame_extraction_not_implemented",
                     landstar_model_capture_parser = "not_implemented",
                     project_reopen_index_restore = "not_verified_for_device_imports"
                 },
