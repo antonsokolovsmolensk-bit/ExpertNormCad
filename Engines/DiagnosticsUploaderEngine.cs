@@ -87,6 +87,10 @@ namespace ExpertNormCAD.Engines
                 File.WriteAllText(Path.Combine(workDir, "environment.json"),
                     JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
 
+                // Snapshot only the last explicit equipment scan/import. Do not probe devices here.
+                File.WriteAllText(Path.Combine(workDir, "equipment-integration.json"),
+                    PrinCeDeviceImportEngine.CreateDiagnosticsSnapshotJson(), new UTF8Encoding(true));
+
                 // Automatically attach the latest GoPro/COLMAP reconstruction diagnostics.
                 // Original camera media and generated sector images are not copied into the ZIP.
                 CollectAutomaticPhotogrammetryArtifacts(workDir);
