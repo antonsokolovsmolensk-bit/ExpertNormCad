@@ -118,6 +118,8 @@ namespace ExpertNormCAD.Core
         public List<BalanceHolderRequirement> BalanceHolders { get; } = new();
         public List<ContractRiskItem> ContractRisks { get; } = new();
         public List<AuditIssueAndImprovement> AuditResults { get; } = new();
+        /// <summary>Общая пространственная сцена фотограмметрии и полевых наблюдений; сохраняется внутри файла проекта.</summary>
+        public SpatialReconstructionScene SpatialScene { get; set; } = new();
 
         public bool IsPointInsideProjectBoundary(double x, double y, double extraBuffer = 0.0)
         {
@@ -418,4 +420,116 @@ namespace ExpertNormCAD.Core
             set => ActionCode = value ? "DRAW_ROUTE_90" : "ACCEPT_TEXT";
         }
     }
+
+    /// <summary>
+    /// Persisted manifest for the unified spatial reconstruction. It stores provenance and
+    /// registration metadata; large point clouds/meshes remain external derived files.
+    /// </summary>
+    public sealed class SpatialReconstructionScene
+    {
+        public int SchemaVersion { get; set; } = 1;
+        public string ProjectCoordinateSystem { get; set; } = "МСК-25, зона 1";
+        public string ProjectVerticalDatum { get; set; } = string.Empty;
+        public string RegistrationStatus { get; set; } = "Unregistered";
+        public List<SpatialSourceRecord> Sources { get; set; } = new();
+        public List<SpatialPointObservation> PointObservations { get; set; } = new();
+        public List<SpatialControlPoint> ControlPoints { get; set; } = new();
+        public List<SpatialRegistrationRecord> Registrations { get; set; } = new();
+        public List<SpatialGeometryProduct> GeometryProducts { get; set; } = new();
+    }
+
+    /// <summary>One imported field or photogrammetric source; disabled until explicitly enabled by the user.</summary>
+    public sealed class SpatialSourceRecord
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string SourceKind { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string OriginalPath { get; set; } = string.Empty;
+        public string ProjectRelativePath { get; set; } = string.Empty;
+        public string Sha256 { get; set; } = string.Empty;
+        public string CoordinateSystem { get; set; } = string.Empty;
+        public string VerticalDatum { get; set; } = string.Empty;
+        public string ImportAdapter { get; set; } = string.Empty;
+        public string ImportStatus { get; set; } = "Discovered";
+        public bool IsIncluded { get; set; }
+        public DateTime? CaptureStartUtc { get; set; }
+        public DateTime? CaptureEndUtc { get; set; }
+        public string Notes { get; set; } = string.Empty;
+    }
+
+    /// <summary>Semantic LandStar point observation and its verified media links.</summary>
+    public sealed class SpatialPointObservation
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string SourceId { get; set; } = string.Empty;
+        public string PointId { get; set; } = string.Empty;
+        public string PointCode { get; set; } = string.Empty;
+        public double Easting { get; set; }
+        public double Northing { get; set; }
+        public double? Height { get; set; }
+        public string CoordinateSystem { get; set; } = string.Empty;
+        public string VerticalDatum { get; set; } = string.Empty;
+        public DateTime? MeasuredAtUtc { get; set; }
+        public string LowerCameraMediaSourceId { get; set; } = string.Empty;
+        public string FrontCameraMediaSourceId { get; set; } = string.Empty;
+        public string MediaLinkStatus { get; set; } = "Unresolved";
+        public string RawRecordReference { get; set; } = string.Empty;
+    }
+
+    /// <summary>Ground control or independent check point. A point must not serve both roles.</summary>
+    public sealed class SpatialControlPoint
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string PointName { get; set; } = string.Empty;
+        public double Easting { get; set; }
+        public double Northing { get; set; }
+        public double Height { get; set; }
+        public string CoordinateSystem { get; set; } = string.Empty;
+        public string VerticalDatum { get; set; } = string.Empty;
+        public double? SigmaE { get; set; }
+        public double? SigmaN { get; set; }
+        public double? SigmaZ { get; set; }
+        public bool UseForAdjustment { get; set; }
+        public bool UseAsIndependentCheck { get; set; }
+        public string SourceId { get; set; } = string.Empty;
+        public string Notes { get; set; } = string.Empty;
+    }
+
+    /// <summary>Persisted registration/adjustment result with explicit quality and datum provenance.</summary>
+    public sealed class SpatialRegistrationRecord
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+        public string Engine { get; set; } = string.Empty;
+        public string CoordinateSystem { get; set; } = string.Empty;
+        public string VerticalDatum { get; set; } = string.Empty;
+        public string Status { get; set; } = "Unverified";
+        public List<string> SourceIds { get; set; } = new();
+        public List<string> AdjustmentPointIds { get; set; } = new();
+        public List<string> IndependentCheckPointIds { get; set; } = new();
+        public double? RmsE { get; set; }
+        public double? RmsN { get; set; }
+        public double? RmsZ { get; set; }
+        public double? MaxHorizontalResidual { get; set; }
+        public double? MaxVerticalResidual { get; set; }
+        public string ReportPath { get; set; } = string.Empty;
+        public string Notes { get; set; } = string.Empty;
+    }
+
+    /// <summary>External derived cloud/mesh/orthophoto product and its provenance.</summary>
+    public sealed class SpatialGeometryProduct
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string ProductKind { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string FilePath { get; set; } = string.Empty;
+        public string CoordinateSystem { get; set; } = string.Empty;
+        public string VerticalDatum { get; set; } = string.Empty;
+        public string RegistrationId { get; set; } = string.Empty;
+        public List<string> SourceIds { get; set; } = new();
+        public bool IsIncluded { get; set; }
+        public string GeometryStatus { get; set; } = "Preview";
+        public string Notes { get; set; } = string.Empty;
+    }
+
 }
