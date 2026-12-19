@@ -233,6 +233,7 @@ public static class WindowsPortableDeviceContentReader
                 result.TotalFiles++;
                 string target = ResolveDestinationPath(root, item.RelativePath);
                 string? temp = null;
+                bool alreadyPresent = false;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -289,6 +290,7 @@ public static class WindowsPortableDeviceContentReader
                                 File.Delete(temp);
                                 temp = null;
                                 result.AlreadyPresent++;
+                                alreadyPresent = true;
                             }
                             else
                             {
@@ -308,7 +310,7 @@ public static class WindowsPortableDeviceContentReader
                             RelativePath = item.RelativePath,
                             SizeBytes = bytesWritten,
                             Sha256 = hash,
-                            AlreadyPresent = result.AlreadyPresent > 0 && File.Exists(target)
+                            AlreadyPresent = alreadyPresent
                         });
                     }
                     finally
@@ -602,4 +604,44 @@ public sealed class PortableDeviceObjectRecord
     public string ParentRelativePath { get; set; } = string.Empty;
     public string RelativePath { get; set; } = string.Empty;
     public string? MetadataError { get; set; }
+}
+
+
+public sealed class PortableDeviceCopyResult
+{
+    public string DestinationRoot { get; set; } = string.Empty;
+    public int TotalFiles { get; set; }
+    public int CopiedFiles { get; set; }
+    public int AlreadyPresent { get; set; }
+    public int CreatedFolders { get; set; }
+    public long CopiedBytes { get; set; }
+    public bool WasCancelled { get; set; }
+    public List<string> Errors { get; } = new();
+    public List<PortableDeviceCopiedFile> Files { get; } = new();
+}
+
+public sealed class PortableDeviceCopiedFile
+{
+    public string RelativePath { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public bool AlreadyPresent { get; set; }
+}
+
+public sealed class PortableDeviceCopyProgress
+{
+    public PortableDeviceCopyProgress(PortableDeviceCopyResult result, string currentRelativePath)
+    {
+        TotalFiles = result.TotalFiles;
+        CopiedFiles = result.CopiedFiles;
+        AlreadyPresent = result.AlreadyPresent;
+        CopiedBytes = result.CopiedBytes;
+        CurrentRelativePath = currentRelativePath;
+    }
+
+    public int TotalFiles { get; }
+    public int CopiedFiles { get; }
+    public int AlreadyPresent { get; }
+    public long CopiedBytes { get; }
+    public string CurrentRelativePath { get; }
 }
