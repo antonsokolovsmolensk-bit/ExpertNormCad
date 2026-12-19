@@ -437,6 +437,8 @@ namespace ExpertNormCAD.Core
         public List<SpatialControlPoint> ControlPoints { get; set; } = new();
         public List<SpatialRegistrationRecord> Registrations { get; set; } = new();
         public List<SpatialGeometryProduct> GeometryProducts { get; set; } = new();
+        /// <summary>Configurable warning/critical thresholds for reported field-point accuracy.</summary>
+        public SpatialPointQualitySettings PointQualitySettings { get; set; } = new();
     }
 
     /// <summary>One imported field or photogrammetric source; disabled until explicitly enabled by the user.</summary>
@@ -463,6 +465,15 @@ namespace ExpertNormCAD.Core
         public string Notes { get; set; } = string.Empty;
     }
 
+    /// <summary>Default thresholds for point-quality traffic-light assessment. All values are centimetres.</summary>
+    public sealed class SpatialPointQualitySettings
+    {
+        public double PlanGreenMaxCm { get; set; } = 3.0;
+        public double PlanYellowMaxCm { get; set; } = 5.0;
+        public double HeightGreenMaxCm { get; set; } = 4.0;
+        public double HeightYellowMaxCm { get; set; } = 6.0;
+    }
+
     /// <summary>Semantic LandStar point observation and its verified media links.</summary>
     public sealed class SpatialPointObservation
     {
@@ -473,6 +484,17 @@ namespace ExpertNormCAD.Core
         public double Easting { get; set; }
         public double Northing { get; set; }
         public double? Height { get; set; }
+        /// <summary>Controller-reported plan and height uncertainty in metres; null means not supplied.</summary>
+        public double? PlanAccuracyM { get; set; }
+        public double? HeightAccuracyM { get; set; }
+        /// <summary>Optional raw per-axis standard deviations; kept separate from controller summary accuracy.</summary>
+        public double? SigmaEastM { get; set; }
+        public double? SigmaNorthM { get; set; }
+        public double? SigmaHeightM { get; set; }
+        /// <summary>Measured pole/receiver tilt if supplied by the controller, in degrees.</summary>
+        public double? TiltDeg { get; set; }
+        public string AccuracyValueKind { get; set; } = string.Empty;
+        public string AccuracySourceField { get; set; } = string.Empty;
         public string CoordinateSystem { get; set; } = string.Empty;
         public string VerticalDatum { get; set; } = string.Empty;
         public DateTime? MeasuredAtUtc { get; set; }
