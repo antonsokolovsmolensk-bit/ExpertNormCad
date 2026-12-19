@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
 
 namespace ExpertNormCAD.Core;
 
@@ -12,7 +13,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class FieldExportCopyEngine
 {
-    public static FieldExportCopyResult CopyAll(string sourceRoot, string destinationRoot)
+    public static FieldExportCopyResult CopyAll(string sourceRoot, string destinationRoot, Action<FieldExportCopyProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(sourceRoot) || !Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Не найдена исходная папка полевой выгрузки.");
@@ -29,7 +30,7 @@ public static class FieldExportCopyEngine
         var pending = new Stack<string>();
         pending.Push(source);
 
-        while (pending.Count > 0)
+        while (pending.Count > 0 && !cancellationToken.IsCancellationRequested)
         {
             string current = pending.Pop();
             string relativeDirectory = Path.GetRelativePath(source, current);
@@ -39,6 +40,7 @@ public static class FieldExportCopyEngine
                 Directory.CreateDirectory(targetDirectory);
                 foreach (string directory in Directory.EnumerateDirectories(current))
                 {
+                    if (cancellationToken.IsCancellationRequested) break;
                     try
                     {
                         if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
@@ -51,6 +53,7 @@ public static class FieldExportCopyEngine
 
                 foreach (string file in Directory.EnumerateFiles(current))
                 {
+                    if (cancellationToken.IsCancellationRequested) break;
                     string relativeFile = Path.GetRelativePath(source, file);
                     string targetFile = Path.Combine(destination, relativeFile);
                     try
@@ -72,6 +75,7 @@ public static class FieldExportCopyEngine
                             if (string.Equals(sourceHash, targetHash, StringComparison.OrdinalIgnoreCase))
                             {
                                 result.AlreadyPresent++;
+                                progress?.Invoke(new FieldExportCopyProgress(result, relativeFile));
                                 continue;
                             }
 
@@ -92,6 +96,7 @@ public static class FieldExportCopyEngine
                         File.SetLastWriteTimeUtc(targetFile, info.LastWriteTimeUtc);
                         result.CopiedFiles++;
                         result.CopiedBytes += info.Length;
+                        progress?.Invoke(new FieldExportCopyProgress(result, relativeFile));
                     }
                     catch (Exception ex)
                     {
@@ -105,6 +110,7 @@ public static class FieldExportCopyEngine
             }
         }
 
+        result.WasCancelled = cancellationToken.IsCancellationRequested;
         return result;
     }
 
@@ -135,5 +141,25 @@ public sealed class FieldExportCopyResult
     public int SkippedReparsePoints { get; set; }
     public long TotalBytes { get; set; }
     public long CopiedBytes { get; set; }
+    public bool WasCancelled { get; set; }
     public List<string> Errors { get; } = new();
+}
+
+
+public sealed class FieldExportCopyProgress
+{
+    public FieldExportCopyProgress(FieldExportCopyResult result, string currentRelativePath)
+    {
+        TotalFiles = result.TotalFiles;
+        CopiedFiles = result.CopiedFiles;
+        AlreadyPresent = result.AlreadyPresent;
+        CopiedBytes = result.CopiedBytes;
+        CurrentRelativePath = currentRelativePath;
+    }
+
+    public int TotalFiles { get; }
+    public int CopiedFiles { get; }
+    public int AlreadyPresent { get; }
+    public long CopiedBytes { get; }
+    public string CurrentRelativePath { get; }
 }
