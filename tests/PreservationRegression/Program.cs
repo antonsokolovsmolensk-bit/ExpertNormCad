@@ -21,6 +21,16 @@ if (!File.Exists(Path.Combine(repoRoot, "MainWindow.xaml.cs")))
 string mainWindowSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml.cs"));
 string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.xaml"));
 string diagnosticsUploadSource = File.ReadAllText(Path.Combine(repoRoot, "MainWindow.Diagnostics.cs"));
+string fieldProcessingSource = File.ReadAllText(Path.Combine(repoRoot, "FieldProcessingWindow.xaml.cs"));
+int chooseFieldFolderStart = fieldProcessingSource.IndexOf("private void BtnChooseFolder_Click", StringComparison.Ordinal);
+int analyzeFieldFolderStart = fieldProcessingSource.IndexOf("private async void BtnAnalyze_Click", chooseFieldFolderStart, StringComparison.Ordinal);
+Require(chooseFieldFolderStart >= 0 && analyzeFieldFolderStart > chooseFieldFolderStart &&
+        fieldProcessingSource.Substring(chooseFieldFolderStart, analyzeFieldFolderStart - chooseFieldFolderStart)
+            .Contains("BtnPrepareModelCapture.IsEnabled = BtnAnalyze.IsEnabled;", StringComparison.Ordinal) &&
+        !fieldProcessingSource.Substring(chooseFieldFolderStart, analyzeFieldFolderStart - chooseFieldFolderStart)
+            .Contains("TxtInventory.Clear();", StringComparison.Ordinal),
+    "Choosing a field folder must enable the ModelCapture passport action without clearing the previous report.");
+
 int legacyDiagnosticsStart = mainWindowSource.IndexOf("private async Task UploadDiagnosticsToPrivateGitHubAsync", StringComparison.Ordinal);
 int legacyDiagnosticsEnd = mainWindowSource.IndexOf("private void BtnAppSettings_Click", legacyDiagnosticsStart, StringComparison.Ordinal);
 Require(legacyDiagnosticsStart >= 0 && legacyDiagnosticsEnd > legacyDiagnosticsStart &&
