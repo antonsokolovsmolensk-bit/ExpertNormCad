@@ -102,13 +102,18 @@ public static class FieldImageTaskInspector
                 string text = File.ReadAllText(file);
                 if (item.IsLocalCoordinateSidecar)
                 {
-                    var parsed = FieldDelimitedTableParser.Parse(text);
+                    var parsed = FieldPosNeFileParser.Parse(text);
                     item.Delimiter = parsed.Delimiter;
-                    item.SourceColumns.AddRange(parsed.Columns);
-                    item.RecordCount = parsed.Rows.Count;
+                    item.SourceColumns.AddRange(parsed.SourceColumns);
+                    item.RecordCount = parsed.Records.Count;
                     item.Warnings.AddRange(parsed.Warnings);
                     item.Errors.AddRange(parsed.Errors);
-                    item.Note = "Таблица прочитана без интерпретации локальных осей, единиц, CRS и вертикального датума.";
+                    item.ImageReferences = parsed.Records.Count(r => !string.IsNullOrWhiteSpace(r.ImageName));
+                    item.RowsWithNorthingEasting = parsed.Records.Count(r => r.Northing.HasValue && r.Easting.HasValue);
+                    item.RowsWithAltitude = parsed.Records.Count(r => r.Elevation.HasValue);
+                    item.RowsWithOrientation = parsed.Records.Count(r => r.Roll.HasValue || r.Pitch.HasValue || r.Yaw.HasValue);
+                    MatchImages(Path.GetDirectoryName(file)!, parsed.Records, item, token);
+                    item.Note = "Northing/Easting/Elevation и ориентация прочитаны как отдельные локальные поля. Их CRS, единицы, порядок осей и вертикальный датум не назначаются автоматически.";
                 }
                 else
                 {
@@ -166,6 +171,66 @@ public static class FieldImageTaskInspector
                 return string.IsNullOrWhiteSpace(pair.Value) ? null : pair.Value;
         }
         return null;
+    }
+
+    private static void MatchImages(string baseDirectory, IReadOnlyList<FieldPosNeFileRecord> records,
+        FieldImageTaskMetadataFile item, CancellationToken token)
+    {
+        var imagePaths = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(baseDirectory);
+        while (pending.Count > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            string directory = pending.Pop();
+            try
+            {
+                foreach (string child in Directory.EnumerateDirectories(directory))
+                {
+                    try { if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) pending.Push(child); }
+                    catch (Exception ex) { item.Warnings.Add(child + " — " + ex.Message); }
+                }
+                foreach (string file in Directory.EnumerateFiles(directory))
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 &&
+                            ImageExtensions.Contains(Path.GetExtension(file))) imagePaths.Add(file);
+                    }
+                    catch (Exception ex) { item.Warnings.Add(file + " — " + ex.Message); }
+                }
+            }
+            catch (Exception ex) { item.Warnings.Add(directory + " — " + ex.Message); }
+        }
+
+        var byName = imagePaths.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        foreach (var record in records)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(record.ImageName)) continue;
+            string imageName = record.ImageName.Trim();
+            string candidate = Path.GetFullPath(Path.Combine(baseDirectory,
+                imageName.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)));
+            string fullBase = Path.GetFullPath(baseDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            if (candidate.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+            {
+                item.MatchedImageNames.Add(record.ImageName);
+                continue;
+            }
+            string basename = Path.GetFileName(imageName);
+            if (byName.TryGetValue(basename, out var matches))
+            {
+                if (matches.Count == 1) item.MatchedImageNames.Add(record.ImageName);
+                else
+                {
+                    item.AmbiguousImageNames.Add(record.ImageName);
+                    item.Warnings.Add($"Строка {record.SourceLineNumber}: найдено несколько файлов с именем {basename}; автоматическая привязка неоднозначна.");
+                }
+            }
+            else item.MissingImageNames.Add(record.ImageName);
+        }
     }
 
     private static void MatchImages(string baseDirectory, IReadOnlyList<FieldPosFileRecord> records,
@@ -263,6 +328,7 @@ public sealed class FieldImageTaskMetadataFile
     public int RecordCount { get; set; }
     public int ImageReferences { get; set; }
     public int RowsWithLatitudeLongitude { get; set; }
+    public int RowsWithNorthingEasting { get; set; }
     public int RowsWithAltitude { get; set; }
     public int RowsWithOrientation { get; set; }
     public List<string> SourceColumns { get; } = new();
