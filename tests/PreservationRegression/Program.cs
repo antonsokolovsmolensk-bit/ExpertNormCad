@@ -707,12 +707,22 @@ Console.WriteLine("PASS: full field export copy preserves unknown files and path
 
 
 // Cooperative cancellation stops before the next file and reports a resumable partial snapshot.
-using (var alreadyCancelled = new System.Threading.CancellationTokenSource())
+string fieldCancelTemp = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_FieldCancelTest_" + Guid.NewGuid().ToString("N"));
+string fieldCancelSource = Path.Combine(fieldCancelTemp, "source");
+Directory.CreateDirectory(fieldCancelSource);
+File.WriteAllText(Path.Combine(fieldCancelSource, "large.raw"), "source data");
+try
 {
+    using var alreadyCancelled = new System.Threading.CancellationTokenSource();
     alreadyCancelled.Cancel();
-    var cancelledCopy = FieldExportCopyEngine.CopyAll(fieldCopySource, Path.Combine(fieldCopyTemp, "cancelled"),
+    var cancelledCopy = FieldExportCopyEngine.CopyAll(fieldCancelSource, Path.Combine(fieldCancelTemp, "destination"),
         cancellationToken: alreadyCancelled.Token);
     Require(cancelledCopy.WasCancelled && cancelledCopy.CopiedFiles == 0,
         "Full field export snapshot did not honor cancellation before processing the next file.");
+}
+finally
+{
+    if (Directory.Exists(fieldCancelTemp))
+        Directory.Delete(fieldCancelTemp, recursive: true);
 }
 Console.WriteLine("PASS: field export snapshot cancellation is cooperative and leaves a resumable verified partial copy.");
