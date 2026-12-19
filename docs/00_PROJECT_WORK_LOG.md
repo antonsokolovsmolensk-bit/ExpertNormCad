@@ -355,3 +355,15 @@ Build 2047 (`50516862533`) выявил CS1012 в символьном лите�
 - Изменения находятся в интеграционной ветке; Build 2054 (run 50518858923, commit b38bdb6723c2595319192a332592b5a6351c2df4) выполняет CI. До завершения этого запуска installer нельзя считать прошедшим сборочную проверку.
 
 Это изменение решает только подготовку локального CPU runtime. Оно не означает, что HCE600 camera poses, dense clouds, mesh, orthophoto, DSM/DTM уже полностью зарегистрированы в целевой МСК-25 зона 1 PRIN-VLVS. Плановые 2D координаты WGS84→PRIN-VLVS уже рассчитываются в pose CSV; вертикальная СК, COLMAP priors и геодезическая регистрация облаков остаются отдельными незавершёнными этапами.
+
+### Обновление после Build 2054 — установщик движков прошёл полный CI
+
+Build 2054, run 50518858923, commit b38bdb6723c2595319192a332592b5a6351c2df4 завершился success. Все шаги CI зелёные: проверка исходников, загрузка и smoke-test OpenMVS CPU-only, загрузка и smoke-test COLMAP 4.1.1 CPU-only, Restore/build ExpertNormCAD, raster regression, publish, package, upload artifact и публикация prerelease.
+
+Опубликован prerelease:
+https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50518858923
+
+SHA-256 ZIP:
+8bbb6a9901d72bd0206b9fa42a33a10f0bb9a2587afb2cd60d863ca96e833c6d
+
+В следующем commit c03e9cc542be2dc741c4c4926842a269a7a6766a установщик дополнительно проверяет, что пути движков действительно сохранены и повторно читаются из app_settings.json. В commit 9b0ff2c300c4a87f24d2847b8ae2d893fc07b9cb инструкции пакета и release notes обновлены под новую кнопку установки. Эти два уточнения проходят следующий CI; до него контрольная сборка 2054 остаётся последней опубликованной.
