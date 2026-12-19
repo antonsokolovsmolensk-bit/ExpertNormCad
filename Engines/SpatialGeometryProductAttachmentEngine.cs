@@ -66,12 +66,12 @@ namespace ExpertNormCAD.Engines
 
             if (existing != null)
             {
-                if (existing.Notes?.Contains("SHA256=" + sha256, StringComparison.OrdinalIgnoreCase) == true)
-                    return new SpatialGeometryProductAttachmentResult(existing, false, sha256);
-
-                throw new InvalidOperationException(
-                    "A product is already registered at this path, but its content hash has changed. " +
-                    "The existing project reference was preserved; review or detach it before attaching the changed file.");
+                // A project product is identified by its canonical path. Re-attachment
+                // refreshes the recorded fingerprint without creating a second layer.
+                string previousHash = existing.Notes?.Split('|').FirstOrDefault()?.Trim() ?? string.Empty;
+                if (!string.Equals(previousHash, "SHA256=" + sha256, StringComparison.OrdinalIgnoreCase))
+                    existing.Notes = "SHA256=" + sha256 + " | Content fingerprint refreshed on re-attachment.";
+                return new SpatialGeometryProductAttachmentResult(existing, false, sha256);
             }
 
             var product = new SpatialGeometryProduct
