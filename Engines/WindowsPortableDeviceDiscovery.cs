@@ -25,6 +25,7 @@ public static class WindowsPortableDeviceDiscovery
             managerObject = Activator.CreateInstance(managerType)
                 ?? throw new InvalidOperationException("Не удалось создать Windows Portable Devices Manager.");
             manager = (IPortableDeviceManager)managerObject;
+            Marshal.ThrowExceptionForHR(manager.RefreshDeviceList());
 
             uint count = 0;
             Marshal.ThrowExceptionForHR(manager.GetDevices(IntPtr.Zero, ref count));
