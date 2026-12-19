@@ -384,6 +384,7 @@ public static class WindowsPortableDeviceContentReader
         IPortableDeviceValues? values = null;
         try
         {
+            RefineRequestedKeys(properties, keys, objectId);
             Marshal.ThrowExceptionForHR(properties.GetValues(objectId, keys, out values));
             if (values == null)
                 return record;
@@ -415,6 +416,60 @@ public static class WindowsPortableDeviceContentReader
             ReleaseCom(values);
         }
         return record;
+    }
+
+    private static void RefineRequestedKeys(IPortableDeviceProperties properties,
+        IPortableDeviceKeyCollection requested, string objectId)
+    {
+        IPortableDeviceKeyCollection? supported = null;
+        try
+        {
+            // Restore the complete known key set first. If the device does not implement
+            // GetSupportedProperties, GetValues still gets a conservative fallback request.
+            requested.Clear();
+            WpdPropertyKey[] known = { ObjectName, OriginalFileName, ContentType, ObjectSize };
+            foreach (var key in known)
+            {
+                var copy = key;
+                requested.Add(ref copy);
+            }
+
+            int hr = properties.GetSupportedProperties(objectId, out supported);
+            if (hr < 0 || supported == null)
+                return;
+            if (supported.GetCount(out uint count) < 0 || count == 0)
+                return;
+
+            var available = new HashSet<(Guid FormatId, uint PropertyId)>();
+            for (uint i = 0; i < count; i++)
+            {
+                if (supported.GetAt(i, out WpdPropertyKey key) < 0)
+                    continue;
+                available.Add((key.FormatId, key.PropertyId));
+            }
+
+            var matching = new List<WpdPropertyKey>();
+            foreach (var key in known)
+                if (available.Contains((key.FormatId, key.PropertyId)))
+                    matching.Add(key);
+            if (matching.Count == 0)
+                return;
+
+            requested.Clear();
+            foreach (var key in matching)
+            {
+                var copy = key;
+                requested.Add(ref copy);
+            }
+        }
+        catch
+        {
+            // Keep the all-known-key fallback. Individual getters below remain guarded.
+        }
+        finally
+        {
+            ReleaseCom(supported);
+        }
     }
 
     private static string ReadString(IPortableDeviceValues values, WpdPropertyKey propertyKey)
@@ -515,7 +570,7 @@ public static class WindowsPortableDeviceContentReader
     [ComImport, Guid("7F6D695C-03DF-4439-A809-59266BEEE3A6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IPortableDeviceProperties
     {
-        [PreserveSig] int GetSupportedProperties([MarshalAs(UnmanagedType.LPWStr)] string objectId, out IntPtr keys);
+        [PreserveSig] int GetSupportedProperties([MarshalAs(UnmanagedType.LPWStr)] string objectId, out IPortableDeviceKeyCollection keys);
         [PreserveSig] int GetPropertyAttributes([MarshalAs(UnmanagedType.LPWStr)] string objectId, ref WpdPropertyKey key, out IPortableDeviceValues attributes);
         [PreserveSig] int GetValues([MarshalAs(UnmanagedType.LPWStr)] string objectId, IPortableDeviceKeyCollection keys, out IPortableDeviceValues values);
         [PreserveSig] int SetValues([MarshalAs(UnmanagedType.LPWStr)] string objectId, IPortableDeviceValues values, out IPortableDeviceValues results);
