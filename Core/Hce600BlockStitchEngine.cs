@@ -24,14 +24,19 @@ namespace ExpertNormCAD.Core
             string colmap = ResolveColmap();
             if (string.IsNullOrWhiteSpace(colmap))
                 throw new FileNotFoundException("COLMAP не найден. Укажите путь в Настройках или положите COLMAP в Tools/COLMAP рядом с программой.");
+            string openMvsBin = ResolveOpenMvsBin();
+            if (string.IsNullOrWhiteSpace(openMvsBin))
+                throw new FileNotFoundException("OpenMVS runtime не найден. Укажите папку bin в Настройках или положите OpenMVS в Tools/OpenMVS рядом с программой.");
 
             using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
             Directory.CreateDirectory(outputRoot);
             var tasks = DiscoverTasks(Path.GetFullPath(sourceRoot));
             if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены папки задач с тремя и более фотографиями.");
             var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Источник: " + sourceRoot,
-                "COLMAP: " + colmap, $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
-                "Исходники не изменяются. ImageTask обрабатываются раздельно.", "" };
+                "COLMAP: " + colmap, "OpenMVS bin: " + openMvsBin,
+                $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
+                "Исходники не изменяются. ImageTask обрабатываются раздельно.",
+                "Каждый блок: COLMAP SfM -> undistorted COLMAP workspace -> OpenMVS CPU dense cloud.", "" };
             int done = 0;
             foreach (var task in tasks)
             {
@@ -83,6 +88,24 @@ namespace ExpertNormCAD.Core
                         int points = File.Exists(Path.Combine(txt, "points3D.txt")) ? File.ReadLines(Path.Combine(txt, "points3D.txt"))
                             .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) : 0;
                         report.Add($"  block_{blockNo:D4}: зарегистрировано камер {cameras}; sparse-точек {points:N0}; {block}");
+
+                        string denseWorkspace = Path.Combine(block, "colmap_dense");
+                        progress?.Report($"{task.Name} / block {blockNo}: подготовка undistorted workspace COLMAP");
+                        await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
+                            "--input_path", model, "--output_path", denseWorkspace,
+                            "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token);
+
+                        progress?.Report($"{task.Name} / block {blockNo}: плотная реконструкция OpenMVS CPU");
+                        var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                            openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
+                            GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                            message => progress?.Report($"{task.Name} / block {blockNo}: {message}"), token), token);
+                        if (!dense.Success)
+                        {
+                            report.Add($"  block_{blockNo:D4}: OpenMVS DENSE FAILED: {dense.Message}");
+                            throw new InvalidOperationException($"OpenMVS не построил плотное облако для {task.Name}/block_{blockNo:D4}: {dense.Message}");
+                        }
+                        report.Add($"  block_{blockNo:D4}: OpenMVS dense vertices {dense.VertexCount:N0}; RGB={dense.HasRgb}; backend={dense.Backend}; PLY={dense.DensePlyPath}");
                     }
                     done++;
                     if (start + blockSize >= task.Images.Count) break;
@@ -90,7 +113,8 @@ namespace ExpertNormCAD.Core
                 report.Add("");
             }
             report.Add($"Обработано блоков: {done}");
-            report.Add("Это результат блочной sparse-фотограмметрии COLMAP. Плотное облако, mesh, ортофото и численная геодезическая привязка — отдельные последующие этапы.");
+            report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
+            report.Add("ВАЖНО: этот этап пока не выполняет геодезическую регистрацию, объединение соседних блоков, mesh/texture или выпуск ортофото/DSM/DTM. GNSS/IMU, временные метки и camera.txt пока сохраняются в исходной выгрузке, но ещё не передаются в расчёт поз COLMAP; результат нельзя считать геопривязанной моделью.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
@@ -113,6 +137,26 @@ namespace ExpertNormCAD.Core
                     try { if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) stack.Push(child); } catch { }
             }
             return found.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static string ResolveOpenMvsBin()
+        {
+            string configured = AppSettingsManager.Current.OpenMvsBinDirectory ?? "";
+            if (Directory.Exists(configured) &&
+                File.Exists(Path.Combine(configured, "InterfaceCOLMAP.exe")) &&
+                File.Exists(Path.Combine(configured, "DensifyPointCloud.exe")))
+                return configured;
+
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            foreach (string folder in new[] { Path.Combine(root, "OpenMVS"), Path.Combine(root, "Tools", "OpenMVS") })
+            {
+                if (!Directory.Exists(folder)) continue;
+                string? interfaceExe = Directory.GetFiles(folder, "InterfaceCOLMAP.exe", SearchOption.AllDirectories).FirstOrDefault();
+                if (interfaceExe == null) continue;
+                string candidate = Path.GetDirectoryName(interfaceExe)!;
+                if (File.Exists(Path.Combine(candidate, "DensifyPointCloud.exe"))) return candidate;
+            }
+            return "";
         }
 
         private static string ResolveColmap()
