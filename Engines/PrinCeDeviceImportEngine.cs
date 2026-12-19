@@ -186,17 +186,18 @@ namespace ExpertNormCAD.Engines
         private static IEnumerable<string> EnumerateFiles(
             string root, CancellationToken token, Action<string>? warning = null)
         {
-            try
+            bool rootIsReparsePoint = false;
+            string? rootAttributeError = null;
+            try { rootIsReparsePoint = (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0; }
+            catch (Exception ex) { rootAttributeError = ex.GetType().Name + ": " + ex.Message; }
+            if (rootIsReparsePoint)
             {
-                if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
-                {
-                    warning?.Invoke(root + ": reparse-point root skipped.");
-                    yield break;
-                }
+                warning?.Invoke(root + ": reparse-point root skipped.");
+                yield break;
             }
-            catch (Exception ex)
+            if (rootAttributeError != null)
             {
-                warning?.Invoke(root + ": " + ex.GetType().Name + ": " + ex.Message);
+                warning?.Invoke(root + ": " + rootAttributeError);
                 yield break;
             }
 
