@@ -619,7 +619,7 @@ namespace ExpertNormCAD.Core
                 progress?.Report($"Фоновая 3D-модель {task.Name}: OpenMVS ReconstructMesh...");
                 // Official OpenMVS CLI: ReconstructMesh scene_dense.mvs -p scene_dense.ply
                 await Run(reconstructExe, new[] { denseMvs, "-p", densePlyPath, "--max-threads", "2" },
-                    taskOutput, token, task.Name, 9998, "global_reconstruct_mesh");
+                    openMvsOutput, token, task.Name, 9998, "global_reconstruct_mesh");
                 if (!File.Exists(meshPly))
                     throw new InvalidDataException("ReconstructMesh завершился без scene_dense_mesh.ply.");
 
@@ -632,7 +632,7 @@ namespace ExpertNormCAD.Core
                         progress?.Report($"Фоновое уточнение сетки {task.Name}: OpenMVS RefineMesh...");
                         await Run(refineExe, new[] { denseMvs, "-m", meshPly, "-o", refinedMvs,
                             "--scales", "1", "--max-threads", "2" },
-                            taskOutput, token, task.Name, 9997, "global_refine_mesh");
+                            openMvsOutput, token, task.Name, 9997, "global_refine_mesh");
                         if (File.Exists(refinedPly)) meshForTexture = refinedPly;
                         else report.Add("  RefineMesh не создал refined PLY; TextureMesh использует исходную сетку.");
                     }
@@ -649,7 +649,7 @@ namespace ExpertNormCAD.Core
                     progress?.Report($"Фоновая текстуризация {task.Name}: OpenMVS TextureMesh...");
                     // Official OpenMVS CLI: TextureMesh scene_dense.mvs -m mesh.ply -o textured.mvs
                     await Run(textureExe, new[] { denseMvs, "-m", meshForTexture, "-o", texturedMvs, "--max-threads", "2" },
-                        taskOutput, token, task.Name, 9996, "global_texture_mesh");
+                        openMvsOutput, token, task.Name, 9996, "global_texture_mesh");
                     hasTexturePly = File.Exists(texturedPly);
                 }
                 catch (Exception textureError) when (textureError is not OperationCanceledException)

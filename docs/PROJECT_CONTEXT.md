@@ -6587,6 +6587,11 @@ HCE600 должен выдавать не просто одну визуальн
 
 
 ### OpenMVS runtime smoke coverage and metric-threshold safety
-- Build 2199 / run `50600629515`, commit `a0f3c885e1376b5b3e92a0f5a62c730c1a08b0a7`: Windows Release build and all regressions passed; control prerelease `control-50600629515`, artifact `ExpertNormCAD-win-x64-2199`, ID `17356241082`, 125633218 bytes, digest `sha256:4f7d8fbc0d13e1d41e89a3d8e19cc0efc20e2fb8824b1b8c2c7dce5b61d74a4c`.
+- Build 2199 / run `50600629515`, commit `8e2ed520c9c3f4dec99eac8893d9f3c1134b11eb`: Windows Release build and all regressions passed; control prerelease `control-50600629515`, artifact `ExpertNormCAD-win-x64-2199`, ID `17355601660`, 125629472 bytes, digest `sha256:6ddcda8cf5ced8c61709143f48a23e8b4e359fa68a61af1d79dfcdc655b8e849`.
 - Removed `--max-face-area 16` from RefineMesh: COLMAP reconstruction scale is not guaranteed to be metric before local E/N/H fit, so a fixed face-area threshold would be an unsupported unit assumption. RefineMesh keeps only the scale-count and CPU thread limit.
 - CI OpenMVS runtime smoke now requires and starts `InterfaceCOLMAP`, `DensifyPointCloud`, `ReconstructMesh`, `RefineMesh`, and `TextureMesh` from the exact pinned v2.4.0 archive. This proves all required runtime executables are present and start, not that a real HCE600 mesh/texture run has passed.
+
+
+### Full OpenMVS runtime toolchain smoke and output working directory
+- Build 2200 / run `50600980798`, commit `4bfb451960ecafb2194ed37407c37fb8144c010e`: Windows Release build and both regression suites succeeded. OpenMVS CPU runtime v2.4.0 smoke-started all five executables: InterfaceCOLMAP, DensifyPointCloud, ReconstructMesh, RefineMesh, TextureMesh. COLMAP 4.1.1 CPU smoke passed. Artifact `ExpertNormCAD-win-x64-2200`, ID `17355354463`, 125630136 bytes, digest `sha256:1ea8c09e9d8a61c1c3ca830e6f16e4ea4d4e78b3ddaabeffb020a7f92d814f65`; updater control prerelease `control-50600980798`, stable release not created.
+- Mesh/Refine/Texture process working directory is explicitly the OpenMVS scene directory so default output names such as `scene_dense_mesh.ply` are written beside `scene_dense.mvs`, independent of the caller's task workspace.
