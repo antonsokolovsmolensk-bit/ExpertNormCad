@@ -6959,3 +6959,44 @@ HCE600 должен выдавать не просто одну визуальн
 
 ### Точка продолжения
 P1: исправить fixture и добиться зелёного CI; добавить EXIF audit; улучшить matcher progress/result counters и безопасное чтение логов; после matcher — проверить camera graph/registered cameras; затем sparse/dense и Surface QA. Не обещать, что все параметры уже встроены в каждый JPEG: свежая диагностика не содержит originals, а поля сейчас распределены между sidecar, overlay и производными индексами. Единый manifest с provenance важнее, чем слепо встраивать всё в EXIF.
+
+## 2026-12-20 — утверждённый тестовый профиль COLMAP/MVS и приоритеты проверки
+
+### Решение владельца
+Владелец утвердил параметры ниже как **начальный адаптивный тестовый профиль** для ветки `integration/full-control-build-2026-12`. Они не являются жёсткими лимитами и не должны ухудшать связность, inliers, точность геометрии или полноту результатов.
+
+| Область | Начальный профиль | Условие принятия |
+|---|---|---|
+| COLMAP CPU threads | целевой максимум 8 потоков на машине с 12 logical CPUs; runtime может адаптировать число | UI остаётся отзывчивым; измерять CPU/process-tree и wall time |
+| SIFT max features | 2500 в тестовом профиле | сравнить с baseline 12000 на слабых текстурах, повторяющихся фасадах и малоконтрастных участках; контролировать verified pairs, inliers, регистрацию и reprojection error |
+| Sequential overlap | старт 4 соседних кадров | автоматически расширять окно при поворотах, пропусках, слабом перекрытии или недостаточной связности; не ограничивать граф только четырьмя соседями |
+| MVS cache | целевой бюджет 4–6 GiB | учитывать отдельно общий RSS/working set процесса и память прочих стадий; не считать cache limit лимитом всей RAM |
+| Dense tile residency | активные тайлы в RAM, неактивные выгружать на диск и подгружать по запросу | lossless round-trip, сохранность результатов, отсутствие повторного расчёта без необходимости, корректная работа длинных улиц |
+
+### Методика сравнения на эталонной серии 173 кадров
+- Сохранить исходный baseline параметров и результаты; тестовый профиль сравнивать с ним на той же серии и тех же исходных изображениях.
+- Зафиксировать точные версии COLMAP/CPU/GPU, параметры камеры и matching, число потоков, overlap, feature cap, настройки памяти и состояние дискового кэша.
+- Для extraction: wall time, обработанные изображения, число features на изображение и распределение по кадрам.
+- Для matcher: wall time, attempted pairs, verified/successful pairs, inliers по парам и суммарно, matches per image, connected components, размер крупнейшей компоненты, число зарегистрированных/изолированных кадров.
+- Для геометрии: sparse model completeness, reprojection error, распределение residuals, стабильность camera poses и контроль локальных E/N/H без произвольного перепроецирования.
+- Сравнение 2500 vs baseline features и overlap 4 vs auto-expanded делать по нескольким показателям качества; ускорение само по себе не считается успехом.
+- ETA рассчитывать только из фактически завершённой работы и измеренной скорости, с диапазоном неопределённости. Если этап не завершён, писать elapsed-as-of-heartbeat и IN_PROGRESS, не выдавать его за полное время.
+- CPU/GPU фиксировать по реальным процессам и устройствам. Не заявлять GPU acceleration только по наличию GPU в компьютере.
+
+### Приоритеты, утверждённые владельцем
+1. Найти фактическую кнопку/команду **Save Orientation**, её UI binding, handler и все downstream write paths. Установить, что именно сохраняется, в какой файл/поле/формат, единицы углов, порядок осей, handedness, frame convention, направление преобразования, timestamp и источник значений. Не приравнивать её к EXIF Orientation без подтверждения. До обнаружения точного handler семантику не менять и не выдумывать.
+2. Добавить/проверить instrumentation для полного **sequential_matcher** на 173 кадрах: start/end monotonic timestamps, wall duration, exit code, attempted/successful pairs, inliers, connected components, largest component, registered/isolated frames, CPU utilization/process-tree metrics и доступные GPU utilization counters.
+3. Провести полный реальный прогон 173 кадров с утверждённым профилем и сопоставимым baseline. Само изменение кода или CI не заменяет полевой замер; если реальный набор недоступен, статус остаётся NOT MEASURED.
+4. После результатов проверить влияние на sparse/dense reconstruction и Surface QA; не объявлять DSM/DTM готовым без QA.
+
+### Текущая проверка ветки
+- Актуальный HEAD на момент записи: `6d1d7f3f529dc35142ee866d65fc5f844375954f` (CSV regression fixture newlines).
+- Предыдущий commit: `1c1c1055d34520cf7f6cfa0e79e8b2092d242e92` (HCE600 diagnostics and camera orientation requirements).
+- Recursive tree рабочей ветки просмотрен. В текущих просмотренных UI-файлах `MainWindow.xaml`, `MainWindow.xaml.cs`, `FieldProcessingWindow.xaml`, `FieldProcessingWindow.xaml.cs` строка/обработчик с буквальным именем `Save Orientation` не обнаружены. Это **не доказывает отсутствия команды**: поиск по всем возможным именам/связанным view-model/командам и write paths продолжается.
+- В `Engines/GroundMediaEngine.Photogrammetry.cs` обнаружен отдельный путь с `sequential_matcher`, `overlap 20`, `max_num_features 12000`; в `Engines/PhotogrammetryEngine.cs` — другой путь с `overlap 25` и `quadratic_overlap 1`. Это разные pipeline paths; нельзя менять только один и считать, что профиль применён ко всей обработке.
+- В свежей диагностике 173 кадра matcher был запущен с overlap 30 и CPU; завершение и полное время не подтверждены. Это прежний фактический запуск, не замер нового профиля.
+- Save Orientation: фактический handler, output format, units/axes/frame convention — **NOT YET IDENTIFIED**.
+- Sequential matcher на эталонных 173 кадрах: полное elapsed, verified pair/inlier counts, largest component и CPU utilization — **NOT YET MEASURED**.
+
+### Точка продолжения
+Продолжить поиск по полному recursive tree и связям UI → command/handler → serializer/file writer, включая все названия и локализованные labels. Затем instrumentировать именно используемый HCE600 pipeline, не подменяя второй photogrammetry path. Сначала тесты и CI; реальный замер требует запуска на 173 кадрах. Все изменения — только в этой integration branch; исходную выгрузку не изменять.
