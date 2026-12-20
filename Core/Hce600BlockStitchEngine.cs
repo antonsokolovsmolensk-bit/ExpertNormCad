@@ -48,7 +48,7 @@ namespace ExpertNormCAD.Core
             string preflight = ComputerPerformanceMonitor.GetPreflightSummary(outputRoot);
             progress?.Report("Проверка компьютера: " + preflight);
             Directory.CreateDirectory(outputRoot);
-            string hceDiagnosticDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs", "HCE600");
+            string hceDiagnosticDirectory = Path.Combine(outputRoot, "_diagnostics", "HCE600");
             Directory.CreateDirectory(hceDiagnosticDirectory);
             File.WriteAllText(Path.Combine(hceDiagnosticDirectory, "latest-run.json"),
                 JsonSerializer.Serialize(new { outputRoot = Path.GetFullPath(outputRoot),
@@ -997,6 +997,15 @@ namespace ExpertNormCAD.Core
             while (stack.Count > 0)
             {
                 string dir = stack.Pop();
+                // Media is a separate source class. Never promote any directory below
+                // a Media folder to ImageTask, even if it happens to contain sidecars.
+                string relativeDirectory = Path.GetRelativePath(root, dir);
+                bool insideMedia = relativeDirectory.Split(
+                    new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                    StringSplitOptions.RemoveEmptyEntries)
+                    .Any(segment => segment.Equals("Media", StringComparison.OrdinalIgnoreCase));
+                if (insideMedia) continue;
+
                 string[] files, dirs;
                 try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
                 catch { continue; }
