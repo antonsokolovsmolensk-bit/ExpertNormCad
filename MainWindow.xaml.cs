@@ -2826,6 +2826,109 @@ namespace ExpertNormCAD
             updPathRow.Children.Add(btnBrowseUpd);
             sp.Children.Add(updPathRow);
 
+            // Отдельный канал контрольных сборок: ZIP не заменяет установленную программу.
+            sp.Children.Add(new TextBlock { Text = "КОНТРОЛЬНЫЕ СБОРКИ (ТЕСТОВЫЙ КАНАЛ)", Foreground = System.Windows.Media.Brushes.LightSkyBlue, FontSize = 12, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 14, 0, 4) });
+            sp.Children.Add(new TextBlock { Text = "Промежуточные версии из ветки разработки. Программа сама найдёт последнюю успешно опубликованную сборку, скачает её и установит после вашего подтверждения. Проектные файлы и чертежи не входят в пакет.", TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(0, 0, 0, 6) });
+            var controlBuildStatus = new TextBlock { Text = "Нажмите «Найти и установить свежую сборку». Доступны только контрольные сборки после успешного CI.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) }; sp.Children.Add(controlBuildStatus);
+            ControlBuildInfo? latestControlBuild = null; var controlBuildButtons = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var btnCheckControlBuild = new Button { Content = "🔄 Найти и установить свежую сборку", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 6), Background = System.Windows.Media.Brushes.DarkSlateBlue, Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.Bold };
+            var btnDownloadControlBuild = new Button { Content = "⬇ Скачать ZIP отдельно", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 0, 6), Background = System.Windows.Media.Brushes.SeaGreen, Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.Bold, IsEnabled = false };
+            btnCheckControlBuild.Click += async (_, _) =>
+            {
+                btnCheckControlBuild.IsEnabled = false;
+                btnDownloadControlBuild.IsEnabled = false;
+                UpdateProgressWindow? progressWindow = null;
+                try
+                {
+                    controlBuildStatus.Text = "Ищем последнюю успешно собранную контрольную версию…";
+                    var result = await AppUpdaterEngine.GetLatestControlBuildAsync();
+                    latestControlBuild = result.Build;
+                    if (latestControlBuild == null)
+                    {
+                        controlBuildStatus.Text = result.StatusMessage;
+                        return;
+                    }
+
+                    controlBuildStatus.Text = $"{latestControlBuild.Name}\nОпубликована: {latestControlBuild.PublishedAt}\nТег: {latestControlBuild.Tag}\n{latestControlBuild.Notes}";
+                    btnDownloadControlBuild.IsEnabled = true;
+
+                    var answer = MessageBox.Show(
+                        $"Найдена свежая контрольная сборка {latestControlBuild.Tag}.\n\n{latestControlBuild.Notes}\n\nСкачать её и автоматически заменить текущие файлы программы? Перед заменой установщик подготовит временную резервную копию и восстановит файлы при сбое. Проектные данные не входят в пакет программы.",
+                        "Контрольная сборка ExpertNormCAD",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+                    if (answer != MessageBoxResult.Yes) return;
+
+                    var manifest = new AppUpdateManifest
+                    {
+                        Version = latestControlBuild.Tag,
+                        ReleaseDate = latestControlBuild.PublishedAt,
+                        Notes = latestControlBuild.Notes,
+                        PackageFileName = "ExpertNormCAD-Standard-win-x64.zip",
+                        PackageDownloadUrl = string.Empty,
+                        DeltaDownloadUrl = latestControlBuild.DownloadUrl,
+                        DeltaManifestDownloadUrl = latestControlBuild.ManifestDownloadUrl,
+                        ReleasePageUrl = latestControlBuild.ReleasePageUrl
+                    };
+                    progressWindow = new UpdateProgressWindow(latestControlBuild.Tag) { Owner = dlg };
+                    progressWindow.Show();
+                    var progress = new Progress<UpdateProgress>(progressWindow.SetProgress);
+                    var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
+                        AppUpdaterEngine.ResolveUpdatesFolder(), manifest, progress);
+                    progressWindow.Close();
+                    progressWindow = null;
+                    if (!installed.Ok)
+                        MessageBox.Show(installed.Message, "Не удалось установить контрольную сборку", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    else
+                        controlBuildStatus.Text = installed.Message;
+                }
+                catch (Exception ex)
+                {
+                    controlBuildStatus.Text = "Ошибка проверки/установки: " + ex.Message;
+                    MessageBox.Show(ex.Message, "Контрольная сборка", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                finally
+                {
+                    progressWindow?.Close();
+                    btnCheckControlBuild.IsEnabled = true;
+                }
+            };
+            btnDownloadControlBuild.Click += async (_, _) =>
+            {
+                if (latestControlBuild == null) return;
+                var save = new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = "Сохранить контрольную сборку ExpertNormCAD",
+                    FileName = $"ExpertNormCAD-{latestControlBuild.Tag}-win-x64.zip",
+                    Filter = "ZIP-архив (*.zip)|*.zip",
+                    DefaultExt = ".zip",
+                    AddExtension = true
+                };
+                if (save.ShowDialog(dlg) != true) return;
+                btnDownloadControlBuild.IsEnabled = false;
+                UpdateProgressWindow? progressWindow = null;
+                try
+                {
+                    progressWindow = new UpdateProgressWindow(latestControlBuild.Tag) { Owner = dlg };
+                    progressWindow.Show();
+                    var progress = new Progress<UpdateProgress>(progressWindow.SetProgress);
+                    await AppUpdaterEngine.DownloadControlBuildAsync(latestControlBuild, save.FileName, progress);
+                    MessageBox.Show($"Контрольная сборка скачана:\n{save.FileName}\n\nУстановленная программа не изменена.", "Загрузка завершена", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Не удалось скачать контрольную сборку: {ex.Message}", "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                finally
+                {
+                    progressWindow?.Close();
+                    btnDownloadControlBuild.IsEnabled = latestControlBuild != null;
+                }
+            };
+            controlBuildButtons.Children.Add(btnCheckControlBuild);
+            controlBuildButtons.Children.Add(btnDownloadControlBuild);
+            sp.Children.Add(controlBuildButtons);
+
             var actionBtnsRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
 
             var btnCheckUpdate = new Button

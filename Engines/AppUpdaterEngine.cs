@@ -34,6 +34,8 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public sealed record UpdateProgress(string Stage, long BytesReceived, long? TotalBytes);
 
+    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ManifestDownloadUrl, string ReleasePageUrl);
+
     public static class AppUpdaterEngine
     {
         private const string GitHubLatestReleaseApi =
@@ -185,6 +187,56 @@ namespace ExpertNormCAD.Engines
         }
 
 
+        public static async Task<(ControlBuildInfo? Build, string StatusMessage)> GetLatestControlBuildAsync()
+        {
+            try
+            {
+                using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(25));
+                const string api = "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCAD/releases?per_page=100";
+                using var response = await Http.GetAsync(api, timeout.Token);
+                response.EnsureSuccessStatusCode();
+                using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) return (null, "GitHub вернул некорректный список контрольных сборок.");
+                var candidates = new List<(DateTime Date, ControlBuildInfo Build)>();
+                foreach (var release in doc.RootElement.EnumerateArray())
+                {
+                    bool draft = release.TryGetProperty("draft", out var d) && d.GetBoolean();
+                    bool pre = release.TryGetProperty("prerelease", out var p) && p.GetBoolean();
+                    string tag = release.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+                    if (draft || !pre || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase)) continue;
+                    string deltaUrl = "", manifestUrl = "";
+                    if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                    foreach (var asset in assets.EnumerateArray())
+                    {
+                        string name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                        string url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() ?? "" : "";
+                        if (name.Equals("ExpertNormCAD_ControlDelta.zip", StringComparison.OrdinalIgnoreCase)) deltaUrl = url;
+                        if (name.Equals("ExpertNormCAD_ControlDelta.json", StringComparison.OrdinalIgnoreCase)) manifestUrl = url;
+                    }
+                    if (!IsTrustedControlAsset(deltaUrl) || !IsTrustedControlAsset(manifestUrl)) continue;
+                    string published = release.TryGetProperty("published_at", out var dt) ? dt.GetString() ?? "" : "";
+                    DateTime.TryParse(published, out var date);
+                    string title = release.TryGetProperty("name", out var n2) ? n2.GetString() ?? tag : tag;
+                    string notes = release.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "";
+                    string page = release.TryGetProperty("html_url", out var html) ? html.GetString() ?? "" : "";
+                    candidates.Add((date, new ControlBuildInfo(tag, title, published, notes, deltaUrl, manifestUrl, page)));
+                }
+                var latest = candidates.OrderByDescending(x => x.Date).FirstOrDefault();
+                return latest.Build == null ? (null, "Подходящих контрольных delta-сборок пока нет. Старые полные архивы автоматически пропускаются.") : (latest.Build, "Найдена последняя контрольная сборка.");
+            }
+            catch (Exception ex) { return (null, $"Не удалось получить контрольные сборки: {ex.Message}"); }
+        }
+
+        private static bool IsTrustedControlAsset(string value) =>
+            Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+            uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) && uri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase);
+
+        public static async Task DownloadControlBuildAsync(ControlBuildInfo build, string destinationPath, IProgress<UpdateProgress>? progress = null)
+        {
+            if (build == null) throw new ArgumentNullException(nameof(build));
+            if (!IsTrustedControlAsset(build.DownloadUrl)) throw new InvalidDataException("Ссылка контрольной сборки не прошла проверку безопасности.");
+            await DownloadFileWithProgressAsync(build.DownloadUrl, destinationPath, progress, "Скачиваем компактное обновление…");
+        }
         private static void ValidateRelativeUpdatePath(string relativePath)
         {
             if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
@@ -253,7 +305,7 @@ namespace ExpertNormCAD.Engines
         {
 
             string zipPath = string.Empty;
-            bool downloadedFromGitHub = !string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl);
+            bool downloadedFromGitHub = !string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl) || !string.IsNullOrWhiteSpace(manifest.DeltaDownloadUrl);
             bool isDelta = false;
             var filesToDelete = new List<string>();
             string downloadFolder = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Updates");
@@ -331,6 +383,8 @@ namespace ExpertNormCAD.Engines
 
                     if (!isDelta)
                     {
+                        if (string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl))
+                            return (false, "Контрольная delta-сборка не подходит к текущей установке. Полный fallback не опубликован; файлы программы не изменены.");
                         if (!IsTrustedReleaseUrl(manifest.PackageDownloadUrl))
                             return (false, "Ссылка на полный пакет обновления не прошла проверку безопасности.");
                         zipPath = Path.Combine(downloadFolder, Path.GetFileName(manifest.PackageFileName));
