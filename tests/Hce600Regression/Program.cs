@@ -7,6 +7,8 @@ using System.Threading;
 using ExpertNormCAD.Core;
 using OpenCvSharp;
 using Microsoft.Data.Sqlite;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 static void Require(bool condition, string message)
 {
@@ -30,6 +32,7 @@ try
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
     TestHce600MatcherDiagnostics(root);
+    TestHce600MediaAuditAndOverlayMask(root);
     TestHce600TaskLinkGraph();
     TestHce600MapperArguments();
     TestHce600StereoIntersection(root);
@@ -63,6 +66,62 @@ static void TestHce600GroundPointDiscovery(string root)
         "Discovered points must remain gated until local CRS and vertical datum are verified.");
 }
 
+
+static void TestHce600MediaAuditAndOverlayMask(string root)
+{
+    string media = Path.Combine(root, "media-audit-source");
+    string nested = Path.Combine(media, "side-and-bottom");
+    string output = Path.Combine(root, "media-audit-output");
+    Directory.CreateDirectory(nested);
+    int width = 64, height = 48, stride = width * 4;
+    byte[] bgra = new byte[stride * height];
+    for (int i = 0; i < width * height; i++)
+    {
+        bgra[i * 4 + 0] = 40; bgra[i * 4 + 1] = 80;
+        bgra[i * 4 + 2] = 120; bgra[i * 4 + 3] = 255;
+    }
+    // Synthetic red overlay glyph.
+    for (int y = 8; y <= 13; y++)
+    for (int x = 10; x <= 14; x++)
+    {
+        int p = y * stride + x * 4;
+        bgra[p + 0] = 20; bgra[p + 1] = 20; bgra[p + 2] = 245;
+    }
+    var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, bgra, stride);
+    bitmap.Freeze();
+    string source = Path.Combine(nested, "overlay.png");
+    var encoder = new PngBitmapEncoder();
+    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+    using (var stream = File.Create(source)) encoder.Save(stream);
+    string originalHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source)));
+
+    var result = Hce600MediaAudit.Run(media, output);
+    Require(result.FileCount == 1 && result.SpatiallyVerified == 0,
+        "Media audit must inventory nested media but never spatially verify it automatically.");
+    var item = result.Items.Single();
+    Require(item.RedOverlayDetected && item.RedOverlayCandidatePixels >= 30 && !string.IsNullOrWhiteSpace(item.MaskRelativePath),
+        "Red overlay candidate pixels and a derived mask must be recorded.");
+    string maskPath = Path.Combine(output, item.MaskRelativePath);
+    Require(File.Exists(maskPath), "Media overlay mask file was not created in the results directory.");
+    using (var maskStream = File.OpenRead(maskPath))
+    {
+        var maskFrame = BitmapDecoder.Create(maskStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        var gray = new FormatConvertedBitmap(maskFrame, PixelFormats.Gray8, null, 0);
+        byte[] mask = new byte[width * height];
+        gray.CopyPixels(mask, width, 0);
+        Require(mask[10 * width + 12] == 0, "Detected red overlay pixels must be excluded (black) in the COLMAP mask.");
+        Require(mask[30 * width + 30] == 255, "Unmarked scene pixels must remain eligible (white) in the COLMAP mask.");
+        Require(mask[10 * width + 18] == 0, "Overlay exclusion mask must include the 3-pixel safety dilation.");
+    }
+    string afterHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source)));
+    Require(originalHash == afterHash, "Media audit must not modify source image bytes.");
+    Require(File.Exists(result.CsvPath) && File.Exists(result.JsonPath),
+        "Media audit CSV/JSON outputs are required.");
+
+    var empty = Hce600MediaAudit.Run(Path.Combine(root, "missing-media-root"), Path.Combine(root, "empty-media-audit"));
+    Require(empty.FileCount == 0 && empty.SpatiallyVerified == 0,
+        "A missing Media folder must produce an empty audit without failure.");
+}
 
 static void TestHce600TaskLinkGraph()
 {
