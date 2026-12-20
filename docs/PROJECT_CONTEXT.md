@@ -6902,3 +6902,60 @@ HCE600 должен выдавать не просто одну визуальн
 - `e6de52dacc059d7fa6f223d93afc209f03946640` — интеграция в HCE600 UI/обработку.
 - `7b10a3e9745cdecd0dbc310e499f1e5fa77654a0` — regression test.
 - CI для этих изменений ещё не подтверждён; не считать реализацию собранной/проверенной до завершения соответствующего workflow.
+
+
+## 2026-12-20 — свежая диагностика HCE600, camera orientation и производительность
+
+Источник: private upload `uploads/20261220_201920_02e4636d`, ZIP blob SHA `82dbb24ed39572ea4e1237bb19c2324a7559752d`; 52 файла; приложение 1.10.15.0, Windows 10.0.19045, x64, .NET 10.0.16. В upload `media_file_count=0`, `original_count=0`: оригинальные JPEG в этом пакете отсутствуют, выводы об изображениях основаны на COLMAP logs и sidecar indexes.
+
+### Подтверждённое сопоставление
+- `HCE600_LOCAL_NE_COORDINATES.csv`: 173 строки, Matched=173, Ambiguous=0, Missing=0.
+- `HCE600_CAMERA_POSE_INDEX.csv`: Matched=173, WGS84_2D=173, WGS84_3D=173, Без_позы=0, Ambiguous=0.
+- Локальные E/N/H из `posFile_NE.txt` и WGS84 Lat/Lon/Altitude из `posFile.txt` — отдельные источники. Основной рабочий local frame остаётся E/N/H; WGS84 только отдельная GNSS metadata/QA. Не смешивать, не перепроецировать, не заменять локальные координаты.
+- `collection-manifest.md` сообщает, что `sequential_matcher.log` был занят другим процессом при копировании. Это указывает, что writer ещё держал файл, но не подтверждает завершение или зависание matcher.
+
+### Фактическое время этапов
+- Более ранний запуск feature extraction (17:04 local) сообщил COLMAP timer 9.921 min.
+- Последний подтверждённый extraction стартовал 20:09:47.035 и завершился 20:17:13.059 local: DurationMs=445988 (7 мин 25.988 с), COLMAP timer 7.426 min, ExitCode=0, Processed file 173/173.
+- Последняя конфигурация: COLMAP `FULL_OPENCV`, изображения 1600x1200, focal prior 1565.10 px, 12 logical processors, CPU SIFT, `FeatureExtraction.num_threads=2`, `max_num_features=12000`; параметры камеры: 1565.1,1565.1,777.3,603,-0.047227,0.257331,-0.001272,0.001082,-0.477607,0,0,0.
+- Sequential matcher запущен 20:17:13.092 local, `SequentialMatching.overlap=30`, CPU, `FeatureMatching.num_threads=2`. Нет подтверждённого Finished/ExitCode, полного wall time или числа успешных пар. Отдельные строки `feature_matching.cc:218` с 12–43 s — время отдельных matching операций, не полная длительность этапа и не число inlier pairs.
+- Process-tree sample во время extraction: tree count=3; CPU около 17% по всем ядрам в одном sample; working set около 1.14 GB, peak 1.17 GB; private около 1.36 GB; I/O read около 619 MB, write около 1.07 GB. Это sample, не среднее за этап.
+- Следующая доработка телеметрии: для каждого этапа Started/Finished monotonic timestamps, wall duration, exit code, stage-specific counters; для matcher — attempted pairs, verified/inlier pairs, matches/image, connected components, largest component, registered/isolated image counts. Периодические progress snapshots и итоговая сводка при любом завершении. Не читать эксклюзивно занятый log: использовать share-read, безопасную копию snapshot или retry-after-exit, не блокировать pipeline.
+
+### EXIF Orientation 0 — смысл и действие
+- COLMAP пишет `Unknown EXIF orientation: 0` из `pose_prior.cc:101`. Ноль — неизвестное/недопустимое значение EXIF Orientation, не один из стандартных кодов 1–8.
+- Это поле описывает поворот/отражение растрового изображения при отображении, а не азимут/наклон оптической оси и не положение камеры. Оно не означает, что camera pose или направление отсутствует. В тех же логах COLMAP читает GPS LAT/LON/ALT; локальные позиции отдельно сопоставлены 173/173.
+- Не путать EXIF Orientation с полевым `Direction` в красном overlay, Roll/Pitch/Yaw или матрицей `R_c^n`. Нельзя подставлять EXIF Orientation как heading или автоматически «исправлять» ориентацию догадкой.
+- Добавить EXIF audit всех кадров: tag presence/value, valid range 1–8, dimensions, actual raster orientation. Для 0/missing/invalid — читать пиксели как хранятся и ставить предупреждение; нормализовать только при однозначном подтверждении и только в derivative-копии, оригинал неизменен. Проверить, влияет ли invalid tag на чтение растра/pose priors COLMAP.
+- Для каждого изображения вести единый per-image metadata record с источником каждого поля, временем, точностью, статусом, confidence и явным missing/ambiguous. Ничего не заполнять нулями/догадками.
+
+### Идентификация прибора
+- В diagnostics integration key — `prince_i30vr_usb_mass_storage`; строка указывает на категорию/интеграцию Prince i30VR. Обозначение i35VR в пакете не найдено. Не называть прибор i35 VR без фото маркировки/модельной строки.
+- В этой сессии last_scan и last_import = `not_run_in_this_session`: диагностика не подтверждает, что накопитель был реально просканирован/импортирован.
+- Заявлено для i30VR USB mass storage: копирование дерева файлов всех расширений с сохранением конфликтов и SHA-256; Wi-Fi/FTP не реализовано. Для HCE600 Android MTP/WPD есть read-only discovery/inventory/stream export.
+- Не реализованы/ожидают реального экспорта: LandStar point database parser, automatic point-photo pairing, полноценный video/image task parser, LandStar Model Capture parser. Подтверждённая фотограмметрическая ветка сейчас читает HCE600/LandStar-style `posFile.txt` и `posFile_NE.txt`; не заявлять поддержку всех форматов i30VR/видеопроектов.
+
+### Полная карточка параметров на каждый кадр
+Требование: единая per-image metadata record, связанная по точному image name + timestamp, без смешения источников:
+1. Identity: original path/name, stable image ID, SHA-256, dimensions, format, EXIF capture time, file time.
+2. Local position: E, N, H из `posFile_NE.txt`, исходные значения и единицы; это основной local-frame источник.
+3. GNSS отдельно: Latitude/Longitude/Altitude из `posFile.txt`; GPSWeek, ImgGPSTime, IMUGPSTime, CaptureTimestampRaw.
+4. Attitude: Roll/Pitch/Yaw; 9 элементов `R_c^n`; overlay Direction как отдельное исходное поле (если OCR доступно) с convention/true-vs-magnetic/grid north status.
+5. Quality: SolutionStatus, Accuracy, LatStd/LonStd/AltStd, PitchStd/RollStd/YawStd, validity flags и explicit missing/ambiguous.
+6. Intrinsics: camera model, fx/fy/cx/cy, distortion coefficients, dimensions, calibration source/version. Текущая конфигурация FULL_OPENCV должна быть подтверждена как соответствующая физической камере и всей серии.
+7. Extrinsics: boresight, camera/body/IMU frame convention и lever arm antenna/IMU -> optical center с calibration provenance. Пока не проверены — unknown; не переносить GNSS antenna/controller position на optical center и не использовать RPY/R_c^n как жёсткий prior.
+8. Image overlay: OCR fields, confidence и crop coordinates. Красный overlay маскировать для matching только на derivative images; original bytes неизменны, derivative связан с оригиналом.
+9. SfM result: estimated camera center/orientation, registration status, reprojection error, inlier/match counts, component ID, pose source (estimated/prior), uncertainty/residuals. Не смешивать estimated pose с GNSS/IMU pose.
+
+Цель «все фото чётко ориентированы» означает согласованный набор image identity + calibrated intrinsics + local camera position (если корректно известна) + full 3D orientation (только если convention/extrinsics проверены) + timestamps + uncertainties + provenance. Если параметр неизвестен, сохранять остальные и показывать конкретный статус неизвестности; не подменять Direction yaw и не считать один heading полной 3D ориентацией. Camera graph/SfM оценивает относительные camera poses из связей изображений; внешние полевые priors — мягкие ограничения с весами по качеству после валидации.
+
+### Surface / независимые продукты
+- В этой диагностике подтверждены sidecar indexes и feature extraction. Matcher запущен, но результат не подтверждён; sparse model, dense cloud, mesh, DSM/DTM и Surface QA не подтверждены.
+- Если DSM не построился, сохранять проверенные независимые продукты: camera trajectory/positions, sparse points, coverage footprints, tie-point diagnostics, partial dense products и участки поверхности с NoData/QA warnings. Каждый продукт имеет происхождение и качество. Surface QA обязателен до выдачи DSM/DTM как готового.
+
+### Regression fixture / CI
+- В `tests/Hce600Regression/Program.cs` CSV fixture записана C# literals с `\\n` (двойной backslash), что даёт буквальные backslash+n, а не перевод строки. Исправить на `\n` или Environment.NewLine, включая fixture `posFile_NE.txt`; прогнать regression и полный CI. Это дефект тестовой фикстуры, не COLMAP.
+- Работать только в `integration/full-control-build-2026-12`; `main` не менять.
+
+### Точка продолжения
+P1: исправить fixture и добиться зелёного CI; добавить EXIF audit; улучшить matcher progress/result counters и безопасное чтение логов; после matcher — проверить camera graph/registered cameras; затем sparse/dense и Surface QA. Не обещать, что все параметры уже встроены в каждый JPEG: свежая диагностика не содержит originals, а поля сейчас распределены между sidecar, overlay и производными индексами. Единый manifest с provenance важнее, чем слепо встраивать всё в EXIF.
