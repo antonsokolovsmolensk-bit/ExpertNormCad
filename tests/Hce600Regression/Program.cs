@@ -43,6 +43,7 @@ try
     TestHce600MediaGraphNamespaceAndCameras(root);
     TestHce600MediaGeometryProfile(root);
     TestHce600MapperArguments();
+    TestGroundOpenMvsNestedUndistortedImages(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -372,6 +373,20 @@ static void TestHce600MapperArguments()
     int lowThreadsIndex = standardArgs.ToList().IndexOf("--Mapper.num_threads");
     Require(lowThreadsIndex >= 0 && standardArgs[lowThreadsIndex + 1] == "2",
         "Mapper thread cap must preserve lower resource profiles.");
+}
+
+static void TestGroundOpenMvsNestedUndistortedImages(string root)
+{
+    string workspace = Path.Combine(root, "colmap-dense-nested");
+    string images = Path.Combine(workspace, "images", "images");
+    Directory.CreateDirectory(images);
+    File.WriteAllBytes(Path.Combine(images, "frame-001.jpg"), new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 });
+    File.WriteAllText(Path.Combine(images, "readme.txt"), "not an image");
+    Require(ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.CountUndistortedImages(workspace) == 1,
+        "OpenMVS workspace validation must recursively detect nested undistorted images.");
+    File.Delete(Path.Combine(images, "frame-001.jpg"));
+    Require(ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.CountUndistortedImages(workspace) == 0,
+        "OpenMVS workspace validation must reject a nested folder containing no image files.");
 }
 
 static void TestHce600OutputSourceGuard(string root)
