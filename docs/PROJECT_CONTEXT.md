@@ -6576,3 +6576,11 @@ HCE600 должен выдавать не просто одну визуальн
 - Полная очередь HCE600 теперь также обрабатывает события автоматического подключения DSM; ранее callback был подключён только к запуску одного блока.
 - Ручное подключение PLY с именем содержащим `mesh` классифицируется как Mesh, а не PointCloud.
 - Build 2197 / run `50599800802`, commit `25046b15f4ef8f3bb6180380b1695fd1eddeca0a`: Release build и regression прошли; control prerelease tag `control-50599800802`, artifact `ExpertNormCAD-win-x64-2197`, ID `17354804814`, 125625426 bytes, digest `sha256:ce1dca391df7967f05703e4fe2944109d4628cb7cedea7d3d04448698b625d06`.
+
+
+### Исправление OpenMVS CLI, сохранение исходного dense PLY и summary
+- Build 2198 / run `50600155649`, commit `141bf8972b84025eb463484a531d96588a8acd88`: Release build и обе регрессии успешны; control prerelease `control-50600155649`, artifact `ExpertNormCAD-win-x64-2198`, ID `17354719099`, 125628311 bytes, digest `sha256:e65957df6ba38bf2d6eb671aee9b829361cee58fdda652083fcd7bcde319d31a`.
+- Сверка с официальным OpenMVS Usage показала, что примеры CLI используют позиционный scene path, `-p` для ReconstructMesh, `-m/-o` для RefineMesh/TextureMesh. Команды mesh stage приведены к этому формату; RefineMesh запускается опционально между ReconstructMesh и TextureMesh.
+- Исправлено сохранение global dense PLY: он копируется в результат, а не перемещается из OpenMVS workspace, поскольку ReconstructMesh должен иметь исходный dense point cloud.
+- Для ImageTask из одного блока mesh/texture выполняется до очистки workspace; если приложение закрыли в середине, resume может повторить mesh stage при наличии OpenMVS workspace.
+- Пользовательский summary перечисляет глобальные/локальные облака, DSM, provisional DTM candidate, MVS и texture sidecars и больше не утверждает, что все PLY — только отдельные блоки или что Z остаётся относительной при успешной E/N/H геопривязке.

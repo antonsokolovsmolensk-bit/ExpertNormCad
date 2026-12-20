@@ -167,6 +167,16 @@ namespace ExpertNormCAD.Core
                                 Path.Combine(resultsRoot, SafeName(task.Name)), blockNo, task.Name, report, progress);
                             if (!string.IsNullOrWhiteSpace(resumedDtm)) taskDtmCandidateRasters.Add(resumedDtm);
                         }
+                        string resumedOpenMvs = Path.Combine(block, "openmvs");
+                        if (plannedBlocks == 1 && Directory.Exists(resumedOpenMvs) &&
+                            File.Exists(Path.Combine(resumedOpenMvs, "scene_dense.mvs")))
+                        {
+                            string resumedDense = File.Exists(Path.Combine(resumedOpenMvs, "scene_dense.ply"))
+                                ? Path.Combine(resumedOpenMvs, "scene_dense.ply") : promotedPath;
+                            await BuildMeshAndTextureTaskAsync(openMvsBin, task, taskOut,
+                                Path.Combine(resultsRoot, SafeName(task.Name)), Path.Combine(block, "sparse_txt"),
+                                resumedOpenMvs, resumedDense, token, report, progress);
+                        }
                         completed++;
                         resumed++;
                         report.Add($"  block_{blockNo:D4}: уже готов, пропущен при возобновлении; dense={savedCheckpoint!.DensePlyPath}");
@@ -327,6 +337,13 @@ namespace ExpertNormCAD.Core
                             CompletedUtc: DateTime.UtcNow));
                         var resultInfo = new FileInfo(checkpointDensePath);
                         SessionBlackBoxLogger.Log("HCE600 / checkpoint", "Контрольная точка блока сохранена.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Checkpoint"] = checkpointPath, ["Результат"] = checkpointDensePath, ["Результат_байт"] = resultInfo.Exists ? resultInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Fingerprint"] = fingerprint });
+                        if (plannedBlocks == 1)
+                        {
+                            string blockOpenMvs = Path.Combine(block, "openmvs");
+                            string meshDensePly = File.Exists(dense.DensePlyPath) ? dense.DensePlyPath : userResultPly;
+                            await BuildMeshAndTextureTaskAsync(openMvsBin, task, taskOut, resultDirectory,
+                                txt, blockOpenMvs, meshDensePly, token, report, progress);
+                        }
                         CleanupCompletedBlockWorkspace(block);
                         completed++;
                         newlyCompleted++;
@@ -579,10 +596,11 @@ namespace ExpertNormCAD.Core
             string densePlyPath, CancellationToken token, List<string> report, IProgress<string>? progress)
         {
             string reconstructExe = Path.Combine(openMvsBin, "ReconstructMesh.exe");
+            string refineExe = Path.Combine(openMvsBin, "RefineMesh.exe");
             string textureExe = Path.Combine(openMvsBin, "TextureMesh.exe");
             if (!File.Exists(reconstructExe) || !File.Exists(textureExe))
             {
-                report.Add($"  MESH/TEXTURE: OpenMVS ReconstructMesh.exe or TextureMesh.exe отсутствует; dense PLY и DSM сохранены.");
+                report.Add("  MESH/TEXTURE: OpenMVS ReconstructMesh.exe or TextureMesh.exe отсутствует; dense PLY и DSM сохранены.");
                 return;
             }
 
@@ -590,28 +608,56 @@ namespace ExpertNormCAD.Core
             {
                 string denseMvs = Path.Combine(openMvsOutput, "scene_dense.mvs");
                 string meshPly = Path.Combine(openMvsOutput, "scene_dense_mesh.ply");
-                string texturedMvs = Path.Combine(openMvsOutput, "scene_dense_mesh_textured.mvs");
-                string texturedPly = Path.Combine(openMvsOutput, "scene_dense_mesh_textured.ply");
-                if (File.Exists(meshPly)) File.Delete(meshPly);
-                if (File.Exists(texturedMvs)) File.Delete(texturedMvs);
-                if (File.Exists(texturedPly)) File.Delete(texturedPly);
+                string refinedMvs = Path.Combine(openMvsOutput, "scene_dense_mesh_refined.mvs");
+                string refinedPly = Path.Combine(openMvsOutput, "scene_dense_mesh_refined.ply");
+                string texturedMvs = Path.Combine(openMvsOutput, "scene_dense_mesh_refined_texture.mvs");
+                string texturedPly = Path.Combine(openMvsOutput, "scene_dense_mesh_refined_texture.ply");
+                foreach (string file in new[] { meshPly, refinedMvs, refinedPly, texturedMvs, texturedPly })
+                    if (File.Exists(file)) File.Delete(file);
 
                 await WaitForMemoryHeadroomAsync(token, progress);
                 progress?.Report($"Фоновая 3D-модель {task.Name}: OpenMVS ReconstructMesh...");
-                await Run(reconstructExe, new[] { "--input-file", denseMvs,
-                    "--pointcloud-file", densePlyPath, "--output-file", meshPly, "--max-threads", "2" },
+                // Official OpenMVS CLI: ReconstructMesh scene_dense.mvs -p scene_dense.ply
+                await Run(reconstructExe, new[] { denseMvs, "-p", densePlyPath, "--max-threads", "2" },
                     taskOutput, token, task.Name, 9998, "global_reconstruct_mesh");
                 if (!File.Exists(meshPly))
                     throw new InvalidDataException("ReconstructMesh завершился без scene_dense_mesh.ply.");
 
-                await WaitForMemoryHeadroomAsync(token, progress);
-                progress?.Report($"Фоновая текстуризация {task.Name}: OpenMVS TextureMesh...");
-                await Run(textureExe, new[] { "--input-file", denseMvs,
-                    "--mesh-file", meshPly, "--output-file", texturedMvs, "--max-threads", "2" },
-                    taskOutput, token, task.Name, 9997, "global_texture_mesh");
+                string meshForTexture = meshPly;
+                if (File.Exists(refineExe))
+                {
+                    try
+                    {
+                        await WaitForMemoryHeadroomAsync(token, progress);
+                        progress?.Report($"Фоновое уточнение сетки {task.Name}: OpenMVS RefineMesh...");
+                        await Run(refineExe, new[] { denseMvs, "-m", meshPly, "-o", refinedMvs,
+                            "--scales", "1", "--max-face-area", "16", "--max-threads", "2" },
+                            taskOutput, token, task.Name, 9997, "global_refine_mesh");
+                        if (File.Exists(refinedPly)) meshForTexture = refinedPly;
+                        else report.Add("  RefineMesh не создал refined PLY; TextureMesh использует исходную сетку.");
+                    }
+                    catch (Exception refineError) when (refineError is not OperationCanceledException)
+                    {
+                        report.Add("  RefineMesh warning: " + refineError.Message + "; продолжаем с исходной сеткой.");
+                    }
+                }
 
-                bool hasTexturePly = File.Exists(texturedPly);
-                string meshSource = hasTexturePly ? texturedPly : meshPly;
+                bool hasTexturePly = false;
+                try
+                {
+                    await WaitForMemoryHeadroomAsync(token, progress);
+                    progress?.Report($"Фоновая текстуризация {task.Name}: OpenMVS TextureMesh...");
+                    // Official OpenMVS CLI: TextureMesh scene_dense.mvs -m mesh.ply -o textured.mvs
+                    await Run(textureExe, new[] { denseMvs, "-m", meshForTexture, "-o", texturedMvs, "--max-threads", "2" },
+                        taskOutput, token, task.Name, 9996, "global_texture_mesh");
+                    hasTexturePly = File.Exists(texturedPly);
+                }
+                catch (Exception textureError) when (textureError is not OperationCanceledException)
+                {
+                    report.Add("  TextureMesh warning: " + textureError.Message + "; сохраняем mesh без текстур.");
+                }
+
+                string meshSource = hasTexturePly ? texturedPly : meshForTexture;
                 string georeferencedMesh = Path.Combine(openMvsOutput, "scene_dense_mesh_ENH_local.ply");
                 var meshGeoreference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
                     Path.Combine(sparseTxt, "images.txt"), task.Images, task.Directory,
@@ -639,12 +685,12 @@ namespace ExpertNormCAD.Core
                 report.Add($"  OPENMVS TEXTURE SCENE: {(File.Exists(texturedMvs) ? Path.Combine(resultDirectory, Path.GetFileName(texturedMvs)) : "не создана")}");
                 report.Add($"  MESH GEOREFERENCE: {(meshGeoreference.Success ? meshGeoreference.Message : "не подтверждена; mesh оставлен в системе COLMAP: " + meshGeoreference.Message)}");
                 SessionBlackBoxLogger.Log("HCE600 / mesh texture",
-                    "OpenMVS ReconstructMesh/TextureMesh completed for merged ImageTask dense scene.",
+                    "OpenMVS ReconstructMesh/RefineMesh/TextureMesh completed for dense scene.",
                     new Dictionary<string, string> { ["Task"] = task.Name, ["Mesh"] = finalMesh,
                         ["Textured"] = hasTexturePly.ToString(), ["Georeferenced"] = meshGeoreference.Success.ToString(),
                         ["TextureScene"] = texturedMvs, ["OpenMVS"] = openMvsOutput });
                 progress?.Report("МОДЕЛЬ ГОТОВА: " + finalMesh +
-                    "; 3D mesh зарегистрирован в результатах, CRS/вертикальный датум требуют проверки.");
+                    "; 3D mesh сохранён, CRS/вертикальный датум требуют проверки.");
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -699,7 +745,7 @@ namespace ExpertNormCAD.Core
                 string finalPly = Path.Combine(resultDirectory, $"merged_dense_{suffix}.ply");
                 Directory.CreateDirectory(resultDirectory);
                 string sourcePly = georeference.Success ? georeferencedPly : dense.DensePlyPath;
-                File.Move(sourcePly, finalPly, overwrite: true);
+                File.Copy(sourcePly, finalPly, overwrite: true);
 
                 string dsmPath = Path.Combine(resultDirectory,
                     georeference.Success ? "DSM_ENH_local_GLOBAL.asc" : "DSM_COLMAP_local_GLOBAL.asc");
@@ -998,18 +1044,18 @@ namespace ExpertNormCAD.Core
                 stopped ? "СТАТУС: ОЧЕРЕДЬ ОСТАНОВЛЕНА ПОСЛЕ БЛОКА." : "СТАТУС: ОБРАБОТКА ОЧЕРЕДИ ЗАВЕРШЕНА.",
                 "Результаты отдельных блоков находятся в папке: 01_РЕЗУЛЬТАТЫ",
                 "",
-                "ВАЖНО: каждый PLY ниже — отдельное облако одного блока. Это НЕ единая сшитая модель всех проходов.",
-                "ENH_local означает горизонтальную привязку к E/N; Z остаётся относительной, абсолютный высотный датум не задан.",
-                "COLMAP_local означает, что надёжная привязка блока к E/N не подтверждена; координаты облака локальные.",
-                "Промежуточные каталоги вычислений удаляются после сохранения результата и контрольной точки.",
-                "Технические рабочие каталоги скрыты в Проводнике; журналы OpenMVS сохраняются рядом с контрольными точками.",
+                "ВАЖНО: PLY может быть облаком отдельного блока, общей dense-моделью ImageTask или объединением ImageTask с одинаковыми BaseId/CorsShiftId. Перекрытия пока могут содержать повторные точки.",
+                "ENH_local означает QA-геопривязку E/N/H к posFile_NE.txt; единицы координат и вертикальный датум не назначаются автоматически.",
+                "COLMAP_local означает, что привязка к локальным E/N/H не прошла QA; геометрия оставлена в системе реконструкции COLMAP.",
+                "DSM — верхняя наблюдаемая поверхность. DTM_GROUND_CANDIDATE — предварительный PMF-кандидат земли, не сертифицированный bare-earth DTM.",
+                "Промежуточные каталоги блоков очищаются после контрольной точки; глобальные OpenMVS-сцены и журналы сохраняются для диагностики и текстурных sidecar.",
                 "",
-                "ФАЙЛЫ РЕЗУЛЬТАТОВ:"
+                "ФАЙЛЫ РЕЗУЛЬТАТОВ (PLY/ASC/MVS/texture):"
             };
             if (Directory.Exists(resultsRoot))
             {
                 foreach (string file in Directory.EnumerateFiles(resultsRoot, "*.*", SearchOption.AllDirectories)
-                    .Where(x => new[] { ".ply", ".asc" }.Contains(Path.GetExtension(x), StringComparer.OrdinalIgnoreCase)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                    .Where(x => new[] { ".ply", ".asc", ".mvs", ".obj", ".mtl", ".jpg", ".png" }.Contains(Path.GetExtension(x), StringComparer.OrdinalIgnoreCase)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
                 {
                     var info = new FileInfo(file);
                     lines.Add($"- {Path.GetRelativePath(outputRoot, file)} | {info.Length / 1024d / 1024d:F1} MiB");
