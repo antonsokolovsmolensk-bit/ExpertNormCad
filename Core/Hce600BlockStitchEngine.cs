@@ -1125,9 +1125,9 @@ namespace ExpertNormCAD.Core
 
                     string relative = Path.GetRelativePath(root, dir);
                     string taskName = relative == "." ? Path.GetFileName(root) : relative;
-                    var coordinateContext = ReadTaskCoordinateContext(dir);
-                    found.Add(new TaskImages(taskName, dir, photos,
-                        coordinateContext.BaseId, coordinateContext.CoordinateShiftId));
+                    // Keep the legacy merge gate closed; coordinate-context IDs are
+                    // read separately only by the candidate generator.
+                    found.Add(new TaskImages(taskName, dir, photos));
                 }
 
                 foreach (string child in dirs)
@@ -1530,6 +1530,10 @@ namespace ExpertNormCAD.Core
             catch { /* Keep the per-task index QA and continue with other tasks. */ }
         }
 
+        // Read coordinate-context IDs for candidate filtering only. Do not populate
+        // TaskImages.BaseId/CoordinateShiftId here: the legacy cross-task cloud merge
+        // must not be activated by metadata discovery before graph QA.
+        var coordinateContext = ReadTaskCoordinateContext(task.Directory);
         foreach (string image in task.Images.Where(File.Exists))
         {
             string name = Path.GetFileName(image);
@@ -1540,7 +1544,7 @@ namespace ExpertNormCAD.Core
             result.Add(new Hce600TaskPairCandidateBuilder.ImagePosition(
                 task.Name, Path.GetRelativePath(task.Directory, image),
                 pose.Latitude, pose.Longitude, local.Easting, local.Northing,
-                task.BaseId, task.CoordinateShiftId));
+                coordinateContext.BaseId, coordinateContext.CoordinateShiftId));
         }
         return result;
     }
