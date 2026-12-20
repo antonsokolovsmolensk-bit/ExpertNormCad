@@ -513,30 +513,34 @@ Console.WriteLine("PASS: spatial scene legacy/new project persistence, point-pho
  // Field-point accuracy assessment: configurable plan/height bands, independent axis status,
  // exact inclusive boundaries, and explicit unknown state for missing controller values.
  var pointQualitySettings = new SpatialPointQualitySettings();
- Require(pointQualitySettings.PlanGreenMaxCm == 3.0 &&
-         pointQualitySettings.PlanYellowMaxCm == 5.0 &&
-         pointQualitySettings.PlanBlueMaxCm == 10.0 &&
+ Require(pointQualitySettings.PlanGreenMaxCm == 4.0 &&
+         pointQualitySettings.PlanYellowMaxCm == 6.0 &&
+         pointQualitySettings.PlanBlueMaxCm == 8.0 &&
          pointQualitySettings.HeightGreenMaxCm == 4.0 &&
          pointQualitySettings.HeightYellowMaxCm == 6.0 &&
          pointQualitySettings.HeightBlueMaxCm == 10.0,
-     "Default field point quality thresholds do not match the agreed plan/height limits.");
- var planAtGreen = SpatialPointAccuracyEngine.Classify(0.03, 3.0, 5.0, 10.0);
- var planAtYellow = SpatialPointAccuracyEngine.Classify(0.05, 3.0, 5.0, 10.0);
- var planAtBlue = SpatialPointAccuracyEngine.Classify(0.10, 3.0, 5.0, 10.0);
- var planAboveBlue = SpatialPointAccuracyEngine.Classify(0.100001, 3.0, 5.0, 10.0);
- var heightAtGreen = SpatialPointAccuracyEngine.Classify(0.04, 4.0, 6.0, 10.0);
- var heightAtYellow = SpatialPointAccuracyEngine.Classify(0.06, 4.0, 6.0, 10.0);
- var heightAtBlue = SpatialPointAccuracyEngine.Classify(0.10, 4.0, 6.0, 10.0);
- var heightAboveBlue = SpatialPointAccuracyEngine.Classify(0.100001, 4.0, 6.0, 10.0);
- Require(planAtGreen == PointAccuracyBand.Green &&
-         planAtYellow == PointAccuracyBand.Yellow &&
+     "Default field point quality thresholds do not match the agreed HRMS/VRMS limits.");
+ var planBelowGreen = SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.039);
+ var planAtGreen = SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.04);
+ var planAtYellow = SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.06);
+ var planAtBlue = SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.08);
+ var planAboveBlue = SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.080001);
+ var heightBelowGreen = SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.039);
+ var heightAtGreen = SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.04);
+ var heightAtYellow = SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.06);
+ var heightBelowRed = SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.0999);
+ var heightAtRed = SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.10);
+ Require(planBelowGreen == PointAccuracyBand.Green &&
+         planAtGreen == PointAccuracyBand.Yellow &&
+         planAtYellow == PointAccuracyBand.Blue &&
          planAtBlue == PointAccuracyBand.Blue &&
          planAboveBlue == PointAccuracyBand.Red &&
-         heightAtGreen == PointAccuracyBand.Green &&
-         heightAtYellow == PointAccuracyBand.Yellow &&
-         heightAtBlue == PointAccuracyBand.Blue &&
-         heightAboveBlue == PointAccuracyBand.Red,
-     "Field point quality thresholds do not classify inclusive green/yellow boundaries correctly.");
+         heightBelowGreen == PointAccuracyBand.Green &&
+         heightAtGreen == PointAccuracyBand.Yellow &&
+         heightAtYellow == PointAccuracyBand.Blue &&
+         heightBelowRed == PointAccuracyBand.Blue &&
+         heightAtRed == PointAccuracyBand.Red,
+     "Field point quality thresholds do not classify the agreed HRMS/VRMS boundary semantics.");
  var mixedQuality = SpatialPointAccuracyEngine.Assess(0.02, 0.08);
  Require(mixedQuality.PlanBand == PointAccuracyBand.Green &&
          mixedQuality.HeightBand == PointAccuracyBand.Blue &&
