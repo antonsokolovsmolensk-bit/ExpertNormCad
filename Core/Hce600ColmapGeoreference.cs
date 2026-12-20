@@ -132,7 +132,7 @@ public static class Hce600ColmapGeoreference
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPlyPath))!);
             TransformPly(densePlyPath, outputPlyPath,
                 point => TransformPoint(point, centroid, axisU, axisV, normal, fit, heightFit),
-                direction => TransformDirection(direction, axisU, axisV, normal, fit));
+                direction => TransformDirection(direction, axisU, axisV, normal, fit, heightFit));
             result.Success = true;
             result.GeoreferencedPlyPath = outputPlyPath;
             result.InlierCameraControls = inliers.Count;
@@ -219,13 +219,14 @@ public static class Hce600ColmapGeoreference
         return new Vec3(east, north, localHeight);
     }
 
-    private static Vec3 TransformDirection(Vec3 direction, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit)
+    private static Vec3 TransformDirection(Vec3 direction, Vec3 u, Vec3 v, Vec3 normal,
+        Similarity2D fit, HeightPlane height)
     {
         double x = Dot(direction, u), y = Dot(direction, v), z = Dot(direction, normal);
         return Normalize(new Vec3(
             fit.Scale * (fit.Cos * x - fit.Sin * y),
             fit.Scale * (fit.Sin * x + fit.Cos * y),
-            fit.Scale * z));
+            height.SlopeU * x + height.SlopeV * y + fit.Scale * z));
     }
 
     private static Similarity2D FitSimilarity(List<ControlPair> pairs, Vec3 origin, Vec3 u, Vec3 v)
