@@ -58,15 +58,15 @@ namespace ExpertNormCAD.Core
             Directory.CreateDirectory(resultsRoot);
             string graphDirectory = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
             Directory.CreateDirectory(graphDirectory);
-            File.WriteAllText(Path.Combine(graphDirectory, "HCE600_INTER_TASK_GRAPH_QA.json"),
-                JsonSerializer.Serialize(new
-                {
-                    schema = "HCE600_INTER_TASK_GRAPH_QA_V1",
-                    status = "WAITING_FOR_IMAGE_TASK_BLOCKS",
-                    generatedUtc = DateTime.UtcNow,
-                    message = "Media audit is complete; the inter-task graph starts after the ImageTask block queue.",
-                    sourceImagesModified = false
-                }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            string graphStatusPath = Path.Combine(graphDirectory, "HCE600_INTER_TASK_GRAPH_STATUS.json");
+            File.WriteAllText(graphStatusPath, JsonSerializer.Serialize(new
+            {
+                schema = "HCE600_INTER_TASK_GRAPH_STATUS_V1",
+                status = "WAITING_FOR_IMAGE_TASK_BLOCKS",
+                generatedUtc = DateTime.UtcNow,
+                message = "The standalone Media audit is written before block processing; the inter-task graph starts after the ImageTask block queue.",
+                sourceImagesModified = false
+            }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
             string fullRoot = Path.GetFullPath(sourceRoot);
             // Media audit is a standalone stage and is persisted at the results root immediately.
             string mediaRoot = Path.Combine(fullRoot, "Media");
@@ -623,6 +623,15 @@ namespace ExpertNormCAD.Core
                 }
                 var graphRun = await Hce600InterTaskGraphPipeline.RunAsync(colmap, outputRoot,
                     graphInputs, interTaskGraphPositions, maxFeatures, threads, token, progress);
+                File.WriteAllText(graphStatusPath, JsonSerializer.Serialize(new
+                {
+                    schema = "HCE600_INTER_TASK_GRAPH_STATUS_V1",
+                    status = graphRun.Status,
+                    generatedUtc = DateTime.UtcNow,
+                    summaryJson = graphRun.SummaryJson,
+                    message = graphRun.Message,
+                    sourceImagesModified = false
+                }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
                 report.Add($"INTER-TASK GRAPH: {graphRun.Status}; {graphRun.Message}");
                 report.Add($"  Common workspace: {graphRun.Workspace}");
                 report.Add($"  QA summary: {graphRun.SummaryJson}");
@@ -642,6 +651,14 @@ namespace ExpertNormCAD.Core
             {
                 Directory.CreateDirectory(graphDirectory);
                 string blockedQaPath = Path.Combine(graphDirectory, "HCE600_INTER_TASK_GRAPH_QA.json");
+                File.WriteAllText(graphStatusPath, JsonSerializer.Serialize(new
+                {
+                    schema = "HCE600_INTER_TASK_GRAPH_STATUS_V1",
+                    status = "BLOCKED",
+                    generatedUtc = DateTime.UtcNow,
+                    message = graphEx.Message,
+                    sourceImagesModified = false
+                }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
                 File.WriteAllText(blockedQaPath, JsonSerializer.Serialize(new
                 {
                     status = "BLOCKED",
