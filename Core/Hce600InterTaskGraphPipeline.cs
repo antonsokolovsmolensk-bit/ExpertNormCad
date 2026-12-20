@@ -173,8 +173,8 @@ public static class Hce600InterTaskGraphPipeline
                 if (File.Exists(merged)) File.Delete(merged);
                 await RunColmap(colmap, new[]
                 {
-                    "database_merger", "--input_path1", commonDb,
-                    "--input_path2", task.DatabasePath, "--output_path", merged
+                    "database_merger", "--database_path1", commonDb,
+                    "--database_path2", task.DatabasePath, "--merged_database_path", merged
                 }, workspace, mergeLog, token).ConfigureAwait(false);
                 if (!File.Exists(merged))
                     throw new InvalidDataException("COLMAP database_merger не создал объединённую базу.");
