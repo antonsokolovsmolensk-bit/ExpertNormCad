@@ -138,6 +138,7 @@ namespace ExpertNormCAD.Core
             report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото после предварительного отбора; {plannedBlocks:N0} блоков по {blockSize} кадров, block overlap {overlap}, matcher overlap {matcherOverlap}, max features {maxFeatures}; COLMAP/OpenMVS CPU, до {threads} потоков.");
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
+            var interTaskGraphPositions = new List<Hce600TaskPairCandidateBuilder.ImagePosition>();
             int attempted = 0, completed = 0, resumed = 0, newlyCompleted = 0;
             bool stopRequested = false;
             foreach (var task in tasks)
@@ -152,6 +153,7 @@ namespace ExpertNormCAD.Core
                     Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
                 var localNeIndex = Hce600LocalNeIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_LOCAL_NE_COORDINATES.csv"));
+                interTaskGraphPositions.AddRange(BuildTaskGraphPositions(task));
                 SessionBlackBoxLogger.Log("HCE600 / координаты", "Сопоставление локальных E/N/H с кадрами завершено.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Строк_источника"] = localNeIndex.SourceRows.ToString(CultureInfo.InvariantCulture), ["Matched"] = localNeIndex.ImagesMatched.ToString(CultureInfo.InvariantCulture), ["Ambiguous"] = localNeIndex.ImagesAmbiguous.ToString(CultureInfo.InvariantCulture), ["Missing"] = localNeIndex.ImagesMissing.ToString(CultureInfo.InvariantCulture), ["CSV"] = localNeIndex.OutputPath });
                 report.Add($"  Local E/N/H: rows={localNeIndex.SourceRows}; matched={localNeIndex.ImagesMatched}; " +
                     $"complete E/N/H={localNeIndex.ImagesWithCompleteEnh}; missing E/N={localNeIndex.ImagesWithoutEn}; " +
@@ -529,6 +531,11 @@ namespace ExpertNormCAD.Core
                 return "ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА" + Environment.NewLine +
                     string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + stoppedReportPath;
             }
+            var interTaskCandidates = Hce600TaskPairCandidateBuilder.Build(interTaskGraphPositions);
+            WriteInterTaskCandidateReport(Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH"), interTaskCandidates);
+            report.Add($"INTER-TASK GRAPH CANDIDATES: images={interTaskCandidates.InputImages}; WGS84={interTaskCandidates.ImagesWithWgs84}; comparable-local-context records={interTaskCandidates.ImagesWithComparableLocalCoordinates}; without spatial position={interTaskCandidates.ImagesWithoutSpatialPosition}; candidate pairs after per-image cap={interTaskCandidates.Pairs.Count}; before cap={interTaskCandidates.CrossTaskCandidatesBeforeLimit}.");
+            report.Add("INTER-TASK GRAPH STATUS: CANDIDATES_ONLY_NOT_GEOMETRICALLY_VERIFIED. No task edges are accepted and no cross-task mapper/merge is triggered by proximity.");
+            progress?.Report($"Межзадачные кандидаты: {interTaskCandidates.Pairs.Count}; требуется COLMAP geometric verification до принятия рёбер.");
             await MergeMatchingCoordinateContextTasksAsync(tasks, resultsRoot, token, report, progress);
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             SessionBlackBoxLogger.Log("HCE600 / итог", "Обработка очереди завершена.", new Dictionary<string, string> { ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Попыток"] = attempted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture), ["Новых"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = totalTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Результаты"] = resultsRoot });
@@ -1368,6 +1375,90 @@ namespace ExpertNormCAD.Core
                 "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
             };
         }
+
+    private static List<Hce600TaskPairCandidateBuilder.ImagePosition> BuildTaskGraphPositions(TaskImages task)
+    {
+        var result = new List<Hce600TaskPairCandidateBuilder.ImagePosition>();
+        var poseByName = new Dictionary<string, List<FieldPosFileRecord>>(StringComparer.OrdinalIgnoreCase);
+        var localByName = new Dictionary<string, List<FieldPosNeFileRecord>>(StringComparer.OrdinalIgnoreCase);
+        string posePath = Path.Combine(task.Directory, "posFile.txt");
+        string localPath = Path.Combine(task.Directory, "posFile_NE.txt");
+        if (File.Exists(posePath))
+        {
+            try
+            {
+                foreach (var row in FieldPosFileParser.Parse(File.ReadAllText(posePath)).Records)
+                {
+                    if (string.IsNullOrWhiteSpace(row.ImageName)) continue;
+                    string key = Path.GetFileName(row.ImageName.Trim());
+                    if (!poseByName.TryGetValue(key, out var list)) poseByName[key] = list = new();
+                    list.Add(row);
+                }
+            }
+            catch { /* Per-task pose index already reports parser errors; graph intake remains partial. */ }
+        }
+        if (File.Exists(localPath))
+        {
+            try
+            {
+                foreach (var row in FieldPosNeFileParser.Parse(File.ReadAllText(localPath)).Records)
+                {
+                    if (string.IsNullOrWhiteSpace(row.ImageName)) continue;
+                    string key = Path.GetFileName(row.ImageName.Trim());
+                    if (!localByName.TryGetValue(key, out var list)) localByName[key] = list = new();
+                    list.Add(row);
+                }
+            }
+            catch { /* Per-task local index already reports parser errors; graph intake remains partial. */ }
+        }
+
+        foreach (string image in task.Images.Where(File.Exists))
+        {
+            string name = Path.GetFileName(image);
+            FieldPosFileRecord? pose = poseByName.TryGetValue(name, out var poses) && poses.Count == 1
+                ? poses[0] : null;
+            FieldPosNeFileRecord? local = localByName.TryGetValue(name, out var locals) && locals.Count == 1
+                ? locals[0] : null;
+            result.Add(new Hce600TaskPairCandidateBuilder.ImagePosition(
+                task.Name, Path.GetRelativePath(task.Directory, image),
+                pose?.Latitude, pose?.Longitude,
+                local?.Easting, local?.Northing, task.BaseId, task.CoordinateShiftId));
+        }
+        return result;
+    }
+
+    private static void WriteInterTaskCandidateReport(string directory,
+        Hce600TaskPairCandidateBuilder.Result result)
+    {
+        Directory.CreateDirectory(directory);
+        string csvPath = Path.Combine(directory, "HCE600_INTER_TASK_CANDIDATE_PAIRS.csv");
+        var csv = new StringBuilder();
+        csv.AppendLine("TaskA,ImageA,TaskB,ImageB,Wgs84Distance_m,LocalDistance_m,EvidenceSource");
+        foreach (var pair in result.Pairs)
+            csv.AppendLine(string.Join(",", new[]
+            {
+                Csv(pair.TaskA), Csv(pair.ImageA), Csv(pair.TaskB), Csv(pair.ImageB),
+                pair.Wgs84DistanceMeters?.ToString("R", CultureInfo.InvariantCulture) ?? "",
+                pair.LocalDistanceMeters?.ToString("R", CultureInfo.InvariantCulture) ?? "",
+                Csv(pair.EvidenceSource)
+            }));
+        File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
+        var json = new
+        {
+            status = "CANDIDATES_ONLY_NOT_GEOMETRICALLY_VERIFIED",
+            generatedUtc = DateTime.UtcNow,
+            result.InputImages, result.ImagesWithWgs84,
+            result.ImagesWithComparableLocalCoordinates, result.ImagesWithoutSpatialPosition,
+            result.CrossTaskCandidatesBeforeLimit,
+            candidatePairsAfterPerImageLimit = result.Pairs.Count,
+            wgs84IsCandidateEvidenceOnly = true,
+            localCoordinatesComparedOnlyWithinMatchingBaseAndShiftIds = true,
+            acceptedTaskEdges = 0,
+            sourceImagesModified = false
+        };
+        File.WriteAllText(Path.Combine(directory, "HCE600_INTER_TASK_CANDIDATE_SUMMARY.json"),
+            JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+    }
 
         private static async Task<string> ExtractMediaFeaturesAsync(string colmap, string mediaRoot,
             Hce600MediaAudit.Result audit, string auditDirectory, string workspace,
