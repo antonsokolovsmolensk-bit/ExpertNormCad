@@ -36,11 +36,8 @@ jobs:
           $runNumber = [int]'${{ github.event.workflow_run.run_number }}'
           $repo = '${{ github.repository }}'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $artifactZip = Get-ChildItem incoming -Filter '*.zip' | Select-Object -First 1
-          if (-not $artifactZip) { throw 'Windows CI artifact ZIP is missing.' }
-          Expand-Archive -Path $artifactZip.FullName -DestinationPath artifact -Force
-          $fullZip = Get-ChildItem artifact -Filter 'ExpertNormCAD_TestBuild_win-x64.zip' | Select-Object -First 1
-          if (-not $fullZip) { throw 'Self-contained CI package is missing.' }
+          $fullZip = Get-ChildItem incoming -Filter 'ExpertNormCAD_TestBuild_win-x64.zip' | Select-Object -First 1
+          if (-not $fullZip) { throw 'Self-contained CI package is missing from downloaded artifact.' }
           Expand-Archive -Path $fullZip.FullName -DestinationPath publish -Force
           if (-not (Test-Path 'publish/ExpertNormCAD.exe')) { throw 'ExpertNormCAD.exe missing.' }
           $baseRelease = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/tags/control-50578212999"
@@ -75,7 +72,7 @@ jobs:
           }
           if ($changed.Count -eq 0) { throw 'No changed files; refusing empty control package.' }
           $baseId = 'control-baseline-2137-0499d73b81febbf809ba3597a704e69be212c44d'
-          $markerPath = 'delta-staging/.expertnormcad-control-base'
+          $markerPath = 'delta-staging/ExpertNormCAD_ControlBase.txt'
           Set-Content -Path $markerPath -Value $baseId -NoNewline -Encoding ASCII
           $markerHash = (Get-FileHash $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $changed += [ordered]@{ Path='.expertnormcad-control-base'; Sha256=$markerHash; Size=(Get-Item $markerPath).Length }

@@ -252,7 +252,7 @@ namespace ExpertNormCAD.Engines
             // builds can share the same AssemblyVersion. Require a complete SHA-256
             // inventory before applying a delta; old manifests safely fall back to full.
             string baseId = deltaRoot.TryGetProperty("BaseId", out var baseIdElement) ? baseIdElement.GetString() ?? "" : "";
-            string markerPath = Path.Combine(baseDirectory, ".expertnormcad-control-base");
+            string markerPath = Path.Combine(baseDirectory, "ExpertNormCAD_ControlBase.txt");
             if (!string.IsNullOrWhiteSpace(baseId) && File.Exists(markerPath))
             {
                 string installedBaseId = (await File.ReadAllTextAsync(markerPath, Encoding.UTF8)).Trim();
