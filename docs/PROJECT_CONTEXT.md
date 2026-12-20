@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 11
+Версия документа: 12
 Последнее обновление: 20.12.2026
 Рабочая ветка: `integration/full-control-build-2026-12`
 
@@ -6840,3 +6840,40 @@ HCE600 должен выдавать не просто одну визуальн
 - Подтверждено: build/test/package; 173/173 сопоставление поз и кадров; COLMAP feature extraction.
 - Не подтверждено: matcher completion, sparse/dense reconstruction, real DSM QA, фасадная реконструкция.
 - Первый следующий кодовый шаг: P0 source-root containment + single-task output correction, затем Surface QA gate; после этого расширять интерфейс и диагностическую передачу.
+
+
+## 2026-12-20 — повторный разбор полевых поз, матрицы ориентации и фотооверлея HCE600
+
+### Подтверждённые данные в текущей реализации
+- Ветка содержит `Core/FieldPosFileParser.cs`: parser для `posFile.txt` знает ImgName, Latitude, Longitude, Altitude, Roll, Pitch, Yaw, FS, GPSWeek, ImgGPSTime, IMUGPSTime, RotationMatrix (R_c^n), SolutionStatus, Accuracy, LatStd, LonStd, AltStd, PitchStd, RollStd, YawStd, CaptureTimestampRaw.
+- Parser специально распознаёт расширенный реальный HCE600 ModelCapture layout: 7 legacy columns + ровно 22 дополнительных поля (всего 29 значений). Хвост включает GPSWeek, два GPS/IMU времени, 9 элементов R_c^n, solution status, accuracy, стандартные отклонения координат и углов, capture timestamp. При другой длине хвоста сохраняет поля как opaque raw values и не выдумывает схему.
+- `Core/FieldPosNeFileParser.cs` разбирает `posFile_NE.txt`: ImgName, локальные Northing, Easting, Elevation (H), Roll, Pitch, Yaw; исходные заголовки/значения сохраняются. Локальные E/N/H нельзя смешивать с WGS84 Lat/Lon/Altitude из posFile.txt.
+- `Core/Hce600PoseIndex.cs` формирует диагностический CSV по WGS84, attitude, GPSWeek, ImgGPSTime/IMUGPSTime, accuracy/std и R_c^n. WGS84 остаётся диагностикой, не подменяет локальные координаты.
+- `Core/Hce600LocalNeIndex.cs` формирует CSV локальных E/N/H и Roll/Pitch/Yaw.
+- `Core/Hce600ColmapPosePriors.cs` пока передаёт в COLMAP только локальные camera-center E/N/H. Комментарий явно запрещает подавать Roll/Pitch/Yaw как gravity/orientation priors до проверки соглашения R_c^n и camera/body extrinsics.
+- `Core/Hce600StereoIntersection.cs` уже содержит калиброванное построение луча из COLMAP pose + pixel + OpenCV intrinsics/distortion, многоракурсную least-squares пересечку лучей, контроль угла пересечения, невязок, положения перед камерой и матрицы lever-arm. Это готовая базовая математика для инструмента полевого подхвата точек; пока это отдельный helper, не подтверждено его подключение к основному UI/pipeline.
+- Stereo helper не назначает CRS/вертикальный datum; локальная геопривязка должна идти через уже существующий COLMAP local-frame workflow.
+
+### Реально осмотренные оригиналы фото и оверлей
+- В diagnostics upload `uploads/20261220_183732_7eae6d7e` присутствуют два оригинала `15703_20261219141337.jpg` и `15704_20261219141403.jpg`; байты загружены без перекодирования, SHA-256 перечислены в media-manifest. Один и тот же оригинал 15703 также есть в upload `20261220_043933_be455de1`. В других upload есть 6 других original JPG, всего в текущем дереве 8 отдельных фото-примеров; это выборочные примеры, не вся серия 173 кадров.
+- На видимом красном overlay кадра 15703 явно напечатано: имя 15703; B=42.9990806966; L=131.8998857385; направление 251:12:33.471; N=346762.791 м; E=1396395.901 м; время 2026-12-19 14:13:35.
+- На кадре 15704: имя 15704; B=42.9990410252; L=131.8999282757; направление 314:33:22.514; N=346758.433 м; E=1396399.432 м; время 2026-12-19 14:14:03.
+- Между этими двумя sample captures локальные E/N отличаются примерно на 5.6 м; направление overlay меняется примерно на 63.35°. Это подтверждает, что надпись содержит синхронизируемые полевые наблюдения положения/направления, но само по себе не доказывает, что Direction — полный 3D camera attitude или что он совпадает с оптической осью камеры.
+- В overlay явно видны B/L, Direction, N/E и timestamp; отдельное поле H на просмотренных overlay не видно. Локальная H и GNSS Altitude могут находиться в sidecar metadata, но не следует приписывать их overlay.
+- На одном из осмотренных кадров красная телеметрия занимает заметную область изображения. Перед SfM/MVS её нужно распознавать и исключать из feature matching через маски/производные рабочие копии. Оригинальные фотографии никогда не перезаписывать. Для визуальных продуктов хранить ссылку на original; маскированные derivatives — только в output/workspace.
+
+### Возможность дополнительного «подхвата полевых точек»
+- Вывод: полезную геометрию можно извлечь не только из DSM. Если полноценная поверхность не построилась, не отключать весь pipeline: сохранять sparse cloud, registered cameras/trajectory, tie points, image coverage/footprints, camera-position layer, multi-view measured points, partial dense cloud и участки поверхности с NoData/QA warnings. Каждый продукт маркировать по качеству и происхождению.
+- Полевой pose prior должен использоваться как дополнительное ограничение, а не как принудительное назначение готовой позы. Сопоставлять ImgName + capture timestamp; проверять GNSS/IMU solution status, Accuracy/std, GPS/IMU time consistency и R_c^n. Веса priors должны зависеть от заявленной точности, а не быть одинаковыми для всех кадров.
+- Положение антенны/контроллера не равно центру оптической камеры. Для camera center требуется проверенный lever arm (антенна/IMU -> camera) и корректная матрица ориентации. Без calibration lever-arm нельзя безусловно переносить координаты контроллера на оптический центр.
+- Направление overlay DMS трактовать пока как heading/azimuth candidate. Проверить, относится ли оно к корпусу прибора, антенне или оптической оси; проверить истинный/магнитный/сеточный север, знак и ось, момент времени. Не использовать его как полный pitch/roll/yaw.
+- R_c^n — наиболее перспективный источник полного ориентационного prior, но прежде чем включать его в COLMAP, проверить соглашение frame direction (camera-to-navigation vs navigation-to-camera), handedness, axis order, angle units, timestamp alignment и extrinsics. В существующем коде эта осторожность уже зафиксирована.
+- Новый пользовательский инструмент: «Полевые точки и подсказки камеры». Он автоматически читает sidecar и overlay; связывает фото с точкой/временем; показывает трек камеры и ориентацию/точность; распознаёт красный overlay; позволяет при необходимости подтвердить/уточнить точку на фото; использует COLMAP camera poses + calibrated rays для пересечения одинаковых объектов/деталей в нескольких снимках; выдаёт координаты, RMS/max residual, intersection angle, источники и класс точности. Не создавать абсолютную 3D-точку из одного кадра без глубины/дополнительного измерения.
+- Если есть 2+ наблюдения одной детали/точки с достаточной базой и проверенными camera poses, использовать `Hce600StereoIntersection` для многолучевой засечки. Если лучи почти параллельны, позы/время не согласованы или точка за камерой, вернуть «не определяется/слабая геометрия», а не выдуманную координату.
+- Для фото с красным overlay сделать отдельный OCR/regex parser по полям B/L, Direction, N/E, Time, Name; хранить OCR confidence и исходный crop. Низкая уверенность — оставить сырое значение и запросить ручное подтверждение в UI, не подменять sidecar.
+- Сначала исследовать и покрыть тестами существующий 29-field parser и stereo helper; затем добавить интеграцию R_c^n/accuracy-weighted priors и полевой-point assist UI. Сохранить read-only исходники, E/N/H, раздельность WGS84, QA статусы и частичные продукты.
+
+### Следующий шаг
+- Получить реальные полные `posFile.txt` и `posFile_NE.txt` из полного source dataset/диагностического пакета, проверить заголовки и 29-field tail, coverage attitude/quality fields на всех 173 кадрах.
+- Проверить frame convention R_c^n, direction overlay и lever-arm calibration; пока не вводить новые ориентационные priors в COLMAP.
+- Добавить fallback products и полевой-point assist; DSM failure не должен отменять полезные побочные продукты.
