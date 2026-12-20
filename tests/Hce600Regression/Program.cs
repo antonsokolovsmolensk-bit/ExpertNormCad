@@ -468,13 +468,6 @@ static void TestHce600StereoIntersection(string root)
         "COLMAP centre pixel ray convention is incorrect.");
 }
 
-sealed class DisposableRaySet : IDisposable
-{
-    public void Dispose() { }
-}
-
-
-
 static void TestSpatialPointAccuracy()
 {
     Require(SpatialPointAccuracyEngine.Classify(0.03, 3, 5, 10) == PointAccuracyBand.Green,
@@ -509,3 +502,12 @@ static void TestSpatialPointAccuracy()
             assessment.OverallBand == PointAccuracyBand.Blue,
         "Plan and height accuracy bands must be independent and overall band must retain the worse known value.");
 }
+
+sealed class DisposableRaySet : IDisposable
+{
+    public void Dispose() { }
+}
+
+
+
+

@@ -494,7 +494,7 @@ namespace ExpertNormCAD
             BtnManifest.IsEnabled = BtnAnalyze.IsEnabled;
             BtnCopyAll.IsEnabled = BtnAnalyze.IsEnabled;
             TxtScanStatus.Text = string.IsNullOrWhiteSpace(TxtInventory.Text)
-                ? "Папка выбрана. Нажмите «Запустить обработку» — программа сама построит план блоков."
+                ? "Папка выбрана. Нажмите «НАЧАТЬ АВТОМАТИЧЕСКУЮ ОБРАБОТКУ» — программа сама проверит данные и начнёт расчёт."
                 : "Папка выбрана. Предыдущие результаты сохранены; запуск продолжит работу по готовым контрольным точкам.";
         }
 
@@ -887,6 +887,11 @@ namespace ExpertNormCAD
             else if (message.StartsWith("Очередь завершена: готово ", StringComparison.Ordinal))
                 fraction = message.Substring("Очередь завершена: готово ".Length).Split(' ')[0];
 
+            if (message.StartsWith("Блок ", StringComparison.Ordinal))
+            {
+                TxtHce600Progress.Text = message;
+                if (fraction == null) return;
+            }
             if (fraction == null) return;
             string[] parts = fraction.Split('/');
             if (parts.Length != 2 ||
