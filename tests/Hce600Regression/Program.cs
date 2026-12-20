@@ -819,8 +819,8 @@ static void TestHce600SurfaceRasterQa(string root)
         Require(qa.TotalCells == 9 && qa.ValidCells == 4 && qa.NoDataCells == 5 &&
                 qa.ValidComponents8 == 3 && qa.LargestValidComponentCells == 2,
             product + " valid/NoData/component metrics are incorrect.");
-        Require(Math.Abs(qa.MinZ - 4) < 1e-12 && Math.Abs(qa.MedianZ - 5.5) < 1e-12 &&
-                Math.Abs(qa.MaxZ - 7) < 1e-12,
+        Require(Math.Abs(qa.MinZ!.Value - 4) < 1e-12 && Math.Abs(qa.MedianZ!.Value - 5.5) < 1e-12 &&
+                Math.Abs(qa.MaxZ!.Value - 7) < 1e-12,
             product + " height statistics are incorrect.");
         Require(File.Exists(report) &&
                 File.ReadAllText(report).Contains("NOT_INDEPENDENTLY_VALIDATED"),
