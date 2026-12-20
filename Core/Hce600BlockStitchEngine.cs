@@ -300,7 +300,7 @@ namespace ExpertNormCAD.Core
                     }
                     if (start + blockSize >= task.Images.Count) break;
                 }
-                MergeTaskSparseBlocks(colmap, taskOut, task.Name, token, report, progress);
+                await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name, token, report, progress);
                 if (stopRequested) break;
                 report.Add("");
             }
@@ -322,7 +322,7 @@ namespace ExpertNormCAD.Core
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
             report.Add("Геопривязка блоков: для блоков с минимум 6 однозначно сопоставленными кадрами с локальными E/N/H и устойчивыми остатками dense PLY преобразуется в систему исходных E/N/H; высота берётся из Elevation в posFile_NE.txt, оценивается по высотной плоскости камеры и проверяется отдельной RMS_H. Для успешного блока сохраняются CSV/JSON QA и dense_georeferenced_ENH.ply. При недостатке связей/плохом остатке исходный PLY сохраняется без преобразования.");
-            report.Add("ОГРАНИЧЕНИЕ: блоки получают локальные E/N/H из posFile_NE.txt, но ещё не объединены в глобально увязанную модель всех независимых проходов. Полная единая территория, mesh/texture, ортофото и DSM/DTM остаются следующими этапами.");
+            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. Плотные PLY-блоки пока остаются отдельными; независимые ImageTask не объединены в одну общую сцену. Полноценные mesh/texture, ортофото и классифицированные DSM/DTM ещё не реализованы.");
             progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
@@ -330,7 +330,7 @@ namespace ExpertNormCAD.Core
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
         }
 
-        private static void MergeTaskSparseBlocks(string colmap, string taskOutput, string taskName,
+        private static async Task MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
             CancellationToken token, List<string> report, IProgress<string>? progress)
         {
             string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
@@ -360,9 +360,8 @@ namespace ExpertNormCAD.Core
                 try
                 {
                     progress?.Report($"Увязка COLMAP sparse {taskName}: {Path.GetFileName(model)} с предыдущими блоками…");
-                    Run(colmap, new[] { "model_merger", "--input_path1", current, "--input_path2", model,
-                        "--output_path", candidate }, taskOutput, token, taskName, mergedCount + unmergedCount + 1, "model_merger")
-                        .GetAwaiter().GetResult();
+                    await Run(colmap, new[] { "model_merger", "--input_path1", current, "--input_path2", model,
+                        "--output_path", candidate }, taskOutput, token, taskName, mergedCount + unmergedCount + 1, "model_merger");
                     if (!File.Exists(Path.Combine(candidate, "images.bin")) ||
                         !File.Exists(Path.Combine(candidate, "points3D.bin")))
                         throw new InvalidDataException("COLMAP model_merger завершился без полной sparse-модели.");
