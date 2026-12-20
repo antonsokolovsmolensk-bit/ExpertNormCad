@@ -33,6 +33,8 @@ public static class Hce600InterTaskGraphPipeline
     private sealed record MediaSpatialQaItem(string Image, string VirtualImage, string Status,
         int CandidatePairs, int VerifiedImagePairs, int DistinctImageTaskFrames,
         int VerifiedInliers, double InlierRatio, double? MedianSampsonResidualPx, string Reason);
+    public sealed record MediaCameraIsolationResult(int MediaImages, int DistinctMediaCameraIds,
+        int ImageTaskImages, int SharedCameraIds, bool Isolated);
 
     private sealed class EdgeAccumulator
     {
@@ -218,6 +220,7 @@ public static class Hce600InterTaskGraphPipeline
             return WriteBlockedResult(workspace, sortedTasks.Count(t => !t.IsMedia), copiedImages, pairLines.Count,
                 candidates, taskFeatureStatus, "Нет ImageTask с доступными изображениями для feature extraction.");
 
+        var mediaCameraIsolation = VerifyMediaCameraIsolation(commonDb);
         int verifiedImagePairs = 0;
         List<PairGeometry> pairGeometries = new();
         if (pairLines.Count > 0)
@@ -332,6 +335,7 @@ public static class Hce600InterTaskGraphPipeline
             mediaImageCount = sortedTasks.Where(t => t.IsMedia)
                 .Sum(t => (t.InventoryImages ?? t.Images).Count),
             mediaSpatialQa = mediaQa,
+            mediaCameraIsolation,
             imageCount = copiedImages,
             imagesWithWgs84 = candidates.ImagesWithWgs84,
             imagesWithComparableLocalCoordinates = candidates.ImagesWithComparableLocalCoordinates,
@@ -378,6 +382,47 @@ public static class Hce600InterTaskGraphPipeline
 
     public static string NormalizeColmapImageName(string imageName) =>
         (imageName ?? "").Replace('\\', '/');
+
+    public static MediaCameraIsolationResult VerifyMediaCameraIsolation(string databasePath)
+    {
+        var cs = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private
+        }.ToString();
+        using var connection = new SqliteConnection(cs);
+        connection.Open();
+        var mediaIds = new List<long>();
+        var taskIds = new HashSet<long>();
+        int mediaImages = 0, taskImages = 0;
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT name,camera_id FROM images";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                string name = NormalizeColmapImageName(reader.GetString(0));
+                long cameraId = reader.GetInt64(1);
+                if (name.StartsWith("media/", StringComparison.OrdinalIgnoreCase))
+                {
+                    mediaImages++;
+                    mediaIds.Add(cameraId);
+                }
+                else if (name.StartsWith("task_", StringComparison.OrdinalIgnoreCase))
+                {
+                    taskImages++;
+                    taskIds.Add(cameraId);
+                }
+            }
+        }
+        int distinctMedia = mediaIds.Distinct().Count();
+        int shared = mediaIds.Distinct().Count(taskIds.Contains);
+        bool isolated = distinctMedia == mediaImages && shared == 0;
+        if (!isolated)
+            throw new InvalidDataException($"Media camera isolation failed: media images={mediaImages}, distinct Media camera IDs={distinctMedia}, shared with ImageTask={shared}.");
+        return new MediaCameraIsolationResult(mediaImages, distinctMedia, taskImages, shared, isolated);
+    }
 
     public static void EnforceIndependentMediaCameraIds(string databasePath)
     {
