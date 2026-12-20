@@ -1037,37 +1037,49 @@ static void TestHce600StereoIntersection(string root)
 
 static void TestSpatialPointAccuracy()
 {
-    Require(SpatialPointAccuracyEngine.Classify(0.03, 3, 5, 10) == PointAccuracyBand.Green,
-        "Plan accuracy at 3 cm must be green.");
-    Require(SpatialPointAccuracyEngine.Classify(0.03001, 3, 5, 10) == PointAccuracyBand.Yellow,
-        "Plan accuracy above 3 cm must be yellow.");
-    Require(SpatialPointAccuracyEngine.Classify(0.05, 3, 5, 10) == PointAccuracyBand.Yellow,
-        "Plan accuracy at 5 cm must be yellow.");
-    Require(SpatialPointAccuracyEngine.Classify(0.05001, 3, 5, 10) == PointAccuracyBand.Blue,
-        "Plan accuracy above 5 cm through 10 cm must be blue.");
-    Require(SpatialPointAccuracyEngine.Classify(0.10, 3, 5, 10) == PointAccuracyBand.Blue,
-        "Plan accuracy at 10 cm must be blue.");
-    Require(SpatialPointAccuracyEngine.Classify(0.10001, 3, 5, 10) == PointAccuracyBand.Red,
-        "Plan accuracy above 10 cm must be red.");
-    Require(SpatialPointAccuracyEngine.Classify(0.04, 4, 6, 10) == PointAccuracyBand.Green,
-        "Height accuracy at 4 cm must be green.");
-    Require(SpatialPointAccuracyEngine.Classify(0.04001, 4, 6, 10) == PointAccuracyBand.Yellow,
-        "Height accuracy above 4 cm must be yellow.");
-    Require(SpatialPointAccuracyEngine.Classify(0.06, 4, 6, 10) == PointAccuracyBand.Yellow,
-        "Height accuracy at 6 cm must be yellow.");
-    Require(SpatialPointAccuracyEngine.Classify(0.06001, 4, 6, 10) == PointAccuracyBand.Blue,
-        "Height accuracy above 6 cm through 10 cm must be blue.");
-    Require(SpatialPointAccuracyEngine.Classify(0.10, 4, 6, 10) == PointAccuracyBand.Blue,
-        "Height accuracy at 10 cm must be blue.");
-    Require(SpatialPointAccuracyEngine.Classify(0.10001, 4, 6, 10) == PointAccuracyBand.Red,
-        "Height accuracy above 10 cm must be red.");
-    Require(SpatialPointAccuracyEngine.Classify(null, 3, 5, 10) == PointAccuracyBand.Unknown,
-        "Missing accuracy must remain unknown.");
-    var assessment = SpatialPointAccuracyEngine.Assess(0.08, 0.05);
+    var settings = new SpatialPointQualitySettings();
+    Require(SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.0399, settings) == PointAccuracyBand.Green,
+        "HRMS below 4 cm must be normal.");
+    Require(SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.04, settings) == PointAccuracyBand.Yellow,
+        "HRMS at 4 cm must enter yellow.");
+    Require(SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.0599, settings) == PointAccuracyBand.Yellow,
+        "HRMS below 6 cm must remain yellow.");
+    Require(SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.06, settings) == PointAccuracyBand.Blue,
+        "HRMS at 6 cm must enter blue.");
+    Require(SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.08, settings) == PointAccuracyBand.Blue,
+        "HRMS at 8 cm must remain blue.");
+    Require(SpatialPointAccuracyEngine.ClassifyPlanAccuracy(0.080001, settings) == PointAccuracyBand.Red,
+        "HRMS above 8 cm must be red.");
+
+    Require(SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.0399, settings) == PointAccuracyBand.Green,
+        "VRMS below 4 cm must be normal.");
+    Require(SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.04, settings) == PointAccuracyBand.Yellow,
+        "VRMS at 4 cm must enter yellow.");
+    Require(SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.0599, settings) == PointAccuracyBand.Yellow,
+        "VRMS below 6 cm must remain yellow.");
+    Require(SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.06, settings) == PointAccuracyBand.Blue,
+        "VRMS at 6 cm must enter blue.");
+    Require(SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.0999, settings) == PointAccuracyBand.Blue,
+        "VRMS below 10 cm must remain blue.");
+    Require(SpatialPointAccuracyEngine.ClassifyHeightAccuracy(0.10, settings) == PointAccuracyBand.Red,
+        "VRMS at 10 cm must be red.");
+
+    Require(SpatialPointAccuracyEngine.ClassifyPlanAccuracy(null, settings) == PointAccuracyBand.Unknown,
+        "Missing HRMS must remain unknown.");
+    Require(SpatialPointAccuracyEngine.ClassifyHeightAccuracy(double.NaN, settings) == PointAccuracyBand.Unknown,
+        "Invalid VRMS must remain unknown.");
+
+    var assessment = SpatialPointAccuracyEngine.Assess(0.08, 0.05, settings);
     Require(assessment.PlanBand == PointAccuracyBand.Blue &&
             assessment.HeightBand == PointAccuracyBand.Yellow &&
             assessment.OverallBand == PointAccuracyBand.Blue,
-        "Plan and height accuracy bands must be independent and overall band must retain the worse known value.");
+        "Plan and height bands must be independent; overall must retain the worse known value.");
+
+    settings.PlanYellowMaxCm = 3.0;
+    bool invalidThresholdsRejected = false;
+    try { SpatialPointAccuracyEngine.Assess(0.05, 0.05, settings); }
+    catch (ArgumentOutOfRangeException) { invalidThresholdsRejected = true; }
+    Require(invalidThresholdsRejected, "Invalid profile thresholds must be rejected.");
 }
 
 sealed class DisposableRaySet : IDisposable
