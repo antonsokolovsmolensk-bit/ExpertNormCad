@@ -84,8 +84,8 @@ static void TestGeoreference(string root)
         string imageName = "hce_" + (i + 1).ToString("D5", CultureInfo.InvariantCulture) + ".jpg";
         lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {imageName}");
         lines.Add("");
-        double east = 140000 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
-        double north = 357000 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
+        double east = 5123.0 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
+        double north = 8765.0 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
         string sourceName = "source_" + (i + 1).ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
         poses.Add($"{sourceName},{north.ToString("R", CultureInfo.InvariantCulture)},{east.ToString("R", CultureInfo.InvariantCulture)},10,0,0,0");
     }
@@ -105,8 +105,8 @@ static void TestGeoreference(string root)
     int end = Array.IndexOf(outputLines, "end_header");
     Require(end >= 0 && outputLines.Length > end + 1, "Transformed PLY is malformed.");
     string[] xyz = outputLines[end + 1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    Require(double.Parse(xyz[0], CultureInfo.InvariantCulture) > 139000 &&
-            double.Parse(xyz[1], CultureInfo.InvariantCulture) > 356000,
+    Require(double.Parse(xyz[0], CultureInfo.InvariantCulture) > 5000 &&
+            double.Parse(xyz[1], CultureInfo.InvariantCulture) > 8600,
         "PLY vertices were not transformed into the expected local EN range.");
     Require(Math.Abs(double.Parse(xyz[2], CultureInfo.InvariantCulture) - 12.4) < 0.01,
         "PLY Z was not transformed into the local H frame using camera height controls.");
