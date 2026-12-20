@@ -402,10 +402,13 @@ public static class Hce600InterTaskGraphPipeline
                 using var clone = connection.CreateCommand();
                 clone.Transaction = transaction;
                 clone.CommandText = @"INSERT INTO cameras(model,width,height,params,prior_focal_length)
-                    SELECT model,width,height,params,prior_focal_length FROM cameras WHERE camera_id=$camera;
-                    SELECT last_insert_rowid();";
+                    SELECT model,width,height,params,prior_focal_length FROM cameras WHERE camera_id=$camera";
                 clone.Parameters.AddWithValue("$camera", row.CameraId);
-                long newCameraId = Convert.ToInt64(clone.ExecuteScalar(), CultureInfo.InvariantCulture);
+                clone.ExecuteNonQuery();
+                using var idQuery = connection.CreateCommand();
+                idQuery.Transaction = transaction;
+                idQuery.CommandText = "SELECT last_insert_rowid()";
+                long newCameraId = Convert.ToInt64(idQuery.ExecuteScalar(), CultureInfo.InvariantCulture);
                 using var update = connection.CreateCommand();
                 update.Transaction = transaction;
                 update.CommandText = "UPDATE images SET camera_id=$newCamera WHERE image_id=$image";
