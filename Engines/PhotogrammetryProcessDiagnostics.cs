@@ -23,7 +23,8 @@ namespace ExpertNormCAD.Engines
             string stage,
             string logPath,
             string context,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Action<string>? progress = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(logPath) ?? AppDomain.CurrentDomain.BaseDirectory);
             string arguments = startInfo.ArgumentList.Count > 0
@@ -55,6 +56,24 @@ namespace ExpertNormCAD.Engines
                     if (tail.Count >= 40) tail.Dequeue();
                     tail.Enqueue("[" + stream + "] " + value);
                     if (stream == "stdout") stdoutLines++; else stderrLines++;
+                }
+
+                if (progress != null && value.IndexOf("Processed file [", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    int marker = value.IndexOf("Processed file [", StringComparison.OrdinalIgnoreCase);
+                    int start = marker + "Processed file [".Length;
+                    int end = value.IndexOf(']', start);
+                    if (end > start)
+                    {
+                        string[] pair = value.Substring(start, end - start).Split('/');
+                        if (pair.Length == 2 &&
+                            int.TryParse(pair[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int done) &&
+                            int.TryParse(pair[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int total) &&
+                            total > 0 && done >= 0 && done <= total)
+                        {
+                            try { progress($"{engine}/{stage}: обработано {done}/{total} фото ({done * 100.0 / total:F0}%)."); } catch { }
+                        }
+                    }
                 }
             }
 
@@ -148,6 +167,7 @@ namespace ExpertNormCAD.Engines
                         try { affinity = process.ProcessorAffinity.ToInt64(); } catch { }
                         string sample = $"elapsed_s={stopwatch.Elapsed.TotalSeconds:F1}; cpu_pct_all_cores={cpuPct:F2}; cpu_total_s={cpu.TotalSeconds:F2}; working_set_mb={workingMb:F1}; peak_working_set_mb={peakWorkingMb:F1}; private_mb={privateMb:F1}; virtual_mb={virtualMb:F1}; threads={threadCount}; handles={handles}; affinity_mask={affinity}; io_read_bytes={(ioAvailable ? readBytes : 0)}; io_write_bytes={(ioAvailable ? writeBytes : 0)}";
                         WriteLine("sample", sample);
+                        try { progress?.Invoke($"{engine}/{stage}: выполняется {stopwatch.Elapsed:mm\\:ss}; процесс активен."); } catch { }
                         SessionBlackBoxLogger.Log("Фотограмметрия / метрики дочернего процесса",
                             $"{engine}/{stage}: замер работающего процесса.",
                             new Dictionary<string, string> {

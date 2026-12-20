@@ -233,11 +233,11 @@ namespace ExpertNormCAD.Core
                     {
                         report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
                     }
-                    await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor");
+                    await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
                     await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
                         "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
-                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "sequential_matcher");
+                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "sequential_matcher", progress);
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                     var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
                         db, task.Directory, images,
@@ -262,7 +262,7 @@ namespace ExpertNormCAD.Core
                     {
                         report.Add("  WARNING: fewer than three valid local E/N/H priors; COLMAP mapper runs without position constraints.");
                     }
-                    await Run(colmap, mapperArgs, block, token, task.Name, blockNo, "mapper");
+                    await Run(colmap, mapperArgs, block, token, task.Name, blockNo, "mapper", progress);
                     string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
                         .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
                         .FirstOrDefault() : null;
@@ -270,7 +270,7 @@ namespace ExpertNormCAD.Core
                     else
                     {
                         string txt = Path.Combine(block, "sparse_txt"); Directory.CreateDirectory(txt);
-                        await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token, task.Name, blockNo, "model_converter");
+                        await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token, task.Name, blockNo, "model_converter", progress);
                         int cameras = File.Exists(Path.Combine(txt, "images.txt")) ? File.ReadLines(Path.Combine(txt, "images.txt"))
                             .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#") &&
                                 Extensions.Contains(Path.GetExtension(l.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? string.Empty))) : 0;
@@ -289,7 +289,7 @@ namespace ExpertNormCAD.Core
                         progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — подготовка dense workspace COLMAP");
                         await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
                             "--input_path", model, "--output_path", denseWorkspace,
-                            "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token, task.Name, blockNo, "image_undistorter");
+                            "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token, task.Name, blockNo, "image_undistorter", progress);
 
                         progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
                         var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
@@ -670,7 +670,7 @@ namespace ExpertNormCAD.Core
                 progress?.Report($"Фоновая 3D-модель {task.Name}: OpenMVS ReconstructMesh...");
                 // Official OpenMVS CLI: ReconstructMesh scene_dense.mvs -p scene_dense.ply
                 await Run(reconstructExe, new[] { denseMvs, "-p", densePlyPath, "--max-threads", "2" },
-                    openMvsOutput, token, task.Name, 9998, "global_reconstruct_mesh");
+                    openMvsOutput, token, task.Name, 9998, "global_reconstruct_mesh", progress);
                 if (!File.Exists(meshPly))
                     throw new InvalidDataException("ReconstructMesh завершился без scene_dense_mesh.ply.");
 
@@ -683,7 +683,7 @@ namespace ExpertNormCAD.Core
                         progress?.Report($"Фоновое уточнение сетки {task.Name}: OpenMVS RefineMesh...");
                         await Run(refineExe, new[] { denseMvs, "-m", meshPly, "-o", refinedMvs,
                             "--scales", "1", "--max-threads", "2" },
-                            openMvsOutput, token, task.Name, 9997, "global_refine_mesh");
+                            openMvsOutput, token, task.Name, 9997, "global_refine_mesh", progress);
                         if (File.Exists(refinedPly)) meshForTexture = refinedPly;
                         else report.Add("  RefineMesh не создал refined PLY; TextureMesh использует исходную сетку.");
                     }
@@ -700,7 +700,7 @@ namespace ExpertNormCAD.Core
                     progress?.Report($"Фоновая текстуризация {task.Name}: OpenMVS TextureMesh...");
                     // Official OpenMVS CLI: TextureMesh scene_dense.mvs -m mesh.ply -o textured.mvs
                     await Run(textureExe, new[] { denseMvs, "-m", meshForTexture, "-o", texturedMvs, "--max-threads", "2" },
-                        openMvsOutput, token, task.Name, 9996, "global_texture_mesh");
+                        openMvsOutput, token, task.Name, 9996, "global_texture_mesh", progress);
                     hasTexturePly = File.Exists(texturedPly);
                 }
                 catch (Exception textureError) when (textureError is not OperationCanceledException)
@@ -802,13 +802,13 @@ namespace ExpertNormCAD.Core
                 progress?.Report($"Фоновая увязка {task.Name}: подготовка общей sparse-модели...");
                 await Run(colmap, new[] { "model_converter", "--input_path", mergedSparse,
                     "--output_path", sparseTxt, "--output_type", "TXT" },
-                    taskOutput, token, task.Name, 9999, "global_model_converter");
+                    taskOutput, token, task.Name, 9999, "global_model_converter", progress);
 
                 progress?.Report($"Фоновая плотная реконструкция {task.Name}: COLMAP undistortion...");
                 await Run(colmap, new[] { "image_undistorter", "--image_path", task.Directory,
                     "--input_path", mergedSparse, "--output_path", denseWorkspace,
                     "--output_type", "COLMAP", "--max_image_size", "1600" },
-                    taskOutput, token, task.Name, 9999, "global_image_undistorter");
+                    taskOutput, token, task.Name, 9999, "global_image_undistorter", progress);
 
                 progress?.Report($"Фоновая плотная реконструкция {task.Name}: OpenMVS CPU PatchMatch...");
                 var dense = GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(openMvsBin,
@@ -906,7 +906,7 @@ namespace ExpertNormCAD.Core
                 {
                     progress?.Report($"Увязка COLMAP sparse {taskName}: {Path.GetFileName(model)} с предыдущими блоками…");
                     await Run(colmap, new[] { "model_merger", "--input_path1", current, "--input_path2", model,
-                        "--output_path", candidate }, taskOutput, token, taskName, mergedCount + unmergedCount + 1, "model_merger");
+                        "--output_path", candidate }, taskOutput, token, taskName, mergedCount + unmergedCount + 1, "model_merger", progress);
                     if (!File.Exists(Path.Combine(candidate, "images.bin")) ||
                         !File.Exists(Path.Combine(candidate, "points3D.bin")))
                         throw new InvalidDataException("COLMAP model_merger завершился без полной sparse-модели.");
@@ -1251,7 +1251,7 @@ namespace ExpertNormCAD.Core
         }
 
         private static async Task Run(string executable, IEnumerable<string> args, string cwd, CancellationToken token,
-            string taskName, int blockNo, string stage)
+            string taskName, int blockNo, string stage, IProgress<string>? progress = null)
         {
             bool batch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
             var psi = new ProcessStartInfo { FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
@@ -1262,7 +1262,8 @@ namespace ExpertNormCAD.Core
             Directory.CreateDirectory(logDirectory);
             string logPath = Path.Combine(logDirectory, stage + ".log");
             string context = $"pipeline=HCE600; task={taskName}; block={blockNo:D4}; stage={stage}";
-            await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token).ConfigureAwait(false);
+            await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token,
+                message => progress?.Report($"Блок {blockNo}: {message}")).ConfigureAwait(false);
         }
         private static string SafeName(string name) { foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }
         private sealed record TaskImages(string Name, string Directory, List<string> Images, string BaseId = "", string CoordinateShiftId = "");
