@@ -120,7 +120,7 @@ static void TestLocalCoordinatesIndex(string root)
     string[] names = { "frame-a.jpg", "frame-b.jpg" };
     foreach (string name in names) File.WriteAllBytes(Path.Combine(task, name), new byte[] { 1, 2, 3 });
     File.WriteAllText(Path.Combine(task, "posFile_NE.txt"),
-        "ImgName,Easting,Northing,Elevation,Roll,Pitch,Yaw\n" +
+        "ImgName,Easting,Northing,H,Roll,Pitch,Yaw\n" +
         "frame-a.jpg,140123.25,357456.50,82.375,0,0,0\n" +
         "frame-b.jpg,140124.25,357457.50,82.625,0,0,0\n" +
         "missing.jpg,140125,357458,82.875,0,0,0\n");
