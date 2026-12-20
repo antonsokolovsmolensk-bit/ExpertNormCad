@@ -14,6 +14,15 @@ namespace ExpertNormCAD
     {
         private async Task UploadDiagnosticsFromSettingsAsync()
         {
+            var fullPackageChoice = MessageBox.Show(this,
+                "Собрать и отправить полный автоматический комплект диагностики текущего сеанса и состояния приложения?\\n\\n" +
+                "В комплект войдут журналы, сведения о версии и среде, состояние интерфейса, " +
+                "доступные материалы фотограмметрии и привязка отчёта к установленной сборке. " +
+                "Исходный код и оригинальные фотографии автоматически не отправляются.\\n\\n" +
+                "Продолжить сборку полного комплекта?",
+                "Полная диагностика GitHub", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (fullPackageChoice != MessageBoxResult.Yes) return;
+
             MessageBox.Show(this,
                 "Для отправки нужен отдельный Fine-grained Personal Access Token GitHub.\\n\\n" +
                 "Создайте токен на https://github.com/settings/personal-access-tokens/new\\n" +
@@ -55,30 +64,40 @@ namespace ExpertNormCAD
                 return;
             }
 
-            var picker = new OpenFileDialog
-            {
-                Title = "Выберите файлы результата для прикрепления (можно отменить)",
-                Filter = "Файлы проекта, экспорта и исходники|*.dxf;*.dwg;*.encproj;*.otxf;*.md;*.csv;*.xlsx;*.pdf;*.cs;*.xaml;*.json;*.txt|Все файлы|*.*",
-                Multiselect = true,
-                CheckFileExists = true
-            };
-            string[] selectedFiles = picker.ShowDialog(this) == true ? picker.FileNames : Array.Empty<string>();
-            string[] mediaExtensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".360", ".mp4" };
-            string[] mediaFromGeneralPicker = selectedFiles
-                .Where(f => mediaExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
-                .ToArray();
-            selectedFiles = selectedFiles.Except(mediaFromGeneralPicker, StringComparer.OrdinalIgnoreCase).ToArray();
+            string[] selectedFiles = Array.Empty<string>();
+            string[] mediaFiles = Array.Empty<string>();
+            var addFilesChoice = MessageBox.Show(this,
+                "Добавить к автоматически собранной диагностике дополнительные файлы проекта или результаты обработки?\\n\\n" +
+                "Если выбрать «Нет», полный автоматический комплект будет отправлен без ручных вложений.",
+                "Дополнительные файлы", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
-            var mediaPicker = new OpenFileDialog
+            if (addFilesChoice == MessageBoxResult.Yes)
             {
-                Title = "Отдельно выберите оригинальные фото и видео (можно отменить)",
-                Filter = "Фото и видео|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.gif;*.webp;*.360;*.mp4|Все файлы|*.*",
-                Multiselect = true,
-                CheckFileExists = true
-            };
-            string[] separatelySelectedMedia = mediaPicker.ShowDialog(this) == true ? mediaPicker.FileNames : Array.Empty<string>();
-            string[] mediaFiles = mediaFromGeneralPicker.Concat(separatelySelectedMedia)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var picker = new OpenFileDialog
+                {
+                    Title = "Выберите дополнительные файлы проекта и результаты (можно отменить)",
+                    Filter = "Файлы проекта, экспорта и исходники|*.dxf;*.dwg;*.encproj;*.otxf;*.md;*.csv;*.xlsx;*.pdf;*.cs;*.xaml;*.json;*.txt|Все файлы|*.*",
+                    Multiselect = true,
+                    CheckFileExists = true
+                };
+                selectedFiles = picker.ShowDialog(this) == true ? picker.FileNames : Array.Empty<string>();
+                string[] mediaExtensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".360", ".mp4" };
+                string[] mediaFromGeneralPicker = selectedFiles
+                    .Where(f => mediaExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                    .ToArray();
+                selectedFiles = selectedFiles.Except(mediaFromGeneralPicker, StringComparer.OrdinalIgnoreCase).ToArray();
+
+                var mediaPicker = new OpenFileDialog
+                {
+                    Title = "При необходимости отдельно выберите оригинальные фото и видео (можно отменить)",
+                    Filter = "Фото и видео|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.gif;*.webp;*.360;*.mp4|Все файлы|*.*",
+                    Multiselect = true,
+                    CheckFileExists = true
+                };
+                string[] separatelySelectedMedia = mediaPicker.ShowDialog(this) == true ? mediaPicker.FileNames : Array.Empty<string>();
+                mediaFiles = mediaFromGeneralPicker.Concat(separatelySelectedMedia)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            }
 
             string attachmentSummary = selectedFiles.Length == 0
                 ? "Дополнительные экспорты не выбраны."
