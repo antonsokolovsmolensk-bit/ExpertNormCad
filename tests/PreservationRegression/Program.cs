@@ -515,32 +515,38 @@ Console.WriteLine("PASS: spatial scene legacy/new project persistence, point-pho
  var pointQualitySettings = new SpatialPointQualitySettings();
  Require(pointQualitySettings.PlanGreenMaxCm == 3.0 &&
          pointQualitySettings.PlanYellowMaxCm == 5.0 &&
+         pointQualitySettings.PlanBlueMaxCm == 10.0 &&
          pointQualitySettings.HeightGreenMaxCm == 4.0 &&
-         pointQualitySettings.HeightYellowMaxCm == 6.0,
+         pointQualitySettings.HeightYellowMaxCm == 6.0 &&
+         pointQualitySettings.HeightBlueMaxCm == 10.0,
      "Default field point quality thresholds do not match the agreed plan/height limits.");
- var planAtGreen = SpatialPointAccuracyEngine.Classify(0.03, 3.0, 5.0);
- var planAtYellow = SpatialPointAccuracyEngine.Classify(0.05, 3.0, 5.0);
- var planAboveYellow = SpatialPointAccuracyEngine.Classify(0.050001, 3.0, 5.0);
- var heightAtGreen = SpatialPointAccuracyEngine.Classify(0.04, 4.0, 6.0);
- var heightAtYellow = SpatialPointAccuracyEngine.Classify(0.06, 4.0, 6.0);
- var heightAboveYellow = SpatialPointAccuracyEngine.Classify(0.060001, 4.0, 6.0);
+ var planAtGreen = SpatialPointAccuracyEngine.Classify(0.03, 3.0, 5.0, 10.0);
+ var planAtYellow = SpatialPointAccuracyEngine.Classify(0.05, 3.0, 5.0, 10.0);
+ var planAtBlue = SpatialPointAccuracyEngine.Classify(0.10, 3.0, 5.0, 10.0);
+ var planAboveBlue = SpatialPointAccuracyEngine.Classify(0.100001, 3.0, 5.0, 10.0);
+ var heightAtGreen = SpatialPointAccuracyEngine.Classify(0.04, 4.0, 6.0, 10.0);
+ var heightAtYellow = SpatialPointAccuracyEngine.Classify(0.06, 4.0, 6.0, 10.0);
+ var heightAtBlue = SpatialPointAccuracyEngine.Classify(0.10, 4.0, 6.0, 10.0);
+ var heightAboveBlue = SpatialPointAccuracyEngine.Classify(0.100001, 4.0, 6.0, 10.0);
  Require(planAtGreen == PointAccuracyBand.Green &&
          planAtYellow == PointAccuracyBand.Yellow &&
-         planAboveYellow == PointAccuracyBand.Red &&
+         planAtBlue == PointAccuracyBand.Blue &&
+         planAboveBlue == PointAccuracyBand.Red &&
          heightAtGreen == PointAccuracyBand.Green &&
          heightAtYellow == PointAccuracyBand.Yellow &&
-         heightAboveYellow == PointAccuracyBand.Red,
+         heightAtBlue == PointAccuracyBand.Blue &&
+         heightAboveBlue == PointAccuracyBand.Red,
      "Field point quality thresholds do not classify inclusive green/yellow boundaries correctly.");
  var mixedQuality = SpatialPointAccuracyEngine.Assess(0.02, 0.08);
  Require(mixedQuality.PlanBand == PointAccuracyBand.Green &&
-         mixedQuality.HeightBand == PointAccuracyBand.Red &&
-         mixedQuality.OverallBand == PointAccuracyBand.Red,
+         mixedQuality.HeightBand == PointAccuracyBand.Blue &&
+         mixedQuality.OverallBand == PointAccuracyBand.Blue,
      "Overall point quality did not take the worse axis while preserving plan/height details.");
  var unknownQuality = SpatialPointAccuracyEngine.Assess(null, 0.02);
  Require(unknownQuality.PlanBand == PointAccuracyBand.Unknown &&
          unknownQuality.OverallBand == PointAccuracyBand.Unknown,
      "Missing controller accuracy was incorrectly classified as acceptable.");
- var knownCriticalWithMissingAxis = SpatialPointAccuracyEngine.Assess(0.08, null);
+ var knownCriticalWithMissingAxis = SpatialPointAccuracyEngine.Assess(0.11, null);
  Require(knownCriticalWithMissingAxis.OverallBand == PointAccuracyBand.Red,
      "A known critical plan error was hidden by a missing height accuracy value.");
  pointQualitySettings.PlanGreenMaxCm = 4.0;
