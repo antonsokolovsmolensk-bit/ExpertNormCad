@@ -108,7 +108,7 @@ public static class Hce600BreaklineQaEngine
                 if (code == "70" && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int flags))
                     closed = (flags & 1) != 0;
                 else if (code == "38" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double elev))
-                    elevation = elev; hasElevation = true;
+                { elevation = elev; hasElevation = true; }
                 else if (code == "10" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double px))
                 {
                     if (hasX && hasY) vertices.Add((x, y, hasZ ? z : elevation));
