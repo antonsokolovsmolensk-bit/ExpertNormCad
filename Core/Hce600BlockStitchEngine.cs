@@ -310,7 +310,7 @@ namespace ExpertNormCAD.Core
                     await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
                     string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
                         .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
-                        .FirstOrDefault() : null);
+                        .FirstOrDefault() : null;
                     if (model == null) report.Add($"  block_{blockNo:D4}: COLMAP не сформировал модель — проверьте перекрытие/резкость кадров.");
                     else
                     {
