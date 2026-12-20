@@ -49,6 +49,9 @@ public static class Hce600InterTaskGraphPipeline
         public int MinimumVerifiedInliers { get; set; } = 24;
         public double MinimumInlierRatio { get; set; } = 0.10;
         public double MaximumMedianSampsonResidualPx { get; set; } = 3.5;
+        public double Wgs84CandidateRadiusMeters { get; set; } = 50.0;
+        public double ComparableLocalCandidateRadiusMeters { get; set; } = 35.0;
+        public int MaximumCandidateNeighborsPerImage { get; set; } = 12;
     }
 
     private sealed class EdgeAccumulator
@@ -95,7 +98,9 @@ public static class Hce600InterTaskGraphPipeline
         // Keep source task names in candidate records; the manifest and pair-list mapping
         // translate them to task_XX virtual paths below.
         var candidates = Hce600TaskPairCandidateBuilder.Build(positions,
-            wgs84RadiusMeters: 50, localRadiusMeters: 35, maxNeighborsPerImage: 12);
+            wgs84RadiusMeters: mediaProfile.Wgs84CandidateRadiusMeters,
+            localRadiusMeters: mediaProfile.ComparableLocalCandidateRadiusMeters,
+            maxNeighborsPerImage: mediaProfile.MaximumCandidateNeighborsPerImage);
 
         var taskWorkspaces = new List<TaskWorkspace>();
         var sourceToVirtual = new Dictionary<(string Task, string Relative), string>();
@@ -208,7 +213,10 @@ public static class Hce600InterTaskGraphPipeline
             if (task.SingleCameraPerFolder)
                 args.AddRange(new[] { "--ImageReader.single_camera_per_folder", "1" });
             if (taskInput.IsMedia)
+            {
                 args.AddRange(new[] { "--ImageReader.mask_path", masksRoot });
+                args.AddRange(BuildMediaSiftExtractionArguments());
+            }
             if (calibration.IsUsable)
                 args.AddRange(new[] { "--ImageReader.camera_model", calibration.ColmapCameraModel,
                     "--ImageReader.camera_params", calibration.ToColmapParameters() });
@@ -445,6 +453,12 @@ public static class Hce600InterTaskGraphPipeline
         return profile;
     }
 
+    public static IReadOnlyList<string> BuildMediaSiftExtractionArguments() => new[]
+    {
+        "--SiftExtraction.estimate_affine_shape", "1",
+        "--SiftExtraction.domain_size_pooling", "1"
+    };
+
     public static IReadOnlyList<string> BuildMediaRansacArguments(MediaGeometryProfile profile)
     {
         ValidateMediaGeometryProfile(profile);
@@ -470,7 +484,12 @@ public static class Hce600InterTaskGraphPipeline
             p.MinimumVerifiedInliers < p.RansacMinNumInliers || p.MinimumVerifiedInliers > 100000 ||
             !double.IsFinite(p.MinimumInlierRatio) || p.MinimumInlierRatio < 0.01 || p.MinimumInlierRatio > 1 ||
             !double.IsFinite(p.MaximumMedianSampsonResidualPx) || p.MaximumMedianSampsonResidualPx < 0.5 ||
-            p.MaximumMedianSampsonResidualPx > 20)
+            p.MaximumMedianSampsonResidualPx > 20 ||
+            !double.IsFinite(p.Wgs84CandidateRadiusMeters) || p.Wgs84CandidateRadiusMeters < 25 ||
+            p.Wgs84CandidateRadiusMeters > 250 ||
+            !double.IsFinite(p.ComparableLocalCandidateRadiusMeters) || p.ComparableLocalCandidateRadiusMeters < 25 ||
+            p.ComparableLocalCandidateRadiusMeters > 250 ||
+            p.MaximumCandidateNeighborsPerImage < 4 || p.MaximumCandidateNeighborsPerImage > 100)
             throw new InvalidDataException("Media geometry profile contains out-of-range values. Review HCE600_MEDIA_GEOMETRY_PROFILE.json.");
     }
 
