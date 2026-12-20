@@ -130,7 +130,7 @@ namespace ExpertNormCAD.Core
             report.Add("Media audit CSV: " + mediaAudit.CsvPath);
             report.Add("Media audit JSON: " + mediaAudit.JsonPath);
             report.Add("Media masked feature extraction: " + mediaFeatureSummary);
-            report.Add("Media: аудит и маски подготовлены в _IMAGE_TASK_GRAPH; межтиповое сопоставление и RANSAC выполняются в общей базе после обработки ImageTask.");
+            report.Add("Media: read-only аудит и маски немедленно сохранены в _MEDIA_AUDIT; межтиповое сопоставление и RANSAC выполняются в общей базе _IMAGE_TASK_GRAPH после обработки ImageTask.");
             report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото после предварительного отбора; {plannedBlocks:N0} блоков по {blockSize} кадров, block overlap {overlap}, matcher overlap {matcherOverlap}, max features {maxFeatures}; COLMAP/OpenMVS CPU, до {threads} потоков.");
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
@@ -662,7 +662,7 @@ namespace ExpertNormCAD.Core
             await MergeMatchingCoordinateContextTasksAsync(tasks, resultsRoot, token, report, progress);
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; ошибок блоков: {failedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             SessionBlackBoxLogger.Log("HCE600 / итог", "Обработка очереди завершена.", new Dictionary<string, string> { ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Попыток"] = attempted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture), ["Новых"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = totalTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Результаты"] = resultsRoot });
-            report.Add($"Media-фото: {mediaImages:N0}; read-only inventory и маски находятся в _IMAGE_TASK_GRAPH; итоговые статусы кадров — HCE600_MEDIA_SPATIAL_QA.csv/json. Только SPATIALLY_VERIFIED допускаются к дальнейшему включению; остальные статусы остаются исключёнными.");
+            report.Add($"Media-фото: {mediaImages:N0}; read-only inventory и маски находятся в _MEDIA_AUDIT; межтиповой граф и итоговые статусы кадров — в _IMAGE_TASK_GRAPH (HCE600_MEDIA_SPATIAL_QA.csv/json). Только SPATIALLY_VERIFIED допускаются к дальнейшему включению; остальные статусы остаются исключёнными.");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока. После каждого блока немедленно создаётся DSM preview; геопривязанные DSM объединяются в общий DSM ImageTask. DTM не создаётся автоматически до безопасной классификации Ground.");
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
@@ -690,6 +690,8 @@ namespace ExpertNormCAD.Core
                 imageCount,
                 fingerprint,
                 workspace,
+                colmapLogs = Path.Combine(workspace, "logs", "COLMAP"),
+                openMvsLogs = Path.Combine(workspace, "openmvs", "logs"),
                 detail,
                 error,
                 sourceImagesModified = false
