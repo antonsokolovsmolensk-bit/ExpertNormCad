@@ -578,6 +578,61 @@ static void TestHce600DenseCloudMerge(string root)
         "Deduplication metadata must disclose that no proximity tolerance was applied.");
     Require(File.ReadAllText(first).Contains("0 0 1 255 0 0"),
         "Deduplication must not modify source PLY files.");
+
+    string binaryHeader = "ply\nformat binary_little_endian 1.0\nelement vertex 2\n" +
+        "property float x\nproperty float y\nproperty float z\n" +
+        "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+    string binaryFirst = Path.Combine(root, "merge-binary-first.ply");
+    string binarySecond = Path.Combine(root, "merge-binary-second.ply");
+    WriteBinaryPly(binaryFirst, binaryHeader, new[]
+    {
+        (0f, 0f, 1f, (byte)255, (byte)0, (byte)0),
+        (1f, 0f, 2f, (byte)0, (byte)255, (byte)0)
+    });
+    WriteBinaryPly(binarySecond, binaryHeader, new[]
+    {
+        (0f, 0f, 1f, (byte)1, (byte)2, (byte)3),
+        (0.000001f, 0f, 1f, (byte)9, (byte)8, (byte)7)
+    });
+    byte[] binarySourceBefore = File.ReadAllBytes(binaryFirst);
+    string binaryOutput = Path.Combine(root, "deduplicated-binary-cloud.ply");
+    var binaryDedup = Hce600DenseCloudMergeEngine.DeduplicateExactXyz(
+        new[] { binaryFirst, binarySecond }, binaryOutput);
+    Require(binaryDedup.Success && binaryDedup.InputVertices == 4 &&
+        binaryDedup.OutputVertices == 3 && binaryDedup.RemovedExactDuplicates == 1 &&
+        binaryDedup.Format == "binary_little_endian",
+        "Binary little-endian exact XYZ deduplication failed.");
+    byte[] binaryResult = File.ReadAllBytes(binaryOutput);
+    string binaryText = System.Text.Encoding.ASCII.GetString(binaryResult);
+    int payloadOffset = binaryText.IndexOf("end_header\n", StringComparison.Ordinal) + "end_header\n".Length;
+    Require(payloadOffset >= "end_header\n".Length && binaryText.Contains("element vertex 3"),
+        "Binary deduplicated PLY header is invalid.");
+    using (var payload = new MemoryStream(binaryResult, payloadOffset, binaryResult.Length - payloadOffset))
+    using (var reader = new BinaryReader(payload))
+    {
+        Require(reader.ReadSingle() == 0f && reader.ReadSingle() == 0f && reader.ReadSingle() == 1f &&
+            reader.ReadByte() == 255 && reader.ReadByte() == 0 && reader.ReadByte() == 0,
+            "Binary deduplication must preserve the first complete vertex record, including RGB.");
+        reader.BaseStream.Position = 2 * (sizeof(float) * 3 + 3);
+        Require(Math.Abs(reader.ReadSingle() - 0.000001f) < 1e-9 &&
+            reader.ReadSingle() == 0f && reader.ReadSingle() == 1f,
+            "Binary deduplication must retain near-but-distinct XYZ coordinates.");
+    }
+    Require(binarySourceBefore.SequenceEqual(File.ReadAllBytes(binaryFirst)),
+        "Binary deduplication must leave source PLY bytes unchanged.");
+
+    static void WriteBinaryPly(string path, string header,
+        (float X, float Y, float Z, byte R, byte G, byte B)[] vertices)
+    {
+        using var stream = File.Create(path);
+        using var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, leaveOpen: false);
+        writer.Write(System.Text.Encoding.ASCII.GetBytes(header));
+        foreach (var v in vertices)
+        {
+            writer.Write(v.X); writer.Write(v.Y); writer.Write(v.Z);
+            writer.Write(v.R); writer.Write(v.G); writer.Write(v.B);
+        }
+    }
 }
 
 static void TestHce600DtmCandidate(string root)
