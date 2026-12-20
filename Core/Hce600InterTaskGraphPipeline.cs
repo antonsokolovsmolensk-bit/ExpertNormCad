@@ -76,9 +76,11 @@ public static class Hce600InterTaskGraphPipeline
         IReadOnlyList<TaskInput> tasks,
         IReadOnlyList<Hce600TaskPairCandidateBuilder.ImagePosition> positions,
         int maxFeatures, int threads, CancellationToken token,
-        IProgress<string>? progress = null)
+        IProgress<string>? progress = null, string? workspaceRoot = null)
     {
-        string workspace = Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH");
+        // Keep the user profile in the established 01_РЕЗУЛЬТАТЫ location while
+        // allowing the QA workspace itself to live at the top level of the run folder.
+        string workspace = Path.Combine(workspaceRoot ?? resultsRoot, "_IMAGE_TASK_GRAPH");
         MediaGeometryProfile mediaProfile = LoadMediaGeometryProfile(resultsRoot);
         string imagesRoot = Path.Combine(workspace, "images");
         string masksRoot = Path.Combine(workspace, "masks");
