@@ -1500,7 +1500,7 @@ namespace ExpertNormCAD.Core
     {
         value = double.NaN;
         if (string.IsNullOrWhiteSpace(raw)) return false;
-        var tokens = raw.Split(new[] { '/', ',', ';', ' ', '\\t' },
+        var tokens = raw.Split(new[] { '/', ',', ';', ' ', '\t' },
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var numbers = new List<double>();
         foreach (string token in tokens)
