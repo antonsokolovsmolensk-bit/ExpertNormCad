@@ -133,6 +133,27 @@ jobs:
           }
           Write-Host "COLMAP 4.1.1 native EQUIRECTANGULAR camera model passed feature-extraction smoke test."
 
+          # Assert the exact bundled 4.1.1 CLI exposes custom-pair matching and
+          # per-folder camera isolation before the production graph pipeline relies on it.
+          $matchesHelp = (& $wrapper.FullName matches_importer -h 2>&1 | Out-String)
+          if ($matchesHelp -notmatch "--match_list_path" -or
+              $matchesHelp -notmatch "--match_type" -or
+              $matchesHelp -notmatch "FeatureMatching.use_gpu") {
+            throw "COLMAP 4.1.1 matches_importer does not expose required custom-pair matching options."
+          }
+          $featureHelp = (& $wrapper.FullName feature_extractor -h 2>&1 | Out-String)
+          if ($featureHelp -notmatch "ImageReader.single_camera_per_folder" -or
+              $featureHelp -notmatch "image_list_path") {
+            throw "COLMAP 4.1.1 feature_extractor lacks required image-list or per-folder camera options."
+          }
+          $mergeHelp = (& $wrapper.FullName database_merger -h 2>&1 | Out-String)
+          if ($mergeHelp -notmatch "input_path1" -or
+              $mergeHelp -notmatch "input_path2" -or
+              $mergeHelp -notmatch "output_path") {
+            throw "COLMAP 4.1.1 database_merger does not expose the expected database merge options."
+          }
+          Write-Host "COLMAP 4.1.1 custom pairs, per-folder camera, and database merger CLI options passed."
+
       - name: Restore and build ExpertNormCAD
         shell: pwsh
         run: |
