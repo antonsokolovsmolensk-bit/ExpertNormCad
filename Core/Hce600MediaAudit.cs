@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
+using System.Windows.Media;
 
 namespace ExpertNormCAD.Core;
 
@@ -22,6 +23,7 @@ public static class Hce600MediaAudit
     public sealed record Item(string RelativePath, long SizeBytes, string Sha256,
         int? Width, int? Height, string CameraMake, string CameraModel,
         string DateTimeOriginal, string GpsLatitude, string GpsLongitude,
+        string MaskRelativePath, int RedOverlayCandidatePixels, bool RedOverlayDetected,
         string Status, string Note);
 
     public sealed record Result(int FileCount, int AuditPending, int MetadataOnly,
@@ -64,13 +66,13 @@ public static class Hce600MediaAudit
                     try
                     {
                         if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
-                        items.Add(Inspect(mediaRoot, file));
+                        items.Add(Inspect(mediaRoot, file, outputDirectory));
                     }
                     catch (Exception ex)
                     {
                         string relative = Path.GetRelativePath(mediaRoot, file);
                         items.Add(new Item(relative, SafeLength(file), SafeHash(file), null, null,
-                            "", "", "", "", "", "REJECTED/AMBIGUOUS",
+                            "", "", "", "", "", "", 0, false, "REJECTED/AMBIGUOUS",
                             "Не удалось безопасно прочитать файл: " + ex.GetType().Name + ": " + ex.Message));
                     }
                 }
@@ -80,11 +82,13 @@ public static class Hce600MediaAudit
         string csvPath = Path.Combine(outputDirectory, "HCE600_MEDIA_AUDIT.csv");
         string jsonPath = Path.Combine(outputDirectory, "HCE600_MEDIA_AUDIT.json");
         var csv = new StringBuilder();
-        csv.AppendLine("RelativePath,SizeBytes,SHA256,Width,Height,CameraMake,CameraModel,DateTimeOriginal,GpsLatitude,GpsLongitude,Status,Note");
+        csv.AppendLine("RelativePath,SizeBytes,SHA256,Width,Height,CameraMake,CameraModel,DateTimeOriginal,GpsLatitude,GpsLongitude,MaskRelativePath,RedOverlayCandidatePixels,RedOverlayDetected,Status,Note");
         foreach (var item in items.OrderBy(x => x.RelativePath, StringComparer.OrdinalIgnoreCase))
             csv.AppendLine(string.Join(",", new[] { item.RelativePath, item.SizeBytes.ToString(CultureInfo.InvariantCulture),
                 item.Sha256, S(item.Width), S(item.Height), item.CameraMake, item.CameraModel,
-                item.DateTimeOriginal, item.GpsLatitude, item.GpsLongitude, item.Status, item.Note }.Select(Q)));
+                item.DateTimeOriginal, item.GpsLatitude, item.GpsLongitude, item.MaskRelativePath,
+                item.RedOverlayCandidatePixels.ToString(CultureInfo.InvariantCulture),
+                item.RedOverlayDetected ? "1" : "0", item.Status, item.Note }.Select(Q)));
         File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
         var result = new Result(items.Count, items.Count(x => x.Status == "AUDIT_PENDING"),
             items.Count(x => x.Status == "METADATA_ONLY"), 0,
@@ -97,6 +101,10 @@ public static class Hce600MediaAudit
             sourceFilesAreReadOnly = true,
             spatialVerificationImplemented = false,
             ocrOverlayReviewImplemented = false,
+            redOverlayMaskGenerationImplemented = true,
+            redOverlayMaskAlgorithm = "red-dominance-pixel-candidate-with-3px-dilation-v1",
+            colmapMaskConvention = "white=eligible-for-features; black=excluded-overlay-region",
+            masksAreHeuristicAndRequireVisualValidation = true,
             onlySpatiallyVerifiedMayEnterScene = true,
             summary = new { result.FileCount, result.AuditPending, result.MetadataOnly,
                 result.SpatiallyVerified, result.RejectedOrAmbiguous },
@@ -105,7 +113,7 @@ public static class Hce600MediaAudit
         return result;
     }
 
-    private static Item Inspect(string root, string path)
+    private static Item Inspect(string root, string path, string outputDirectory)
     {
         var info = new FileInfo(path);
         string hash;
@@ -114,7 +122,10 @@ public static class Hce600MediaAudit
 
         int? width = null, height = null;
         string make = "", model = "", date = "", lat = "", lon = "";
-        string note = "Оригинал не изменялся. OCR красных оверлеев и пространственная проверка ещё не выполнены.";
+        string maskRelative = "";
+        int redPixels = 0;
+        bool redDetected = false;
+        string note = "Оригинал не изменялся. OCR и пространственная проверка ещё не выполнены.";
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -124,6 +135,19 @@ public static class Hce600MediaAudit
                 var frame = decoder.Frames[0];
                 width = frame.PixelWidth;
                 height = frame.PixelHeight;
+                var bgra = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+                int stride = checked(bgra.PixelWidth * 4);
+                byte[] pixels = new byte[checked(stride * bgra.PixelHeight)];
+                bgra.CopyPixels(pixels, stride, 0);
+                byte[] allowedMask = BuildRedOverlayMask(pixels, bgra.PixelWidth, bgra.PixelHeight, stride, out redPixels);
+                redDetected = redPixels > 0;
+                string maskRoot = Path.Combine(outputDirectory, "MASKS");
+                string maskPath = Path.Combine(maskRoot, Path.ChangeExtension(Path.GetRelativePath(root, path), ".png"));
+                Directory.CreateDirectory(Path.GetDirectoryName(maskPath)!);
+                SaveMask(allowedMask, bgra.PixelWidth, bgra.PixelHeight, maskPath);
+                maskRelative = Path.GetRelativePath(outputDirectory, maskPath);
+                if (redDetected)
+                    note += $" Обнаружено {redPixels} красных пикселей-кандидатов; область исключена из маски с защитным расширением 3 px. Это эвристика, требует визуальной проверки; OCR не выполнен.";
                 if (frame.Metadata is BitmapMetadata metadata)
                 {
                     make = Read(metadata, "/app1/ifd/{ushort=271}");
@@ -144,7 +168,47 @@ public static class Hce600MediaAudit
         if (!string.IsNullOrWhiteSpace(lat) ^ !string.IsNullOrWhiteSpace(lon))
             note += " GPS неполон; координаты не считаются подтверждённой привязкой.";
         return new Item(Path.GetRelativePath(root, path), info.Length, hash, width, height,
-            make, model, date, lat, lon, status, note);
+            make, model, date, lat, lon, maskRelative, redPixels, redDetected, status, note);
+    }
+
+    // COLMAP ImageReader masks use non-zero pixels as eligible; zero pixels are excluded.
+    // The mask is a derived artifact. The source photograph is never modified.
+    private static byte[] BuildRedOverlayMask(byte[] bgra, int width, int height, int stride, out int redCandidatePixels)
+    {
+        var excluded = new bool[checked(width * height)];
+        redCandidatePixels = 0;
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int p = y * stride + x * 4;
+            int b = bgra[p], g = bgra[p + 1], r = bgra[p + 2], a = bgra[p + 3];
+            if (a < 32 || r < 105 || r < g * 1.35 + 18 || r < b * 1.25 + 14) continue;
+            excluded[y * width + x] = true;
+            redCandidatePixels++;
+        }
+        var mask = new byte[checked(width * height)];
+        Array.Fill(mask, (byte)255);
+        if (redCandidatePixels == 0) return mask;
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            if (!excluded[y * width + x]) continue;
+            int y0 = Math.Max(0, y - 3), y1 = Math.Min(height - 1, y + 3);
+            int x0 = Math.Max(0, x - 3), x1 = Math.Min(width - 1, x + 3);
+            for (int yy = y0; yy <= y1; yy++)
+            for (int xx = x0; xx <= x1; xx++) mask[yy * width + xx] = 0;
+        }
+        return mask;
+    }
+
+    private static void SaveMask(byte[] mask, int width, int height, string path)
+    {
+        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray8, null, mask, width);
+        bitmap.Freeze();
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+        encoder.Save(output);
     }
 
     private static string Read(BitmapMetadata metadata, string query)
