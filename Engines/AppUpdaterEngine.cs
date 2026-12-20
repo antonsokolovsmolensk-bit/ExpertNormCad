@@ -263,7 +263,7 @@ namespace ExpertNormCAD.Engines
                 baseFiles.ValueKind != JsonValueKind.Array || baseFiles.GetArrayLength() == 0)
                 return false;
 
-            string root = Path.GetFullPath(baseDirectory);
+            string root = Path.GetFullPath(baseDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             foreach (var item in baseFiles.EnumerateArray())
             {
                 string relative = item.GetProperty("Path").GetString() ?? "";
