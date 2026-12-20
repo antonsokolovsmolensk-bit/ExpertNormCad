@@ -89,7 +89,7 @@ namespace ExpertNormCAD
 
                 var mediaPicker = new OpenFileDialog
                 {
-                    Title = "При необходимости отдельно выберите оригинальные фото и видео (можно отменить)",
+                    Title = "Отдельно выберите оригинальные фото и видео (при необходимости, можно отменить)",
                     Filter = "Фото и видео|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.gif;*.webp;*.360;*.mp4|Все файлы|*.*",
                     Multiselect = true,
                     CheckFileExists = true
@@ -101,24 +101,24 @@ namespace ExpertNormCAD
 
             string attachmentSummary = selectedFiles.Length == 0
                 ? "Дополнительные экспорты не выбраны."
-                : string.Join("\n", selectedFiles.Select(f => " • " + Path.GetFileName(f)));
+                : string.Join("\\n", selectedFiles.Select(f => " • " + Path.GetFileName(f)));
             string mediaSummary = mediaFiles.Length == 0
                 ? "Фото и видео отдельно не выбраны."
-                : string.Join("\n", mediaFiles.Select(f => " • " + Path.GetFileName(f)));
+                : string.Join("\\n", mediaFiles.Select(f => " • " + Path.GetFileName(f)));
             string preview =
-                "Будет сформирован диагностический ZIP и отправлен в приватный репозиторий GitHub. Фото и видео будут загружены отдельными оригинальными файлами.\n\n" +
-                "В пакет войдут:\n" +
-                " • полный журнал текущего сеанса в Markdown (.md);\n" +
-                " • последние журналы и отчёт о сбое, если есть;\n" +
-                " • версия программы, ОС и список файлов приложения (без исходного кода);\n" +
-                " • equipment-integration.json — статусы интеграции и итоги последнего ручного поиска/импорта, без нового сканирования устройств;\n" +
-                " • дополнительные файлы по вашему выбору (необязательно):\n" + attachmentSummary + "\n\n" +
-                "Дополнительные фото/видео (без перекодирования, необязательно):\n" + mediaSummary +
-                "\n\nАвтоматический сбор фотограмметрии: " + DiagnosticsUploaderEngine.DescribeAutomaticArtifacts() + ". " +
+                "Будет сформирован диагностический ZIP и отправлен в приватный репозиторий GitHub. Фото и видео будут загружены отдельными оригинальными файлами.\\n\\n" +
+                "В пакет войдут:\\n" +
+                " • полный журнал текущего сеанса в Markdown (.md);\\n" +
+                " • последние журналы и отчёт о сбое, если есть;\\n" +
+                " • версия программы, ОС и список файлов приложения (без исходного кода);\\n" +
+                " • equipment-integration.json — статусы интеграции и итоги последнего ручного поиска/импорта, без нового сканирования устройств;\\n" +
+                " • дополнительные файлы по вашему выбору (необязательно):\\n" + attachmentSummary + "\\n\\n" +
+                "Дополнительные фото/видео (без перекодирования, необязательно):\\n" + mediaSummary +
+                "\\n\\nАвтоматический сбор фотограмметрии: " + DiagnosticsUploaderEngine.DescribeAutomaticArtifacts() + ". " +
                 "В архив будут включены доступные журналы COLMAP/OpenMVS, модели и база реконструкции, манифест отбора кадров, " +
                 "контактный лист подготовленных секторов и последнее ортофото с world-файлом (в пределах лимита размера). " +
                 "Исходные фото и видео автоматически не копируются. " +
-                "\n\nДля каждого вручную выбранного медиафайла сохраняются исходные байты, размер и SHA-256. Будет создана обзорная контактная таблица. " +
+                "\\n\\nДля каждого вручную выбранного медиафайла сохраняются исходные байты, размер и SHA-256. Будет создана обзорная контактная таблица. " +
                 "В журналах и пространственных манифестах могут быть координаты, названия объектов и рабочие данные. " +
                 "Проверьте выбранные файлы. Отправлять пакет?";
             if (MessageBox.Show(this, preview, "Предварительный просмотр диагностики",
@@ -131,7 +131,7 @@ namespace ExpertNormCAD
                 Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
                 zipPath = DiagnosticsUploaderEngine.CreatePackage(selectedFiles, mediaFiles);
                 string link = await DiagnosticsUploaderEngine.UploadAsync(zipPath, mediaFiles, token);
-                MessageBox.Show(this, "Диагностический пакет успешно отправлен в приватный репозиторий.\n\n" + link,
+                MessageBox.Show(this, "Диагностический пакет успешно отправлен в приватный репозиторий.\\n\\n" + link,
                     "Диагностика отправлена", MessageBoxButton.OK, MessageBoxImage.Information);
                 SessionBlackBoxLogger.Log("Диагностика", "Пакет отправлен в приватный GitHub-репозиторий",
                     new System.Collections.Generic.Dictionary<string, string> { ["Файлов_экспорта"] = selectedFiles.Length.ToString(), ["Медиа_файлов"] = mediaFiles.Length.ToString() });
@@ -139,7 +139,7 @@ namespace ExpertNormCAD
             catch (Exception ex)
             {
                 SessionBlackBoxLogger.LogError("Диагностика", "Не удалось отправить диагностический пакет", ex);
-                MessageBox.Show(this, "Не удалось отправить диагностику.\n\n" + ex.Message,
+                MessageBox.Show(this, "Не удалось отправить диагностику.\\n\\n" + ex.Message,
                     "Ошибка выгрузки", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
