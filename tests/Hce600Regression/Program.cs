@@ -259,7 +259,7 @@ static void TestHce600MediaGeometryProfile(string root)
         profile.Wgs84CandidateRadiusMeters == 50.0 &&
         profile.ComparableLocalCandidateRadiusMeters == 35.0 &&
         profile.MaximumCandidateNeighborsPerImage == 12,
-        "Ground Media profile defaults must be more permissive than the UAV neighbor profile.");
+        "Ground Media profile defaults must be more permissive than the primary same-pass ImageTask profile.");
     profile.RansacMaxErrorPx = 8.5;
     profile.RansacMinNumInliers = 10;
     profile.MinimumVerifiedInliers = 20;
