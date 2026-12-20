@@ -89,6 +89,7 @@ public static class Hce600SurfaceProductEngine
         string metadataPath = fullOutput + ".json";
         var metadata = new
         {
+            rasterQaReport = fullOutput + ".qa.json",
             algorithm = AlgorithmVersion,
             product = "DSM",
             source = Path.GetFullPath(plyPath),
