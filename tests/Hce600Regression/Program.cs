@@ -798,7 +798,7 @@ static void TestHce600SurfaceRasterQa(string root)
     string source = Path.Combine(root, "qa-surface.asc");
     File.WriteAllText(source,
         "ncols 3\\nnrows 3\\nxllcorner 100\\nyllcorner 200\\ncellsize 0.5\\nNODATA_value -9999\\n" +
-        "4 -9999 6\\n-9999 5 -9999\\n-9999 -9999 7\\n",
+        "4 5 -9999\\n-9999 -9999 -9999\\n6 -9999 7\\n",
         new System.Text.UTF8Encoding(false));
     byte[] before = File.ReadAllBytes(source);
 
