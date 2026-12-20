@@ -6407,3 +6407,14 @@ HCE600 должен выдавать не просто одну визуальн
 - При сверке исходного `pose_prior.h` COLMAP 4.1.1 подтверждены числовые значения enum: `UNDEFINED=-1`, `WGS84=0`, `CARTESIAN=1`; `SensorType.CAMERA=0`. Первоначально записывалось неверное значение CARTESIAN=2. Исправлено на 1 в SQL INSERT, синтетическая регрессия также проверяет 1.
 - Исправления: `c8576ae956e0a63566ebc7ce9395e6cd9017cb6f`, `f0456f0f725d1229355d166011c09569a7e5313b`, `17a899ef0f429614d41c527a01c1ea89b2c7a9b0`.
 - CI runs 2179/2180 отменены механизмом concurrency при последовательных коммитах в ту же ветку. Ожидается новый run для актуальной головы; до успешного Restore/build и обеих регрессий изменения не считать собранными.
+
+
+### Результат Windows CI и контрольной сборки 2184
+- Windows workflow run `#2184`, run ID `50596412782`, commit `c39dc0cceb6288b264b9e02408dbf0a3cf98e8db`: **success**.
+- Успешны: проверка защитных ограничений репозитория; smoke test OpenMVS CPU runtime; smoke test COLMAP 4.1.1 CPU runtime и EQUIRECTANGULAR feature extraction; `dotnet restore`; Release build; raster guide preservation regression; HCE600 filter/georeference/pose-prior regression; publish; упаковка; upload; публикация updater-visible prerelease.
+- Build version `1.10.15`, build number `2184`.
+- Artifact: `ExpertNormCAD-win-x64-2184`, artifact ID `17354057113`, size `125589834` bytes, GitHub artifact digest `sha256:43ee38c877407f58f55bc53424620f1111c98e8bc1829613b5e1fa8f1637817b`.
+- Updater control prerelease: tag `control-50596412782`, release name `ExpertNormCAD контрольная сборка — 2184`, `prerelease=true`, `make_latest=false`. Assets include `ExpertNormCAD-Standard-win-x64.zip`, full versioned ZIP, SHA256 sidecar and `control-build.json`.
+- Stable release не создавался; приложение пользователю не устанавливалось.
+- Важно: успешный CI подтверждает компиляцию и синтетические регрессии, но не подтверждает обработку реальной HCE600 выгрузки. Build 2184 — контрольный инкремент передачи локальных E/N/H в COLMAP и объединения sparse-блоков, не финальная реализация всей фотограмметрии.
+- Следующие обязательные этапы остаются: исправить только диагностическую проверку префикса в `Hce600LocalNeIndex`; подтвердить формат реального `camera.txt` и его фактическую передачу; проверить один реальный блок; затем объединить dense PLY, реализовать классификацию Ground/Above Ground/Unknown и DSM/DTM; после этого объединить независимые ImageTask и добавить mesh/texture/orthophoto.
