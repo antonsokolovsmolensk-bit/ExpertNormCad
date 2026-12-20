@@ -558,6 +558,26 @@ static void TestHce600DenseCloudMerge(string root)
     Require(dsm.InputVertices == 4, "Merged PLY is not readable by the streaming DSM engine.");
     Require(File.ReadAllText(merged.MetadataPath).Contains("not spatially deduplicated", StringComparison.OrdinalIgnoreCase),
         "Merged PLY metadata must disclose overlap duplicates.");
+
+    string duplicateInput = Path.Combine(root, "merge-duplicate.ply");
+    File.WriteAllText(duplicateInput, header +
+        "0 0 1 1 2 3\\n" +
+        "0.000001 0 1 9 8 7\\n", new System.Text.UTF8Encoding(false));
+    string deduplicatedPath = Path.Combine(root, "deduplicated-cloud.ply");
+    var deduplicated = Hce600DenseCloudMergeEngine.DeduplicateExactXyz(
+        new[] { first, duplicateInput }, deduplicatedPath);
+    Require(deduplicated.Success && deduplicated.InputVertices == 4 &&
+        deduplicated.OutputVertices == 3 && deduplicated.RemovedExactDuplicates == 1,
+        "Exact XYZ deduplication must remove only the repeated coordinate.");
+    string deduplicatedText = File.ReadAllText(deduplicatedPath);
+    Require(deduplicatedText.Contains("element vertex 3") &&
+        deduplicatedText.Contains("0 0 1 255 0 0") &&
+        deduplicatedText.Contains("0.000001 0 1 9 8 7"),
+        "Deduplication must preserve the first complete vertex record and retain near-but-distinct points.");
+    Require(File.ReadAllText(deduplicated.MetadataPath).Contains("No proximity/voxel tolerance"),
+        "Deduplication metadata must disclose that no proximity tolerance was applied.");
+    Require(File.ReadAllText(first).Contains("0 0 1 255 0 0"),
+        "Deduplication must not modify source PLY files.");
 }
 
 static void TestHce600DtmCandidate(string root)
