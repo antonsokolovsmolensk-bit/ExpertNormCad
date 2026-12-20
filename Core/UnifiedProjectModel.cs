@@ -481,8 +481,10 @@ namespace ExpertNormCAD.Core
     {
         public double PlanGreenMaxCm { get; set; } = 3.0;
         public double PlanYellowMaxCm { get; set; } = 5.0;
+        public double PlanBlueMaxCm { get; set; } = 10.0;
         public double HeightGreenMaxCm { get; set; } = 4.0;
         public double HeightYellowMaxCm { get; set; } = 6.0;
+        public double HeightBlueMaxCm { get; set; } = 10.0;
     }
 
     /// <summary>Semantic LandStar point observation and its verified media links.</summary>
