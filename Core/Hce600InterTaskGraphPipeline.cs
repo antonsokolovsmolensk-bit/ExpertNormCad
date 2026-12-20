@@ -638,7 +638,7 @@ public static class Hce600InterTaskGraphPipeline
     private static void WriteMediaSpatialQa(string workspace,
         IReadOnlyList<MediaSpatialQaItem> items, MediaGeometryProfile profile)
     {
-        var csv = new StringBuilder("Image,VirtualImage,Status,CandidatePairs,DescriptorMatchedPairs,PairsWithoutDescriptorMatches,RansacRejectedPairs,VerifiedImagePairs,DistinctImageTaskFrames,VerifiedInliers,InlierRatio,MedianSampsonResidual_px,Reason\\n");
+        var csv = new StringBuilder("Image,VirtualImage,Status,CandidatePairs,DescriptorMatchedPairs,PairsWithoutDescriptorMatches,RansacRejectedPairs,VerifiedImagePairs,DistinctImageTaskFrames,VerifiedInliers,InlierRatio,MedianSampsonResidual_px,Reason\n");
         foreach (var item in items)
             csv.AppendLine(string.Join(",", new[] { Q(item.Image), Q(item.VirtualImage), Q(item.Status),
                 item.CandidatePairs.ToString(CultureInfo.InvariantCulture),
