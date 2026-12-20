@@ -147,9 +147,9 @@ jobs:
             throw "COLMAP 4.1.1 feature_extractor lacks required image-list or per-folder camera options."
           }
           $mergeHelp = (& $wrapper.FullName database_merger -h 2>&1 | Out-String)
-          if ($mergeHelp -notmatch "input_path1" -or
-              $mergeHelp -notmatch "input_path2" -or
-              $mergeHelp -notmatch "output_path") {
+          if ($mergeHelp -notmatch "database_path1" -or
+              $mergeHelp -notmatch "database_path2" -or
+              $mergeHelp -notmatch "merged_database_path") {
             throw "COLMAP 4.1.1 database_merger does not expose the expected database merge options."
           }
           Write-Host "COLMAP 4.1.1 custom pairs, per-folder camera, and database merger CLI options passed."
