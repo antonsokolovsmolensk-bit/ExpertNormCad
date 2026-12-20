@@ -57,6 +57,13 @@ namespace ExpertNormCAD.Core
             string resultsRoot = Path.Combine(outputRoot, "01_РЕЗУЛЬТАТЫ");
             Directory.CreateDirectory(resultsRoot);
             string fullRoot = Path.GetFullPath(sourceRoot);
+            // Media is inventoried independently before any ImageTask processing.
+            // This audit is read-only and never authorizes reconstruction inclusion.
+            var mediaAudit = Hce600MediaAudit.Run(Path.Combine(fullRoot, "Media"),
+                Path.Combine(resultsRoot, "_MEDIA_AUDIT"));
+            progress?.Report($"Отдельный аудит Media: {mediaAudit.FileCount:N0} файлов; " +
+                $"METADATA_ONLY={mediaAudit.MetadataOnly:N0}; AUDIT_PENDING={mediaAudit.AuditPending:N0}; " +
+                "пространственно подтверждённых=0. Media не передаётся в реконструкцию.");
             var tasks = DiscoverTasks(fullRoot);
             if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены ImageTask с фотографиями и служебными файлами задачи.");
             // Read task_info identities once so independent passes are merged only
@@ -98,7 +105,7 @@ namespace ExpertNormCAD.Core
             }
             int totalImages = tasks.Sum(t => t.Images.Count);
             int plannedBlocks = tasks.Sum(t => CountPlannedBlocks(t.Images.Count, blockSize, overlap));
-            int mediaImages = CountMediaImages(Path.Combine(fullRoot, "Media"));
+            int mediaImages = mediaAudit.FileCount;
             var totalTimer = Stopwatch.StartNew();
             SessionBlackBoxLogger.Log("HCE600 / запуск", "Начата блочная фотограмметрия.", new Dictionary<string, string> { ["Источник"] = fullRoot, ["Выход"] = outputRoot, ["COLMAP"] = colmap, ["OpenMVS_bin"] = openMvsBin, ["Задач"] = tasks.Count.ToString(CultureInfo.InvariantCulture), ["Кадров_после_фильтра"] = totalImages.ToString(CultureInfo.InvariantCulture), ["Блоков_план"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие_блоков"] = overlap.ToString(CultureInfo.InvariantCulture), ["Matcher_overlap"] = matcherOverlap.ToString(CultureInfo.InvariantCulture), ["Max_features"] = maxFeatures.ToString(CultureInfo.InvariantCulture), ["Потоков"] = threads.ToString(CultureInfo.InvariantCulture) });
             var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Аппаратная проверка: " + preflight, "Источник: " + sourceRoot,
@@ -107,6 +114,10 @@ namespace ExpertNormCAD.Core
                 "Исходники не изменяются. ImageTask обрабатываются раздельно.",
                 "Каждый блок: COLMAP SfM -> undistorted COLMAP workspace -> OpenMVS CPU dense cloud.", "" };
             report.AddRange(prefilterSummary);
+            report.Add($"Media audit: files={mediaAudit.FileCount}; AUDIT_PENDING={mediaAudit.AuditPending}; METADATA_ONLY={mediaAudit.MetadataOnly}; SPATIALLY_VERIFIED={mediaAudit.SpatiallyVerified}; REJECTED/AMBIGUOUS={mediaAudit.RejectedOrAmbiguous}.");
+            report.Add("Media audit CSV: " + mediaAudit.CsvPath);
+            report.Add("Media audit JSON: " + mediaAudit.JsonPath);
+            report.Add("ОГРАНИЧЕНИЕ MEDIA: OCR/проверка красных оверлеев и пространственная верификация ещё не реализованы; ни один Media-кадр не допускается в сцену.");
             report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото после предварительного отбора; {plannedBlocks:N0} блоков по {blockSize} кадров, block overlap {overlap}, matcher overlap {matcherOverlap}, max features {maxFeatures}; COLMAP/OpenMVS CPU, до {threads} потоков.");
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
@@ -504,7 +515,7 @@ namespace ExpertNormCAD.Core
             await MergeMatchingCoordinateContextTasksAsync(tasks, resultsRoot, token, report, progress);
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             SessionBlackBoxLogger.Log("HCE600 / итог", "Обработка очереди завершена.", new Dictionary<string, string> { ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Попыток"] = attempted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture), ["Новых"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = totalTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Результаты"] = resultsRoot });
-            report.Add($"Media-фото, отложенные до подтверждения парности: {mediaImages:N0}.");
+            report.Add($"Media-фото: {mediaImages:N0}; отдельный read-only metadata inventory создан; SPATIALLY_VERIFIED=0, допуск в сцену запрещён.");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока. После каждого блока немедленно создаётся DSM preview; геопривязанные DSM объединяются в общий DSM ImageTask. DTM не создаётся автоматически до безопасной классификации Ground.");
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
