@@ -38,6 +38,8 @@ namespace ExpertNormCAD.Core
             string preflight = ComputerPerformanceMonitor.GetPreflightSummary(outputRoot);
             progress?.Report("Проверка компьютера: " + preflight);
             Directory.CreateDirectory(outputRoot);
+            string resultsRoot = Path.Combine(outputRoot, "01_РЕЗУЛЬТАТЫ");
+            Directory.CreateDirectory(resultsRoot);
             string fullRoot = Path.GetFullPath(sourceRoot);
             var tasks = DiscoverTasks(fullRoot);
             if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены ImageTask с фотографиями и служебными файлами задачи.");
@@ -47,6 +49,7 @@ namespace ExpertNormCAD.Core
                 token.ThrowIfCancellationRequested();
                 string filterDirectory = Path.Combine(outputRoot, SafeName(task.Name));
                 Directory.CreateDirectory(filterDirectory);
+                TryMarkHidden(filterDirectory);
                 var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
                     Path.Combine(filterDirectory, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
                     message => progress?.Report($"Предварительный отбор {task.Name}: {message}"));
@@ -76,6 +79,7 @@ namespace ExpertNormCAD.Core
                 token.ThrowIfCancellationRequested();
                 string taskOut = Path.Combine(outputRoot, SafeName(task.Name));
                 Directory.CreateDirectory(taskOut);
+                TryMarkHidden(taskOut);
                 report.Add($"Задача {task.Name}: фото {task.Images.Count}");
                 var poseIndex = Hce600PoseIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
@@ -107,8 +111,15 @@ namespace ExpertNormCAD.Core
                     string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
                     string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, threads);
                     attempted++;
-                    if (TryLoadBlockCheckpoint(checkpointPath, block, fingerprint, blockSize, overlap, threads, images.Count, out var savedCheckpoint))
+                    if (TryLoadBlockCheckpoint(checkpointPath, block, outputRoot, fingerprint, blockSize, overlap, threads, images.Count, out var savedCheckpoint))
                     {
+                        string promotedPath = PromoteBlockResult(resultsRoot, task.Name, blockNo, savedCheckpoint!);
+                        if (!string.Equals(promotedPath, savedCheckpoint!.DensePlyPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            savedCheckpoint = savedCheckpoint with { DensePlyPath = promotedPath };
+                            SaveBlockCheckpoint(checkpointPath, savedCheckpoint);
+                        }
+                        CleanupCompletedBlockWorkspace(block);
                         completed++;
                         resumed++;
                         report.Add($"  block_{blockNo:D4}: уже готов, пропущен при возобновлении; dense={savedCheckpoint!.DensePlyPath}");
@@ -207,10 +218,20 @@ namespace ExpertNormCAD.Core
                             report.Add($"  GEOREFERENCING QA: controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS={georeference.RmsResidual:F3} E/N units; median={georeference.MedianResidual:F3} E/N units; vertical sign known={georeference.VerticalSignKnown}; absolute Z datum=NOT SET.");
                             report.Add("  GEOREFERENCED PLY: " + checkpointDensePath);
                         }
+                        string resultDirectory = Path.Combine(resultsRoot, SafeName(task.Name));
+                        Directory.CreateDirectory(resultDirectory);
+                        string resultSuffix = georeference.Success ? "EN_relativeZ" : "COLMAP_local";
+                        string userResultPly = Path.Combine(resultDirectory, $"block_{blockNo:D4}_{resultSuffix}.ply");
+                        if (File.Exists(userResultPly)) File.Delete(userResultPly);
+                        if (!string.Equals(Path.GetFullPath(checkpointDensePath), Path.GetFullPath(userResultPly), StringComparison.OrdinalIgnoreCase))
+                            File.Move(checkpointDensePath, userResultPly);
+                        checkpointDensePath = userResultPly;
+                        report.Add("  ПОЛЬЗОВАТЕЛЬСКИЙ РЕЗУЛЬТАТ: " + Path.GetRelativePath(outputRoot, userResultPly));
                         SaveBlockCheckpoint(checkpointPath, new BlockCheckpoint(
                             Version: 1, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap,
                             Threads: threads, ImageCount: images.Count, DensePlyPath: checkpointDensePath,
                             CompletedUtc: DateTime.UtcNow));
+                        CleanupCompletedBlockWorkspace(block);
                         completed++;
                         newlyCompleted++;
                     }
@@ -239,6 +260,7 @@ namespace ExpertNormCAD.Core
                 report.Add("Очередь можно возобновить повторным запуском: валидные завершённые блоки будут пропущены.");
                 string stoppedReportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
                 await File.WriteAllLinesAsync(stoppedReportPath, report, token);
+                WriteUserFacingSummary(outputRoot, resultsRoot, report, stopped: true);
                 progress?.Report($"Очередь остановлена после блока. Готово {completed}/{plannedBlocks}; повторный запуск продолжит с незавершённого блока.");
                 return "ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА" + Environment.NewLine +
                     string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + stoppedReportPath;
@@ -253,6 +275,7 @@ namespace ExpertNormCAD.Core
             progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
+            WriteUserFacingSummary(outputRoot, resultsRoot, report, stopped: false);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
         }
 
@@ -491,7 +514,7 @@ namespace ExpertNormCAD.Core
         }
 
         private static bool TryLoadBlockCheckpoint(
-            string checkpointPath, string blockDirectory, string fingerprint,
+            string checkpointPath, string blockDirectory, string outputRoot, string fingerprint,
             int blockSize, int overlap, int threads, int imageCount, out BlockCheckpoint? checkpoint)
         {
             checkpoint = null;
@@ -506,9 +529,9 @@ namespace ExpertNormCAD.Core
                     string.IsNullOrWhiteSpace(saved.DensePlyPath))
                     return false;
 
-                string blockRoot = Path.GetFullPath(blockDirectory) + Path.DirectorySeparatorChar;
+                string outputPrefix = Path.GetFullPath(outputRoot) + Path.DirectorySeparatorChar;
                 string densePath = Path.GetFullPath(saved.DensePlyPath);
-                if (!densePath.StartsWith(blockRoot, StringComparison.OrdinalIgnoreCase)) return false;
+                if (!densePath.StartsWith(outputPrefix, StringComparison.OrdinalIgnoreCase)) return false;
                 var denseInfo = new FileInfo(densePath);
                 if (!denseInfo.Exists || denseInfo.Length < 128) return false;
                 checkpoint = saved;
