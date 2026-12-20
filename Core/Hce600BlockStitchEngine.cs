@@ -245,9 +245,50 @@ namespace ExpertNormCAD.Core
                     }
                     await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
-                    await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
-                        "--SequentialMatching.overlap", matcherOverlap.ToString(CultureInfo.InvariantCulture), "--FeatureMatching.use_gpu", "0",
-                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "sequential_matcher", progress);
+                    int effectiveMatcherOverlap = matcherOverlap;
+                    Hce600MatcherDiagnostics.Result? matcherQa = null;
+                    while (true)
+                    {
+                        string matcherStage = "sequential_matcher_overlap" + effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture);
+                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление кадров (overlap {effectiveMatcherOverlap})");
+                        await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
+                            "--SequentialMatching.overlap", effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture),
+                            "--FeatureMatching.use_gpu", "0",
+                            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) },
+                            block, token, task.Name, blockNo, matcherStage, progress);
+                        try
+                        {
+                            matcherQa = Hce600MatcherDiagnostics.Inspect(db, Path.Combine(block, "HCE600_MATCHER_QA.csv"));
+                            report.Add($"  MATCHER QA overlap={effectiveMatcherOverlap}: {matcherQa.Summary}; CSV={matcherQa.CsvPath}");
+                            SessionBlackBoxLogger.Log("HCE600 / matcher QA", "Проверен граф verified image pairs COLMAP.",
+                                new Dictionary<string, string> {
+                                    ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                                    ["Matcher_overlap"] = effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture),
+                                    ["Matched_candidate_pairs"] = matcherQa.MatchedCandidatePairs.ToString(CultureInfo.InvariantCulture),
+                                    ["Verified_pairs"] = matcherQa.VerifiedPairs.ToString(CultureInfo.InvariantCulture),
+                                    ["Total_inliers"] = matcherQa.TotalInliers.ToString(CultureInfo.InvariantCulture),
+                                    ["Connected_components"] = matcherQa.ConnectedComponents.ToString(CultureInfo.InvariantCulture),
+                                    ["Largest_component_images"] = matcherQa.LargestComponentImages.ToString(CultureInfo.InvariantCulture),
+                                    ["Image_count"] = matcherQa.ImageCount.ToString(CultureInfo.InvariantCulture),
+                                    ["Isolated_images"] = matcherQa.IsolatedImages.ToString(CultureInfo.InvariantCulture),
+                                    ["QA_CSV"] = matcherQa.CsvPath
+                                });
+                        }
+                        catch (Exception ex)
+                        {
+                            report.Add("  MATCHER QA WARNING: не удалось прочитать COLMAP matching database: " + ex.Message);
+                            SessionBlackBoxLogger.LogWarning("HCE600 / matcher QA", "Не удалось извлечь метрики COLMAP matching database.",
+                                new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Ошибка"] = ex.Message });
+                            matcherQa = null;
+                        }
+
+                        if (matcherQa == null || matcherQa.LargestComponentRatio >= 0.90 || effectiveMatcherOverlap >= 12)
+                            break;
+
+                        int nextOverlap = Math.Min(12, effectiveMatcherOverlap * 2);
+                        report.Add($"  MATCHER AUTO-EXPANSION: крупнейшая связная компонента {matcherQa.LargestComponentImages}/{matcherQa.ImageCount}; расширяем overlap {effectiveMatcherOverlap} -> {nextOverlap}.");
+                        effectiveMatcherOverlap = nextOverlap;
+                    }
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                     var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
                         db, task.Directory, images,
