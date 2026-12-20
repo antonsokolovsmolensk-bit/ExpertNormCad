@@ -20,6 +20,7 @@ try
     TestLocalCoordinatesIndex(root);
     TestColmapPosePriors(root);
     TestHce600CameraCalibration(root);
+    TestHce600DenseCloudMerge(root);
     TestHce600DsmSurface(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -219,6 +220,25 @@ static void TestHce600CameraCalibration(string root)
     Require(basic.IsUsable && basic.ColmapCameraModel == "OPENCV" &&
             basic.ToColmapParameters().Split(',').Length == 8,
         "Basic OPENCV calibration must remain compatible.");
+}
+
+static void TestHce600DenseCloudMerge(string root)
+{
+    string first = Path.Combine(root, "merge-first.ply");
+    string second = Path.Combine(root, "merge-second.ply");
+    string header = "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+    File.WriteAllText(first, header + "0 0 1 255 0 0\n1 0 2 0 255 0\n", new System.Text.UTF8Encoding(false));
+    File.WriteAllText(second, header + "2 0 3 0 0 255\n3 0 4 255 255 255\n", new System.Text.UTF8Encoding(false));
+    string mergedPath = Path.Combine(root, "merged-cloud.ply");
+    var merged = Hce600DenseCloudMergeEngine.Merge(new[] { first, second }, mergedPath);
+    Require(merged.Success && merged.TotalVertices == 4 && File.Exists(merged.MetadataPath),
+        "ASCII georeferenced dense PLY concatenation failed.");
+    Require(File.ReadAllText(mergedPath).Contains("element vertex 4"),
+        "Merged PLY header has an incorrect vertex count.");
+    var dsm = Hce600SurfaceProductEngine.BuildDsmFromPly(mergedPath, Path.Combine(root, "merged-cloud.asc"), 0.5);
+    Require(dsm.InputVertices == 4, "Merged PLY is not readable by the streaming DSM engine.");
+    Require(File.ReadAllText(merged.MetadataPath).Contains("not spatially deduplicated"),
+        "Merged PLY metadata must disclose overlap duplicates.");
 }
 
 static void TestHce600DsmSurface(string root)

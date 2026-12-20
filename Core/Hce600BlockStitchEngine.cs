@@ -49,6 +49,19 @@ namespace ExpertNormCAD.Core
             string fullRoot = Path.GetFullPath(sourceRoot);
             var tasks = DiscoverTasks(fullRoot);
             if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены ImageTask с фотографиями и служебными файлами задачи.");
+            // Read task_info identities once so independent passes are merged only
+            // when BaseId and CorsShiftId explicitly match.
+            var intake = LandStarModelCaptureIntakeEngine.Inspect(fullRoot, token);
+            var identityByDirectory = intake.Tasks
+                .GroupBy(t => Path.GetFullPath(Path.Combine(fullRoot, t.RelativeDirectory)), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            tasks = tasks.Select(task =>
+            {
+                string directory = Path.GetFullPath(task.Directory);
+                return identityByDirectory.TryGetValue(directory, out var identity)
+                    ? task with { BaseId = identity.BaseId, CoordinateShiftId = identity.CoordinateShiftId }
+                    : task;
+            }).ToList();
             var prefilterSummary = new List<string>();
             foreach (var task in tasks)
             {
@@ -56,6 +69,13 @@ namespace ExpertNormCAD.Core
                 string filterDirectory = Path.Combine(outputRoot, SafeName(task.Name));
                 Directory.CreateDirectory(filterDirectory);
                 TryMarkHidden(filterDirectory);
+                prefilterSummary.Add($"Task coordinate identity {task.Name}: BaseId={task.BaseId}; CorsShiftId={task.CoordinateShiftId}.");
+                string precisionPath = Path.Combine(task.Directory, "precisionCoefficient.txt");
+                if (File.Exists(precisionPath))
+                {
+                    string rawPrecision = File.ReadAllText(precisionPath).Trim();
+                    prefilterSummary.Add("  precisionCoefficient.txt raw (meaning/units unconfirmed): " + rawPrecision);
+                }
                 var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
                     Path.Combine(filterDirectory, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
                     message => progress?.Report($"Предварительный отбор {task.Name}: {message}"));
@@ -358,6 +378,7 @@ namespace ExpertNormCAD.Core
                 return "ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА" + Environment.NewLine +
                     string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + stoppedReportPath;
             }
+            await MergeMatchingCoordinateContextTasksAsync(tasks, resultsRoot, token, report, progress);
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             SessionBlackBoxLogger.Log("HCE600 / итог", "Обработка очереди завершена.", new Dictionary<string, string> { ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Попыток"] = attempted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture), ["Новых"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = totalTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Результаты"] = resultsRoot });
             report.Add($"Media-фото, отложенные до подтверждения парности: {mediaImages:N0}.");
@@ -365,12 +386,89 @@ namespace ExpertNormCAD.Core
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
             report.Add("Геопривязка блоков: для блоков с минимум 6 однозначно сопоставленными кадрами с локальными E/N/H и устойчивыми остатками dense PLY преобразуется в систему исходных E/N/H; высота берётся из Elevation в posFile_NE.txt, оценивается по высотной плоскости камеры и проверяется отдельной RMS_H. Для успешного блока сохраняются CSV/JSON QA и dense_georeferenced_ENH.ply. При недостатке связей/плохом остатке исходный PLY сохраняется без преобразования.");
-            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. После успешной sparse-увязки двух и более блоков запускается отдельная глобальная OpenMVS dense reconstruction внутри ImageTask; отдельные PLY блоков сохраняются. Независимые ImageTask не объединены в одну общую сцену. DSM создаётся из плотного облака и объединяется в пределах ImageTask только при успешной E/N/H-геопривязке. DTM, Ground/AboveGround/Unknown классификация, mesh/texture, ортофото и контуры зданий ещё не реализованы.");
+            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. После успешной sparse-увязки двух и более блоков запускается отдельная глобальная OpenMVS dense reconstruction внутри ImageTask; отдельные PLY блоков сохраняются. Независимые ImageTask объединяются только при совпадении непустых BaseId и CorsShiftId; перекрывающиеся точки в общей PLY пока не дедуплицируются. DSM создаётся из плотного облака и объединяется в пределах ImageTask только при успешной E/N/H-геопривязке. DTM, Ground/AboveGround/Unknown классификация, mesh/texture, ортофото и контуры зданий ещё не реализованы.");
             progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
             WriteUserFacingSummary(outputRoot, resultsRoot, report, stopped: false);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
+        }
+
+        private static async Task MergeMatchingCoordinateContextTasksAsync(
+            IReadOnlyList<TaskImages> tasks, string resultsRoot, CancellationToken token,
+            List<string> report, IProgress<string>? progress)
+        {
+            var groups = tasks.Where(t => !string.IsNullOrWhiteSpace(t.BaseId) &&
+                    !string.IsNullOrWhiteSpace(t.CoordinateShiftId))
+                .GroupBy(t => t.BaseId.Trim() + "|" + t.CoordinateShiftId.Trim(), StringComparer.Ordinal)
+                .Where(g => g.Count() > 1).ToList();
+            foreach (var group in groups)
+            {
+                token.ThrowIfCancellationRequested();
+                var denseInputs = new List<string>();
+                var dsmInputs = new List<string>();
+                int contributingTasks = 0;
+                foreach (var task in group)
+                {
+                    string directory = Path.Combine(resultsRoot, SafeName(task.Name));
+                    string globalPly = Path.Combine(directory, "merged_dense_ENH_local.ply");
+                    List<string> taskPlys = File.Exists(globalPly)
+                        ? new List<string> { globalPly }
+                        : Directory.Exists(directory)
+                            ? Directory.GetFiles(directory, "block_*_ENH_local.ply").OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList()
+                            : new List<string>();
+                    if (taskPlys.Count > 0)
+                    {
+                        denseInputs.AddRange(taskPlys);
+                        contributingTasks++;
+                    }
+                    string globalDsm = Path.Combine(directory, "DSM_ENH_local_GLOBAL.asc");
+                    string taskDsm = Path.Combine(directory, "DSM_ENH_local.asc");
+                    if (File.Exists(globalDsm)) dsmInputs.Add(globalDsm);
+                    else if (File.Exists(taskDsm)) dsmInputs.Add(taskDsm);
+                }
+
+                if (contributingTasks < 2 || denseInputs.Count < 2)
+                {
+                    report.Add($"COORDINATE CONTEXT {group.Key}: общая увязка ImageTask пропущена — геопривязанные плотные результаты есть менее чем у двух задач.");
+                    continue;
+                }
+
+                string unifiedDirectory = Path.Combine(resultsRoot,
+                    "Unified_" + SafeName(group.First().BaseId) + "_" + SafeName(group.First().CoordinateShiftId));
+                Directory.CreateDirectory(unifiedDirectory);
+                try
+                {
+                    progress?.Report($"Фоновое объединение ImageTask в общей системе координат {group.Key}...");
+                    var merged = Hce600DenseCloudMergeEngine.Merge(denseInputs,
+                        Path.Combine(unifiedDirectory, "Unified_dense_ENH_local.ply"),
+                        message => progress?.Report(message));
+                    report.Add($"COORDINATE CONTEXT {group.Key}: {merged.Message}");
+                    if (dsmInputs.Count >= 2)
+                    {
+                        var surface = Hce600SurfaceProductEngine.MergeDsmRasters(dsmInputs,
+                            Path.Combine(unifiedDirectory, "Unified_DSM_ENH_local.asc"),
+                            message => progress?.Report(message));
+                        report.Add("  Unified DSM: " + surface.Message + " " + surface.RasterPath);
+                    }
+                    SessionBlackBoxLogger.Log("HCE600 / unified coordinate context",
+                        "Объединены геопривязанные ImageTask с одинаковыми BaseId и CorsShiftId.",
+                        new Dictionary<string, string> { ["BaseId"] = group.First().BaseId,
+                            ["CorsShiftId"] = group.First().CoordinateShiftId,
+                            ["Tasks"] = string.Join(";", group.Select(t => t.Name)),
+                            ["DenseInputs"] = denseInputs.Count.ToString(CultureInfo.InvariantCulture),
+                            ["DenseOutput"] = merged.OutputPath,
+                            ["DsmInputs"] = dsmInputs.Count.ToString(CultureInfo.InvariantCulture) });
+                }
+                catch (Exception ex)
+                {
+                    report.Add($"COORDINATE CONTEXT WARNING {group.Key}: {ex.Message}. Отдельные ImageTask сохранены.");
+                    SessionBlackBoxLogger.LogError("HCE600 / unified coordinate context",
+                        "Не удалось объединить ImageTask; индивидуальные результаты сохранены.", ex,
+                        new Dictionary<string, string> { ["BaseId"] = group.First().BaseId,
+                            ["CorsShiftId"] = group.First().CoordinateShiftId });
+                }
+            }
         }
 
         private static string? BuildBlockDsm(string plyPath, string resultDirectory, int blockNo,
@@ -861,6 +959,6 @@ namespace ExpertNormCAD.Core
             await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token).ConfigureAwait(false);
         }
         private static string SafeName(string name) { foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }
-        private sealed record TaskImages(string Name, string Directory, List<string> Images);
+        private sealed record TaskImages(string Name, string Directory, List<string> Images, string BaseId = "", string CoordinateShiftId = "");
     }
 }

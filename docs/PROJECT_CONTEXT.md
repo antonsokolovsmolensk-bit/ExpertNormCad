@@ -6475,3 +6475,13 @@ HCE600 должен выдавать не просто одну визуальн
 - The global stage runs only inside a single ImageTask; no independent tasks are merged. It uses only merged sparse blocks with common registered images. If model_merger cannot align the blocks, the stage is skipped and individual results remain.
 - DSM grid spacing is expressed in coordinate units, not labelled metres: the local E/N/H units and vertical datum are not asserted by the available source evidence. DSM remains the upper observed surface; DTM is not inferred.
 - Camera parser accepts whitespace around `=`/colon delimiters in camera.txt and keeps FULL_OPENCV k3-k6 mapping.
+
+
+## 2026-12-20 — HCE600 объединение проходов в общей системе BaseId/CorsShiftId
+
+- В `Hce600BlockStitchEngine` добавлено чтение task identity через read-only `LandStarModelCaptureIntakeEngine.Inspect`. Для каждой ImageTask сохраняются BaseId и CorsShiftId из task_info; `precisionCoefficient.txt` попадает в отчёт как исходная строка без выдуманной семантики/единиц.
+- После завершения задач выполняется попытка объединить независимые ImageTask только если у них совпадают оба непустых идентификатора BaseId и CorsShiftId. Это консервативная защита от слияния разных локальных систем.
+- Добавлен `Core/Hce600DenseCloudMergeEngine.cs`: потоковая конкатенация vertex records из ASCII/binary_little_endian PLY с проверкой одинаковой схемы свойств. Общий PLY создаётся только из уже прошедших HCE600 E/N/H QA результатов. При несовпадении формата/схемы индивидуальные результаты сохраняются.
+- В ту же группу объединяются DSM-растр ImageTask, если они уже имеют подтверждённую E/N/H геопривязку.
+- Важно: это пока не spatial deduplication. Перекрывающиеся точки остаются в общей PLY и явно отмечены в JSON metadata; не заявлять устранение дублей. Следующий шаг — безопасная voxel-дедупликация и проверка контрольных невязок общей сцены.
+- Добавлена regression на объединение ASCII PLY и повторное чтение результата DSM engine.
