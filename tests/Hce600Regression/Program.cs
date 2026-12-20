@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Threading;
 using ExpertNormCAD.Core;
 using OpenCvSharp;
+using Microsoft.Data.Sqlite;
 
 static void Require(bool condition, string message)
 {
@@ -28,6 +29,7 @@ try
     TestHce600DsmSurface(root);
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
+    TestHce600MatcherDiagnostics(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -59,6 +61,37 @@ static void TestHce600GroundPointDiscovery(string root)
         "Discovered points must remain gated until local CRS and vertical datum are verified.");
 }
 
+static void TestHce600MatcherDiagnostics(string root)
+{
+    string db = Path.Combine(root, "matcher-qa.db");
+    string csv = Path.Combine(root, "matcher-qa.csv");
+    var cs = new SqliteConnectionStringBuilder { DataSource = db, Mode = SqliteOpenMode.ReadWriteCreate }.ToString();
+    using (var connection = new SqliteConnection(cs))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
+CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB, config INTEGER NOT NULL, F BLOB, E BLOB, H BLOB, qvec BLOB, tvec BLOB);
+INSERT INTO images(image_id,name) VALUES (1,'a.jpg'),(2,'b.jpg'),(3,'c.jpg'),(4,'d.jpg');
+INSERT INTO matches(pair_id,rows,cols) VALUES (2147483649,20,2),(6442450942,18,2);
+INSERT INTO two_view_geometries(pair_id,rows,cols,config) VALUES (2147483649,7,2,2),(6442450942,5,2,2);";
+        command.ExecuteNonQuery();
+    }
+
+    var result = Hce600MatcherDiagnostics.Inspect(db, csv);
+    Require(result.ImageCount == 4, "Matcher QA image count mismatch.");
+    Require(result.MatchedCandidatePairs == 2 && result.VerifiedPairs == 2,
+        "Matcher QA candidate/verified pair counts mismatch.");
+    Require(result.TotalInliers == 12, "Matcher QA inlier total mismatch.");
+    Require(result.ConnectedComponents == 2 && result.LargestComponentImages == 2 &&
+            result.IsolatedImages == 0 && Math.Abs(result.LargestComponentRatio - 0.5) < 1e-9,
+        "Matcher QA connected-component metrics mismatch.");
+    Require(File.Exists(csv) && File.ReadAllLines(csv).Length == 3,
+        "Matcher QA pair CSV missing or malformed.");
+}
+
 static void TestHce600OutputSourceGuard(string root)
 {
     string source = Path.Combine(root, "source-tree-guard");
@@ -67,7 +100,7 @@ static void TestHce600OutputSourceGuard(string root)
     try
     {
         Hce600BlockStitchEngine.RunAsync(
-            source, Path.Combine(source, "results"), 200, 30, 1, CancellationToken.None)
+            source, Path.Combine(source, "results"), 200, 30, 4, 2500, 1, CancellationToken.None)
             .GetAwaiter().GetResult();
     }
     catch (InvalidOperationException ex) when (ex.Message.Contains("внутри исходной папки", StringComparison.OrdinalIgnoreCase))
