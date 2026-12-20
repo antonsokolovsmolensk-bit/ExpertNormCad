@@ -20,7 +20,7 @@ namespace ExpertNormCAD.Core
             { ".jpg", ".jpeg", ".png", ".tif", ".tiff" };
 
         public static async Task<string> RunAsync(string sourceRoot, string outputRoot, int blockSize,
-            int overlap, int threads, CancellationToken token, IProgress<string>? progress = null,
+            int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress = null,
             Func<bool>? stopAfterCurrentBlock = null)
         {
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -34,7 +34,7 @@ namespace ExpertNormCAD.Core
                 throw new InvalidOperationException(
                     "Безопасность исходных данных: каталог результатов находится внутри исходной папки HCE600. " +
                     "Выберите или используйте каталог результатов вне всего дерева исходной выгрузки.");
-            if (blockSize < 20 || blockSize > 1000 || overlap < 3 || overlap >= blockSize)
+            if (blockSize < 20 || blockSize > 1000 || overlap < 3 || overlap >= blockSize || matcherOverlap < 1 || matcherOverlap > 30 || maxFeatures < 500 || maxFeatures > 50000 || threads < 1 || threads > 64)
                 throw new ArgumentOutOfRangeException(nameof(blockSize));
             string colmap = ResolveColmap();
             if (string.IsNullOrWhiteSpace(colmap))
@@ -100,14 +100,14 @@ namespace ExpertNormCAD.Core
             int plannedBlocks = tasks.Sum(t => CountPlannedBlocks(t.Images.Count, blockSize, overlap));
             int mediaImages = CountMediaImages(Path.Combine(fullRoot, "Media"));
             var totalTimer = Stopwatch.StartNew();
-            SessionBlackBoxLogger.Log("HCE600 / запуск", "Начата блочная фотограмметрия.", new Dictionary<string, string> { ["Источник"] = fullRoot, ["Выход"] = outputRoot, ["COLMAP"] = colmap, ["OpenMVS_bin"] = openMvsBin, ["Задач"] = tasks.Count.ToString(CultureInfo.InvariantCulture), ["Кадров_после_фильтра"] = totalImages.ToString(CultureInfo.InvariantCulture), ["Блоков_план"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие"] = overlap.ToString(CultureInfo.InvariantCulture), ["Потоков"] = threads.ToString(CultureInfo.InvariantCulture) });
+            SessionBlackBoxLogger.Log("HCE600 / запуск", "Начата блочная фотограмметрия.", new Dictionary<string, string> { ["Источник"] = fullRoot, ["Выход"] = outputRoot, ["COLMAP"] = colmap, ["OpenMVS_bin"] = openMvsBin, ["Задач"] = tasks.Count.ToString(CultureInfo.InvariantCulture), ["Кадров_после_фильтра"] = totalImages.ToString(CultureInfo.InvariantCulture), ["Блоков_план"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие_блоков"] = overlap.ToString(CultureInfo.InvariantCulture), ["Matcher_overlap"] = matcherOverlap.ToString(CultureInfo.InvariantCulture), ["Max_features"] = maxFeatures.ToString(CultureInfo.InvariantCulture), ["Потоков"] = threads.ToString(CultureInfo.InvariantCulture) });
             var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Аппаратная проверка: " + preflight, "Источник: " + sourceRoot,
                 "COLMAP: " + colmap, "OpenMVS bin: " + openMvsBin,
-                $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
+                $"Размер блока: {blockSize}; перекрытие блоков: {overlap}; matcher overlap: {matcherOverlap}; max features: {maxFeatures}; CPU threads: {threads}",
                 "Исходники не изменяются. ImageTask обрабатываются раздельно.",
                 "Каждый блок: COLMAP SfM -> undistorted COLMAP workspace -> OpenMVS CPU dense cloud.", "" };
             report.AddRange(prefilterSummary);
-            report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото после предварительного отбора; {plannedBlocks:N0} блоков по {blockSize} кадров, перекрытие {overlap}; COLMAP/OpenMVS CPU, до {threads} потоков.");
+            report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото после предварительного отбора; {plannedBlocks:N0} блоков по {blockSize} кадров, block overlap {overlap}, matcher overlap {matcherOverlap}, max features {maxFeatures}; COLMAP/OpenMVS CPU, до {threads} потоков.");
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
             int attempted = 0, completed = 0, resumed = 0, newlyCompleted = 0;
@@ -156,10 +156,10 @@ namespace ExpertNormCAD.Core
                     blockNo++;
                     string block = Path.Combine(taskOut, $"block_{blockNo:D4}");
                     string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
-                    string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, threads);
+                    string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, matcherOverlap, maxFeatures, threads);
                     attempted++;
                     SessionBlackBoxLogger.Log("HCE600 / блок", "Начата подготовка блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Попытка"] = attempted.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Кадров"] = images.Count.ToString(CultureInfo.InvariantCulture), ["Первый_индекс"] = start.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие"] = overlap.ToString(CultureInfo.InvariantCulture), ["Fingerprint"] = fingerprint });
-                    if (TryLoadBlockCheckpoint(checkpointPath, block, outputRoot, fingerprint, blockSize, overlap, threads, images.Count, out var savedCheckpoint))
+                    if (TryLoadBlockCheckpoint(checkpointPath, block, outputRoot, fingerprint, blockSize, overlap, matcherOverlap, maxFeatures, threads, images.Count, out var savedCheckpoint))
                     {
                         string promotedPath = PromoteBlockResult(resultsRoot, task.Name, blockNo, savedCheckpoint!);
                         if (!string.Equals(promotedPath, savedCheckpoint!.DensePlyPath, StringComparison.OrdinalIgnoreCase))
@@ -230,7 +230,7 @@ namespace ExpertNormCAD.Core
                     var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
                         "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
                         "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                        "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", "12000" };
+                        "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture) };
                     if (calibration.IsUsable)
                     {
                         featureArgs.Add("--ImageReader.camera_model");
@@ -246,7 +246,7 @@ namespace ExpertNormCAD.Core
                     await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
                     await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
-                        "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
+                        "--SequentialMatching.overlap", matcherOverlap.ToString(CultureInfo.InvariantCulture), "--FeatureMatching.use_gpu", "0",
                         "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "sequential_matcher", progress);
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                     var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
@@ -354,7 +354,7 @@ namespace ExpertNormCAD.Core
                             }
                         }
                         SaveBlockCheckpoint(checkpointPath, new BlockCheckpoint(
-                            Version: 1, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap,
+                            Version: 2, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap, MatcherOverlap: matcherOverlap, MaxFeatures: maxFeatures,
                             Threads: threads, ImageCount: images.Count, DensePlyPath: checkpointDensePath,
                             CompletedUtc: DateTime.UtcNow));
                         var resultInfo = new FileInfo(checkpointDensePath);
@@ -1164,15 +1164,15 @@ namespace ExpertNormCAD.Core
         }
 
         private sealed record BlockCheckpoint(
-            int Version, string Fingerprint, int BlockSize, int Overlap, int Threads,
+            int Version, string Fingerprint, int BlockSize, int Overlap, int MatcherOverlap, int MaxFeatures, int Threads,
             int ImageCount, string DensePlyPath, DateTime CompletedUtc);
 
         private static string ComputeBlockFingerprint(
-            string taskDirectory, IReadOnlyList<string> images, int blockSize, int overlap, int threads)
+            string taskDirectory, IReadOnlyList<string> images, int blockSize, int overlap, int matcherOverlap, int maxFeatures, int threads)
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\n"));
-            Append($"checkpoint-v3|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600CameraCalibration.AlgorithmVersion}|{Hce600ColmapPosePriors.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
+            Append($"checkpoint-v4|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600CameraCalibration.AlgorithmVersion}|{Hce600ColmapPosePriors.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{matcherOverlap}|{maxFeatures}|{threads}|{images.Count}");
             foreach (string sidecarName in new[] { "camera.txt", "posFile.txt", "posFile_NE.txt", "task_info.txt", "task_info.json" })
             {
                 string sidecar = Path.Combine(taskDirectory, sidecarName);
@@ -1190,17 +1190,17 @@ namespace ExpertNormCAD.Core
 
         private static bool TryLoadBlockCheckpoint(
             string checkpointPath, string blockDirectory, string outputRoot, string fingerprint,
-            int blockSize, int overlap, int threads, int imageCount, out BlockCheckpoint? checkpoint)
+            int blockSize, int overlap, int matcherOverlap, int maxFeatures, int threads, int imageCount, out BlockCheckpoint? checkpoint)
         {
             checkpoint = null;
             try
             {
                 if (!File.Exists(checkpointPath)) return false;
                 var saved = JsonSerializer.Deserialize<BlockCheckpoint>(File.ReadAllText(checkpointPath));
-                if (saved == null || saved.Version != 1 ||
+                if (saved == null || saved.Version != 2 ||
                     !string.Equals(saved.Fingerprint, fingerprint, StringComparison.Ordinal) ||
                     saved.BlockSize != blockSize || saved.Overlap != overlap ||
-                    saved.Threads != threads || saved.ImageCount != imageCount ||
+                    saved.MatcherOverlap != matcherOverlap || saved.MaxFeatures != maxFeatures || saved.Threads != threads || saved.ImageCount != imageCount ||
                     string.IsNullOrWhiteSpace(saved.DensePlyPath))
                     return false;
 
