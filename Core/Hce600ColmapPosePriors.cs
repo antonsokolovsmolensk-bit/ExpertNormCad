@@ -113,7 +113,7 @@ public static class Hce600ColmapPosePriors
             delete.Transaction = transaction;
             delete.CommandText = "DELETE FROM pose_priors WHERE corr_data_id=$imageId AND corr_sensor_id=$cameraId AND corr_sensor_type=0;";
             insert.Transaction = transaction;
-            insert.CommandText = "INSERT INTO pose_priors (pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_type,position,position_covariance,coordinate_system,gravity) VALUES(NULL,$imageId,$cameraId,0,$position,NULL,2,NULL);";
+            insert.CommandText = "INSERT INTO pose_priors (pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_type,position,position_covariance,coordinate_system,gravity) VALUES(NULL,$imageId,$cameraId,0,$position,NULL,1,NULL);";
             foreach (var row in rows.Where(x => x.Status == "READY"))
             {
                 delete.Parameters.Clear();
@@ -145,7 +145,7 @@ public static class Hce600ColmapPosePriors
                 N(row.Pose.Roll), N(row.Pose.Pitch), N(row.Pose.Yaw), Q(row.Status)
             }));
         }
-        csv.AppendLine("# Position order is E,N,H from posFile_NE.txt; coordinate_system=CARTESIAN (COLMAP enum 2).");
+        csv.AppendLine("# Position order is E,N,H from posFile_NE.txt; coordinate_system=CARTESIAN (COLMAP enum 1).");
         csv.AppendLine("# Position covariance is left unset; COLMAP applies its documented fallback prior uncertainty.");
         csv.AppendLine("# Roll/Pitch/Yaw are reported only; no gravity/orientation prior is injected before R_c^n and camera extrinsics are verified.");
         File.WriteAllText(reportPath, csv.ToString(), new UTF8Encoding(true));
