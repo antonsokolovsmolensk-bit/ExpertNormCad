@@ -56,6 +56,7 @@ namespace ExpertNormCAD.Core
                 task.Images.Clear();
                 task.Images.AddRange(filter.SelectedImages);
                 prefilterSummary.Add($"Предварительный отбор {task.Name}: исходно {filter.InputCount}; оставлено {filter.SelectedImages.Count}; исключено {filter.ExcludedCount}; проверено близких пар {filter.CandidatePairsCompared}; время {filter.ElapsedMilliseconds} мс.");
+                SessionBlackBoxLogger.Log("HCE600 / фильтр кадров", "Предварительный отбор кадров завершён.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Исходно"] = filter.InputCount.ToString(CultureInfo.InvariantCulture), ["Оставлено"] = filter.SelectedImages.Count.ToString(CultureInfo.InvariantCulture), ["Исключено"] = filter.ExcludedCount.ToString(CultureInfo.InvariantCulture), ["Сравнено_пар"] = filter.CandidatePairsCompared.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = filter.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture), ["Отчёт"] = filter.ReportPath });
                 foreach (string note in filter.Notes) prefilterSummary.Add("  FILTER: " + note);
                 prefilterSummary.Add("  FILTER CSV: " + filter.ReportPath);
             }
@@ -87,6 +88,7 @@ namespace ExpertNormCAD.Core
                     Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
                 var localNeIndex = Hce600LocalNeIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_LOCAL_NE_COORDINATES.csv"));
+                SessionBlackBoxLogger.Log("HCE600 / координаты", "Сопоставление локальных E/N/H с кадрами завершено.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Строк_источника"] = localNeIndex.SourceRows.ToString(CultureInfo.InvariantCulture), ["Matched"] = localNeIndex.ImagesMatched.ToString(CultureInfo.InvariantCulture), ["Ambiguous"] = localNeIndex.ImagesAmbiguous.ToString(CultureInfo.InvariantCulture), ["Missing"] = localNeIndex.ImagesMissing.ToString(CultureInfo.InvariantCulture), ["CSV"] = localNeIndex.OutputPath });
                 report.Add($"  Local NE: rows={localNeIndex.SourceRows}; matched={localNeIndex.ImagesMatched}; " +
                     $"valid E/N prefix 14/35={localNeIndex.ExpectedPrefixRows}; prefix mismatch={localNeIndex.PrefixMismatchRows}; " +
                     $"ambiguous={localNeIndex.ImagesAmbiguous}; missing={localNeIndex.ImagesMissing}");
@@ -94,6 +96,9 @@ namespace ExpertNormCAD.Core
                     report.Add("  Local NE CSV (source coordinates, no transformation): " + localNeIndex.OutputPath);
                 foreach (string warning in localNeIndex.Warnings) report.Add("  LOCAL NE WARNING: " + warning);
                 foreach (string error in localNeIndex.Errors) report.Add("  LOCAL NE ERROR: " + error);
+                foreach (string warning in localNeIndex.Warnings) SessionBlackBoxLogger.LogWarning("HCE600 / координаты", warning, new Dictionary<string, string> { ["Задача"] = task.Name, ["Источник"] = "posFile_NE.txt" });
+                foreach (string error in localNeIndex.Errors) SessionBlackBoxLogger.LogError("HCE600 / координаты", error, null, new Dictionary<string, string> { ["Задача"] = task.Name, ["Источник"] = "posFile_NE.txt" });
+                SessionBlackBoxLogger.Log("HCE600 / позы", "Индекс GNSS/IMU и поз камер построен.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Строк_источника"] = poseIndex.SourceRows.ToString(CultureInfo.InvariantCulture), ["Matched"] = poseIndex.ImagesMatched.ToString(CultureInfo.InvariantCulture), ["WGS84_2D"] = poseIndex.ValidWgs84Positions.ToString(CultureInfo.InvariantCulture), ["WGS84_3D"] = poseIndex.ValidWgs84Positions3D.ToString(CultureInfo.InvariantCulture), ["Без_позы"] = poseIndex.ImagesWithoutPose.ToString(CultureInfo.InvariantCulture), ["Ambiguous"] = poseIndex.ImagesAmbiguous.ToString(CultureInfo.InvariantCulture) });
                 report.Add($"  GNSS/IMU diagnostic index: rows={poseIndex.SourceRows}; matched={poseIndex.ImagesMatched}; " +
                     $"WGS84 2D={poseIndex.ValidWgs84Positions}; WGS84 3D={poseIndex.ValidWgs84Positions3D}; " +
                     $"ambiguous={poseIndex.ImagesAmbiguous}; no-pose={poseIndex.ImagesWithoutPose}; " +
@@ -219,11 +224,13 @@ namespace ExpertNormCAD.Core
                             Path.Combine(txt, "images.txt"), images, task.Directory, dense.DensePlyPath,
                             georeferencedPly, Path.Combine(block, "HCE600_GEOREFERENCING_REPORT.csv"));
                         report.Add("  GEOREFERENCING: " + georeference.Message);
+                        SessionBlackBoxLogger.Log(georeference.Success ? "HCE600 / геопривязка" : "HCE600 / геопривязка предупреждение", georeference.Message, new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Успех"] = georeference.Success.ToString(), ["Controls_inlier"] = georeference.InlierCameraControls.ToString(CultureInfo.InvariantCulture), ["Controls_matched"] = georeference.MatchedCameraControls.ToString(CultureInfo.InvariantCulture), ["RMS_EN"] = georeference.RmsResidual.ToString("F4", CultureInfo.InvariantCulture), ["RMS_H"] = georeference.RmsHeightResidual.ToString("F4", CultureInfo.InvariantCulture), ["Height_applied"] = georeference.HeightApplied.ToString(), ["Vertical_sign_known"] = georeference.VerticalSignKnown.ToString(), ["QA_CSV"] = Path.Combine(block, "HCE600_GEOREFERENCING_REPORT.csv") });
                         if (georeference.Success)
                         {
                             checkpointDensePath = georeference.GeoreferencedPlyPath;
                             report.Add($"  GEOREFERENCING QA: controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS E/N={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}; median H={georeference.MedianHeightResidual:F3}; local H applied={georeference.HeightApplied}; vertical sign known={georeference.VerticalSignKnown}.");
                             report.Add("  GEOREFERENCED PLY: " + checkpointDensePath);
+                            SessionBlackBoxLogger.Log("HCE600 / геопривязка", "Геопривязанный PLY прошёл внутренние проверки.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["PLY"] = checkpointDensePath, ["RMS_EN"] = georeference.RmsResidual.ToString("F4", CultureInfo.InvariantCulture), ["RMS_H"] = georeference.RmsHeightResidual.ToString("F4", CultureInfo.InvariantCulture) });
                         }
                         string resultDirectory = Path.Combine(resultsRoot, SafeName(task.Name));
                         Directory.CreateDirectory(resultDirectory);
@@ -257,6 +264,7 @@ namespace ExpertNormCAD.Core
                     {
                         stopRequested = true;
                         report.Add("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА после сохранения контрольной точки текущего блока.");
+                        SessionBlackBoxLogger.Log("HCE600 / остановка", "Остановка очереди по запросу владельца после сохранения блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture) });
                         break;
                     }
                     if (start + blockSize >= task.Images.Count) break;
