@@ -71,12 +71,22 @@ jobs:
             Copy-Item -LiteralPath (Join-Path 'publish' ($entry.Path.Replace('/', [char]92))) -Destination $dest
           }
           if ($changed.Count -eq 0) { throw 'No changed files; refusing empty control package.' }
+          if (-not ($changed | Where-Object { $_.Path -eq 'ExpertNormCAD.exe' })) {
+            $exePath = 'publish/ExpertNormCAD.exe'
+            $exeDest = 'delta-staging/ExpertNormCAD.exe'
+            Copy-Item -LiteralPath $exePath -Destination $exeDest -Force
+            $exeHash = (Get-FileHash $exeDest -Algorithm SHA256).Hash.ToLowerInvariant()
+            $changed += [ordered]@{ Path='ExpertNormCAD.exe'; Sha256=$exeHash; Size=(Get-Item $exeDest).Length }
+          }
           $baseId = 'control-baseline-2137-0499d73b81febbf809ba3597a704e69be212c44d'
           $markerPath = 'delta-staging/ExpertNormCAD_ControlBase.txt'
           Set-Content -Path $markerPath -Value $baseId -NoNewline -Encoding ASCII
           $markerHash = (Get-FileHash $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          $changed += [ordered]@{ Path='.expertnormcad-control-base'; Sha256=$markerHash; Size=(Get-Item $markerPath).Length }
+          $changed += [ordered]@{ Path='ExpertNormCAD_ControlBase.txt'; Sha256=$markerHash; Size=(Get-Item $markerPath).Length }
           Compress-Archive -Path 'delta-staging/*' -DestinationPath 'ExpertNormCAD_ControlDelta.zip' -CompressionLevel Optimal
+          Copy-Item 'ExpertNormCAD_ControlDelta.zip' 'ExpertNormCAD-Standard-win-x64.zip' -Force
+          $legacySha = (Get-FileHash 'ExpertNormCAD-Standard-win-x64.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content 'ExpertNormCAD-Standard-win-x64.zip.sha256' "$legacySha  ExpertNormCAD-Standard-win-x64.zip" -Encoding ASCII
           $deltaBytes = (Get-Item 'ExpertNormCAD_ControlDelta.zip').Length
           if ($deltaBytes -gt 10485760) { throw "Delta exceeds 10 MiB ($deltaBytes bytes); publication blocked." }
           $manifest = [ordered]@{ BaseVersion='1.10.15'; BaseId=$baseId; Version="control-$runNumber"; BaseFiles=@($baseFiles | Sort-Object Path); Files=@($changed); Delete=@($deleted | Sort-Object) }
@@ -98,3 +108,5 @@ jobs:
             ExpertNormCAD_ControlDelta.zip
             ExpertNormCAD_ControlDelta.json
             ExpertNormCAD_ControlDelta.zip.sha256
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Standard-win-x64.zip.sha256
