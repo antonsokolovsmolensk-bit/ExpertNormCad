@@ -42,7 +42,8 @@ namespace ExpertNormCAD.Engines
             string outputDirectory,
             DenseAlgorithm algorithm = DenseAlgorithm.CpuPatchMatch,
             Action<string>? onProgress = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string diagnosticContext = "standalone")
         {
             string scenePath = Path.Combine(outputDirectory, "scene.mvs");
             string denseMvsPath = Path.Combine(outputDirectory, "scene_dense.mvs");
@@ -82,7 +83,8 @@ namespace ExpertNormCAD.Engines
                     },
                     outputDirectory,
                     Path.Combine(logDirectory, "interface-colmap.log"),
-                    cancellationToken);
+                    cancellationToken,
+                    diagnosticContext + "; stage=InterfaceCOLMAP");
 
                 if (!import.Success)
                     return Fail("InterfaceCOLMAP не смог импортировать COLMAP workspace: " + import.Message,
@@ -114,7 +116,8 @@ namespace ExpertNormCAD.Engines
                     densifyArgs,
                     outputDirectory,
                     Path.Combine(logDirectory, "densify-point-cloud.log"),
-                    cancellationToken);
+                    cancellationToken,
+                    diagnosticContext + "; stage=DensifyPointCloud");
 
                 if (!densify.Success)
                     return Fail("DensifyPointCloud не завершил CPU dense reconstruction: " + densify.Message,
@@ -157,9 +160,9 @@ namespace ExpertNormCAD.Engines
             IEnumerable<string> arguments,
             string workingDirectory,
             string logPath,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            string diagnosticContext)
         {
-            string[] argumentList = arguments.ToArray();
             var psi = new ProcessStartInfo
             {
                 FileName = executable,
@@ -169,79 +172,23 @@ namespace ExpertNormCAD.Engines
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
-
-            foreach (string argument in argumentList)
+            foreach (string argument in arguments)
                 psi.ArgumentList.Add(argument);
 
-            var output = new StringBuilder();
-            object outputLock = new object();
-
-            using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            process.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data == null) return;
-                lock (outputLock) output.AppendLine(e.Data);
-            };
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data == null) return;
-                lock (outputLock) output.AppendLine("[stderr] " + e.Data);
-            };
-
-            if (!process.Start())
-                return (false, "Не удалось запустить " + Path.GetFileName(executable));
-
-            GroundColmapProcessSupervisor.Register(process);
-            ComputerPerformanceMonitor.RegisterHeavyChild(process);
-            var stopwatch = Stopwatch.StartNew();
-            SessionBlackBoxLogger.Log("GoPro",
-                $"OpenMVS процесс запущен: {Path.GetFileName(executable)}; PID={process.Id}; " +
-                $"аргументы={string.Join(" ", argumentList)}; рабочая папка={workingDirectory}; журнал={logPath}.");
             try
             {
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-
-                while (!process.WaitForExit(250))
-                {
-                    if (!cancellationToken.IsCancellationRequested) continue;
-                    try { process.Kill(entireProcessTree: true); } catch { }
-                    process.WaitForExit();
-                    string cancelledLog;
-                    lock (outputLock)
-                    {
-                        cancelledLog = output.ToString();
-                        File.WriteAllText(logPath, cancelledLog, Encoding.UTF8);
-                    }
-                    stopwatch.Stop();
-                    SessionBlackBoxLogger.Log("GoPro",
-                        $"OpenMVS процесс отменён: {Path.GetFileName(executable)}; PID={process.Id}; " +
-                        $"время={stopwatch.Elapsed}; журнал={logPath}; вывод={TailForDiagnostics(cancelledLog)}.");
-                    throw new OperationCanceledException(cancellationToken);
-                }
-
-                process.WaitForExit();
-                string log;
-                lock (outputLock)
-                {
-                    log = output.ToString();
-                    File.WriteAllText(logPath, log, Encoding.UTF8);
-                }
-
-                stopwatch.Stop();
-                string tail = log.Length > 1200 ? log.Substring(log.Length - 1200) : log;
-                SessionBlackBoxLogger.Log("GoPro",
-                    $"OpenMVS процесс завершён: {Path.GetFileName(executable)}; PID={process.Id}; " +
-                    $"ExitCode={process.ExitCode}; время={stopwatch.Elapsed}; журнал={logPath}; " +
-                    $"аргументы={string.Join(" ", argumentList)}; вывод={TailForDiagnostics(log)}.");
-                return process.ExitCode == 0
-                    ? (true, tail)
-                    : (false, $"ExitCode={process.ExitCode}. {tail}");
+                PhotogrammetryProcessDiagnostics.RunAsync(
+                    psi, "OpenMVS", Path.GetFileName(executable), logPath,
+                    diagnosticContext, cancellationToken).GetAwaiter().GetResult();
+                return (true, "Процесс завершился с ExitCode=0; полный stdout/stderr и метрики сохранены: " + logPath);
             }
-            finally
+            catch (OperationCanceledException)
             {
-                ComputerPerformanceMonitor.UnregisterHeavyChild(process);
-                GroundColmapProcessSupervisor.Unregister(process);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
             }
         }
 
