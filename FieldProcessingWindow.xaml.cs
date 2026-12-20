@@ -538,6 +538,84 @@ namespace ExpertNormCAD
 
 
 
+        private async void BtnOneTaskCoordinates_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing) return;
+
+            var dialog = new OpenFolderDialog
+            {
+                Title = "Выберите папку одной задачи HCE600 (одна папка ImageTask)"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            string taskDirectory = Path.GetFullPath(dialog.FolderName);
+            string poseFile = Path.Combine(taskDirectory, "posFile_NE.txt");
+            if (!File.Exists(poseFile))
+            {
+                MessageBox.Show("В выбранной задаче не найден posFile_NE.txt. Выберите именно папку одной задачи ImageTask.",
+                    "Координаты E/N/H", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            _isAnalyzing = true;
+            BtnChooseFolder.IsEnabled = false;
+            BtnOneTaskCoordinates.IsEnabled = false;
+            try
+            {
+                TxtScanStatus.Text = "Сопоставляю кадры одной задачи с локальными координатами E/N/H…";
+                string[] imageExtensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" };
+                string[] images = Directory.EnumerateFiles(taskDirectory, "*", SearchOption.AllDirectories)
+                    .Where(path => imageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                    .ToArray();
+
+                string parent = Directory.GetParent(taskDirectory)?.FullName ?? taskDirectory;
+                string outputDirectory = Path.Combine(parent,
+                    new DirectoryInfo(taskDirectory).Name + "_ExpertNormCAD_Results");
+                string outputCsv = Path.Combine(outputDirectory, "HCE600_FrameCoordinates_ENH.csv");
+                var result = await Task.Run(() =>
+                    Hce600LocalNeIndex.Build(taskDirectory, images, outputCsv));
+
+                var source = FieldPosNeFileParser.Parse(await File.ReadAllTextAsync(poseFile));
+                int heightRows = source.Records.Count(row => row.Elevation.HasValue);
+                int completeRows = source.Records.Count(row =>
+                    row.Easting.HasValue && row.Northing.HasValue && row.Elevation.HasValue);
+                var preview = new StringBuilder();
+                preview.AppendLine("ОДНА ЗАДАЧА HCE600 — ЛОКАЛЬНЫЕ КООРДИНАТЫ КАДРОВ");
+                preview.AppendLine("Плановые координаты и высота взяты напрямую из posFile_NE.txt; WGS84 не используется.");
+                preview.AppendLine($"Кадров найдено: {images.Length}; сопоставлено: {result.ImagesMatched}; неоднозначных: {result.ImagesAmbiguous}; строк без пары: {result.ImagesMissing}.");
+                preview.AppendLine($"Строк с H: {heightRows}; полных E/N/H: {completeRows}.");
+                preview.AppendLine("Первые строки результата (E, N, H):");
+                preview.AppendLine("Кадр | E_local | N_local | H_local");
+                foreach (var row in source.Records.Where(row => !string.IsNullOrWhiteSpace(row.ImageName))
+                    .Take(25))
+                {
+                    preview.AppendLine($"{Path.GetFileName(row.ImageName)} | " +
+                        $"{row.Easting?.ToString("F3", CultureInfo.InvariantCulture) ?? "—"} | " +
+                        $"{row.Northing?.ToString("F3", CultureInfo.InvariantCulture) ?? "—"} | " +
+                        $"{row.Elevation?.ToString("F3", CultureInfo.InvariantCulture) ?? "—"}");
+                }
+                preview.AppendLine();
+                preview.AppendLine("CSV: " + outputCsv);
+                foreach (string warning in result.Warnings) preview.AppendLine("Проверка: " + warning);
+                TxtInventory.Text = preview.ToString();
+                TxtScanStatus.Text = result.ImagesMatched > 0 && completeRows > 0
+                    ? "Координаты одной задачи прочитаны и сопоставлены. E/N/H сохранены в локальной системе."
+                    : "Файл создан, но полное сопоставление E/N/H требует проверки исходных строк.";
+                TxtInventory.ScrollToHome();
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Не удалось подготовить координаты одной задачи: " + ex.Message;
+                TxtInventory.Text = ex.ToString();
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnChooseFolder.IsEnabled = true;
+                BtnOneTaskCoordinates.IsEnabled = true;
+            }
+        }
+
         private async void BtnStitchHceBlocks_Click(object sender, RoutedEventArgs e)
         {
             if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
