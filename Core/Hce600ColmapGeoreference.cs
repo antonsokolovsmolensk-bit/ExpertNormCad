@@ -280,7 +280,15 @@ public static class Hce600ColmapGeoreference
             b[0] += x*h; b[1] += y*h;
         }
         if (!TrySolve3x3(a, b, out double[] coefficients))
-            throw new InvalidDataException("Недостаточная геометрия камер для высотной плоскости H.");
+        {
+            // A straight road pass may have almost no spread across the camera path.
+            // In that case fit H along the principal travel axis and keep cross-track slope zero.
+            double denominator = projected.Sum(p => (p.U - meanU) * (p.U - meanU));
+            if (denominator < 1e-10)
+                throw new InvalidDataException("Недостаточный разброс кадров вдоль траектории для определения высоты H.");
+            double slopeU = projected.Sum(p => (p.U - meanU) * (p.H - meanH)) / denominator;
+            coefficients = new[] { slopeU, 0.0, 0.0 };
+        }
         return new HeightPlane(meanU, meanV, meanH, coefficients[0], coefficients[1]);
     }
 
@@ -328,7 +336,7 @@ public static class Hce600ColmapGeoreference
         double rms, double median, double rmsHeight, double medianHeight, bool verticalSignKnown, string outputPly)
     {
         var set = new HashSet<string>(inliers.Select(x => x.ImagePath), StringComparer.OrdinalIgnoreCase);
-        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Residual_EN_units,Used\r\n");
+        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Elevation_H_source,Residual_EN_units,Residual_H_units,Used\r\n");
         foreach (var p in all)
         {
             double residual = Residual(p, fit, origin, u, v);
