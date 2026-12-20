@@ -533,8 +533,12 @@ namespace ExpertNormCAD.Core
             }
             try
             {
-                var graphInputs = tasks.Select(t => new Hce600InterTaskGraphPipeline.TaskInput(
-                    t.Name, t.Directory, t.Images, t.BaseId, t.CoordinateShiftId)).ToArray();
+                var graphInputs = tasks.Select(t =>
+                {
+                    var context = ReadTaskCoordinateContext(t.Directory);
+                    return new Hce600InterTaskGraphPipeline.TaskInput(
+                        t.Name, t.Directory, t.Images, context.BaseId, context.CoordinateShiftId);
+                }).ToArray();
                 var graphRun = await Hce600InterTaskGraphPipeline.RunAsync(colmap, resultsRoot,
                     graphInputs, interTaskGraphPositions, maxFeatures, threads, token, progress);
                 report.Add($"INTER-TASK GRAPH: {graphRun.Status}; {graphRun.Message}");
