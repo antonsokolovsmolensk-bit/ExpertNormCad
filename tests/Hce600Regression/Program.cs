@@ -30,6 +30,7 @@ try
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
     TestHce600MatcherDiagnostics(root);
+    TestHce600TaskLinkGraph();
     TestHce600MapperArguments();
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
@@ -60,6 +61,31 @@ static void TestHce600GroundPointDiscovery(string root)
     Require(points.Status == "DISCOVERED_NOT_YET_USABLE" &&
             points.Note.Contains("CRS", StringComparison.OrdinalIgnoreCase),
         "Discovered points must remain gated until local CRS and vertical datum are verified.");
+}
+
+
+static void TestHce600TaskLinkGraph()
+{
+    var names = new[] { "pass-01", "pass-02", "pass-03", "pass-04" };
+    var evidence = new[]
+    {
+        new Hce600TaskLinkGraph.EdgeEvidence("pass-01", "pass-02", 120, 74, 0.62, 0.8, true, true, true, "synthetic-cross-task-geometry"),
+        new Hce600TaskLinkGraph.EdgeEvidence("pass-02", "pass-03", 90, 51, 0.57, 1.1, true, false, true, "different-facade-visual-geometry"),
+        new Hce600TaskLinkGraph.EdgeEvidence("pass-03", "pass-04", 500, 4, 0.01, 8.0, false, true, false, "gnss-only-candidate")
+    };
+    var result = Hce600TaskLinkGraph.Resolve(names, evidence);
+    Require(result.Edges.Count == 3 && result.Edges.Count(x => x.Accepted) == 2,
+        "Only geometrically verified cross-task edges should be accepted.");
+    Require(result.Components.Count == 1 && result.Components[0].Tasks.Count == 3,
+        "Two verified links should form one three-task component, including different-facade evidence.");
+    Require(result.IsolatedTasks.SequenceEqual(new[] { "pass-04" }),
+        "A GNSS-compatible but geometrically unverified task must remain isolated.");
+    Require(result.Edges[2].Reason.Contains("геометрическая проверка", StringComparison.OrdinalIgnoreCase),
+        "Rejected GNSS-only edge must explain why it was rejected.");
+
+    var disconnected = Hce600TaskLinkGraph.Resolve(names, Array.Empty<Hce600TaskLinkGraph.EdgeEvidence>());
+    Require(disconnected.Components.Count == 0 && disconnected.IsolatedTasks.Count == 4,
+        "No evidence must never cause artificial stitching.");
 }
 
 static void TestHce600MatcherDiagnostics(string root)
