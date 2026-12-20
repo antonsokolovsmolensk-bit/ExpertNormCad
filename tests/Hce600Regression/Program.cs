@@ -29,6 +29,7 @@ try
     TestHce600Orthophoto(root);
     TestHce600OrthophotoBinary(root);
     TestHce600DsmSurface(root);
+    TestHce600SurfaceRasterQa(root);
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
     TestHce600MatcherDiagnostics(root);
@@ -789,6 +790,52 @@ static void TestHce600DsmSurface(string root)
     var mosaicRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(mosaicPath);
     Require(mosaic.Success && Math.Abs(mosaicRaster.Values[2, 0] - 13.0) < 1e-6,
         "DSM mosaic must keep the upper envelope across overlapping blocks.");
+}
+
+
+static void TestHce600SurfaceRasterQa(string root)
+{
+    string source = Path.Combine(root, "qa-surface.asc");
+    File.WriteAllText(source,
+        "ncols 3\\nnrows 3\\nxllcorner 100\\nyllcorner 200\\ncellsize 0.5\\nNODATA_value -9999\\n" +
+        "4 -9999 6\\n-9999 5 -9999\\n-9999 -9999 7\\n",
+        new System.Text.UTF8Encoding(false));
+    byte[] before = File.ReadAllBytes(source);
+
+    foreach (string product in new[] { "DSM", "DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE" })
+    {
+        string report = Path.Combine(root, product + ".qa.json");
+        var qa = Hce600SurfaceRasterQaEngine.Audit(source, product, report);
+        Require(qa.Status == "WARN" && qa.StructuralStatus == "WARN",
+            product + " with NoData gaps must remain WARN, not PASS.");
+        Require(qa.VerticalValidationStatus == "NOT_INDEPENDENTLY_VALIDATED",
+            product + " raster QA must not claim independent vertical validation.");
+        Require(qa.Columns == 3 && qa.Rows == 3 && Math.Abs(qa.CellSize - 0.5) < 1e-12 &&
+                Math.Abs(qa.XMin - 100) < 1e-12 && Math.Abs(qa.YMin - 200) < 1e-12 &&
+                Math.Abs(qa.XMax - 101.5) < 1e-12 && Math.Abs(qa.YMax - 201.5) < 1e-12,
+            product + " grid dimensions/cell size/extents are incorrect.");
+        Require(qa.TotalCells == 9 && qa.ValidCells == 4 && qa.NoDataCells == 5 &&
+                qa.ValidComponents8 == 3 && qa.LargestValidComponentCells == 2,
+            product + " valid/NoData/component metrics are incorrect.");
+        Require(Math.Abs(qa.MinZ - 4) < 1e-12 && Math.Abs(qa.MedianZ - 5.5) < 1e-12 &&
+                Math.Abs(qa.MaxZ - 7) < 1e-12,
+            product + " height statistics are incorrect.");
+        Require(File.Exists(report) &&
+                File.ReadAllText(report).Contains("NOT_INDEPENDENTLY_VALIDATED"),
+            product + " QA JSON report was not written with its validation limitation.");
+    }
+
+    Require(before.SequenceEqual(File.ReadAllBytes(source)),
+        "Raster QA must leave the source ASC bytes unchanged.");
+
+    string empty = Path.Combine(root, "qa-empty.asc");
+    File.WriteAllText(empty,
+        "ncols 2\\nnrows 2\\nxllcorner 0\\nyllcorner 0\\ncellsize 1\\nNODATA_value -9999\\n" +
+        "-9999 -9999\\n-9999 -9999\\n",
+        new System.Text.UTF8Encoding(false));
+    var failed = Hce600SurfaceRasterQaEngine.Audit(empty, "DSM", Path.Combine(root, "qa-empty.json"));
+    Require(failed.Status == "FAIL" && failed.StructuralStatus == "FAIL" && failed.ValidCells == 0,
+        "A raster with no finite elevation cells must fail structural QA.");
 }
 
 static void TestHce600StereoIntersection(string root)
