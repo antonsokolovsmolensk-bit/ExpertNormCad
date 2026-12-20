@@ -31,8 +31,9 @@ public static class Hce600InterTaskGraphPipeline
     private sealed record PairGeometry(string TaskA, string TaskB, string ImageA, string ImageB,
         int CandidateMatches, int VerifiedInliers, double? MedianSampsonErrorPx, int Config);
     private sealed record MediaSpatialQaItem(string Image, string VirtualImage, string Status,
-        int CandidatePairs, int VerifiedImagePairs, int DistinctImageTaskFrames,
-        int VerifiedInliers, double InlierRatio, double? MedianSampsonResidualPx, string Reason);
+        int CandidatePairs, int DescriptorMatchedPairs, int RansacRejectedPairs,
+        int VerifiedImagePairs, int DistinctImageTaskFrames, int VerifiedInliers,
+        double InlierRatio, double? MedianSampsonResidualPx, string Reason);
     public sealed record MediaCameraIsolationResult(int MediaImages, int DistinctMediaCameraIds,
         int ImageTaskImages, int SharedCameraIds, bool Isolated);
 
@@ -427,6 +428,52 @@ public static class Hce600InterTaskGraphPipeline
             graph.IsolatedTasks.Count, summaryJson, edgesCsv, componentsCsv, message);
     }
 
+    public static MediaGeometryProfile LoadMediaGeometryProfile(string resultsRoot)
+    {
+        string path = Path.Combine(resultsRoot, "HCE600_MEDIA_GEOMETRY_PROFILE.json");
+        Directory.CreateDirectory(resultsRoot);
+        if (!File.Exists(path))
+        {
+            var defaults = new MediaGeometryProfile();
+            File.WriteAllText(path, JsonSerializer.Serialize(defaults,
+                new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            return defaults;
+        }
+        var profile = JsonSerializer.Deserialize<MediaGeometryProfile>(File.ReadAllText(path))
+            ?? throw new InvalidDataException("Media geometry profile JSON is empty or invalid.");
+        ValidateMediaGeometryProfile(profile);
+        return profile;
+    }
+
+    public static IReadOnlyList<string> BuildMediaRansacArguments(MediaGeometryProfile profile)
+    {
+        ValidateMediaGeometryProfile(profile);
+        return new[]
+        {
+            "--TwoViewGeometry.max_error", profile.RansacMaxErrorPx.ToString("R", CultureInfo.InvariantCulture),
+            "--TwoViewGeometry.min_num_inliers", profile.RansacMinNumInliers.ToString(CultureInfo.InvariantCulture),
+            "--TwoViewGeometry.min_inlier_ratio", profile.RansacMinInlierRatio.ToString("R", CultureInfo.InvariantCulture),
+            "--TwoViewGeometry.confidence", profile.RansacConfidence.ToString("R", CultureInfo.InvariantCulture),
+            "--TwoViewGeometry.max_num_trials", profile.RansacMaxNumTrials.ToString(CultureInfo.InvariantCulture)
+        };
+    }
+
+    private static void ValidateMediaGeometryProfile(MediaGeometryProfile p)
+    {
+        if (!double.IsFinite(p.RansacMaxErrorPx) || p.RansacMaxErrorPx < 1 || p.RansacMaxErrorPx > 20 ||
+            p.RansacMinNumInliers < 8 || p.RansacMinNumInliers > 1000 ||
+            !double.IsFinite(p.RansacMinInlierRatio) || p.RansacMinInlierRatio < 0.01 || p.RansacMinInlierRatio > 1 ||
+            !double.IsFinite(p.RansacConfidence) || p.RansacConfidence < 0.9 || p.RansacConfidence > 0.99999 ||
+            p.RansacMaxNumTrials < 1000 || p.RansacMaxNumTrials > 1000000 ||
+            p.MinimumVerifiedImagePairs < 2 || p.MinimumVerifiedImagePairs > 100 ||
+            p.MinimumDistinctImageTaskFrames < 2 || p.MinimumDistinctImageTaskFrames > 100 ||
+            p.MinimumVerifiedInliers < p.RansacMinNumInliers || p.MinimumVerifiedInliers > 100000 ||
+            !double.IsFinite(p.MinimumInlierRatio) || p.MinimumInlierRatio < 0.01 || p.MinimumInlierRatio > 1 ||
+            !double.IsFinite(p.MaximumMedianSampsonResidualPx) || p.MaximumMedianSampsonResidualPx < 0.5 ||
+            p.MaximumMedianSampsonResidualPx > 20)
+            throw new InvalidDataException("Media geometry profile contains out-of-range values. Review HCE600_MEDIA_GEOMETRY_PROFILE.json.");
+    }
+
     public static string GetMediaVirtualImageName(string relativePath) =>
         "media/" + SafeRelativePath(relativePath).Replace('\\', '/');
 
@@ -518,9 +565,10 @@ public static class Hce600InterTaskGraphPipeline
         transaction.Commit();
     }
 
-    private static List<MediaSpatialQaItem> BuildMediaSpatialQa(IReadOnlyList<TaskInput> tasks,
+    private static List<MediaSpatialQaItem> BuildMediaSpatialQa(
+        IReadOnlyList<TaskInput> tasks,
         IReadOnlyList<Hce600TaskPairCandidateBuilder.CandidatePair> candidates,
-        IReadOnlyList<PairGeometry> geometries)
+        IReadOnlyList<PairGeometry> geometries, MediaGeometryProfile profile)
     {
         var media = tasks.FirstOrDefault(t => t.IsMedia);
         if (media == null) return new List<MediaSpatialQaItem>();
@@ -531,15 +579,21 @@ public static class Hce600InterTaskGraphPipeline
         {
             string relative = Path.GetRelativePath(media.Directory, image);
             bool featureEligible = featureImages.Contains(Path.GetFullPath(image));
-            string virtualName = "media/" + SafeRelativePath(relative).Replace('\\', '/');
-            var related = geometries.Where(g => g.VerifiedInliers > 0 &&
-                (g.ImageA.Equals(virtualName, StringComparison.OrdinalIgnoreCase) ||
-                 g.ImageB.Equals(virtualName, StringComparison.OrdinalIgnoreCase))).ToArray();
+            string virtualName = GetMediaVirtualImageName(relative);
+            var pairResults = geometries.Where(g =>
+                g.ImageA.Equals(virtualName, StringComparison.OrdinalIgnoreCase) ||
+                g.ImageB.Equals(virtualName, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var related = pairResults.Where(g => g.VerifiedInliers > 0 &&
+                (g.ImageA.StartsWith("task_", StringComparison.OrdinalIgnoreCase) ||
+                 g.ImageB.StartsWith("task_", StringComparison.OrdinalIgnoreCase))).ToArray();
             int candidateCount = candidates.Count(c =>
                 (c.TaskA.Equals(media.Name, StringComparison.OrdinalIgnoreCase) &&
                     c.ImageA.Equals(relative, StringComparison.OrdinalIgnoreCase)) ||
                 (c.TaskB.Equals(media.Name, StringComparison.OrdinalIgnoreCase) &&
                     c.ImageB.Equals(relative, StringComparison.OrdinalIgnoreCase)));
+            int descriptorMatchedPairs = pairResults.Length;
+            int ransacRejectedPairs = pairResults.Count(g => g.VerifiedInliers == 0);
+            int pairsWithoutDescriptorMatches = Math.Max(0, candidateCount - descriptorMatchedPairs);
             int distinctTaskFrames = related.Select(g =>
                 g.ImageA.StartsWith("media/", StringComparison.OrdinalIgnoreCase) ? g.ImageB : g.ImageA)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
@@ -549,31 +603,46 @@ public static class Hce600InterTaskGraphPipeline
             double[] residuals = related.Where(g => g.MedianSampsonErrorPx.HasValue)
                 .Select(g => g.MedianSampsonErrorPx!.Value).ToArray();
             double median = Median(residuals);
-            bool verified = related.Length >= 2 && distinctTaskFrames >= 2 && inliers >= 30 &&
-                ratio >= 0.25 && residuals.Length == related.Length && double.IsFinite(median) && median <= 2.0;
+            bool verified = related.Length >= profile.MinimumVerifiedImagePairs &&
+                distinctTaskFrames >= profile.MinimumDistinctImageTaskFrames &&
+                inliers >= profile.MinimumVerifiedInliers &&
+                ratio >= profile.MinimumInlierRatio &&
+                residuals.Length == related.Length && double.IsFinite(median) &&
+                median <= profile.MaximumMedianSampsonResidualPx;
             string state = !featureEligible ? "REJECTED" : verified ? "SPATIALLY_VERIFIED" :
                 candidateCount == 0 ? "METADATA_ONLY" :
                 related.Length == 0 ? "REJECTED" : "AMBIGUOUS";
-            string reason = !featureEligible
-                ? "Image could not be decoded or its mirrored exclusion mask was not generated; frame excluded."
-                : verified
-                    ? "Independent Media↔ImageTask two-view geometries passed inlier and Sampson residual thresholds."
-                    : candidateCount == 0 ? "No cross-type candidate; metadata alone is not spatial proof."
-                    : related.Length == 0 ? "No RANSAC-verified two-view geometry for this Media frame."
-                    : "Some geometric support exists, but independent pair/inlier/residual thresholds were not met.";
+            string reason;
+            if (!featureEligible)
+                reason = "Image decode or mirrored-mask generation failed; frame excluded before matching.";
+            else if (verified)
+                reason = "Media↔ImageTask RANSAC geometry passed the separate ground-camera profile and all aggregate QA thresholds.";
+            else if (candidateCount == 0)
+                reason = "No spatial candidate; metadata alone is not spatial proof.";
+            else if (descriptorMatchedPairs == 0)
+                reason = $"No descriptor matches for {candidateCount} candidate pairs; frame remains METADATA_ONLY evidence-wise and is not spatially admitted.";
+            else if (related.Length == 0)
+                reason = $"RANSAC rejected all {ransacRejectedPairs} descriptor-matched pairs or they failed the configured minimum inliers/ratio; max_error={profile.RansacMaxErrorPx:0.##} px, min_inliers={profile.RansacMinNumInliers}, min_ratio={profile.RansacMinInlierRatio:0.###}.";
+            else if (residuals.Length != related.Length)
+                reason = "Some verified pairs have no supported F-matrix Sampson residual; geometry is insufficient for spatial admission.";
+            else
+                reason = $"Geometric support is partial: verified_pairs={related.Length}/{profile.MinimumVerifiedImagePairs}, distinct_ImageTask_frames={distinctTaskFrames}/{profile.MinimumDistinctImageTaskFrames}, inliers={inliers}/{profile.MinimumVerifiedInliers}, ratio={ratio:0.###}/{profile.MinimumInlierRatio:0.###}, median_Sampson={median:0.###}/{profile.MaximumMedianSampsonResidualPx:0.###} px.";
             rows.Add(new MediaSpatialQaItem(relative, virtualName, state, candidateCount,
-                related.Length, distinctTaskFrames, inliers, ratio,
-                double.IsFinite(median) ? median : (double?)null, reason));
+                descriptorMatchedPairs, ransacRejectedPairs, related.Length, distinctTaskFrames,
+                inliers, ratio, double.IsFinite(median) ? median : (double?)null, reason));
         }
         return rows;
     }
 
-    private static void WriteMediaSpatialQa(string workspace, IReadOnlyList<MediaSpatialQaItem> items)
+    private static void WriteMediaSpatialQa(string workspace,
+        IReadOnlyList<MediaSpatialQaItem> items, MediaGeometryProfile profile)
     {
-        var csv = new StringBuilder("Image,VirtualImage,Status,CandidatePairs,VerifiedImagePairs,DistinctImageTaskFrames,VerifiedInliers,InlierRatio,MedianSampsonResidual_px,Reason\n");
+        var csv = new StringBuilder("Image,VirtualImage,Status,CandidatePairs,DescriptorMatchedPairs,RansacRejectedPairs,VerifiedImagePairs,DistinctImageTaskFrames,VerifiedInliers,InlierRatio,MedianSampsonResidual_px,Reason\\n");
         foreach (var item in items)
             csv.AppendLine(string.Join(",", new[] { Q(item.Image), Q(item.VirtualImage), Q(item.Status),
                 item.CandidatePairs.ToString(CultureInfo.InvariantCulture),
+                item.DescriptorMatchedPairs.ToString(CultureInfo.InvariantCulture),
+                item.RansacRejectedPairs.ToString(CultureInfo.InvariantCulture),
                 item.VerifiedImagePairs.ToString(CultureInfo.InvariantCulture),
                 item.DistinctImageTaskFrames.ToString(CultureInfo.InvariantCulture),
                 item.VerifiedInliers.ToString(CultureInfo.InvariantCulture),
@@ -584,14 +653,14 @@ public static class Hce600InterTaskGraphPipeline
             csv.ToString(), new UTF8Encoding(true));
         var json = new
         {
-            schema = "HCE600_MEDIA_SPATIAL_QA_V1",
+            schema = "HCE600_MEDIA_SPATIAL_QA_V2",
             generatedUtc = DateTime.UtcNow,
             namespaceName = "media/<relative-path>",
             cameraPolicy = "one independent COLMAP camera_id per Media frame; no camera IDs shared with task_XX",
             sourceImagesModified = false,
-            geometricVerification = "COLMAP matches_importer --match_type pairs; two-view RANSAC; Sampson residual from verified F-matrix inliers",
-            thresholds = new { minimumVerifiedImagePairs = 2, minimumDistinctImageTaskFrames = 2,
-                minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonResidualPx = 2.0 },
+            geometricVerification = "Separate COLMAP matches_importer run for Media↔ImageTask pairs with TwoViewGeometry RANSAC profile; Sampson residual is post-verification QA, not a bundle-adjustment reprojection residual.",
+            profile,
+            profileFile = "HCE600_MEDIA_GEOMETRY_PROFILE.json",
             statusCounts = new
             {
                 spatiallyVerified = items.Count(x => x.Status == "SPATIALLY_VERIFIED"),
