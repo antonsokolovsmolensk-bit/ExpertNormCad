@@ -33,6 +33,7 @@ try
     TestHce600GroundPointDiscovery(root);
     TestHce600MatcherDiagnostics(root);
     TestHce600MediaAuditAndOverlayMask(root);
+    TestHce600MediaFeatureExtractionArguments();
     TestHce600TaskLinkGraph();
     TestHce600MapperArguments();
     TestHce600StereoIntersection(root);
@@ -102,6 +103,8 @@ static void TestHce600MediaAuditAndOverlayMask(string root)
     Require(item.RedOverlayDetected && item.RedOverlayCandidatePixels >= 30 && !string.IsNullOrWhiteSpace(item.MaskRelativePath),
         "Red overlay candidate pixels and a derived mask must be recorded.");
     string maskPath = Path.Combine(output, item.MaskRelativePath);
+    Require(item.MaskRelativePath == Path.Combine("MASKS", "side-and-bottom", "overlay.png.png"),
+        "COLMAP mask path must preserve the complete image filename and append .png.");
     Require(File.Exists(maskPath), "Media overlay mask file was not created in the results directory.");
     using (var maskStream = File.OpenRead(maskPath))
     {
@@ -122,6 +125,27 @@ static void TestHce600MediaAuditAndOverlayMask(string root)
     Require(empty.FileCount == 0 && empty.SpatiallyVerified == 0,
         "A missing Media folder must produce an empty audit without failure.");
 }
+
+static void TestHce600MediaFeatureExtractionArguments()
+{
+    var args = Hce600BlockStitchEngine.BuildMediaFeatureExtractionArguments(
+        "media-features.db", "Media", "media-image-list.txt", "MASKS", 6, 2500);
+    Require(args[0] == "feature_extractor",
+        "Media masked preparation must use COLMAP feature_extractor only.");
+    Require(args.Contains("--ImageReader.mask_path") &&
+            args[args.ToList().IndexOf("--ImageReader.mask_path") + 1] == "MASKS",
+        "COLMAP Media feature extraction must receive the generated mask root.");
+    Require(args.Contains("--image_list_path") &&
+            args[args.ToList().IndexOf("--image_list_path") + 1] == "media-image-list.txt",
+        "Media feature extraction must be restricted to the audited image list.");
+    Require(!args.Contains("mapper") && !args.Contains("pose_prior_mapper") &&
+            !args.Contains("exhaustive_matcher"),
+        "Media feature preparation must not start matching or reconstruction before spatial verification.");
+    Require(args.Contains("--FeatureExtraction.use_gpu") &&
+            args[args.ToList().IndexOf("--FeatureExtraction.use_gpu") + 1] == "0",
+        "Media feature extraction must stay CPU-only in the control profile.");
+}
+
 
 static void TestHce600TaskLinkGraph()
 {
