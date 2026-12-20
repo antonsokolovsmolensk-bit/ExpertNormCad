@@ -616,6 +616,88 @@ namespace ExpertNormCAD
             }
         }
 
+        private async void BtnRunSingleHceBlock_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing) return;
+
+            var dialog = new OpenFolderDialog
+            {
+                Title = "Выберите папку одной задачи HCE600 (одна папка ImageTask)"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            string taskDirectory = Path.GetFullPath(dialog.FolderName);
+            if (!File.Exists(Path.Combine(taskDirectory, "posFile_NE.txt")))
+            {
+                MessageBox.Show("В выбранной папке не найден posFile_NE.txt. Выберите папку конкретной задачи ImageTask.",
+                    "Один блок HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string parent = Directory.GetParent(taskDirectory)?.FullName ?? taskDirectory;
+            string taskName = new DirectoryInfo(taskDirectory).Name;
+            string output = Path.Combine(parent, taskName + "_ExpertNormCAD_Results", "HCE600_OneBlock");
+            _isAnalyzing = true;
+            _hce600StopAfterCurrentBlock = true;
+            BtnChooseFolder.IsEnabled = false;
+            BtnOneTaskCoordinates.IsEnabled = false;
+            BtnRunSingleHceBlock.IsEnabled = false;
+            BtnStitchHceBlocks.IsEnabled = false;
+            BtnStopHce600.IsEnabled = false;
+            PrgHce600.Minimum = 0;
+            PrgHce600.Maximum = 1;
+            PrgHce600.Value = 0;
+            TxtHce600Progress.Text = "Один блок: подготовка выбранной задачи…";
+            TxtInventory.Clear();
+            try
+            {
+                var progress = new Progress<string>(message =>
+                {
+                    if (message.StartsWith("[РЕСУРСЫ] ", StringComparison.Ordinal))
+                    {
+                        TxtResourceStatus.Text = message.Substring("[РЕСУРСЫ] ".Length);
+                        return;
+                    }
+                    UpdateHce600Progress(message);
+                    TxtScanStatus.Text = message;
+                    TxtInventory.AppendText(message + Environment.NewLine);
+                    TxtInventory.ScrollToEnd();
+                });
+                int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 6));
+                string report = await Hce600BlockStitchEngine.RunAsync(taskDirectory, output,
+                    blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress,
+                    () => true);
+                string[] extensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" };
+                string[] images = Directory.EnumerateFiles(taskDirectory, "*", SearchOption.AllDirectories)
+                    .Where(path => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                    .ToArray();
+                string coordinateCsv = Path.Combine(output, "HCE600_FrameCoordinates_ENH.csv");
+                var coordinates = Hce600LocalNeIndex.Build(taskDirectory, images, coordinateCsv);
+                TxtInventory.AppendText(Environment.NewLine + report + Environment.NewLine);
+                TxtInventory.AppendText($"Локальные координаты кадров: сопоставлено {coordinates.ImagesMatched}; неоднозначно {coordinates.ImagesAmbiguous}; пропущено {coordinates.ImagesMissing}." + Environment.NewLine);
+                TxtInventory.AppendText("Таблица E/N/H: " + coordinateCsv + Environment.NewLine);
+                bool stoppedAfterBlock = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА",
+                    StringComparison.Ordinal);
+                TxtScanStatus.Text = stoppedAfterBlock
+                    ? "Один блок завершён и сохранён. Остальные блоки этой задачи и другие задачи не запускались."
+                    : "Обработка выбранной задачи завершена. Проверяйте состав результатов и QA.";
+                TxtInventory.ScrollToEnd();
+            }
+            catch (Exception ex)
+            {
+                TxtScanStatus.Text = "Ошибка обработки одного блока: " + ex.Message;
+                TxtInventory.AppendText(Environment.NewLine + ex);
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnChooseFolder.IsEnabled = true;
+                BtnOneTaskCoordinates.IsEnabled = true;
+                BtnRunSingleHceBlock.IsEnabled = true;
+                BtnStitchHceBlocks.IsEnabled = true;
+            }
+        }
+
         private async void BtnStitchHceBlocks_Click(object sender, RoutedEventArgs e)
         {
             if (_isAnalyzing || string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
