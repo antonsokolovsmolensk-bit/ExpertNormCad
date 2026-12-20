@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -139,7 +140,13 @@ namespace ExpertNormCAD.Engines
                         double privateMb = process.PrivateMemorySize64 / 1048576.0;
                         int threadCount = process.Threads.Count;
                         int handles = process.HandleCount;
-                        string sample = $"elapsed_s={stopwatch.Elapsed.TotalSeconds:F1}; cpu_pct_all_cores={cpuPct:F2}; cpu_total_s={cpu.TotalSeconds:F2}; working_set_mb={workingMb:F1}; private_mb={privateMb:F1}; threads={threadCount}; handles={handles}";
+                        double peakWorkingMb = process.PeakWorkingSet64 / 1048576.0;
+                        double virtualMb = process.VirtualMemorySize64 / 1048576.0;
+                        ulong readBytes = 0, writeBytes = 0, readOps = 0, writeOps = 0;
+                        bool ioAvailable = TryGetIoCounters(process, out readBytes, out writeBytes, out readOps, out writeOps);
+                        long affinity = 0;
+                        try { affinity = process.ProcessorAffinity.ToInt64(); } catch { }
+                        string sample = $"elapsed_s={stopwatch.Elapsed.TotalSeconds:F1}; cpu_pct_all_cores={cpuPct:F2}; cpu_total_s={cpu.TotalSeconds:F2}; working_set_mb={workingMb:F1}; peak_working_set_mb={peakWorkingMb:F1}; private_mb={privateMb:F1}; virtual_mb={virtualMb:F1}; threads={threadCount}; handles={handles}; affinity_mask={affinity}; io_read_bytes={(ioAvailable ? readBytes : 0)}; io_write_bytes={(ioAvailable ? writeBytes : 0)}";
                         WriteLine("sample", sample);
                         SessionBlackBoxLogger.Log("Фотограмметрия / метрики дочернего процесса",
                             $"{engine}/{stage}: замер работающего процесса.",
@@ -151,6 +158,13 @@ namespace ExpertNormCAD.Engines
                                 ["Private_МБ"] = privateMb.ToString("F1", CultureInfo.InvariantCulture),
                                 ["Потоки"] = threadCount.ToString(CultureInfo.InvariantCulture),
                                 ["Дескрипторы"] = handles.ToString(CultureInfo.InvariantCulture),
+                                ["Пик_WorkingSet_МБ"] = peakWorkingMb.ToString("F1", CultureInfo.InvariantCulture),
+                                ["Virtual_МБ"] = virtualMb.ToString("F1", CultureInfo.InvariantCulture),
+                                ["CPU_affinity_mask"] = affinity.ToString(CultureInfo.InvariantCulture),
+                                ["IO_read_bytes"] = ioAvailable ? readBytes.ToString(CultureInfo.InvariantCulture) : "н/д",
+                                ["IO_write_bytes"] = ioAvailable ? writeBytes.ToString(CultureInfo.InvariantCulture) : "н/д",
+                                ["IO_read_ops"] = ioAvailable ? readOps.ToString(CultureInfo.InvariantCulture) : "н/д",
+                                ["IO_write_ops"] = ioAvailable ? writeOps.ToString(CultureInfo.InvariantCulture) : "н/д",
                                 ["Время_сек"] = stopwatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)
                             });
                     }
@@ -211,6 +225,35 @@ namespace ExpertNormCAD.Engines
                 GroundColmapProcessSupervisor.Unregister(process);
             }
         }
+
+        private static bool TryGetIoCounters(Process process, out ulong readBytes, out ulong writeBytes, out ulong readOps, out ulong writeOps)
+        {
+            readBytes = writeBytes = readOps = writeOps = 0;
+            try
+            {
+                if (!GetProcessIoCounters(process.Handle, out var counters)) return false;
+                readBytes = counters.ReadTransferCount;
+                writeBytes = counters.WriteTransferCount;
+                readOps = counters.ReadOperationCount;
+                writeOps = counters.WriteOperationCount;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessIoCounters
+        {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessIoCounters(IntPtr processHandle, out ProcessIoCounters ioCounters);
 
         private static string SafePriority(Process process)
         {
