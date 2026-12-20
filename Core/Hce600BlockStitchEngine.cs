@@ -108,6 +108,7 @@ namespace ExpertNormCAD.Core
                 foreach (string warning in poseIndex.Warnings) report.Add("  POSE WARNING: " + warning);
                 foreach (string error in poseIndex.Errors) report.Add("  POSE ERROR: " + error);
                 int step = blockSize - overlap, blockNo = 0;
+                var taskGeoreferencedDsmRasters = new List<string>();
                 for (int start = 0; start < task.Images.Count; start += step)
                 {
                     token.ThrowIfCancellationRequested();
@@ -128,6 +129,11 @@ namespace ExpertNormCAD.Core
                             SaveBlockCheckpoint(checkpointPath, savedCheckpoint);
                         }
                         CleanupCompletedBlockWorkspace(block);
+                        bool resumedGeoreferenced = Path.GetFileName(promotedPath).Contains("ENH_local", StringComparison.OrdinalIgnoreCase);
+                        string? resumedDsm = BuildBlockDsm(promotedPath, Path.Combine(resultsRoot, SafeName(task.Name)),
+                            blockNo, resumedGeoreferenced, task.Name, report, progress);
+                        if (resumedGeoreferenced && !string.IsNullOrWhiteSpace(resumedDsm))
+                            taskGeoreferencedDsmRasters.Add(resumedDsm);
                         completed++;
                         resumed++;
                         report.Add($"  block_{blockNo:D4}: уже готов, пропущен при возобновлении; dense={savedCheckpoint!.DensePlyPath}");
@@ -272,6 +278,10 @@ namespace ExpertNormCAD.Core
                             File.Move(checkpointDensePath, userResultPly);
                         checkpointDensePath = userResultPly;
                         report.Add("  ПОЛЬЗОВАТЕЛЬСКИЙ РЕЗУЛЬТАТ: " + Path.GetRelativePath(outputRoot, userResultPly));
+                        string? blockDsm = BuildBlockDsm(userResultPly, resultDirectory, blockNo,
+                            georeference.Success, task.Name, report, progress);
+                        if (georeference.Success && !string.IsNullOrWhiteSpace(blockDsm))
+                            taskGeoreferencedDsmRasters.Add(blockDsm);
                         SaveBlockCheckpoint(checkpointPath, new BlockCheckpoint(
                             Version: 1, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap,
                             Threads: threads, ImageCount: images.Count, DensePlyPath: checkpointDensePath,
@@ -300,6 +310,31 @@ namespace ExpertNormCAD.Core
                     }
                     if (start + blockSize >= task.Images.Count) break;
                 }
+                if (taskGeoreferencedDsmRasters.Count > 0)
+                {
+                    try
+                    {
+                        string taskDsm = Path.Combine(resultsRoot, SafeName(task.Name), "DSM_ENH_local.asc");
+                        var mosaic = Hce600SurfaceProductEngine.MergeDsmRasters(taskGeoreferencedDsmRasters, taskDsm,
+                            message => progress?.Report("Фоновая обработка поверхности: " + message));
+                        report.Add("  ПОВЕРХНОСТЬ ГОТОВА: " + mosaic.Message + " Файл: " + mosaic.RasterPath);
+                        SessionBlackBoxLogger.Log("HCE600 / DSM mosaic", mosaic.Message,
+                            new Dictionary<string, string> { ["Task"] = task.Name, ["DSM"] = mosaic.RasterPath,
+                                ["Blocks"] = taskGeoreferencedDsmRasters.Count.ToString(CultureInfo.InvariantCulture),
+                                ["Cells"] = mosaic.OccupiedCells.ToString(CultureInfo.InvariantCulture),
+                                ["CellSize"] = mosaic.CellSize.ToString("R", CultureInfo.InvariantCulture) });
+                        progress?.Report("ПОВЕРХНОСТЬ ГОТОВА: " + Path.GetRelativePath(outputRoot, mosaic.RasterPath) +
+                            "; дальнейшие задачи и увязка продолжаются в фоновом режиме.");
+                    }
+                    catch (Exception ex)
+                    {
+                        report.Add("  DSM MOSAIC WARNING: " + ex.Message);
+                        SessionBlackBoxLogger.LogError("HCE600 / DSM mosaic", "Не удалось объединить DSM-растр блоков.", ex,
+                            new Dictionary<string, string> { ["Task"] = task.Name });
+                    }
+                }
+                else report.Add("  DSM MOSAIC: нет блоков с подтверждённой локальной геопривязкой; доступны только отдельные локальные preview, они не публикуются как проектная поверхность.");
+
                 await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name, token, report, progress);
                 if (stopRequested) break;
                 report.Add("");
@@ -318,16 +353,45 @@ namespace ExpertNormCAD.Core
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             SessionBlackBoxLogger.Log("HCE600 / итог", "Обработка очереди завершена.", new Dictionary<string, string> { ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Попыток"] = attempted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture), ["Новых"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = totalTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Результаты"] = resultsRoot });
             report.Add($"Media-фото, отложенные до подтверждения парности: {mediaImages:N0}.");
-            report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
+            report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока. После каждого блока немедленно создаётся DSM preview; геопривязанные DSM объединяются в общий DSM ImageTask. DTM не создаётся автоматически до безопасной классификации Ground.");
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
             report.Add("Геопривязка блоков: для блоков с минимум 6 однозначно сопоставленными кадрами с локальными E/N/H и устойчивыми остатками dense PLY преобразуется в систему исходных E/N/H; высота берётся из Elevation в posFile_NE.txt, оценивается по высотной плоскости камеры и проверяется отдельной RMS_H. Для успешного блока сохраняются CSV/JSON QA и dense_georeferenced_ENH.ply. При недостатке связей/плохом остатке исходный PLY сохраняется без преобразования.");
-            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. Плотные PLY-блоки пока остаются отдельными; независимые ImageTask не объединены в одну общую сцену. Полноценные mesh/texture, ортофото и классифицированные DSM/DTM ещё не реализованы.");
+            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. Плотные PLY-блоки пока остаются отдельными; независимые ImageTask не объединены в одну общую сцену. DSM создаётся из плотного облака и объединяется в пределах ImageTask только при успешной E/N/H-геопривязке. DTM, Ground/AboveGround/Unknown классификация, mesh/texture, ортофото и контуры зданий ещё не реализованы.");
             progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
             WriteUserFacingSummary(outputRoot, resultsRoot, report, stopped: false);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
+        }
+
+        private static string? BuildBlockDsm(string plyPath, string resultDirectory, int blockNo,
+            bool georeferenced, string taskName, List<string> report, IProgress<string>? progress)
+        {
+            string suffix = georeferenced ? "ENH_local" : "COLMAP_local";
+            string dsmPath = Path.Combine(resultDirectory, $"block_{blockNo:D4}_DSM_{suffix}.asc");
+            try
+            {
+                var surface = Hce600SurfaceProductEngine.BuildDsmFromPly(plyPath, dsmPath, 0.5,
+                    message => progress?.Report($"HCE600 {taskName} / блок {blockNo}: {message}"));
+                report.Add($"  DSM BLOCK: {surface.Message} Файл: {surface.RasterPath}");
+                if (!georeferenced)
+                    report.Add("  DSM BLOCK WARNING: preview рассчитан в локальной системе COLMAP и не является проектной геопривязанной поверхностью.");
+                SessionBlackBoxLogger.Log("HCE600 / DSM block", surface.Message,
+                    new Dictionary<string, string> { ["Task"] = taskName, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                        ["Georeferenced"] = georeferenced.ToString(), ["PLY"] = plyPath,
+                        ["DSM"] = surface.RasterPath, ["Cells"] = surface.OccupiedCells.ToString(CultureInfo.InvariantCulture),
+                        ["CellSize"] = surface.CellSize.ToString("R", CultureInfo.InvariantCulture) });
+                return surface.RasterPath;
+            }
+            catch (Exception ex)
+            {
+                report.Add($"  DSM BLOCK WARNING block_{blockNo:D4}: {ex.Message}");
+                SessionBlackBoxLogger.LogError("HCE600 / DSM block", "Не удалось построить первичную поверхность блока.", ex,
+                    new Dictionary<string, string> { ["Task"] = taskName, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                        ["PLY"] = plyPath, ["DSM"] = dsmPath });
+                return null;
+            }
         }
 
         private static async Task MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
