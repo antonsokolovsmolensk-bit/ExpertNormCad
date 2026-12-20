@@ -30,6 +30,7 @@ try
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
     TestHce600MatcherDiagnostics(root);
+    TestHce600MapperArguments();
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -90,6 +91,20 @@ INSERT INTO two_view_geometries(pair_id,rows,cols,config) VALUES (2147483649,7,2
         "Matcher QA connected-component metrics mismatch.");
     Require(File.Exists(csv) && File.ReadAllLines(csv).Length == 3,
         "Matcher QA pair CSV missing or malformed.");
+}
+
+static void TestHce600MapperArguments()
+{
+    var args = Hce600BlockStitchEngine.BuildMapperArguments("database.db", "images", "sparse", 12);
+    int threadsIndex = args.ToList().IndexOf("--Mapper.num_threads");
+    Require(threadsIndex >= 0 && args[threadsIndex + 1] == "8",
+        "COLMAP mapper must be capped at eight CPU threads in the 12-thread gentle profile.");
+    Require(!args.Contains("--Mapper.use_prior_position"),
+        "Version-dependent Mapper.use_prior_position must never be passed to mapper.");
+    var lowCpuArgs = Hce600BlockStitchEngine.BuildMapperArguments("database.db", "images", "sparse", 2);
+    int lowThreadsIndex = lowCpuArgs.ToList().IndexOf("--Mapper.num_threads");
+    Require(lowThreadsIndex >= 0 && lowCpuArgs[lowThreadsIndex + 1] == "2",
+        "Mapper thread cap must preserve lower resource profiles.");
 }
 
 static void TestHce600OutputSourceGuard(string root)
