@@ -13,7 +13,7 @@ public static class Hce600TaskLinkGraph
 {
     public sealed record EdgeEvidence(
         string TaskA, string TaskB, int CandidateMatches, int VerifiedInliers,
-        double InlierRatio, double MedianReprojectionErrorPx,
+        double InlierRatio, double MedianGeometricResidualPx,
         bool GeometricConsistencyVerified, bool GnssTemporallyCompatible,
         bool SharedBuildingEvidence, string EvidenceSource);
 
@@ -52,9 +52,9 @@ public static class Hce600TaskLinkGraph
                 reason = $"Недостаточно проверенных inliers: {edge.VerifiedInliers} < {minimumInliers}.";
             else if (!double.IsFinite(edge.InlierRatio) || edge.InlierRatio < minimumInlierRatio)
                 reason = $"Недостаточная доля inliers: {edge.InlierRatio:R}.";
-            else if (!double.IsFinite(edge.MedianReprojectionErrorPx) ||
+            else if (!double.IsFinite(edge.MedianGeometricResidualPx) ||
                      edge.MedianReprojectionErrorPx > maximumMedianReprojectionErrorPx)
-                reason = $"Слишком большая медианная ошибка reprojection: {edge.MedianReprojectionErrorPx:R} px.";
+                reason = $"Слишком большая медианный геометрический остаток (Sampson): {edge.MedianReprojectionErrorPx:R} px.";
             else
             {
                 accepted = true;
