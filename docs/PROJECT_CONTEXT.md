@@ -6487,7 +6487,57 @@ HCE600 должен выдавать не просто одну визуальн
 - Добавлена regression на объединение ASCII PLY и повторное чтение результата DSM engine.
 
 
-### Исправление regression PLY merge (run 2192)
-- Windows Release build run 2192 прошёл, но HCE600 regression выявила дефект тестового fixture: четыре точки имели одинаковый Y, поэтому DSM корректно отказался строить двумерную поверхность по вырожденному облаку. Исправлен fixture: точки распределены по двум строкам Y.
-- Метаданные объединённого PLY теперь буквально маркируют `Not spatially deduplicated`; тест проверяет это предупреждение. Производственный merge остаётся конкатенацией без voxel dedup.
-- Публикация run 2192 пропущена из-за regression failure; исправления направлены на следующий CI.
+### Исправление regression PLY merge (run 2192 → 2193)
+- Run 2192 завершился ошибкой в `TestHce600DenseCloudMerge`: четыре тестовые точки имели одинаковый Y, и DSM engine правильно отклонил вырожденную двумерную поверхность.
+- В commit `b7f69b354ab632fc24e293927db19d6bc66c902c` тестовый fixture исправлен: две точки имеют Y=0, две — Y=1. Production DSM/merge logic не менялась этим исправлением.
+- Run 2193 (ID `50599118818`) запущен на этом commit; на момент записи CI ещё выполняется. До его завершения исправление не считается прошедшим regression.
+- Метаданные объединённого PLY маркируют `not spatially deduplicated`; production merge остаётся потоковой конкатенацией без voxel dedup.
+- Run 2192 не опубликовал сборку; artifact и updater prerelease для 2192 отсутствуют.
+
+
+## Сводная фиксация текущего цикла HCE600 — 20.12.2026
+
+Ниже сведены требования пользователя и фактические изменения текущей ветки. Статусы сборок указаны отдельно от статуса реализации: успешный CI не заменяет проверку реальной HCE600 выгрузки.
+
+### 1. Поверхность первой, остальная обработка в фоне
+- После каждого завершённого OpenMVS dense-блока строится DSM, если блок прошёл локальную E/N/H геопривязку QA. Для блока без подтверждённой геопривязки допускается только явно маркированный COLMAP-local preview.
+- DSM-блоки одной ImageTask объединяются max-Z мозаикой. При остановке после текущего блока готовые результаты сохраняются, а DSM доступен по уже завершённым блокам.
+- DSM — верхняя наблюдаемая поверхность. DTM — bare-earth модель, требующая классификации Ground / AboveGround / Unknown; DTM пока не реализован и не должен подменяться DSM.
+- HCE600 обработка вынесена из WPF dispatcher в worker thread через Task.Run. COLMAP/OpenMVS работают внешними процессами под существующей диагностикой и ресурсным супервизором. Global dense стадия ожидает memory headroom и выполняется в фоне; интерфейс должен оставаться доступным.
+- Global dense после sparse merge двух и более блоков одной ImageTask: COLMAP model_converter → image_undistorter → OpenMVS CPU PatchMatch → QA геопривязки → merged dense PLY и DSM. При неудаче глобальной стадии отдельные результаты блоков сохраняются.
+
+### 2. Передача исходных данных в COLMAP
+- Добавлен отдельный HCE600 camera reader. Передаются fx/fy, principal point, k1/k2/p1/p2; если camera.txt содержит k3/k4/k5/k6, используется FULL_OPENCV с полным набором коэффициентов. Иначе используется OPENCV.
+- Поддерживаются cx/cy и px/py, включая пробелы вокруг разделителей. Checkpoint fingerprint включает версию camera calibration reader.
+- Локальные E/N/H берутся из posFile_NE.txt; локальный H не заменяется Altitude из posFile.txt.
+- BaseId/CorsShiftId извлекаются из task_info. precisionCoefficient.txt записывается в отчёт как исходное значение без интерпретации неподтверждённой семантики/единиц.
+- Не считаются подтверждёнными и не передаются как достоверные priors до проверки: матрица R_c^n и её convention, синхронизация, lever-arm, boresight, вертикальный датум и единицы координат.
+
+### 3. Объединение блоков и ImageTask
+- Внутри ImageTask используется COLMAP sparse block merge; после успешного объединения нескольких блоков запускается global dense OpenMVS.
+- Для разных ImageTask добавлена проверка общей системы по совпадению обоих непустых идентификаторов BaseId и CorsShiftId. Только соответствующие группы рассматриваются для объединения.
+- `Hce600DenseCloudMergeEngine` выполняет потоковую запись ASCII или binary_little_endian PLY, проверяет совместимость формата и схемы vertex properties и сохраняет JSON metadata. DSM можно объединить max-Z мозаикой.
+- Текущий merge плотных PLY — конкатенация vertex records. Он не выполняет spatial/voxel deduplication, не устраняет дубли в перекрытиях и не является глобальной геометрической оптимизацией. Это явно отражается в metadata. Отдельная безопасная дедупликация и QA общей сцены остаются задачами.
+- Если BaseId/CorsShiftId отсутствуют или не совпадают, ImageTask не объединяются автоматически. Это намеренное ограничение против смешивания разных локальных систем координат.
+
+### 4. Диагностика и сохранность исходников
+- Существующая диагностика COLMAP/OpenMVS пишет stage, task/block, command line, working directory, timestamps, PID, exit code, duration, stdout/stderr и периодические метрики CPU/RAM/threads/I/O.
+- Диагностический сборщик включает HCE600 отчёты CSV/JSON/TXT/LOG, PLY inventory и вложенные process logs в пределах лимитов; оригинальные фотографии и видео не копируются.
+- latest-run.json указывает на последний HCE600 каталог результатов.
+- Исходные ImageTask, Media, фото, видео, GNSS/контроллерные файлы не переименовываются, не перемещаются и не переписываются.
+
+### 5. CI и границы текущей реализации
+- 2190 — успешная контрольная сборка и updater-visible prerelease; прошли Windows Release build, COLMAP/OpenMVS CPU smoke tests, raster regression и HCE600 filter/georeference/DSM/camera calibration regression.
+- 2191 — успешная контрольная сборка и updater-visible prerelease; добавлен global dense этап после sparse merge внутри ImageTask.
+- 2192 — неуспешная HCE600 regression из-за вырожденного тестового fixture; сборка не публиковалась.
+- 2193 — запущен на commit `b7f69b354ab632fc24e293927db19d6bc66c902c` с исправленным fixture; статус на момент записи — in progress. Не считать его успешным до зелёного CI.
+- Последняя подтверждённая контрольная сборка на момент этой записи — 2191. Код cross-ImageTask merge в текущей ветке ещё не подтверждён успешным CI.
+- Изменения находятся в `integration/full-control-build-2026-12`; `main` branch не обновлялась. Эта запись находится в главном проектном документе `docs/PROJECT_CONTEXT.md`, а не является merge в ветку main.
+- ScanMergeCAD и другие вкладки не менялись. Stable release не создавался; пользовательская установка не выполнялась.
+
+### 6. Что не объявлять готовым
+- Реальная проверка одного HCE600 блока с отчётом E/N/H, невязками, PLY, DSM и собранными COLMAP/OpenMVS process logs ещё обязательна.
+- DTM classification, safe voxel deduplication, глобальная геометрическая оптимизация независимых проходов, mesh/texture, orthophoto и engineering building contours остаются отдельными незавершёнными задачами.
+- Полная передача GNSS/IMU orientation priors в COLMAP не подтверждена до калибровочной проверки R_c^n, lever-arm/boresight, времени и coordinate conventions.
+- До QA одного реального блока нельзя запускать всю выгрузку из ~9k изображений как приёмочный прогон.
+
