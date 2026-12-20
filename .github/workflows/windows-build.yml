@@ -154,6 +154,35 @@ jobs:
           }
           Write-Host "COLMAP 4.1.1 custom pairs, per-folder camera, and database merger CLI options passed."
 
+          # Exercise the exact staging-database -> common database -> custom-pair matcher
+          # sequence used by the ImageTask graph. This is a CLI/runtime smoke fixture,
+          # not a claim that the production 26-task imagery has been reconstructed.
+          $pairRoot = Join-Path $env:RUNNER_TEMP "colmap-inter-task-smoke"
+          $pairImages = Join-Path $pairRoot "images"
+          $task1 = Join-Path $pairImages "task_01"
+          $task2 = Join-Path $pairImages "task_02"
+          New-Item -ItemType Directory -Force -Path $task1,$task2 | Out-Null
+          Copy-Item (Join-Path $sphereImages "pano_test.jpg") (Join-Path $task1 "pano_test.jpg")
+          Copy-Item (Join-Path $sphereImages "pano_test.jpg") (Join-Path $task2 "pano_test.jpg")
+          $list1 = Join-Path $pairRoot "task_01.txt"
+          $list2 = Join-Path $pairRoot "task_02.txt"
+          Set-Content -Path $list1 -Value "task_01/pano_test.jpg" -NoNewline
+          Set-Content -Path $list2 -Value "task_02/pano_test.jpg" -NoNewline
+          $db1 = Join-Path $pairRoot "task_01.db"
+          $db2 = Join-Path $pairRoot "task_02.db"
+          $commonDb = Join-Path $pairRoot "database.db"
+          $pairList = Join-Path $pairRoot "pairs.txt"
+          & $cli.FullName feature_extractor --database_path $db1 --image_path $pairImages --image_list_path $list1 --ImageReader.single_camera_per_folder 1 --FeatureExtraction.use_gpu 0 --FeatureExtraction.num_threads 1
+          if ($LASTEXITCODE -ne 0) { throw "COLMAP 4.1.1 task_01 feature extraction smoke failed." }
+          & $cli.FullName feature_extractor --database_path $db2 --image_path $pairImages --image_list_path $list2 --ImageReader.single_camera_per_folder 1 --FeatureExtraction.use_gpu 0 --FeatureExtraction.num_threads 1
+          if ($LASTEXITCODE -ne 0) { throw "COLMAP 4.1.1 task_02 feature extraction smoke failed." }
+          & $cli.FullName database_merger --database_path1 $db1 --database_path2 $db2 --merged_database_path $commonDb
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $commonDb)) { throw "COLMAP 4.1.1 database_merger runtime smoke failed." }
+          Set-Content -Path $pairList -Value "task_01/pano_test.jpg task_02/pano_test.jpg" -NoNewline
+          & $cli.FullName matches_importer --database_path $commonDb --match_list_path $pairList --match_type pairs --FeatureMatching.use_gpu 0 --FeatureMatching.num_threads 1
+          if ($LASTEXITCODE -ne 0) { throw "COLMAP 4.1.1 matches_importer custom-pair matching smoke failed." }
+          Write-Host "COLMAP 4.1.1 task-prefixed feature DB merge and custom-pair matching runtime smoke passed."
+
       - name: Restore and build ExpertNormCAD
         shell: pwsh
         run: |
