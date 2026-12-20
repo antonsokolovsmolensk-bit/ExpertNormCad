@@ -75,8 +75,8 @@ CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
 CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB, config INTEGER NOT NULL, F BLOB, E BLOB, H BLOB, qvec BLOB, tvec BLOB);
 INSERT INTO images(image_id,name) VALUES (1,'a.jpg'),(2,'b.jpg'),(3,'c.jpg'),(4,'d.jpg');
-INSERT INTO matches(pair_id,rows,cols) VALUES (2147483649,20,2),(6442450942,18,2);
-INSERT INTO two_view_geometries(pair_id,rows,cols,config) VALUES (2147483649,7,2,2),(6442450942,5,2,2);";
+INSERT INTO matches(pair_id,rows,cols) VALUES (2147483649,20,2),(6442450945,18,2);
+INSERT INTO two_view_geometries(pair_id,rows,cols,config) VALUES (2147483649,7,2,2),(6442450945,5,2,2);";
         command.ExecuteNonQuery();
     }
 
