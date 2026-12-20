@@ -301,46 +301,16 @@ namespace ExpertNormCAD.Core
                             ["Missing"] = positionPriors.Missing.ToString(CultureInfo.InvariantCulture),
                             ["Ambiguous"] = positionPriors.Ambiguous.ToString(CultureInfo.InvariantCulture),
                             ["Report"] = positionPriors.ReportPath });
-                    var mapperArgs = BuildMapperArguments(db, imageDir, sparse, threads).ToList();
+                    bool usePosePriorMapper = positionPriors.Usable;
+                    var mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, usePosePriorMapper).ToList();
                     int mapperThreads = int.Parse(mapperArgs[mapperArgs.IndexOf("--Mapper.num_threads") + 1], CultureInfo.InvariantCulture);
-                    report.Add($"  COLMAP mapper: {mapperThreads} CPU threads; no version-dependent Mapper.use_prior_position flag is passed.");
-                    await Run(colmap, mapperArgs, block, token, task.Name, blockNo, "mapper", progress);
+                    string mappingCommand = usePosePriorMapper ? "pose_prior_mapper" : "mapper";
+                    report.Add($"  COLMAP {mappingCommand}: {mapperThreads} CPU threads; local E/N/H pose priors " +
+                        (usePosePriorMapper ? "enabled through the dedicated pose_prior_mapper command." : "unavailable; standard mapper used."));
+                    await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
                     string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
                         .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
-                        .FirstOrDefault() : null;
-                    if (model != null && positionPriors.Usable)
-                    {
-                        // Older COLMAP builds reject Mapper.use_prior_position. Align the
-                        // completed sparse model from the already-populated pose_priors DB
-                        // using the long-standing model_aligner command instead.
-                        string alignedModel = Path.Combine(block, "sparse_aligned");
-                        try
-                        {
-                            await Run(colmap, new[] { "model_aligner", "--input_path", model,
-                                "--output_path", alignedModel, "--database_path", db,
-                                "--ref_is_gps", "0", "--alignment_type", "custom",
-                                "--min_common_images", "3" },
-                                block, token, task.Name, blockNo, "model_aligner", progress);
-                            if (File.Exists(Path.Combine(alignedModel, "images.bin")) &&
-                                File.Exists(Path.Combine(alignedModel, "cameras.bin")))
-                            {
-                                model = alignedModel;
-                                report.Add("  COLMAP model_aligner: sparse model aligned to local Cartesian E/N/H pose priors from posFile_NE.txt.");
-                            }
-                            else
-                            {
-                                report.Add("  WARNING: model_aligner returned without a complete model; original COLMAP sparse model retained.");
-                            }
-                        }
-                        catch (OperationCanceledException) { throw; }
-                        catch (Exception ex)
-                        {
-                            report.Add("  WARNING: model_aligner unavailable/failed; original sparse model retained and independent HCE600 georeference QA will still run. " + ex.Message);
-                            SessionBlackBoxLogger.LogWarning("HCE600 / model_aligner", ex.Message,
-                                new Dictionary<string, string> { ["Task"] = task.Name, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
-                                    ["COLMAP"] = colmap, ["Database"] = db });
-                        }
-                    }
+                        .FirstOrDefault() : null);
                     if (model == null) report.Add($"  block_{blockNo:D4}: COLMAP не сформировал модель — проверьте перекрытие/резкость кадров.");
                     else
                     {
@@ -1326,16 +1296,18 @@ namespace ExpertNormCAD.Core
         }
 
         /// <summary>
-        /// Builds a mapper command that is compatible with COLMAP builds where
-        /// Mapper.use_prior_position is absent. Local E/N/H is applied after SfM
-        /// by model_aligner and independently QA-checked by Hce600ColmapGeoreference.
+        /// Builds the COLMAP mapping command. Current COLMAP releases expose pose-prior
+        /// reconstruction as the dedicated pose_prior_mapper command rather than the
+        /// legacy Mapper.use_prior_position switch.
         /// </summary>
-        public static IReadOnlyList<string> BuildMapperArguments(string databasePath, string imagePath, string outputPath, int threads)
+        public static IReadOnlyList<string> BuildMappingArguments(string databasePath, string imagePath,
+            string outputPath, int threads, bool usePosePriors)
         {
             int mapperThreads = Math.Min(8, Math.Max(1, threads));
             return new[]
             {
-                "mapper", "--database_path", databasePath, "--image_path", imagePath,
+                usePosePriors ? "pose_prior_mapper" : "mapper",
+                "--database_path", databasePath, "--image_path", imagePath,
                 "--output_path", outputPath, "--Mapper.num_threads",
                 mapperThreads.ToString(CultureInfo.InvariantCulture)
             };
