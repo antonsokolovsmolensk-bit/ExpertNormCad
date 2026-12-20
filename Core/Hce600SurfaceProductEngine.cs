@@ -106,16 +106,136 @@ public static class Hce600SurfaceProductEngine
         };
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         return new BuildResult(true,
-            $"DSM готов: {columns}×{rows}, шаг {cell:G4} м, заполнено ячеек {occupied:N0}/{(long)columns * rows:N0}. DTM не подменяется DSM.",
+            $"DSM готов: {columns}×{rows}, шаг {cell:G4} ед. координат, заполнено ячеек {occupied:N0}/{(long)columns * rows:N0}. DTM не подменяется DSM.",
             fullOutput, metadataPath, count, occupied, columns, rows, cell, raster.NoDataValue, minZ, maxZ);
     }
 
-    /// <summary>Mosaics only DSM rasters already expressed in the same local E/N/H frame.</summary>
+    /// <summary>
+    /// Builds a conservative progressive-morphological ground candidate raster.
+    /// This is provisional DTM input, never a certified bare-earth surface.
+    /// </summary>
+    public static BuildResult BuildDtmGroundCandidateFromPly(
+        string plyPath, string outputPath, double requestedCellSize = 0.5,
+        Action<string>? progress = null)
+    {
+        if (!File.Exists(plyPath)) throw new FileNotFoundException("Dense PLY не найден.", plyPath);
+        if (!double.IsFinite(requestedCellSize) || requestedCellSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(requestedCellSize));
+
+        long count = 0;
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+        VisitVertices(plyPath, (x, y, z) =>
+        {
+            if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z)) return;
+            count++;
+            minX = Math.Min(minX, x); minY = Math.Min(minY, y);
+            maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y);
+        });
+        if (count < 3 || !(maxX > minX) || !(maxY > minY))
+            throw new InvalidDataException("Dense PLY не содержит двумерного набора конечных XYZ-точек для DTM candidate.");
+
+        double cell = requestedCellSize;
+        double x0, y0, colValue, rowValue;
+        while (true)
+        {
+            x0 = Math.Floor(minX / cell) * cell;
+            y0 = Math.Floor(minY / cell) * cell;
+            colValue = Math.Max(1, Math.Floor((maxX - x0) / cell) + 1);
+            rowValue = Math.Max(1, Math.Floor((maxY - y0) / cell) + 1);
+            double cells = colValue * rowValue;
+            if (double.IsFinite(cells) && cells <= MaximumCells) break;
+            cell *= Math.Sqrt(cells / MaximumCells) * 1.01;
+        }
+
+        int columns = checked((int)colValue), rows = checked((int)rowValue);
+        int length = checked(columns * rows);
+        var minimumZ = new double[length];
+        Array.Fill(minimumZ, double.NaN);
+        progress?.Invoke($"DTM candidate: подготовка наземных кандидатов, сетка {columns}×{rows}...");
+        VisitVertices(plyPath, (x, y, z) =>
+        {
+            if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z)) return;
+            int c = (int)Math.Floor((x - x0) / cell);
+            int fromBottom = (int)Math.Floor((y - y0) / cell);
+            int r = rows - 1 - fromBottom;
+            if (c < 0 || c >= columns || r < 0 || r >= rows) return;
+            int index = r * columns + c;
+            if (!double.IsFinite(minimumZ[index]) || z < minimumZ[index]) minimumZ[index] = z;
+        });
+
+        bool[] groundCandidate = new bool[length];
+        for (int i = 0; i < length; i++) groundCandidate[i] = double.IsFinite(minimumZ[i]);
+        int[] radii = { 1, 3, 7, 15 };
+        double slope = Math.Tan(12.0 * Math.PI / 180.0);
+        foreach (int radius in radii)
+        {
+            progress?.Invoke($"DTM candidate: progressive morphological filter, окно {radius * 2 + 1} ячеек...");
+            double[] opened = MorphologicalOpening(minimumZ, columns, rows, radius);
+            double threshold = 0.15 + slope * radius * cell;
+            for (int i = 0; i < length; i++)
+            {
+                if (!groundCandidate[i]) continue;
+                if (!double.IsFinite(opened[i]) || minimumZ[i] - opened[i] > threshold)
+                    groundCandidate[i] = false;
+            }
+        }
+
+        var raster = new SurfaceRaster(columns, rows, x0, y0, cell);
+        int occupied = 0;
+        double minGround = double.PositiveInfinity, maxGround = double.NegativeInfinity;
+        for (int i = 0; i < length; i++)
+        {
+            if (!groundCandidate[i]) continue;
+            int row = i / columns, column = i % columns;
+            double z = minimumZ[i];
+            raster.Values[row, column] = z;
+            occupied++;
+            minGround = Math.Min(minGround, z);
+            maxGround = Math.Max(maxGround, z);
+        }
+        if (occupied == 0)
+            throw new InvalidDataException("PMF не выделил наземных кандидатов; DTM candidate не создан.");
+
+        string fullOutput = Path.GetFullPath(outputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!);
+        raster.WriteEsriAscii(fullOutput);
+        string metadataPath = fullOutput + ".json";
+        File.WriteAllText(metadataPath, JsonSerializer.Serialize(new
+        {
+            algorithm = "hce600-progressive-morphological-ground-candidate-v1",
+            product = "DTM_GROUND_CANDIDATE",
+            source = Path.GetFullPath(plyPath),
+            sourceVertices = count,
+            occupiedGroundCandidateCells = occupied,
+            columns, rows, cellSizeCoordinateUnits = cell,
+            xllCorner = x0, yllCorner = y0,
+            minCandidateZ = minGround, maxCandidateZ = maxGround,
+            windowRadiiCells = radii,
+            slopeThresholdDegrees = 12.0,
+            baseHeightThresholdCoordinateUnits = 0.15,
+            classification = "GroundCandidate only; rejected and occluded cells remain NoData.",
+            qaWarning = "Provisional PMF candidate, not a certified bare-earth DTM. Large flat roofs may be misclassified; ground hidden by buildings/vegetation cannot be recovered from absent observations."
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        return new BuildResult(true,
+            $"DTM ground candidate готов: ячеек {occupied:N0}; это предварительная классификация, требуется QA.",
+            fullOutput, metadataPath, count, occupied, columns, rows, cell, raster.NoDataValue, minGround, maxGround);
+    }
+
     public static BuildResult MergeDsmRasters(
-        IReadOnlyList<string> rasterPaths, string outputPath, Action<string>? progress = null)
+        IReadOnlyList<string> rasterPaths, string outputPath, Action<string>? progress = null) =>
+        MergeSurfaceRasters(rasterPaths, outputPath, useMaximum: true, "DSM", progress);
+
+    public static BuildResult MergeDtmCandidateRasters(
+        IReadOnlyList<string> rasterPaths, string outputPath, Action<string>? progress = null) =>
+        MergeSurfaceRasters(rasterPaths, outputPath, useMaximum: false, "DTM_GROUND_CANDIDATE", progress);
+
+    private static BuildResult MergeSurfaceRasters(
+        IReadOnlyList<string> rasterPaths, string outputPath, bool useMaximum, string product,
+        Action<string>? progress)
     {
         if (rasterPaths == null || rasterPaths.Count == 0)
-            throw new ArgumentException("Нет DSM-растра для объединения.", nameof(rasterPaths));
+            throw new ArgumentException("Нет растров для объединения.", nameof(rasterPaths));
         var headers = rasterPaths.Select(ReadAsciiHeader).ToArray();
         double cell = headers.Max(h => h.CellSize);
         double minX = headers.Min(h => h.Xll), minY = headers.Min(h => h.Yll);
@@ -135,7 +255,7 @@ public static class Hce600SurfaceProductEngine
         int occupied = 0;
         for (int index = 0; index < rasterPaths.Count; index++)
         {
-            progress?.Invoke($"DSM: объединение блока {index + 1}/{rasterPaths.Count}...");
+            progress?.Invoke($"{product}: объединение растра {index + 1}/{rasterPaths.Count}...");
             SurfaceRaster source = SurfaceRaster.ReadEsriAscii(rasterPaths[index]);
             for (int r = 0; r < source.Rows; r++)
             for (int c = 0; c < source.Columns; c++)
@@ -149,7 +269,7 @@ public static class Hce600SurfaceProductEngine
                 if (targetC < 0 || targetC >= columns || targetR < 0 || targetR >= rows) continue;
                 double current = merged.Values[targetR, targetC];
                 if (current == merged.NoDataValue) { merged.Values[targetR, targetC] = z; occupied++; }
-                else if (z > current) merged.Values[targetR, targetC] = z;
+                else if (useMaximum ? z > current : z < current) merged.Values[targetR, targetC] = z;
             }
         }
         string fullOutput = Path.GetFullPath(outputPath);
@@ -159,15 +279,67 @@ public static class Hce600SurfaceProductEngine
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(new
         {
             algorithm = AlgorithmVersion + "+mosaic",
-            product = "DSM",
+            product,
             sourceRasters = rasterPaths.Select(Path.GetFullPath).ToArray(),
-            columns, rows, cellSizeMetres = cell, xllCorner = x0, yllCorner = y0,
+            columns, rows, cellSizeCoordinateUnits = cell, xllCorner = x0, yllCorner = y0,
             occupiedCells = occupied,
-            mergeRule = "maximum observed Z per target cell",
-            classification = "DSM only; no ground classification or DTM inferred."
+            mergeRule = useMaximum ? "maximum observed Z per target cell" : "minimum classified GroundCandidate Z per target cell",
+            classification = useMaximum ? "DSM upper observed surface" : "provisional PMF GroundCandidate; not certified bare-earth DTM"
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
-        return new BuildResult(true, $"Общий DSM собран из {rasterPaths.Count} блоков; заполнено ячеек {occupied:N0}.",
+        return new BuildResult(true, $"Общий {product} собран из {rasterPaths.Count} блоков; заполнено ячеек {occupied:N0}.",
             fullOutput, metadataPath, 0, occupied, columns, rows, cell, merged.NoDataValue, double.NaN, double.NaN);
+    }
+
+    private static double[] MorphologicalOpening(double[] input, int columns, int rows, int radius)
+    {
+        int length = input.Length;
+        var erodedHorizontal = new double[length];
+        var eroded = new double[length];
+        var dilatedHorizontal = new double[length];
+        var opened = new double[length];
+        for (int row = 0; row < rows; row++)
+            SlidingExtremum(input, row * columns, 1, columns, radius,
+                erodedHorizontal, row * columns, 1, minimum: true);
+        for (int column = 0; column < columns; column++)
+            SlidingExtremum(erodedHorizontal, column, columns, rows, radius,
+                eroded, column, columns, minimum: true);
+        for (int row = 0; row < rows; row++)
+            SlidingExtremum(eroded, row * columns, 1, columns, radius,
+                dilatedHorizontal, row * columns, 1, minimum: false);
+        for (int column = 0; column < columns; column++)
+            SlidingExtremum(dilatedHorizontal, column, columns, rows, radius,
+                opened, column, columns, minimum: false);
+        return opened;
+    }
+
+    private static void SlidingExtremum(double[] input, int inputStart, int inputStride,
+        int length, int radius, double[] output, int outputStart, int outputStride, bool minimum)
+    {
+        int[] deque = new int[length];
+        int head = 0, tail = 0, next = 0;
+        for (int center = 0; center < length; center++)
+        {
+            int right = Math.Min(length - 1, center + radius);
+            while (next <= right)
+            {
+                double value = input[inputStart + next * inputStride];
+                if (double.IsFinite(value))
+                {
+                    while (tail > head)
+                    {
+                        double last = input[inputStart + deque[tail - 1] * inputStride];
+                        if (minimum ? last >= value : last <= value) tail--;
+                        else break;
+                    }
+                    deque[tail++] = next;
+                }
+                next++;
+            }
+            int left = Math.Max(0, center - radius);
+            while (tail > head && deque[head] < left) head++;
+            output[outputStart + center * outputStride] = tail > head
+                ? input[inputStart + deque[head] * inputStride] : double.NaN;
+        }
     }
 
     private sealed record PlyHeader(string Format, int VertexCount, int RecordSize,

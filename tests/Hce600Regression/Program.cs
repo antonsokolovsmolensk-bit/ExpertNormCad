@@ -21,6 +21,7 @@ try
     TestColmapPosePriors(root);
     TestHce600CameraCalibration(root);
     TestHce600DenseCloudMerge(root);
+    TestHce600DtmCandidate(root);
     TestHce600DsmSurface(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -237,8 +238,40 @@ static void TestHce600DenseCloudMerge(string root)
         "Merged PLY header has an incorrect vertex count.");
     var dsm = Hce600SurfaceProductEngine.BuildDsmFromPly(mergedPath, Path.Combine(root, "merged-cloud.asc"), 0.5);
     Require(dsm.InputVertices == 4, "Merged PLY is not readable by the streaming DSM engine.");
-    Require(File.ReadAllText(merged.MetadataPath).Contains("not spatially deduplicated"),
+    Require(File.ReadAllText(merged.MetadataPath).Contains("not spatially deduplicated", StringComparison.OrdinalIgnoreCase),
         "Merged PLY metadata must disclose overlap duplicates.");
+}
+
+static void TestHce600DtmCandidate(string root)
+{
+    string ply = Path.Combine(root, "ground-roof.ply");
+    var text = new System.Text.StringBuilder();
+    text.AppendLine("ply");
+    text.AppendLine("format ascii 1.0");
+    text.AppendLine("element vertex 121");
+    text.AppendLine("property float x");
+    text.AppendLine("property float y");
+    text.AppendLine("property float z");
+    text.AppendLine("end_header");
+    for (int y = 0; y <= 10; y++)
+    for (int x = 0; x <= 10; x++)
+    {
+        bool roof = x >= 3 && x <= 7 && y >= 3 && y <= 7;
+        text.Append(x.ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(y.ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(roof ? "5" : "0").AppendLine();
+    }
+    File.WriteAllText(ply, text.ToString(), new System.Text.UTF8Encoding(false));
+    string dtmPath = Path.Combine(root, "ground-candidate.asc");
+    var candidate = Hce600SurfaceProductEngine.BuildDtmGroundCandidateFromPly(ply, dtmPath, 0.5);
+    var raster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(dtmPath);
+    Require(candidate.Success && candidate.OccupiedCells > 0, "PMF ground candidate DTM was not generated.");
+    Require(Math.Abs(raster.Values[20, 0]) < 1e-6,
+        "Ground candidate filter must retain observed terrain points.");
+    Require(raster.Values[10, 10] == raster.NoDataValue,
+        "PMF ground candidate filter must reject a raised roof cell.");
+    Require(File.ReadAllText(candidate.MetadataPath).Contains("not a certified bare-earth DTM"),
+        "DTM candidate metadata must disclose provisional classification.");
 }
 
 static void TestHce600DsmSurface(string root)

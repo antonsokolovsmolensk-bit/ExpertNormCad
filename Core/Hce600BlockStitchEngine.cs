@@ -135,6 +135,7 @@ namespace ExpertNormCAD.Core
                 foreach (string error in poseIndex.Errors) report.Add("  POSE ERROR: " + error);
                 int step = blockSize - overlap, blockNo = 0;
                 var taskGeoreferencedDsmRasters = new List<string>();
+                var taskDtmCandidateRasters = new List<string>();
                 for (int start = 0; start < task.Images.Count; start += step)
                 {
                     token.ThrowIfCancellationRequested();
@@ -160,6 +161,12 @@ namespace ExpertNormCAD.Core
                             blockNo, resumedGeoreferenced, task.Name, report, progress);
                         if (resumedGeoreferenced && !string.IsNullOrWhiteSpace(resumedDsm))
                             taskGeoreferencedDsmRasters.Add(resumedDsm);
+                        if (resumedGeoreferenced)
+                        {
+                            string? resumedDtm = BuildBlockDtmCandidate(promotedPath,
+                                Path.Combine(resultsRoot, SafeName(task.Name)), blockNo, task.Name, report, progress);
+                            if (!string.IsNullOrWhiteSpace(resumedDtm)) taskDtmCandidateRasters.Add(resumedDtm);
+                        }
                         completed++;
                         resumed++;
                         report.Add($"  block_{blockNo:D4}: уже готов, пропущен при возобновлении; dense={savedCheckpoint!.DensePlyPath}");
@@ -308,6 +315,12 @@ namespace ExpertNormCAD.Core
                             georeference.Success, task.Name, report, progress);
                         if (georeference.Success && !string.IsNullOrWhiteSpace(blockDsm))
                             taskGeoreferencedDsmRasters.Add(blockDsm);
+                        if (georeference.Success)
+                        {
+                            string? blockDtm = BuildBlockDtmCandidate(userResultPly, resultDirectory,
+                                blockNo, task.Name, report, progress);
+                            if (!string.IsNullOrWhiteSpace(blockDtm)) taskDtmCandidateRasters.Add(blockDtm);
+                        }
                         SaveBlockCheckpoint(checkpointPath, new BlockCheckpoint(
                             Version: 1, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap,
                             Threads: threads, ImageCount: images.Count, DensePlyPath: checkpointDensePath,
@@ -336,6 +349,24 @@ namespace ExpertNormCAD.Core
                     }
                     if (start + blockSize >= task.Images.Count) break;
                 }
+                if (taskDtmCandidateRasters.Count > 0)
+                {
+                    try
+                    {
+                        string taskDtm = Path.Combine(resultsRoot, SafeName(task.Name), "DTM_GROUND_CANDIDATE_ENH_local.asc");
+                        var candidate = Hce600SurfaceProductEngine.MergeDtmCandidateRasters(taskDtmCandidateRasters, taskDtm,
+                            message => progress?.Report("Фоновая классификация земли: " + message));
+                        report.Add("  DTM GROUND CANDIDATE: " + candidate.Message + " Файл: " + candidate.RasterPath);
+                        report.Add("  DTM QA: предварительный PMF GroundCandidate; требуется проверка. Большие плоские крыши могут быть ошибочно классифицированы; закрытая зданиями земля остаётся NoData.");
+                    }
+                    catch (Exception ex)
+                    {
+                        report.Add("  DTM GROUND CANDIDATE WARNING: " + ex.Message);
+                        SessionBlackBoxLogger.LogError("HCE600 / DTM candidate", "Не удалось объединить PMF ground candidate блоков.", ex,
+                            new Dictionary<string, string> { ["Task"] = task.Name });
+                    }
+                }
+
                 if (taskGeoreferencedDsmRasters.Count > 0)
                 {
                     try
@@ -407,6 +438,7 @@ namespace ExpertNormCAD.Core
                 token.ThrowIfCancellationRequested();
                 var denseInputs = new List<string>();
                 var dsmInputs = new List<string>();
+                var dtmInputs = new List<string>();
                 int contributingTasks = 0;
                 foreach (var task in group)
                 {
@@ -426,6 +458,10 @@ namespace ExpertNormCAD.Core
                     string taskDsm = Path.Combine(directory, "DSM_ENH_local.asc");
                     if (File.Exists(globalDsm)) dsmInputs.Add(globalDsm);
                     else if (File.Exists(taskDsm)) dsmInputs.Add(taskDsm);
+                    string globalDtm = Path.Combine(directory, "DTM_GROUND_CANDIDATE_ENH_local_GLOBAL.asc");
+                    string taskDtm = Path.Combine(directory, "DTM_GROUND_CANDIDATE_ENH_local.asc");
+                    if (File.Exists(globalDtm)) dtmInputs.Add(globalDtm);
+                    else if (File.Exists(taskDtm)) dtmInputs.Add(taskDtm);
                 }
 
                 if (contributingTasks < 2 || denseInputs.Count < 2)
@@ -451,6 +487,13 @@ namespace ExpertNormCAD.Core
                             message => progress?.Report(message));
                         report.Add("  Unified DSM: " + surface.Message + " " + surface.RasterPath);
                     }
+                    if (dtmInputs.Count >= 2)
+                    {
+                        var dtm = Hce600SurfaceProductEngine.MergeDtmCandidateRasters(dtmInputs,
+                            Path.Combine(unifiedDirectory, "Unified_DTM_GROUND_CANDIDATE_ENH_local.asc"),
+                            message => progress?.Report(message));
+                        report.Add("  Unified DTM ground candidate: " + dtm.Message + " " + dtm.RasterPath);
+                    }
                     SessionBlackBoxLogger.Log("HCE600 / unified coordinate context",
                         "Объединены геопривязанные ImageTask с одинаковыми BaseId и CorsShiftId.",
                         new Dictionary<string, string> { ["BaseId"] = group.First().BaseId,
@@ -468,6 +511,32 @@ namespace ExpertNormCAD.Core
                         new Dictionary<string, string> { ["BaseId"] = group.First().BaseId,
                             ["CorsShiftId"] = group.First().CoordinateShiftId });
                 }
+            }
+        }
+
+        private static string? BuildBlockDtmCandidate(string plyPath, string resultDirectory,
+            int blockNo, string taskName, List<string> report, IProgress<string>? progress)
+        {
+            string dtmPath = Path.Combine(resultDirectory, $"block_{blockNo:D4}_DTM_GROUND_CANDIDATE_ENH_local.asc");
+            try
+            {
+                var candidate = Hce600SurfaceProductEngine.BuildDtmGroundCandidateFromPly(plyPath, dtmPath, 0.5,
+                    message => progress?.Report($"HCE600 {taskName} / блок {blockNo}: {message}"));
+                report.Add($"  DTM GROUND CANDIDATE: {candidate.Message} Файл: {candidate.RasterPath}");
+                SessionBlackBoxLogger.Log("HCE600 / DTM candidate", candidate.Message,
+                    new Dictionary<string, string> { ["Task"] = taskName, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                        ["PLY"] = plyPath, ["DTM"] = candidate.RasterPath, ["Cells"] = candidate.OccupiedCells.ToString(CultureInfo.InvariantCulture),
+                        ["CellSizeCoordinateUnits"] = candidate.CellSize.ToString("R", CultureInfo.InvariantCulture),
+                        ["Classification"] = "PROVISIONAL_GROUND_CANDIDATE" });
+                return candidate.RasterPath;
+            }
+            catch (Exception ex)
+            {
+                report.Add($"  DTM GROUND CANDIDATE WARNING block_{blockNo:D4}: {ex.Message}");
+                SessionBlackBoxLogger.LogError("HCE600 / DTM candidate", "Не удалось построить предварительный GroundCandidate DTM.",
+                    ex, new Dictionary<string, string> { ["Task"] = taskName, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                        ["PLY"] = plyPath, ["DTM"] = dtmPath });
+                return null;
             }
         }
 

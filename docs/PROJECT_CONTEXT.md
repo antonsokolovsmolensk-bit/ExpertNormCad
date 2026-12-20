@@ -6548,3 +6548,12 @@ HCE600 должен выдавать не просто одну визуальн
 - Production metadata содержит `Not spatially deduplicated` с заглавной N; тест проверяет lowercase подстроку без `StringComparison.OrdinalIgnoreCase`. Это тестовый case-sensitive mismatch. Исправление assertion не входит в текущую документационную фиксацию.
 - Поэтому 2193 также не публиковался. Последняя успешная updater-visible контрольная сборка остаётся 2191. Код 2192/2193 cross-ImageTask merge пока не имеет успешного полного CI.
 
+
+
+## 2026-12-20 — HCE600 provisional DTM ground candidate
+
+- Добавлен `BuildDtmGroundCandidateFromPly` в `Hce600SurfaceProductEngine`: потоковая сетка min-Z и progressive morphological opening (окна 3/7/15/31 ячеек, slope threshold 12°) формируют предварительные GroundCandidate ячейки. Отвергнутые/закрытые области остаются NoData.
+- Для каждого успешно геопривязанного блока создаётся `block_NNNN_DTM_GROUND_CANDIDATE_ENH_local.asc`; после блока/задачи candidate-растр объединяется правилом minimum-Z. Совместимые ImageTask также получают unified candidate DTM вместе с unified DSM.
+- Это НЕ сертифицированный bare-earth DTM. PMF может принять большую плоскую крышу за землю, а поверхность под зданиями/деревьями отсутствует в фотограмметрических наблюдениях. Метаданные и отчёт явно называют продукт GroundCandidate и требуют QA.
+- Добавлена synthetic regression с плоской землёй и приподнятой крышей: ground cells должны сохраниться, roof center — остаться NoData. Также исправлена case-insensitive проверка metadata PLY merge.
+- DSM/DTM шаг выражается в coordinate units; не утверждать метры или вертикальный datum без подтверждения локальной системы.
