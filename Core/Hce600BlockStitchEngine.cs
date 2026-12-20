@@ -341,8 +341,10 @@ namespace ExpertNormCAD.Core
                 }
                 else report.Add("  DSM MOSAIC: нет блоков с подтверждённой локальной геопривязкой; доступны только отдельные локальные preview, они не публикуются как проектная поверхность.");
 
-                await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name, token, report, progress);
+                int mergedSparseBlockCount = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name, token, report, progress);
                 if (stopRequested) break;
+                if (mergedSparseBlockCount > 1)
+                    await BuildGlobalDenseTaskAsync(colmap, openMvsBin, task, taskOut, resultsRoot, token, report, progress);
                 report.Add("");
             }
             if (stopRequested)
@@ -363,7 +365,7 @@ namespace ExpertNormCAD.Core
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
             report.Add("Геопривязка блоков: для блоков с минимум 6 однозначно сопоставленными кадрами с локальными E/N/H и устойчивыми остатками dense PLY преобразуется в систему исходных E/N/H; высота берётся из Elevation в posFile_NE.txt, оценивается по высотной плоскости камеры и проверяется отдельной RMS_H. Для успешного блока сохраняются CSV/JSON QA и dense_georeferenced_ENH.ply. При недостатке связей/плохом остатке исходный PLY сохраняется без преобразования.");
-            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. Плотные PLY-блоки пока остаются отдельными; независимые ImageTask не объединены в одну общую сцену. DSM создаётся из плотного облака и объединяется в пределах ImageTask только при успешной E/N/H-геопривязке. DTM, Ground/AboveGround/Unknown классификация, mesh/texture, ортофото и контуры зданий ещё не реализованы.");
+            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. После успешной sparse-увязки двух и более блоков запускается отдельная глобальная OpenMVS dense reconstruction внутри ImageTask; отдельные PLY блоков сохраняются. Независимые ImageTask не объединены в одну общую сцену. DSM создаётся из плотного облака и объединяется в пределах ImageTask только при успешной E/N/H-геопривязке. DTM, Ground/AboveGround/Unknown классификация, mesh/texture, ортофото и контуры зданий ещё не реализованы.");
             progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
@@ -400,15 +402,84 @@ namespace ExpertNormCAD.Core
             }
         }
 
-        private static async Task MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
+        private static async Task BuildGlobalDenseTaskAsync(string colmap, string openMvsBin,
+            TaskImages task, string taskOutput, string resultsRoot, CancellationToken token,
+            List<string> report, IProgress<string>? progress)
+        {
+            string mergedSparse = Path.Combine(taskOutput, "merged_sparse");
+            string sparseTxt = Path.Combine(taskOutput, "merged_sparse_txt");
+            string denseWorkspace = Path.Combine(taskOutput, "global_dense_workspace");
+            string openMvsOutput = Path.Combine(taskOutput, "global_openmvs");
+            string resultDirectory = Path.Combine(resultsRoot, SafeName(task.Name));
+            try
+            {
+                await WaitForMemoryHeadroomAsync(token, progress);
+                foreach (string directory in new[] { sparseTxt, denseWorkspace, openMvsOutput })
+                    if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+
+                progress?.Report($"Фоновая увязка {task.Name}: подготовка общей sparse-модели...");
+                await Run(colmap, new[] { "model_converter", "--input_path", mergedSparse,
+                    "--output_path", sparseTxt, "--output_type", "TXT" },
+                    taskOutput, token, task.Name, 9999, "global_model_converter");
+
+                progress?.Report($"Фоновая плотная реконструкция {task.Name}: COLMAP undistortion...");
+                await Run(colmap, new[] { "image_undistorter", "--image_path", task.Directory,
+                    "--input_path", mergedSparse, "--output_path", denseWorkspace,
+                    "--output_type", "COLMAP", "--max_image_size", "1600" },
+                    taskOutput, token, task.Name, 9999, "global_image_undistorter");
+
+                progress?.Report($"Фоновая плотная реконструкция {task.Name}: OpenMVS CPU PatchMatch...");
+                var dense = GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(openMvsBin,
+                    denseWorkspace, openMvsOutput, GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                    message => progress?.Report($"OpenMVS / {task.Name}: {message}"),
+                    token, "HCE600-global-" + task.Name);
+                if (!dense.Success || !File.Exists(dense.DensePlyPath))
+                    throw new InvalidDataException("Глобальная плотная реконструкция OpenMVS не дала PLY: " + dense.Message);
+
+                string georeferencedPly = Path.Combine(openMvsOutput, "dense_georeferenced_ENH.ply");
+                var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
+                    Path.Combine(sparseTxt, "images.txt"), task.Images, task.Directory,
+                    dense.DensePlyPath, georeferencedPly,
+                    Path.Combine(openMvsOutput, "HCE600_GEOREFERENCING_REPORT.csv"));
+                string suffix = georeference.Success ? "ENH_local" : "COLMAP_local";
+                string finalPly = Path.Combine(resultDirectory, $"merged_dense_{suffix}.ply");
+                Directory.CreateDirectory(resultDirectory);
+                string sourcePly = georeference.Success ? georeferencedPly : dense.DensePlyPath;
+                File.Move(sourcePly, finalPly, overwrite: true);
+
+                string dsmPath = Path.Combine(resultDirectory,
+                    georeference.Success ? "DSM_ENH_local_GLOBAL.asc" : "DSM_COLMAP_local_GLOBAL.asc");
+                var surface = Hce600SurfaceProductEngine.BuildDsmFromPly(finalPly, dsmPath, 0.5,
+                    message => progress?.Report($"DSM / {task.Name}: {message}"));
+                report.Add($"  GLOBAL DENSE: {dense.Message}");
+                report.Add($"  GLOBAL GEOREFERENCE: {(georeference.Success ? georeference.Message : "не подтверждена; итоговый PLY оставлен в системе COLMAP: " + georeference.Message)}");
+                report.Add($"  GLOBAL DENSE PLY: {finalPly}");
+                report.Add($"  GLOBAL DSM: {surface.Message} Файл: {surface.RasterPath}");
+                SessionBlackBoxLogger.Log("HCE600 / global dense", "Завершена фоновая плотная реконструкция объединённой sparse-модели ImageTask.",
+                    new Dictionary<string, string> { ["Task"] = task.Name, ["RegisteredSparseBlocks"] = "2+",
+                        ["Georeferenced"] = georeference.Success.ToString(), ["DensePly"] = finalPly,
+                        ["DSM"] = surface.RasterPath, ["OpenMVS"] = openMvsOutput,
+                        ["DenseMessage"] = dense.Message, ["GeoreferenceMessage"] = georeference.Message });
+                progress?.Report($"Глобальное плотное облако {task.Name} готово; DSM сохранён. Остальные ImageTask продолжают фоновую очередь.");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                report.Add($"  GLOBAL DENSE WARNING ({task.Name}): {ex.Message}. Отдельные плотные PLY/DSM блоков сохранены.");
+                SessionBlackBoxLogger.LogError("HCE600 / global dense", "Не удалось выполнить глобальную плотную реконструкцию ImageTask; результаты отдельных блоков сохранены.",
+                    ex, new Dictionary<string, string> { ["Task"] = task.Name, ["MergedSparse"] = mergedSparse });
+            }
+        }
+
+        private static async Task<int> MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
             CancellationToken token, List<string> report, IProgress<string>? progress)
         {
             string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
-            if (!Directory.Exists(blocksDirectory)) return;
+            if (!Directory.Exists(blocksDirectory)) return 0;
             var models = Directory.GetDirectories(blocksDirectory)
                 .Where(d => File.Exists(Path.Combine(d, "images.bin")) && File.Exists(Path.Combine(d, "points3D.bin")))
                 .OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList();
-            if (models.Count == 0) return;
+            if (models.Count == 0) return 0;
 
             string merged = Path.Combine(taskOutput, "merged_sparse");
             string? current = null;
@@ -456,6 +527,7 @@ namespace ExpertNormCAD.Core
             SessionBlackBoxLogger.Log("HCE600 / global sparse", "Завершена попытка увязки перекрывающихся COLMAP-блоков внутри ImageTask.",
                 new Dictionary<string, string> { ["Task"] = taskName, ["MergedBlocks"] = mergedCount.ToString(CultureInfo.InvariantCulture),
                     ["UnmergedBlocks"] = unmergedCount.ToString(CultureInfo.InvariantCulture), ["Model"] = merged });
+            return mergedCount;
         }
 
         private static void CopyDirectory(string source, string destination)

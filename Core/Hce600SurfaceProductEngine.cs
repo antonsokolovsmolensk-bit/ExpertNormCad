@@ -69,7 +69,7 @@ public static class Hce600SurfaceProductEngine
         int columns = checked((int)colValue), rows = checked((int)rowValue);
         var raster = new SurfaceRaster(columns, rows, x0, y0, cell);
         int occupied = 0, visited = 0;
-        progress?.Invoke($"DSM: построение верхней поверхности, шаг {cell:G4} м, сетка {columns}×{rows}...");
+        progress?.Invoke($"DSM: построение верхней поверхности, шаг {cell:G4} ед. координат, сетка {columns}×{rows}...");
         VisitVertices(plyPath, (x, y, z) =>
         {
             if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z)) return;
@@ -95,7 +95,7 @@ public static class Hce600SurfaceProductEngine
             sourceVertices = count,
             visitedVertices = visited,
             occupiedCells = occupied,
-            columns, rows, cellSizeMetres = cell,
+            columns, rows, cellSizeCoordinateUnits = cell,
             xllCorner = x0, yllCorner = y0,
             minZ, maxZ,
             noDataValue = raster.NoDataValue,

@@ -40,7 +40,7 @@ public sealed record Hce600CameraCalibration(
                 int split = line.IndexOfAny(new[] { ' ', '\t', '=', ':' });
                 if (split <= 0) continue;
                 string key = new string(line[..split].Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-                string rawValue = line[(split + 1)..].Trim();
+                string rawValue = line[(split + 1)..].Trim().TrimStart('=', ':').Trim();
                 if (double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) &&
                     double.IsFinite(value)) values[key] = value;
             }

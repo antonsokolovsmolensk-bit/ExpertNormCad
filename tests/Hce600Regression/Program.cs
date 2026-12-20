@@ -198,7 +198,7 @@ static void TestHce600CameraCalibration(string root)
 {
     string path = Path.Combine(root, "camera.txt");
     File.WriteAllText(path,
-        "width=1600\nheight=1200\nfx=1565.1\nfy=1565.1\npx=777.3\npy=603.0\n" +
+        "width = 1600\nheight = 1200\nfx = 1565.1\nfy = 1565.1\npx = 777.3\npy = 603.0\n" +
         "k1=-0.0472270\nk2=0.2573310\nk3=-0.4776070\np1=-0.0012720\np2=0.0010820\n",
         new System.Text.UTF8Encoding(false));
     var calibration = Hce600CameraCalibration.Read(path);

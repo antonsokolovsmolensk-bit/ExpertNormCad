@@ -6466,3 +6466,12 @@ HCE600 должен выдавать не просто одну визуальн
 - Добавлена regression на реальную форму параметров HCE600 (1600×1200, px/py, k1/k2/k3/p1/p2) и на обычный OPENCV вариант.
 - Полный HCE600 pipeline остаётся в worker thread; stop-after-current-block теперь volatile для безопасного чтения флага из фоновой очереди.
 - `00_ПРОЧИТАТЬ_СНАЧАЛА.txt` теперь перечисляет как PLY, так и DSM ASC продукты.
+
+
+## 2026-12-20 — HCE600 global dense reconstruction and coordinate-unit safety
+
+- Build 2190 (workflow `50598277157`, commit `f5a361eefb815af45d0867dbdc14c62aa121ac13`) completed successfully: Windows Release build, OpenMVS CPU smoke, COLMAP 4.1.1 CPU smoke, raster guide regression and HCE600 filter/georeference/DSM/camera calibration regression all passed. Artifact `ExpertNormCAD-win-x64-2190`, artifact ID `17353674950`, 125,606,397 bytes, digest `sha256:a6565396150c3f870a8aac05d11300ff939a3dc958ed1fae6159cbb2bf41c0fa`. Updater-visible control prerelease tag `control-50598277157`, name `ExpertNormCAD контрольная сборка — 2190`, prerelease only; no stable release.
+- After successful sparse merging of 2+ overlapping blocks inside one ImageTask, a background global dense stage is added: COLMAP `model_converter` → `image_undistorter` (max image size 1600) → OpenMVS CPU PatchMatch → local E/N/H georeference QA → one merged dense PLY and global DSM. It waits for the existing memory headroom gate, uses existing CPU process limits, and failure leaves all per-block PLY/DSM products intact.
+- The global stage runs only inside a single ImageTask; no independent tasks are merged. It uses only merged sparse blocks with common registered images. If model_merger cannot align the blocks, the stage is skipped and individual results remain.
+- DSM grid spacing is expressed in coordinate units, not labelled metres: the local E/N/H units and vertical datum are not asserted by the available source evidence. DSM remains the upper observed surface; DTM is not inferred.
+- Camera parser accepts whitespace around `=`/colon delimiters in camera.txt and keeps FULL_OPENCV k3-k6 mapping.
