@@ -17,6 +17,7 @@ try
 {
     TestPhotoFilter(root);
     TestGeoreference(root);
+    TestLocalCoordinatesIndex(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
 }
@@ -107,6 +108,29 @@ static void TestGeoreference(string root)
         "PLY vertices were not transformed into the expected local EN range.");
 }
 
+
+static void TestLocalCoordinatesIndex(string root)
+{
+    string task = Path.Combine(root, "local-coordinates");
+    Directory.CreateDirectory(task);
+    string[] names = { "frame-a.jpg", "frame-b.jpg" };
+    foreach (string name in names) File.WriteAllBytes(Path.Combine(task, name), new byte[] { 1, 2, 3 });
+    File.WriteAllText(Path.Combine(task, "posFile_NE.txt"),
+        "ImgName,Easting,Northing,Elevation,Roll,Pitch,Yaw\\n" +
+        "frame-a.jpg,140123.25,357456.50,82.375,0,0,0\\n" +
+        "frame-b.jpg,140124.25,357457.50,82.625,0,0,0\\n" +
+        "missing.jpg,140125,357458,82.875,0,0,0\\n");
+    string output = Path.Combine(root, "local-coordinates.csv");
+    var result = Hce600LocalNeIndex.Build(task,
+        names.Select(name => Path.Combine(task, name)), output);
+    Require(result.ImagesMatched == 2 && result.ImagesMissing == 1 && result.ImagesAmbiguous == 0,
+        "Local E/N/H frame-to-pose matching counts are incorrect.");
+    string csv = File.ReadAllText(output);
+    Require(csv.Contains("Elevation_local_source") &&
+            csv.Contains("140123.25") && csv.Contains("357456.5") && csv.Contains("82.375") &&
+            csv.Contains("140124.25") && csv.Contains("82.625"),
+        "Local E/N/H values were not preserved in the frame-coordinate export.");
+}
 
 static void TestHce600StereoIntersection(string root)
 {
