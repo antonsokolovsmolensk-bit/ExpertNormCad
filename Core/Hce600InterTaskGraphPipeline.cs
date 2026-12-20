@@ -29,6 +29,9 @@ public static class Hce600InterTaskGraphPipeline
 
     private sealed record PairGeometry(string TaskA, string TaskB, string ImageA, string ImageB,
         int CandidateMatches, int VerifiedInliers, double? MedianSampsonErrorPx, int Config);
+    private sealed record MediaSpatialQaItem(string Image, string VirtualImage, string Status,
+        int CandidatePairs, int VerifiedImagePairs, int DistinctImageTaskFrames,
+        int VerifiedInliers, double InlierRatio, double? MedianSampsonResidualPx, string Reason);
 
     private sealed class EdgeAccumulator
     {
@@ -263,6 +266,7 @@ public static class Hce600InterTaskGraphPipeline
                         !a.TaskB.Equals("media", StringComparison.OrdinalIgnoreCase)).ToArray();
 
         var mediaQa = BuildMediaSpatialQa(sortedTasks, candidates.Pairs, pairGeometries);
+        WriteMediaSpatialQa(workspace, mediaQa);
         var evidence = accumulators.Select(a =>
         {
             double ratio = a.CandidateMatches <= 0 ? 0 : (double)a.VerifiedInliers / a.CandidateMatches;
@@ -289,7 +293,8 @@ public static class Hce600InterTaskGraphPipeline
         WriteComponentsCsv(componentsCsv, graph);
         string summaryJson = Path.Combine(workspace, "HCE600_INTER_TASK_GRAPH_QA.json");
         var componentSizes = graph.Components.Select(c => c.Tasks.Count).Concat(graph.IsolatedTasks.Select(_ => 1)).ToArray();
-        bool allTasksInOneComponent = sortedTasks.Length == 26 &&
+        int imageTaskCount = sortedTasks.Count(t => !t.IsMedia);
+        bool allTasksInOneComponent = imageTaskCount == 26 &&
             graph.Components.Count == 1 && graph.Components[0].Tasks.Count == 26 &&
             graph.IsolatedTasks.Count == 0;
         var perTaskQa = taskWorkspaces.Select(task => new
@@ -355,7 +360,7 @@ public static class Hce600InterTaskGraphPipeline
         string message = $"tasks={sortedTasks.Length}/26; images={copiedImages}; candidates={pairLines.Count}; " +
             $"verified image pairs={verifiedImagePairs}; accepted task edges={graph.Edges.Count(e => e.Accepted)}; " +
             $"components={graph.Components.Count}; isolated tasks={graph.IsolatedTasks.Count}.";
-        return new RunResult(status, workspace, sortedTasks.Length, copiedImages, pairLines.Count,
+        return new RunResult(status, workspace, imageTaskCount, copiedImages, pairLines.Count,
             verifiedImagePairs, graph.Edges.Count(e => e.Accepted), graph.Components.Count,
             graph.IsolatedTasks.Count, summaryJson, edgesCsv, componentsCsv, message);
     }
@@ -398,13 +403,13 @@ public static class Hce600InterTaskGraphPipeline
         transaction.Commit();
     }
 
-    private static object BuildMediaSpatialQa(IReadOnlyList<TaskInput> tasks,
+    private static List<MediaSpatialQaItem> BuildMediaSpatialQa(IReadOnlyList<TaskInput> tasks,
         IReadOnlyList<Hce600TaskPairCandidateBuilder.CandidatePair> candidates,
         IReadOnlyList<PairGeometry> geometries)
     {
         var media = tasks.FirstOrDefault(t => t.IsMedia);
-        if (media == null) return new { status = "NO_MEDIA", items = Array.Empty<object>() };
-        var rows = new List<object>();
+        if (media == null) return new List<MediaSpatialQaItem>();
+        var rows = new List<MediaSpatialQaItem>();
         foreach (string image in media.Images)
         {
             string relative = Path.GetRelativePath(media.Directory, image);
@@ -436,18 +441,49 @@ public static class Hce600InterTaskGraphPipeline
                 : candidateCount == 0 ? "No cross-type candidate; metadata alone is not spatial proof."
                 : related.Length == 0 ? "No RANSAC-verified two-view geometry for this Media frame."
                 : "Some geometric support exists, but independent pair/inlier/residual thresholds were not met.";
-            rows.Add(new { image = relative, virtualImage = virtualName, status = state,
-                candidatePairs = candidateCount, verifiedImagePairs = related.Length,
-                distinctImageTaskFrames = distinctTaskFrames, verifiedInliers = inliers,
-                inlierRatio = ratio, medianSampsonResidualPx = double.IsFinite(median) ? median : (double?)null,
-                reason });
+            rows.Add(new MediaSpatialQaItem(relative, virtualName, state, candidateCount,
+                related.Length, distinctTaskFrames, inliers, ratio,
+                double.IsFinite(median) ? median : (double?)null, reason));
         }
-        return new { status = "COMPLETED", namespaceName = "media/<relative-path>",
-            cameraPolicy = "one independent COLMAP camera_id per Media frame; never shared with task_XX cameras",
+        return rows;
+    }
+
+    private static void WriteMediaSpatialQa(string workspace, IReadOnlyList<MediaSpatialQaItem> items)
+    {
+        var csv = new StringBuilder("Image,VirtualImage,Status,CandidatePairs,VerifiedImagePairs,DistinctImageTaskFrames,VerifiedInliers,InlierRatio,MedianSampsonResidual_px,Reason\n");
+        foreach (var item in items)
+            csv.AppendLine(string.Join(",", new[] { Q(item.Image), Q(item.VirtualImage), Q(item.Status),
+                item.CandidatePairs.ToString(CultureInfo.InvariantCulture),
+                item.VerifiedImagePairs.ToString(CultureInfo.InvariantCulture),
+                item.DistinctImageTaskFrames.ToString(CultureInfo.InvariantCulture),
+                item.VerifiedInliers.ToString(CultureInfo.InvariantCulture),
+                item.InlierRatio.ToString("R", CultureInfo.InvariantCulture),
+                item.MedianSampsonResidualPx?.ToString("R", CultureInfo.InvariantCulture) ?? "",
+                Q(item.Reason) }));
+        File.WriteAllText(Path.Combine(workspace, "HCE600_MEDIA_SPATIAL_QA.csv"),
+            csv.ToString(), new UTF8Encoding(true));
+        var json = new
+        {
+            schema = "HCE600_MEDIA_SPATIAL_QA_V1",
+            generatedUtc = DateTime.UtcNow,
+            namespaceName = "media/<relative-path>",
+            cameraPolicy = "one independent COLMAP camera_id per Media frame; no camera IDs shared with task_XX",
             sourceImagesModified = false,
+            geometricVerification = "COLMAP matches_importer --match_type pairs; two-view RANSAC; Sampson residual from verified F-matrix inliers",
             thresholds = new { minimumVerifiedImagePairs = 2, minimumDistinctImageTaskFrames = 2,
                 minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonResidualPx = 2.0 },
-            items = rows };
+            statusCounts = new
+            {
+                spatiallyVerified = items.Count(x => x.Status == "SPATIALLY_VERIFIED"),
+                rejected = items.Count(x => x.Status == "REJECTED"),
+                ambiguous = items.Count(x => x.Status == "AMBIGUOUS"),
+                metadataOnly = items.Count(x => x.Status == "METADATA_ONLY")
+            },
+            items
+        };
+        File.WriteAllText(Path.Combine(workspace, "HCE600_MEDIA_SPATIAL_QA.json"),
+            JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }),
+            new UTF8Encoding(false));
     }
 
     private static List<PairGeometry> ReadVerifiedPairGeometry(string databasePath,
