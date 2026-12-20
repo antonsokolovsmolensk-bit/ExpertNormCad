@@ -472,13 +472,16 @@ namespace ExpertNormCAD.Core
                     }
                     blockTimer.Stop();
                     SessionBlackBoxLogger.Log("HCE600 / блок", "Завершён цикл обработки блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Успешно_готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = blockTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Новых_в_сессии"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture) });
-                    double percent = plannedBlocks == 0 ? 100.0 : completed * 100.0 / plannedBlocks;
+                    int processedBlocks = completed + failedBlocks;
+                    double percent = plannedBlocks == 0 ? 100.0 : processedBlocks * 100.0 / plannedBlocks;
                     string etaText = newlyCompleted > 0
                         ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0,
-                            totalTimer.Elapsed.TotalSeconds / newlyCompleted * (plannedBlocks - completed))))
-                        : "уточняется после первого успешно завершённого блока";
-                    report.Add($"  Время блока: {FormatDuration(blockTimer.Elapsed)}; готово: {completed}/{plannedBlocks} ({percent:F1}%); предварительный остаток: {etaText}.");
-                    progress?.Report($"Готово блоков: {completed}/{plannedBlocks} ({percent:F1}%). Последний блок: {FormatDuration(blockTimer.Elapsed)}; осталось примерно {etaText}. Оценка пересчитывается по фактической скорости.");
+                            totalTimer.Elapsed.TotalSeconds / newlyCompleted * (plannedBlocks - processedBlocks))))
+                        : failedBlocks > 0
+                            ? "ожидается первый успешно завершённый блок для оценки"
+                            : "уточняется после первого успешно завершённого блока";
+                    report.Add($"  Время блока: {FormatDuration(blockTimer.Elapsed)}; обработано: {processedBlocks}/{plannedBlocks} (успешно {completed}, ошибок {failedBlocks}; {percent:F1}%); предварительный остаток: {etaText}.");
+                    progress?.Report($"Обработано блоков: {processedBlocks}/{plannedBlocks} (успешно {completed}, ошибок {failedBlocks}; {percent:F1}%). Последний блок: {FormatDuration(blockTimer.Elapsed)}; осталось примерно {etaText}. Оценка пересчитывается по фактической скорости.");
                     if (stopAfterCurrentBlock?.Invoke() == true)
                     {
                         stopRequested = true;
