@@ -55,8 +55,9 @@ public static class Hce600SurfaceProductEngine
         {
             x0 = Math.Floor(minX / cell) * cell;
             y0 = Math.Floor(minY / cell) * cell;
-            colValue = Math.Max(1, Math.Ceiling((maxX - x0) / cell));
-            rowValue = Math.Max(1, Math.Ceiling((maxY - y0) / cell));
+            // Include points that fall exactly on the upper grid boundary.
+            colValue = Math.Max(1, Math.Floor((maxX - x0) / cell) + 1);
+            rowValue = Math.Max(1, Math.Floor((maxY - y0) / cell) + 1);
             double cells = colValue * rowValue;
             if (double.IsFinite(cells) && cells <= MaximumCells) break;
             double next = cell * Math.Sqrt(cells / MaximumCells) * 1.01;
@@ -170,7 +171,8 @@ public static class Hce600SurfaceProductEngine
     }
 
     private sealed record PlyHeader(string Format, int VertexCount, int RecordSize,
-        int XOffset, string XType, int YOffset, string YType, int ZOffset, string ZType);
+        int XOffset, string XType, int YOffset, string YType, int ZOffset, string ZType,
+        int XIndex, int YIndex, int ZIndex);
 
     private static void VisitVertices(string path, Action<double, double, double> visitor)
     {
@@ -185,9 +187,9 @@ public static class Hce600SurfaceProductEngine
                 string? line = reader.ReadLine();
                 if (line == null) throw new InvalidDataException("PLY ASCII vertex section is truncated.");
                 string[] p = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length <= Math.Max(header.XOffset, Math.Max(header.YOffset, header.ZOffset)))
+                if (p.Length <= Math.Max(header.XIndex, Math.Max(header.YIndex, header.ZIndex)))
                     throw new InvalidDataException("PLY ASCII vertex row has too few properties.");
-                visitor(Parse(p[header.XOffset]), Parse(p[header.YOffset]), Parse(p[header.ZOffset]));
+                visitor(Parse(p[header.XIndex]), Parse(p[header.YIndex]), Parse(p[header.ZIndex]));
             }
             return;
         }
@@ -221,6 +223,7 @@ public static class Hce600SurfaceProductEngine
         string header = Encoding.ASCII.GetString(buffer.ToArray());
         string format = "";
         int vertexCount = -1, propertyIndex = 0, x = -1, y = -1, z = -1, recordSize = 0;
+        int xIndex = -1, yIndex = -1, zIndex = -1;
         string xt = "", yt = "", zt = "";
         bool inVertex = false, vertexSeen = false;
         foreach (string raw in header.Split('\n'))
@@ -245,9 +248,9 @@ public static class Hce600SurfaceProductEngine
                 if (p.Length != 3 || p[1] == "list")
                     throw new InvalidDataException("List properties in PLY vertex records are unsupported.");
                 int size = TypeSize(p[1]);
-                if (p[2] == "x") { x = recordSize; xt = p[1]; }
-                if (p[2] == "y") { y = recordSize; yt = p[1]; }
-                if (p[2] == "z") { z = recordSize; zt = p[1]; }
+                if (p[2] == "x") { x = recordSize; xIndex = propertyIndex; xt = p[1]; }
+                if (p[2] == "y") { y = recordSize; yIndex = propertyIndex; yt = p[1]; }
+                if (p[2] == "z") { z = recordSize; zIndex = propertyIndex; zt = p[1]; }
                 recordSize += size;
                 propertyIndex++;
             }
@@ -258,7 +261,7 @@ public static class Hce600SurfaceProductEngine
             throw new InvalidDataException("Supported PLY formats: ascii and binary_little_endian.");
         if (!IsFloat(xt) || !IsFloat(yt) || !IsFloat(zt))
             throw new InvalidDataException("PLY x/y/z properties must be float or double.");
-        return new PlyHeader(format, vertexCount, recordSize, x, xt, y, yt, z, zt);
+        return new PlyHeader(format, vertexCount, recordSize, x, xt, y, yt, z, zt, xIndex, yIndex, zIndex);
     }
 
     private static AsciiHeader ReadAsciiHeader(string path)

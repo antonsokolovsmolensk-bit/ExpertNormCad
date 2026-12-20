@@ -6448,3 +6448,11 @@ HCE600 должен выдавать не просто одну визуальн
 - `Core/Hce600BlockStitchEngine.cs` — ранняя генерация block DSM, mosaic по ImageTask и указатель последнего HCE600 run.
 - `tests/Hce600Regression/Program.cs` — ASCII/binary DSM + mosaic regression.
 - `Engines/DiagnosticsUploaderEngine.cs` — расширенный сбор HCE600-артефактов и process logs.
+
+
+### Исправление DSM regression и полное отделение HCE600 расчётов от WPF dispatcher
+- Windows build 2188 успешно скомпилировался, но новая HCE600 regression выявила ошибку: в ASCII PLY парсер использовал byte offsets вместо индексов свойств. Исправлено: заголовок теперь отдельно хранит property indices для ASCII и byte offsets для binary little-endian.
+- Исправлен расчёт размера сетки DSM для точек, лежащих точно на максимальной границе: верхняя строка/колонка теперь включается в extent.
+- Добавлен отдельный synthetic regression на точку, совпадающую с верхней границей raster grid.
+- В `FieldProcessingWindow.xaml.cs` оба запуска HCE600 (один блок и полная очередь) теперь выполняются через `Task.Run` с сохранением UI-thread progress callback. Это важно, потому что внутри async-конвейера есть синхронные этапы чтения sidecar, фильтрации, геопривязки и растеризации; ранее часть этих этапов могла исполняться на WPF dispatcher и подвешивать интерфейс. Теперь они исполняются в фоне, пользователь может работать в других вкладках; тяжёлые COLMAP/OpenMVS дочерние процессы остаются под существующим ресурсным супервизором.
+- CI run 2188: Release build успешен; regression поверхности выявила ASCII property-index дефект, поэтому публикация пропущена. Исправления ждут нового полного CI.

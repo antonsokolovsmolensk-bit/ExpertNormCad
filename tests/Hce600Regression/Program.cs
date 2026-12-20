@@ -207,6 +207,16 @@ static void TestHce600DsmSurface(string root)
     var asciiRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(asciiDsm);
     Require(Math.Abs(asciiRaster.Values[2, 0] - 12.0) < 1e-6,
         "DSM must preserve the highest observed Z in a cell.");
+
+    string boundaryPly = Path.Combine(root, "surface-boundary.ply");
+    File.WriteAllText(boundaryPly,
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n" +
+        "0.1 0.1 2\n1.0 0.1 14\n0.1 1.0 3\n", new System.Text.UTF8Encoding(false));
+    var boundary = Hce600SurfaceProductEngine.BuildDsmFromPly(boundaryPly, Path.Combine(root, "surface-boundary.asc"), 0.5);
+    var boundaryRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(boundary.RasterPath);
+    Require(boundary.Columns == 3 && boundary.Rows == 3 &&
+            Math.Abs(boundaryRaster.Values[2, 2] - 14.0) < 1e-6,
+        "DSM must include points exactly on the maximum grid boundary.");
     Require(File.Exists(ascii.MetadataPath) &&
             File.ReadAllText(ascii.MetadataPath).Contains("NOT_CREATED"),
         "DSM metadata must explicitly state that DTM was not inferred.");
