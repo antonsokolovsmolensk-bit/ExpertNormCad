@@ -24,12 +24,12 @@ public static class Hce600TaskLinkGraph
 
     public static Result Resolve(IEnumerable<string> taskNames, IEnumerable<EdgeEvidence> evidence,
         int minimumInliers = 30, double minimumInlierRatio = 0.25,
-        double maximumMedianReprojectionErrorPx = 2.0)
+        double maximumMedianGeometricResidualPx = 2.0)
     {
         if (taskNames == null) throw new ArgumentNullException(nameof(taskNames));
         if (evidence == null) throw new ArgumentNullException(nameof(evidence));
         if (minimumInliers < 1 || minimumInlierRatio <= 0 || minimumInlierRatio > 1 ||
-            maximumMedianReprojectionErrorPx <= 0) throw new ArgumentOutOfRangeException(nameof(minimumInliers));
+            maximumMedianGeometricResidualPx <= 0) throw new ArgumentOutOfRangeException(nameof(minimumInliers));
 
         var tasks = taskNames.Where(x => !string.IsNullOrWhiteSpace(x))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -53,8 +53,8 @@ public static class Hce600TaskLinkGraph
             else if (!double.IsFinite(edge.InlierRatio) || edge.InlierRatio < minimumInlierRatio)
                 reason = $"Недостаточная доля inliers: {edge.InlierRatio:R}.";
             else if (!double.IsFinite(edge.MedianGeometricResidualPx) ||
-                     edge.MedianReprojectionErrorPx > maximumMedianReprojectionErrorPx)
-                reason = $"Слишком большая медианный геометрический остаток (Sampson): {edge.MedianReprojectionErrorPx:R} px.";
+                     edge.MedianGeometricResidualPx > maximumMedianGeometricResidualPx)
+                reason = $"Слишком большой медианный геометрический остаток (Sampson): {edge.MedianGeometricResidualPx:R} px.";
             else
             {
                 accepted = true;
