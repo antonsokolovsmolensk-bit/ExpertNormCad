@@ -1,0 +1,566 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
+
+namespace ExpertNormCAD.Core;
+
+/// <summary>
+/// Builds a single task-prefixed COLMAP workspace, extracts per-task calibrated features,
+/// merges the feature databases, runs custom-pair matching with COLMAP geometric verification,
+/// and resolves task-level graph edges from measured two-view geometry.
+/// </summary>
+public static class Hce600InterTaskGraphPipeline
+{
+    public sealed record TaskInput(string Name, string Directory, IReadOnlyList<string> Images,
+        string BaseId, string CoordinateShiftId);
+
+    private sealed record TaskWorkspace(string TaskName, string TaskId, string ImageList,
+        string DatabasePath, int ImageCount, bool CalibrationUsable, bool SingleCameraPerFolder,
+        string CalibrationFingerprint, string CalibrationMessage);
+
+    private sealed record PairGeometry(string TaskA, string TaskB, string ImageA, string ImageB,
+        int CandidateMatches, int VerifiedInliers, double? MedianSampsonErrorPx, int Config);
+
+    private sealed class EdgeAccumulator
+    {
+        public string TaskA = "";
+        public string TaskB = "";
+        public long CandidateMatches;
+        public long VerifiedInliers;
+        public int VerifiedImagePairs;
+        public readonly List<double> Residuals = new();
+        public readonly List<string> PairNames = new();
+    }
+
+    public sealed record RunResult(string Status, string Workspace, int TaskCount,
+        int ImageCount, int CandidatePairs, int VerifiedImagePairs, int AcceptedEdges,
+        int Components, int IsolatedTasks, string SummaryJson, string EdgesCsv,
+        string ComponentsCsv, string Message);
+
+    public static async Task<RunResult> RunAsync(string colmap, string resultsRoot,
+        IReadOnlyList<TaskInput> tasks,
+        IReadOnlyList<Hce600TaskPairCandidateBuilder.ImagePosition> positions,
+        int maxFeatures, int threads, CancellationToken token,
+        IProgress<string>? progress = null)
+    {
+        string workspace = Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH");
+        string imagesRoot = Path.Combine(workspace, "images");
+        string masksRoot = Path.Combine(workspace, "masks");
+        string taskDbRoot = Path.Combine(workspace, "task-databases");
+        string logsRoot = Path.Combine(workspace, "logs");
+        Directory.CreateDirectory(imagesRoot);
+        Directory.CreateDirectory(masksRoot);
+        Directory.CreateDirectory(taskDbRoot);
+        Directory.CreateDirectory(logsRoot);
+
+        var sortedTasks = tasks.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        var taskIds = sortedTasks.Select((t, i) => (t.Name, Id: $"task_{i + 1:D2}"))
+            .ToDictionary(x => x.Name, x => x.Id, StringComparer.OrdinalIgnoreCase);
+        var positionRows = positions.Select(p => p with
+        {
+            TaskId = taskIds.TryGetValue(p.TaskId, out var id) ? id : p.TaskId
+        }).ToArray();
+        var candidates = Hce600TaskPairCandidateBuilder.Build(positionRows,
+            wgs84RadiusMeters: 30, localRadiusMeters: 20, maxNeighborsPerImage: 8);
+
+        var taskWorkspaces = new List<TaskWorkspace>();
+        var sourceToVirtual = new Dictionary<(string Task, string Relative), string>();
+        int copiedImages = 0;
+        foreach (var task in sortedTasks)
+        {
+            token.ThrowIfCancellationRequested();
+            string taskId = taskIds[task.Name];
+            string taskImageRoot = Path.Combine(imagesRoot, taskId);
+            string taskMaskRoot = Path.Combine(masksRoot, taskId);
+            Directory.CreateDirectory(taskImageRoot);
+            Directory.CreateDirectory(taskMaskRoot);
+            var imageList = new List<string>();
+            foreach (string sourceImage in task.Images.Where(File.Exists))
+            {
+                string relative = Path.GetRelativePath(task.Directory, sourceImage);
+                string virtualRelative = SafeRelativePath(relative);
+                string destination = Path.Combine(taskImageRoot, virtualRelative);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                if (!File.Exists(destination))
+                    File.Copy(sourceImage, destination, overwrite: false);
+                string virtualName = taskId + "/" + virtualRelative.Replace('\\', '/');
+                imageList.Add(virtualName);
+                sourceToVirtual[(task.Name, relative)] = virtualName;
+                copiedImages++;
+            }
+
+            string listPath = Path.Combine(workspace, taskId + "-images.txt");
+            File.WriteAllLines(listPath, imageList, new UTF8Encoding(false));
+            var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
+            string calibrationPath = Path.Combine(task.Directory, "camera.txt");
+            string fingerprint = File.Exists(calibrationPath)
+                ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(calibrationPath))).ToLowerInvariant()
+                : "";
+            bool oneCamera = calibration.IsUsable && HasSingleExifCameraAndDimensions(task.Images,
+                calibration.Width, calibration.Height);
+            string taskDb = Path.Combine(taskDbRoot, taskId + ".db");
+            taskWorkspaces.Add(new TaskWorkspace(task.Name, taskId, listPath, taskDb,
+                imageList.Count, calibration.IsUsable, oneCamera, fingerprint, calibration.Message));
+            WriteTaskManifest(workspace, task, taskId, imageList.Count, calibration.IsUsable,
+                oneCamera, fingerprint, calibration.Message);
+        }
+
+        string pairsPath = Path.Combine(workspace, "pairs.txt");
+        var pairLines = new List<string>();
+        foreach (var pair in candidates.Pairs)
+        {
+            if (!sourceToVirtual.TryGetValue((pair.TaskA, pair.ImageA), out string? a) ||
+                !sourceToVirtual.TryGetValue((pair.TaskB, pair.ImageB), out string? b))
+                continue;
+            if (!a.Equals(b, StringComparison.Ordinal))
+                pairLines.Add(a + " " + b);
+        }
+        pairLines = pairLines.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        File.WriteAllLines(pairsPath, pairLines, new UTF8Encoding(false));
+
+        string candidateCsv = Path.Combine(workspace, "HCE600_INTER_TASK_CANDIDATE_PAIRS.csv");
+        WriteCandidateCsv(candidateCsv, candidates.Pairs, sourceToVirtual);
+        string commonDb = Path.Combine(workspace, "database.db");
+        string featureLog = Path.Combine(logsRoot, "feature-extraction.log");
+        string mergeLog = Path.Combine(logsRoot, "database-merge.log");
+        string matchLog = Path.Combine(logsRoot, "matches-importer.log");
+
+        var taskFeatureStatus = new List<object>();
+        bool anyFeatureDatabase = false;
+        foreach (var task in taskWorkspaces)
+        {
+            token.ThrowIfCancellationRequested();
+            if (task.ImageCount == 0) continue;
+            var args = new List<string>
+            {
+                "feature_extractor", "--database_path", task.DatabasePath,
+                "--image_path", imagesRoot, "--image_list_path", task.ImageList,
+                "--FeatureExtraction.use_gpu", "0",
+                "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                "--FeatureExtraction.max_image_size", "2400",
+                "--SiftExtraction.max_num_features", Math.Clamp(maxFeatures, 500, 50000).ToString(CultureInfo.InvariantCulture)
+            };
+            var calibration = Hce600CameraCalibration.Read(Path.Combine(
+                sortedTasks.First(t => t.Name.Equals(task.TaskName, StringComparison.OrdinalIgnoreCase)).Directory,
+                "camera.txt"));
+            if (task.SingleCameraPerFolder)
+                args.AddRange(new[] { "--ImageReader.single_camera_per_folder", "1" });
+            if (calibration.IsUsable)
+                args.AddRange(new[] { "--ImageReader.camera_model", calibration.ColmapCameraModel,
+                    "--ImageReader.camera_params", calibration.ToColmapParameters() });
+
+            progress?.Report($"Межзадачный граф: признаки {task.TaskId} ({task.ImageCount:N0} кадров), одна база для объединения.");
+            await RunColmap(colmap, args, workspace, featureLog, token).ConfigureAwait(false);
+            if (!File.Exists(task.DatabasePath))
+                throw new InvalidDataException($"COLMAP не создал базу признаков для {task.TaskId}.");
+            if (!anyFeatureDatabase)
+            {
+                File.Copy(task.DatabasePath, commonDb, overwrite: true);
+                anyFeatureDatabase = true;
+            }
+            else
+            {
+                string merged = Path.Combine(workspace, "database-merged.db");
+                if (File.Exists(merged)) File.Delete(merged);
+                await RunColmap(colmap, new[]
+                {
+                    "database_merger", "--input_path1", commonDb,
+                    "--input_path2", task.DatabasePath, "--output_path", merged
+                }, workspace, mergeLog, token).ConfigureAwait(false);
+                if (!File.Exists(merged))
+                    throw new InvalidDataException("COLMAP database_merger не создал объединённую базу.");
+                File.Delete(commonDb);
+                File.Move(merged, commonDb);
+            }
+            taskFeatureStatus.Add(new
+            {
+                task.TaskName, task.TaskId, task.ImageCount,
+                task.CalibrationUsable, task.SingleCameraPerFolder,
+                task.CalibrationFingerprint, featureExtraction = "SUCCESS"
+            });
+        }
+
+        if (!anyFeatureDatabase)
+            return WriteBlockedResult(workspace, sortedTasks.Length, copiedImages, pairLines.Count,
+                candidates, taskFeatureStatus, "Нет ImageTask с доступными изображениями для feature extraction.");
+
+        int verifiedImagePairs = 0;
+        List<PairGeometry> pairGeometries = new();
+        if (pairLines.Count > 0)
+        {
+            progress?.Report($"Межзадачный граф: COLMAP matches_importer — {pairLines.Count:N0} пар; geometric verification включена.");
+            await RunColmap(colmap, new[]
+            {
+                "matches_importer", "--database_path", commonDb,
+                "--match_list_path", pairsPath, "--match_type", "pairs",
+                "--FeatureMatching.use_gpu", "0",
+                "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
+            }, workspace, matchLog, token).ConfigureAwait(false);
+            pairGeometries = ReadVerifiedPairGeometry(commonDb, taskIds);
+            verifiedImagePairs = pairGeometries.Count;
+        }
+
+        var accumulators = pairGeometries.GroupBy(p => (p.TaskA, p.TaskB))
+            .Select(g =>
+            {
+                var a = new EdgeAccumulator { TaskA = g.Key.TaskA, TaskB = g.Key.TaskB };
+                foreach (var p in g)
+                {
+                    a.CandidateMatches += p.CandidateMatches;
+                    a.VerifiedInliers += p.VerifiedInliers;
+                    a.VerifiedImagePairs++;
+                    if (p.MedianSampsonErrorPx.HasValue) a.Residuals.Add(p.MedianSampsonErrorPx.Value);
+                    a.PairNames.Add(p.ImageA + " <-> " + p.ImageB);
+                }
+                return a;
+            }).ToArray();
+
+        var evidence = accumulators.Select(a =>
+        {
+            double ratio = a.CandidateMatches <= 0 ? 0 : (double)a.VerifiedInliers / a.CandidateMatches;
+            double median = Median(a.Residuals);
+            bool geometric = a.VerifiedImagePairs >= 2 && a.Residuals.Count > 0 &&
+                double.IsFinite(median) && a.VerifiedInliers > 0;
+            return new Hce600TaskLinkGraph.EdgeEvidence(
+                a.TaskA, a.TaskB, (int)Math.Min(int.MaxValue, a.CandidateMatches),
+                (int)Math.Min(int.MaxValue, a.VerifiedInliers), ratio, median,
+                geometric, false, false,
+                $"COLMAP_4.1.1_matches_importer_pairs; verified_image_pairs={a.VerifiedImagePairs}");
+        }).ToArray();
+
+        var taskIdsOnly = taskIds.Values.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var graph = Hce600TaskLinkGraph.Resolve(taskIdsOnly, evidence,
+            minimumInliers: 30, minimumInlierRatio: 0.25,
+            maximumMedianReprojectionErrorPx: 2.0);
+
+        string edgesCsv = Path.Combine(workspace, "HCE600_INTER_TASK_VERIFIED_EDGES.csv");
+        WriteEdgesCsv(edgesCsv, graph.Edges, accumulators);
+        string componentsCsv = Path.Combine(workspace, "HCE600_INTER_TASK_COMPONENTS.csv");
+        WriteComponentsCsv(componentsCsv, graph);
+        string summaryJson = Path.Combine(workspace, "HCE600_INTER_TASK_GRAPH_QA.json");
+        var componentSizes = graph.Components.Select(c => c.Tasks.Count).Concat(graph.IsolatedTasks.Select(_ => 1)).ToArray();
+        var summary = new
+        {
+            status = graph.Components.Count > 0 && graph.IsolatedTasks.Count == 0 ? "CONNECTED" :
+                graph.Components.Count > 0 ? "PARTIAL" : "DISCONNECTED",
+            generatedUtc = DateTime.UtcNow,
+            expectedTaskCount = 26,
+            discoveredTaskCount = sortedTasks.Length,
+            taskCountMatchesExpected = sortedTasks.Length == 26,
+            imageCount = copiedImages,
+            candidateImagePairs = pairLines.Count,
+            verifiedImagePairs,
+            taskEdges = graph.Edges.Count,
+            acceptedTaskEdges = graph.Edges.Count(e => e.Accepted),
+            rejectedTaskEdges = graph.Edges.Count(e => !e.Accepted),
+            connectedComponents = graph.Components,
+            isolatedTasks = graph.IsolatedTasks,
+            largestComponentTasks = componentSizes.Length == 0 ? 0 : componentSizes.Max(),
+            largestComponentRatio = componentSizes.Length == 0 ? 0 : (double)componentSizes.Max() / Math.Max(1, sortedTasks.Length),
+            taskFeatureStatus,
+            coordinateEvidenceIsCandidateOnly = true,
+            geometricVerification = "COLMAP matches_importer --match_type pairs; COLMAP two-view geometric verification (RANSAC)",
+            medianResidualMetric = "Sampson error from COLMAP fundamental matrix and verified inlier keypoint coordinates; px",
+            thresholds = new { minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonErrorPx = 2.0 },
+            sourceImagesModified = false,
+            commonDatabase = commonDb,
+            candidatePairsFile = pairsPath,
+            verifiedEdgesFile = edgesCsv,
+            componentsFile = componentsCsv
+        };
+        File.WriteAllText(summaryJson, JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }),
+            new UTF8Encoding(false));
+
+        string status = graph.Edges.Any(e => e.Accepted) ? "GEOMETRIC_GRAPH_BUILT" : "NO_ACCEPTED_INTER_TASK_EDGES";
+        string message = $"tasks={sortedTasks.Length}/26; images={copiedImages}; candidates={pairLines.Count}; " +
+            $"verified image pairs={verifiedImagePairs}; accepted task edges={graph.Edges.Count(e => e.Accepted)}; " +
+            $"components={graph.Components.Count}; isolated tasks={graph.IsolatedTasks.Count}.";
+        return new RunResult(status, workspace, sortedTasks.Length, copiedImages, pairLines.Count,
+            verifiedImagePairs, graph.Edges.Count(e => e.Accepted), graph.Components.Count,
+            graph.IsolatedTasks.Count, summaryJson, edgesCsv, componentsCsv, message);
+    }
+
+    private static List<PairGeometry> ReadVerifiedPairGeometry(string databasePath,
+        IReadOnlyDictionary<string, string> taskIds)
+    {
+        var result = new List<PairGeometry>();
+        var imageNames = new Dictionary<long, string>();
+        var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>();
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private
+        }.ToString();
+        using var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT image_id, name FROM images";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) imageNames[reader.GetInt64(0)] = reader.GetString(1);
+        }
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT image_id, rows, cols, data FROM keypoints";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                keypoints[reader.GetInt64(0)] = (reader.GetInt32(1), reader.GetInt32(2), (byte[])reader[3]);
+        }
+
+        var candidateCounts = new Dictionary<long, int>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT pair_id, rows FROM matches";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) candidateCounts[reader.GetInt64(0)] = reader.GetInt32(1);
+        }
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT pair_id, rows, cols, data, config, F FROM two_view_geometries WHERE rows > 0 AND config > 0";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                long pairId = reader.GetInt64(0);
+                long image1Id = pairId / 2147483647L;
+                long image2Id = pairId % 2147483647L;
+                if (!imageNames.TryGetValue(image1Id, out string? name1) ||
+                    !imageNames.TryGetValue(image2Id, out string? name2)) continue;
+                string[] parts1 = name1.Split('/');
+                string[] parts2 = name2.Split('/');
+                if (parts1.Length < 2 || parts2.Length < 2 || parts1[0] == parts2[0]) continue;
+                if (!taskIds.Values.Contains(parts1[0], StringComparer.Ordinal) ||
+                    !taskIds.Values.Contains(parts2[0], StringComparer.Ordinal)) continue;
+                if (!keypoints.TryGetValue(image1Id, out var kp1) ||
+                    !keypoints.TryGetValue(image2Id, out var kp2)) continue;
+                byte[] matchData = (byte[])reader[3];
+                byte[] fData = reader.IsDBNull(5) ? Array.Empty<byte>() : (byte[])reader[5];
+                var residuals = ComputeSampsonResiduals(matchData, reader.GetInt32(1),
+                    kp1, kp2, fData);
+                double? median = residuals.Count == 0 ? null : Median(residuals);
+                string taskA = parts1[0], taskB = parts2[0];
+                string imageA = name1, imageB = name2;
+                if (StringComparer.Ordinal.Compare(taskA, taskB) > 0)
+                    (taskA, taskB, imageA, imageB) = (taskB, taskA, imageB, imageA);
+                result.Add(new PairGeometry(taskA, taskB, imageA, imageB,
+                    candidateCounts.TryGetValue(pairId, out int raw) ? raw : 0,
+                    reader.GetInt32(1), median, reader.GetInt32(4)));
+            }
+        }
+        return result;
+    }
+
+    private static List<double> ComputeSampsonResiduals(byte[] matches, int rows,
+        (int Rows, int Cols, byte[] Data) kp1, (int Rows, int Cols, byte[] Data) kp2,
+        byte[] fundamental)
+    {
+        var values = new List<double>();
+        if (fundamental.Length != 9 * sizeof(double) || kp1.Cols < 2 || kp2.Cols < 2 ||
+            matches.Length < rows * 2 * sizeof(uint) ||
+            kp1.Data.Length < kp1.Rows * kp1.Cols * sizeof(float) ||
+            kp2.Data.Length < kp2.Rows * kp2.Cols * sizeof(float)) return values;
+        var f = new double[9];
+        for (int i = 0; i < 9; i++) f[i] = BitConverter.ToDouble(fundamental, i * sizeof(double));
+        for (int i = 0; i < rows; i++)
+        {
+            int offset = i * 2 * sizeof(uint);
+            int ix1 = BitConverter.ToInt32(matches, offset);
+            int ix2 = BitConverter.ToInt32(matches, offset + sizeof(uint));
+            if (ix1 < 0 || ix1 >= kp1.Rows || ix2 < 0 || ix2 >= kp2.Rows) continue;
+            double x1 = BitConverter.ToSingle(kp1.Data, (ix1 * kp1.Cols) * sizeof(float));
+            double y1 = BitConverter.ToSingle(kp1.Data, (ix1 * kp1.Cols + 1) * sizeof(float));
+            double x2 = BitConverter.ToSingle(kp2.Data, (ix2 * kp2.Cols) * sizeof(float));
+            double y2 = BitConverter.ToSingle(kp2.Data, (ix2 * kp2.Cols + 1) * sizeof(float));
+            double fx1 = f[0] * x1 + f[1] * y1 + f[2];
+            double fx2 = f[3] * x1 + f[4] * y1 + f[5];
+            double fx3 = f[6] * x1 + f[7] * y1 + f[8];
+            double ftx1 = f[0] * x2 + f[3] * y2 + f[6];
+            double ftx2 = f[1] * x2 + f[4] * y2 + f[7];
+            double numerator = x2 * fx1 + y2 * fx2 + fx3;
+            double denominator = fx1 * fx1 + fx2 * fx2 + ftx1 * ftx1 + ftx2 * ftx2;
+            if (denominator <= 1e-12 || !double.IsFinite(denominator)) continue;
+            double error = Math.Sqrt((numerator * numerator) / denominator);
+            if (double.IsFinite(error)) values.Add(error);
+        }
+        return values;
+    }
+
+    private static bool HasSingleExifCameraAndDimensions(IReadOnlyList<string> images,
+        int expectedWidth, int expectedHeight)
+    {
+        var cameraIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in images.Where(File.Exists))
+        {
+            try
+            {
+                using var stream = File.OpenRead(path);
+                var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(stream,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation,
+                    System.Windows.Media.Imaging.BitmapCacheOption.None);
+                var frame = decoder.Frames.FirstOrDefault();
+                if (frame == null || frame.PixelWidth != expectedWidth || frame.PixelHeight != expectedHeight)
+                    return false;
+                if (frame.Metadata is System.Windows.Media.Imaging.BitmapMetadata metadata)
+                {
+                    string make = metadata.GetQuery("/app1/ifd/{ushort=271}")?.ToString() ?? "";
+                    string model = metadata.GetQuery("/app1/ifd/{ushort=272}")?.ToString() ?? "";
+                    string id = (make + "|" + model).Trim('|');
+                    if (!string.IsNullOrWhiteSpace(id)) cameraIds.Add(id);
+                }
+            }
+            catch { return false; }
+        }
+        return cameraIds.Count == 1;
+    }
+
+    private static string SafeRelativePath(string relative)
+    {
+        var parts = relative.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+        return Path.Combine(parts.Select(p => Uri.EscapeDataString(p)).ToArray());
+    }
+
+    private static void WriteTaskManifest(string workspace, TaskInput task, string taskId,
+        int imageCount, bool calibrationUsable, bool singleCamera, string fingerprint, string message)
+    {
+        var item = new
+        {
+            task = task.Name, taskId, sourceDirectory = task.Directory,
+            imageCount, virtualImageRoot = "images/" + taskId,
+            mirroredMaskRoot = "masks/" + taskId,
+            masksPresent = false,
+            cameraCalibrationUsable = calibrationUsable,
+            singleCameraPerFolderEnabled = singleCamera,
+            cameraTxtSha256 = fingerprint,
+            calibrationMessage = message,
+            baseId = task.BaseId, coordinateShiftId = task.CoordinateShiftId,
+            sourceModified = false
+        };
+        File.WriteAllText(Path.Combine(workspace, taskId + "-manifest.json"),
+            JsonSerializer.Serialize(item, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+    }
+
+    private static void WriteCandidateCsv(string path,
+        IReadOnlyList<Hce600TaskPairCandidateBuilder.CandidatePair> pairs,
+        IReadOnlyDictionary<(string Task, string Relative), string> mapping)
+    {
+        var csv = new StringBuilder("TaskA,ImageA,TaskB,ImageB,Wgs84Distance_m,LocalDistance_m,EvidenceSource\n");
+        foreach (var p in pairs)
+        {
+            mapping.TryGetValue((p.TaskA, p.ImageA), out string? a);
+            mapping.TryGetValue((p.TaskB, p.ImageB), out string? b);
+            csv.AppendLine(string.Join(",", new[]
+            {
+                Q(p.TaskA), Q(a ?? ""), Q(p.TaskB), Q(b ?? ""),
+                p.Wgs84DistanceMeters?.ToString("R", CultureInfo.InvariantCulture) ?? "",
+                p.LocalDistanceMeters?.ToString("R", CultureInfo.InvariantCulture) ?? "", Q(p.EvidenceSource)
+            }));
+        }
+        File.WriteAllText(path, csv.ToString(), new UTF8Encoding(true));
+    }
+
+    private static void WriteEdgesCsv(string path,
+        IReadOnlyList<Hce600TaskLinkGraph.EdgeDecision> edges, IReadOnlyList<EdgeAccumulator> accumulators)
+    {
+        var byKey = accumulators.ToDictionary(x => x.TaskA + "\0" + x.TaskB, StringComparer.Ordinal);
+        var csv = new StringBuilder("TaskA,TaskB,Accepted,Reason,CandidateMatches,VerifiedInliers,InlierRatio,VerifiedImagePairs,MedianSampsonError_px,EvidenceSource\n");
+        foreach (var e in edges)
+        {
+            byKey.TryGetValue(e.Evidence.TaskA + "\0" + e.Evidence.TaskB, out var a);
+            csv.AppendLine(string.Join(",", new[]
+            {
+                Q(e.Evidence.TaskA), Q(e.Evidence.TaskB), e.Accepted ? "true" : "false", Q(e.Reason),
+                e.Evidence.CandidateMatches.ToString(CultureInfo.InvariantCulture),
+                e.Evidence.VerifiedInliers.ToString(CultureInfo.InvariantCulture),
+                e.Evidence.InlierRatio.ToString("R", CultureInfo.InvariantCulture),
+                (a?.VerifiedImagePairs ?? 0).ToString(CultureInfo.InvariantCulture),
+                double.IsFinite(e.Evidence.MedianReprojectionErrorPx)
+                    ? e.Evidence.MedianReprojectionErrorPx.ToString("R", CultureInfo.InvariantCulture) : "",
+                Q(e.Evidence.EvidenceSource)
+            }));
+        }
+        File.WriteAllText(path, csv.ToString(), new UTF8Encoding(true));
+    }
+
+    private static void WriteComponentsCsv(string path, Hce600TaskLinkGraph.Result graph)
+    {
+        var csv = new StringBuilder("Component,Task,Status\n");
+        foreach (var c in graph.Components)
+            foreach (string task in c.Tasks)
+                csv.AppendLine($"{c.Index},{Q(task)},CONNECTED");
+        foreach (string task in graph.IsolatedTasks)
+            csv.AppendLine($"0,{Q(task)},ISOLATED");
+        File.WriteAllText(path, csv.ToString(), new UTF8Encoding(true));
+    }
+
+    private static RunResult WriteBlockedResult(string workspace, int tasks, int images,
+        int candidates, Hce600TaskPairCandidateBuilder.Result result, IReadOnlyList<object> featureStatus,
+        string message)
+    {
+        string summary = Path.Combine(workspace, "HCE600_INTER_TASK_GRAPH_QA.json");
+        File.WriteAllText(summary, JsonSerializer.Serialize(new
+        {
+            status = "BLOCKED", expectedTaskCount = 26, discoveredTaskCount = tasks,
+            imageCount = images, candidatePairs = candidates, acceptedTaskEdges = 0,
+            featureStatus, message, sourceImagesModified = false
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        return new RunResult("BLOCKED", workspace, tasks, images, candidates, 0, 0, 0, tasks,
+            summary, "", "", message);
+    }
+
+    private static async Task RunColmap(string executable, IEnumerable<string> args,
+        string workingDirectory, string logPath, CancellationToken token)
+    {
+        bool batch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+        var psi = new ProcessStartInfo
+        {
+            FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
+            WorkingDirectory = workingDirectory, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+        };
+        if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
+        foreach (string arg in args) psi.ArgumentList.Add(arg);
+        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+        using var process = new Process { StartInfo = psi };
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+        process.OutputDataReceived += (_, e) => { if (e.Data != null) lock (stdout) stdout.AppendLine(e.Data); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (stderr) stderr.AppendLine(e.Data); };
+        if (!process.Start()) throw new InvalidOperationException("Не удалось запустить COLMAP: " + executable);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            throw;
+        }
+        string output;
+        string error;
+        lock (stdout) output = stdout.ToString();
+        lock (stderr) error = stderr.ToString();
+        File.WriteAllText(logPath, output + Environment.NewLine + error, new UTF8Encoding(false));
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"COLMAP завершился с кодом {process.ExitCode}; журнал: {logPath}\n{error}");
+    }
+
+    private static double Median(IReadOnlyCollection<double> values)
+    {
+        if (values.Count == 0) return double.NaN;
+        var ordered = values.Where(double.IsFinite).OrderBy(x => x).ToArray();
+        if (ordered.Length == 0) return double.NaN;
+        int middle = ordered.Length / 2;
+        return ordered.Length % 2 == 0 ? (ordered[middle - 1] + ordered[middle]) / 2 : ordered[middle];
+    }
+
+    private static string Q(string value) => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
+}
