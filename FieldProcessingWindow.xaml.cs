@@ -648,9 +648,15 @@ namespace ExpertNormCAD
                     .Where(path => imageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
                     .ToArray();
 
-                string parent = Directory.GetParent(taskDirectory)?.FullName ?? taskDirectory;
-                string outputDirectory = Path.Combine(parent,
-                    new DirectoryInfo(taskDirectory).Name + "_ExpertNormCAD_Results");
+                string imageTaskRoot = Directory.GetParent(taskDirectory)?.FullName
+                    ?? throw new InvalidOperationException("Не удалось определить корень ImageTask.");
+                string exportRoot = Directory.GetParent(imageTaskRoot)?.FullName
+                    ?? throw new InvalidOperationException("Не удалось определить корень исходной выгрузки.");
+                string outputParent = Directory.GetParent(exportRoot)?.FullName
+                    ?? throw new InvalidOperationException("Не удалось определить каталог вне исходной выгрузки.");
+                string outputDirectory = Path.Combine(outputParent,
+                    new DirectoryInfo(exportRoot).Name + "_ExpertNormCAD_Results", "HCE600_Coordinates",
+                    new DirectoryInfo(taskDirectory).Name);
                 string outputCsv = Path.Combine(outputDirectory, "HCE600_FrameCoordinates_ENH.csv");
                 var result = await Task.Run(() =>
                     Hce600LocalNeIndex.Build(taskDirectory, images, outputCsv));
@@ -714,9 +720,15 @@ namespace ExpertNormCAD
                 return;
             }
 
-            string parent = Directory.GetParent(taskDirectory)?.FullName ?? taskDirectory;
+            string imageTaskRoot = Directory.GetParent(taskDirectory)?.FullName
+                ?? throw new InvalidOperationException("Не удалось определить корень ImageTask.");
+            string exportRoot = Directory.GetParent(imageTaskRoot)?.FullName
+                ?? throw new InvalidOperationException("Не удалось определить корень исходной выгрузки.");
+            string outputParent = Directory.GetParent(exportRoot)?.FullName
+                ?? throw new InvalidOperationException("Не удалось определить каталог вне исходной выгрузки.");
             string taskName = new DirectoryInfo(taskDirectory).Name;
-            string output = Path.Combine(parent, taskName + "_ExpertNormCAD_Results", "HCE600_OneBlock");
+            string output = Path.Combine(outputParent,
+                new DirectoryInfo(exportRoot).Name + "_ExpertNormCAD_Results", "HCE600_OneBlock", taskName);
             _isAnalyzing = true;
             _hce600StopAfterCurrentBlock = true;
             BtnChooseFolder.IsEnabled = false;
