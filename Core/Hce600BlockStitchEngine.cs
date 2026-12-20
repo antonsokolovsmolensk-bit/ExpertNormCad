@@ -1502,6 +1502,7 @@ namespace ExpertNormCAD.Core
                 message => progress?.Report($"Блок {blockNo}: {message}")).ConfigureAwait(false);
         }
         private static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
+        private static string SafeName(string name) { foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }
         private sealed record TaskImages(string Name, string Directory, List<string> Images, string BaseId = "", string CoordinateShiftId = "");
     }
 }
