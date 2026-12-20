@@ -226,7 +226,7 @@ CREATE TABLE cameras(camera_id INTEGER PRIMARY KEY AUTOINCREMENT, model INTEGER 
 CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL, camera_id INTEGER NOT NULL);
 INSERT INTO cameras(camera_id,model,width,height,params,prior_focal_length)
  VALUES(1,1,1600,1200,X'0000000000000000',0);
-INSERT INTO images(image_id,name,camera_id) VALUES(1,'media/a.jpg',1),(2,'media/b.jpg',1);";
+INSERT INTO images(image_id,name,camera_id) VALUES(1,'task_01/drone.jpg',1),(2,'media/a.jpg',1),(3,'media/b.jpg',1);";
         command.ExecuteNonQuery();
     }
     Hce600InterTaskGraphPipeline.EnforceIndependentMediaCameraIds(db);
@@ -237,9 +237,14 @@ INSERT INTO images(image_id,name,camera_id) VALUES(1,'media/a.jpg',1),(2,'media/
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(DISTINCT camera_id), COUNT(*) FROM images";
         using var reader = command.ExecuteReader();
-        Require(reader.Read() && reader.GetInt64(0) == 2 && reader.GetInt64(1) == 2,
+        Require(reader.Read() && reader.GetInt64(0) == 3 && reader.GetInt64(1) == 3,
             "Every Media frame must receive an independent COLMAP camera_id.");
     }
+    var isolation = Hce600InterTaskGraphPipeline.VerifyMediaCameraIsolation(db);
+    Require(isolation.Isolated && isolation.MediaImages == 2 &&
+        isolation.DistinctMediaCameraIds == 2 && isolation.ImageTaskImages == 1 &&
+        isolation.SharedCameraIds == 0,
+        "Merged Media camera IDs must be unique and disjoint from ImageTask camera IDs.");
 }
 
 static void TestHce600MatcherDiagnostics(string root)
