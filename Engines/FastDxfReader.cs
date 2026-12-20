@@ -59,6 +59,7 @@ namespace ExpertNormCAD.Engines
                 var (netType, isEng) = classify(layer);
                 var poly = new CadPolylineEntity
                 {
+                    IsClosed = closed,
                     IsSurveyPoint = isPoint,
                     HandleId = $"DXF_{count + 1}",
                     LayerName = layer,
@@ -111,6 +112,7 @@ namespace ExpertNormCAD.Engines
                     var (netType, isEng) = classify(currentLayer);
                     var poly = new CadPolylineEntity
                     {
+                        IsClosed = (flags & 1) != 0,
                         HandleId = $"DXF_{count + 1}",
                         LayerName = currentLayer,
                         SourceFileName = fileName,
@@ -136,9 +138,27 @@ namespace ExpertNormCAD.Engines
                 else if (currentType == "SEQEND" && openPolyline != null)
                 {
                     if (openPolyline.Points.Count < 2)
+                    {
                         project.CadEntities.RemoveAt(openPolylineIndex);
+                    }
                     else
+                    {
+                        // Match LWPOLYLINE geometry semantics: materialize the closing segment
+                        // while retaining IsClosed as the authoritative source flag.
+                        if (openPolyline.IsClosed && openPolyline.Points.Count > 2)
+                        {
+                            var first = openPolyline.Points[0];
+                            var last = openPolyline.Points[^1];
+                            if (Math.Abs(first.X - last.X) > 1e-6 ||
+                                Math.Abs(first.Y - last.Y) > 1e-6)
+                            {
+                                openPolyline.Points.Add(first);
+                                openPolyline.PointZ.Add(openPolyline.PointZ[0]);
+                                openPolyline.PointZIsExplicit.Add(openPolyline.PointZIsExplicit[0]);
+                            }
+                        }
                         count++;
+                    }
                     openPolyline = null;
                 }
                 else if ((currentType == "TEXT" || currentType == "MTEXT" || currentType == "ATTRIB") &&
