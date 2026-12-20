@@ -59,11 +59,27 @@ namespace ExpertNormCAD.Core
             string fullRoot = Path.GetFullPath(sourceRoot);
             // Media is inventoried independently before any ImageTask processing.
             // This audit is read-only and never authorizes reconstruction inclusion.
-            var mediaAudit = Hce600MediaAudit.Run(Path.Combine(fullRoot, "Media"),
-                Path.Combine(resultsRoot, "_MEDIA_AUDIT"));
+            string mediaRoot = Path.Combine(fullRoot, "Media");
+            string mediaAuditDirectory = Path.Combine(resultsRoot, "_MEDIA_AUDIT");
+            var mediaAudit = Hce600MediaAudit.Run(mediaRoot, mediaAuditDirectory);
+            string mediaFeatureSummary = "извлечение не запускалось: нет пригодных кадров с масками.";
+            try
+            {
+                mediaFeatureSummary = await ExtractMediaFeaturesAsync(colmap, mediaRoot, mediaAudit,
+                    mediaAuditDirectory, Path.Combine(mediaAuditDirectory, "FEATURES"),
+                    maxFeatures, threads, token, progress);
+            }
+            catch (Exception ex)
+            {
+                mediaFeatureSummary = "ошибка отдельного feature extraction; Media оставлены вне сцены: " + ex.Message;
+                progress?.Report("MEDIA FEATURE EXTRACTION WARNING: " + ex.Message);
+                SessionBlackBoxLogger.LogWarning("HCE600 / Media features",
+                    "Не удалось выполнить отдельное извлечение признаков Media; ImageTask продолжают обрабатываться независимо.",
+                    new Dictionary<string, string> { ["Ошибка"] = ex.ToString() });
+            }
             progress?.Report($"Отдельный аудит Media: {mediaAudit.FileCount:N0} файлов; " +
                 $"METADATA_ONLY={mediaAudit.MetadataOnly:N0}; AUDIT_PENDING={mediaAudit.AuditPending:N0}; " +
-                "пространственно подтверждённых=0. Media не передаётся в реконструкцию.");
+                $"признаки: {mediaFeatureSummary}. Пространственно подтверждённых=0; Media не передаются в mapper/dense scene.");
             var tasks = DiscoverTasks(fullRoot);
             if (tasks.Count == 0) throw new InvalidDataException("В выбранной папке не найдены ImageTask с фотографиями и служебными файлами задачи.");
             // Read task_info identities once so independent passes are merged only
@@ -117,7 +133,8 @@ namespace ExpertNormCAD.Core
             report.Add($"Media audit: files={mediaAudit.FileCount}; AUDIT_PENDING={mediaAudit.AuditPending}; METADATA_ONLY={mediaAudit.MetadataOnly}; SPATIALLY_VERIFIED={mediaAudit.SpatiallyVerified}; REJECTED/AMBIGUOUS={mediaAudit.RejectedOrAmbiguous}.");
             report.Add("Media audit CSV: " + mediaAudit.CsvPath);
             report.Add("Media audit JSON: " + mediaAudit.JsonPath);
-            report.Add("ОГРАНИЧЕНИЕ MEDIA: OCR/проверка красных оверлеев и пространственная верификация ещё не реализованы; ни один Media-кадр не допускается в сцену.");
+            report.Add("Media masked feature extraction: " + mediaFeatureSummary);
+            report.Add("ОГРАНИЧЕНИЕ MEDIA: OCR/пространственная верификация ещё не реализованы; отдельная feature extraction использует маски только для подготовки признаков и не допускает Media в mapper/dense scene.");
             report.Add($"План обработки: {tasks.Count} задач ImageTask; {totalImages:N0} фото после предварительного отбора; {plannedBlocks:N0} блоков по {blockSize} кадров, block overlap {overlap}, matcher overlap {matcherOverlap}, max features {maxFeatures}; COLMAP/OpenMVS CPU, до {threads} потоков.");
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
@@ -1331,6 +1348,51 @@ namespace ExpertNormCAD.Core
                 "--output_path", outputPath, "--Mapper.num_threads",
                 mapperThreads.ToString(CultureInfo.InvariantCulture)
             };
+        }
+
+        public static IReadOnlyList<string> BuildMediaFeatureExtractionArguments(string databasePath,
+            string imagePath, string imageListPath, string maskPath, int threads, int maxFeatures)
+        {
+            if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
+                string.IsNullOrWhiteSpace(imageListPath) || string.IsNullOrWhiteSpace(maskPath))
+                throw new ArgumentException("Media feature extraction paths must be non-empty.");
+            if (threads < 1 || maxFeatures < 500) throw new ArgumentOutOfRangeException(nameof(threads));
+            return new[]
+            {
+                "feature_extractor", "--database_path", databasePath,
+                "--image_path", imagePath, "--image_list_path", imageListPath,
+                "--ImageReader.mask_path", maskPath,
+                "--FeatureExtraction.use_gpu", "0",
+                "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                "--FeatureExtraction.max_image_size", "2400",
+                "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
+            };
+        }
+
+        private static async Task<string> ExtractMediaFeaturesAsync(string colmap, string mediaRoot,
+            Hce600MediaAudit.Result audit, string auditDirectory, string workspace,
+            int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress)
+        {
+            if (!Directory.Exists(mediaRoot) || audit.Items.Count == 0)
+                return "0 кадров; каталог Media пуст или отсутствует.";
+            string maskRoot = Path.Combine(auditDirectory, "MASKS");
+            var eligible = audit.Items
+                .Where(item => !string.IsNullOrWhiteSpace(item.MaskRelativePath) &&
+                    File.Exists(Path.Combine(auditDirectory, item.MaskRelativePath)))
+                .Select(item => item.RelativePath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (eligible.Length == 0)
+                return "0 кадров; нет успешно декодированных изображений с готовыми масками.";
+            Directory.CreateDirectory(workspace);
+            string imageListPath = Path.Combine(workspace, "media-image-list.txt");
+            string databasePath = Path.Combine(workspace, "media-features.db");
+            File.WriteAllLines(imageListPath, eligible, new UTF8Encoding(false));
+            var args = BuildMediaFeatureExtractionArguments(databasePath, mediaRoot,
+                imageListPath, maskRoot, threads, maxFeatures);
+            progress?.Report($"Media: COLMAP feature_extractor с масками для {eligible.Length:N0} кадров; без mapper и без включения в сцену.");
+            await Run(colmap, args, workspace, token, "Media", 0, "media_feature_extractor_masked", progress);
+            return $"извлечены признаки для {eligible.Length:N0} кадров с масками; DB={databasePath}; Media остаются вне реконструкции.";
         }
 
         private static async Task Run(string executable, IEnumerable<string> args, string cwd, CancellationToken token,
