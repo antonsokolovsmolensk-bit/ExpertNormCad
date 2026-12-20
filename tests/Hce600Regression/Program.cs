@@ -204,13 +204,13 @@ static void TestHce600TaskPairCandidateBuilder()
 
 static void TestHce600MediaGraphNamespaceAndCameras(string root)
 {
-    Require(Hce600InterTaskGraphPipeline.GetMediaVirtualImageName(@"nested\\frame.jpg") ==
+    Require(Hce600InterTaskGraphPipeline.GetMediaVirtualImageName(@"nested\frame.jpg") ==
             "media/nested/frame.jpg",
         "Media images must use a stable media/<relative-path> namespace.");
-    Require(Hce600InterTaskGraphPipeline.GetMediaVirtualMaskRelativePath(@"nested\\frame.jpg") ==
+    Require(Hce600InterTaskGraphPipeline.GetMediaVirtualMaskRelativePath(@"nested\frame.jpg") ==
             "media/nested/frame.jpg.png",
         "Mirrored masks must preserve the complete image filename and append .png.");
-    Require(Hce600InterTaskGraphPipeline.NormalizeColmapImageName(@"media\\nested\\frame.jpg") ==
+    Require(Hce600InterTaskGraphPipeline.NormalizeColmapImageName(@"media\nested\frame.jpg") ==
             "media/nested/frame.jpg",
         "COLMAP image names must normalize Windows separators before namespace parsing.");
 
