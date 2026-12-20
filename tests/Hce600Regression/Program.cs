@@ -845,14 +845,14 @@ static void TestHce600ConfirmedBreaklineQa(string root)
     string dxf = Path.Combine(root, "confirmed-breaklines.dxf");
     string report = Path.Combine(root, "confirmed-breaklines.qa.json");
     string content =
-        "0\\nSECTION\\n2\\nENTITIES\\n" +
-        "0\\nLWPOLYLINE\\n8\\nBRK_CONFIRMED\\n70\\n0\\n" +
-        "10\\n100\\n20\\n200\\n30\\n10\\n" +
-        "10\\n101\\n20\\n200\\n30\\n10.1\\n" +
-        "10\\n102\\n20\\n201\\n30\\n10.2\\n" +
-        "0\\nLWPOLYLINE\\n8\\nORDINARY_POLYLINE\\n70\\n0\\n" +
-        "10\\n0\\n20\\n0\\n10\\n1\\n20\\n1\\n" +
-        "0\\nENDSEC\\n0\\nEOF\\n";
+        "0\nSECTION\n2\nENTITIES\n" +
+        "0\nLWPOLYLINE\n8\nBRK_CONFIRMED\n70\n0\n" +
+        "10\n100\n20\n200\n30\n10\n" +
+        "10\n101\n20\n200\n30\n10.1\n" +
+        "10\n102\n20\n201\n30\n10.2\n" +
+        "0\nLWPOLYLINE\n8\nORDINARY_POLYLINE\n70\n0\n" +
+        "10\n0\n20\n0\n10\n1\n20\n1\n" +
+        "0\nENDSEC\n0\nEOF\n";
     File.WriteAllText(dxf, content, new System.Text.UTF8Encoding(false));
     byte[] before = File.ReadAllBytes(dxf);
     var result = Hce600BreaklineQaEngine.AuditDxf(dxf, new[] { "BRK_CONFIRMED" }, report);
@@ -878,16 +878,16 @@ static void TestHce600MeshTopologyQa(string root)
     string mesh = Path.Combine(root, "closed-tetrahedron.ply");
     string texture = Path.Combine(root, "mesh-texture.png");
     File.WriteAllBytes(texture, new byte[] { 1, 2, 3 });
-    string header = "ply\\nformat ascii 1.0\\ncomment TextureFile mesh-texture.png\\n" +
-        "element vertex 4\\nproperty float x\\nproperty float y\\nproperty float z\\n" +
-        "element face 4\\nproperty list uchar int vertex_indices\\n" +
-        "property list uchar float texcoord\\nend_header\\n";
+    string header = "ply\nformat ascii 1.0\ncomment TextureFile mesh-texture.png\n" +
+        "element vertex 4\nproperty float x\nproperty float y\nproperty float z\n" +
+        "element face 4\nproperty list uchar int vertex_indices\n" +
+        "property list uchar float texcoord\nend_header\n";
     string faces =
-        "3 0 2 1 6 0 0 1 0 0 1\\n" +
-        "3 0 1 3 6 0 0 1 0 0 1\\n" +
-        "3 1 2 3 6 0 0 1 0 0 1\\n" +
-        "3 2 0 3 6 0 0 1 0 0 1\\n";
-    File.WriteAllText(mesh, header + "0 0 0\\n1 0 0\\n0 1 0\\n0 0 1\\n" + faces,
+        "3 0 2 1 6 0 0 1 0 0 1\n" +
+        "3 0 1 3 6 0 0 1 0 0 1\n" +
+        "3 1 2 3 6 0 0 1 0 0 1\n" +
+        "3 2 0 3 6 0 0 1 0 0 1\n";
+    File.WriteAllText(mesh, header + "0 0 0\n1 0 0\n0 1 0\n0 0 1\n" + faces,
         new System.Text.UTF8Encoding(false));
     byte[] before = File.ReadAllBytes(mesh);
     var qa = Hce600MeshTopologyQaEngine.Audit(mesh, Path.Combine(root, "mesh-topology.json"));
@@ -900,9 +900,9 @@ static void TestHce600MeshTopologyQa(string root)
         "Mesh topology QA must not modify source PLY.");
 
     string cloud = Path.Combine(root, "point-cloud-not-mesh.ply");
-    File.WriteAllText(cloud, "ply\\nformat ascii 1.0\\nelement vertex 3\\n" +
-        "property float x\\nproperty float y\\nproperty float z\\nend_header\\n" +
-        "0 0 0\\n1 0 0\\n0 1 0\\n", new System.Text.UTF8Encoding(false));
+    File.WriteAllText(cloud, "ply\nformat ascii 1.0\nelement vertex 3\n" +
+        "property float x\nproperty float y\nproperty float z\nend_header\n" +
+        "0 0 0\n1 0 0\n0 1 0\n", new System.Text.UTF8Encoding(false));
     var unavailable = Hce600MeshTopologyQaEngine.Audit(cloud, Path.Combine(root, "cloud-topology.json"));
     Require(unavailable.Status == "NOT_AVAILABLE" && unavailable.FaceCount == 0,
         "A dense point cloud without faces must not be reported as a mesh.");
