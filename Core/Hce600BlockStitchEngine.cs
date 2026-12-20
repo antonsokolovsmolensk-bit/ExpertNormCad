@@ -216,10 +216,17 @@ namespace ExpertNormCAD.Core
                         string txt = Path.Combine(block, "sparse_txt"); Directory.CreateDirectory(txt);
                         await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token, task.Name, blockNo, "model_converter");
                         int cameras = File.Exists(Path.Combine(txt, "images.txt")) ? File.ReadLines(Path.Combine(txt, "images.txt"))
-                            .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#") && l.Contains("hce_")) : 0;
+                            .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#") &&
+                                Extensions.Contains(Path.GetExtension(l.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? string.Empty))) : 0;
                         int points = File.Exists(Path.Combine(txt, "points3D.txt")) ? File.ReadLines(Path.Combine(txt, "points3D.txt"))
                             .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) : 0;
-                        report.Add($"  block_{blockNo:D4}: зарегистрировано камер {cameras}; sparse-точек {points:N0}; {block}");
+                        string sparseBlocksDirectory = Path.Combine(taskOut, "sparse_blocks");
+                        string retainedSparse = Path.Combine(sparseBlocksDirectory, $"block_{blockNo:D4}");
+                        Directory.CreateDirectory(sparseBlocksDirectory);
+                        if (Directory.Exists(retainedSparse)) Directory.Delete(retainedSparse, recursive: true);
+                        CopyDirectory(model, retainedSparse);
+                        report.Add($"  block_{blockNo:D4}: registered cameras={cameras}; sparse points={points:N0}; {block}");
+                        report.Add($"  Сохранена sparse-модель блока для последующей увязки: {Path.GetRelativePath(outputRoot, retainedSparse)}");
                         SessionBlackBoxLogger.Log("HCE600 / COLMAP sparse", "Sparse-модель сформирована.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Камер"] = cameras.ToString(CultureInfo.InvariantCulture), ["Sparse_точек"] = points.ToString(CultureInfo.InvariantCulture), ["Каталог"] = model, ["База_байт"] = File.Exists(db) ? new FileInfo(db).Length.ToString(CultureInfo.InvariantCulture) : "0" });
 
                         string denseWorkspace = Path.Combine(block, "colmap_dense");
@@ -293,6 +300,7 @@ namespace ExpertNormCAD.Core
                     }
                     if (start + blockSize >= task.Images.Count) break;
                 }
+                MergeTaskSparseBlocks(colmap, taskOut, task.Name, token, report, progress);
                 if (stopRequested) break;
                 report.Add("");
             }
@@ -320,6 +328,74 @@ namespace ExpertNormCAD.Core
             await File.WriteAllLinesAsync(reportPath, report, token);
             WriteUserFacingSummary(outputRoot, resultsRoot, report, stopped: false);
             return string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + reportPath;
+        }
+
+        private static void MergeTaskSparseBlocks(string colmap, string taskOutput, string taskName,
+            CancellationToken token, List<string> report, IProgress<string>? progress)
+        {
+            string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
+            if (!Directory.Exists(blocksDirectory)) return;
+            var models = Directory.GetDirectories(blocksDirectory)
+                .Where(d => File.Exists(Path.Combine(d, "images.bin")) && File.Exists(Path.Combine(d, "points3D.bin")))
+                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList();
+            if (models.Count == 0) return;
+
+            string merged = Path.Combine(taskOutput, "merged_sparse");
+            string? current = null;
+            int mergedCount = 0, unmergedCount = 0;
+            foreach (string model in models)
+            {
+                token.ThrowIfCancellationRequested();
+                if (current is null)
+                {
+                    if (Directory.Exists(merged)) Directory.Delete(merged, recursive: true);
+                    CopyDirectory(model, merged);
+                    current = merged;
+                    mergedCount = 1;
+                    continue;
+                }
+
+                string candidate = Path.Combine(taskOutput, "merged_sparse_candidate");
+                if (Directory.Exists(candidate)) Directory.Delete(candidate, recursive: true);
+                try
+                {
+                    progress?.Report($"Увязка COLMAP sparse {taskName}: {Path.GetFileName(model)} с предыдущими блоками…");
+                    Run(colmap, new[] { "model_merger", "--input_path1", current, "--input_path2", model,
+                        "--output_path", candidate }, taskOutput, token, taskName, mergedCount + unmergedCount + 1, "model_merger")
+                        .GetAwaiter().GetResult();
+                    if (!File.Exists(Path.Combine(candidate, "images.bin")) ||
+                        !File.Exists(Path.Combine(candidate, "points3D.bin")))
+                        throw new InvalidDataException("COLMAP model_merger завершился без полной sparse-модели.");
+                    string previous = Path.Combine(taskOutput, "merged_sparse_previous");
+                    if (Directory.Exists(previous)) Directory.Delete(previous, recursive: true);
+                    Directory.Move(current, previous);
+                    Directory.Move(candidate, merged);
+                    try { Directory.Delete(previous, recursive: true); } catch { }
+                    current = merged;
+                    mergedCount++;
+                    report.Add($"  GLOBAL SPARSE: {Path.GetFileName(model)} добавлен; объединённых блоков: {mergedCount}.");
+                }
+                catch (Exception ex)
+                {
+                    unmergedCount++;
+                    report.Add($"  GLOBAL SPARSE WARNING: {Path.GetFileName(model)} не объединён с текущей моделью (нет достаточного общего набора зарегистрированных кадров или ошибка COLMAP): {ex.Message}");
+                    try { if (Directory.Exists(candidate)) Directory.Delete(candidate, recursive: true); } catch { }
+                }
+            }
+
+            report.Add($"  Итог sparse-увязки ImageTask: объединено блоков {mergedCount}; отдельно оставлено {unmergedCount}; каталог: {Path.GetRelativePath(taskOutput, merged)}.");
+            SessionBlackBoxLogger.Log("HCE600 / global sparse", "Завершена попытка увязки перекрывающихся COLMAP-блоков внутри ImageTask.",
+                new Dictionary<string, string> { ["Task"] = taskName, ["MergedBlocks"] = mergedCount.ToString(CultureInfo.InvariantCulture),
+                    ["UnmergedBlocks"] = unmergedCount.ToString(CultureInfo.InvariantCulture), ["Model"] = merged });
+        }
+
+        private static void CopyDirectory(string source, string destination)
+        {
+            Directory.CreateDirectory(destination);
+            foreach (string file in Directory.EnumerateFiles(source))
+                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
+            foreach (string directory in Directory.EnumerateDirectories(source))
+                CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
         }
 
         private static List<TaskImages> DiscoverTasks(string root)
@@ -540,7 +616,7 @@ namespace ExpertNormCAD.Core
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\n"));
-            Append($"checkpoint-v1|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
+            Append($"checkpoint-v2|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600ColmapPosePriors.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
             foreach (string sidecarName in new[] { "camera.txt", "posFile.txt", "posFile_NE.txt", "task_info.txt", "task_info.json" })
             {
                 string sidecar = Path.Combine(taskDirectory, sidecarName);
