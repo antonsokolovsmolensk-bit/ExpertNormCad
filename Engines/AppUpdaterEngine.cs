@@ -194,6 +194,38 @@ namespace ExpertNormCAD.Engines
                 throw new InvalidDataException($"Недопустимый путь в манифесте обновления: {relativePath}");
         }
 
+        private static async Task<bool> ValidateDeltaBaseAsync(JsonElement deltaRoot, string baseDirectory)
+        {
+            // A version string alone is not a sufficient base identity: separate control
+            // builds can share the same AssemblyVersion. Require a complete SHA-256
+            // inventory before applying a delta; old manifests safely fall back to full.
+            if (!deltaRoot.TryGetProperty("BaseFiles", out var baseFiles) ||
+                baseFiles.ValueKind != JsonValueKind.Array || baseFiles.GetArrayLength() == 0)
+                return false;
+
+            string root = Path.GetFullPath(baseDirectory);
+            foreach (var item in baseFiles.EnumerateArray())
+            {
+                string relative = item.GetProperty("Path").GetString() ?? "";
+                string expectedHash = item.GetProperty("Sha256").GetString() ?? "";
+                ValidateRelativeUpdatePath(relative);
+                if (string.IsNullOrWhiteSpace(expectedHash) || expectedHash.Length != 64)
+                    return false;
+
+                string fullPath = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+                if (!fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(fullPath))
+                    return false;
+
+                await using var source = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    81920, useAsync: true);
+                string actualHash = Convert.ToHexString(await SHA256.HashDataAsync(source));
+                if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
+        }
+
         private static async Task DownloadFileWithProgressAsync(
             string url, string destinationPath, IProgress<UpdateProgress>? progress, string stage)
         {
@@ -251,7 +283,11 @@ namespace ExpertNormCAD.Engines
                         using var deltaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(deltaManifestPath, Encoding.UTF8));
                         var deltaRoot = deltaDoc.RootElement;
                         string baseVersion = deltaRoot.TryGetProperty("BaseVersion", out var baseEl) ? baseEl.GetString() ?? "" : "";
-                        if (Version.TryParse(baseVersion, out var parsedBase) && parsedBase.Major == GetCurrentAppVersion().Major && parsedBase.Minor == GetCurrentAppVersion().Minor && parsedBase.Build == GetCurrentAppVersion().Build)
+                        if (Version.TryParse(baseVersion, out var parsedBase) &&
+                            parsedBase.Major == GetCurrentAppVersion().Major &&
+                            parsedBase.Minor == GetCurrentAppVersion().Minor &&
+                            parsedBase.Build == GetCurrentAppVersion().Build &&
+                            await ValidateDeltaBaseAsync(deltaRoot, AppDomain.CurrentDomain.BaseDirectory))
                         {
                             zipPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.zip");
                             await DownloadFileWithProgressAsync(manifest.DeltaDownloadUrl, zipPath, progress, "Скачиваем небольшое обновление…");
