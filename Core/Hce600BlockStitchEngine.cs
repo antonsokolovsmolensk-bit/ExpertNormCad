@@ -531,11 +531,14 @@ namespace ExpertNormCAD.Core
                         File.Exists(Path.Combine(mediaAuditDirectory, item.MaskRelativePath)))
                     .Select(item => Path.Combine(mediaRoot, item.RelativePath))
                     .Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                if (mediaFrames.Length > 0)
+                if (mediaAudit.Items.Count > 0)
                 {
+                    var allMediaInventory = mediaAudit.Items.Select(item =>
+                        Path.Combine(mediaRoot, item.RelativePath)).Where(File.Exists)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                     graphInputs.Add(new Hce600InterTaskGraphPipeline.TaskInput(
                         "MEDIA", mediaRoot, mediaFrames, "", "", IsMedia: true,
-                        MaskDirectory: mediaMaskRoot));
+                        MaskDirectory: mediaMaskRoot, InventoryImages: allMediaInventory));
                     foreach (var item in mediaAudit.Items.Where(item => mediaFrames.Contains(
                         Path.Combine(mediaRoot, item.RelativePath), StringComparer.OrdinalIgnoreCase)))
                     {
