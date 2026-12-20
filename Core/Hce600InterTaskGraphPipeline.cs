@@ -545,7 +545,7 @@ public static class Hce600InterTaskGraphPipeline
                 e.Evidence.InlierRatio.ToString("R", CultureInfo.InvariantCulture),
                 (a?.VerifiedImagePairs ?? 0).ToString(CultureInfo.InvariantCulture),
                 double.IsFinite(e.Evidence.MedianGeometricResidualPx)
-                    ? e.Evidence.MedianReprojectionErrorPx.ToString("R", CultureInfo.InvariantCulture) : "",
+                    ? e.Evidence.MedianGeometricResidualPx.ToString("R", CultureInfo.InvariantCulture) : "",
                 Q(e.Evidence.EvidenceSource)
             }));
         }
