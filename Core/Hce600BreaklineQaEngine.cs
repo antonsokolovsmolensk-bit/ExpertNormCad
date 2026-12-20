@@ -145,11 +145,14 @@ public static class Hce600BreaklineQaEngine
                 vertexCount += pts.Count;
                 foreach (var p in pts)
                 {
-                    if (!double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)) { nonFinite++; continue; }
-                    minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); minZ = Math.Min(minZ, p.Z);
-                    maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); maxZ = Math.Max(maxZ, p.Z);
+                    if (!double.IsFinite(p.X) || !double.IsFinite(p.Y)) { nonFinite++; continue; }
+                    minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y);
+                    maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y);
+                    if (double.IsFinite(p.Z)) { minZ = Math.Min(minZ, p.Z); maxZ = Math.Max(maxZ, p.Z); }
+                    else nonFinite++;
                 }
-                int count = pts.Count - 1 + (feature.IsClosed && pts.Count > 2 ? 1 : 0);
+                bool repeatsFirst = pts.Count > 2 && Math.Abs(pts[0].X - pts[^1].X) <= 1e-9 && Math.Abs(pts[0].Y - pts[^1].Y) <= 1e-9;
+                int count = pts.Count - 1 + (feature.IsClosed && pts.Count > 2 && !repeatsFirst ? 1 : 0);
                 for (int i = 0; i < count; i++)
                 {
                     var a = pts[i % pts.Count]; var b = pts[(i + 1) % pts.Count];
@@ -161,7 +164,8 @@ public static class Hce600BreaklineQaEngine
                     else totalLength += length;
                 }
             }
-            if (!double.IsFinite(minX)) minX = minY = minZ = maxX = maxY = maxZ = double.NaN;
+            if (!double.IsFinite(minX)) minX = minY = maxX = maxY = double.NaN;
+            if (!double.IsFinite(minZ)) minZ = maxZ = double.NaN;
             metrics.Add(new LayerMetrics(group.Key, group.Count(), vertexCount, segments, zero, duplicate,
                 nonFinite, closedCount, totalLength, minX, minY, minZ, maxX, maxY, maxZ));
         }
