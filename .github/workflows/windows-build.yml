@@ -60,16 +60,24 @@ jobs:
           Expand-Archive -Path $archive -DestinationPath $extract -Force
           $interface = Get-ChildItem -Path $extract -Recurse -Filter "InterfaceCOLMAP.exe" | Select-Object -First 1
           $densify = Get-ChildItem -Path $extract -Recurse -Filter "DensifyPointCloud.exe" | Select-Object -First 1
-          if ($null -eq $interface -or $null -eq $densify) { throw "OpenMVS CPU archive does not contain required CLI binaries." }
-          if ($interface.DirectoryName -ne $densify.DirectoryName) { throw "OpenMVS CLI binaries are not in the same bin directory." }
-          $interfaceProcess = Start-Process -FilePath $interface.FullName -ArgumentList "--help" -WorkingDirectory $interface.DirectoryName -PassThru -Wait -NoNewWindow
-          if ($interfaceProcess.ExitCode -notin @(0, 1)) { throw "InterfaceCOLMAP.exe failed to initialize. ExitCode=$($interfaceProcess.ExitCode)" }
-          $densifyProcess = Start-Process -FilePath $densify.FullName -ArgumentList "--help" -WorkingDirectory $densify.DirectoryName -PassThru -Wait -NoNewWindow
-          if ($densifyProcess.ExitCode -notin @(0, 1)) { throw "DensifyPointCloud.exe failed to initialize. ExitCode=$($densifyProcess.ExitCode)" }
+          $reconstruct = Get-ChildItem -Path $extract -Recurse -Filter "ReconstructMesh.exe" | Select-Object -First 1
+          $refine = Get-ChildItem -Path $extract -Recurse -Filter "RefineMesh.exe" | Select-Object -First 1
+          $texture = Get-ChildItem -Path $extract -Recurse -Filter "TextureMesh.exe" | Select-Object -First 1
+          if ($null -eq $interface -or $null -eq $densify -or $null -eq $reconstruct -or $null -eq $refine -or $null -eq $texture) {
+            throw "OpenMVS CPU archive does not contain the full InterfaceCOLMAP/DensifyPointCloud/ReconstructMesh/RefineMesh/TextureMesh toolchain."
+          }
+          $toolPaths = @($interface,$densify,$reconstruct,$refine,$texture)
+          if (($toolPaths | Where-Object { $_.DirectoryName -ne $interface.DirectoryName }).Count -gt 0) {
+            throw "OpenMVS CLI binaries are not in the same bin directory."
+          }
+          foreach ($tool in $toolPaths) {
+            $probe = Start-Process -FilePath $tool.FullName -ArgumentList "--help" -WorkingDirectory $tool.DirectoryName -PassThru -Wait -NoNewWindow
+            if ($probe.ExitCode -notin @(0, 1)) { throw "$($tool.Name) failed to initialize. ExitCode=$($probe.ExitCode)" }
+          }
           "OPENMVS_BIN_DIR=$($interface.DirectoryName)" >> $env:GITHUB_ENV
           "OPENMVS_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
           "OPENMVS_SHA256=$actualSha256" >> $env:GITHUB_ENV
-          Write-Host "OpenMVS CPU-only runtime v2.4.0 passed CLI startup smoke tests."
+          Write-Host "OpenMVS CPU-only runtime v2.4.0 passed dense, mesh, refine and texture CLI startup smoke tests."
 
       - name: Download and smoke-test COLMAP 4.1.1 CPU-only runtime
         shell: pwsh

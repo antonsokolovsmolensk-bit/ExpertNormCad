@@ -631,7 +631,7 @@ namespace ExpertNormCAD.Core
                         await WaitForMemoryHeadroomAsync(token, progress);
                         progress?.Report($"Фоновое уточнение сетки {task.Name}: OpenMVS RefineMesh...");
                         await Run(refineExe, new[] { denseMvs, "-m", meshPly, "-o", refinedMvs,
-                            "--scales", "1", "--max-face-area", "16", "--max-threads", "2" },
+                            "--scales", "1", "--max-threads", "2" },
                             taskOutput, token, task.Name, 9997, "global_refine_mesh");
                         if (File.Exists(refinedPly)) meshForTexture = refinedPly;
                         else report.Add("  RefineMesh не создал refined PLY; TextureMesh использует исходную сетку.");

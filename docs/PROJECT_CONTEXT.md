@@ -6584,3 +6584,9 @@ HCE600 должен выдавать не просто одну визуальн
 - Исправлено сохранение global dense PLY: он копируется в результат, а не перемещается из OpenMVS workspace, поскольку ReconstructMesh должен иметь исходный dense point cloud.
 - Для ImageTask из одного блока mesh/texture выполняется до очистки workspace; если приложение закрыли в середине, resume может повторить mesh stage при наличии OpenMVS workspace.
 - Пользовательский summary перечисляет глобальные/локальные облака, DSM, provisional DTM candidate, MVS и texture sidecars и больше не утверждает, что все PLY — только отдельные блоки или что Z остаётся относительной при успешной E/N/H геопривязке.
+
+
+### OpenMVS runtime smoke coverage and metric-threshold safety
+- Build 2199 / run `50600629515`, commit `a0f3c885e1376b5b3e92a0f5a62c730c1a08b0a7`: Windows Release build and all regressions passed; control prerelease `control-50600629515`, artifact `ExpertNormCAD-win-x64-2199`, ID `17356241082`, 125633218 bytes, digest `sha256:4f7d8fbc0d13e1d41e89a3d8e19cc0efc20e2fb8824b1b8c2c7dce5b61d74a4c`.
+- Removed `--max-face-area 16` from RefineMesh: COLMAP reconstruction scale is not guaranteed to be metric before local E/N/H fit, so a fixed face-area threshold would be an unsupported unit assumption. RefineMesh keeps only the scale-count and CPU thread limit.
+- CI OpenMVS runtime smoke now requires and starts `InterfaceCOLMAP`, `DensifyPointCloud`, `ReconstructMesh`, `RefineMesh`, and `TextureMesh` from the exact pinned v2.4.0 archive. This proves all required runtime executables are present and start, not that a real HCE600 mesh/texture run has passed.
