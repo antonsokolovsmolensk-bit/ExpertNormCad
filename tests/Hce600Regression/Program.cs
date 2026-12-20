@@ -35,6 +35,7 @@ try
     TestHce600MediaAuditAndOverlayMask(root);
     TestHce600MediaFeatureExtractionArguments();
     TestHce600TaskLinkGraph();
+    TestHce600TaskPairCandidateBuilder();
     TestHce600MapperArguments();
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
@@ -169,6 +170,29 @@ static void TestHce600TaskLinkGraph()
     var disconnected = Hce600TaskLinkGraph.Resolve(names, Array.Empty<Hce600TaskLinkGraph.EdgeEvidence>());
     Require(disconnected.Components.Count == 0 && disconnected.IsolatedTasks.Count == 4,
         "No evidence must never cause artificial stitching.");
+}
+
+static void TestHce600TaskPairCandidateBuilder()
+{
+    var images = new[]
+    {
+        new Hce600TaskPairCandidateBuilder.ImagePosition("task-01", "DJI_0001.JPG", 43.000000, 131.900000, 1000, 2000, "BASE-A", "SHIFT-1"),
+        new Hce600TaskPairCandidateBuilder.ImagePosition("task-02", "DJI_0001.JPG", 43.000050, 131.900020, 1004, 2003, "BASE-A", "SHIFT-1"),
+        // Same local numbers but a different coordinate context must not produce a local-coordinate candidate.
+        new Hce600TaskPairCandidateBuilder.ImagePosition("task-03", "DJI_0001.JPG", null, null, 1001, 2001, "BASE-B", "SHIFT-2"),
+        new Hce600TaskPairCandidateBuilder.ImagePosition("task-04", "far.jpg", 43.010000, 131.910000, null, null, "", "")
+    };
+    var result = Hce600TaskPairCandidateBuilder.Build(images, wgs84RadiusMeters: 30,
+        localRadiusMeters: 20, maxNeighborsPerImage: 4);
+    Require(result.InputImages == 4 && result.ImagesWithWgs84 == 3,
+        "Candidate builder image and WGS84 inventory counts mismatch.");
+    Require(result.Pairs.Any(p => p.TaskA == "task-01" && p.TaskB == "task-02" &&
+        p.Wgs84DistanceMeters.HasValue && p.LocalDistanceMeters.HasValue),
+        "Nearby WGS84 images in a shared local context should produce one combined candidate.");
+    Require(!result.Pairs.Any(p => p.TaskA == "task-01" && p.TaskB == "task-03"),
+        "Local coordinates from different BaseId/CoordinateShiftId contexts must never be compared.");
+    Require(!result.Pairs.Any(p => p.TaskA == "task-01" && p.TaskB == "task-04"),
+        "Spatially distant tasks must not be paired by this bounded candidate generator.");
 }
 
 static void TestHce600MatcherDiagnostics(string root)
