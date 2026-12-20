@@ -532,7 +532,7 @@ namespace ExpertNormCAD.Core
                     string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + stoppedReportPath;
             }
             var interTaskCandidates = Hce600TaskPairCandidateBuilder.Build(interTaskGraphPositions);
-            WriteInterTaskCandidateReport(Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH"), interTaskCandidates);
+            WriteInterTaskCandidateReport(Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH"), interTaskCandidates, tasks);
             report.Add($"INTER-TASK GRAPH CANDIDATES: images={interTaskCandidates.InputImages}; WGS84={interTaskCandidates.ImagesWithWgs84}; comparable-local-context records={interTaskCandidates.ImagesWithComparableLocalCoordinates}; without spatial position={interTaskCandidates.ImagesWithoutSpatialPosition}; candidate pairs after per-image cap={interTaskCandidates.Pairs.Count}; before cap={interTaskCandidates.CrossTaskCandidatesBeforeLimit}.");
             report.Add("INTER-TASK GRAPH STATUS: CANDIDATES_ONLY_NOT_GEOMETRICALLY_VERIFIED. No task edges are accepted and no cross-task mapper/merge is triggered by proximity.");
             progress?.Report($"Межзадачные кандидаты: {interTaskCandidates.Pairs.Count}; требуется COLMAP geometric verification до принятия рёбер.");
@@ -1428,7 +1428,7 @@ namespace ExpertNormCAD.Core
     }
 
     private static void WriteInterTaskCandidateReport(string directory,
-        Hce600TaskPairCandidateBuilder.Result result)
+        Hce600TaskPairCandidateBuilder.Result result, IReadOnlyList<TaskImages> tasks)
     {
         Directory.CreateDirectory(directory);
         string csvPath = Path.Combine(directory, "HCE600_INTER_TASK_CANDIDATE_PAIRS.csv");
@@ -1447,6 +1447,10 @@ namespace ExpertNormCAD.Core
         {
             status = "CANDIDATES_ONLY_NOT_GEOMETRICALLY_VERIFIED",
             generatedUtc = DateTime.UtcNow,
+            expectedImageTaskCount = 26,
+            discoveredImageTaskCount = tasks.Count,
+            imageTaskCountStatus = tasks.Count == 26 ? "EXPECTED_COUNT_MATCH" : "COUNT_MISMATCH",
+            imageTasks = tasks.Select(t => new { task = t.Name, imagesAfterPreFilter = t.Images.Count, baseId = t.BaseId, coordinateShiftId = t.CoordinateShiftId }).ToArray(),
             result.InputImages, result.ImagesWithWgs84,
             result.ImagesWithComparableLocalCoordinates, result.ImagesWithoutSpatialPosition,
             result.CrossTaskCandidatesBeforeLimit,
