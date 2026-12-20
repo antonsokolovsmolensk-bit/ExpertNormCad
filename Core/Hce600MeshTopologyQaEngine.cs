@@ -42,38 +42,35 @@ public static class Hce600MeshTopologyQaEngine
         string format;
         var textures = new List<string>();
         var elements = new List<Element>();
-        using (var headerReader = new StreamReader(stream, Encoding.ASCII, false, 1, leaveOpen: true))
+        if (ReadAsciiLine(stream)?.Trim() != "ply") throw new InvalidDataException("Invalid PLY magic.");
+        format = "";
+        Element? current = null;
+        bool ended = false;
+        string? line;
+        while ((line = ReadAsciiLine(stream)) != null)
         {
-            if (headerReader.ReadLine()?.Trim() != "ply") throw new InvalidDataException("Invalid PLY magic.");
-            format = "";
-            Element? current = null;
-            string? line;
-            bool ended = false;
-            while ((line = headerReader.ReadLine()) != null)
+            string[] p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length == 0) continue;
+            if (p[0] == "format" && p.Length >= 2) format = p[1];
+            else if (p[0] == "comment" && p.Length >= 3 && p[1] == "TextureFile")
+                textures.Add(string.Join(" ", p.Skip(2)));
+            else if (p[0] == "element" && p.Length >= 3)
             {
-                string[] p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length == 0) continue;
-                if (p[0] == "format" && p.Length >= 2) format = p[1];
-                else if (p[0] == "comment" && p.Length >= 3 && p[1] == "TextureFile")
-                    textures.Add(string.Join(" ", p.Skip(2)));
-                else if (p[0] == "element" && p.Length >= 3)
-                {
-                    if (!int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) || count < 0)
-                        throw new InvalidDataException("Invalid PLY element count.");
-                    current = new Element(p[1], count, new List<Property>());
-                    elements.Add(current);
-                }
-                else if (p[0] == "property" && current != null)
-                {
-                    if (p.Length >= 3 && p[1] == "list" && p.Length >= 5)
-                        current.Properties.Add(new Property(p[4], p[3], true, p[2], p[3]));
-                    else if (p.Length >= 3)
-                        current.Properties.Add(new Property(p[2], p[1], false, "", ""));
-                }
-                else if (p[0] == "end_header") { ended = true; break; }
+                if (!int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) || count < 0)
+                    throw new InvalidDataException("Invalid PLY element count.");
+                current = new Element(p[1], count, new List<Property>());
+                elements.Add(current);
             }
-            if (!ended) throw new InvalidDataException("PLY end_header is missing.");
+            else if (p[0] == "property" && current != null)
+            {
+                if (p.Length >= 5 && p[1] == "list")
+                    current.Properties.Add(new Property(p[4], p[3], true, p[2], p[3]));
+                else if (p.Length >= 3)
+                    current.Properties.Add(new Property(p[2], p[1], false, "", ""));
+            }
+            else if (p[0] == "end_header") { ended = true; break; }
         }
+        if (!ended) throw new InvalidDataException("PLY end_header is missing.");
 
         if (format is not ("ascii" or "binary_little_endian"))
             throw new InvalidDataException("Mesh QA supports ASCII and binary_little_endian PLY only.");
@@ -144,7 +141,7 @@ public static class Hce600MeshTopologyQaEngine
             maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); maxZ = Math.Max(maxZ, p.Z);
         }
 
-        var edgeUses = new Dictionary<ulong, int>(Math.Min(faces.Count * 2, 8_000_000));
+        var edgeUses = new Dictionary<ulong, int>();
         var parent = Enumerable.Range(0, points.Count).ToArray();
         int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
         void Union(int a, int b) { int ra = Find(a), rb = Find(b); if (ra != rb) parent[rb] = ra; }
@@ -170,7 +167,7 @@ public static class Hce600MeshTopologyQaEngine
         long boundary = edgeUses.Values.LongCount(v => v == 1);
         long nonManifold = edgeUses.Values.LongCount(v => v > 2);
         int components = points.Count == 0 ? 0 : Enumerable.Range(0, points.Count)
-            .Where(i => points[i].X is not double.NaN && double.IsFinite(points[i].X) &&
+            .Where(i => double.IsFinite(points[i].X) &&
                         double.IsFinite(points[i].Y) && double.IsFinite(points[i].Z))
             .Select(Find).Distinct().Count();
         int textureFound = CountTextures(source, textures);
@@ -191,6 +188,19 @@ public static class Hce600MeshTopologyQaEngine
             double.IsFinite(minX) ? minX : double.NaN, double.IsFinite(minY) ? minY : double.NaN,
             double.IsFinite(minZ) ? minZ : double.NaN, double.IsFinite(maxX) ? maxX : double.NaN,
             double.IsFinite(maxY) ? maxY : double.NaN, double.IsFinite(maxZ) ? maxZ : double.NaN, warnings.ToArray());
+    }
+
+    private static string? ReadAsciiLine(Stream stream)
+    {
+        var bytes = new List<byte>(96);
+        int value;
+        while ((value = stream.ReadByte()) >= 0)
+        {
+            if (value == 10) break;
+            if (value != 13) bytes.Add((byte)value);
+        }
+        if (value < 0 && bytes.Count == 0) return null;
+        return Encoding.ASCII.GetString(bytes.ToArray());
     }
 
     private static bool IsDegenerate(Point a, Point b, Point c)
