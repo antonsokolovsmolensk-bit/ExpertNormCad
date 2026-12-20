@@ -19,6 +19,7 @@ try
     TestGeoreference(root);
     TestLocalCoordinatesIndex(root);
     TestColmapPosePriors(root);
+    TestHce600DsmSurface(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
 }
@@ -190,6 +191,51 @@ static void TestColmapPosePriors(string root)
         count++;
     }
     Require(count == 4 && File.Exists(report), "COLMAP prior rows/report missing.");
+}
+
+static void TestHce600DsmSurface(string root)
+{
+    string asciiPly = Path.Combine(root, "surface-ascii.ply");
+    File.WriteAllText(asciiPly,
+        "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n" +
+        "0.1 0.1 10 255 0 0\n0.2 0.2 12 0 255 0\n1.1 0.1 8 0 0 255\n0.1 1.1 9 255 255 255\n",
+        new System.Text.UTF8Encoding(false));
+    string asciiDsm = Path.Combine(root, "surface-ascii.asc");
+    var ascii = Hce600SurfaceProductEngine.BuildDsmFromPly(asciiPly, asciiDsm, 0.5);
+    Require(ascii.Success && ascii.InputVertices == 4 && ascii.OccupiedCells == 3,
+        "ASCII dense PLY DSM cell counts are incorrect.");
+    var asciiRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(asciiDsm);
+    Require(Math.Abs(asciiRaster.Values[2, 0] - 12.0) < 1e-6,
+        "DSM must preserve the highest observed Z in a cell.");
+    Require(File.Exists(ascii.MetadataPath) &&
+            File.ReadAllText(ascii.MetadataPath).Contains("NOT_CREATED"),
+        "DSM metadata must explicitly state that DTM was not inferred.");
+
+    string binaryPly = Path.Combine(root, "surface-binary.ply");
+    using (var stream = File.Create(binaryPly))
+    {
+        byte[] header = System.Text.Encoding.ASCII.GetBytes(
+            "ply\nformat binary_little_endian 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n");
+        stream.Write(header);
+        using var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, true);
+        foreach (var point in new[] { (0.1f, 0.1f, 10f), (0.2f, 0.2f, 13f), (1.1f, 0.1f, 8f) })
+        {
+            writer.Write(point.Item1); writer.Write(point.Item2); writer.Write(point.Item3);
+            writer.Write((byte)100); writer.Write((byte)120); writer.Write((byte)140);
+        }
+    }
+    string binaryDsm = Path.Combine(root, "surface-binary.asc");
+    var binary = Hce600SurfaceProductEngine.BuildDsmFromPly(binaryPly, binaryDsm, 0.5);
+    Require(binary.Success && binary.InputVertices == 3, "Binary little-endian PLY DSM failed.");
+    var binaryRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(binaryDsm);
+    Require(Math.Abs(binaryRaster.Values[2, 0] - 13.0) < 1e-6,
+        "Binary PLY DSM did not preserve the maximum cell elevation.");
+
+    string mosaicPath = Path.Combine(root, "surface-mosaic.asc");
+    var mosaic = Hce600SurfaceProductEngine.MergeDsmRasters(new[] { asciiDsm, binaryDsm }, mosaicPath);
+    var mosaicRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(mosaicPath);
+    Require(mosaic.Success && Math.Abs(mosaicRaster.Values[2, 0] - 13.0) < 1e-6,
+        "DSM mosaic must keep the upper envelope across overlapping blocks.");
 }
 
 static void TestHce600StereoIntersection(string root)

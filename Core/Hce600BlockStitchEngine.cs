@@ -38,6 +38,12 @@ namespace ExpertNormCAD.Core
             string preflight = ComputerPerformanceMonitor.GetPreflightSummary(outputRoot);
             progress?.Report("Проверка компьютера: " + preflight);
             Directory.CreateDirectory(outputRoot);
+            string hceDiagnosticDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs", "HCE600");
+            Directory.CreateDirectory(hceDiagnosticDirectory);
+            File.WriteAllText(Path.Combine(hceDiagnosticDirectory, "latest-run.json"),
+                JsonSerializer.Serialize(new { outputRoot = Path.GetFullPath(outputRoot),
+                    startedUtc = DateTime.UtcNow, algorithm = "HCE600-COLMAP-OpenMVS-surface-first-v1" },
+                    new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
             string resultsRoot = Path.Combine(outputRoot, "01_РЕЗУЛЬТАТЫ");
             Directory.CreateDirectory(resultsRoot);
             string fullRoot = Path.GetFullPath(sourceRoot);

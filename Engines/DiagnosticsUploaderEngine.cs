@@ -51,13 +51,13 @@ namespace ExpertNormCAD.Engines
                 string logsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs");
                 if (Directory.Exists(logsDir))
                 {
-                    const long processLogBudget = 12L * 1024 * 1024;
-                    const long processLogLimit = 4L * 1024 * 1024;
+                    const long processLogBudget = 48L * 1024 * 1024;
+                    const long processLogLimit = 8L * 1024 * 1024;
                     long copiedLogBytes = 0;
                     var logManifest = new StringBuilder();
                     logManifest.AppendLine("# Автоматически собранные журналы процессов фотограмметрии");
                     logManifest.AppendLine("- Рекурсивный сбор всех доступных *.log из SessionLogs.");
-                    logManifest.AppendLine("- Лимит одного файла: 4 MiB; общий лимит: 12 MiB.");
+                    logManifest.AppendLine("- Лимит одного файла: 8 MiB; общий лимит: 48 MiB.");
                     string targetLogs = Path.Combine(workDir, "SessionLogs");
                     Directory.CreateDirectory(targetLogs);
                     foreach (string file in Directory.GetFiles(logsDir, "*.log", SearchOption.AllDirectories)
@@ -68,7 +68,7 @@ namespace ExpertNormCAD.Engines
                             var info = new FileInfo(file);
                             string relative = Path.GetRelativePath(logsDir, file);
                             if (info.Length > processLogLimit) { logManifest.AppendLine("- SKIPPED " + relative + ": больше 4 MiB"); continue; }
-                            if (copiedLogBytes + info.Length > processLogBudget) { logManifest.AppendLine("- SKIPPED " + relative + ": общий лимит 12 MiB"); continue; }
+                            if (copiedLogBytes + info.Length > processLogBudget) { logManifest.AppendLine("- SKIPPED " + relative + ": общий лимит 48 MiB"); continue; }
                             string target = Path.Combine(targetLogs, relative);
                             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                             string content = SanitizeText(File.ReadAllText(file, Encoding.UTF8));
@@ -116,6 +116,7 @@ namespace ExpertNormCAD.Engines
                 // Automatically attach the latest GoPro/COLMAP reconstruction diagnostics.
                 // Original camera media and generated sector images are not copied into the ZIP.
                 CollectAutomaticPhotogrammetryArtifacts(workDir);
+                CollectLatestHce600Artifacts(workDir);
 
                 // Inventory only: file names and sizes, never source code or project contents.
                 var inventory = new StringBuilder();
@@ -430,6 +431,78 @@ namespace ExpertNormCAD.Engines
                 try { if (File.Exists(sheetPath)) File.Delete(sheetPath); } catch { }
             }
             return "https://github.com/" + Repository + "/tree/main/" + root;
+        }
+
+        private static void CollectLatestHce600Artifacts(string workDir)
+        {
+            string manifestPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs", "HCE600", "latest-run.json");
+            var report = new StringBuilder();
+            report.AppendLine("# HCE600 / COLMAP / OpenMVS diagnostic artifacts");
+            if (!File.Exists(manifestPath))
+            {
+                report.AppendLine("Latest HCE600 run manifest was not found.");
+                string missingDir = Path.Combine(workDir, "photogrammetry", "HCE600");
+                Directory.CreateDirectory(missingDir);
+                File.WriteAllText(Path.Combine(missingDir, "collection-manifest.md"), report.ToString(), new UTF8Encoding(true));
+                return;
+            }
+
+            string outputRoot;
+            try
+            {
+                using var json = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
+                outputRoot = json.RootElement.GetProperty("outputRoot").GetString() ?? string.Empty;
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("Cannot read latest-run.json: " + ex.Message);
+                outputRoot = string.Empty;
+            }
+
+            const long totalBudget = 32L * 1024 * 1024;
+            const long perFileLimit = 8L * 1024 * 1024;
+            long copied = 0;
+            string targetRoot = Path.Combine(workDir, "photogrammetry", "HCE600");
+            Directory.CreateDirectory(targetRoot);
+            File.WriteAllText(Path.Combine(targetRoot, "latest-run.json"),
+                SanitizeText(File.ReadAllText(manifestPath, Encoding.UTF8)), new UTF8Encoding(true));
+            report.AppendLine("Source output directory: " + outputRoot);
+            if (Directory.Exists(outputRoot))
+            {
+                foreach (string file in Directory.EnumerateFiles(outputRoot, "*", SearchOption.AllDirectories)
+                    .Where(f => new[] { ".log", ".csv", ".json", ".txt" }
+                        .Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                    .OrderByDescending(File.GetLastWriteTimeUtc))
+                {
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        string relative = Path.GetRelativePath(outputRoot, file);
+                        if (info.Length > perFileLimit) { report.AppendLine("- SKIPPED " + relative + ": larger than 8 MiB"); continue; }
+                        if (copied + info.Length > totalBudget) { report.AppendLine("- SKIPPED " + relative + ": 32 MiB HCE600 budget reached"); continue; }
+                        string target = Path.Combine(targetRoot, relative);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        File.WriteAllText(target, SanitizeText(File.ReadAllText(file, Encoding.UTF8)), new UTF8Encoding(true));
+                        copied += info.Length;
+                        report.AppendLine("- INCLUDED " + relative + " (" + info.Length + " bytes)");
+                    }
+                    catch (Exception ex) { report.AppendLine("- ERROR " + Path.GetFileName(file) + ": " + ex.Message); }
+                }
+
+                foreach (string ply in Directory.EnumerateFiles(outputRoot, "*.ply", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        var info = new FileInfo(ply);
+                        report.AppendLine("- PLY INVENTORY " + Path.GetRelativePath(outputRoot, ply) +
+                            " (" + info.Length + " bytes; modified " + info.LastWriteTimeUtc.ToString("O") + ")");
+                    }
+                    catch { }
+                }
+            }
+            else report.AppendLine("HCE600 output directory is not available: " + outputRoot);
+            report.AppendLine("Copied diagnostic bytes: " + copied);
+            File.WriteAllText(Path.Combine(targetRoot, "collection-manifest.md"), report.ToString(), new UTF8Encoding(true));
         }
 
         private static async Task UploadContentAsync(string relativePath, string sourceFile, string token, string message)
