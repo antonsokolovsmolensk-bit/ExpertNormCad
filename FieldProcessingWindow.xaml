@@ -1,7 +1,7 @@
 <Window x:Class="ExpertNormCAD.FieldProcessingWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Полевая обработка — i30VR / LandStar 8"
+        Title="Обработка данных — фотограмметрия HCE600 / i30VR"
         Width="1180" Height="820" MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterOwner" Background="#0B1220"
         Foreground="#E5E7EB">
@@ -15,7 +15,7 @@
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
             <TextBlock Text="ПОЛЕВАЯ ОБРАБОТКА" FontSize="22" FontWeight="Bold" Foreground="#67E8F9"/>
-            <TextBlock Text="Отдельный контур импорта и обработки i30VR / CHCNAV HCE600 / LandStar 8. Исходные данные не изменяются."
+            <TextBlock Text="Выберите уже имеющуюся папку съёмки и запустите единый автоматический процесс. Исходные фотографии, координаты и файлы контроллера остаются без изменений."
                        Foreground="#94A3B8" Margin="0,5,0,0" TextWrapping="Wrap"/>
         </StackPanel>
         <Border Grid.Row="1" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
@@ -24,13 +24,13 @@
                 <DockPanel>
                     <Button x:Name="BtnChooseFolder" Content="Выбрать папку выгрузки…" Click="BtnChooseFolder_Click"
                             Background="#1D4ED8" Foreground="White" Padding="14,8" BorderThickness="0" DockPanel.Dock="Left"/>
-                    <Button x:Name="BtnRunHce600" Content="ЗАПУСТИТЬ ОБРАБОТКУ" Click="BtnStitchHceBlocks_Click"
+                    <Button x:Name="BtnRunHce600" Content="НАЧАТЬ АВТОМАТИЧЕСКУЮ ОБРАБОТКУ" Click="BtnStitchHceBlocks_Click"
                             Background="#0F766E" Foreground="White" FontWeight="Bold" Padding="16,8"
                             BorderThickness="0" Margin="10,0,0,0" IsEnabled="False" DockPanel.Dock="Right"/>
                     <TextBlock x:Name="TxtSelectedFolder" Text="Папка не выбрана" Foreground="#CBD5E1"
                                VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
                 </DockPanel>
-                <TextBlock x:Name="TxtScanStatus" Text="Выберите корневую папку HCE600. После запуска программа сама построит план блоков и покажет ход обработки."
+                <TextBlock x:Name="TxtScanStatus" Text="Порядок работы: 1) автоматическая проверка папки; 2) первая поверхность DSM; 3) остальные блоки и 3D-продукты в фоне. Отдельно выбирать ImageTask, движки и параметры не нужно."
                            Foreground="#CBD5E1" Margin="0,10,0,0" TextWrapping="Wrap"/>
                 <TextBlock Text="Щадящий режим: низкий приоритет фоновых процессов, ограничение CPU-потоков, контроль свободной оперативной памяти. Исходные фото не изменяются."
                            Foreground="#94A3B8" Margin="0,5,0,0" TextWrapping="Wrap"/>
@@ -39,7 +39,7 @@
                 <ProgressBar x:Name="PrgHce600" Minimum="0" Maximum="1" Value="0" Height="10"
                              Margin="0,9,0,0" Background="#1E293B" Foreground="#14B8A6"/>
                 <DockPanel Margin="0,5,0,0">
-                    <TextBlock x:Name="TxtHce600Progress" Text="Прогресс очереди: ожидание запуска"
+                    <TextBlock x:Name="TxtHce600Progress" Text="Этап 0 из 4: ожидание выбора папки"
                                Foreground="#CBD5E1" VerticalAlignment="Center" DockPanel.Dock="Left"/>
                     <Button x:Name="BtnStopHce600" Content="ОСТАНОВИТЬ ПОСЛЕ ТЕКУЩЕГО БЛОКА"
                             Click="BtnStopHce600_Click" IsEnabled="False" Padding="10,5"
@@ -77,7 +77,7 @@
                            Foreground="#94A3B8" Margin="0,6,0,0" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
-        <Border Grid.Row="2" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+        <Border Grid.Row="2" Visibility="Collapsed" Background="#111C31" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
             <StackPanel>
                 <TextBlock Text="2. ИНВЕНТАРИЗАЦИЯ И КОНТРОЛЬ ЦЕЛОСТНОСТИ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
                 <WrapPanel>
@@ -124,9 +124,9 @@
             <StackPanel>
                 <TextBlock Text="3. ГОТОВЫЕ ПРОСТРАНСТВЕННЫЕ ПРОДУКТЫ ПРОЕКТА" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,6"/>
                 <WrapPanel VerticalAlignment="Center">
-                    <TextBlock Text="Имя набора:" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBox x:Name="TxtSpatialProductName" Text="Русский 3" Width="190" Padding="5,3" Margin="0,0,8,0"/>
-                    <Button x:Name="BtnAttachSpatialProduct" Content="Подключить готовый продукт к проекту…"
+                    <TextBlock Visibility="Collapsed" Text="Имя набора:" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="TxtSpatialProductName" Visibility="Collapsed" Text="Русский 3" Width="190" Padding="5,3" Margin="0,0,8,0"/>
+                    <Button x:Name="BtnAttachSpatialProduct" Visibility="Collapsed" Content="Подключить готовый продукт к проекту…"
                             Click="BtnAttachSpatialProduct_Click" Background="#0F766E" Foreground="White"
                             Padding="12,7" BorderThickness="0"/>
                 </WrapPanel>
@@ -148,9 +148,9 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <TextBlock x:Name="TxtSpatialProductStatus" Text="Готовые облака точек/поверхности пока не подключены. Подключение не запускает реконструкцию."
+                <TextBlock x:Name="TxtSpatialProductStatus" Text="Готовые результаты автоматически появятся здесь как выключенные Preview. Поверхность будет добавлена сразу после успешной проверки первого блока."
                            Foreground="#FBBF24" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                <TextBlock Text="Инвентаризация и подключение продукта не меняют исходные фото/треки. Новый продукт добавляется выключенным; его включение для камеральной обработки и аудита будет отдельным действием."
+                <TextBlock Text="Новые продукты по умолчанию выключены. Включайте их в проекте только после проверки положения и качества."
                            Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
