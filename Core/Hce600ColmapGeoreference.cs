@@ -11,13 +11,13 @@ using System.Text.Json;
 namespace ExpertNormCAD.Core;
 
 /// <summary>
-/// Estimates a robust similarity transform from COLMAP camera centres to the task's
-/// local Easting/Northing observations and applies it to the dense PLY. Z is relative
-/// to the camera trajectory plane: no vertical datum is invented.
+/// Estimates a robust horizontal similarity and a local-height plane from COLMAP
+/// camera centres paired with the task's local Easting/Northing/Elevation observations.
+/// The dense PLY is transformed into the task's local E/N/H coordinate frame.
 /// </summary>
 public static class Hce600ColmapGeoreference
 {
-    public const string AlgorithmVersion = "colmap-camera-pca-similarity-en-v1";
+    public const string AlgorithmVersion = "colmap-local-enh-control-plane-v2";
 
     public static Hce600GeoreferenceResult TryGeoreferenceBlock(
         string colmapImagesTxt,
@@ -55,14 +55,14 @@ public static class Hce600ColmapGeoreference
                 string sourceName = Path.GetFileName(sourcePath);
                 if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1 ||
                     !poseGroups.TryGetValue(sourceName, out var pose) || pose is null ||
-                    !pose.Easting.HasValue || !pose.Northing.HasValue ||
+                    !pose.Easting.HasValue || !pose.Northing.HasValue || !pose.Elevation.HasValue ||
                     !HasExpectedLocalPrefix(pose.Easting.Value, "14") || !HasExpectedLocalPrefix(pose.Northing.Value, "35")) continue;
-                pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value));
+                pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value, pose.Elevation.Value));
             }
 
             result.MatchedCameraControls = pairs.Count;
             if (pairs.Count < 6)
-                return Fail($"Недостаточно однозначных камер с E/N: {pairs.Count}; требуется минимум 6. Dense cloud не изменён.");
+                return Fail($"Недостаточно однозначных кадров с полными локальными E/N/H: {pairs.Count}; требуется минимум 6. Dense cloud не изменён.");
 
             Vec3 centroid = Mean(pairs.Select(x => x.Center));
             double[,] covariance = Covariance(pairs.Select(x => x.Center), centroid);
@@ -99,18 +99,39 @@ public static class Hce600ColmapGeoreference
                 fit = FitSimilarity(inliers, centroid, axisU, axisV);
             }
 
+            HeightPlane heightFit = FitHeightPlane(inliers, centroid, axisU, axisV);
+            for (int iteration = 0; iteration < 4; iteration++)
+            {
+                var heightResiduals = inliers.Select(p => (Pair: p,
+                    Residual: HeightResidual(p, heightFit, centroid, axisU, axisV))).ToList();
+                double heightMedian = Median(heightResiduals.Select(x => x.Residual).ToArray());
+                double heightThreshold = Math.Max(0.5, heightMedian * 3.0);
+                var next = heightResiduals.Where(x => x.Residual <= heightThreshold)
+                    .Select(x => x.Pair).ToList();
+                if (next.Count < 6 || next.Count == inliers.Count) break;
+                inliers = next;
+                fit = FitSimilarity(inliers, centroid, axisU, axisV);
+                heightFit = FitHeightPlane(inliers, centroid, axisU, axisV);
+            }
+
             var finalResiduals = inliers.Select(p => Residual(p, fit, centroid, axisU, axisV)).ToArray();
             double rms = Math.Sqrt(finalResiduals.Average(x => x * x));
             double medianResidual = Median(finalResiduals);
-            if (inliers.Count < 6 || !double.IsFinite(fit.Scale) || fit.Scale <= 0 || rms > 1.0)
-                return Fail($"Привязка неустойчива: inliers={inliers.Count}, RMS={rms:F3} ед. E/N, median={medianResidual:F3} ед. E/N. Dense cloud не изменён.");
+            var finalHeightResiduals = inliers.Select(p => HeightResidual(p, heightFit, centroid, axisU, axisV)).ToArray();
+            double rmsHeight = Math.Sqrt(finalHeightResiduals.Average(x => x * x));
+            double medianHeightResidual = Median(finalHeightResiduals);
+            if (inliers.Count < 6 || !double.IsFinite(fit.Scale) || fit.Scale <= 0 ||
+                rms > 1.0 || rmsHeight > 1.0)
+                return Fail($"Привязка E/N/H неустойчива: inliers={inliers.Count}, RMS E/N={rms:F3}, RMS H={rmsHeight:F3}. Dense cloud не изменён.");
+            if (!verticalSignKnown)
+                return Fail("Не определено направление оси вверх по ориентации камер; высотная привязка остановлена, чтобы не перевернуть H.");
 
             if (!File.Exists(densePlyPath))
                 return Fail("Dense PLY не найден; параметры привязки рассчитаны, но облако не преобразовано.");
 
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPlyPath))!);
             TransformPly(densePlyPath, outputPlyPath,
-                point => TransformPoint(point, centroid, axisU, axisV, normal, fit),
+                point => TransformPoint(point, centroid, axisU, axisV, normal, fit, heightFit),
                 direction => TransformDirection(direction, axisU, axisV, normal, fit));
             result.Success = true;
             result.GeoreferencedPlyPath = outputPlyPath;
@@ -119,8 +140,11 @@ public static class Hce600ColmapGeoreference
             result.MedianResidual = medianResidual;
             result.Scale = fit.Scale;
             result.VerticalSignKnown = verticalSignKnown;
-            result.Message = $"Горизонтальная привязка E/N выполнена: камер {inliers.Count}/{pairs.Count}; RMS={rms:F3} ед. E/N; медиана={medianResidual:F3} ед. E/N; scale={fit.Scale:G8}. Z оставлена относительной к плоскости траектории.";
-            WriteReports(reportPath, reportPath + ".json", pairs, inliers, centroid, axisU, axisV, normal, fit, rms, medianResidual, verticalSignKnown, outputPlyPath);
+            result.HeightApplied = true;
+            result.RmsHeightResidual = rmsHeight;
+            result.MedianHeightResidual = medianHeightResidual;
+            result.Message = $"Локальная привязка E/N/H выполнена: кадров {inliers.Count}/{pairs.Count}; RMS E/N={rms:F3}; RMS H={rmsHeight:F3}; масштаб={fit.Scale:G8}.";
+            WriteReports(reportPath, reportPath + ".json", pairs, inliers, centroid, axisU, axisV, normal, fit, heightFit, rms, medianResidual, rmsHeight, medianHeightResidual, verticalSignKnown, outputPlyPath);
             return result;
         }
         catch (Exception ex)
@@ -181,13 +205,18 @@ public static class Hce600ColmapGeoreference
             .StartsWith(prefix, StringComparison.Ordinal);
     }
 
-    private static Vec3 TransformPoint(Vec3 p, Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit)
+    private static Vec3 TransformPoint(Vec3 p, Vec3 origin, Vec3 u, Vec3 v, Vec3 normal,
+        Similarity2D fit, HeightPlane height)
     {
         Vec3 d = p - origin;
         double x = Dot(d, u), y = Dot(d, v), z = Dot(d, normal);
         double east = fit.MeanEast + fit.Scale * (fit.Cos * (x - fit.MeanU) - fit.Sin * (y - fit.MeanV));
         double north = fit.MeanNorth + fit.Scale * (fit.Sin * (x - fit.MeanU) + fit.Cos * (y - fit.MeanV));
-        return new Vec3(east, north, fit.Scale * z);
+        double localHeight = height.MeanHeight +
+            height.SlopeU * (x - height.MeanU) +
+            height.SlopeV * (y - height.MeanV) +
+            fit.Scale * z;
+        return new Vec3(east, north, localHeight);
     }
 
     private static Vec3 TransformDirection(Vec3 direction, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit)
@@ -231,8 +260,72 @@ public static class Hce600ColmapGeoreference
         return Math.Sqrt((e - p.East) * (e - p.East) + (n - p.North) * (n - p.North));
     }
 
+    private static HeightPlane FitHeightPlane(List<ControlPair> pairs, Vec3 origin, Vec3 u, Vec3 v)
+    {
+        var projected = pairs.Select(p =>
+        {
+            Vec3 d = p.Center - origin;
+            return (U: Dot(d, u), V: Dot(d, v), H: p.Height);
+        }).ToList();
+        double meanU = projected.Average(p => p.U);
+        double meanV = projected.Average(p => p.V);
+        double meanH = projected.Average(p => p.H);
+        double[,] a = new double[3,3];
+        double[] b = new double[3];
+        foreach (var p in projected)
+        {
+            double x = p.U - meanU, y = p.V - meanV, h = p.H - meanH;
+            a[0,0] += x*x; a[0,1] += x*y; a[1,0] += x*y; a[1,1] += y*y;
+            a[2,2] += 1;
+            b[0] += x*h; b[1] += y*h;
+        }
+        if (!TrySolve3x3(a, b, out double[] coefficients))
+            throw new InvalidDataException("Недостаточная геометрия камер для высотной плоскости H.");
+        return new HeightPlane(meanU, meanV, meanH, coefficients[0], coefficients[1]);
+    }
+
+    private static double HeightResidual(ControlPair p, HeightPlane fit, Vec3 origin, Vec3 u, Vec3 v)
+    {
+        Vec3 d = p.Center - origin;
+        double x = Dot(d, u), y = Dot(d, v);
+        double predicted = fit.MeanHeight + fit.SlopeU * (x - fit.MeanU) +
+            fit.SlopeV * (y - fit.MeanV);
+        return Math.Abs(predicted - p.Height);
+    }
+
+    private static bool TrySolve3x3(double[,] source, double[] rhs, out double[] solution)
+    {
+        solution = new double[3];
+        double[,] m = new double[3,4];
+        for (int i = 0; i < 3; i++)
+        {
+            for (int j = 0; j < 3; j++) m[i,j] = source[i,j];
+            m[i,3] = rhs[i];
+        }
+        for (int col = 0; col < 3; col++)
+        {
+            int pivot = col;
+            for (int row = col + 1; row < 3; row++)
+                if (Math.Abs(m[row,col]) > Math.Abs(m[pivot,col])) pivot = row;
+            if (Math.Abs(m[pivot,col]) < 1e-10) return false;
+            if (pivot != col)
+                for (int j = col; j < 4; j++) (m[col,j], m[pivot,j]) = (m[pivot,j], m[col,j]);
+            double divisor = m[col,col];
+            for (int j = col; j < 4; j++) m[col,j] /= divisor;
+            for (int row = 0; row < 3; row++)
+            {
+                if (row == col) continue;
+                double factor = m[row,col];
+                for (int j = col; j < 4; j++) m[row,j] -= factor * m[col,j];
+            }
+        }
+        for (int i = 0; i < 3; i++) solution[i] = m[i,3];
+        return solution.All(double.IsFinite);
+    }
+
     private static void WriteReports(string csvPath, string jsonPath, List<ControlPair> all, List<ControlPair> inliers,
-        Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit, double rms, double median, bool verticalSignKnown, string outputPly)
+        Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit, HeightPlane heightFit,
+        double rms, double median, double rmsHeight, double medianHeight, bool verticalSignKnown, string outputPly)
     {
         var set = new HashSet<string>(inliers.Select(x => x.ImagePath), StringComparer.OrdinalIgnoreCase);
         var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Residual_EN_units,Used\r\n");
@@ -240,15 +333,16 @@ public static class Hce600ColmapGeoreference
         {
             double residual = Residual(p, fit, origin, u, v);
             csv.AppendLine(string.Join(",", Q(p.ImagePath), N(p.Center.X), N(p.Center.Y), N(p.Center.Z),
-                N(p.East), N(p.North), N(residual), set.Contains(p.ImagePath) ? "1" : "0"));
+                N(p.East), N(p.North), N(p.Height), N(residual),
+                N(HeightResidual(p, heightFit, origin, u, v)), set.Contains(p.ImagePath) ? "1" : "0"));
         }
         File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
         var json = new
         {
             algorithm = AlgorithmVersion,
-            coordinateFields = "Easting/Northing copied from posFile_NE.txt; CRS name and units are not inferred",
-            horizontal = new { fit.Scale, fit.Cos, fit.Sin, fit.MeanEast, fit.MeanNorth },
-            vertical = new { mode = "relative-to-camera-trajectory-plane", signKnown = verticalSignKnown, absoluteDatum = false },
+            coordinateFields = "Easting/Northing/Elevation copied from posFile_NE.txt as the task local E/N/H control frame",
+            horizontal = new { fit.Scale, fit.Cos, fit.Sin, fit.MeanEast, fit.MeanNorth, rmsResidual = rms, medianResidual = median },
+            vertical = new { mode = "local-height-plane-plus-camera-normal", source = "posFile_NE.txt:Elevation", signKnown = verticalSignKnown, rmsResidual = rmsHeight, medianResidual = medianHeight, meanHeight = heightFit.MeanHeight, slopeU = heightFit.SlopeU, slopeV = heightFit.SlopeV },
             cameraPlane = new { origin = new[] { origin.X, origin.Y, origin.Z }, axisU = new[] { u.X, u.Y, u.Z }, axisV = new[] { v.X, v.Y, v.Z }, normal = new[] { normal.X, normal.Y, normal.Z } },
             matched = all.Count,
             inliers = inliers.Count,
@@ -482,7 +576,8 @@ public static class Hce600ColmapGeoreference
     private static Vec3 Cross(Vec3 a, Vec3 b) => new(a.Y*b.Z-a.Z*b.Y, a.Z*b.X-a.X*b.Z, a.X*b.Y-a.Y*b.X);
 
     private sealed record CameraPose(string ImageName, Vec3 Center, Vec3 Up);
-    private sealed record ControlPair(string ImagePath, Vec3 Center, Vec3 Up, double East, double North);
+    private sealed record ControlPair(string ImagePath, Vec3 Center, Vec3 Up, double East, double North, double Height);
+    private sealed record HeightPlane(double MeanU, double MeanV, double MeanHeight, double SlopeU, double SlopeV);
     private sealed record Similarity2D(double Scale, double Cos, double Sin, double MeanU, double MeanV, double MeanEast, double MeanNorth);
     private readonly record struct Vec3(double X, double Y, double Z)
     {
@@ -504,4 +599,7 @@ public sealed class Hce600GeoreferenceResult
     public double MedianResidual { get; set; }
     public double Scale { get; set; }
     public bool VerticalSignKnown { get; set; }
+    public bool HeightApplied { get; set; }
+    public double RmsHeightResidual { get; set; }
+    public double MedianHeightResidual { get; set; }
 }
