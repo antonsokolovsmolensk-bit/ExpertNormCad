@@ -97,6 +97,8 @@ static void TestGeoreference(string root)
     Require(result.Success, "Synthetic EN georeference failed: " + result.Message);
     Require(result.InlierCameraControls == 12, "Synthetic control cameras were not all accepted.");
     Require(result.RmsResidual < 0.001, "Synthetic transform residual is too large: " + result.RmsResidual);
+    Require(result.HeightApplied && result.RmsHeightResidual < 0.001,
+        "Synthetic local H plane was not applied or its residual is too large: " + result.RmsHeightResidual);
     Require(File.Exists(outputPly) && File.Exists(report) && File.Exists(report + ".json"),
         "Georeference outputs/reports missing.");
     string[] outputLines = File.ReadAllLines(outputPly);
@@ -106,6 +108,8 @@ static void TestGeoreference(string root)
     Require(double.Parse(xyz[0], CultureInfo.InvariantCulture) > 139000 &&
             double.Parse(xyz[1], CultureInfo.InvariantCulture) > 356000,
         "PLY vertices were not transformed into the expected local EN range.");
+    Require(Math.Abs(double.Parse(xyz[2], CultureInfo.InvariantCulture) - 12.4) < 0.01,
+        "PLY Z was not transformed into the local H frame using camera height controls.");
 }
 
 
