@@ -154,7 +154,9 @@ namespace ExpertNormCAD.Core
                     for (int i = 0; i < images.Count; i++)
                     {
                         token.ThrowIfCancellationRequested();
-                        string dest = Path.Combine(imageDir, $"hce_{i + 1:D5}{Path.GetExtension(images[i]).ToLowerInvariant()}");
+                        string relativeImagePath = Path.GetRelativePath(task.Directory, images[i]);
+                        string dest = Path.Combine(imageDir, relativeImagePath);
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                         if (!File.Exists(dest)) File.Copy(images[i], dest);
                     }
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
@@ -181,8 +183,30 @@ namespace ExpertNormCAD.Core
                         "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
                         "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "sequential_matcher");
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
-                    await Run(colmap, new[] { "mapper", "--database_path", db, "--image_path", imageDir,
-                        "--output_path", sparse, "--Mapper.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "mapper");
+                    var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
+                        db, task.Directory, images,
+                        Path.Combine(block, "HCE600_COLMAP_POSITION_PRIORS.csv"));
+                    report.Add("  " + positionPriors.Summary);
+                    SessionBlackBoxLogger.Log("HCE600 / COLMAP pose priors", positionPriors.Summary,
+                        new Dictionary<string, string> { ["Task"] = task.Name, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                            ["Matched"] = positionPriors.Matched.ToString(CultureInfo.InvariantCulture),
+                            ["Inserted"] = positionPriors.Inserted.ToString(CultureInfo.InvariantCulture),
+                            ["Missing"] = positionPriors.Missing.ToString(CultureInfo.InvariantCulture),
+                            ["Ambiguous"] = positionPriors.Ambiguous.ToString(CultureInfo.InvariantCulture),
+                            ["Report"] = positionPriors.ReportPath });
+                    var mapperArgs = new List<string> { "mapper", "--database_path", db, "--image_path", imageDir,
+                        "--output_path", sparse, "--Mapper.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) };
+                    if (positionPriors.Usable)
+                    {
+                        mapperArgs.Add("--Mapper.use_prior_position");
+                        mapperArgs.Add("1");
+                        report.Add("  COLMAP mapper: local Cartesian E/N/H position priors enabled.");
+                    }
+                    else
+                    {
+                        report.Add("  WARNING: fewer than three valid local E/N/H priors; COLMAP mapper runs without position constraints.");
+                    }
+                    await Run(colmap, mapperArgs, block, token, task.Name, blockNo, "mapper");
                     string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
                         .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
                         .FirstOrDefault() : null;
