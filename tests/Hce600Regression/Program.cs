@@ -37,6 +37,7 @@ try
     TestHce600TaskLinkGraph();
     TestHce600TaskPairCandidateBuilder();
     TestHce600MediaGraphNamespaceAndCameras(root);
+    TestHce600MediaGeometryProfile(root);
     TestHce600MapperArguments();
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
@@ -245,6 +246,25 @@ INSERT INTO images(image_id,name,camera_id) VALUES(1,'task_01/drone.jpg',1),(2,'
         isolation.DistinctMediaCameraIds == 2 && isolation.ImageTaskImages == 1 &&
         isolation.SharedCameraIds == 0,
         "Merged Media camera IDs must be unique and disjoint from ImageTask camera IDs.");
+}
+
+static void TestHce600MediaGeometryProfile(string root)
+{
+    var profile = Hce600InterTaskGraphPipeline.LoadMediaGeometryProfile(root);
+    Require(File.Exists(Path.Combine(root, "HCE600_MEDIA_GEOMETRY_PROFILE.json")),
+        "A user-editable Media geometry profile must be emitted outside the source tree.");
+    Require(profile.RansacMaxErrorPx == 6.0 && profile.RansacMinNumInliers == 8 &&
+        profile.RansacMinInlierRatio == 0.10 && profile.MinimumVerifiedInliers == 24 &&
+        profile.MaximumMedianSampsonResidualPx == 3.5,
+        "Ground Media profile defaults must be more permissive than the UAV neighbor profile.");
+    profile.RansacMaxErrorPx = 8.5;
+    profile.RansacMinNumInliers = 10;
+    profile.MinimumVerifiedInliers = 20;
+    var args = Hce600InterTaskGraphPipeline.BuildMediaRansacArguments(profile);
+    Require(args.Contains("--TwoViewGeometry.max_error") &&
+        args.Contains("8.5") && args.Contains("--TwoViewGeometry.min_num_inliers") &&
+        args.Contains("10") && args.Contains("--TwoViewGeometry.min_inlier_ratio"),
+        "Media RANSAC CLI arguments must reflect configurable profile values.");
 }
 
 static void TestHce600MatcherDiagnostics(string root)
