@@ -43,14 +43,17 @@ public static class Hce600ColmapGeoreference
             var imageMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var sourceNameCounts = sourceImages.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < sourceImages.Count; i++)
-                imageMap["hce_" + (i + 1).ToString("D5", CultureInfo.InvariantCulture)] = sourceImages[i];
+            foreach (string sourceImage in sourceImages)
+            {
+                string relativeName = NormalizeImageName(Path.GetRelativePath(taskDirectory, sourceImage));
+                if (!imageMap.ContainsKey(relativeName)) imageMap.Add(relativeName, sourceImage);
+            }
 
             var cameras = ReadColmapCameraPoses(colmapImagesTxt);
             var pairs = new List<ControlPair>();
             foreach (var camera in cameras)
             {
-                string key = Path.GetFileNameWithoutExtension(camera.ImageName);
+                string key = NormalizeImageName(camera.ImageName);
                 if (!imageMap.TryGetValue(key, out string? sourcePath)) continue;
                 string sourceName = Path.GetFileName(sourcePath);
                 if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1 ||
@@ -161,6 +164,9 @@ public static class Hce600ColmapGeoreference
             return result;
         }
     }
+
+    private static string NormalizeImageName(string value) =>
+        (value ?? string.Empty).Replace('\\', '/').TrimStart('/');
 
     private static List<CameraPose> ReadColmapCameraPoses(string path)
     {
