@@ -272,6 +272,13 @@ static void TestHce600DtmCandidate(string root)
         "Ground candidate filter must retain observed terrain points.");
     Require(raster.Values[10, 10] == raster.NoDataValue,
         "PMF ground candidate filter must reject a raised roof cell.");
+    string estimatePath = dtmPath.Replace("DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase);
+    var estimateRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(estimatePath);
+    Require(double.IsFinite(estimateRaster.Values[10, 10]) &&
+        Math.Abs(estimateRaster.Values[10, 10]) < 1e-6,
+        "Distance-limited PMF opening should estimate the ground baseline below a small raised roof.");
+    Require(File.ReadAllText(estimatePath + ".json").Contains("maximumFillDistanceCells"),
+        "DTM surface estimate must disclose its distance-limited interpolation.");
     Require(File.ReadAllText(candidate.MetadataPath).Contains("not a certified bare-earth DTM"),
         "DTM candidate metadata must disclose provisional classification.");
 }

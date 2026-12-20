@@ -166,12 +166,14 @@ public static class Hce600SurfaceProductEngine
 
         bool[] groundCandidate = new bool[length];
         for (int i = 0; i < length; i++) groundCandidate[i] = double.IsFinite(minimumZ[i]);
-        int[] radii = { 1, 3, 7, 15 };
+        int[] radii = { 1, 3, 7, 15, 31 };
         double slope = Math.Tan(12.0 * Math.PI / 180.0);
+        double[] finalOpened = Array.Empty<double>();
         foreach (int radius in radii)
         {
             progress?.Invoke($"DTM candidate: progressive morphological filter, окно {radius * 2 + 1} ячеек...");
             double[] opened = MorphologicalOpening(minimumZ, columns, rows, radius);
+            finalOpened = opened;
             double threshold = 0.15 + slope * radius * cell;
             for (int i = 0; i < length; i++)
             {
@@ -200,10 +202,44 @@ public static class Hce600SurfaceProductEngine
         string fullOutput = Path.GetFullPath(outputPath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!);
         raster.WriteEsriAscii(fullOutput);
+
+        // A distance-limited PMF opening gives a continuous provisional ground baseline near observed ground cells.
+        // Cells farther than the largest filter radius remain NoData instead of inventing terrain under large occlusions.
+        double[] groundDistance = ComputeGroundCandidateDistance(groundCandidate, columns, rows);
+        var estimateRaster = new SurfaceRaster(columns, rows, x0, y0, cell);
+        int estimatedCells = 0;
+        int maximumFillDistance = radii[^1];
+        for (int i = 0; i < length; i++)
+        {
+            if (!double.IsFinite(finalOpened[i]) || groundDistance[i] > maximumFillDistance + 0.5) continue;
+            int row = i / columns, column = i % columns;
+            estimateRaster.Values[row, column] = groundCandidate[i] ? minimumZ[i] : finalOpened[i];
+            estimatedCells++;
+        }
+
+        string estimateFileName = Path.GetFileName(fullOutput).Replace(
+            "DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase);
+        string estimateOutput = Path.Combine(Path.GetDirectoryName(fullOutput)!, estimateFileName);
+        estimateRaster.WriteEsriAscii(estimateOutput);
+        string estimateMetadataPath = estimateOutput + ".json";
+        File.WriteAllText(estimateMetadataPath, JsonSerializer.Serialize(new
+        {
+            algorithm = "hce600-pmf-opening-distance-limited-surface-estimate-v1",
+            product = "DTM_GROUND_SURFACE_ESTIMATE",
+            source = Path.GetFullPath(plyPath),
+            groundCandidateSource = fullOutput,
+            columns, rows, cellSizeCoordinateUnits = cell,
+            xllCorner = x0, yllCorner = y0,
+            estimatedCells,
+            maximumFillDistanceCells = maximumFillDistance,
+            classification = "Provisional PMF opening surface; uses observed ground candidates and fills only within the configured distance.",
+            qaWarning = "Not a certified bare-earth DTM. Large roofs/vegetation may affect the opening surface; cells beyond the ground-candidate distance remain NoData; hidden terrain is not measured."
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+
         string metadataPath = fullOutput + ".json";
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(new
         {
-            algorithm = "hce600-progressive-morphological-ground-candidate-v1",
+            algorithm = "hce600-progressive-morphological-ground-candidate-v2",
             product = "DTM_GROUND_CANDIDATE",
             source = Path.GetFullPath(plyPath),
             sourceVertices = count,
@@ -212,13 +248,16 @@ public static class Hce600SurfaceProductEngine
             xllCorner = x0, yllCorner = y0,
             minCandidateZ = minGround, maxCandidateZ = maxGround,
             windowRadiiCells = radii,
+            estimatedSurfacePath = estimateOutput,
+            estimatedSurfaceCells = estimatedCells,
+            maximumFillDistanceCells = maximumFillDistance,
             slopeThresholdDegrees = 12.0,
             baseHeightThresholdCoordinateUnits = 0.15,
             classification = "GroundCandidate only; rejected and occluded cells remain NoData.",
             qaWarning = "Provisional PMF candidate, not a certified bare-earth DTM. Large flat roofs may be misclassified; ground hidden by buildings/vegetation cannot be recovered from absent observations."
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         return new BuildResult(true,
-            $"DTM ground candidate готов: ячеек {occupied:N0}; это предварительная классификация, требуется QA.",
+            $"DTM ground candidate готов: ячеек {occupied:N0}; поверхность-оценка: {estimatedCells:N0} ячеек; оба продукта предварительные, требуется QA.",
             fullOutput, metadataPath, count, occupied, columns, rows, cell, raster.NoDataValue, minGround, maxGround);
     }
 
@@ -229,6 +268,10 @@ public static class Hce600SurfaceProductEngine
     public static BuildResult MergeDtmCandidateRasters(
         IReadOnlyList<string> rasterPaths, string outputPath, Action<string>? progress = null) =>
         MergeSurfaceRasters(rasterPaths, outputPath, useMaximum: false, "DTM_GROUND_CANDIDATE", progress);
+
+    public static BuildResult MergeDtmEstimateRasters(
+        IReadOnlyList<string> rasterPaths, string outputPath, Action<string>? progress = null) =>
+        MergeSurfaceRasters(rasterPaths, outputPath, useMaximum: false, "DTM_GROUND_SURFACE_ESTIMATE", progress);
 
     private static BuildResult MergeSurfaceRasters(
         IReadOnlyList<string> rasterPaths, string outputPath, bool useMaximum, string product,
@@ -288,6 +331,40 @@ public static class Hce600SurfaceProductEngine
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         return new BuildResult(true, $"Общий {product} собран из {rasterPaths.Count} блоков; заполнено ячеек {occupied:N0}.",
             fullOutput, metadataPath, 0, occupied, columns, rows, cell, merged.NoDataValue, double.NaN, double.NaN);
+    }
+
+    private static double[] ComputeGroundCandidateDistance(bool[] groundCandidate, int columns, int rows)
+    {
+        int length = checked(columns * rows);
+        var distance = new double[length];
+        Array.Fill(distance, double.PositiveInfinity);
+        for (int i = 0; i < length; i++) if (groundCandidate[i]) distance[i] = 0;
+        double diagonal = Math.Sqrt(2.0);
+
+        for (int row = 0; row < rows; row++)
+        for (int column = 0; column < columns; column++)
+        {
+            int i = row * columns + column;
+            double d = distance[i];
+            if (column > 0) d = Math.Min(d, distance[i - 1] + 1);
+            if (row > 0) d = Math.Min(d, distance[i - columns] + 1);
+            if (row > 0 && column > 0) d = Math.Min(d, distance[i - columns - 1] + diagonal);
+            if (row > 0 && column + 1 < columns) d = Math.Min(d, distance[i - columns + 1] + diagonal);
+            distance[i] = d;
+        }
+
+        for (int row = rows - 1; row >= 0; row--)
+        for (int column = columns - 1; column >= 0; column--)
+        {
+            int i = row * columns + column;
+            double d = distance[i];
+            if (column + 1 < columns) d = Math.Min(d, distance[i + 1] + 1);
+            if (row + 1 < rows) d = Math.Min(d, distance[i + columns] + 1);
+            if (row + 1 < rows && column + 1 < columns) d = Math.Min(d, distance[i + columns + 1] + diagonal);
+            if (row + 1 < rows && column > 0) d = Math.Min(d, distance[i + columns - 1] + diagonal);
+            distance[i] = d;
+        }
+        return distance;
     }
 
     private static double[] MorphologicalOpening(double[] input, int columns, int rows, int radius)

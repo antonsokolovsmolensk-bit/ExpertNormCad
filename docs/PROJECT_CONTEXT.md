@@ -6710,3 +6710,13 @@ HCE600 должен выдавать не просто одну визуальн
 - Последняя запись сборки в документе — build 2204, run 50601952896, commit 90630b8e0f52ca7d37c031710ddbf35c71291d28; binary PLY regression заявлена как часть следующего CI, поэтому перед кодом проверить актуальную голову и run.
 - Следующий технический шаг: изучить фактический формат LandStar point records и Media metadata; затем реализовать автоматический UX с поверхностью первой и цветовой классификацией только по подтверждённым метрикам. Реальный QA — один ограниченный блок.
 - ScanMergeCAD и остальные вкладки не изменять. Stable release и установку пользователю не выполнять без отдельного разрешения.
+
+
+## 2026-12-20 — Distance-limited DTM surface estimate
+
+- PMF now keeps both outputs: sparse `DTM_GROUND_CANDIDATE` cells and a distance-limited `DTM_GROUND_SURFACE_ESTIMATE` from the final morphological opening.
+- Filter radii: 1, 3, 7, 15 and 31 cells. A chamfer distance transform measures distance to surviving ground candidates; cells farther than 31 cells remain NoData. Candidate observations retain their measured minimum Z; nearby cells use the PMF opening baseline. This fills small roof/occlusion gaps without pretending to recover terrain arbitrarily far beneath buildings.
+- Task-level and global estimates are mosaicked separately from sparse ground candidates; compatible ImageTask estimates are combined only under matching BaseId/CorsShiftId.
+- The estimate is registered as a disabled Preview in the project; the notes explicitly mark it provisional, not a certified bare-earth DTM.
+- Resume path now retains an interrupted single-block OpenMVS workspace until the mesh/texture retry has been attempted, then cleans the workspace.
+- Regression checks that the elevated roof is rejected from GroundCandidate while the nearby ground baseline is estimated under the small roof, with a distance-limit metadata warning.

@@ -56,13 +56,15 @@ namespace ExpertNormCAD
         {
             const string dsmPrefix = "ПОВЕРХНОСТЬ ГОТОВА:";
             const string orthoPrefix = "ОРТОФОТО ГОТОВО:";
+            const string dtmPrefix = "DTM ESTIMATE ГОТОВО:";
             bool isDsm = progressMessage.StartsWith(dsmPrefix, StringComparison.OrdinalIgnoreCase);
             bool isOrtho = progressMessage.StartsWith(orthoPrefix, StringComparison.OrdinalIgnoreCase);
+            bool isDtmEstimate = progressMessage.StartsWith(dtmPrefix, StringComparison.OrdinalIgnoreCase);
             if (_project == null || string.IsNullOrWhiteSpace(_selectedRoot) ||
-                !Directory.Exists(_selectedRoot) || (!isDsm && !isOrtho))
+                !Directory.Exists(_selectedRoot) || (!isDsm && !isOrtho && !isDtmEstimate))
                 return;
 
-            string prefix = isDsm ? dsmPrefix : orthoPrefix;
+            string prefix = isDsm ? dsmPrefix : isOrtho ? orthoPrefix : dtmPrefix;
             string payload = progressMessage.Substring(prefix.Length).Trim();
             int separator = payload.IndexOf(';');
             string path = (separator >= 0 ? payload[..separator] : payload).Trim().Trim('"');
@@ -73,6 +75,9 @@ namespace ExpertNormCAD
                 return;
             if (isOrtho && (!Path.GetFileName(path).Contains("ORTHOPHOTO_ENH_local", StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(Path.GetExtension(path), ".tif", StringComparison.OrdinalIgnoreCase)))
+                return;
+            if (isDtmEstimate && (!Path.GetFileName(path).Contains("DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetExtension(path), ".asc", StringComparison.OrdinalIgnoreCase)))
                 return;
 
             try
@@ -100,10 +105,13 @@ namespace ExpertNormCAD
                 }
 
                 string taskName = Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty);
-                string displayName = isDsm ? "HCE600 DSM — " + taskName : "HCE600 Orthophoto — " + taskName;
+                string displayName = isDsm ? "HCE600 DSM — " + taskName :
+                    isOrtho ? "HCE600 Orthophoto — " + taskName : "HCE600 DTM estimate — " + taskName;
                 string productNotes = isDsm
                     ? "Automatically attached as a disabled Preview. DSM is the observed upper surface; local coordinate system and vertical datum are not assigned until verified."
-                    : "Automatically attached as a disabled Preview. Orthophoto is rasterized from the georeferenced textured mesh; local CRS and vertical datum are not assigned.";
+                    : isOrtho
+                        ? "Automatically attached as a disabled Preview. Orthophoto is rasterized from the georeferenced textured mesh; local CRS and vertical datum are not assigned."
+                        : "Automatically attached as a disabled Preview. Provisional PMF ground surface estimate; not a certified bare-earth DTM, and local CRS/vertical datum are not assigned.";
                 var attached = SpatialGeometryProductAttachmentEngine.Attach(
                     _project, path, displayName, "RasterSurfaceOrOrthophoto",
                     new[] { source.Id }, string.Empty, string.Empty, notes: productNotes);
