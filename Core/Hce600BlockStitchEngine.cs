@@ -24,6 +24,16 @@ namespace ExpertNormCAD.Core
             Func<bool>? stopAfterCurrentBlock = null)
         {
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
+            string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string canonicalOutputRoot = Path.GetFullPath(outputRoot)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string sourcePrefix = canonicalSourceRoot + Path.DirectorySeparatorChar;
+            if (string.Equals(canonicalSourceRoot, canonicalOutputRoot, StringComparison.OrdinalIgnoreCase) ||
+                canonicalOutputRoot.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "Безопасность исходных данных: каталог результатов находится внутри исходной папки HCE600. " +
+                    "Выберите или используйте каталог результатов вне всего дерева исходной выгрузки.");
             if (blockSize < 20 || blockSize > 1000 || overlap < 3 || overlap >= blockSize)
                 throw new ArgumentOutOfRangeException(nameof(blockSize));
             string colmap = ResolveColmap();
