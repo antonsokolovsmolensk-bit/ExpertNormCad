@@ -93,6 +93,9 @@
                     <Button x:Name="BtnOneTaskCoordinates" Content="Координаты E/N/H одной задачи…"
                             Click="BtnOneTaskCoordinates_Click" Background="#0369A1" Foreground="White"
                             FontWeight="Bold" Padding="14,8" BorderThickness="0" Margin="8,0,0,0"/>
+                    <Button x:Name="BtnRunSingleHceBlock" Content="ПОСТРОИТЬ ОДИН БЛОК одной задачи…"
+                            Click="BtnRunSingleHceBlock_Click" Background="#B45309" Foreground="White"
+                            FontWeight="Bold" Padding="14,8" BorderThickness="0" Margin="8,0,0,0"/>
                     <Button x:Name="BtnStitchHceBlocks" Content="СШИТЬ ФОТО HCE600 БЛОКАМИ"
                             Click="BtnStitchHceBlocks_Click" Background="#B45309" Foreground="White"
                             FontWeight="Bold" Padding="16,8" BorderThickness="0" Margin="8,0,0,0"/>
