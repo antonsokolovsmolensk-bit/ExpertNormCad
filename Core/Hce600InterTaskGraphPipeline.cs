@@ -98,7 +98,9 @@ public static class Hce600InterTaskGraphPipeline
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 if (!File.Exists(destination))
                     File.Copy(sourceImage, destination, overwrite: false);
-                string virtualName = taskId + "/" + virtualRelative.Replace('\\', '/');
+                string virtualName = task.IsMedia
+                    ? GetMediaVirtualImageName(relative)
+                    : taskId + "/" + virtualRelative.Replace('\\', '/');
                 imageList.Add(virtualName);
                 sourceToVirtual[(task.Name, relative)] = virtualName;
                 if (task.IsMedia && !string.IsNullOrWhiteSpace(task.MaskDirectory))
@@ -106,7 +108,8 @@ public static class Hce600InterTaskGraphPipeline
                     string sourceMask = Path.Combine(task.MaskDirectory, relative + ".png");
                     if (File.Exists(sourceMask))
                     {
-                        string maskDestination = Path.Combine(taskMaskRoot, virtualRelative + ".png");
+                        string maskDestination = Path.Combine(masksRoot,
+                            GetMediaVirtualMaskRelativePath(relative).Replace('/', Path.DirectorySeparatorChar));
                         Directory.CreateDirectory(Path.GetDirectoryName(maskDestination)!);
                         File.Copy(sourceMask, maskDestination, overwrite: true);
                     }
@@ -180,7 +183,7 @@ public static class Hce600InterTaskGraphPipeline
             progress?.Report($"Межзадачный граф: признаки {task.TaskId} ({task.ImageCount:N0} кадров), одна база для объединения.");
             await RunColmap(colmap, args, workspace, featureLog, token).ConfigureAwait(false);
             if (taskInput.IsMedia)
-                IsolateMediaCameraIds(task.DatabasePath);
+                EnforceIndependentMediaCameraIds(task.DatabasePath);
             if (!File.Exists(task.DatabasePath))
                 throw new InvalidDataException($"COLMAP не создал базу признаков для {task.TaskId}.");
             if (!anyFeatureDatabase)
@@ -365,7 +368,16 @@ public static class Hce600InterTaskGraphPipeline
             graph.IsolatedTasks.Count, summaryJson, edgesCsv, componentsCsv, message);
     }
 
-    private static void IsolateMediaCameraIds(string databasePath)
+    public static string GetMediaVirtualImageName(string relativePath) =>
+        "media/" + SafeRelativePath(relativePath).Replace('\\', '/');
+
+    public static string GetMediaVirtualMaskRelativePath(string relativePath) =>
+        GetMediaVirtualImageName(relativePath) + ".png";
+
+    public static string NormalizeColmapImageName(string imageName) =>
+        (imageName ?? "").Replace('\\', '/');
+
+    public static void EnforceIndependentMediaCameraIds(string databasePath)
     {
         var cs = new SqliteConnectionStringBuilder
         {
@@ -507,7 +519,7 @@ public static class Hce600InterTaskGraphPipeline
         {
             command.CommandText = "SELECT image_id, name FROM images";
             using var reader = command.ExecuteReader();
-            while (reader.Read()) imageNames[reader.GetInt64(0)] = reader.GetString(1).Replace('\\', '/');
+            while (reader.Read()) imageNames[reader.GetInt64(0)] = NormalizeColmapImageName(reader.GetString(1));
         }
 
         using (var command = connection.CreateCommand())
