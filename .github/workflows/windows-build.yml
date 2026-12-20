@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -59,47 +59,3 @@ jobs:
             ExpertNormCAD_TestBuild_win-x64.zip.sha256
           if-no-files-found: error
           retention-days: 14
-      - name: Prepare updater-visible control release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $alias = "ExpertNormCAD-Standard-win-x64.zip"
-          Copy-Item -LiteralPath "ExpertNormCAD_TestBuild_win-x64.zip" -Destination $alias -Force
-          $sha = (Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash.ToLowerInvariant()
-          $publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
-          $metadata = [ordered]@{
-            Tag = "control-$env:GITHUB_RUN_ID"
-            Name = "ExpertNormCAD control build $env:GITHUB_RUN_NUMBER"
-            BuildNumber = $env:GITHUB_RUN_NUMBER
-            RunId = $env:GITHUB_RUN_ID
-            Commit = $env:GITHUB_SHA
-            Branch = $env:GITHUB_REF_NAME
-            PublishedAtUtc = $publishedAt
-            PackageFileName = $alias
-            Sha256 = $sha
-          }
-          $metadata | ConvertTo-Json -Depth 5 | Set-Content -Path "control-build.json" -Encoding utf8
-          Write-Host "Prepared updater asset $alias; SHA256=$sha"
-
-      - name: Publish updater-visible control prerelease
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: control-${{ github.run_id }}
-          name: ExpertNormCAD контрольная сборка — ${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
-          generate_release_notes: true
-          body: |
-            Контрольная сборка ExpertNormCAD из основной ветки main.
-            CI run: ${{ github.run_number }}
-            Commit: ${{ github.sha }}
-            Этот prerelease предназначен для встроенного экрана «Контрольные сборки» и не заменяет стабильный канал обновлений.
-          files: |
-            ExpertNormCAD-Standard-win-x64.zip
-            ExpertNormCAD_TestBuild_win-x64.zip
-            ExpertNormCAD_TestBuild_win-x64.zip.sha256
-            control-build.json
-          fail_on_unmatched_files: true
