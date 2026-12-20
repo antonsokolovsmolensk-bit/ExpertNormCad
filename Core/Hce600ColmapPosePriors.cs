@@ -18,6 +18,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600ColmapPosePriors
 {
+    public const string AlgorithmVersion = "local-cartesian-position-priors-v1";
     public sealed record Result(int Matched, int Inserted, int Missing, int Ambiguous, string ReportPath)
     {
         public bool Usable => Inserted >= 3;
