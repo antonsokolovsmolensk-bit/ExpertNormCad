@@ -377,7 +377,7 @@ static void TestHce600MapperArguments()
 
 static void TestGroundOpenMvsNestedUndistortedImages(string root)
 {
-    string workspace = Path.Combine(root, "colmap-dense-nested");
+    string workspace = Path.Combine(root, "путь-с-кириллицей", "colmap-dense-nested");
     string images = Path.Combine(workspace, "images", "images");
     Directory.CreateDirectory(images);
     File.WriteAllBytes(Path.Combine(images, "frame-001.jpg"), new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 });
