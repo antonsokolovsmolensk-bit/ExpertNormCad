@@ -35,6 +35,30 @@ namespace ExpertNormCAD
         }
 
 
+        private void AppendGroundPointDiscovery(string sourceRoot)
+        {
+            try
+            {
+                var discovery = Hce600GroundPointDiscovery.Scan(sourceRoot);
+                TxtInventory.AppendText(Environment.NewLine + "АВТОПОИСК ПОЛЕВЫХ ТОЧЕК ДЛЯ ПОСАДОЧНОЙ/НАЗЕМНОЙ ПОВЕРХНОСТИ" + Environment.NewLine);
+                if (discovery.Files.Count == 0)
+                    TxtInventory.AppendText("Подходящие текстовые файлы с явными столбцами ID/E/N/H не обнаружены. Это не ошибка фотограмметрии." + Environment.NewLine);
+                foreach (var item in discovery.Files)
+                {
+                    TxtInventory.AppendText($"Кандидат: {item.Path}" + Environment.NewLine);
+                    TxtInventory.AppendText($"Точек XYZ: {item.PointCount}; наземных меток: {item.GroundLabelCount}; контрольных меток: {item.CheckPointLabelCount}; назначение не определено: {item.UnknownLabelCount}." + Environment.NewLine);
+                    TxtInventory.AppendText($"Столбцы: ID={item.IdColumn}, E={item.EastingColumn}, N={item.NorthingColumn}, H={item.HeightColumn}, класс={item.ClassificationColumn ?? "—"}." + Environment.NewLine);
+                    TxtInventory.AppendText(item.Status + ": " + item.Note + Environment.NewLine);
+                }
+                foreach (string warning in discovery.Warnings)
+                    TxtInventory.AppendText("Предупреждение чтения точек: " + warning + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                TxtInventory.AppendText("Автопоиск полевых точек пропущен; остальные результаты обработки сохраняются: " + ex.Message + Environment.NewLine);
+            }
+        }
+
         private void RefreshSpatialProducts()
         {
             if (LstSpatialProducts == null) return;
@@ -771,6 +795,7 @@ namespace ExpertNormCAD
                 TxtInventory.AppendText(Environment.NewLine + report + Environment.NewLine);
                 TxtInventory.AppendText($"Локальные координаты кадров: сопоставлено {coordinates.ImagesMatched}; неоднозначно {coordinates.ImagesAmbiguous}; пропущено {coordinates.ImagesMissing}." + Environment.NewLine);
                 TxtInventory.AppendText("Таблица E/N/H: " + coordinateCsv + Environment.NewLine);
+                AppendGroundPointDiscovery(taskDirectory);
                 bool stoppedAfterBlock = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА",
                     StringComparison.Ordinal);
                 TxtScanStatus.Text = stoppedAfterBlock
@@ -841,6 +866,7 @@ namespace ExpertNormCAD
                     blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress,
                     () => _hce600StopAfterCurrentBlock), CancellationToken.None);
                 TxtInventory.Text = report;
+                AppendGroundPointDiscovery(fullRoot);
                 bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);
                 TxtScanStatus.Text = stoppedAtBoundary
                     ? "Очередь остановлена после завершения блока. Готовые блоки сохранены; для продолжения снова запустите обработку."
