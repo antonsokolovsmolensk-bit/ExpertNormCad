@@ -263,7 +263,7 @@ public static class Hce600InterTaskGraphPipeline
         List<PairGeometry> pairGeometries = new();
         if (imageTaskPairLines.Count > 0)
         {
-            progress?.Report($"ImageTask↔ImageTask: COLMAP RANSAC — {imageTaskPairLines.Count:N0} пар (профиль UAV).");
+            progress?.Report($"ImageTask↔ImageTask: COLMAP RANSAC — {imageTaskPairLines.Count:N0} пар (основной уличный проход).");
             var args = new List<string>
             {
                 "matches_importer", "--database_path", commonDb,
@@ -280,7 +280,7 @@ public static class Hce600InterTaskGraphPipeline
         }
         if (mediaPairLines.Count > 0)
         {
-            progress?.Report($"Media↔ImageTask: COLMAP RANSAC — {mediaPairLines.Count:N0} пар; наземный профиль (max error {mediaProfile.RansacMaxErrorPx:0.##} px).");
+            progress?.Report($"Media↔ImageTask: COLMAP RANSAC — {mediaPairLines.Count:N0} пар; профиль боковых/нижних ракурсов того же наземного приёмника (max error {mediaProfile.RansacMaxErrorPx:0.##} px).");
             var args = new List<string>
             {
                 "matches_importer", "--database_path", commonDb,
@@ -677,7 +677,7 @@ public static class Hce600InterTaskGraphPipeline
             schema = "HCE600_MEDIA_SPATIAL_QA_V2",
             generatedUtc = DateTime.UtcNow,
             namespaceName = "media/<relative-path>",
-            cameraPolicy = "one independent COLMAP camera_id per Media frame; no camera IDs shared with task_XX",
+            cameraPolicy = "all ImageTask and Media frames originate from the same ground-based PrinCe i30VR receiver; Media frames retain independent COLMAP camera_id values and do not share IDs with task_XX",
             sourceImagesModified = false,
             geometricVerification = "Separate COLMAP matches_importer run for Media↔ImageTask pairs with TwoViewGeometry RANSAC profile; Sampson residual is post-verification QA, not a bundle-adjustment reprojection residual.",
             profile,
