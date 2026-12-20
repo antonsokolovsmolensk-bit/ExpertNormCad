@@ -14,7 +14,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600BreaklineQaEngine
 {
-    public const string AlgorithmVersion = "hce600-confirmed-breakline-qa-v1";
+    public const string AlgorithmVersion = "hce600-confirmed-breakline-qa-v2";
 
     public sealed record Feature(string Layer, string EntityType, bool IsClosed,
         IReadOnlyList<(double X, double Y, double Z)> Vertices);
@@ -59,6 +59,9 @@ public static class Hce600BreaklineQaEngine
         bool closed = false, hasElevation = false;
         double elevation = 0;
         var vertices = new List<(double X, double Y, double Z)>();
+        var legacyVertices = new List<(double X, double Y, double Z)>();
+        bool legacyPolylineActive = false, legacyPolylineClosed = false;
+        string legacyPolylineLayer = string.Empty;
         double x = 0, y = 0, z = 0, x2 = 0, y2 = 0, z2 = 0;
         bool hasX = false, hasY = false, hasZ = false, hasX2 = false, hasY2 = false, hasZ2 = false;
 
@@ -79,7 +82,34 @@ public static class Hce600BreaklineQaEngine
                     }));
                 else unsupported++;
             }
-            else if ((entity is "POLYLINE" or "VERTEX" or "SPLINE" or "3DFACE") && layers.Contains(layer))
+            else if (entity == "POLYLINE" && layers.Contains(layer))
+            {
+                if (legacyPolylineActive) unsupported++;
+                legacyVertices.Clear();
+                legacyPolylineActive = true;
+                legacyPolylineLayer = layer;
+                legacyPolylineClosed = closed;
+            }
+            else if (entity == "VERTEX")
+            {
+                if (legacyPolylineActive && hasX && hasY)
+                    legacyVertices.Add((x, y, hasZ ? z : double.NaN));
+                else if (legacyPolylineActive)
+                    unsupported++;
+            }
+            else if (entity == "SEQEND" && legacyPolylineActive)
+            {
+                if (legacyVertices.Count >= 2)
+                    features.Add(new Feature(legacyPolylineLayer, "POLYLINE", legacyPolylineClosed,
+                        legacyVertices.ToArray()));
+                else
+                    unsupported++;
+                legacyVertices.Clear();
+                legacyPolylineActive = false;
+                legacyPolylineClosed = false;
+                legacyPolylineLayer = string.Empty;
+            }
+            else if ((entity is "SPLINE" or "3DFACE") && layers.Contains(layer))
                 unsupported++;
             vertices.Clear();
             hasX = hasY = hasZ = hasX2 = hasY2 = hasZ2 = false;
@@ -103,7 +133,18 @@ public static class Hce600BreaklineQaEngine
             }
             if (entity == null) continue;
             if (code == "8") { layer = value; continue; }
-            if (entity == "LWPOLYLINE")
+            if (entity == "POLYLINE")
+            {
+                if (code == "70" && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int legacyFlags))
+                    closed = (legacyFlags & 1) != 0;
+            }
+            else if (entity == "VERTEX")
+            {
+                if (code == "10" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double vx)) { x = vx; hasX = true; }
+                else if (code == "20" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double vy)) { y = vy; hasY = true; }
+                else if (code == "30" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double vz)) { z = vz; hasZ = true; }
+            }
+            else if (entity == "LWPOLYLINE")
             {
                 if (code == "70" && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int flags))
                     closed = (flags & 1) != 0;
@@ -130,6 +171,12 @@ public static class Hce600BreaklineQaEngine
             }
         }
         Flush();
+        if (legacyPolylineActive)
+        {
+            // Missing SEQEND is malformed/truncated input: never silently certify it.
+            unsupported++;
+            legacyPolylineActive = false;
+        }
 
         var metrics = new List<LayerMetrics>();
         foreach (var group in features.GroupBy(f => f.Layer, StringComparer.OrdinalIgnoreCase))
@@ -171,7 +218,7 @@ public static class Hce600BreaklineQaEngine
         }
 
         if (features.Count == 0)
-            warnings.Add("На подтверждённых слоях не найдены поддерживаемые LINE/LWPOLYLINE; неподдерживаемые типы не проверены.");
+            warnings.Add("На подтверждённых слоях не найдены поддерживаемые LINE/LWPOLYLINE/POLYLINE; неподдерживаемые типы не проверены.");
         if (unsupported > 0)
             warnings.Add($"Пропущено неподдерживаемых DXF сущностей на подтверждённых слоях: {unsupported}.");
         if (metrics.Any(m => m.ZeroLengthSegments > 0 || m.NonFiniteVertices > 0))
