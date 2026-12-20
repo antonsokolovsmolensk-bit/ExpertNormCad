@@ -237,7 +237,7 @@ jobs:
           retention-days: 30
 
       - name: Prepare updater-compatible control release
-        if: github.ref == 'refs/heads/integration/full-control-build-2026-12'
+        if: github.ref == 'refs/heads/integration/full-control-build-2026-12' && !contains(github.event.head_commit.message, '[artifact-only]')
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -263,7 +263,7 @@ jobs:
           Write-Host "Prepared updater alias $alias with SHA256 $sha"
 
       - name: Publish updater-visible control prerelease
-        if: github.ref == 'refs/heads/integration/full-control-build-2026-12'
+        if: github.ref == 'refs/heads/integration/full-control-build-2026-12' && !contains(github.event.head_commit.message, '[artifact-only]')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: control-${{ github.run_id }}
