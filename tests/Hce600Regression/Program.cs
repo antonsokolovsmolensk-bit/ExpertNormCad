@@ -95,15 +95,19 @@ INSERT INTO two_view_geometries(pair_id,rows,cols,config) VALUES (2147483649,7,2
 
 static void TestHce600MapperArguments()
 {
-    var args = Hce600BlockStitchEngine.BuildMapperArguments("database.db", "images", "sparse", 12);
-    int threadsIndex = args.ToList().IndexOf("--Mapper.num_threads");
-    Require(threadsIndex >= 0 && args[threadsIndex + 1] == "8",
-        "COLMAP mapper must be capped at eight CPU threads in the 12-thread gentle profile.");
-    Require(!args.Contains("--Mapper.use_prior_position"),
-        "Version-dependent Mapper.use_prior_position must never be passed to mapper.");
-    var lowCpuArgs = Hce600BlockStitchEngine.BuildMapperArguments("database.db", "images", "sparse", 2);
-    int lowThreadsIndex = lowCpuArgs.ToList().IndexOf("--Mapper.num_threads");
-    Require(lowThreadsIndex >= 0 && lowCpuArgs[lowThreadsIndex + 1] == "2",
+    var priorArgs = Hce600BlockStitchEngine.BuildMappingArguments("database.db", "images", "sparse", 12, true);
+    Require(priorArgs[0] == "pose_prior_mapper",
+        "COLMAP pose priors must use the dedicated pose_prior_mapper command.");
+    Require(!priorArgs.Contains("--Mapper.use_prior_position"),
+        "Legacy Mapper.use_prior_position flag must never be passed.");
+    int threadsIndex = priorArgs.ToList().IndexOf("--Mapper.num_threads");
+    Require(threadsIndex >= 0 && priorArgs[threadsIndex + 1] == "8",
+        "COLMAP pose_prior_mapper must be capped at eight CPU threads in the 12-thread gentle profile.");
+
+    var standardArgs = Hce600BlockStitchEngine.BuildMappingArguments("database.db", "images", "sparse", 2, false);
+    Require(standardArgs[0] == "mapper", "Without usable priors, standard mapper must be used.");
+    int lowThreadsIndex = standardArgs.ToList().IndexOf("--Mapper.num_threads");
+    Require(lowThreadsIndex >= 0 && standardArgs[lowThreadsIndex + 1] == "2",
         "Mapper thread cap must preserve lower resource profiles.");
 }
 
