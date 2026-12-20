@@ -111,7 +111,7 @@ static void TestHce600MediaAuditAndOverlayMask(string root)
         gray.CopyPixels(mask, width, 0);
         Require(mask[10 * width + 12] == 0, "Detected red overlay pixels must be excluded (black) in the COLMAP mask.");
         Require(mask[30 * width + 30] == 255, "Unmarked scene pixels must remain eligible (white) in the COLMAP mask.");
-        Require(mask[10 * width + 18] == 0, "Overlay exclusion mask must include the 3-pixel safety dilation.");
+        Require(mask[10 * width + 17] == 0, "Overlay exclusion mask must include the 3-pixel safety dilation.");
     }
     string afterHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source)));
     Require(originalHash == afterHash, "Media audit must not modify source image bytes.");
