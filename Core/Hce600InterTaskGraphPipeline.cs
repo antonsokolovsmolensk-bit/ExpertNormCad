@@ -70,7 +70,7 @@ public static class Hce600InterTaskGraphPipeline
             TaskId = taskIds.TryGetValue(p.TaskId, out var id) ? id : p.TaskId
         }).ToArray();
         var candidates = Hce600TaskPairCandidateBuilder.Build(positionRows,
-            wgs84RadiusMeters: 30, localRadiusMeters: 20, maxNeighborsPerImage: 8);
+            wgs84RadiusMeters: 50, localRadiusMeters: 35, maxNeighborsPerImage: 12);
 
         var taskWorkspaces = new List<TaskWorkspace>();
         var sourceToVirtual = new Dictionary<(string Task, string Relative), string>();
