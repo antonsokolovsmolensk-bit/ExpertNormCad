@@ -373,6 +373,98 @@ namespace ExpertNormCAD.Core
             return $"{Math.Max(0, (int)value.TotalMinutes)} мин";
         }
 
+        private static void TryMarkHidden(string directory)
+        {
+            try { Directory.SetAttributes(directory, File.GetAttributes(directory) | FileAttributes.Hidden); }
+            catch { }
+        }
+
+        private static string PromoteBlockResult(string resultsRoot, string taskName, int blockNo, BlockCheckpoint checkpoint)
+        {
+            string source = checkpoint.DensePlyPath;
+            bool georeferenced = Path.GetFileName(source).Contains("georeferenced", StringComparison.OrdinalIgnoreCase) ||
+                Path.GetFileName(source).Contains("EN_relativeZ", StringComparison.OrdinalIgnoreCase);
+            string directory = Path.Combine(resultsRoot, SafeName(taskName));
+            Directory.CreateDirectory(directory);
+            string target = Path.Combine(directory, $"block_{blockNo:D4}_{(georeferenced ? "EN_relativeZ" : "COLMAP_local")}.ply");
+            if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+            {
+                if (!File.Exists(target))
+                {
+                    if (!File.Exists(source)) throw new FileNotFoundException("Контрольная точка ссылается на отсутствующее облако.", source);
+                    File.Move(source, target);
+                }
+                else if (File.Exists(source)) File.Delete(source);
+            }
+            return target;
+        }
+
+        private static void CleanupCompletedBlockWorkspace(string blockDirectory)
+        {
+            foreach (string name in new[] { "images", "sparse", "sparse_txt", "colmap_dense" })
+            {
+                string path = Path.Combine(blockDirectory, name);
+                try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch { }
+            }
+            try
+            {
+                string db = Path.Combine(blockDirectory, "database.db");
+                if (File.Exists(db)) File.Delete(db);
+            }
+            catch { }
+            string openMvs = Path.Combine(blockDirectory, "openmvs");
+            if (!Directory.Exists(openMvs)) return;
+            try
+            {
+                string sourceLogs = Path.Combine(openMvs, "logs");
+                if (Directory.Exists(sourceLogs))
+                {
+                    string targetLogs = Path.Combine(blockDirectory, "logs", "OpenMVS");
+                    Directory.CreateDirectory(targetLogs);
+                    foreach (string log in Directory.EnumerateFiles(sourceLogs, "*", SearchOption.AllDirectories))
+                    {
+                        string relative = Path.GetRelativePath(sourceLogs, log);
+                        string target = Path.Combine(targetLogs, relative);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        File.Copy(log, target, overwrite: true);
+                    }
+                }
+            }
+            catch { }
+            try { Directory.Delete(openMvs, recursive: true); } catch { }
+        }
+
+        private static void WriteUserFacingSummary(string outputRoot, string resultsRoot, List<string> report, bool stopped)
+        {
+            var lines = new List<string>
+            {
+                "EXPERTNORMCAD — РЕЗУЛЬТАТ ПОЛЕВОЙ ФОТОГРАММЕТРИИ",
+                "",
+                stopped ? "СТАТУС: ОЧЕРЕДЬ ОСТАНОВЛЕНА ПОСЛЕ БЛОКА." : "СТАТУС: ОБРАБОТКА ОЧЕРЕДИ ЗАВЕРШЕНА.",
+                "Результаты отдельных блоков находятся в папке: 01_РЕЗУЛЬТАТЫ",
+                "",
+                "ВАЖНО: каждый PLY ниже — отдельное облако одного блока. Это НЕ единая сшитая модель всех проходов.",
+                "EN_relativeZ означает горизонтальную привязку к E/N; Z остаётся относительной, абсолютный высотный датум не задан.",
+                "COLMAP_local означает, что надёжная привязка блока к E/N не подтверждена; координаты облака локальные.",
+                "Промежуточные каталоги вычислений удаляются после сохранения результата и контрольной точки.",
+                "Технические рабочие каталоги скрыты в Проводнике; журналы OpenMVS сохраняются рядом с контрольными точками.",
+                "",
+                "ФАЙЛЫ РЕЗУЛЬТАТОВ:"
+            };
+            if (Directory.Exists(resultsRoot))
+            {
+                foreach (string file in Directory.EnumerateFiles(resultsRoot, "*.ply", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                {
+                    var info = new FileInfo(file);
+                    lines.Add($"- {Path.GetRelativePath(outputRoot, file)} | {info.Length / 1024d / 1024d:F1} MiB");
+                }
+            }
+            lines.Add("");
+            lines.Add("Подробный журнал: HCE600_BLOCK_STITCH_REPORT.txt");
+            lines.Add("Ограничения и QA каждого блока указаны в подробном журнале и HCE600_GEOREFERENCING_REPORT.csv.");
+            File.WriteAllLines(Path.Combine(outputRoot, "00_ПРОЧИТАТЬ_СНАЧАЛА.txt"), lines, new UTF8Encoding(true));
+        }
+
         private sealed record BlockCheckpoint(
             int Version, string Fingerprint, int BlockSize, int Overlap, int Threads,
             int ImageCount, string DensePlyPath, DateTime CompletedUtc);
