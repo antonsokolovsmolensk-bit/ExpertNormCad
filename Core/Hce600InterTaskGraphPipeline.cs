@@ -356,7 +356,7 @@ public static class Hce600InterTaskGraphPipeline
         {
             command.CommandText = "SELECT image_id, name FROM images";
             using var reader = command.ExecuteReader();
-            while (reader.Read()) imageNames[reader.GetInt64(0)] = reader.GetString(1);
+            while (reader.Read()) imageNames[reader.GetInt64(0)] = reader.GetString(1).Replace('\\\\', '/');
         }
 
         using (var command = connection.CreateCommand())
