@@ -21,7 +21,8 @@ namespace ExpertNormCAD.Core;
 public static class Hce600InterTaskGraphPipeline
 {
     public sealed record TaskInput(string Name, string Directory, IReadOnlyList<string> Images,
-        string BaseId, string CoordinateShiftId, bool IsMedia = false, string MaskDirectory = "");
+        string BaseId, string CoordinateShiftId, bool IsMedia = false, string MaskDirectory = "",
+        IReadOnlyList<string>? InventoryImages = null);
 
     private sealed record TaskWorkspace(string TaskName, string TaskId, string ImageList,
         string DatabasePath, int ImageCount, bool CalibrationUsable, bool SingleCameraPerFolder,
@@ -214,7 +215,7 @@ public static class Hce600InterTaskGraphPipeline
         }
 
         if (!anyFeatureDatabase)
-            return WriteBlockedResult(workspace, sortedTasks.Length, copiedImages, pairLines.Count,
+            return WriteBlockedResult(workspace, sortedTasks.Count(t => !t.IsMedia), copiedImages, pairLines.Count,
                 candidates, taskFeatureStatus, "Нет ImageTask с доступными изображениями для feature extraction.");
 
         int verifiedImagePairs = 0;
@@ -328,7 +329,8 @@ public static class Hce600InterTaskGraphPipeline
             discoveredTaskCount = sortedTasks.Count(t => !t.IsMedia),
             taskCountMatchesExpected = sortedTasks.Count(t => !t.IsMedia) == 26,
             mediaNamespacePresent = sortedTasks.Any(t => t.IsMedia),
-            mediaImageCount = sortedTasks.Where(t => t.IsMedia).Sum(t => t.Images.Count),
+            mediaImageCount = sortedTasks.Where(t => t.IsMedia)
+                .Sum(t => (t.InventoryImages ?? t.Images).Count),
             mediaSpatialQa = mediaQa,
             imageCount = copiedImages,
             imagesWithWgs84 = candidates.ImagesWithWgs84,
@@ -343,7 +345,7 @@ public static class Hce600InterTaskGraphPipeline
             connectedComponents = graph.Components,
             isolatedTasks = graph.IsolatedTasks,
             largestComponentTasks = componentSizes.Length == 0 ? 0 : componentSizes.Max(),
-            largestComponentRatio = componentSizes.Length == 0 ? 0 : (double)componentSizes.Max() / Math.Max(1, sortedTasks.Length),
+            largestComponentRatio = componentSizes.Length == 0 ? 0 : (double)componentSizes.Max() / Math.Max(1, imageTaskCount),
             perTaskQa,
             taskFeatureStatus,
             coordinateEvidenceIsCandidateOnly = true,
@@ -422,9 +424,12 @@ public static class Hce600InterTaskGraphPipeline
         var media = tasks.FirstOrDefault(t => t.IsMedia);
         if (media == null) return new List<MediaSpatialQaItem>();
         var rows = new List<MediaSpatialQaItem>();
-        foreach (string image in media.Images)
+        var featureImages = new HashSet<string>(media.Images.Select(Path.GetFullPath),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (string image in (media.InventoryImages ?? media.Images))
         {
             string relative = Path.GetRelativePath(media.Directory, image);
+            bool featureEligible = featureImages.Contains(Path.GetFullPath(image));
             string virtualName = "media/" + SafeRelativePath(relative).Replace('\\', '/');
             var related = geometries.Where(g => g.VerifiedInliers > 0 &&
                 (g.ImageA.Equals(virtualName, StringComparison.OrdinalIgnoreCase) ||
@@ -445,14 +450,16 @@ public static class Hce600InterTaskGraphPipeline
             double median = Median(residuals);
             bool verified = related.Length >= 2 && distinctTaskFrames >= 2 && inliers >= 30 &&
                 ratio >= 0.25 && residuals.Length == related.Length && double.IsFinite(median) && median <= 2.0;
-            string state = verified ? "SPATIALLY_VERIFIED" :
+            string state = !featureEligible ? "REJECTED" : verified ? "SPATIALLY_VERIFIED" :
                 candidateCount == 0 ? "METADATA_ONLY" :
                 related.Length == 0 ? "REJECTED" : "AMBIGUOUS";
-            string reason = verified
-                ? "Independent Media↔ImageTask two-view geometries passed inlier and Sampson residual thresholds."
-                : candidateCount == 0 ? "No cross-type candidate; metadata alone is not spatial proof."
-                : related.Length == 0 ? "No RANSAC-verified two-view geometry for this Media frame."
-                : "Some geometric support exists, but independent pair/inlier/residual thresholds were not met.";
+            string reason = !featureEligible
+                ? "Image could not be decoded or its mirrored exclusion mask was not generated; frame excluded."
+                : verified
+                    ? "Independent Media↔ImageTask two-view geometries passed inlier and Sampson residual thresholds."
+                    : candidateCount == 0 ? "No cross-type candidate; metadata alone is not spatial proof."
+                    : related.Length == 0 ? "No RANSAC-verified two-view geometry for this Media frame."
+                    : "Some geometric support exists, but independent pair/inlier/residual thresholds were not met.";
             rows.Add(new MediaSpatialQaItem(relative, virtualName, state, candidateCount,
                 related.Length, distinctTaskFrames, inliers, ratio,
                 double.IsFinite(median) ? median : (double?)null, reason));
