@@ -137,10 +137,15 @@ static void TestLocalCoordinatesIndex(string root)
     Require(result.ImagesMatched == 2 && result.ImagesMissing == 1 && result.ImagesAmbiguous == 0,
         "Local E/N/H frame-to-pose matching counts are incorrect.");
     string csv = File.ReadAllText(output);
+    Require(result.ImagesWithCompleteEnh == 2 && result.ImagesWithoutEn == 0 &&
+            result.ImagesWithoutHeight == 0,
+        "Complete local E/N/H rows were not counted correctly.");
     Require(csv.Contains("Elevation_local_source") &&
-            csv.Contains("140123.25") && csv.Contains("357456.5") && csv.Contains("82.375") &&
-            csv.Contains("140124.25") && csv.Contains("82.625"),
-        "Local E/N/H values were not preserved in the frame-coordinate export.");
+            csv.Contains("1396460.579") && csv.Contains("346657.918") && csv.Contains("15.631") &&
+            csv.Contains("1396460.766") && csv.Contains("15.698") &&
+            csv.Contains("LOCAL_ENH_PRESENT") && !csv.Contains("PREFIX_MISMATCH") &&
+            !result.Warnings.Any(x => x.Contains("E=14", StringComparison.OrdinalIgnoreCase)),
+        "Local E/N/H values must be preserved without an arbitrary coordinate-prefix warning.");
 }
 
 static void TestColmapPosePriors(string root)

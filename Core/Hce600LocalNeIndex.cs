@@ -46,7 +46,7 @@ public static class Hce600LocalNeIndex
             .Where(r => !string.IsNullOrWhiteSpace(r.ImageName))
             .GroupBy(r => Path.GetFileName(r.ImageName!.Trim()), StringComparer.OrdinalIgnoreCase);
 
-        var rows = new List<(string ImagePath, FieldPosNeFileRecord Pose, bool PrefixOk)>();
+        var rows = new List<(string ImagePath, FieldPosNeFileRecord Pose)>();
         foreach (var group in poseGroups)
         {
             if (!images.TryGetValue(group.Key, out var matches))
@@ -61,20 +61,18 @@ public static class Hce600LocalNeIndex
             }
 
             var pose = group.Single();
-            bool hasCoordinates = pose.Easting.HasValue && pose.Northing.HasValue;
-            bool prefixOk = hasCoordinates &&
-                HasPrefix(pose.Easting!.Value, "14") &&
-                HasPrefix(pose.Northing!.Value, "35");
-            if (prefixOk) result.ExpectedPrefixRows++;
-            else if (hasCoordinates) result.PrefixMismatchRows++;
+            bool hasEn = pose.Easting.HasValue && pose.Northing.HasValue;
+            if (hasEn && pose.Elevation.HasValue) result.ImagesWithCompleteEnh++;
+            else if (!hasEn) result.ImagesWithoutEn++;
+            else result.ImagesWithoutHeight++;
 
-            rows.Add((matches[0], pose, prefixOk));
+            rows.Add((matches[0], pose));
             result.ImagesMatched++;
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputCsvPath))!);
         var csv = new StringBuilder();
-        csv.AppendLine("ImagePath,ImageName,Easting_local_source,Northing_local_source,Elevation_local_source,Roll_raw,Pitch_raw,Yaw_raw,CoordinatePrefixCheck,SourceLine");
+        csv.AppendLine("ImagePath,ImageName,Easting_local_source,Northing_local_source,Elevation_local_source,Roll_raw,Pitch_raw,Yaw_raw,LocalCoordinateStatus,SourceLine");
         foreach (var item in rows.OrderBy(x => x.ImagePath, StringComparer.OrdinalIgnoreCase))
         {
             var p = item.Pose;
@@ -83,8 +81,8 @@ public static class Hce600LocalNeIndex
                 Q(item.ImagePath), Q(Path.GetFileName(item.ImagePath)),
                 N(p.Easting), N(p.Northing), N(p.Elevation), N(p.Roll), N(p.Pitch), N(p.Yaw),
                 Q(p.Easting.HasValue && p.Northing.HasValue
-                    ? (item.PrefixOk ? "E_14_N_35_MATCH" : "PREFIX_MISMATCH")
-                    : "MISSING_E_OR_N"),
+                    ? (p.Elevation.HasValue ? "LOCAL_ENH_PRESENT" : "LOCAL_EN_PRESENT_H_MISSING")
+                    : "LOCAL_EN_MISSING"),
                 p.SourceLineNumber.ToString(CultureInfo.InvariantCulture)
             }));
         }
@@ -93,17 +91,12 @@ public static class Hce600LocalNeIndex
 
         if (result.ImagesAmbiguous > 0)
             result.Warnings.Add($"Неоднозначные пары фото/строка posFile_NE пропущены: {result.ImagesAmbiguous}.");
-        if (result.PrefixMismatchRows > 0)
-            result.Warnings.Add($"Координаты E/N прочитаны без изменений, но не соответствуют контрольным началам E=14, N=35: {result.PrefixMismatchRows} строк.");
-        result.Warnings.Add("Easting/Northing в CSV являются прямыми значениями posFile_NE.txt. Проверка начал E=14 и N=35 диагностическая и не изменяет координаты.");
+        if (result.ImagesWithoutEn > 0)
+            result.Warnings.Add($"Для сопоставленных кадров отсутствуют E/N: {result.ImagesWithoutEn}.");
+        if (result.ImagesWithoutHeight > 0)
+            result.Warnings.Add($"Для сопоставленных кадров отсутствует локальная высота H: {result.ImagesWithoutHeight}.");
+        result.Warnings.Add("E/N/H в CSV являются прямыми значениями posFile_NE.txt; преобразование координат и проверка фиксированных числовых префиксов не выполняются.");
         return result;
-    }
-
-    private static bool HasPrefix(double value, string prefix)
-    {
-        if (!double.IsFinite(value) || value < 0) return false;
-        string integer = Math.Truncate(value).ToString("0", CultureInfo.InvariantCulture);
-        return integer.StartsWith(prefix, StringComparison.Ordinal);
     }
 
     private static string N(double? value) => value.HasValue
@@ -118,8 +111,9 @@ public sealed class Hce600LocalNeIndexResult
     public int ImagesMatched { get; set; }
     public int ImagesMissing { get; set; }
     public int ImagesAmbiguous { get; set; }
-    public int ExpectedPrefixRows { get; set; }
-    public int PrefixMismatchRows { get; set; }
+    public int ImagesWithCompleteEnh { get; set; }
+    public int ImagesWithoutEn { get; set; }
+    public int ImagesWithoutHeight { get; set; }
     public string OutputPath { get; set; } = string.Empty;
     public List<string> Warnings { get; } = new();
     public List<string> Errors { get; } = new();

@@ -115,9 +115,10 @@ namespace ExpertNormCAD.Core
                 var localNeIndex = Hce600LocalNeIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_LOCAL_NE_COORDINATES.csv"));
                 SessionBlackBoxLogger.Log("HCE600 / координаты", "Сопоставление локальных E/N/H с кадрами завершено.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Строк_источника"] = localNeIndex.SourceRows.ToString(CultureInfo.InvariantCulture), ["Matched"] = localNeIndex.ImagesMatched.ToString(CultureInfo.InvariantCulture), ["Ambiguous"] = localNeIndex.ImagesAmbiguous.ToString(CultureInfo.InvariantCulture), ["Missing"] = localNeIndex.ImagesMissing.ToString(CultureInfo.InvariantCulture), ["CSV"] = localNeIndex.OutputPath });
-                report.Add($"  Local NE: rows={localNeIndex.SourceRows}; matched={localNeIndex.ImagesMatched}; " +
-                    $"valid E/N prefix 14/35={localNeIndex.ExpectedPrefixRows}; prefix mismatch={localNeIndex.PrefixMismatchRows}; " +
-                    $"ambiguous={localNeIndex.ImagesAmbiguous}; missing={localNeIndex.ImagesMissing}");
+                report.Add($"  Local E/N/H: rows={localNeIndex.SourceRows}; matched={localNeIndex.ImagesMatched}; " +
+                    $"complete E/N/H={localNeIndex.ImagesWithCompleteEnh}; missing E/N={localNeIndex.ImagesWithoutEn}; " +
+                    $"missing H={localNeIndex.ImagesWithoutHeight}; ambiguous={localNeIndex.ImagesAmbiguous}; " +
+                    $"missing image match={localNeIndex.ImagesMissing}. Source coordinates are used directly.");
                 if (!string.IsNullOrWhiteSpace(localNeIndex.OutputPath))
                     report.Add("  Local NE CSV (source coordinates, no transformation): " + localNeIndex.OutputPath);
                 foreach (string warning in localNeIndex.Warnings) report.Add("  LOCAL NE WARNING: " + warning);
