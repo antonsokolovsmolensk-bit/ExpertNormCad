@@ -294,7 +294,9 @@ public static class Hce600InterTaskGraphPipeline
     {
         var result = new List<PairGeometry>();
         var imageNames = new Dictionary<long, string>();
-        var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>();
+        var geometryRows = new List<(long PairId, long Image1, long Image2, int Rows,
+            byte[] MatchData, byte[] Fundamental, int Config)>();
+        var candidateCounts = new Dictionary<long, int>();
         var connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = Path.GetFullPath(databasePath),
@@ -303,30 +305,25 @@ public static class Hce600InterTaskGraphPipeline
         }.ToString();
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
+
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT image_id, name FROM images";
             using var reader = command.ExecuteReader();
             while (reader.Read()) imageNames[reader.GetInt64(0)] = reader.GetString(1);
         }
-        using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "SELECT image_id, rows, cols, data FROM keypoints";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                keypoints[reader.GetInt64(0)] = (reader.GetInt32(1), reader.GetInt32(2), (byte[])reader[3]);
-        }
 
-        var candidateCounts = new Dictionary<long, int>();
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT pair_id, rows FROM matches";
             using var reader = command.ExecuteReader();
             while (reader.Read()) candidateCounts[reader.GetInt64(0)] = reader.GetInt32(1);
         }
+
+        var requiredKeypointIds = new HashSet<long>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT pair_id, rows, cols, data, config, F FROM two_view_geometries WHERE rows > 0 AND config > 0";
+            command.CommandText = "SELECT pair_id, rows, data, config, F FROM two_view_geometries WHERE rows > 0 AND config > 0";
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
@@ -340,21 +337,51 @@ public static class Hce600InterTaskGraphPipeline
                 if (parts1.Length < 2 || parts2.Length < 2 || parts1[0] == parts2[0]) continue;
                 if (!taskIds.Values.Contains(parts1[0], StringComparer.Ordinal) ||
                     !taskIds.Values.Contains(parts2[0], StringComparer.Ordinal)) continue;
-                if (!keypoints.TryGetValue(image1Id, out var kp1) ||
-                    !keypoints.TryGetValue(image2Id, out var kp2)) continue;
-                byte[] matchData = (byte[])reader[3];
-                byte[] fData = reader.IsDBNull(5) ? Array.Empty<byte>() : (byte[])reader[5];
-                var residuals = ComputeSampsonResiduals(matchData, reader.GetInt32(1),
-                    kp1, kp2, fData);
-                double? median = residuals.Count == 0 ? null : Median(residuals);
-                string taskA = parts1[0], taskB = parts2[0];
-                string imageA = name1, imageB = name2;
-                if (StringComparer.Ordinal.Compare(taskA, taskB) > 0)
-                    (taskA, taskB, imageA, imageB) = (taskB, taskA, imageB, imageA);
-                result.Add(new PairGeometry(taskA, taskB, imageA, imageB,
-                    candidateCounts.TryGetValue(pairId, out int raw) ? raw : 0,
-                    reader.GetInt32(1), median, reader.GetInt32(4)));
+                byte[] fData = reader.IsDBNull(4) ? Array.Empty<byte>() : (byte[])reader[4];
+                geometryRows.Add((pairId, image1Id, image2Id, reader.GetInt32(1),
+                    (byte[])reader[2], fData, reader.GetInt32(3)));
+                requiredKeypointIds.Add(image1Id);
+                requiredKeypointIds.Add(image2Id);
             }
+        }
+
+        // Load keypoints only for images participating in verified inter-task pairs.
+        // Loading every feature blob from a large 26-task database can consume multiple GB.
+        var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>();
+        foreach (var chunk in requiredKeypointIds.Chunk(400))
+        {
+            using var command = connection.CreateCommand();
+            var parameters = new List<string>();
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                string parameter = "$id" + i.ToString(CultureInfo.InvariantCulture);
+                parameters.Add(parameter);
+                command.Parameters.AddWithValue(parameter, chunk[i]);
+            }
+            command.CommandText = "SELECT image_id, rows, cols, data FROM keypoints WHERE image_id IN (" +
+                string.Join(",", parameters) + ")";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                keypoints[reader.GetInt64(0)] = (reader.GetInt32(1), reader.GetInt32(2), (byte[])reader[3]);
+        }
+
+        foreach (var row in geometryRows)
+        {
+            if (!keypoints.TryGetValue(row.Image1, out var kp1) ||
+                !keypoints.TryGetValue(row.Image2, out var kp2) ||
+                !imageNames.TryGetValue(row.Image1, out string? name1) ||
+                !imageNames.TryGetValue(row.Image2, out string? name2)) continue;
+            var residuals = ComputeSampsonResiduals(row.MatchData, row.Rows, kp1, kp2, row.Fundamental);
+            double? median = residuals.Count == 0 ? null : Median(residuals);
+            string[] parts1 = name1.Split('/');
+            string[] parts2 = name2.Split('/');
+            string taskA = parts1[0], taskB = parts2[0];
+            string imageA = name1, imageB = name2;
+            if (StringComparer.Ordinal.Compare(taskA, taskB) > 0)
+                (taskA, taskB, imageA, imageB) = (taskB, taskA, imageB, imageA);
+            result.Add(new PairGeometry(taskA, taskB, imageA, imageB,
+                candidateCounts.TryGetValue(row.PairId, out int raw) ? raw : 0,
+                row.Rows, median, row.Config));
         }
         return result;
     }
