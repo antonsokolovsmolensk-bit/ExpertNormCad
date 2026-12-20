@@ -531,11 +531,33 @@ namespace ExpertNormCAD.Core
                 return "ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА" + Environment.NewLine +
                     string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + stoppedReportPath;
             }
-            var interTaskCandidates = Hce600TaskPairCandidateBuilder.Build(interTaskGraphPositions);
-            WriteInterTaskCandidateReport(Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH"), interTaskCandidates, tasks);
-            report.Add($"INTER-TASK GRAPH CANDIDATES: images={interTaskCandidates.InputImages}; WGS84={interTaskCandidates.ImagesWithWgs84}; comparable-local-context records={interTaskCandidates.ImagesWithComparableLocalCoordinates}; without spatial position={interTaskCandidates.ImagesWithoutSpatialPosition}; candidate pairs after per-image cap={interTaskCandidates.Pairs.Count}; before cap={interTaskCandidates.CrossTaskCandidatesBeforeLimit}.");
-            report.Add("INTER-TASK GRAPH STATUS: CANDIDATES_ONLY_NOT_GEOMETRICALLY_VERIFIED. No task edges are accepted and no cross-task mapper/merge is triggered by proximity.");
-            progress?.Report($"Межзадачные кандидаты: {interTaskCandidates.Pairs.Count}; требуется COLMAP geometric verification до принятия рёбер.");
+            try
+            {
+                var graphInputs = tasks.Select(t => new Hce600InterTaskGraphPipeline.TaskInput(
+                    t.Name, t.Directory, t.Images, t.BaseId, t.CoordinateShiftId)).ToArray();
+                var graphRun = await Hce600InterTaskGraphPipeline.RunAsync(colmap, resultsRoot,
+                    graphInputs, interTaskGraphPositions, maxFeatures, threads, token, progress);
+                report.Add($"INTER-TASK GRAPH: {graphRun.Status}; {graphRun.Message}");
+                report.Add($"  Common workspace: {graphRun.Workspace}");
+                report.Add($"  QA summary: {graphRun.SummaryJson}");
+                if (!string.IsNullOrWhiteSpace(graphRun.EdgesCsv)) report.Add($"  Verified edges: {graphRun.EdgesCsv}");
+                if (!string.IsNullOrWhiteSpace(graphRun.ComponentsCsv)) report.Add($"  Components: {graphRun.ComponentsCsv}");
+                SessionBlackBoxLogger.Log("HCE600 / inter-task graph", "Завершён общий COLMAP межзадачный граф и QA.",
+                    new Dictionary<string, string> { ["Status"] = graphRun.Status, ["Tasks"] = graphRun.TaskCount.ToString(CultureInfo.InvariantCulture),
+                        ["Images"] = graphRun.ImageCount.ToString(CultureInfo.InvariantCulture),
+                        ["Candidates"] = graphRun.CandidatePairs.ToString(CultureInfo.InvariantCulture),
+                        ["VerifiedPairs"] = graphRun.VerifiedImagePairs.ToString(CultureInfo.InvariantCulture),
+                        ["AcceptedEdges"] = graphRun.AcceptedEdges.ToString(CultureInfo.InvariantCulture),
+                        ["Components"] = graphRun.Components.ToString(CultureInfo.InvariantCulture),
+                        ["IsolatedTasks"] = graphRun.IsolatedTasks.ToString(CultureInfo.InvariantCulture) });
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception graphEx)
+            {
+                report.Add("INTER-TASK GRAPH STATUS: BLOCKED; independent per-task outputs are preserved. " + graphEx.Message);
+                SessionBlackBoxLogger.LogError("HCE600 / inter-task graph", "Межзадачный граф не завершён; независимые продукты ImageTask сохранены.", graphEx);
+                progress?.Report("Межзадачный граф заблокирован ошибкой; независимые продукты ImageTask сохранены. " + graphEx.Message);
+            }
             await MergeMatchingCoordinateContextTasksAsync(tasks, resultsRoot, token, report, progress);
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
             SessionBlackBoxLogger.Log("HCE600 / итог", "Обработка очереди завершена.", new Dictionary<string, string> { ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Попыток"] = attempted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture), ["Новых"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = totalTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Результаты"] = resultsRoot });
