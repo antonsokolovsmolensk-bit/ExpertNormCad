@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Buffers.Binary;
 using Microsoft.Data.Sqlite;
@@ -68,19 +67,21 @@ public static class Hce600ColmapPosePriors
             foreach (string source in sourceImages)
             {
                 string name = Path.GetFileName(source);
-                if (sourceNameCounts[name] != 1 || !poseGroups.TryGetValue(name, out var pose) || pose is null)
+                string colmapName = Path.GetRelativePath(taskDirectory, source).Replace('\\\\', '/');
+                poseGroups.TryGetValue(name, out var pose);
+                if (sourceNameCounts[name] != 1 || pose is null)
                 {
                     ambiguous++;
-                    rows.Add((source, name, 0, 0, pose ?? new FieldPosNeFileRecord(), "AMBIGUOUS_SOURCE_OR_POSE"));
+                    rows.Add((source, colmapName, 0, 0, pose ?? new FieldPosNeFileRecord(), "AMBIGUOUS_SOURCE_OR_POSE"));
                     continue;
                 }
                 lookup.Parameters.Clear();
-                lookup.Parameters.AddWithValue("$name", name);
+                lookup.Parameters.AddWithValue("$name", colmapName);
                 using var reader = lookup.ExecuteReader();
                 if (!reader.Read())
                 {
                     missing++;
-                    rows.Add((source, name, 0, 0, pose, "COLMAP_IMAGE_NOT_FOUND"));
+                    rows.Add((source, colmapName, 0, 0, pose, "COLMAP_IMAGE_NOT_FOUND"));
                     continue;
                 }
                 long imageId = reader.GetInt64(0);
@@ -88,7 +89,7 @@ public static class Hce600ColmapPosePriors
                 if (reader.Read())
                 {
                     ambiguous++;
-                    rows.Add((source, name, imageId, cameraId, pose, "DUPLICATE_COLMAP_IMAGE"));
+                    rows.Add((source, colmapName, imageId, cameraId, pose, "DUPLICATE_COLMAP_IMAGE"));
                     continue;
                 }
                 if (!pose.Easting.HasValue || !pose.Northing.HasValue || !pose.Elevation.HasValue ||
@@ -96,10 +97,10 @@ public static class Hce600ColmapPosePriors
                     !double.IsFinite(pose.Elevation.Value))
                 {
                     missing++;
-                    rows.Add((source, name, imageId, cameraId, pose, "INCOMPLETE_LOCAL_ENH"));
+                    rows.Add((source, colmapName, imageId, cameraId, pose, "INCOMPLETE_LOCAL_ENH"));
                     continue;
                 }
-                rows.Add((source, name, imageId, cameraId, pose, "READY"));
+                rows.Add((source, colmapName, imageId, cameraId, pose, "READY"));
             }
         }
 
