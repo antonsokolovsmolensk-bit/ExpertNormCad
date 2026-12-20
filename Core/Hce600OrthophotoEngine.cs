@@ -153,9 +153,9 @@ public static class Hce600OrthophotoEngine
                 PlyHeader secondHeader = ReadHeader(stream);
                 Element vertex = secondHeader.Elements.First(e => e.Name == "vertex");
                 Element faces = secondHeader.Elements.First(e => e.Name == "face");
-                SkipVertices(stream, secondHeader, vertex);
                 if (secondHeader.Format == "binary_little_endian")
                 {
+                    SkipVertices(stream, secondHeader, vertex);
                     using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true);
                     for (int faceIndex = 0; faceIndex < faces.Count; faceIndex++)
                     {
@@ -167,6 +167,8 @@ public static class Hce600OrthophotoEngine
                 else
                 {
                     using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024 * 1024, leaveOpen: true);
+                    for (int vertexIndex = 0; vertexIndex < vertex.Count; vertexIndex++)
+                        if (reader.ReadLine() == null) throw new EndOfStreamException("ASCII PLY vertex data truncated.");
                     for (int faceIndex = 0; faceIndex < faces.Count; faceIndex++)
                     {
                         Face face = ReadFaceAscii(reader, faces);
@@ -276,11 +278,12 @@ public static class Hce600OrthophotoEngine
                 green = ToByte(w0 * greens![i0] + w1 * greens[i1] + w2 * greens[i2]);
                 blue = ToByte(w0 * blues![i0] + w1 * blues[i1] + w2 * blues[i2]);
             }
+            bool firstCoverage = double.IsNegativeInfinity(zBuffer[pixelIndex]);
             int offset = pixelIndex * 4;
             pixels[offset] = blue; pixels[offset + 1] = green;
             pixels[offset + 2] = red; pixels[offset + 3] = 255;
             zBuffer[pixelIndex] = z;
-            filled++;
+            if (firstCoverage) filled++;
         }
         return filled;
     }

@@ -22,6 +22,7 @@ try
     TestHce600CameraCalibration(root);
     TestHce600DenseCloudMerge(root);
     TestHce600DtmCandidate(root);
+    TestHce600Orthophoto(root);
     TestHce600DsmSurface(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -272,6 +273,25 @@ static void TestHce600DtmCandidate(string root)
         "PMF ground candidate filter must reject a raised roof cell.");
     Require(File.ReadAllText(candidate.MetadataPath).Contains("not a certified bare-earth DTM"),
         "DTM candidate metadata must disclose provisional classification.");
+}
+
+static void TestHce600Orthophoto(string root)
+{
+    string texturePath = Path.Combine(root, "ortho_texture.png");
+    using (var texture = new OpenCvSharp.Mat(2, 2, OpenCvSharp.MatType.CV_8UC3, new OpenCvSharp.Scalar(0, 0, 255)))
+        Require(OpenCvSharp.Cv2.ImWrite(texturePath, texture), "Could not create orthophoto texture fixture.");
+    string ply = Path.Combine(root, "textured-mesh.ply");
+    string content = "ply\nformat ascii 1.0\ncomment TextureFile ortho_texture.png\nelement vertex 3\n" +
+        "property float x\nproperty float y\nproperty float z\nelement face 1\n" +
+        "property list uchar int vertex_indices\nproperty list uchar float texcoord\nproperty int texnumber\nend_header\n" +
+        "0 0 0\n2 0 0\n0 2 0\n3 0 1 2 6 0 0 1 0 0 1 0\n";
+    File.WriteAllText(ply, content, new System.Text.UTF8Encoding(false));
+    string output = Path.Combine(root, "orthophoto.tif");
+    var result = Hce600OrthophotoEngine.BuildFromTexturedMeshPly(ply, output, 0.5, 512);
+    Require(result.Success && result.CoveredPixels > 0 && File.Exists(result.WorldFilePath),
+        "Top-down textured mesh orthophoto was not generated.");
+    Require(File.ReadAllText(result.MetadataPath).Contains("Local E/N only"),
+        "Orthophoto metadata must preserve the unassigned local coordinate reference.");
 }
 
 static void TestHce600DsmSurface(string root)

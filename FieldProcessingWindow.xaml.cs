@@ -54,18 +54,25 @@ namespace ExpertNormCAD
 
         private void TryAutoAttachHce600Dsm(string progressMessage)
         {
-            const string prefix = "ПОВЕРХНОСТЬ ГОТОВА:";
+            const string dsmPrefix = "ПОВЕРХНОСТЬ ГОТОВА:";
+            const string orthoPrefix = "ОРТОФОТО ГОТОВО:";
+            bool isDsm = progressMessage.StartsWith(dsmPrefix, StringComparison.OrdinalIgnoreCase);
+            bool isOrtho = progressMessage.StartsWith(orthoPrefix, StringComparison.OrdinalIgnoreCase);
             if (_project == null || string.IsNullOrWhiteSpace(_selectedRoot) ||
-                !Directory.Exists(_selectedRoot) ||
-                !progressMessage.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                !Directory.Exists(_selectedRoot) || (!isDsm && !isOrtho))
                 return;
 
+            string prefix = isDsm ? dsmPrefix : orthoPrefix;
             string payload = progressMessage.Substring(prefix.Length).Trim();
             int separator = payload.IndexOf(';');
             string path = (separator >= 0 ? payload[..separator] : payload).Trim().Trim('"');
-            if (!Path.IsPathRooted(path) || !File.Exists(path) ||
-                !Path.GetFileName(path).Contains("DSM_ENH_local", StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetExtension(path), ".asc", StringComparison.OrdinalIgnoreCase))
+            if (!Path.IsPathRooted(path) || !File.Exists(path))
+                return;
+            if (isDsm && (!Path.GetFileName(path).Contains("DSM_ENH_local", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetExtension(path), ".asc", StringComparison.OrdinalIgnoreCase)))
+                return;
+            if (isOrtho && (!Path.GetFileName(path).Contains("ORTHOPHOTO_ENH_local", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetExtension(path), ".tif", StringComparison.OrdinalIgnoreCase)))
                 return;
 
             try
@@ -93,16 +100,19 @@ namespace ExpertNormCAD
                 }
 
                 string taskName = Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty);
+                string displayName = isDsm ? "HCE600 DSM — " + taskName : "HCE600 Orthophoto — " + taskName;
+                string productNotes = isDsm
+                    ? "Automatically attached as a disabled Preview. DSM is the observed upper surface; local coordinate system and vertical datum are not assigned until verified."
+                    : "Automatically attached as a disabled Preview. Orthophoto is rasterized from the georeferenced textured mesh; local CRS and vertical datum are not assigned.";
                 var attached = SpatialGeometryProductAttachmentEngine.Attach(
-                    _project, path, "HCE600 DSM — " + taskName, "RasterSurfaceOrOrthophoto",
-                    new[] { source.Id }, string.Empty, string.Empty,
-                    notes: "Automatically attached as a disabled Preview. DSM is the observed upper surface; local coordinate system and vertical datum are not assigned until verified.");
+                    _project, path, displayName, "RasterSurfaceOrOrthophoto",
+                    new[] { source.Id }, string.Empty, string.Empty, notes: productNotes);
                 if (attached.Added)
                 {
                     RefreshSpatialProducts();
                     _projectUpdated?.Invoke();
                     if (TxtSpatialProductStatus != null)
-                        TxtSpatialProductStatus.Text = $"DSM автоматически подключён как Preview (выключен): {attached.Product.DisplayName}. Проверьте систему координат и включите слой только после проверки.";
+                        TxtSpatialProductStatus.Text = $"{attached.Product.DisplayName} автоматически подключён как Preview (выключен). Проверьте систему координат и включите слой только после проверки.";
                 }
             }
             catch (Exception ex)

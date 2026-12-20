@@ -686,6 +686,32 @@ namespace ExpertNormCAD.Core
                         File.Copy(sidecar, target, overwrite: true);
                 }
 
+                if (meshGeoreference.Success)
+                {
+                    try
+                    {
+                        await WaitForMemoryHeadroomAsync(token, progress);
+                        string orthoPath = Path.Combine(resultDirectory, "ORTHOPHOTO_ENH_local.tif");
+                        var orthophoto = Hce600OrthophotoEngine.BuildFromTexturedMeshPly(finalMesh, orthoPath, 0.5, 4000,
+                            message => progress?.Report($"Ортофото / {task.Name}: {message}"));
+                        report.Add("  ORTHOPHOTO: " + orthophoto.Message + " Файл: " + orthophoto.OutputPath);
+                        SessionBlackBoxLogger.Log("HCE600 / orthophoto", orthophoto.Message,
+                            new Dictionary<string, string> { ["Task"] = task.Name, ["Mesh"] = finalMesh,
+                                ["Orthophoto"] = orthophoto.OutputPath, ["WorldFile"] = orthophoto.WorldFilePath,
+                                ["PixelSizeCoordinateUnits"] = orthophoto.PixelSizeCoordinateUnits.ToString("R", CultureInfo.InvariantCulture),
+                                ["CoveredPixels"] = orthophoto.CoveredPixels.ToString(CultureInfo.InvariantCulture) });
+                        progress?.Report("ОРТОФОТО ГОТОВО: " + orthophoto.OutputPath +
+                            "; локальная E/N привязка, CRS и вертикальный датум не назначены.");
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception orthoError)
+                    {
+                        report.Add("  ORTHOPHOTO WARNING: " + orthoError.Message + ". Mesh/texture и DSM сохранены.");
+                        SessionBlackBoxLogger.LogError("HCE600 / orthophoto",
+                            "Не удалось построить ортофото из textured mesh; mesh и поверхности сохранены.", orthoError,
+                            new Dictionary<string, string> { ["Task"] = task.Name, ["Mesh"] = finalMesh });
+                    }
+                }
                 report.Add($"  OPENMVS MESH: {(hasTexturePly ? "textured" : "untextured")} mesh сохранён: {finalMesh}");
                 report.Add($"  OPENMVS TEXTURE SCENE: {(File.Exists(texturedMvs) ? Path.Combine(resultDirectory, Path.GetFileName(texturedMvs)) : "не создана")}");
                 report.Add($"  MESH GEOREFERENCE: {(meshGeoreference.Success ? meshGeoreference.Message : "не подтверждена; mesh оставлен в системе COLMAP: " + meshGeoreference.Message)}");

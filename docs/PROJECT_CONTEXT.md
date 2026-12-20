@@ -6600,3 +6600,11 @@ HCE600 должен выдавать не просто одну визуальн
 ### OpenMVS mesh artifact preservation and run 2201
 - Build 2201 / run `50601277904`, commit `ed7c9a863238cb8da4c71fb99a64629ca9dfd4b4`: Release build, raster regression, HCE600 regression, full OpenMVS 2.4.0 five-tool smoke and COLMAP 4.1.1 CPU smoke all passed. Control prerelease `control-50601277904`, artifact `ExpertNormCAD-win-x64-2201`, ID `17356001360`, 125630248 bytes, digest `sha256:a38b80b2bec2ee536e608afe2dfcad741d8a42f48a677001c723975854611d62`.
 - Texture output packaging now retains the original local textured PLY, the mesh PLY passed into TextureMesh, the MVS scene, and texture sidecars alongside the georeferenced PLY. This prevents a copied MVS scene from losing its referenced mesh file.
+
+
+## 2026-12-20 — HCE600 orthophoto from georeferenced textured mesh
+
+- Added `Hce600OrthophotoEngine`: reads OpenMVS PLY `TextureFile` comments, vertex XYZ, face vertex indices, face texcoord lists and optional texture indices; rasterizes mesh triangles top-down, samples OpenMVS texture images, and uses highest-Z triangle as the visible surface per pixel.
+- Output: `ORTHOPHOTO_ENH_local.tif`, matching `.tfw` world file and JSON metadata. Pixel size is in coordinate units; CRS and vertical datum remain unassigned. This is a top-down textured-mesh orthophoto, not a facade ortho and not a substitute for source-image orthorectification where mesh coverage is missing.
+- After successful E/N/H mesh georeference, the orthophoto is generated in the same background queue. It is automatically registered in the active project as a disabled Preview; user must verify coordinate reference before inclusion.
+- Regression fixture uses a textured ASCII PLY triangle and synthetic texture, checks TIFF/world-file output and explicit local-coordinate metadata.
