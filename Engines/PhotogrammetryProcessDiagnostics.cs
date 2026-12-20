@@ -35,7 +35,7 @@ namespace ExpertNormCAD.Engines
             var sync = new object();
             long stdoutLines = 0, stderrLines = 0;
             var cpuWatch = Stopwatch.StartNew();
-            TimeSpan lastCpu = TimeSpan.Zero;
+            var previousProcessCpu = new Dictionary<int, TimeSpan>();
             DateTime startedUtc = DateTime.UtcNow;
             string sessionLogDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs", "PhotogrammetryProcesses");
             Directory.CreateDirectory(sessionLogDirectory);
@@ -151,40 +151,32 @@ namespace ExpertNormCAD.Engines
                     try
                     {
                         process.Refresh();
-                        TimeSpan cpu = process.TotalProcessorTime;
-                        double cpuPct = Math.Clamp((cpu - lastCpu).TotalMilliseconds /
+                        var tree = ReadProcessTreeMetrics(process, previousProcessCpu);
+                        double cpuPct = Math.Clamp(tree.CpuDelta.TotalMilliseconds /
                             (3000.0 * Math.Max(1, Environment.ProcessorCount)) * 100.0, 0, 100);
-                        lastCpu = cpu;
-                        double workingMb = process.WorkingSet64 / 1048576.0;
-                        double privateMb = process.PrivateMemorySize64 / 1048576.0;
-                        int threadCount = process.Threads.Count;
-                        int handles = process.HandleCount;
-                        double peakWorkingMb = process.PeakWorkingSet64 / 1048576.0;
-                        double virtualMb = process.VirtualMemorySize64 / 1048576.0;
-                        ulong readBytes = 0, writeBytes = 0, readOps = 0, writeOps = 0;
-                        bool ioAvailable = TryGetIoCounters(process, out readBytes, out writeBytes, out readOps, out writeOps);
                         long affinity = 0;
                         try { affinity = process.ProcessorAffinity.ToInt64(); } catch { }
-                        string sample = $"elapsed_s={stopwatch.Elapsed.TotalSeconds:F1}; cpu_pct_all_cores={cpuPct:F2}; cpu_total_s={cpu.TotalSeconds:F2}; working_set_mb={workingMb:F1}; peak_working_set_mb={peakWorkingMb:F1}; private_mb={privateMb:F1}; virtual_mb={virtualMb:F1}; threads={threadCount}; handles={handles}; affinity_mask={affinity}; io_read_bytes={(ioAvailable ? readBytes : 0)}; io_write_bytes={(ioAvailable ? writeBytes : 0)}";
+                        string sample = $"elapsed_s={stopwatch.Elapsed.TotalSeconds:F1}; process_tree_count={tree.ProcessCount}; cpu_pct_all_cores={cpuPct:F2}; cpu_total_s={tree.CpuTotal.TotalSeconds:F2}; working_set_mb={tree.WorkingSetMb:F1}; peak_working_set_mb={tree.PeakWorkingSetMb:F1}; private_mb={tree.PrivateMb:F1}; virtual_mb={tree.VirtualMb:F1}; threads={tree.ThreadCount}; handles={tree.HandleCount}; affinity_mask={affinity}; io_read_bytes={(tree.IoAvailable ? tree.ReadBytes : 0)}; io_write_bytes={(tree.IoAvailable ? tree.WriteBytes : 0)}";
                         WriteLine("sample", sample);
                         try { progress?.Invoke($"{engine}/{stage}: выполняется {stopwatch.Elapsed:mm\\:ss}; процесс активен."); } catch { }
                         SessionBlackBoxLogger.Log("Фотограмметрия / метрики дочернего процесса",
                             $"{engine}/{stage}: замер работающего процесса.",
                             new Dictionary<string, string> {
                                 ["PID"] = pid.ToString(CultureInfo.InvariantCulture), ["Контекст"] = context,
+                                ["Процессов_в_дереве"] = tree.ProcessCount.ToString(CultureInfo.InvariantCulture),
                                 ["CPU_процент_всех_ядер"] = cpuPct.ToString("F2", CultureInfo.InvariantCulture),
-                                ["CPU_всего_сек"] = cpu.TotalSeconds.ToString("F2", CultureInfo.InvariantCulture),
-                                ["Рабочий_набор_МБ"] = workingMb.ToString("F1", CultureInfo.InvariantCulture),
-                                ["Private_МБ"] = privateMb.ToString("F1", CultureInfo.InvariantCulture),
-                                ["Потоки"] = threadCount.ToString(CultureInfo.InvariantCulture),
-                                ["Дескрипторы"] = handles.ToString(CultureInfo.InvariantCulture),
-                                ["Пик_WorkingSet_МБ"] = peakWorkingMb.ToString("F1", CultureInfo.InvariantCulture),
-                                ["Virtual_МБ"] = virtualMb.ToString("F1", CultureInfo.InvariantCulture),
+                                ["CPU_всего_сек"] = tree.CpuTotal.TotalSeconds.ToString("F2", CultureInfo.InvariantCulture),
+                                ["Рабочий_набор_МБ"] = tree.WorkingSetMb.ToString("F1", CultureInfo.InvariantCulture),
+                                ["Private_МБ"] = tree.PrivateMb.ToString("F1", CultureInfo.InvariantCulture),
+                                ["Потоки"] = tree.ThreadCount.ToString(CultureInfo.InvariantCulture),
+                                ["Дескрипторы"] = tree.HandleCount.ToString(CultureInfo.InvariantCulture),
+                                ["Пик_WorkingSet_МБ"] = tree.PeakWorkingSetMb.ToString("F1", CultureInfo.InvariantCulture),
+                                ["Virtual_МБ"] = tree.VirtualMb.ToString("F1", CultureInfo.InvariantCulture),
                                 ["CPU_affinity_mask"] = affinity.ToString(CultureInfo.InvariantCulture),
-                                ["IO_read_bytes"] = ioAvailable ? readBytes.ToString(CultureInfo.InvariantCulture) : "н/д",
-                                ["IO_write_bytes"] = ioAvailable ? writeBytes.ToString(CultureInfo.InvariantCulture) : "н/д",
-                                ["IO_read_ops"] = ioAvailable ? readOps.ToString(CultureInfo.InvariantCulture) : "н/д",
-                                ["IO_write_ops"] = ioAvailable ? writeOps.ToString(CultureInfo.InvariantCulture) : "н/д",
+                                ["IO_read_bytes"] = tree.IoAvailable ? tree.ReadBytes.ToString(CultureInfo.InvariantCulture) : "н/д",
+                                ["IO_write_bytes"] = tree.IoAvailable ? tree.WriteBytes.ToString(CultureInfo.InvariantCulture) : "н/д",
+                                ["IO_read_ops"] = tree.IoAvailable ? tree.ReadOps.ToString(CultureInfo.InvariantCulture) : "н/д",
+                                ["IO_write_ops"] = tree.IoAvailable ? tree.WriteOps.ToString(CultureInfo.InvariantCulture) : "н/д",
                                 ["Время_сек"] = stopwatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)
                             });
                     }
@@ -245,6 +237,118 @@ namespace ExpertNormCAD.Engines
                 GroundColmapProcessSupervisor.Unregister(process);
             }
         }
+
+
+        private sealed record ProcessTreeMetrics(
+            int ProcessCount, TimeSpan CpuTotal, TimeSpan CpuDelta,
+            double WorkingSetMb, double PeakWorkingSetMb, double PrivateMb, double VirtualMb,
+            int ThreadCount, int HandleCount, bool IoAvailable,
+            ulong ReadBytes, ulong WriteBytes, ulong ReadOps, ulong WriteOps);
+
+        private static ProcessTreeMetrics ReadProcessTreeMetrics(Process root, Dictionary<int, TimeSpan> previousCpu)
+        {
+            var ids = GetProcessTreeIds(root.Id);
+            var active = new HashSet<int>(ids);
+            foreach (int stale in previousCpu.Keys.Where(id => !active.Contains(id)).ToArray())
+                previousCpu.Remove(stale);
+
+            TimeSpan cpuTotal = TimeSpan.Zero, cpuDelta = TimeSpan.Zero;
+            double working = 0, peak = 0, privateBytes = 0, virtualBytes = 0;
+            int threads = 0, handles = 0;
+            ulong read = 0, write = 0, readOps = 0, writeOps = 0;
+            bool ioAvailable = false;
+            foreach (int id in ids)
+            {
+                Process? current = null;
+                try
+                {
+                    current = id == root.Id ? root : Process.GetProcessById(id);
+                    current.Refresh();
+                    TimeSpan cpu = current.TotalProcessorTime;
+                    cpuTotal += cpu;
+                    if (previousCpu.TryGetValue(id, out TimeSpan prior) && cpu >= prior)
+                        cpuDelta += cpu - prior;
+                    previousCpu[id] = cpu;
+                    working += current.WorkingSet64 / 1048576.0;
+                    peak += current.PeakWorkingSet64 / 1048576.0;
+                    privateBytes += current.PrivateMemorySize64 / 1048576.0;
+                    virtualBytes += current.VirtualMemorySize64 / 1048576.0;
+                    threads += current.Threads.Count;
+                    handles += current.HandleCount;
+                    if (TryGetIoCounters(current, out ulong r, out ulong w, out ulong ro, out ulong wo))
+                    {
+                        ioAvailable = true;
+                        read += r; write += w; readOps += ro; writeOps += wo;
+                    }
+                }
+                catch { }
+                finally
+                {
+                    if (current != null && id != root.Id) current.Dispose();
+                }
+            }
+            return new ProcessTreeMetrics(ids.Count, cpuTotal, cpuDelta, working, peak,
+                privateBytes, virtualBytes, threads, handles, ioAvailable, read, write, readOps, writeOps);
+        }
+
+        private static List<int> GetProcessTreeIds(int rootPid)
+        {
+            var parents = new Dictionary<int, int>();
+            IntPtr snapshot = CreateToolhelp32Snapshot(0x00000002, 0);
+            if (snapshot == new IntPtr(-1)) return new List<int> { rootPid };
+            try
+            {
+                var entry = new ProcessEntry32 { dwSize = (uint)Marshal.SizeOf<ProcessEntry32>() };
+                if (Process32First(snapshot, ref entry))
+                {
+                    do
+                    {
+                        parents[(int)entry.th32ProcessID] = (int)entry.th32ParentProcessID;
+                    }
+                    while (Process32Next(snapshot, ref entry));
+                }
+            }
+            finally { CloseHandle(snapshot); }
+
+            var result = new HashSet<int> { rootPid };
+            bool changed;
+            do
+            {
+                changed = false;
+                foreach (var pair in parents)
+                    if (!result.Contains(pair.Key) && result.Contains(pair.Value))
+                        changed |= result.Add(pair.Key);
+            } while (changed);
+            return result.ToList();
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct ProcessEntry32
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool Process32First(IntPtr snapshot, ref ProcessEntry32 entry);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry32 entry);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
 
         private static bool TryGetIoCounters(Process process, out ulong readBytes, out ulong writeBytes, out ulong readOps, out ulong writeOps)
         {
