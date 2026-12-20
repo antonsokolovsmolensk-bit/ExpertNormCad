@@ -7,7 +7,8 @@ namespace ExpertNormCAD.Core
         Unknown = 0,
         Green = 1,
         Yellow = 2,
-        Red = 3
+        Blue = 3,
+        Red = 4
     }
 
     public sealed class SpatialPointAccuracyAssessment
@@ -23,6 +24,7 @@ namespace ExpertNormCAD.Core
         {
             PointAccuracyBand.Green => "Зелёная",
             PointAccuracyBand.Yellow => "Жёлтая",
+            PointAccuracyBand.Blue => "Синяя",
             PointAccuracyBand.Red => "Красная",
             _ => "Точность неизвестна"
         };
@@ -41,8 +43,8 @@ namespace ExpertNormCAD.Core
         {
             settings ??= new SpatialPointQualitySettings();
             ValidateThresholds(settings);
-            var plan = Classify(planAccuracyM, settings.PlanGreenMaxCm, settings.PlanYellowMaxCm);
-            var height = Classify(heightAccuracyM, settings.HeightGreenMaxCm, settings.HeightYellowMaxCm);
+            var plan = Classify(planAccuracyM, settings.PlanGreenMaxCm, settings.PlanYellowMaxCm, settings.PlanBlueMaxCm);
+            var height = Classify(heightAccuracyM, settings.HeightGreenMaxCm, settings.HeightYellowMaxCm, settings.HeightBlueMaxCm);
             var overall = plan == PointAccuracyBand.Red || height == PointAccuracyBand.Red
                 ? PointAccuracyBand.Red
                 : plan == PointAccuracyBand.Unknown || height == PointAccuracyBand.Unknown
@@ -57,25 +59,32 @@ namespace ExpertNormCAD.Core
         }
 
         public static PointAccuracyBand Classify(
-            double? accuracyM, double greenMaxCm, double yellowMaxCm)
+            double? accuracyM, double greenMaxCm, double yellowMaxCm, double blueMaxCm)
         {
             if (!accuracyM.HasValue || !double.IsFinite(accuracyM.Value) || accuracyM.Value < 0 ||
-                !double.IsFinite(greenMaxCm) || !double.IsFinite(yellowMaxCm) ||
-                greenMaxCm < 0 || yellowMaxCm < greenMaxCm)
+                !double.IsFinite(greenMaxCm) || !double.IsFinite(yellowMaxCm) || !double.IsFinite(blueMaxCm) ||
+                greenMaxCm < 0 || yellowMaxCm < greenMaxCm || blueMaxCm < yellowMaxCm)
                 return PointAccuracyBand.Unknown;
 
             double cm = accuracyM.Value * 100.0;
             if (cm <= greenMaxCm) return PointAccuracyBand.Green;
             if (cm <= yellowMaxCm) return PointAccuracyBand.Yellow;
+            if (cm <= blueMaxCm) return PointAccuracyBand.Blue;
             return PointAccuracyBand.Red;
         }
+
+        // Compatibility overload for callers that still use a three-band assessment.
+        public static PointAccuracyBand Classify(double? accuracyM, double greenMaxCm, double yellowMaxCm) =>
+            Classify(accuracyM, greenMaxCm, yellowMaxCm, yellowMaxCm);
 
         private static void ValidateThresholds(SpatialPointQualitySettings settings)
         {
             if (!double.IsFinite(settings.PlanGreenMaxCm) || !double.IsFinite(settings.PlanYellowMaxCm) ||
                 !double.IsFinite(settings.HeightGreenMaxCm) || !double.IsFinite(settings.HeightYellowMaxCm) ||
+                !double.IsFinite(settings.PlanBlueMaxCm) || !double.IsFinite(settings.HeightBlueMaxCm) ||
                 settings.PlanGreenMaxCm < 0 || settings.PlanYellowMaxCm < settings.PlanGreenMaxCm ||
-                settings.HeightGreenMaxCm < 0 || settings.HeightYellowMaxCm < settings.HeightGreenMaxCm)
+                settings.HeightGreenMaxCm < 0 || settings.HeightYellowMaxCm < settings.HeightGreenMaxCm ||
+                settings.PlanBlueMaxCm < settings.PlanYellowMaxCm || settings.HeightBlueMaxCm < settings.HeightYellowMaxCm)
                 throw new ArgumentOutOfRangeException(nameof(settings), "Точностные пороги должны быть конечными, неотрицательными, а жёлтый порог не меньше зелёного.");
         }
     }
