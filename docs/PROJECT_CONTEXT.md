@@ -6530,7 +6530,7 @@ HCE600 должен выдавать не просто одну визуальн
 - 2190 — успешная контрольная сборка и updater-visible prerelease; прошли Windows Release build, COLMAP/OpenMVS CPU smoke tests, raster regression и HCE600 filter/georeference/DSM/camera calibration regression.
 - 2191 — успешная контрольная сборка и updater-visible prerelease; добавлен global dense этап после sparse merge внутри ImageTask.
 - 2192 — неуспешная HCE600 regression из-за вырожденного тестового fixture; сборка не публиковалась.
-- 2193 — запущен на commit `b7f69b354ab632fc24e293927db19d6bc66c902c` с исправленным fixture; статус на момент записи — in progress. Не считать его успешным до зелёного CI.
+- 2193 — завершился failure на проверке регистра строки metadata: тест ожидал lowercase, а production JSON содержит `Not spatially deduplicated`. Следующее исправление — сделать assertion case-insensitive; до нового зелёного CI cross-ImageTask merge не подтверждён.
 - Последняя подтверждённая контрольная сборка на момент этой записи — 2191. Код cross-ImageTask merge в текущей ветке ещё не подтверждён успешным CI.
 - Изменения находятся в `integration/full-control-build-2026-12`; `main` branch не обновлялась. Эта запись находится в главном проектном документе `docs/PROJECT_CONTEXT.md`, а не является merge в ветку main.
 - ScanMergeCAD и другие вкладки не менялись. Stable release не создавался; пользовательская установка не выполнялась.
@@ -6540,4 +6540,11 @@ HCE600 должен выдавать не просто одну визуальн
 - DTM classification, safe voxel deduplication, глобальная геометрическая оптимизация независимых проходов, mesh/texture, orthophoto и engineering building contours остаются отдельными незавершёнными задачами.
 - Полная передача GNSS/IMU orientation priors в COLMAP не подтверждена до калибровочной проверки R_c^n, lever-arm/boresight, времени и coordinate conventions.
 - До QA одного реального блока нельзя запускать всю выгрузку из ~9k изображений как приёмочный прогон.
+
+
+
+### Дополнение к статусу CI после run 2193
+- Проверка workflow run `50599118818` показала: Windows Release build прошёл до HCE600 regression, затем упал только assertion `Merged PLY metadata must disclose overlap duplicates` (Program.cs line 240).
+- Production metadata содержит `Not spatially deduplicated` с заглавной N; тест проверяет lowercase подстроку без `StringComparison.OrdinalIgnoreCase`. Это тестовый case-sensitive mismatch. Исправление assertion не входит в текущую документационную фиксацию.
+- Поэтому 2193 также не публиковался. Последняя успешная updater-visible контрольная сборка остаётся 2191. Код 2192/2193 cross-ImageTask merge пока не имеет успешного полного CI.
 
