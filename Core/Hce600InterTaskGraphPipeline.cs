@@ -36,6 +36,20 @@ public static class Hce600InterTaskGraphPipeline
     public sealed record MediaCameraIsolationResult(int MediaImages, int DistinctMediaCameraIds,
         int ImageTaskImages, int SharedCameraIds, bool Isolated);
 
+    public sealed class MediaGeometryProfile
+    {
+        public double RansacMaxErrorPx { get; set; } = 6.0;
+        public int RansacMinNumInliers { get; set; } = 8;
+        public double RansacMinInlierRatio { get; set; } = 0.10;
+        public double RansacConfidence { get; set; } = 0.999;
+        public int RansacMaxNumTrials { get; set; } = 20000;
+        public int MinimumVerifiedImagePairs { get; set; } = 2;
+        public int MinimumDistinctImageTaskFrames { get; set; } = 2;
+        public int MinimumVerifiedInliers { get; set; } = 24;
+        public double MinimumInlierRatio { get; set; } = 0.10;
+        public double MaximumMedianSampsonResidualPx { get; set; } = 3.5;
+    }
+
     private sealed class EdgeAccumulator
     {
         public string TaskA = "";
@@ -61,6 +75,7 @@ public static class Hce600InterTaskGraphPipeline
         IProgress<string>? progress = null)
     {
         string workspace = Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH");
+        MediaGeometryProfile mediaProfile = LoadMediaGeometryProfile(resultsRoot);
         string imagesRoot = Path.Combine(workspace, "images");
         string masksRoot = Path.Combine(workspace, "masks");
         string taskDbRoot = Path.Combine(workspace, "task-databases");
@@ -139,16 +154,30 @@ public static class Hce600InterTaskGraphPipeline
 
         string pairsPath = Path.Combine(workspace, "pairs.txt");
         var pairLines = new List<string>();
+        var imageTaskPairLines = new List<string>();
+        var mediaPairLines = new List<string>();
         foreach (var pair in candidates.Pairs)
         {
             if (!sourceToVirtual.TryGetValue((pair.TaskA, pair.ImageA), out string? a) ||
                 !sourceToVirtual.TryGetValue((pair.TaskB, pair.ImageB), out string? b))
                 continue;
-            if (!a.Equals(b, StringComparison.Ordinal))
-                pairLines.Add(a + " " + b);
+            if (a.Equals(b, StringComparison.Ordinal)) continue;
+            string line = a + " " + b;
+            pairLines.Add(line);
+            bool mediaCrossPair =
+                pair.TaskA.Equals("MEDIA", StringComparison.OrdinalIgnoreCase) ^
+                pair.TaskB.Equals("MEDIA", StringComparison.OrdinalIgnoreCase);
+            if (mediaCrossPair) mediaPairLines.Add(line);
+            else imageTaskPairLines.Add(line);
         }
         pairLines = pairLines.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        imageTaskPairLines = imageTaskPairLines.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        mediaPairLines = mediaPairLines.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
         File.WriteAllLines(pairsPath, pairLines, new UTF8Encoding(false));
+        string imageTaskPairsPath = Path.Combine(workspace, "image-task-pairs.txt");
+        string mediaPairsPath = Path.Combine(workspace, "media-image-task-pairs.txt");
+        File.WriteAllLines(imageTaskPairsPath, imageTaskPairLines, new UTF8Encoding(false));
+        File.WriteAllLines(mediaPairsPath, mediaPairLines, new UTF8Encoding(false));
 
         string candidateCsv = Path.Combine(workspace, "HCE600_INTER_TASK_CANDIDATE_PAIRS.csv");
         WriteCandidateCsv(candidateCsv, candidates.Pairs, sourceToVirtual);
@@ -223,16 +252,38 @@ public static class Hce600InterTaskGraphPipeline
         var mediaCameraIsolation = VerifyMediaCameraIsolation(commonDb);
         int verifiedImagePairs = 0;
         List<PairGeometry> pairGeometries = new();
-        if (pairLines.Count > 0)
+        if (imageTaskPairLines.Count > 0)
         {
-            progress?.Report($"Межзадачный граф: COLMAP matches_importer — {pairLines.Count:N0} пар; geometric verification включена.");
-            await RunColmap(colmap, new[]
+            progress?.Report($"ImageTask↔ImageTask: COLMAP RANSAC — {imageTaskPairLines.Count:N0} пар (профиль UAV).");
+            var args = new List<string>
             {
                 "matches_importer", "--database_path", commonDb,
-                "--match_list_path", pairsPath, "--match_type", "pairs",
+                "--match_list_path", imageTaskPairsPath, "--match_type", "pairs",
+                "--FeatureMatching.use_gpu", "0",
+                "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                "--TwoViewGeometry.max_error", "4",
+                "--TwoViewGeometry.min_num_inliers", "15",
+                "--TwoViewGeometry.min_inlier_ratio", "0.25",
+                "--TwoViewGeometry.confidence", "0.999",
+                "--TwoViewGeometry.max_num_trials", "10000"
+            };
+            await RunColmap(colmap, args, workspace, matchLog, token).ConfigureAwait(false);
+        }
+        if (mediaPairLines.Count > 0)
+        {
+            progress?.Report($"Media↔ImageTask: COLMAP RANSAC — {mediaPairLines.Count:N0} пар; наземный профиль (max error {mediaProfile.RansacMaxErrorPx:0.##} px).");
+            var args = new List<string>
+            {
+                "matches_importer", "--database_path", commonDb,
+                "--match_list_path", mediaPairsPath, "--match_type", "pairs",
                 "--FeatureMatching.use_gpu", "0",
                 "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
-            }, workspace, matchLog, token).ConfigureAwait(false);
+            };
+            args.AddRange(BuildMediaRansacArguments(mediaProfile));
+            await RunColmap(colmap, args, workspace, matchLog, token).ConfigureAwait(false);
+        }
+        if (imageTaskPairLines.Count > 0 || mediaPairLines.Count > 0)
+        {
             pairGeometries = ReadVerifiedPairGeometry(commonDb, taskIds);
             verifiedImagePairs = pairGeometries.Count(p => p.VerifiedInliers > 0);
         }
@@ -272,8 +323,8 @@ public static class Hce600InterTaskGraphPipeline
             .Where(a => !a.TaskA.Equals("media", StringComparison.OrdinalIgnoreCase) &&
                         !a.TaskB.Equals("media", StringComparison.OrdinalIgnoreCase)).ToArray();
 
-        var mediaQa = BuildMediaSpatialQa(sortedTasks, candidates.Pairs, pairGeometries);
-        WriteMediaSpatialQa(workspace, mediaQa);
+        var mediaQa = BuildMediaSpatialQa(sortedTasks, candidates.Pairs, pairGeometries, mediaProfile);
+        WriteMediaSpatialQa(workspace, mediaQa, mediaProfile);
         var evidence = accumulators.Select(a =>
         {
             double ratio = a.CandidateMatches <= 0 ? 0 : (double)a.VerifiedInliers / a.CandidateMatches;
@@ -355,7 +406,9 @@ public static class Hce600InterTaskGraphPipeline
             coordinateEvidenceIsCandidateOnly = true,
             geometricVerification = "COLMAP matches_importer --match_type pairs; COLMAP two-view geometric verification (RANSAC)",
             medianResidualMetric = "median of per-image-pair Sampson epipolar residuals from COLMAP fundamental matrix and verified inlier keypoints; px (not a bundle-adjustment reprojection residual)",
-            thresholds = new { minimumVerifiedImagePairs = 2, minimumDistinctImagesPerTask = 2, minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonErrorPx = 2.0 },
+            imageTaskRansacProfile = new { maxErrorPx = 4.0, minimumInliers = 15, minimumInlierRatio = 0.25, confidence = 0.999, maximumTrials = 10000 },
+            mediaGeometryProfile = mediaProfile,
+            mediaGeometryProfileFile = Path.Combine(resultsRoot, "HCE600_MEDIA_GEOMETRY_PROFILE.json"),
             sourceImagesModified = false,
             commonDatabase = commonDb,
             candidatePairsFile = pairsPath,
