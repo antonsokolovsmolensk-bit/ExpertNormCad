@@ -36,6 +36,7 @@ try
     TestHce600MediaFeatureExtractionArguments();
     TestHce600TaskLinkGraph();
     TestHce600TaskPairCandidateBuilder();
+    TestHce600MediaGraphNamespaceAndCameras(root);
     TestHce600MapperArguments();
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
@@ -193,6 +194,46 @@ static void TestHce600TaskPairCandidateBuilder()
         "Local coordinates from different BaseId/CoordinateShiftId contexts must never be compared.");
     Require(!result.Pairs.Any(p => p.TaskA == "task-01" && p.TaskB == "task-04"),
         "Spatially distant tasks must not be paired by this bounded candidate generator.");
+}
+
+static void TestHce600MediaGraphNamespaceAndCameras(string root)
+{
+    Require(Hce600InterTaskGraphPipeline.GetMediaVirtualImageName(@"nested\\frame.jpg") ==
+            "media/nested/frame.jpg",
+        "Media images must use a stable media/<relative-path> namespace.");
+    Require(Hce600InterTaskGraphPipeline.GetMediaVirtualMaskRelativePath(@"nested\\frame.jpg") ==
+            "media/nested/frame.jpg.png",
+        "Mirrored masks must preserve the complete image filename and append .png.");
+    Require(Hce600InterTaskGraphPipeline.NormalizeColmapImageName(@"media\\nested\\frame.jpg") ==
+            "media/nested/frame.jpg",
+        "COLMAP image names must normalize Windows separators before namespace parsing.");
+
+    string db = Path.Combine(root, "media-camera-isolation.db");
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = db, Mode = SqliteOpenMode.ReadWriteCreate }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+CREATE TABLE cameras(camera_id INTEGER PRIMARY KEY AUTOINCREMENT, model INTEGER NOT NULL,
+ width INTEGER NOT NULL, height INTEGER NOT NULL, params BLOB NOT NULL, prior_focal_length INTEGER NOT NULL);
+CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL, camera_id INTEGER NOT NULL);
+INSERT INTO cameras(camera_id,model,width,height,params,prior_focal_length)
+ VALUES(1,1,1600,1200,X'0000000000000000',0);
+INSERT INTO images(image_id,name,camera_id) VALUES(1,'media/a.jpg',1),(2,'media/b.jpg',1);";
+        command.ExecuteNonQuery();
+    }
+    Hce600InterTaskGraphPipeline.EnforceIndependentMediaCameraIds(db);
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = db, Mode = SqliteOpenMode.ReadOnly }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(DISTINCT camera_id), COUNT(*) FROM images";
+        using var reader = command.ExecuteReader();
+        Require(reader.Read() && reader.GetInt64(0) == 2 && reader.GetInt64(1) == 2,
+            "Every Media frame must receive an independent COLMAP camera_id.");
+    }
 }
 
 static void TestHce600MatcherDiagnostics(string root)
