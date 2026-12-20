@@ -65,11 +65,9 @@ public static class Hce600InterTaskGraphPipeline
         var sortedTasks = tasks.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         var taskIds = sortedTasks.Select((t, i) => (t.Name, Id: $"task_{i + 1:D2}"))
             .ToDictionary(x => x.Name, x => x.Id, StringComparer.OrdinalIgnoreCase);
-        var positionRows = positions.Select(p => p with
-        {
-            TaskId = taskIds.TryGetValue(p.TaskId, out var id) ? id : p.TaskId
-        }).ToArray();
-        var candidates = Hce600TaskPairCandidateBuilder.Build(positionRows,
+        // Keep source task names in candidate records; the manifest and pair-list mapping
+        // translate them to task_XX virtual paths below.
+        var candidates = Hce600TaskPairCandidateBuilder.Build(positions,
             wgs84RadiusMeters: 50, localRadiusMeters: 35, maxNeighborsPerImage: 12);
 
         var taskWorkspaces = new List<TaskWorkspace>();
