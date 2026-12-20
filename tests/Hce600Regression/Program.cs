@@ -185,7 +185,7 @@ static void TestColmapPosePriors(string root)
                 Math.Abs(north - (8001 + count)) < 1e-9 &&
                 Math.Abs(height - (21 + count)) < 1e-9,
             "COLMAP local position prior axis/order was changed.");
-        Require(reader.GetInt32(1) == 2 && reader.GetInt32(2) == 0,
+        Require(reader.GetInt32(1) == 1 && reader.GetInt32(2) == 0,
             "COLMAP prior must be Cartesian and associated with a camera sensor.");
         count++;
     }
