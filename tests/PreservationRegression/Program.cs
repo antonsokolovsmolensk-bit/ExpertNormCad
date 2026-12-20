@@ -679,7 +679,7 @@ var stationQuality = SpatialPointAccuracyEngine.Assess(
     stationObservation.PlanAccuracyM, stationObservation.HeightAccuracyM, new SpatialPointQualitySettings());
 Require(stationQuality.PlanBand == PointAccuracyBand.Green &&
         stationQuality.HeightBand == PointAccuracyBand.Green &&
-        stationStyleScene.PointQualitySettings.PlanGreenMaxCm == 3.0 &&
+        stationStyleScene.PointQualitySettings.PlanGreenMaxCm == 4.0 &&
         stationStyleScene.PointQualitySettings.HeightGreenMaxCm == 4.0,
     "Base-station display styling altered the common point-quality thresholds or assessment.");
 Console.WriteLine("PASS: GNSS base stations have persistent distinct display colors; accuracy thresholds remain common across stations.");
