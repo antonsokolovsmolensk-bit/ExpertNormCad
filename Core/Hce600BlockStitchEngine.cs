@@ -153,7 +153,7 @@ namespace ExpertNormCAD.Core
                     Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
                 var localNeIndex = Hce600LocalNeIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_LOCAL_NE_COORDINATES.csv"));
-                interTaskGraphPositions.AddRange(BuildTaskGraphPositions(task));
+                interTaskGraphPositions.AddRange(BuildTaskGraphPositions(task, poseIndex.OutputPath, localNeIndex.OutputPath));
                 SessionBlackBoxLogger.Log("HCE600 / координаты", "Сопоставление локальных E/N/H с кадрами завершено.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Строк_источника"] = localNeIndex.SourceRows.ToString(CultureInfo.InvariantCulture), ["Matched"] = localNeIndex.ImagesMatched.ToString(CultureInfo.InvariantCulture), ["Ambiguous"] = localNeIndex.ImagesAmbiguous.ToString(CultureInfo.InvariantCulture), ["Missing"] = localNeIndex.ImagesMissing.ToString(CultureInfo.InvariantCulture), ["CSV"] = localNeIndex.OutputPath });
                 report.Add($"  Local E/N/H: rows={localNeIndex.SourceRows}; matched={localNeIndex.ImagesMatched}; " +
                     $"complete E/N/H={localNeIndex.ImagesWithCompleteEnh}; missing E/N={localNeIndex.ImagesWithoutEn}; " +
@@ -1461,53 +1461,70 @@ namespace ExpertNormCAD.Core
             };
         }
 
-    private static List<Hce600TaskPairCandidateBuilder.ImagePosition> BuildTaskGraphPositions(TaskImages task)
+    private static List<Hce600TaskPairCandidateBuilder.ImagePosition> BuildTaskGraphPositions(
+        TaskImages task, string poseIndexCsv, string localIndexCsv)
     {
         var result = new List<Hce600TaskPairCandidateBuilder.ImagePosition>();
-        var poseByName = new Dictionary<string, List<FieldPosFileRecord>>(StringComparer.OrdinalIgnoreCase);
-        var localByName = new Dictionary<string, List<FieldPosNeFileRecord>>(StringComparer.OrdinalIgnoreCase);
-        string posePath = Path.Combine(task.Directory, "posFile.txt");
-        string localPath = Path.Combine(task.Directory, "posFile_NE.txt");
-        if (File.Exists(posePath))
+        var poseByName = new Dictionary<string, List<(double? Latitude, double? Longitude)>>(StringComparer.OrdinalIgnoreCase);
+        var localByName = new Dictionary<string, List<(double? Easting, double? Northing)>>(StringComparer.OrdinalIgnoreCase);
+
+        static double? ReadNumber(FieldDelimitedTableRow row, string field)
         {
-            try
-            {
-                foreach (var row in FieldPosFileParser.Parse(File.ReadAllText(posePath)).Records)
-                {
-                    if (string.IsNullOrWhiteSpace(row.ImageName)) continue;
-                    string key = Path.GetFileName(row.ImageName.Trim());
-                    if (!poseByName.TryGetValue(key, out var list)) poseByName[key] = list = new();
-                    list.Add(row);
-                }
-            }
-            catch { /* Per-task pose index already reports parser errors; graph intake remains partial. */ }
+            if (!row.Fields.TryGetValue(field, out string? raw) ||
+                !double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                !double.IsFinite(value)) return null;
+            return value;
         }
-        if (File.Exists(localPath))
+
+        if (!string.IsNullOrWhiteSpace(poseIndexCsv) && File.Exists(poseIndexCsv))
         {
             try
             {
-                foreach (var row in FieldPosNeFileParser.Parse(File.ReadAllText(localPath)).Records)
+                var parsed = FieldDelimitedTableParser.Parse(File.ReadAllText(poseIndexCsv));
+                foreach (var row in parsed.Rows)
                 {
-                    if (string.IsNullOrWhiteSpace(row.ImageName)) continue;
-                    string key = Path.GetFileName(row.ImageName.Trim());
-                    if (!localByName.TryGetValue(key, out var list)) localByName[key] = list = new();
-                    list.Add(row);
+                    if (!row.Fields.TryGetValue("ImageName", out string? imageName) ||
+                        string.IsNullOrWhiteSpace(imageName)) continue;
+                    string key = Path.GetFileName(imageName.Trim());
+                    if (!poseByName.TryGetValue(key, out var list))
+                        poseByName[key] = list = new List<(double?, double?)>();
+                    list.Add((ReadNumber(row, "Latitude_deg_WGS84"),
+                        ReadNumber(row, "Longitude_deg_WGS84")));
                 }
             }
-            catch { /* Per-task local index already reports parser errors; graph intake remains partial. */ }
+            catch { /* Index generation already reports parser errors; this task remains partially indexed. */ }
+        }
+
+        if (!string.IsNullOrWhiteSpace(localIndexCsv) && File.Exists(localIndexCsv))
+        {
+            try
+            {
+                var parsed = FieldDelimitedTableParser.Parse(File.ReadAllText(localIndexCsv));
+                foreach (var row in parsed.Rows)
+                {
+                    if (!row.Fields.TryGetValue("ImageName", out string? imageName) ||
+                        string.IsNullOrWhiteSpace(imageName)) continue;
+                    string key = Path.GetFileName(imageName.Trim());
+                    if (!localByName.TryGetValue(key, out var list))
+                        localByName[key] = list = new List<(double?, double?)>();
+                    list.Add((ReadNumber(row, "Easting_local_source"),
+                        ReadNumber(row, "Northing_local_source")));
+                }
+            }
+            catch { /* Keep the per-task index QA and continue with other tasks. */ }
         }
 
         foreach (string image in task.Images.Where(File.Exists))
         {
             string name = Path.GetFileName(image);
-            FieldPosFileRecord? pose = poseByName.TryGetValue(name, out var poses) && poses.Count == 1
-                ? poses[0] : null;
-            FieldPosNeFileRecord? local = localByName.TryGetValue(name, out var locals) && locals.Count == 1
-                ? locals[0] : null;
+            var pose = poseByName.TryGetValue(name, out var poses) && poses.Count == 1
+                ? poses[0] : (Latitude: (double?)null, Longitude: (double?)null);
+            var local = localByName.TryGetValue(name, out var locals) && locals.Count == 1
+                ? locals[0] : (Easting: (double?)null, Northing: (double?)null);
             result.Add(new Hce600TaskPairCandidateBuilder.ImagePosition(
                 task.Name, Path.GetRelativePath(task.Directory, image),
-                pose?.Latitude, pose?.Longitude,
-                local?.Easting, local?.Northing, task.BaseId, task.CoordinateShiftId));
+                pose.Latitude, pose.Longitude, local.Easting, local.Northing,
+                task.BaseId, task.CoordinateShiftId));
         }
         return result;
     }
