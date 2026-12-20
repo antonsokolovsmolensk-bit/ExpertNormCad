@@ -38,6 +38,8 @@ public static class Hce600InterTaskGraphPipeline
         public long VerifiedInliers;
         public int VerifiedImagePairs;
         public readonly List<double> Residuals = new();
+        public readonly HashSet<string> ImagesA = new(StringComparer.Ordinal);
+        public readonly HashSet<string> ImagesB = new(StringComparer.Ordinal);
         public readonly List<string> PairNames = new();
     }
 
@@ -204,7 +206,7 @@ public static class Hce600InterTaskGraphPipeline
                 "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
             }, workspace, matchLog, token).ConfigureAwait(false);
             pairGeometries = ReadVerifiedPairGeometry(commonDb, taskIds);
-            verifiedImagePairs = pairGeometries.Count;
+            verifiedImagePairs = pairGeometries.Count(p => p.VerifiedInliers > 0);
         }
 
         var accumulatorMap = pairGeometries.GroupBy(p => (p.TaskA, p.TaskB))
@@ -215,7 +217,12 @@ public static class Hce600InterTaskGraphPipeline
                 {
                     a.CandidateMatches += p.CandidateMatches;
                     a.VerifiedInliers += p.VerifiedInliers;
-                    if (p.VerifiedInliers > 0) a.VerifiedImagePairs++;
+                    if (p.VerifiedInliers > 0)
+                    {
+                        a.VerifiedImagePairs++;
+                        a.ImagesA.Add(p.ImageA);
+                        a.ImagesB.Add(p.ImageB);
+                    }
                     if (p.MedianSampsonErrorPx.HasValue) a.Residuals.Add(p.MedianSampsonErrorPx.Value);
                     a.PairNames.Add(p.ImageA + " <-> " + p.ImageB);
                 }
@@ -239,13 +246,14 @@ public static class Hce600InterTaskGraphPipeline
         {
             double ratio = a.CandidateMatches <= 0 ? 0 : (double)a.VerifiedInliers / a.CandidateMatches;
             double median = Median(a.Residuals);
-            bool geometric = a.VerifiedImagePairs >= 2 && a.Residuals.Count > 0 &&
+            bool geometric = a.VerifiedImagePairs >= 2 && a.ImagesA.Count >= 2 &&
+                a.ImagesB.Count >= 2 && a.Residuals.Count == a.VerifiedImagePairs &&
                 double.IsFinite(median) && a.VerifiedInliers > 0;
             return new Hce600TaskLinkGraph.EdgeEvidence(
                 a.TaskA, a.TaskB, (int)Math.Min(int.MaxValue, a.CandidateMatches),
                 (int)Math.Min(int.MaxValue, a.VerifiedInliers), ratio, median,
                 geometric, false, false,
-                $"COLMAP_4.1.1_matches_importer_pairs; verified_image_pairs={a.VerifiedImagePairs}");
+                $"COLMAP_4.1.1_matches_importer_pairs; verified_image_pairs={a.VerifiedImagePairs}; distinct_images_a={a.ImagesA.Count}; distinct_images_b={a.ImagesB.Count}");
         }).ToArray();
 
         var taskIdsOnly = taskIds.Values.OrderBy(x => x, StringComparer.Ordinal).ToArray();
@@ -259,15 +267,41 @@ public static class Hce600InterTaskGraphPipeline
         WriteComponentsCsv(componentsCsv, graph);
         string summaryJson = Path.Combine(workspace, "HCE600_INTER_TASK_GRAPH_QA.json");
         var componentSizes = graph.Components.Select(c => c.Tasks.Count).Concat(graph.IsolatedTasks.Select(_ => 1)).ToArray();
+        bool allTasksInOneComponent = sortedTasks.Length == 26 &&
+            graph.Components.Count == 1 && graph.Components[0].Tasks.Count == 26 &&
+            graph.IsolatedTasks.Count == 0;
+        var perTaskQa = taskWorkspaces.Select(task => new
+        {
+            task.TaskName,
+            task.TaskId,
+            task.ImageCount,
+            candidateImagePairs = candidates.Pairs.Count(p =>
+                p.TaskA.Equals(task.TaskName, StringComparison.OrdinalIgnoreCase) ||
+                p.TaskB.Equals(task.TaskName, StringComparison.OrdinalIgnoreCase)),
+            verifiedImagePairs = pairGeometries.Count(p => p.VerifiedInliers > 0 &&
+                (p.TaskA.Equals(task.TaskId, StringComparison.Ordinal) ||
+                 p.TaskB.Equals(task.TaskId, StringComparison.Ordinal))),
+            acceptedTaskEdges = graph.Edges.Count(e => e.Accepted &&
+                (e.Evidence.TaskA == task.TaskId || e.Evidence.TaskB == task.TaskId)),
+            rejectedTaskEdges = graph.Edges.Count(e => !e.Accepted &&
+                (e.Evidence.TaskA == task.TaskId || e.Evidence.TaskB == task.TaskId)),
+            task.CalibrationUsable,
+            task.SingleCameraPerFolder,
+            task.CalibrationFingerprint
+        }).ToArray();
         var summary = new
         {
-            status = graph.Components.Count > 0 && graph.IsolatedTasks.Count == 0 ? "CONNECTED" :
-                graph.Components.Count > 0 ? "PARTIAL" : "DISCONNECTED",
+            status = allTasksInOneComponent ? "CONNECTED" :
+                graph.Edges.Any(e => e.Accepted) ? "PARTIAL" : "DISCONNECTED",
             generatedUtc = DateTime.UtcNow,
             expectedTaskCount = 26,
             discoveredTaskCount = sortedTasks.Length,
             taskCountMatchesExpected = sortedTasks.Length == 26,
             imageCount = copiedImages,
+            imagesWithWgs84 = candidates.ImagesWithWgs84,
+            imagesWithComparableLocalCoordinates = candidates.ImagesWithComparableLocalCoordinates,
+            imagesWithoutSpatialPosition = candidates.ImagesWithoutSpatialPosition,
+            candidateImagePairsBeforePerImageLimit = candidates.CrossTaskCandidatesBeforeLimit,
             candidateImagePairs = pairLines.Count,
             verifiedImagePairs,
             taskEdges = graph.Edges.Count,
@@ -277,11 +311,12 @@ public static class Hce600InterTaskGraphPipeline
             isolatedTasks = graph.IsolatedTasks,
             largestComponentTasks = componentSizes.Length == 0 ? 0 : componentSizes.Max(),
             largestComponentRatio = componentSizes.Length == 0 ? 0 : (double)componentSizes.Max() / Math.Max(1, sortedTasks.Length),
+            perTaskQa,
             taskFeatureStatus,
             coordinateEvidenceIsCandidateOnly = true,
             geometricVerification = "COLMAP matches_importer --match_type pairs; COLMAP two-view geometric verification (RANSAC)",
             medianResidualMetric = "median of per-image-pair Sampson epipolar residuals from COLMAP fundamental matrix and verified inlier keypoints; px (not a bundle-adjustment reprojection residual)",
-            thresholds = new { minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonErrorPx = 2.0 },
+            thresholds = new { minimumVerifiedImagePairs = 2, minimumDistinctImagesPerTask = 2, minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonErrorPx = 2.0 },
             sourceImagesModified = false,
             commonDatabase = commonDb,
             candidatePairsFile = pairsPath,
