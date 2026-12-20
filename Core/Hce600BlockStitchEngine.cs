@@ -203,7 +203,8 @@ namespace ExpertNormCAD.Core
                         var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                             openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
                             GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                            message => progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token), token);
+                            message => progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token,
+                            $"pipeline=HCE600; task={task.Name}; block={blockNo:D4}"), token);
                         if (!dense.Success)
                         {
                             report.Add($"  block_{blockNo:D4}: OpenMVS DENSE FAILED: {dense.Message}");
