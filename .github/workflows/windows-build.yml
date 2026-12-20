@@ -138,7 +138,12 @@ jobs:
           $matchesHelp = (& $wrapper.FullName matches_importer -h 2>&1 | Out-String)
           if ($matchesHelp -notmatch "--match_list_path" -or
               $matchesHelp -notmatch "--match_type" -or
-              $matchesHelp -notmatch "FeatureMatching.use_gpu") {
+              $matchesHelp -notmatch "FeatureMatching.use_gpu" -or
+              $matchesHelp -notmatch "TwoViewGeometry.max_error" -or
+              $matchesHelp -notmatch "TwoViewGeometry.min_num_inliers" -or
+              $matchesHelp -notmatch "TwoViewGeometry.min_inlier_ratio" -or
+              $matchesHelp -notmatch "TwoViewGeometry.confidence" -or
+              $matchesHelp -notmatch "TwoViewGeometry.max_num_trials") {
             throw "COLMAP 4.1.1 matches_importer does not expose required custom-pair matching options."
           }
           $featureHelp = (& $wrapper.FullName feature_extractor -h 2>&1 | Out-String)
@@ -152,7 +157,7 @@ jobs:
               $mergeHelp -notmatch "merged_database_path") {
             throw "COLMAP 4.1.1 database_merger does not expose the expected database merge options."
           }
-          Write-Host "COLMAP 4.1.1 custom pairs, per-folder camera, and database merger CLI options passed."
+          Write-Host "COLMAP 4.1.1 custom pairs, per-folder camera, database merger, and per-pair RANSAC profile CLI options passed."
 
           # Exercise the exact staging-database -> common database -> custom-pair matcher
           # sequence used by the ImageTask graph. This is a CLI/runtime smoke fixture,
