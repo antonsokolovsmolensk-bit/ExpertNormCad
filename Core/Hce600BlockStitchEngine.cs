@@ -398,7 +398,7 @@ namespace ExpertNormCAD.Core
 
         private static void TryMarkHidden(string directory)
         {
-            try { Directory.SetAttributes(directory, File.GetAttributes(directory) | FileAttributes.Hidden); }
+            try { File.SetAttributes(directory, File.GetAttributes(directory) | FileAttributes.Hidden); }
             catch { }
         }
 
