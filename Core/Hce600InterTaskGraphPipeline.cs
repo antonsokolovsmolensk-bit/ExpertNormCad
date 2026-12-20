@@ -209,20 +209,33 @@ public static class Hce600InterTaskGraphPipeline
             verifiedImagePairs = pairGeometries.Count;
         }
 
-        var accumulators = pairGeometries.GroupBy(p => (p.TaskA, p.TaskB))
-            .Select(g =>
+        var accumulatorMap = pairGeometries.GroupBy(p => (p.TaskA, p.TaskB))
+            .ToDictionary(g => g.Key, g =>
             {
                 var a = new EdgeAccumulator { TaskA = g.Key.TaskA, TaskB = g.Key.TaskB };
                 foreach (var p in g)
                 {
                     a.CandidateMatches += p.CandidateMatches;
                     a.VerifiedInliers += p.VerifiedInliers;
-                    a.VerifiedImagePairs++;
+                    if (p.VerifiedInliers > 0) a.VerifiedImagePairs++;
                     if (p.MedianSampsonErrorPx.HasValue) a.Residuals.Add(p.MedianSampsonErrorPx.Value);
                     a.PairNames.Add(p.ImageA + " <-> " + p.ImageB);
                 }
                 return a;
-            }).ToArray();
+            });
+        // Preserve candidate-only task edges in QA as explicit rejected edges, even
+        // when COLMAP found no raw matches or no two-view geometry for that task pair.
+        foreach (var candidateGroup in candidates.Pairs.GroupBy(p =>
+        {
+            string a = taskIds[p.TaskA], b = taskIds[p.TaskB];
+            return StringComparer.Ordinal.Compare(a, b) <= 0 ? (a, b) : (b, a);
+        }))
+        {
+            if (!accumulatorMap.ContainsKey(candidateGroup.Key))
+                accumulatorMap[candidateGroup.Key] = new EdgeAccumulator
+                { TaskA = candidateGroup.Key.Item1, TaskB = candidateGroup.Key.Item2 };
+        }
+        var accumulators = accumulatorMap.Values.ToArray();
 
         var evidence = accumulators.Select(a =>
         {
@@ -365,8 +378,10 @@ public static class Hce600InterTaskGraphPipeline
                 keypoints[reader.GetInt64(0)] = (reader.GetInt32(1), reader.GetInt32(2), (byte[])reader[3]);
         }
 
+        var geometryPairIds = new HashSet<long>();
         foreach (var row in geometryRows)
         {
+            geometryPairIds.Add(row.PairId);
             if (!keypoints.TryGetValue(row.Image1, out var kp1) ||
                 !keypoints.TryGetValue(row.Image2, out var kp2) ||
                 !imageNames.TryGetValue(row.Image1, out string? name1) ||
@@ -382,6 +397,25 @@ public static class Hce600InterTaskGraphPipeline
             result.Add(new PairGeometry(taskA, taskB, imageA, imageB,
                 candidateCounts.TryGetValue(row.PairId, out int raw) ? raw : 0,
                 row.Rows, median, row.Config));
+        }
+        // Raw descriptor matches that fail geometric verification are retained with
+        // zero inliers, rather than silently disappearing from the graph QA.
+        foreach (var candidate in candidateCounts)
+        {
+            if (geometryPairIds.Contains(candidate.Key)) continue;
+            long image1Id = candidate.Key / 2147483647L;
+            long image2Id = candidate.Key % 2147483647L;
+            if (!imageNames.TryGetValue(image1Id, out string? name1) ||
+                !imageNames.TryGetValue(image2Id, out string? name2)) continue;
+            string[] parts1 = name1.Split('/');
+            string[] parts2 = name2.Split('/');
+            if (parts1.Length < 2 || parts2.Length < 2 || parts1[0] == parts2[0]) continue;
+            string taskA = parts1[0], taskB = parts2[0];
+            string imageA = name1, imageB = name2;
+            if (StringComparer.Ordinal.Compare(taskA, taskB) > 0)
+                (taskA, taskB, imageA, imageB) = (taskB, taskA, imageB, imageA);
+            result.Add(new PairGeometry(taskA, taskB, imageA, imageB,
+                candidate.Value, 0, null, 0));
         }
         return result;
     }
