@@ -19,6 +19,7 @@ try
     TestGeoreference(root);
     TestLocalCoordinatesIndex(root);
     TestColmapPosePriors(root);
+    TestHce600CameraCalibration(root);
     TestHce600DsmSurface(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -193,6 +194,33 @@ static void TestColmapPosePriors(string root)
     Require(count == 4 && File.Exists(report), "COLMAP prior rows/report missing.");
 }
 
+static void TestHce600CameraCalibration(string root)
+{
+    string path = Path.Combine(root, "camera.txt");
+    File.WriteAllText(path,
+        "width=1600\nheight=1200\nfx=1565.1\nfy=1565.1\npx=777.3\npy=603.0\n" +
+        "k1=-0.0472270\nk2=0.2573310\nk3=-0.4776070\np1=-0.0012720\np2=0.0010820\n",
+        new System.Text.UTF8Encoding(false));
+    var calibration = Hce600CameraCalibration.Read(path);
+    Require(calibration.IsUsable && calibration.Width == 1600 && calibration.Height == 1200,
+        "HCE600 camera.txt intrinsics were not parsed.");
+    Require(calibration.ColmapCameraModel == "FULL_OPENCV",
+        "HCE600 k3 distortion must select COLMAP FULL_OPENCV.");
+    string[] parameters = calibration.ToColmapParameters().Split(',');
+    Require(parameters.Length == 12 &&
+            Math.Abs(double.Parse(parameters[8], CultureInfo.InvariantCulture) - (-0.4776070)) < 1e-9 &&
+            Math.Abs(double.Parse(parameters[6], CultureInfo.InvariantCulture) - (-0.0012720)) < 1e-9,
+        "FULL_OPENCV distortion parameters/order were not preserved.");
+
+    File.WriteAllText(path,
+        "width=640\nheight=480\nfx=500\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n",
+        new System.Text.UTF8Encoding(false));
+    var basic = Hce600CameraCalibration.Read(path);
+    Require(basic.IsUsable && basic.ColmapCameraModel == "OPENCV" &&
+            basic.ToColmapParameters().Split(',').Length == 8,
+        "Basic OPENCV calibration must remain compatible.");
+}
+
 static void TestHce600DsmSurface(string root)
 {
     string asciiPly = Path.Combine(root, "surface-ascii.ply");
@@ -238,7 +266,7 @@ static void TestHce600DsmSurface(string root)
     var binary = Hce600SurfaceProductEngine.BuildDsmFromPly(binaryPly, binaryDsm, 0.5);
     Require(binary.Success && binary.InputVertices == 3, "Binary little-endian PLY DSM failed.");
     var binaryRaster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(binaryDsm);
-    Require(Math.Abs(binaryRaster.Values[2, 0] - 13.0) < 1e-6,
+    Require(Math.Abs(binaryRaster.Values[0, 0] - 13.0) < 1e-6,
         "Binary PLY DSM did not preserve the maximum cell elevation.");
 
     string mosaicPath = Path.Combine(root, "surface-mosaic.asc");

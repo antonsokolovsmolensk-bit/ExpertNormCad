@@ -172,7 +172,7 @@ namespace ExpertNormCAD.Core
                         if (!File.Exists(dest)) File.Copy(images[i], dest);
                     }
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
-                    var calibration = ReadCameraCalibration(Path.Combine(task.Directory, "camera.txt"));
+                    var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
                     var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
                         "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
                         "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
@@ -180,10 +180,10 @@ namespace ExpertNormCAD.Core
                     if (calibration.IsUsable)
                     {
                         featureArgs.Add("--ImageReader.camera_model");
-                        featureArgs.Add("OPENCV");
+                        featureArgs.Add(calibration.ColmapCameraModel);
                         featureArgs.Add("--ImageReader.camera_params");
                         featureArgs.Add(calibration.ToColmapParameters());
-                        report.Add($"  camera.txt: OPENCV {calibration.Width}x{calibration.Height}; fx={calibration.Fx:G8}; fy={calibration.Fy:G8}; cx={calibration.Cx:G8}; cy={calibration.Cy:G8}; k1={calibration.K1:G6}; k2={calibration.K2:G6}; p1={calibration.P1:G6}; p2={calibration.P2:G6}");
+                        report.Add($"  camera.txt: {calibration.ColmapCameraModel} {calibration.Width}x{calibration.Height}; fx={calibration.Fx:G8}; fy={calibration.Fy:G8}; cx={calibration.Cx:G8}; cy={calibration.Cy:G8}; k1={calibration.K1:G6}; k2={calibration.K2:G6}; p1={calibration.P1:G6}; p2={calibration.P2:G6}; k3={calibration.K3:G6}; k4={calibration.K4:G6}; k5={calibration.K5:G6}; k6={calibration.K6:G6}");
                     }
                     else
                     {
@@ -664,7 +664,8 @@ namespace ExpertNormCAD.Core
             };
             if (Directory.Exists(resultsRoot))
             {
-                foreach (string file in Directory.EnumerateFiles(resultsRoot, "*.ply", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                foreach (string file in Directory.EnumerateFiles(resultsRoot, "*.*", SearchOption.AllDirectories)
+                    .Where(x => new[] { ".ply", ".asc" }.Contains(Path.GetExtension(x), StringComparer.OrdinalIgnoreCase)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
                 {
                     var info = new FileInfo(file);
                     lines.Add($"- {Path.GetRelativePath(outputRoot, file)} | {info.Length / 1024d / 1024d:F1} MiB");
@@ -685,7 +686,7 @@ namespace ExpertNormCAD.Core
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\n"));
-            Append($"checkpoint-v2|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600ColmapPosePriors.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
+            Append($"checkpoint-v3|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600CameraCalibration.AlgorithmVersion}|{Hce600ColmapPosePriors.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{threads}|{images.Count}");
             foreach (string sidecarName in new[] { "camera.txt", "posFile.txt", "posFile_NE.txt", "task_info.txt", "task_info.json" })
             {
                 string sidecar = Path.Combine(taskDirectory, sidecarName);
@@ -735,48 +736,6 @@ namespace ExpertNormCAD.Core
             File.WriteAllText(temporary, JsonSerializer.Serialize(checkpoint), new UTF8Encoding(false));
             if (File.Exists(checkpointPath)) File.Delete(checkpointPath);
             File.Move(temporary, checkpointPath);
-        }
-
-        private static CameraCalibration ReadCameraCalibration(string path)
-        {
-            if (!File.Exists(path)) return CameraCalibration.Invalid("camera.txt отсутствует");
-            var values = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                foreach (string raw in File.ReadLines(path))
-                {
-                    string line = raw.Trim();
-                    if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
-                    int split = line.IndexOfAny(new[] { ' ', '\t', '=', ':' });
-                    if (split <= 0) continue;
-                    string key = line.Substring(0, split).Trim();
-                    string rawValue = line.Substring(split + 1).Trim();
-                    if (double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) &&
-                        double.IsFinite(value)) values[key] = value;
-                }
-            }
-            catch (Exception ex) { return CameraCalibration.Invalid("ошибка чтения: " + ex.Message); }
-
-            double Get(string key) => values.TryGetValue(key, out double value) ? value : 0;
-            int width = (int)Get("width"), height = (int)Get("height");
-            double fx = Get("fx"), fy = Get("fy"), cx = values.TryGetValue("cx", out double cxValue) ? cxValue : Get("px");
-            double cy = values.TryGetValue("cy", out double cyValue) ? cyValue : Get("py");
-            if (width <= 0 || height <= 0 || fx <= 0 || fy <= 0 ||
-                cx < 0 || cy < 0 || cx >= width || cy >= height)
-                return CameraCalibration.Invalid("неполные или выходящие за размер кадра width/height/fx/fy/cx/cy");
-            return new CameraCalibration(true, string.Empty, width, height, fx, fy, cx, cy,
-                Get("k1"), Get("k2"), Get("p1"), Get("p2"));
-        }
-
-        private sealed record CameraCalibration(bool IsUsable, string Message, int Width, int Height,
-            double Fx, double Fy, double Cx, double Cy, double K1, double K2, double P1, double P2)
-        {
-            public static CameraCalibration Invalid(string message) =>
-                new(false, message, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-
-            public string ToColmapParameters() => string.Join(",",
-                new[] { Fx, Fy, Cx, Cy, K1, K2, P1, P2 }
-                    .Select(x => x.ToString("R", CultureInfo.InvariantCulture)));
         }
 
         private static string ResolveOpenMvsBin()

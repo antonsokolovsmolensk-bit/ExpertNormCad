@@ -19,7 +19,7 @@ namespace ExpertNormCAD
     {
         private string? _selectedRoot;
         private bool _isAnalyzing;
-        private bool _hce600StopAfterCurrentBlock;
+        private volatile bool _hce600StopAfterCurrentBlock;
         private CancellationTokenSource? _copyCancellation;
         private PortableDeviceContentInventory? _lastMtpInventory;
         private CancellationTokenSource? _frameCancellation;
