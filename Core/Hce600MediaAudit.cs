@@ -22,7 +22,11 @@ public static class Hce600MediaAudit
 
     public sealed record Item(string RelativePath, long SizeBytes, string Sha256,
         int? Width, int? Height, string CameraMake, string CameraModel,
-        string DateTimeOriginal, string GpsLatitude, string GpsLongitude,
+        string DateTimeOriginal, string OffsetTimeOriginal, string DateTimeDigitized,
+        string GpsLatitude, string GpsLatitudeRef, string GpsLongitude, string GpsLongitudeRef,
+        string GpsAltitude, string GpsImageDirection,
+        string XmpCreateDate, string XmpGpsLatitude, string XmpGpsLongitude,
+        string IptcDateCreated, string IptcTimeCreated,
         string MaskRelativePath, int RedOverlayCandidatePixels, bool RedOverlayDetected,
         string Status, string Note);
 
@@ -72,7 +76,7 @@ public static class Hce600MediaAudit
                     {
                         string relative = Path.GetRelativePath(mediaRoot, file);
                         items.Add(new Item(relative, SafeLength(file), SafeHash(file), null, null,
-                            "", "", "", "", "", "", 0, false, "REJECTED/AMBIGUOUS",
+                            "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", 0, false, "REJECTED/AMBIGUOUS",
                             "Не удалось безопасно прочитать файл: " + ex.GetType().Name + ": " + ex.Message));
                     }
                 }
@@ -82,11 +86,15 @@ public static class Hce600MediaAudit
         string csvPath = Path.Combine(outputDirectory, "HCE600_MEDIA_AUDIT.csv");
         string jsonPath = Path.Combine(outputDirectory, "HCE600_MEDIA_AUDIT.json");
         var csv = new StringBuilder();
-        csv.AppendLine("RelativePath,SizeBytes,SHA256,Width,Height,CameraMake,CameraModel,DateTimeOriginal,GpsLatitude,GpsLongitude,MaskRelativePath,RedOverlayCandidatePixels,RedOverlayDetected,Status,Note");
+        csv.AppendLine("RelativePath,SizeBytes,SHA256,Width,Height,CameraMake,CameraModel,DateTimeOriginal,OffsetTimeOriginal,DateTimeDigitized,GpsLatitude,GpsLatitudeRef,GpsLongitude,GpsLongitudeRef,GpsAltitude,GpsImageDirection,XmpCreateDate,XmpGpsLatitude,XmpGpsLongitude,IptcDateCreated,IptcTimeCreated,MaskRelativePath,RedOverlayCandidatePixels,RedOverlayDetected,Status,Note");
         foreach (var item in items.OrderBy(x => x.RelativePath, StringComparer.OrdinalIgnoreCase))
             csv.AppendLine(string.Join(",", new[] { item.RelativePath, item.SizeBytes.ToString(CultureInfo.InvariantCulture),
                 item.Sha256, S(item.Width), S(item.Height), item.CameraMake, item.CameraModel,
-                item.DateTimeOriginal, item.GpsLatitude, item.GpsLongitude, item.MaskRelativePath,
+                item.DateTimeOriginal, item.OffsetTimeOriginal, item.DateTimeDigitized,
+                item.GpsLatitude, item.GpsLatitudeRef, item.GpsLongitude, item.GpsLongitudeRef,
+                item.GpsAltitude, item.GpsImageDirection, item.XmpCreateDate,
+                item.XmpGpsLatitude, item.XmpGpsLongitude, item.IptcDateCreated, item.IptcTimeCreated,
+                item.MaskRelativePath,
                 item.RedOverlayCandidatePixels.ToString(CultureInfo.InvariantCulture),
                 item.RedOverlayDetected ? "1" : "0", item.Status, item.Note }.Select(Q)));
         File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
@@ -121,7 +129,9 @@ public static class Hce600MediaAudit
             hash = Convert.ToHexString(SHA256.HashData(input));
 
         int? width = null, height = null;
-        string make = "", model = "", date = "", lat = "", lon = "";
+        string make = "", model = "", date = "", offsetTime = "", digitized = "";
+        string lat = "", latRef = "", lon = "", lonRef = "", altitude = "", direction = "";
+        string xmpDate = "", xmpLat = "", xmpLon = "", iptcDate = "", iptcTime = "";
         string maskRelative = "";
         int redPixels = 0;
         bool redDetected = false;
@@ -154,21 +164,36 @@ public static class Hce600MediaAudit
                     model = Read(metadata, "/app1/ifd/{ushort=272}");
                     date = First(Read(metadata, "/app1/ifd/exif/{ushort=36867}"),
                         Read(metadata, "/app1/ifd/{ushort=306}"));
+                    offsetTime = Read(metadata, "/app1/ifd/exif/{ushort=36881}");
+                    digitized = Read(metadata, "/app1/ifd/exif/{ushort=36868}");
                     lat = Read(metadata, "/app1/ifd/gps/{ushort=2}");
+                    latRef = Read(metadata, "/app1/ifd/gps/{ushort=1}");
                     lon = Read(metadata, "/app1/ifd/gps/{ushort=4}");
+                    lonRef = Read(metadata, "/app1/ifd/gps/{ushort=3}");
+                    altitude = Read(metadata, "/app1/ifd/gps/{ushort=6}");
+                    direction = Read(metadata, "/app1/ifd/gps/{ushort=17}");
+                    xmpDate = First(Read(metadata, "/xmp/{wstr=xmp:CreateDate}"),
+                        Read(metadata, "/xmp/{wstr=photoshop:DateCreated}"));
+                    xmpLat = Read(metadata, "/xmp/{wstr=exif:GPSLatitude}");
+                    xmpLon = Read(metadata, "/xmp/{wstr=exif:GPSLongitude}");
+                    iptcDate = Read(metadata, "/app13/irb/8bimiptc/iptc/DateCreated");
+                    iptcTime = Read(metadata, "/app13/irb/8bimiptc/iptc/TimeCreated");
                 }
             }
         }
         catch (Exception ex) { note += " Метаданные изображения: " + ex.GetType().Name + ": " + ex.Message; }
 
         bool hasMetadata = !string.IsNullOrWhiteSpace(make) || !string.IsNullOrWhiteSpace(model) ||
-            !string.IsNullOrWhiteSpace(date) || !string.IsNullOrWhiteSpace(lat) ||
-            !string.IsNullOrWhiteSpace(lon);
+            !string.IsNullOrWhiteSpace(date) || !string.IsNullOrWhiteSpace(digitized) ||
+            !string.IsNullOrWhiteSpace(lat) || !string.IsNullOrWhiteSpace(lon) ||
+            !string.IsNullOrWhiteSpace(xmpDate) || !string.IsNullOrWhiteSpace(iptcDate);
         string status = hasMetadata ? "METADATA_ONLY" : "AUDIT_PENDING";
         if (!string.IsNullOrWhiteSpace(lat) ^ !string.IsNullOrWhiteSpace(lon))
             note += " GPS неполон; координаты не считаются подтверждённой привязкой.";
         return new Item(Path.GetRelativePath(root, path), info.Length, hash, width, height,
-            make, model, date, lat, lon, maskRelative, redPixels, redDetected, status, note);
+            make, model, date, offsetTime, digitized, lat, latRef, lon, lonRef, altitude, direction,
+            xmpDate, xmpLat, xmpLon, iptcDate, iptcTime,
+            maskRelative, redPixels, redDetected, status, note);
     }
 
     // COLMAP ImageReader masks use non-zero pixels as eligible; zero pixels are excluded.
@@ -213,8 +238,19 @@ public static class Hce600MediaAudit
 
     private static string Read(BitmapMetadata metadata, string query)
     {
-        try { return Convert.ToString(metadata.GetQuery(query), CultureInfo.InvariantCulture) ?? ""; }
+        try { return FormatMetadataValue(metadata.GetQuery(query)); }
         catch { return ""; }
+    }
+    private static string FormatMetadataValue(object? value)
+    {
+        if (value == null) return "";
+        if (value is Array array)
+        {
+            var parts = new List<string>();
+            foreach (object? item in array) parts.Add(Convert.ToString(item, CultureInfo.InvariantCulture) ?? "");
+            return string.Join("/", parts);
+        }
+        return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
     }
     private static string First(params string[] values) => values.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "";
     private static string S(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "";
