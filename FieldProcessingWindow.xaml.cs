@@ -780,11 +780,11 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 6));
+                int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
                 // Run the complete HCE600 pipeline away from the WPF dispatcher.
                 // Progress callbacks still return to the UI through Progress<string>.
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(taskDirectory, output,
-                    blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress,
+                    blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
                     () => true), CancellationToken.None);
                 string[] extensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" };
                 string[] images = Directory.EnumerateFiles(taskDirectory, "*", SearchOption.AllDirectories)
@@ -859,11 +859,11 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 6));
+                int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
                 // Parsing, filtering, georeferencing and raster generation are synchronous
                 // CPU/I/O stages; keep the whole queue off the UI thread so other tabs remain usable.
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(fullRoot, output,
-                    blockSize: 200, overlap: 30, threads: threads, CancellationToken.None, progress,
+                    blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
                     () => _hce600StopAfterCurrentBlock), CancellationToken.None);
                 TxtInventory.Text = report;
                 AppendGroundPointDiscovery(fullRoot);
