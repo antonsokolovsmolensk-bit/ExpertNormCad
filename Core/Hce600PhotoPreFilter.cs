@@ -17,7 +17,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600PhotoPreFilter
 {
-    public const string AlgorithmVersion = "pose-1-en-unit-ahash8x8-dhash9x8-strict-v2";
+    public const string AlgorithmVersion = "local-en-any-range-ahash8x8-dhash9x8-strict-v3";
     private const double MaxCameraDistanceCoordinateUnits = 1.0;
     private const int MaxAverageHashDistance = 1;
     private const int MaxDifferenceHashDistance = 2;
@@ -80,7 +80,7 @@ public static class Hce600PhotoPreFilter
             poseGroups.TryGetValue(fileName, out var pose);
             if (!sourceNameCounts.TryGetValue(fileName, out int sourceNameCount) || sourceNameCount != 1 ||
                 pose is null || !pose.Easting.HasValue || !pose.Northing.HasValue ||
-                !HasExpectedLocalPrefix(pose.Easting.Value, "14") || !HasExpectedLocalPrefix(pose.Northing.Value, "35"))
+                !double.IsFinite(pose.Easting.Value) || !double.IsFinite(pose.Northing.Value))
             {
                 selected.Add(imagePath);
                 decisions[imagePath] = ("KEEP", "Нет однозначной пары фото/E/N; безопасный пропуск фильтра", null, null);
