@@ -217,8 +217,10 @@ public static class Hce600SurfaceProductEngine
             estimatedCells++;
         }
 
-        string estimateFileName = Path.GetFileName(fullOutput).Replace(
-            "DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase);
+        string candidateFileName = Path.GetFileName(fullOutput);
+        string estimateFileName = candidateFileName.Contains("DTM_GROUND_CANDIDATE", StringComparison.OrdinalIgnoreCase)
+            ? candidateFileName.Replace("DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase)
+            : Path.GetFileNameWithoutExtension(fullOutput) + "_SURFACE_ESTIMATE" + Path.GetExtension(fullOutput);
         string estimateOutput = Path.Combine(Path.GetDirectoryName(fullOutput)!, estimateFileName);
         estimateRaster.WriteEsriAscii(estimateOutput);
         string estimateMetadataPath = estimateOutput + ".json";
@@ -326,7 +328,10 @@ public static class Hce600SurfaceProductEngine
             sourceRasters = rasterPaths.Select(Path.GetFullPath).ToArray(),
             columns, rows, cellSizeCoordinateUnits = cell, xllCorner = x0, yllCorner = y0,
             occupiedCells = occupied,
-            mergeRule = useMaximum ? "maximum observed Z per target cell" : "minimum classified GroundCandidate Z per target cell",
+            mergeRule = useMaximum ? "maximum observed Z per target cell" :
+                product.Contains("ESTIMATE", StringComparison.OrdinalIgnoreCase)
+                    ? "minimum distance-limited ground surface estimate per target cell"
+                    : "minimum classified GroundCandidate Z per target cell",
             classification = useMaximum ? "DSM upper observed surface" : "provisional PMF GroundCandidate; not certified bare-earth DTM"
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         return new BuildResult(true, $"Общий {product} собран из {rasterPaths.Count} блоков; заполнено ячеек {occupied:N0}.",

@@ -264,7 +264,7 @@ static void TestHce600DtmCandidate(string root)
             .Append(roof ? "5" : "0").AppendLine();
     }
     File.WriteAllText(ply, text.ToString(), new System.Text.UTF8Encoding(false));
-    string dtmPath = Path.Combine(root, "ground-candidate.asc");
+    string dtmPath = Path.Combine(root, "DTM_GROUND_CANDIDATE_ENH_local.asc");
     var candidate = Hce600SurfaceProductEngine.BuildDtmGroundCandidateFromPly(ply, dtmPath, 0.5);
     var raster = ExpertNormCAD.Engines.SurfaceRaster.ReadEsriAscii(dtmPath);
     Require(candidate.Success && candidate.OccupiedCells > 0, "PMF ground candidate DTM was not generated.");

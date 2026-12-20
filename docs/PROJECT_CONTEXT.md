@@ -6720,3 +6720,9 @@ HCE600 должен выдавать не просто одну визуальн
 - The estimate is registered as a disabled Preview in the project; the notes explicitly mark it provisional, not a certified bare-earth DTM.
 - Resume path now retains an interrupted single-block OpenMVS workspace until the mesh/texture retry has been attempted, then cleans the workspace.
 - Regression checks that the elevated roof is rejected from GroundCandidate while the nearby ground baseline is estimated under the small roof, with a distance-limit metadata warning.
+
+
+### DTM estimate path and mosaic metadata correction
+- DTM estimate output names now derive safely from the candidate filename; custom names without the standard `DTM_GROUND_CANDIDATE` token receive a `_SURFACE_ESTIMATE` suffix instead of overwriting the candidate.
+- Mosaic metadata distinguishes minimum GroundCandidate merge from minimum distance-limited surface-estimate merge.
+- The regression fixture now uses the production naming convention and checks the estimate raster under the raised roof.
