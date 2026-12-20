@@ -56,7 +56,7 @@ public static class Hce600BreaklineQaEngine
         string? codeLine;
         string? entity = null;
         string layer = "0";
-        bool closed = false;
+        bool closed = false, hasElevation = false;
         double elevation = 0;
         var vertices = new List<(double X, double Y, double Z)>();
         double x = 0, y = 0, z = 0, x2 = 0, y2 = 0, z2 = 0;
@@ -66,6 +66,7 @@ public static class Hce600BreaklineQaEngine
         {
             if (entity == "LWPOLYLINE" && layers.Contains(layer))
             {
+                if (hasX && hasY) vertices.Add((x, y, hasZ ? z : hasElevation ? elevation : double.NaN));
                 if (vertices.Count >= 2)
                     features.Add(new Feature(layer, entity, closed, vertices.ToArray()));
             }
@@ -74,17 +75,18 @@ public static class Hce600BreaklineQaEngine
                 if (hasX && hasY && hasX2 && hasY2)
                     features.Add(new Feature(layer, entity, false, new[]
                     {
-                        (x, y, hasZ ? z : 0.0), (x2, y2, hasZ2 ? z2 : 0.0)
+                        (x, y, hasZ ? z : double.NaN), (x2, y2, hasZ2 ? z2 : double.NaN)
                     }));
                 else unsupported++;
             }
-            else if (entity is "POLYLINE" or "VERTEX" or "SPLINE" or "3DFACE" && layers.Contains(layer))
+            else if ((entity is "POLYLINE" or "VERTEX" or "SPLINE" or "3DFACE") && layers.Contains(layer))
                 unsupported++;
             vertices.Clear();
             hasX = hasY = hasZ = hasX2 = hasY2 = hasZ2 = false;
             x = y = z = x2 = y2 = z2 = 0;
             closed = false;
             elevation = 0;
+            hasElevation = false;
         }
 
         while ((codeLine = reader.ReadLine()) != null)
@@ -106,7 +108,7 @@ public static class Hce600BreaklineQaEngine
                 if (code == "70" && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int flags))
                     closed = (flags & 1) != 0;
                 else if (code == "38" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double elev))
-                    elevation = elev;
+                    elevation = elev; hasElevation = true;
                 else if (code == "10" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double px))
                 {
                     if (hasX && hasY) vertices.Add((x, y, hasZ ? z : elevation));
@@ -154,7 +156,7 @@ public static class Hce600BreaklineQaEngine
                     segments++;
                     if (!double.IsFinite(a.X) || !double.IsFinite(a.Y) || !double.IsFinite(b.X) || !double.IsFinite(b.Y))
                     { nonFinite++; continue; }
-                    double length = Math.Sqrt((b.X-a.X)*(b.X-a.X) + (b.Y-a.Y)*(b.Y-a.Y) + (b.Z-a.Z)*(b.Z-a.Z));
+                    double length = Math.Sqrt((b.X-a.X)*(b.X-a.X) + (b.Y-a.Y)*(b.Y-a.Y));
                     if (length <= 1e-9) { zero++; duplicate++; }
                     else totalLength += length;
                 }
