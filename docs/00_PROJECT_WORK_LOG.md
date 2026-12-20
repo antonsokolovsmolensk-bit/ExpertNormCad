@@ -464,3 +464,20 @@ SHA-256 ZIP:
 
 - Уточнение перед публикацией: release workflow запускается только после успешного завершения Windows build для main (либо вручную с main); версия рассчитывается в PowerShell как 1.10.(номер запуска workflow + 15), без неподдерживаемой арифметики в GitHub expression.
 - Уточнение публикации: target_commitish релиза привязывается к тому же head SHA, который прошёл Windows CI (а не к HEAD default branch на момент события workflow_run).
+
+## 2026-12-20 — исправление публикации контрольных сборок для встроенного updater
+
+### Диагностика запроса приложения
+- В интеграционной версии Engines/AppUpdaterEngine.cs метод GetLatestControlBuildAsync() запрашивает https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases?per_page=20, выбирает только опубликованные prerelease с тегом control- и требует asset ExpertNormCAD-Standard-win-x64.zip. Экран «Контрольные сборки» вызывает именно этот метод.
+- Ветка main до исправления создавала только Actions artifact ExpertNormCAD_TestBuild_win-x64.zip; она не создавала GitHub prerelease, тег control- или совместимый asset ExpertNormCAD-Standard-win-x64.zip. Поэтому установленная контрольная сборка 2137 продолжала видеть последний опубликованный control prerelease 2137.
+- GitHub Actions подтверждает: run #2153 (main, success) и #2155 (main, success) не создали control prerelease; run #2154 отменён. Run #2152 относится к integration и завершился failure. Успешный Actions run сам по себе не публиковал сборку в канал приложения.
+
+### Изменение в main
+- В .github/workflows/windows-build.yml добавлена публикация control prerelease после успешного Windows CI только для push/dispatch ветки main; pull request и другие ветки не публикуют релизы.
+- Для совместимости с установленным control updater создаётся alias ExpertNormCAD-Standard-win-x64.zip, а также публикуются исходный ZIP, его SHA-256 и control-build.json с номером CI run, commit, веткой, датой и SHA-256.
+- Контрольный prerelease получает тег control-<run_id>, prerelease: true и make_latest: false; это не подменяет стабильный endpoint /releases/latest.
+- Для публикации релиза workflow permission contents повышено до write. Сам архив остаётся тем же ZIP, который прошёл текущие build/publish шаги; OCR/runtime состав не менялся.
+
+### Проверка результата
+- Это изменение должно быть подтверждено новым Windows CI run на main и появлением GitHub prerelease с asset ExpertNormCAD-Standard-win-x64.zip. Только после этого можно считать, что установленный экран контрольных сборок сможет увидеть новую сборку.
+- На момент записи commit и новый CI ещё не созданы; сборка 2155 не перепубликована задним числом. До появления нового релиза и проверки его SHA-256 исправление не объявляется завершённым.
