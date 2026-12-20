@@ -626,8 +626,9 @@ namespace ExpertNormCAD.Core
                                 "MEDIA", item.RelativePath, latitude, longitude, null, null, "", ""));
                     }
                 }
-                var graphRun = await Hce600InterTaskGraphPipeline.RunAsync(colmap, outputRoot,
-                    graphInputs, interTaskGraphPositions, maxFeatures, threads, token, progress);
+                var graphRun = await Hce600InterTaskGraphPipeline.RunAsync(colmap, resultsRoot,
+                    graphInputs, interTaskGraphPositions, maxFeatures, threads, token, progress,
+                    workspaceRoot: outputRoot);
                 File.WriteAllText(graphStatusPath, JsonSerializer.Serialize(new
                 {
                     schema = "HCE600_INTER_TASK_GRAPH_STATUS_V1",
