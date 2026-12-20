@@ -193,6 +193,220 @@ public static class Hce600DenseCloudMergeEngine
         }
     }
 
+    /// <summary>
+    /// Writes a separate PLY with exact-XYZ duplicates removed. No proximity tolerance is
+    /// assumed: near points are retained until a coordinate-unit-specific tolerance is approved.
+    /// Vertex records are copied unchanged, preserving normals, colors and other scalar attributes.
+    /// </summary>
+    public sealed record DeduplicateResult(bool Success, string Message, string OutputPath,
+        string MetadataPath, long InputVertices, long OutputVertices, long RemovedExactDuplicates,
+        int InputFiles, string Format);
+
+    public static DeduplicateResult DeduplicateExactXyz(
+        IReadOnlyList<string> inputPaths, string outputPath, Action<string>? progress = null)
+    {
+        if (inputPaths == null || inputPaths.Count == 0)
+            throw new ArgumentException("Для дедупликации требуется не менее одного PLY.", nameof(inputPaths));
+        var headers = inputPaths.Select(ReadHeaderFromFile).ToArray();
+        PlyHeader first = headers[0];
+        if (headers.Any(h => h.Format != first.Format || h.RecordSize != first.RecordSize ||
+            !h.VertexProperties.SequenceEqual(first.VertexProperties, StringComparer.Ordinal)))
+            throw new InvalidDataException("PLY имеют разные форматы или схемы vertex properties; дедупликация без потери данных отменена.");
+
+        var descriptors = BuildCoordinateDescriptors(first.VertexProperties);
+        string fullOutput = Path.GetFullPath(outputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!);
+        string spool = fullOutput + ".vertices.tmp";
+        string temporary = fullOutput + ".tmp";
+        var seen = new HashSet<(long X, long Y, long Z)>();
+        long inputCount = 0, outputCount = 0, invalidCoordinates = 0;
+        try
+        {
+            using (var spoolStream = new FileStream(spool, FileMode.Create, FileAccess.Write, FileShare.None,
+                1024 * 1024, FileOptions.SequentialScan))
+            {
+                for (int fileIndex = 0; fileIndex < inputPaths.Count; fileIndex++)
+                {
+                    progress?.Invoke($"Точная XYZ-дедупликация PLY {fileIndex + 1}/{inputPaths.Count}: {Path.GetFileName(inputPaths[fileIndex])}...");
+                    using var input = new FileStream(inputPaths[fileIndex], FileMode.Open, FileAccess.Read, FileShare.Read,
+                        1024 * 1024, FileOptions.SequentialScan);
+                    _ = ReadHeader(input);
+                    if (first.Format == "binary_little_endian")
+                    {
+                        byte[] record = new byte[first.RecordSize];
+                        for (int i = 0; i < headers[fileIndex].VertexCount; i++)
+                        {
+                            ReadExactly(input, record);
+                            inputCount++;
+                            if (!TryReadBinaryXyz(record, descriptors, out double x, out double y, out double z))
+                            {
+                                invalidCoordinates++;
+                                spoolStream.Write(record);
+                                outputCount++;
+                                continue;
+                            }
+                            var key = (CanonicalBits(x), CanonicalBits(y), CanonicalBits(z));
+                            if (!seen.Add(key)) continue;
+                            spoolStream.Write(record);
+                            outputCount++;
+                            if (seen.Count > 3_000_000)
+                                throw new InvalidDataException("Точная дедупликация превысила безопасный лимит 3 млн уникальных XYZ; исходные PLY сохранены, результат не опубликован.");
+                        }
+                    }
+                    else
+                    {
+                        using var reader = new StreamReader(input, Encoding.ASCII, false, 1024 * 1024, true);
+                        using var writer = new StreamWriter(spoolStream, Encoding.ASCII, 1024 * 1024, true);
+                        for (int i = 0; i < headers[fileIndex].VertexCount; i++)
+                        {
+                            string? line = reader.ReadLine();
+                            if (line == null) throw new EndOfStreamException("ASCII PLY vertex data is truncated.");
+                            inputCount++;
+                            string[] values = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                            if (!TryReadAsciiXyz(values, descriptors, out double x, out double y, out double z))
+                            {
+                                invalidCoordinates++;
+                                writer.WriteLine(line);
+                                outputCount++;
+                                continue;
+                            }
+                            var key = (CanonicalBits(x), CanonicalBits(y), CanonicalBits(z));
+                            if (!seen.Add(key)) continue;
+                            writer.WriteLine(line);
+                            outputCount++;
+                            if (seen.Count > 3_000_000)
+                                throw new InvalidDataException("Точная дедупликация превысила безопасный лимит 3 млн уникальных XYZ; исходные PLY сохранены, результат не опубликован.");
+                        }
+                        writer.Flush();
+                    }
+                }
+                spoolStream.Flush(true);
+            }
+
+            using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
+                1024 * 1024, FileOptions.SequentialScan))
+            using (var input = new FileStream(spool, FileMode.Open, FileAccess.Read, FileShare.Read,
+                1024 * 1024, FileOptions.SequentialScan))
+            {
+                byte[] headerBytes = Encoding.ASCII.GetBytes(BuildHeader(first, checked((int)outputCount)));
+                output.Write(headerBytes);
+                input.CopyTo(output);
+                output.Flush(true);
+            }
+            File.Move(temporary, fullOutput, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(spool)) File.Delete(spool); } catch { }
+            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+            throw;
+        }
+        finally
+        {
+            try { if (File.Exists(spool)) File.Delete(spool); } catch { }
+        }
+
+        string metadataPath = fullOutput + ".json";
+        long removed = inputCount - outputCount;
+        File.WriteAllText(metadataPath, JsonSerializer.Serialize(new
+        {
+            algorithm = "hce600-ply-exact-xyz-dedup-v1",
+            product = "Separate exact-XYZ deduplicated dense point cloud",
+            inputs = inputPaths.Select(Path.GetFullPath).ToArray(),
+            inputVertices = inputCount,
+            outputVertices = outputCount,
+            removedExactDuplicates = removed,
+            invalidCoordinateRecordsRetained = invalidCoordinates,
+            inputFiles = inputPaths.Count,
+            format = first.Format,
+            vertexProperties = first.VertexProperties,
+            duplicateRule = "Exact numeric XYZ equality only; signed zero is normalized. No proximity/voxel tolerance is applied; near points are retained.",
+            attributePolicy = "The first record at each exact XYZ is retained byte-for-byte for binary PLY and as the original vertex line for ASCII PLY. All vertex scalar properties are preserved.",
+            coordinateFrame = "Caller must only combine inputs already QA-confirmed in the same local E/N/H coordinate context. No CRS transform or coordinate modification is performed.",
+            sourcePolicy = "Inputs are opened read-only and never overwritten."
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+
+        return new DeduplicateResult(true,
+            $"Создан отдельный PLY: {outputCount:N0} вершин; удалено точных XYZ-дубликатов {removed:N0}. Близкие, но не идентичные точки сохранены.",
+            fullOutput, metadataPath, inputCount, outputCount, removed, inputPaths.Count, first.Format);
+    }
+
+    private sealed record CoordinateDescriptor(int Index, int Offset, string Type);
+    private static CoordinateDescriptor[] BuildCoordinateDescriptors(string[] properties)
+    {
+        int offset = 0;
+        var found = new Dictionary<string, CoordinateDescriptor>(StringComparer.Ordinal);
+        for (int i = 0; i < properties.Length; i++)
+        {
+            string[] p = properties[i].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length != 3 || p[0] != "property" || p[1] == "list")
+                throw new InvalidDataException("Unsupported vertex property in PLY.");
+            if (p[2] is "x" or "y" or "z") found[p[2]] = new CoordinateDescriptor(i, offset, p[1]);
+            offset += TypeSize(p[1]);
+        }
+        if (!found.TryGetValue("x", out var x) || !found.TryGetValue("y", out var y) || !found.TryGetValue("z", out var z))
+            throw new InvalidDataException("PLY XYZ properties are required.");
+        return new[] { x, y, z };
+    }
+
+    private static long CanonicalBits(double value) =>
+        BitConverter.DoubleToInt64Bits(value == 0 ? 0 : value);
+
+    private static bool TryReadAsciiXyz(string[] values, CoordinateDescriptor[] d,
+        out double x, out double y, out double z)
+    {
+        x = y = z = 0;
+        if (d.Any(v => v.Index >= values.Length)) return false;
+        return double.TryParse(values[d[0].Index], NumberStyles.Float, CultureInfo.InvariantCulture, out x) &&
+               double.TryParse(values[d[1].Index], NumberStyles.Float, CultureInfo.InvariantCulture, out y) &&
+               double.TryParse(values[d[2].Index], NumberStyles.Float, CultureInfo.InvariantCulture, out z) &&
+               double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z);
+    }
+
+    private static bool TryReadBinaryXyz(byte[] record, CoordinateDescriptor[] d,
+        out double x, out double y, out double z)
+    {
+        x = y = z = 0;
+        try
+        {
+            x = ReadBinaryScalar(record, d[0]);
+            y = ReadBinaryScalar(record, d[1]);
+            z = ReadBinaryScalar(record, d[2]);
+            return double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z);
+        }
+        catch { return false; }
+    }
+
+    private static double ReadBinaryScalar(byte[] b, CoordinateDescriptor d)
+    {
+        int o = d.Offset;
+        return d.Type switch
+        {
+            "char" or "int8" => unchecked((sbyte)b[o]),
+            "uchar" or "uint8" => b[o],
+            "short" or "int16" => BinaryPrimitives.ReadInt16LittleEndian(b.AsSpan(o, 2)),
+            "ushort" or "uint16" => BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(o, 2)),
+            "int" or "int32" => BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(o, 4)),
+            "uint" or "uint32" => BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(o, 4)),
+            "float" or "float32" => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(o, 4))),
+            "long" or "int64" => BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(o, 8)),
+            "ulong" or "uint64" => BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(o, 8)),
+            "double" or "float64" => BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(o, 8))),
+            _ => throw new InvalidDataException("Unsupported PLY coordinate type: " + d.Type)
+        };
+    }
+
+    private static void ReadExactly(Stream stream, byte[] buffer)
+    {
+        int offset = 0;
+        while (offset < buffer.Length)
+        {
+            int read = stream.Read(buffer, offset, buffer.Length - offset);
+            if (read == 0) throw new EndOfStreamException("Binary PLY vertex data is truncated.");
+            offset += read;
+        }
+    }
+
     private static int TypeSize(string type) => type switch
     {
         "char" or "int8" or "uchar" or "uint8" => 1,
