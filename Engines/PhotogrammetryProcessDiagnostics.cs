@@ -217,7 +217,13 @@ namespace ExpertNormCAD.Engines
             try { return process.PriorityClass.ToString(); } catch { return "unknown"; }
         }
 
-        private static string SafeName(string value)\n        {\n            foreach (char invalid in Path.GetInvalidFileNameChars()) value = value.Replace(invalid, '_');\n            return string.IsNullOrWhiteSpace(value) ? "process" : value;\n        }\n\n        private static string QuoteArgument(string value)
+        private static string SafeName(string value)
+        {
+            foreach (char invalid in Path.GetInvalidFileNameChars()) value = value.Replace(invalid, '_');
+            return string.IsNullOrWhiteSpace(value) ? "process" : value;
+        }
+
+        private static string QuoteArgument(string value)
             => value.Any(char.IsWhiteSpace) ? "\"" + value.Replace("\"", "\\\"") + "\"" : value;
     }
 }
