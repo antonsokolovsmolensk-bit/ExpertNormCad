@@ -17,7 +17,8 @@ try
 {
     TestPhotoFilter(root);
     TestGeoreference(root);
-    Console.WriteLine("HCE600 photo filter and EN georeference regression: PASS");
+    TestHce600StereoIntersection(root);
+    Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
 }
 finally
 {
@@ -105,3 +106,72 @@ static void TestGeoreference(string root)
             double.Parse(xyz[1], CultureInfo.InvariantCulture) > 356000,
         "PLY vertices were not transformed into the expected local EN range.");
 }
+
+
+static void TestHce600StereoIntersection(string root)
+{
+    using var rays = new DisposableRaySet();
+    var target = new Hce600StereoIntersection.Vec3(0.0, 0.0, 12.0);
+    var cameras = new[]
+    {
+        new Hce600StereoIntersection.Vec3(-2.0, 0.0, 0.0),
+        new Hce600StereoIntersection.Vec3( 2.0, 0.0, 0.0),
+        new Hce600StereoIntersection.Vec3( 0.0, 1.5, 0.0)
+    };
+    var observations = cameras.Select((camera, i) =>
+    {
+        var direction = target - camera;
+        direction /= direction.Length;
+        return new Hce600RayObservation("frame_" + i, camera, direction);
+    }).ToArray();
+    var result = Hce600StereoIntersection.Intersect(observations, 1.0);
+    Require(result.Success, "Synthetic multi-ray intersection failed: " + result.Message);
+    Require(Math.Abs(result.Point.X - target.X) < 1e-8 &&
+            Math.Abs(result.Point.Y - target.Y) < 1e-8 &&
+            Math.Abs(result.Point.Z - target.Z) < 1e-8,
+        "Synthetic stereo point differs from known XYZ.");
+    Require(result.RmsRayResidual < 1e-8 && result.MinimumIntersectionAngleDegrees > 1.0,
+        "Stereo QA residual or intersection angle is incorrect.");
+
+    var weak = Hce600StereoIntersection.Intersect(new[]
+    {
+        new Hce600RayObservation("a", new Hce600StereoIntersection.Vec3(0,0,0), new Hce600StereoIntersection.Vec3(0,0,1)),
+        new Hce600RayObservation("b", new Hce600StereoIntersection.Vec3(0.001,0,0), new Hce600StereoIntersection.Vec3(0,0,1))
+    });
+    Require(!weak.Success, "Near-parallel rays must be rejected.");
+
+    var identity = new double[] { 1,0,0, 0,1,0, 0,0,1 };
+    bool leverOk = Hce600StereoIntersection.TryApplyLeverArm(
+        new Hce600StereoIntersection.Vec3(100,200,30),
+        new Hce600StereoIntersection.Vec3(0.2,-0.1,0.5),
+        identity, out var cameraPosition, out var leverError);
+    Require(leverOk, "Identity lever-arm transform failed: " + leverError);
+    Require(Math.Abs(cameraPosition.X - 100.2) < 1e-10 &&
+            Math.Abs(cameraPosition.Y - 199.9) < 1e-10 &&
+            Math.Abs(cameraPosition.Z - 30.5) < 1e-10,
+        "Lever-arm translation was not applied in the declared body frame.");
+    var reflection = new double[] { -1,0,0, 0,1,0, 0,0,1 };
+    Require(!Hce600StereoIntersection.TryApplyLeverArm(
+        new Hce600StereoIntersection.Vec3(0,0,0),
+        new Hce600StereoIntersection.Vec3(1,0,0),
+        reflection, out _, out _),
+        "Reflected/non-right-handed orientation must be rejected.");
+
+    // COLMAP identity pose, centred pixel, zero distortion: ray must be +Z
+    // and camera centre must be (0,0,0).
+    bool rayOk = Hce600StereoIntersection.TryCreateColmapRay(
+        "center.jpg", 640, 360, 1,0,0,0, 0,0,0,
+        800,800,640,360, 0,0,0,0, out var ray, out var rayError);
+    Require(rayOk, "COLMAP ray creation failed: " + rayError);
+    Require(ray.Origin.Length < 1e-12 &&
+            Math.Abs(ray.Direction.X) < 1e-12 &&
+            Math.Abs(ray.Direction.Y) < 1e-12 &&
+            Math.Abs(ray.Direction.Z - 1) < 1e-12,
+        "COLMAP centre pixel ray convention is incorrect.");
+}
+
+sealed class DisposableRaySet : IDisposable
+{
+    public void Dispose() { }
+}
+
