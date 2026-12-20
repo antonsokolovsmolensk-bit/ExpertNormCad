@@ -895,20 +895,25 @@ static void TestHce600ConfirmedBreaklineQa(string root)
         "10\n100\n20\n200\n30\n10\n" +
         "10\n101\n20\n200\n30\n10.1\n" +
         "10\n102\n20\n201\n30\n10.2\n" +
+        "0\nPOLYLINE\n8\nBRK_CONFIRMED\n70\n1\n" +
+        "0\nVERTEX\n8\nBRK_CONFIRMED\n10\n110\n20\n210\n30\n11\n" +
+        "0\nVERTEX\n8\nBRK_CONFIRMED\n10\n111\n20\n210\n30\n11.5\n" +
+        "0\nVERTEX\n8\nBRK_CONFIRMED\n10\n111\n20\n211\n30\n12\n" +
+        "0\nSEQEND\n8\nBRK_CONFIRMED\n" +
         "0\nLWPOLYLINE\n8\nORDINARY_POLYLINE\n70\n0\n" +
         "10\n0\n20\n0\n10\n1\n20\n1\n" +
         "0\nENDSEC\n0\nEOF\n";
     File.WriteAllText(dxf, content, new System.Text.UTF8Encoding(false));
     byte[] before = File.ReadAllBytes(dxf);
     var result = Hce600BreaklineQaEngine.AuditDxf(dxf, new[] { "BRK_CONFIRMED" }, report);
-    Require(result.Status == "PASS" && result.FeatureCount == 1 && result.Layers.Length == 1,
-        "Only explicitly confirmed breakline layers should be audited.");
-    Require(result.Layers[0].VertexCount == 3 && result.Layers[0].SegmentCount == 2 &&
-            result.Layers[0].ZeroLengthSegments == 0,
-        "Breakline parser must preserve every LWPOLYLINE vertex, including its final vertex.");
+    Require(result.Status == "PASS" && result.FeatureCount == 2 && result.Layers.Length == 1,
+        "Only explicitly confirmed breakline layers should be audited, including legacy POLYLINE.");
+    Require(result.Layers[0].VertexCount == 6 && result.Layers[0].SegmentCount == 5 &&
+            result.Layers[0].ZeroLengthSegments == 0 && result.Layers[0].ClosedFeatures == 1,
+        "Breakline parser must preserve LWPOLYLINE and closed legacy POLYLINE/VERTEX geometry.");
     Require(Math.Abs(result.Layers[0].MinZ - 10.0) < 1e-9 &&
-            Math.Abs(result.Layers[0].MaxZ - 10.2) < 1e-9,
-        "Breakline QA must preserve explicit Z values.");
+            Math.Abs(result.Layers[0].MaxZ - 12.0) < 1e-9,
+        "Breakline QA must preserve explicit Z values from both modern and legacy entities.");
     Require(before.SequenceEqual(File.ReadAllBytes(dxf)),
         "Breakline QA must not modify the source DXF.");
 
