@@ -76,7 +76,7 @@ public static class Hce600MediaAudit
                     {
                         string relative = Path.GetRelativePath(mediaRoot, file);
                         items.Add(new Item(relative, SafeLength(file), SafeHash(file), null, null,
-                            "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", 0, false, "REJECTED/AMBIGUOUS",
+                            "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", 0, false, "REJECTED/AMBIGUOUS",
                             "Не удалось безопасно прочитать файл: " + ex.GetType().Name + ": " + ex.Message));
                     }
                 }
