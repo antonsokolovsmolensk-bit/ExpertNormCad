@@ -252,11 +252,13 @@ namespace ExpertNormCAD.Core
                     for (int i = 0; i < images.Count; i++)
                     {
                         token.ThrowIfCancellationRequested();
-                        string relativeImagePath = Path.GetFileName(images[i]);
+                        // Preserve the image path relative to the task root. COLMAP stores this
+                        // relative name in images.txt and the georeference matcher uses the same key.
+                        // OpenMVS workspace validation is recursive and therefore accepts this nesting.
+                        string relativeImagePath = Path.GetRelativePath(task.Directory, images[i]);
                         string dest = Path.Combine(imageDir, relativeImagePath);
-                        if (File.Exists(dest))
-                            throw new InvalidDataException("В блоке обнаружены совпадающие имена кадров: " + relativeImagePath);
-                        File.Copy(images[i], dest);
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                        if (!File.Exists(dest)) File.Copy(images[i], dest);
                     }
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
                     var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
