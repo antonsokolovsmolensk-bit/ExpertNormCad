@@ -72,7 +72,7 @@ public static class Hce600DenseCloudMergeEngine
             inputFiles = inputPaths.Count,
             format = first.Format,
             vertexProperties = first.VertexProperties,
-            overlapHandling = "Concatenation only. Overlapping block/task points are retained and may be duplicated; no voxel deduplication is claimed.",
+            overlapHandling = "Not spatially deduplicated: concatenation only. Overlapping block/task points are retained and may be duplicated; no voxel deduplication is claimed.",
             coordinateFrame = "Caller must only supply PLYs independently QA-georeferenced into the same BaseId/CorsShiftId local E/N/H context."
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 

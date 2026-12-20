@@ -228,7 +228,7 @@ static void TestHce600DenseCloudMerge(string root)
     string second = Path.Combine(root, "merge-second.ply");
     string header = "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
     File.WriteAllText(first, header + "0 0 1 255 0 0\n1 0 2 0 255 0\n", new System.Text.UTF8Encoding(false));
-    File.WriteAllText(second, header + "2 0 3 0 0 255\n3 0 4 255 255 255\n", new System.Text.UTF8Encoding(false));
+    File.WriteAllText(second, header + "2 1 3 0 0 255\n3 1 4 255 255 255\n", new System.Text.UTF8Encoding(false));
     string mergedPath = Path.Combine(root, "merged-cloud.ply");
     var merged = Hce600DenseCloudMergeEngine.Merge(new[] { first, second }, mergedPath);
     Require(merged.Success && merged.TotalVertices == 4 && File.Exists(merged.MetadataPath),
