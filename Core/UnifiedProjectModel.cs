@@ -267,6 +267,9 @@ namespace ExpertNormCAD.Core
         /// <summary>Видимость конкретного объекта (переключается галочкой файла-источника).</summary>
         public bool IsVisible { get; set; } = true;
 
+        /// <summary>DXF polyline closure flag; retained independently of an explicit repeated first vertex.</summary>
+        public bool IsClosed { get; set; }
+
         public string Material { get; set; } = string.Empty;
         public string HandleId { get; set; } = string.Empty;
         /// <summary>Внешний код объекта из импортированной ГИС/САПР; не подменяет Material.</summary>
