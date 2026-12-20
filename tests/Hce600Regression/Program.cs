@@ -42,12 +42,12 @@ static void TestHce600GroundPointDiscovery(string root)
     string task = Path.Combine(root, "ground-point-discovery");
     Directory.CreateDirectory(task);
     File.WriteAllText(Path.Combine(task, "survey_points.csv"),
-        "PointID,Easting,Northing,Elevation,Code\\n" +
-        "G-01,140001.25,357001.50,82.375,GROUND\\n" +
-        "C-01,140002.25,357002.50,82.475,CHECK\\n" +
-        "U-01,140003.25,357003.50,82.575,OTHER\\n");
+        "PointID,Easting,Northing,Elevation,Code\n" +
+        "G-01,140001.25,357001.50,82.375,GROUND\n" +
+        "C-01,140002.25,357002.50,82.475,CHECK\n" +
+        "U-01,140003.25,357003.50,82.575,OTHER\n");
     File.WriteAllText(Path.Combine(task, "posFile_NE.txt"),
-        "ImgName,Easting,Northing,Elevation\\nframe.jpg,140000,357000,82\\n");
+        "ImgName,Easting,Northing,Elevation\nframe.jpg,140000,357000,82\n");
     var result = Hce600GroundPointDiscovery.Scan(task);
     Require(result.Files.Count == 1, "Only a candidate survey-point sidecar should be discovered; image pose sidecars must be excluded.");
     var points = result.Files[0];
