@@ -31,6 +31,7 @@ try
     TestHce600DsmSurface(root);
     TestHce600SurfaceRasterQa(root);
     TestHce600ConfirmedBreaklineQa(root);
+    TestLegacyDxfPolylineVertex(root);
     TestHce600MeshTopologyQa(root);
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
@@ -49,6 +50,50 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestLegacyDxfPolylineVertex(string root)
+{
+    string path = Path.Combine(root, "legacy-polyline-vertex.dxf");
+    string dxf =
+        "0\nSECTION\n2\nENTITIES\n" +
+        // Closed 3D legacy POLYLINE: three VERTEX records, with a non-zero Z on each.
+        "0\nPOLYLINE\n8\nOLD_3D_CLOSED\n70\n9\n10\n0\n20\n0\n30\n0\n" +
+        "0\nVERTEX\n8\nOLD_3D_CLOSED\n70\n32\n10\n10\n20\n20\n30\n1.25\n" +
+        "0\nVERTEX\n8\nOLD_3D_CLOSED\n70\n32\n10\n11\n20\n20\n30\n2.5\n" +
+        "0\nVERTEX\n8\nOLD_3D_CLOSED\n70\n32\n10\n11\n20\n21\n30\n3.75\n" +
+        "0\nSEQEND\n8\nOLD_3D_CLOSED\n" +
+        // Open 2D legacy POLYLINE: absent Z must remain marked as implicit.
+        "0\nPOLYLINE\n8\nOLD_2D_OPEN\n70\n0\n10\n0\n20\n0\n" +
+        "0\nVERTEX\n8\nOLD_2D_OPEN\n70\n0\n10\n1\n20\n2\n" +
+        "0\nVERTEX\n8\nOLD_2D_OPEN\n70\n0\n10\n3\n20\n4\n" +
+        "0\nSEQEND\n8\nOLD_2D_OPEN\n" +
+        "0\nENDSEC\n0\nEOF\n";
+    File.WriteAllText(path, dxf, new System.Text.UTF8Encoding(false));
+    byte[] before = File.ReadAllBytes(path);
+    var project = new UnifiedProjectModel();
+    int count = ExpertNormCAD.Engines.FastDxfReader.Read(
+        path, project,
+        layer => ("CAD", false),
+        _ => "Не определён");
+    Require(count == 2 && project.CadEntities.Count == 2,
+        "Legacy POLYLINE/VERTEX entities were not imported as two independent features.");
+    var closed = project.CadEntities[0];
+    Require(closed.IsClosed && closed.Points.Count == 4 &&
+            closed.Points[0] == closed.Points[^1],
+        "Closed legacy POLYLINE must retain its closure flag and closing segment.");
+    Require(closed.PointZ.Count == 4 &&
+            Math.Abs(closed.PointZ[0] - 1.25) < 1e-9 &&
+            Math.Abs(closed.PointZ[1] - 2.5) < 1e-9 &&
+            Math.Abs(closed.PointZ[2] - 3.75) < 1e-9 &&
+            closed.PointZIsExplicit.Take(3).All(x => x),
+        "Legacy 3D VERTEX Z values or explicit-Z markers were not preserved.");
+    var open = project.CadEntities[1];
+    Require(!open.IsClosed && open.Points.Count == 2 &&
+            open.PointZ.Count == 2 && open.PointZIsExplicit.All(x => !x),
+        "Open legacy 2D POLYLINE must remain open and retain missing-Z markers.");
+    Require(before.SequenceEqual(File.ReadAllBytes(path)),
+        "Legacy DXF import must not modify its source file.");
 }
 
 static void TestHce600GroundPointDiscovery(string root)
