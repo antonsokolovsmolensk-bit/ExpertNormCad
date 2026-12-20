@@ -251,7 +251,7 @@ public static class Hce600InterTaskGraphPipeline
         var taskIdsOnly = taskIds.Values.OrderBy(x => x, StringComparer.Ordinal).ToArray();
         var graph = Hce600TaskLinkGraph.Resolve(taskIdsOnly, evidence,
             minimumInliers: 30, minimumInlierRatio: 0.25,
-            maximumMedianReprojectionErrorPx: 2.0);
+            maximumMedianGeometricResidualPx: 2.0);
 
         string edgesCsv = Path.Combine(workspace, "HCE600_INTER_TASK_VERIFIED_EDGES.csv");
         WriteEdgesCsv(edgesCsv, graph.Edges, accumulators);
@@ -280,7 +280,7 @@ public static class Hce600InterTaskGraphPipeline
             taskFeatureStatus,
             coordinateEvidenceIsCandidateOnly = true,
             geometricVerification = "COLMAP matches_importer --match_type pairs; COLMAP two-view geometric verification (RANSAC)",
-            medianResidualMetric = "Sampson error from COLMAP fundamental matrix and verified inlier keypoint coordinates; px",
+            medianResidualMetric = "median of per-image-pair Sampson epipolar residuals from COLMAP fundamental matrix and verified inlier keypoints; px (not a bundle-adjustment reprojection residual)",
             thresholds = new { minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonErrorPx = 2.0 },
             sourceImagesModified = false,
             commonDatabase = commonDb,
@@ -531,7 +531,7 @@ public static class Hce600InterTaskGraphPipeline
         IReadOnlyList<Hce600TaskLinkGraph.EdgeDecision> edges, IReadOnlyList<EdgeAccumulator> accumulators)
     {
         var byKey = accumulators.ToDictionary(x => x.TaskA + "\0" + x.TaskB, StringComparer.Ordinal);
-        var csv = new StringBuilder("TaskA,TaskB,Accepted,Reason,CandidateMatches,VerifiedInliers,InlierRatio,VerifiedImagePairs,MedianSampsonError_px,EvidenceSource\n");
+        var csv = new StringBuilder("TaskA,TaskB,Accepted,Reason,CandidateMatches,VerifiedInliers,InlierRatio,VerifiedImagePairs,MedianSampsonEpipolarResidual_px,EvidenceSource\n");
         foreach (var e in edges)
         {
             byKey.TryGetValue(e.Evidence.TaskA + "\0" + e.Evidence.TaskB, out var a);
@@ -542,7 +542,7 @@ public static class Hce600InterTaskGraphPipeline
                 e.Evidence.VerifiedInliers.ToString(CultureInfo.InvariantCulture),
                 e.Evidence.InlierRatio.ToString("R", CultureInfo.InvariantCulture),
                 (a?.VerifiedImagePairs ?? 0).ToString(CultureInfo.InvariantCulture),
-                double.IsFinite(e.Evidence.MedianReprojectionErrorPx)
+                double.IsFinite(e.Evidence.MedianGeometricResidualPx)
                     ? e.Evidence.MedianReprojectionErrorPx.ToString("R", CultureInfo.InvariantCulture) : "",
                 Q(e.Evidence.EvidenceSource)
             }));
