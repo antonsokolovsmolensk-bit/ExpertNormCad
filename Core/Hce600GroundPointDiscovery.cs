@@ -110,7 +110,7 @@ public static class Hce600GroundPointDiscovery
 
     private static char DetectDelimiter(string header)
     {
-        char[] candidates = { '\\t', ';', ',', '|' };
+        char[] candidates = { '\t', ';', ',', '|' };
         return candidates.Select(c => (c, Count: header.Count(x => x == c)))
             .OrderByDescending(x => x.Count).First().Count > 0
             ? candidates.Select(c => (c, Count: header.Count(x => x == c))).OrderByDescending(x => x.Count).First().c
