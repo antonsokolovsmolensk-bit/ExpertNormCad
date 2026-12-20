@@ -68,7 +68,7 @@ public static class Hce600ColmapPosePriors
             foreach (string source in sourceImages)
             {
                 string name = Path.GetFileName(source);
-                string colmapName = Path.GetRelativePath(taskDirectory, source).Replace('\\\\', '/');
+                string colmapName = Path.GetRelativePath(taskDirectory, source).Replace('\\', '/');
                 poseGroups.TryGetValue(name, out var pose);
                 if (sourceNameCounts[name] != 1 || pose is null)
                 {
