@@ -59,8 +59,10 @@ namespace ExpertNormCAD.Engines
                     return Fail("Не найден COLMAP dense workspace.", scenePath, densePlyPath, logDirectory);
 
                 string imagesDirectory = Path.Combine(colmapDenseWorkspace, "images");
-                if (!Directory.Exists(imagesDirectory) || !Directory.EnumerateFiles(imagesDirectory).Any())
-                    return Fail("В COLMAP workspace отсутствуют undistorted images.", scenePath, densePlyPath, logDirectory);
+                int undistortedImageCount = CountUndistortedImages(colmapDenseWorkspace);
+                if (undistortedImageCount == 0)
+                    return Fail("В COLMAP workspace отсутствуют undistorted images (проверены все вложенные каталоги images).",
+                        scenePath, densePlyPath, logDirectory);
 
                 string interfaceExe = Path.Combine(openMvsBinDirectory, "InterfaceCOLMAP.exe");
                 string densifyExe = Path.Combine(openMvsBinDirectory, "DensifyPointCloud.exe");
@@ -190,6 +192,20 @@ namespace ExpertNormCAD.Engines
             {
                 return (false, ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Counts actual image files recursively. COLMAP preserves relative image subfolders
+        /// in image_undistorter output, so checking only the top-level images directory is incorrect.
+        /// </summary>
+        public static int CountUndistortedImages(string colmapDenseWorkspace)
+        {
+            if (string.IsNullOrWhiteSpace(colmapDenseWorkspace)) return 0;
+            string imagesDirectory = Path.Combine(colmapDenseWorkspace, "images");
+            if (!Directory.Exists(imagesDirectory)) return 0;
+            string[] extensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" };
+            return Directory.EnumerateFiles(imagesDirectory, "*", SearchOption.AllDirectories)
+                .Count(path => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
         }
 
         private static bool TryReadPlyHeader(
