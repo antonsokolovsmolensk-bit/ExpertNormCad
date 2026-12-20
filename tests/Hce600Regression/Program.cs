@@ -797,8 +797,8 @@ static void TestHce600SurfaceRasterQa(string root)
 {
     string source = Path.Combine(root, "qa-surface.asc");
     File.WriteAllText(source,
-        "ncols 3\\nnrows 3\\nxllcorner 100\\nyllcorner 200\\ncellsize 0.5\\nNODATA_value -9999\\n" +
-        "4 5 -9999\\n-9999 -9999 -9999\\n6 -9999 7\\n",
+        "ncols 3\nnrows 3\nxllcorner 100\nyllcorner 200\ncellsize 0.5\nNODATA_value -9999\n" +
+        "4 5 -9999\n-9999 -9999 -9999\n6 -9999 7\n",
         new System.Text.UTF8Encoding(false));
     byte[] before = File.ReadAllBytes(source);
 
@@ -830,8 +830,8 @@ static void TestHce600SurfaceRasterQa(string root)
 
     string empty = Path.Combine(root, "qa-empty.asc");
     File.WriteAllText(empty,
-        "ncols 2\\nnrows 2\\nxllcorner 0\\nyllcorner 0\\ncellsize 1\\nNODATA_value -9999\\n" +
-        "-9999 -9999\\n-9999 -9999\\n",
+        "ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\nNODATA_value -9999\n" +
+        "-9999 -9999\n-9999 -9999\n",
         new System.Text.UTF8Encoding(false));
     var failed = Hce600SurfaceRasterQaEngine.Audit(empty, "DSM", Path.Combine(root, "qa-empty.json"));
     Require(failed.Status == "FAIL" && failed.StructuralStatus == "FAIL" && failed.ValidCells == 0,
