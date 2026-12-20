@@ -6557,3 +6557,12 @@ HCE600 должен выдавать не просто одну визуальн
 - Это НЕ сертифицированный bare-earth DTM. PMF может принять большую плоскую крышу за землю, а поверхность под зданиями/деревьями отсутствует в фотограмметрических наблюдениях. Метаданные и отчёт явно называют продукт GroundCandidate и требуют QA.
 - Добавлена synthetic regression с плоской землёй и приподнятой крышей: ground cells должны сохраниться, roof center — остаться NoData. Также исправлена case-insensitive проверка metadata PLY merge.
 - DSM/DTM шаг выражается в coordinate units; не утверждать метры или вертикальный datum без подтверждения локальной системы.
+
+
+## 2026-12-20 — Автоматическое подключение раннего DSM к пространственной сцене
+
+- После готовности геопривязанного `DSM_ENH_local.asc` HCE600 progress event передаёт полный путь. `FieldProcessingWindow` автоматически регистрирует DSM в `UnifiedProjectModel.SpatialScene` через существующий `SpatialGeometryProductAttachmentEngine`.
+- Продукт регистрируется как `RasterSurfaceOrOrthophoto`, статус Preview, `IsIncluded=false`; CRS и vertical datum намеренно остаются незаполненными до проверки. Это не включает слой в аудит автоматически и не меняет исходные данные.
+- Добавлен `.asc` в ручной фильтр подключения пространственных продуктов. DTM GroundCandidate не подключается автоматически, чтобы предварительная классификация не попала в рабочую сцену без проверки.
+- После глобальной OpenMVS плотной реконструкции также создаётся global DTM GroundCandidate, если E/N/H геопривязка прошла QA. При совместимых ImageTask их candidate DTM объединяется.
+- Build 2196 / workflow run `50599448543`, commit `5557a55ecf34c39315962b0df5f15bfd91b93e81`: Release build и обе регрессии успешны; OpenMVS CPU и COLMAP 4.1.1 CPU smoke-tests успешны. Artifact `ExpertNormCAD-win-x64-2196`, ID `17355570135`, size `125624349` bytes, digest `sha256:ffc8740ebec7bfc001e19a4b0d8263e4911b0ed1d4f73505976d9522235f4890`. Updater control prerelease tag `control-50599448543`; stable release не создавался.

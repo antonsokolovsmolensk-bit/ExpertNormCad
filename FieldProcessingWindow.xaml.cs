@@ -52,6 +52,67 @@ namespace ExpertNormCAD
             _projectUpdated?.Invoke();
         }
 
+        private void TryAutoAttachHce600Dsm(string progressMessage)
+        {
+            const string prefix = "ПОВЕРХНОСТЬ ГОТОВА:";
+            if (_project == null || string.IsNullOrWhiteSpace(_selectedRoot) ||
+                !Directory.Exists(_selectedRoot) ||
+                !progressMessage.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            string payload = progressMessage.Substring(prefix.Length).Trim();
+            int separator = payload.IndexOf(';');
+            string path = (separator >= 0 ? payload[..separator] : payload).Trim().Trim('"');
+            if (!Path.IsPathRooted(path) || !File.Exists(path) ||
+                !Path.GetFileName(path).Contains("DSM_ENH_local", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetExtension(path), ".asc", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            try
+            {
+                _project.SpatialScene ??= new SpatialReconstructionScene();
+                string root = Path.GetFullPath(_selectedRoot);
+                string sourceId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant()))).Substring(0, 32);
+                var source = _project.SpatialScene.Sources.FirstOrDefault(x => x.Id == sourceId);
+                if (source == null)
+                {
+                    string setName = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    source = new SpatialSourceRecord
+                    {
+                        Id = sourceId,
+                        SourceKind = "LandStarProject",
+                        DisplayName = setName,
+                        OriginalPath = root,
+                        ImportAdapter = "HCE600Photogrammetry",
+                        ImportStatus = "Discovered",
+                        IsIncluded = false,
+                        Notes = "HCE600 source registered read-only; source photos and sidecars are not modified."
+                    };
+                    _project.SpatialScene.Sources.Add(source);
+                }
+
+                string taskName = Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty);
+                var attached = SpatialGeometryProductAttachmentEngine.Attach(
+                    _project, path, "HCE600 DSM — " + taskName, "RasterSurfaceOrOrthophoto",
+                    new[] { source.Id }, string.Empty, string.Empty,
+                    notes: "Automatically attached as a disabled Preview. DSM is the observed upper surface; local coordinate system and vertical datum are not assigned until verified.");
+                if (attached.Added)
+                {
+                    RefreshSpatialProducts();
+                    _projectUpdated?.Invoke();
+                    if (TxtSpatialProductStatus != null)
+                        TxtSpatialProductStatus.Text = $"DSM автоматически подключён как Preview (выключен): {attached.Product.DisplayName}. Проверьте систему координат и включите слой только после проверки.";
+                }
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.LogError("HCE600 / auto attach DSM",
+                    "Не удалось автоматически зарегистрировать DSM в пространственной сцене проекта.", ex,
+                    new Dictionary<string, string> { ["DSM"] = path });
+            }
+        }
+
         private void BtnAttachSpatialProduct_Click(object sender, RoutedEventArgs e)
         {
             if (_project == null)
@@ -70,7 +131,7 @@ namespace ExpertNormCAD
             var dlg = new OpenFileDialog
             {
                 Title = "Выберите уже построенный пространственный продукт",
-                Filter = "Пространственные продукты|*.ply;*.las;*.laz;*.pcd;*.xyz;*.e57;*.obj;*.tif;*.tiff|Облака точек|*.ply;*.las;*.laz;*.pcd;*.xyz;*.e57|Сетка / поверхность|*.obj;*.tif;*.tiff|Все файлы|*.*",
+                Filter = "Пространственные продукты|*.ply;*.las;*.laz;*.pcd;*.xyz;*.e57;*.obj;*.tif;*.tiff;*.asc|Облака точек|*.ply;*.las;*.laz;*.pcd;*.xyz;*.e57|Сетка / поверхность|*.obj;*.tif;*.tiff;*.asc|Все файлы|*.*",
                 CheckFileExists = true,
                 Multiselect = false
             };
@@ -84,7 +145,7 @@ namespace ExpertNormCAD
             {
                 ".ply" or ".las" or ".laz" or ".pcd" or ".xyz" or ".e57" => "PointCloud",
                 ".obj" => "Mesh",
-                ".tif" or ".tiff" => "RasterSurfaceOrOrthophoto",
+                ".tif" or ".tiff" or ".asc" => "RasterSurfaceOrOrthophoto",
                 _ => "SpatialFile"
             };
 
@@ -659,6 +720,7 @@ namespace ExpertNormCAD
                         return;
                     }
                     UpdateHce600Progress(message);
+                    TryAutoAttachHce600Dsm(message);
                     TxtScanStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();

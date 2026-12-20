@@ -380,8 +380,8 @@ namespace ExpertNormCAD.Core
                                 ["Blocks"] = taskGeoreferencedDsmRasters.Count.ToString(CultureInfo.InvariantCulture),
                                 ["Cells"] = mosaic.OccupiedCells.ToString(CultureInfo.InvariantCulture),
                                 ["CellSize"] = mosaic.CellSize.ToString("R", CultureInfo.InvariantCulture) });
-                        progress?.Report("ПОВЕРХНОСТЬ ГОТОВА: " + Path.GetRelativePath(outputRoot, mosaic.RasterPath) +
-                            "; дальнейшие задачи и увязка продолжаются в фоновом режиме.");
+                        progress?.Report("ПОВЕРХНОСТЬ ГОТОВА: " + mosaic.RasterPath +
+                            "; DSM зарегистрирован в проекте как отключённый Preview; дальнейшие задачи и увязка продолжаются в фоновом режиме.");
                     }
                     catch (Exception ex)
                     {
@@ -486,6 +486,8 @@ namespace ExpertNormCAD.Core
                             Path.Combine(unifiedDirectory, "Unified_DSM_ENH_local.asc"),
                             message => progress?.Report(message));
                         report.Add("  Unified DSM: " + surface.Message + " " + surface.RasterPath);
+                        progress?.Report("ПОВЕРХНОСТЬ ГОТОВА: " + surface.RasterPath +
+                            "; общая поверхность совместимых ImageTask готова.");
                     }
                     if (dtmInputs.Count >= 2)
                     {
@@ -622,6 +624,22 @@ namespace ExpertNormCAD.Core
                 report.Add($"  GLOBAL GEOREFERENCE: {(georeference.Success ? georeference.Message : "не подтверждена; итоговый PLY оставлен в системе COLMAP: " + georeference.Message)}");
                 report.Add($"  GLOBAL DENSE PLY: {finalPly}");
                 report.Add($"  GLOBAL DSM: {surface.Message} Файл: {surface.RasterPath}");
+                progress?.Report("ПОВЕРХНОСТЬ ГОТОВА: " + surface.RasterPath +
+                    "; глобальный DSM готов и будет зарегистрирован в проекте как отключённый Preview.");
+                if (georeference.Success)
+                {
+                    try
+                    {
+                        string globalDtmPath = Path.Combine(resultDirectory, "DTM_GROUND_CANDIDATE_ENH_local_GLOBAL.asc");
+                        var globalDtm = Hce600SurfaceProductEngine.BuildDtmGroundCandidateFromPly(finalPly, globalDtmPath, 0.5,
+                            message => progress?.Report($"DTM candidate / {task.Name}: {message}"));
+                        report.Add("  GLOBAL DTM GROUND CANDIDATE: " + globalDtm.Message + " Файл: " + globalDtm.RasterPath);
+                    }
+                    catch (Exception dtmError)
+                    {
+                        report.Add("  GLOBAL DTM GROUND CANDIDATE WARNING: " + dtmError.Message);
+                    }
+                }
                 SessionBlackBoxLogger.Log("HCE600 / global dense", "Завершена фоновая плотная реконструкция объединённой sparse-модели ImageTask.",
                     new Dictionary<string, string> { ["Task"] = task.Name, ["RegisteredSparseBlocks"] = "2+",
                         ["Georeferenced"] = georeference.Success.ToString(), ["DensePly"] = finalPly,
