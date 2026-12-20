@@ -60,7 +60,7 @@ namespace ExpertNormCAD.Core
             // Media is inventoried independently before any ImageTask processing.
             // This audit is read-only and never authorizes reconstruction inclusion.
             string mediaRoot = Path.Combine(fullRoot, "Media");
-            string mediaAuditDirectory = Path.Combine(resultsRoot, "_MEDIA_AUDIT");
+            string mediaAuditDirectory = Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH", "media-audit");
             var mediaAudit = Hce600MediaAudit.Run(mediaRoot, mediaAuditDirectory);
             string mediaFeatureSummary = "извлечение не запускалось: нет пригодных кадров с масками.";
             try
@@ -538,7 +538,33 @@ namespace ExpertNormCAD.Core
                     var context = ReadTaskCoordinateContext(t.Directory);
                     return new Hce600InterTaskGraphPipeline.TaskInput(
                         t.Name, t.Directory, t.Images, context.BaseId, context.CoordinateShiftId);
-                }).ToArray();
+                }).ToList();
+                string mediaMaskRoot = Path.Combine(mediaAuditDirectory, "MASKS");
+                var mediaFrames = mediaAudit.Items
+                    .Where(item => !string.IsNullOrWhiteSpace(item.MaskRelativePath) &&
+                        File.Exists(Path.Combine(mediaAuditDirectory, item.MaskRelativePath)))
+                    .Select(item => Path.Combine(mediaRoot, item.RelativePath))
+                    .Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (mediaFrames.Length > 0)
+                {
+                    graphInputs.Add(new Hce600InterTaskGraphPipeline.TaskInput(
+                        "MEDIA", mediaRoot, mediaFrames, "", "", IsMedia: true,
+                        MaskDirectory: mediaMaskRoot));
+                    foreach (var item in mediaAudit.Items.Where(item => mediaFrames.Contains(
+                        Path.Combine(mediaRoot, item.RelativePath), StringComparer.OrdinalIgnoreCase)))
+                    {
+                        string latitudeRaw = !string.IsNullOrWhiteSpace(item.GpsLatitude)
+                            ? item.GpsLatitude : item.XmpGpsLatitude;
+                        string longitudeRaw = !string.IsNullOrWhiteSpace(item.GpsLongitude)
+                            ? item.GpsLongitude : item.XmpGpsLongitude;
+                        string latitudeRef = item.GpsLatitudeRef;
+                        string longitudeRef = item.GpsLongitudeRef;
+                        if (TryParseMediaGps(latitudeRaw, latitudeRef, false, out double latitude) &&
+                            TryParseMediaGps(longitudeRaw, longitudeRef, true, out double longitude))
+                            interTaskGraphPositions.Add(new Hce600TaskPairCandidateBuilder.ImagePosition(
+                                "MEDIA", item.RelativePath, latitude, longitude, null, null, "", ""));
+                    }
+                }
                 var graphRun = await Hce600InterTaskGraphPipeline.RunAsync(colmap, resultsRoot,
                     graphInputs, interTaskGraphPositions, maxFeatures, threads, token, progress);
                 report.Add($"INTER-TASK GRAPH: {graphRun.Status}; {graphRun.Message}");
@@ -1480,6 +1506,41 @@ namespace ExpertNormCAD.Core
                 "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
             };
         }
+
+    private static bool TryParseMediaGps(string raw, string reference, bool longitude, out double value)
+    {
+        value = double.NaN;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var tokens = raw.Split(new[] { '/', ',', ';', ' ', '\\t' },
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var numbers = new List<double>();
+        foreach (string token in tokens)
+        {
+            if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) &&
+                double.IsFinite(n)) numbers.Add(n);
+        }
+        if (numbers.Count == 0) return false;
+        double degrees;
+        if (numbers.Count >= 6)
+        {
+            double d = numbers[1] == 0 ? double.NaN : numbers[0] / numbers[1];
+            double m = numbers[3] == 0 ? double.NaN : numbers[2] / numbers[3];
+            double sec = numbers[5] == 0 ? double.NaN : numbers[4] / numbers[5];
+            degrees = d + m / 60.0 + sec / 3600.0;
+        }
+        else if (numbers.Count >= 3)
+            degrees = Math.Abs(numbers[0]) + numbers[1] / 60.0 + numbers[2] / 3600.0;
+        else if (numbers.Count == 2)
+            degrees = Math.Abs(numbers[0]) + numbers[1] / 60.0;
+        else degrees = numbers[0];
+        string hemisphere = (reference ?? "").Trim().ToUpperInvariant();
+        if (hemisphere is "S" or "W") degrees = -Math.Abs(degrees);
+        else if (hemisphere is "N" or "E") degrees = Math.Abs(degrees);
+        double limit = longitude ? 180 : 90;
+        if (!double.IsFinite(degrees) || Math.Abs(degrees) > limit) return false;
+        value = degrees;
+        return true;
+    }
 
     private static List<Hce600TaskPairCandidateBuilder.ImagePosition> BuildTaskGraphPositions(
         TaskImages task, string poseIndexCsv, string localIndexCsv)
