@@ -35,14 +35,22 @@ namespace ExpertNormCAD.Engines
             var cpuWatch = Stopwatch.StartNew();
             TimeSpan lastCpu = TimeSpan.Zero;
             DateTime startedUtc = DateTime.UtcNow;
+            string sessionLogDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs", "PhotogrammetryProcesses");
+            Directory.CreateDirectory(sessionLogDirectory);
+            string sessionLogPath = Path.Combine(sessionLogDirectory,
+                $"{DateTime.Now:yyyyMMdd_HHmmss_fff}_{SafeName(engine)}_{SafeName(stage)}_{Guid.NewGuid():N}.log");
             using var writer = new StreamWriter(new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(true));
+            using var sessionWriter = new StreamWriter(new FileStream(sessionLogPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(true));
             void WriteLine(string stream, string? value)
             {
                 if (value == null) return;
                 lock (sync)
                 {
-                    writer.WriteLine($"[{DateTime.Now:O}] [{stream}] {value}");
+                    string line = $"[{DateTime.Now:O}] [{stream}] {value}";
+                    writer.WriteLine(line);
+                    sessionWriter.WriteLine(line);
                     writer.Flush();
+                    sessionWriter.Flush();
                     if (tail.Count >= 40) tail.Dequeue();
                     tail.Enqueue("[" + stream + "] " + value);
                     if (stream == "stdout") stdoutLines++; else stderrLines++;
@@ -53,14 +61,23 @@ namespace ExpertNormCAD.Engines
             process.OutputDataReceived += (_, e) => WriteLine("stdout", e.Data);
             process.ErrorDataReceived += (_, e) => WriteLine("stderr", e.Data);
             writer.WriteLine("# ExpertNormCAD external process diagnostics");
+            sessionWriter.WriteLine("# ExpertNormCAD external process diagnostics");
             writer.WriteLine("Engine=" + engine);
+            sessionWriter.WriteLine("Engine=" + engine);
             writer.WriteLine("Stage=" + stage);
+            sessionWriter.WriteLine("Stage=" + stage);
             writer.WriteLine("Context=" + context);
+            sessionWriter.WriteLine("Context=" + context);
             writer.WriteLine("Command=" + command);
+            sessionWriter.WriteLine("Command=" + command);
             writer.WriteLine("WorkingDirectory=" + startInfo.WorkingDirectory);
+            sessionWriter.WriteLine("WorkingDirectory=" + startInfo.WorkingDirectory);
             writer.WriteLine("StartedLocal=" + DateTimeOffset.Now.ToString("O"));
+            sessionWriter.WriteLine("StartedLocal=" + DateTimeOffset.Now.ToString("O"));
             writer.WriteLine("LogicalProcessors=" + Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture));
+            sessionWriter.WriteLine("LogicalProcessors=" + Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture));
             writer.Flush();
+            sessionWriter.Flush();
             SessionBlackBoxLogger.Log("Фотограмметрия / запуск процесса",
                 $"{engine}/{stage}: подготовка запуска.",
                 new Dictionary<string, string> {
@@ -146,12 +163,15 @@ namespace ExpertNormCAD.Engines
                 int exitCode = process.ExitCode;
                 string outputTail;
                 lock (sync) outputTail = string.Join(" | ", tail);
-                writer.WriteLine("FinishedLocal=" + DateTimeOffset.Now.ToString("O"));
-                writer.WriteLine("DurationMs=" + stopwatch.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture));
-                writer.WriteLine("ExitCode=" + exitCode.ToString(CultureInfo.InvariantCulture));
-                writer.WriteLine("StdoutLines=" + stdoutLines.ToString(CultureInfo.InvariantCulture));
-                writer.WriteLine("StderrLines=" + stderrLines.ToString(CultureInfo.InvariantCulture));
+                foreach (string footer in new[] {
+                    "FinishedLocal=" + DateTimeOffset.Now.ToString("O"),
+                    "DurationMs=" + stopwatch.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture),
+                    "ExitCode=" + exitCode.ToString(CultureInfo.InvariantCulture),
+                    "StdoutLines=" + stdoutLines.ToString(CultureInfo.InvariantCulture),
+                    "StderrLines=" + stderrLines.ToString(CultureInfo.InvariantCulture)
+                }) { writer.WriteLine(footer); sessionWriter.WriteLine(footer); }
                 writer.Flush();
+                sessionWriter.Flush();
                 var logInfo = new FileInfo(logPath);
                 SessionBlackBoxLogger.Log(exitCode == 0 ? "Фотограмметрия / завершение процесса" : "Фотограмметрия / ошибка процесса",
                     $"{engine}/{stage}: процесс завершён.",
@@ -197,7 +217,7 @@ namespace ExpertNormCAD.Engines
             try { return process.PriorityClass.ToString(); } catch { return "unknown"; }
         }
 
-        private static string QuoteArgument(string value)
+        private static string SafeName(string value)\n        {\n            foreach (char invalid in Path.GetInvalidFileNameChars()) value = value.Replace(invalid, '_');\n            return string.IsNullOrWhiteSpace(value) ? "process" : value;\n        }\n\n        private static string QuoteArgument(string value)
             => value.Any(char.IsWhiteSpace) ? "\"" + value.Replace("\"", "\\\"") + "\"" : value;
     }
 }
