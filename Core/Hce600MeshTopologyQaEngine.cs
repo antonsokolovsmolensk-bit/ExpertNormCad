@@ -78,7 +78,7 @@ public static class Hce600MeshTopologyQaEngine
         Element? faceElement = elements.FirstOrDefault(e => e.Name == "face");
         if (faceElement == null || faceElement.Count == 0)
             return WriteResult("NOT_AVAILABLE", source, report, format, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0, textures.Count, CountTextures(source, textures), double.NaN, double.NaN, double.NaN,
+                0, 0, textures.Count, CountTextures(source, textures), double.NaN, double.NaN, double.NaN,
                 double.NaN, double.NaN, double.NaN, new[] { "PLY не содержит face element: это облако точек, а не 3D mesh." });
         if (vertexElement == null) throw new InvalidDataException("Face element exists without vertex element.");
         if (vertexElement.Count > MaximumVertices || faceElement.Count > MaximumFaces)
