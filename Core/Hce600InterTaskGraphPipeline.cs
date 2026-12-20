@@ -31,8 +31,8 @@ public static class Hce600InterTaskGraphPipeline
     private sealed record PairGeometry(string TaskA, string TaskB, string ImageA, string ImageB,
         int CandidateMatches, int VerifiedInliers, double? MedianSampsonErrorPx, int Config);
     private sealed record MediaSpatialQaItem(string Image, string VirtualImage, string Status,
-        int CandidatePairs, int DescriptorMatchedPairs, int RansacRejectedPairs,
-        int VerifiedImagePairs, int DistinctImageTaskFrames, int VerifiedInliers,
+        int CandidatePairs, int DescriptorMatchedPairs, int PairsWithoutDescriptorMatches,
+        int RansacRejectedPairs, int VerifiedImagePairs, int DistinctImageTaskFrames, int VerifiedInliers,
         double InlierRatio, double? MedianSampsonResidualPx, string Reason);
     public sealed record MediaCameraIsolationResult(int MediaImages, int DistinctMediaCameraIds,
         int ImageTaskImages, int SharedCameraIds, bool Isolated);
@@ -620,7 +620,7 @@ public static class Hce600InterTaskGraphPipeline
             else if (candidateCount == 0)
                 reason = "No spatial candidate; metadata alone is not spatial proof.";
             else if (descriptorMatchedPairs == 0)
-                reason = $"No descriptor matches for {candidateCount} candidate pairs; frame remains METADATA_ONLY evidence-wise and is not spatially admitted.";
+                reason = $"No descriptor matches for {candidateCount} spatial candidate pairs; frame is REJECTED from spatial admission (metadata only is not proof).";
             else if (related.Length == 0)
                 reason = $"RANSAC rejected all {ransacRejectedPairs} descriptor-matched pairs or they failed the configured minimum inliers/ratio; max_error={profile.RansacMaxErrorPx:0.##} px, min_inliers={profile.RansacMinNumInliers}, min_ratio={profile.RansacMinInlierRatio:0.###}.";
             else if (residuals.Length != related.Length)
@@ -628,7 +628,8 @@ public static class Hce600InterTaskGraphPipeline
             else
                 reason = $"Geometric support is partial: verified_pairs={related.Length}/{profile.MinimumVerifiedImagePairs}, distinct_ImageTask_frames={distinctTaskFrames}/{profile.MinimumDistinctImageTaskFrames}, inliers={inliers}/{profile.MinimumVerifiedInliers}, ratio={ratio:0.###}/{profile.MinimumInlierRatio:0.###}, median_Sampson={median:0.###}/{profile.MaximumMedianSampsonResidualPx:0.###} px.";
             rows.Add(new MediaSpatialQaItem(relative, virtualName, state, candidateCount,
-                descriptorMatchedPairs, ransacRejectedPairs, related.Length, distinctTaskFrames,
+                descriptorMatchedPairs, pairsWithoutDescriptorMatches, ransacRejectedPairs,
+                related.Length, distinctTaskFrames,
                 inliers, ratio, double.IsFinite(median) ? median : (double?)null, reason));
         }
         return rows;
@@ -637,11 +638,12 @@ public static class Hce600InterTaskGraphPipeline
     private static void WriteMediaSpatialQa(string workspace,
         IReadOnlyList<MediaSpatialQaItem> items, MediaGeometryProfile profile)
     {
-        var csv = new StringBuilder("Image,VirtualImage,Status,CandidatePairs,DescriptorMatchedPairs,RansacRejectedPairs,VerifiedImagePairs,DistinctImageTaskFrames,VerifiedInliers,InlierRatio,MedianSampsonResidual_px,Reason\\n");
+        var csv = new StringBuilder("Image,VirtualImage,Status,CandidatePairs,DescriptorMatchedPairs,PairsWithoutDescriptorMatches,RansacRejectedPairs,VerifiedImagePairs,DistinctImageTaskFrames,VerifiedInliers,InlierRatio,MedianSampsonResidual_px,Reason\\n");
         foreach (var item in items)
             csv.AppendLine(string.Join(",", new[] { Q(item.Image), Q(item.VirtualImage), Q(item.Status),
                 item.CandidatePairs.ToString(CultureInfo.InvariantCulture),
                 item.DescriptorMatchedPairs.ToString(CultureInfo.InvariantCulture),
+                item.PairsWithoutDescriptorMatches.ToString(CultureInfo.InvariantCulture),
                 item.RansacRejectedPairs.ToString(CultureInfo.InvariantCulture),
                 item.VerifiedImagePairs.ToString(CultureInfo.InvariantCulture),
                 item.DistinctImageTaskFrames.ToString(CultureInfo.InvariantCulture),
