@@ -106,7 +106,7 @@ public static class Hce600SurfaceProductEngine
             dtmStatus = "NOT_CREATED: ground classification is required; unknown points are never assumed to be ground."
         };
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
-        RasterQaResult rasterQa = Hce600SurfaceRasterQaEngine.Audit(fullOutput, "DSM");
+        Hce600SurfaceRasterQaEngine.RasterQaResult rasterQa = Hce600SurfaceRasterQaEngine.Audit(fullOutput, "DSM");
         return new BuildResult(true,
             $"DSM готов: {columns}×{rows}, шаг {cell:G4} ед. координат, заполнено ячеек {occupied:N0}/{(long)columns * rows:N0}. Структурный QA: {rasterQa.StructuralStatus}; вертикальная точность не подтверждена.",
             fullOutput, metadataPath, count, occupied, columns, rows, cell, raster.NoDataValue, minZ, maxZ);
@@ -226,7 +226,7 @@ public static class Hce600SurfaceProductEngine
         string estimateOutput = Path.Combine(Path.GetDirectoryName(fullOutput)!, estimateFileName);
         estimateRaster.WriteEsriAscii(estimateOutput);
         string estimateMetadataPath = estimateOutput + ".json";
-        RasterQaResult estimateQa = Hce600SurfaceRasterQaEngine.Audit(estimateOutput, "DTM_GROUND_SURFACE_ESTIMATE");
+        Hce600SurfaceRasterQaEngine.RasterQaResult estimateQa = Hce600SurfaceRasterQaEngine.Audit(estimateOutput, "DTM_GROUND_SURFACE_ESTIMATE");
         File.WriteAllText(estimateMetadataPath, JsonSerializer.Serialize(new
         {
             rasterQaReport = estimateQa.ReportPath,
@@ -243,7 +243,7 @@ public static class Hce600SurfaceProductEngine
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
         string metadataPath = fullOutput + ".json";
-        RasterQaResult candidateQa = Hce600SurfaceRasterQaEngine.Audit(fullOutput, "DTM_GROUND_CANDIDATE");
+        Hce600SurfaceRasterQaEngine.RasterQaResult candidateQa = Hce600SurfaceRasterQaEngine.Audit(fullOutput, "DTM_GROUND_CANDIDATE");
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(new
         {
             rasterQaReport = candidateQa.ReportPath,
@@ -327,7 +327,7 @@ public static class Hce600SurfaceProductEngine
         Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!);
         merged.WriteEsriAscii(fullOutput);
         string metadataPath = fullOutput + ".json";
-        RasterQaResult mosaicQa = Hce600SurfaceRasterQaEngine.Audit(fullOutput, product);
+        Hce600SurfaceRasterQaEngine.RasterQaResult mosaicQa = Hce600SurfaceRasterQaEngine.Audit(fullOutput, product);
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(new
         {
             rasterQaReport = mosaicQa.ReportPath,
