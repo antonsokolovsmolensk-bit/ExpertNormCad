@@ -207,7 +207,7 @@ namespace ExpertNormCAD.Core
                         }
                         report.Add($"  block_{blockNo:D4}: OpenMVS dense vertices {dense.VertexCount:N0}; RGB={dense.HasRgb}; backend={dense.Backend}; PLY={dense.DensePlyPath}");
                         string checkpointDensePath = dense.DensePlyPath;
-                        string georeferencedPly = Path.Combine(block, "openmvs", "dense_georeferenced_EN_relativeZ.ply");
+                        string georeferencedPly = Path.Combine(block, "openmvs", "dense_georeferenced_ENH.ply");
                         var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
                             Path.Combine(txt, "images.txt"), images, task.Directory, dense.DensePlyPath,
                             georeferencedPly, Path.Combine(block, "HCE600_GEOREFERENCING_REPORT.csv"));
@@ -215,12 +215,12 @@ namespace ExpertNormCAD.Core
                         if (georeference.Success)
                         {
                             checkpointDensePath = georeference.GeoreferencedPlyPath;
-                            report.Add($"  GEOREFERENCING QA: controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS={georeference.RmsResidual:F3} E/N units; median={georeference.MedianResidual:F3} E/N units; vertical sign known={georeference.VerticalSignKnown}; absolute Z datum=NOT SET.");
+                            report.Add($"  GEOREFERENCING QA: controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS E/N={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}; median H={georeference.MedianHeightResidual:F3}; local H applied={georeference.HeightApplied}; vertical sign known={georeference.VerticalSignKnown}.");
                             report.Add("  GEOREFERENCED PLY: " + checkpointDensePath);
                         }
                         string resultDirectory = Path.Combine(resultsRoot, SafeName(task.Name));
                         Directory.CreateDirectory(resultDirectory);
-                        string resultSuffix = georeference.Success ? "EN_relativeZ" : "COLMAP_local";
+                        string resultSuffix = georeference.Success ? "ENH_local" : "COLMAP_local";
                         string userResultPly = Path.Combine(resultDirectory, $"block_{blockNo:D4}_{resultSuffix}.ply");
                         if (File.Exists(userResultPly)) File.Delete(userResultPly);
                         if (!string.Equals(Path.GetFullPath(checkpointDensePath), Path.GetFullPath(userResultPly), StringComparison.OrdinalIgnoreCase))
@@ -270,8 +270,8 @@ namespace ExpertNormCAD.Core
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
-            report.Add("Геопривязка блоков: для блоков с минимум 6 однозначно сопоставленными COLMAP-камерами и устойчивыми остатками dense PLY преобразуется в общую горизонтальную систему исходных E/N; для каждого успешного блока сохраняются CSV/JSON QA и отдельный dense_georeferenced_EN_relativeZ.ply. При недостатке связей/плохом остатке исходный локальный PLY сохраняется без преобразования.");
-            report.Add("ОГРАНИЧЕНИЕ: абсолютная высота и вертикальный датум пока не заданы. Z в геопривязанных PLY относительна к плоскости траектории камер; полное совмещение по высоте, глобальное объединение всех блоков/проходов, mesh/texture, ортофото и DSM/DTM ещё не завершены. Результат нельзя считать готовой единой геопривязанной 3D-моделью.");
+            report.Add("Геопривязка блоков: для блоков с минимум 6 однозначно сопоставленными кадрами с локальными E/N/H и устойчивыми остатками dense PLY преобразуется в систему исходных E/N/H; высота берётся из Elevation в posFile_NE.txt, оценивается по высотной плоскости камеры и проверяется отдельной RMS_H. Для успешного блока сохраняются CSV/JSON QA и dense_georeferenced_ENH.ply. При недостатке связей/плохом остатке исходный PLY сохраняется без преобразования.");
+            report.Add("ОГРАНИЧЕНИЕ: блоки получают локальные E/N/H из posFile_NE.txt, но ещё не объединены в глобально увязанную модель всех независимых проходов. Полная единая территория, mesh/texture, ортофото и DSM/DTM остаются следующими этапами.");
             progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
@@ -406,10 +406,10 @@ namespace ExpertNormCAD.Core
         {
             string source = checkpoint.DensePlyPath;
             bool georeferenced = Path.GetFileName(source).Contains("georeferenced", StringComparison.OrdinalIgnoreCase) ||
-                Path.GetFileName(source).Contains("EN_relativeZ", StringComparison.OrdinalIgnoreCase);
+                Path.GetFileName(source).Contains("ENH_local", StringComparison.OrdinalIgnoreCase);
             string directory = Path.Combine(resultsRoot, SafeName(taskName));
             Directory.CreateDirectory(directory);
-            string target = Path.Combine(directory, $"block_{blockNo:D4}_{(georeferenced ? "EN_relativeZ" : "COLMAP_local")}.ply");
+            string target = Path.Combine(directory, $"block_{blockNo:D4}_{(georeferenced ? "ENH_local" : "COLMAP_local")}.ply");
             if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
             {
                 if (!File.Exists(target))
@@ -467,7 +467,7 @@ namespace ExpertNormCAD.Core
                 "Результаты отдельных блоков находятся в папке: 01_РЕЗУЛЬТАТЫ",
                 "",
                 "ВАЖНО: каждый PLY ниже — отдельное облако одного блока. Это НЕ единая сшитая модель всех проходов.",
-                "EN_relativeZ означает горизонтальную привязку к E/N; Z остаётся относительной, абсолютный высотный датум не задан.",
+                "ENH_local означает горизонтальную привязку к E/N; Z остаётся относительной, абсолютный высотный датум не задан.",
                 "COLMAP_local означает, что надёжная привязка блока к E/N не подтверждена; координаты облака локальные.",
                 "Промежуточные каталоги вычислений удаляются после сохранения результата и контрольной точки.",
                 "Технические рабочие каталоги скрыты в Проводнике; журналы OpenMVS сохраняются рядом с контрольными точками.",
