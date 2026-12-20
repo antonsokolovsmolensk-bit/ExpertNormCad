@@ -26,8 +26,8 @@ public static class Hce600MeshTopologyQaEngine
         long VertexCount, long FaceCount, long TriangulatedFaceCount, long InvalidIndexFaces,
         long NonFiniteVertices, long DegenerateTriangles, long UniqueEdges, long BoundaryEdges,
         long NonManifoldEdges, int ConnectedComponents, long FacesWithUv, long FacesWithoutUv,
-        int TextureFilesDeclared, int TextureFilesFound, double MinX, double MinY, double MinZ,
-        double MaxX, double MaxY, double MaxZ, string[] Warnings);
+        int TextureFilesDeclared, int TextureFilesFound, double? MinX, double? MinY, double? MinZ,
+        double? MaxX, double? MaxY, double? MaxZ, string[] Warnings);
 
     public static Result Audit(string meshPlyPath, string reportPath)
     {
@@ -224,7 +224,8 @@ public static class Hce600MeshTopologyQaEngine
     {
         var result = new Result(status, source, report, format, vertices, faces, triangles, invalid,
             nonFinite, degenerate, edges, boundary, nonManifold, components, withUv, withoutUv,
-            declaredTextures, foundTextures, minX, minY, minZ, maxX, maxY, maxZ, warnings);
+            declaredTextures, foundTextures, FiniteOrNull(minX), FiniteOrNull(minY), FiniteOrNull(minZ),
+            FiniteOrNull(maxX), FiniteOrNull(maxY), FiniteOrNull(maxZ), warnings);
         Directory.CreateDirectory(Path.GetDirectoryName(report)!);
         File.WriteAllText(report, JsonSerializer.Serialize(new
         {
@@ -233,6 +234,8 @@ public static class Hce600MeshTopologyQaEngine
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         return result;
     }
+
+    private static double? FiniteOrNull(double value) => double.IsFinite(value) ? value : null;
 
     private static double ReadScalar(string type, AsciiTokens? ascii, BinaryReader? binary)
     {
