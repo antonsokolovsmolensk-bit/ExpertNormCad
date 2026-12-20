@@ -186,9 +186,9 @@ namespace ExpertNormCAD.Core
                     attempted++;
                     SessionBlackBoxLogger.Log("HCE600 / блок", "Начата подготовка блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Попытка"] = attempted.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Кадров"] = images.Count.ToString(CultureInfo.InvariantCulture), ["Первый_индекс"] = start.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие"] = overlap.ToString(CultureInfo.InvariantCulture), ["Fingerprint"] = fingerprint });
                     string blockQaPath = Path.Combine(taskOut, $"block_{blockNo:D4}_QA.json");
-                    WriteBlockQa(blockQaPath, "RUNNING", task.Name, blockNo, block, images.Count, fingerprint);
                     try
                     {
+                    WriteBlockQa(blockQaPath, "RUNNING", task.Name, blockNo, block, images.Count, fingerprint);
                     if (TryLoadBlockCheckpoint(checkpointPath, block, outputRoot, fingerprint, blockSize, overlap, matcherOverlap, maxFeatures, threads, images.Count, out var savedCheckpoint))
                     {
                         string promotedPath = PromoteBlockResult(resultsRoot, task.Name, blockNo, savedCheckpoint!);
