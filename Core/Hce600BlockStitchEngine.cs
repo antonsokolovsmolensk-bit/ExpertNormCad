@@ -122,8 +122,6 @@ namespace ExpertNormCAD.Core
                             savedCheckpoint = savedCheckpoint with { DensePlyPath = promotedPath };
                             SaveBlockCheckpoint(checkpointPath, savedCheckpoint);
                         }
-                        var resultInfo = new FileInfo(checkpointDensePath);
-                        SessionBlackBoxLogger.Log("HCE600 / checkpoint", "Контрольная точка блока сохранена.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Checkpoint"] = checkpointPath, ["Результат"] = checkpointDensePath, ["Результат_байт"] = resultInfo.Exists ? resultInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Fingerprint"] = fingerprint });
                         CleanupCompletedBlockWorkspace(block);
                         completed++;
                         resumed++;
@@ -239,6 +237,8 @@ namespace ExpertNormCAD.Core
                             Version: 1, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap,
                             Threads: threads, ImageCount: images.Count, DensePlyPath: checkpointDensePath,
                             CompletedUtc: DateTime.UtcNow));
+                        var resultInfo = new FileInfo(checkpointDensePath);
+                        SessionBlackBoxLogger.Log("HCE600 / checkpoint", "Контрольная точка блока сохранена.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Checkpoint"] = checkpointPath, ["Результат"] = checkpointDensePath, ["Результат_байт"] = resultInfo.Exists ? resultInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Fingerprint"] = fingerprint });
                         CleanupCompletedBlockWorkspace(block);
                         completed++;
                         newlyCompleted++;
