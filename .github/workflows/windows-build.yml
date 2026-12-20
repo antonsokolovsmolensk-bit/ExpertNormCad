@@ -31,15 +31,15 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore ExpertNormCAD.csproj
+        run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
 
       - name: Build
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore
+        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=1.10.15 -p:AssemblyVersion=1.10.15.0 -p:FileVersion=1.10.15.0
 
       - name: Publish self-contained Windows package
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish -p:EnablePaddleOcr=false -p:Version=1.10.15 -p:AssemblyVersion=1.10.15.0 -p:FileVersion=1.10.15.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "publish/ExpertNormCAD.exe")) {
             throw "ExpertNormCAD.exe was not found in the publish directory."

@@ -66,7 +66,7 @@ jobs:
             $currentPaths[$rel] = $true
             if (-not $baseLookup.ContainsKey($rel) -or $baseLookup[$rel] -ne $hash) { $changed += [ordered]@{ Path=$rel; Sha256=$hash; Size=$_.Length } }
           }
-          $deleted = @($baseFiles | Where-Object { -not $currentPaths.ContainsKey($_.Path) } | ForEach-Object { $_.Path })
+          $deleted = @() # Preserve user-facing launcher/docs and any files outside the current publish set.
           New-Item -ItemType Directory -Force -Path delta-staging | Out-Null
           foreach ($entry in $changed) {
             $dest = Join-Path 'delta-staging' ($entry.Path.Replace('/', [char]92))
@@ -74,10 +74,15 @@ jobs:
             Copy-Item -LiteralPath (Join-Path 'publish' ($entry.Path.Replace('/', [char]92))) -Destination $dest
           }
           if ($changed.Count -eq 0) { throw 'No changed files; refusing empty control package.' }
+          $baseId = 'control-baseline-2137-0499d73b81febbf809ba3597a704e69be212c44d'
+          $markerPath = 'delta-staging/.expertnormcad-control-base'
+          Set-Content -Path $markerPath -Value $baseId -NoNewline -Encoding ASCII
+          $markerHash = (Get-FileHash $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $changed += [ordered]@{ Path='.expertnormcad-control-base'; Sha256=$markerHash; Size=(Get-Item $markerPath).Length }
           Compress-Archive -Path 'delta-staging/*' -DestinationPath 'ExpertNormCAD_ControlDelta.zip' -CompressionLevel Optimal
           $deltaBytes = (Get-Item 'ExpertNormCAD_ControlDelta.zip').Length
           if ($deltaBytes -gt 10485760) { throw "Delta exceeds 10 MiB ($deltaBytes bytes); publication blocked." }
-          $manifest = [ordered]@{ BaseVersion='1.10.15'; Version="control-$runNumber"; BaseFiles=@($baseFiles | Sort-Object Path); Files=@($changed); Delete=@($deleted | Sort-Object) }
+          $manifest = [ordered]@{ BaseVersion='1.10.15'; BaseId=$baseId; Version="control-$runNumber"; BaseFiles=@($baseFiles | Sort-Object Path); Files=@($changed); Delete=@($deleted | Sort-Object) }
           $manifest | ConvertTo-Json -Depth 10 | Set-Content -Path 'ExpertNormCAD_ControlDelta.json' -Encoding utf8
           $sha = (Get-FileHash 'ExpertNormCAD_ControlDelta.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content 'ExpertNormCAD_ControlDelta.zip.sha256' "$sha  ExpertNormCAD_ControlDelta.zip" -Encoding ASCII

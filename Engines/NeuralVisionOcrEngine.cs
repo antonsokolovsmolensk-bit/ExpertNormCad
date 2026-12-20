@@ -1,8 +1,16 @@
 ﻿using OpenCvSharp;
+#if PADDLE_OCR
 using Sdcb.PaddleInference;
+#endif
+#if PADDLE_OCR
 using Sdcb.PaddleOCR;
+#endif
+#if PADDLE_OCR
 using Sdcb.PaddleOCR.Models;
+#endif
+#if PADDLE_OCR
 using Sdcb.PaddleOCR.Models.Local;
+#endif
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -25,7 +33,9 @@ namespace ExpertNormCAD.Engines
 {
     public static class NeuralVisionOcrEngine
     {
+#if PADDLE_OCR
         private static bool _paddleInitFailed;
+#endif
 
         private sealed record CachedOcrEntry(int MaxPages, string EngineName, string Text);
 
@@ -46,7 +56,7 @@ namespace ExpertNormCAD.Engines
             Environment.SetEnvironmentVariable("OPENBLAS_NUM_THREADS", "4");
         }
 
-        public static string ActiveEngineName { get; private set; } = "Нейросеть PaddleOCR (CyrillicV3) + OpenCV";
+        public static string ActiveEngineName { get; private set; } = "Windows.Media.Ocr";
 
         /// <summary>
         /// Очищает сеансовый и дисковый кэш OCR (при необходимости принудительного перераспознавания).
@@ -139,6 +149,7 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+#if PADDLE_OCR
         /// <summary>
         /// Создаёт нативный предиктор PaddleOCR на один PDF. Кэш предиктора не держим специально:
         /// MKLDNN выделяет гигабайты C++ памяти, и освободить их можно только Dispose().
@@ -164,6 +175,8 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+#endif
+
         public static string ExtractTextWithVision(string pdfPath, int maxPages, CancellationToken ct)
         {
             if (TryGetCachedOcr(pdfPath, maxPages, out var cached) && cached != null)
@@ -176,6 +189,7 @@ namespace ExpertNormCAD.Engines
             var sw = System.Diagnostics.Stopwatch.StartNew();
             SessionBlackBoxLogger.Log("Машинное зрение", $"Запуск распознавания PDF: {Path.GetFileName(pdfPath)} (до {maxPages} стр.)");
 
+#if PADDLE_OCR
             using var paddle = CreatePaddleOrNull();
             if (paddle != null)
             {
@@ -196,6 +210,8 @@ namespace ExpertNormCAD.Engines
                     SessionBlackBoxLogger.LogWarning("Машинное зрение", $"Сбой PaddleOCR на {Path.GetFileName(pdfPath)}, переключаюсь на Windows OCR: {ex.Message}");
                 }
             }
+
+#endif
 
             ActiveEngineName = "Windows.Media.Ocr (высокое разрешение 250 DPI)";
             string winText = Task.Run(() => ExtractHighDpiWindowsOcr(pdfPath, maxPages, ct))
@@ -517,6 +533,7 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+#if PADDLE_OCR
         private static string ExtractWithPaddleAndOpenCv(PaddleOcrAll paddle, string pdfPath, int maxPages, CancellationToken ct)
         {
             var sb = new StringBuilder();
@@ -632,6 +649,8 @@ namespace ExpertNormCAD.Engines
 
             return sb.ToString();
         }
+
+#endif
 
         private static string ExtractHighDpiWindowsOcr(string pdfPath, int maxPages, CancellationToken ct)
         {
