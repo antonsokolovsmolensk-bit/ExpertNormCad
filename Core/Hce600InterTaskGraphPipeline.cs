@@ -21,7 +21,7 @@ namespace ExpertNormCAD.Core;
 public static class Hce600InterTaskGraphPipeline
 {
     public sealed record TaskInput(string Name, string Directory, IReadOnlyList<string> Images,
-        string BaseId, string CoordinateShiftId);
+        string BaseId, string CoordinateShiftId, bool IsMedia = false, string MaskDirectory = "");
 
     private sealed record TaskWorkspace(string TaskName, string TaskId, string ImageList,
         string DatabasePath, int ImageCount, bool CalibrationUsable, bool SingleCameraPerFolder,
@@ -64,9 +64,12 @@ public static class Hce600InterTaskGraphPipeline
         Directory.CreateDirectory(taskDbRoot);
         Directory.CreateDirectory(logsRoot);
 
-        var sortedTasks = tasks.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-        var taskIds = sortedTasks.Select((t, i) => (t.Name, Id: $"task_{i + 1:D2}"))
-            .ToDictionary(x => x.Name, x => x.Id, StringComparer.OrdinalIgnoreCase);
+        var sortedTasks = tasks.OrderBy(t => t.IsMedia ? 0 : 1)
+            .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        int taskSequence = 0;
+        var taskIds = sortedTasks.ToDictionary(t => t.Name,
+            t => t.IsMedia ? "media" : $"task_{++taskSequence:D2}",
+            StringComparer.OrdinalIgnoreCase);
         // Keep source task names in candidate records; the manifest and pair-list mapping
         // translate them to task_XX virtual paths below.
         var candidates = Hce600TaskPairCandidateBuilder.Build(positions,
@@ -95,17 +98,28 @@ public static class Hce600InterTaskGraphPipeline
                 string virtualName = taskId + "/" + virtualRelative.Replace('\\', '/');
                 imageList.Add(virtualName);
                 sourceToVirtual[(task.Name, relative)] = virtualName;
+                if (task.IsMedia && !string.IsNullOrWhiteSpace(task.MaskDirectory))
+                {
+                    string sourceMask = Path.Combine(task.MaskDirectory, relative + ".png");
+                    if (File.Exists(sourceMask))
+                    {
+                        string maskDestination = Path.Combine(taskMaskRoot, virtualRelative + ".png");
+                        Directory.CreateDirectory(Path.GetDirectoryName(maskDestination)!);
+                        File.Copy(sourceMask, maskDestination, overwrite: true);
+                    }
+                }
                 copiedImages++;
             }
 
             string listPath = Path.Combine(workspace, taskId + "-images.txt");
             File.WriteAllLines(listPath, imageList, new UTF8Encoding(false));
-            var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
+            var calibration = task.IsMedia ? Hce600CameraCalibration.Read("") :
+                Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
             string calibrationPath = Path.Combine(task.Directory, "camera.txt");
-            string fingerprint = File.Exists(calibrationPath)
+            string fingerprint = !task.IsMedia && File.Exists(calibrationPath)
                 ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(calibrationPath))).ToLowerInvariant()
                 : "";
-            bool oneCamera = calibration.IsUsable && HasSingleExifCameraAndDimensions(task.Images,
+            bool oneCamera = !task.IsMedia && calibration.IsUsable && HasSingleExifCameraAndDimensions(task.Images,
                 calibration.Width, calibration.Height);
             string taskDb = Path.Combine(taskDbRoot, taskId + ".db");
             taskWorkspaces.Add(new TaskWorkspace(task.Name, taskId, listPath, taskDb,
@@ -149,17 +163,21 @@ public static class Hce600InterTaskGraphPipeline
                 "--FeatureExtraction.max_image_size", "2400",
                 "--SiftExtraction.max_num_features", Math.Clamp(maxFeatures, 500, 50000).ToString(CultureInfo.InvariantCulture)
             };
-            var calibration = Hce600CameraCalibration.Read(Path.Combine(
-                sortedTasks.First(t => t.Name.Equals(task.TaskName, StringComparison.OrdinalIgnoreCase)).Directory,
-                "camera.txt"));
+            var taskInput = sortedTasks.First(t => t.Name.Equals(task.TaskName, StringComparison.OrdinalIgnoreCase));
+            var calibration = taskInput.IsMedia ? Hce600CameraCalibration.Read("") :
+                Hce600CameraCalibration.Read(Path.Combine(taskInput.Directory, "camera.txt"));
             if (task.SingleCameraPerFolder)
                 args.AddRange(new[] { "--ImageReader.single_camera_per_folder", "1" });
+            if (taskInput.IsMedia)
+                args.AddRange(new[] { "--ImageReader.mask_path", masksRoot });
             if (calibration.IsUsable)
                 args.AddRange(new[] { "--ImageReader.camera_model", calibration.ColmapCameraModel,
                     "--ImageReader.camera_params", calibration.ToColmapParameters() });
 
             progress?.Report($"Межзадачный граф: признаки {task.TaskId} ({task.ImageCount:N0} кадров), одна база для объединения.");
             await RunColmap(colmap, args, workspace, featureLog, token).ConfigureAwait(false);
+            if (taskInput.IsMedia)
+                IsolateMediaCameraIds(task.DatabasePath);
             if (!File.Exists(task.DatabasePath))
                 throw new InvalidDataException($"COLMAP не создал базу признаков для {task.TaskId}.");
             if (!anyFeatureDatabase)
@@ -240,8 +258,11 @@ public static class Hce600InterTaskGraphPipeline
                 accumulatorMap[candidateGroup.Key] = new EdgeAccumulator
                 { TaskA = candidateGroup.Key.Item1, TaskB = candidateGroup.Key.Item2 };
         }
-        var accumulators = accumulatorMap.Values.ToArray();
+        var accumulators = accumulatorMap.Values
+            .Where(a => !a.TaskA.Equals("media", StringComparison.OrdinalIgnoreCase) &&
+                        !a.TaskB.Equals("media", StringComparison.OrdinalIgnoreCase)).ToArray();
 
+        var mediaQa = BuildMediaSpatialQa(sortedTasks, candidates.Pairs, pairGeometries);
         var evidence = accumulators.Select(a =>
         {
             double ratio = a.CandidateMatches <= 0 ? 0 : (double)a.VerifiedInliers / a.CandidateMatches;
@@ -256,7 +277,8 @@ public static class Hce600InterTaskGraphPipeline
                 $"COLMAP_4.1.1_matches_importer_pairs; verified_image_pairs={a.VerifiedImagePairs}; distinct_images_a={a.ImagesA.Count}; distinct_images_b={a.ImagesB.Count}");
         }).ToArray();
 
-        var taskIdsOnly = taskIds.Values.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var taskIdsOnly = taskIds.Where(kv => !kv.Value.Equals("media", StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Value).OrderBy(x => x, StringComparer.Ordinal).ToArray();
         var graph = Hce600TaskLinkGraph.Resolve(taskIdsOnly, evidence,
             minimumInliers: 30, minimumInlierRatio: 0.25,
             maximumMedianGeometricResidualPx: 2.0);
@@ -295,8 +317,11 @@ public static class Hce600InterTaskGraphPipeline
                 graph.Edges.Any(e => e.Accepted) ? "PARTIAL" : "DISCONNECTED",
             generatedUtc = DateTime.UtcNow,
             expectedTaskCount = 26,
-            discoveredTaskCount = sortedTasks.Length,
-            taskCountMatchesExpected = sortedTasks.Length == 26,
+            discoveredTaskCount = sortedTasks.Count(t => !t.IsMedia),
+            taskCountMatchesExpected = sortedTasks.Count(t => !t.IsMedia) == 26,
+            mediaNamespacePresent = sortedTasks.Any(t => t.IsMedia),
+            mediaImageCount = sortedTasks.Where(t => t.IsMedia).Sum(t => t.Images.Count),
+            mediaSpatialQa = mediaQa,
             imageCount = copiedImages,
             imagesWithWgs84 = candidates.ImagesWithWgs84,
             imagesWithComparableLocalCoordinates = candidates.ImagesWithComparableLocalCoordinates,
@@ -333,6 +358,96 @@ public static class Hce600InterTaskGraphPipeline
         return new RunResult(status, workspace, sortedTasks.Length, copiedImages, pairLines.Count,
             verifiedImagePairs, graph.Edges.Count(e => e.Accepted), graph.Components.Count,
             graph.IsolatedTasks.Count, summaryJson, edgesCsv, componentsCsv, message);
+    }
+
+    private static void IsolateMediaCameraIds(string databasePath)
+    {
+        var cs = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadWrite,
+            Cache = SqliteCacheMode.Private
+        }.ToString();
+        using var connection = new SqliteConnection(cs);
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = @"SELECT image_id, camera_id FROM images ORDER BY image_id";
+            var rows = new List<(long ImageId, long CameraId)>();
+            using (var reader = command.ExecuteReader())
+                while (reader.Read()) rows.Add((reader.GetInt64(0), reader.GetInt64(1)));
+            foreach (var row in rows)
+            {
+                using var clone = connection.CreateCommand();
+                clone.Transaction = transaction;
+                clone.CommandText = @"INSERT INTO cameras(model,width,height,params,prior_focal_length)
+                    SELECT model,width,height,params,prior_focal_length FROM cameras WHERE camera_id=$camera;
+                    SELECT last_insert_rowid();";
+                clone.Parameters.AddWithValue("$camera", row.CameraId);
+                long newCameraId = Convert.ToInt64(clone.ExecuteScalar(), CultureInfo.InvariantCulture);
+                using var update = connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = "UPDATE images SET camera_id=$newCamera WHERE image_id=$image";
+                update.Parameters.AddWithValue("$newCamera", newCameraId);
+                update.Parameters.AddWithValue("$image", row.ImageId);
+                update.ExecuteNonQuery();
+            }
+        }
+        transaction.Commit();
+    }
+
+    private static object BuildMediaSpatialQa(IReadOnlyList<TaskInput> tasks,
+        IReadOnlyList<Hce600TaskPairCandidateBuilder.CandidatePair> candidates,
+        IReadOnlyList<PairGeometry> geometries)
+    {
+        var media = tasks.FirstOrDefault(t => t.IsMedia);
+        if (media == null) return new { status = "NO_MEDIA", items = Array.Empty<object>() };
+        var rows = new List<object>();
+        foreach (string image in media.Images)
+        {
+            string relative = Path.GetRelativePath(media.Directory, image);
+            string virtualName = "media/" + SafeRelativePath(relative).Replace('\\', '/');
+            var related = geometries.Where(g => g.VerifiedInliers > 0 &&
+                (g.ImageA.Equals(virtualName, StringComparison.OrdinalIgnoreCase) ||
+                 g.ImageB.Equals(virtualName, StringComparison.OrdinalIgnoreCase))).ToArray();
+            int candidateCount = candidates.Count(c =>
+                (c.TaskA.Equals(media.Name, StringComparison.OrdinalIgnoreCase) &&
+                    c.ImageA.Equals(relative, StringComparison.OrdinalIgnoreCase)) ||
+                (c.TaskB.Equals(media.Name, StringComparison.OrdinalIgnoreCase) &&
+                    c.ImageB.Equals(relative, StringComparison.OrdinalIgnoreCase)));
+            int distinctTaskFrames = related.Select(g =>
+                g.ImageA.StartsWith("media/", StringComparison.OrdinalIgnoreCase) ? g.ImageB : g.ImageA)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            int inliers = related.Sum(g => g.VerifiedInliers);
+            int raw = related.Sum(g => g.CandidateMatches);
+            double ratio = raw <= 0 ? 0 : (double)inliers / raw;
+            double[] residuals = related.Where(g => g.MedianSampsonErrorPx.HasValue)
+                .Select(g => g.MedianSampsonErrorPx!.Value).ToArray();
+            double median = Median(residuals);
+            bool verified = related.Length >= 2 && distinctTaskFrames >= 2 && inliers >= 30 &&
+                ratio >= 0.25 && residuals.Length == related.Length && double.IsFinite(median) && median <= 2.0;
+            string state = verified ? "SPATIALLY_VERIFIED" :
+                candidateCount == 0 ? "METADATA_ONLY" :
+                related.Length == 0 ? "REJECTED" : "AMBIGUOUS";
+            string reason = verified
+                ? "Independent Media↔ImageTask two-view geometries passed inlier and Sampson residual thresholds."
+                : candidateCount == 0 ? "No cross-type candidate; metadata alone is not spatial proof."
+                : related.Length == 0 ? "No RANSAC-verified two-view geometry for this Media frame."
+                : "Some geometric support exists, but independent pair/inlier/residual thresholds were not met.";
+            rows.Add(new { image = relative, virtualImage = virtualName, status = state,
+                candidatePairs = candidateCount, verifiedImagePairs = related.Length,
+                distinctImageTaskFrames = distinctTaskFrames, verifiedInliers = inliers,
+                inlierRatio = ratio, medianSampsonResidualPx = double.IsFinite(median) ? median : (double?)null,
+                reason });
+        }
+        return new { status = "COMPLETED", namespaceName = "media/<relative-path>",
+            cameraPolicy = "one independent COLMAP camera_id per Media frame; never shared with task_XX cameras",
+            sourceImagesModified = false,
+            thresholds = new { minimumVerifiedImagePairs = 2, minimumDistinctImageTaskFrames = 2,
+                minimumVerifiedInliers = 30, minimumInlierRatio = 0.25, maximumMedianSampsonResidualPx = 2.0 },
+            items = rows };
     }
 
     private static List<PairGeometry> ReadVerifiedPairGeometry(string databasePath,
@@ -531,9 +646,10 @@ public static class Hce600InterTaskGraphPipeline
         var item = new
         {
             task = task.Name, taskId, sourceDirectory = task.Directory,
+            isMedia = task.IsMedia,
             imageCount, virtualImageRoot = "images/" + taskId,
             mirroredMaskRoot = "masks/" + taskId,
-            masksPresent = false,
+            masksPresent = task.IsMedia && !string.IsNullOrWhiteSpace(task.MaskDirectory),
             cameraCalibrationUsable = calibrationUsable,
             singleCameraPerFolderEnabled = singleCamera,
             cameraTxtSha256 = fingerprint,
