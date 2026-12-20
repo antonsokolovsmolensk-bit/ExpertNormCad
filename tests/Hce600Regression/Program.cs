@@ -18,6 +18,7 @@ try
     TestPhotoFilter(root);
     TestGeoreference(root);
     TestLocalCoordinatesIndex(root);
+    TestColmapPosePriors(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
 }
@@ -81,12 +82,11 @@ static void TestGeoreference(string root)
         double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
         double z = 0.0;
         double tx = -x, ty = z, tz = -y;
-        string imageName = "hce_" + (i + 1).ToString("D5", CultureInfo.InvariantCulture) + ".jpg";
-        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {imageName}");
+        string sourceName = "source_" + (i + 1).ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
+        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {sourceName}");
         lines.Add("");
         double east = 5123.0 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
         double north = 8765.0 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
-        string sourceName = "source_" + (i + 1).ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
         poses.Add($"{sourceName},{north.ToString("R", CultureInfo.InvariantCulture)},{east.ToString("R", CultureInfo.InvariantCulture)},10,0,0,0");
     }
     File.WriteAllLines(imagesTxt, lines);
@@ -134,6 +134,62 @@ static void TestLocalCoordinatesIndex(string root)
             csv.Contains("140123.25") && csv.Contains("357456.5") && csv.Contains("82.375") &&
             csv.Contains("140124.25") && csv.Contains("82.625"),
         "Local E/N/H values were not preserved in the frame-coordinate export.");
+}
+
+static void TestColmapPosePriors(string root)
+{
+    string task = Path.Combine(root, "colmap-priors");
+    string images = Path.Combine(task, "images");
+    Directory.CreateDirectory(images);
+    string database = Path.Combine(task, "database.db");
+    var sourcePaths = new List<string>();
+    var poseRows = new List<string> { "ImgName,Easting,Northing,Elevation,Roll,Pitch,Yaw" };
+    using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + database))
+    {
+        connection.Open();
+        using var create = connection.CreateCommand();
+        create.CommandText = "CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL, camera_id INTEGER NOT NULL); CREATE TABLE pose_priors(pose_prior_id INTEGER PRIMARY KEY NOT NULL,corr_data_id INTEGER NOT NULL,corr_sensor_id INTEGER NOT NULL,corr_sensor_type INTEGER NOT NULL,position BLOB,position_covariance BLOB,gravity BLOB,coordinate_system INTEGER NOT NULL); CREATE UNIQUE INDEX pose_prior_data_assignment ON pose_priors(corr_data_id,corr_sensor_id,corr_sensor_type);";
+        create.ExecuteNonQuery();
+        for (int i = 1; i <= 4; i++)
+        {
+            string name = "frame_" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
+            string source = Path.Combine(task, name);
+            File.WriteAllBytes(source, new byte[] { (byte)i, 2, 3 });
+            sourcePaths.Add(source);
+            poseRows.Add($"{name},{5000 + i},{8000 + i},{20 + i},0,0,0");
+            using var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT INTO images(image_id,name,camera_id) VALUES($id,$name,1);";
+            insert.Parameters.AddWithValue("$id", i);
+            insert.Parameters.AddWithValue("$name", name);
+            insert.ExecuteNonQuery();
+        }
+    }
+    File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), poseRows);
+    string report = Path.Combine(task, "pose-priors.csv");
+    var result = Hce600ColmapPosePriors.ApplyLocalPositionPriors(database, task, sourcePaths, report);
+    Require(result.Inserted == 4 && result.Usable, "Expected four COLMAP local position priors: " + result.Summary);
+    using var verify = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + database);
+    verify.Open();
+    using var query = verify.CreateCommand();
+    query.CommandText = "SELECT position,coordinate_system,corr_sensor_type FROM pose_priors ORDER BY corr_data_id;";
+    using var reader = query.ExecuteReader();
+    int count = 0;
+    while (reader.Read())
+    {
+        byte[] blob = (byte[])reader["position"];
+        Require(blob.Length == 24, "COLMAP position prior must contain three float64 values.");
+        double east = BitConverter.Int64BitsToDouble(System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(blob.AsSpan(0, 8)));
+        double north = BitConverter.Int64BitsToDouble(System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(blob.AsSpan(8, 8)));
+        double height = BitConverter.Int64BitsToDouble(System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(blob.AsSpan(16, 8)));
+        Require(Math.Abs(east - (5001 + count)) < 1e-9 &&
+                Math.Abs(north - (8001 + count)) < 1e-9 &&
+                Math.Abs(height - (21 + count)) < 1e-9,
+            "COLMAP local position prior axis/order was changed.");
+        Require(reader.GetInt32(1) == 2 && reader.GetInt32(2) == 0,
+            "COLMAP prior must be Cartesian and associated with a camera sensor.");
+        count++;
+    }
+    Require(count == 4 && File.Exists(report), "COLMAP prior rows/report missing.");
 }
 
 static void TestHce600StereoIntersection(string root)
