@@ -1108,7 +1108,10 @@ namespace ExpertNormCAD.Core
                     }
 
                     string relative = Path.GetRelativePath(root, dir);
-                    found.Add(new TaskImages(relative == "." ? Path.GetFileName(root) : relative, dir, photos));
+                    string taskName = relative == "." ? Path.GetFileName(root) : relative;
+                    var coordinateContext = ReadTaskCoordinateContext(dir);
+                    found.Add(new TaskImages(taskName, dir, photos,
+                        coordinateContext.BaseId, coordinateContext.CoordinateShiftId));
                 }
 
                 foreach (string child in dirs)
@@ -1125,6 +1128,66 @@ namespace ExpertNormCAD.Core
             }
 
             return found.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static (string BaseId, string CoordinateShiftId) ReadTaskCoordinateContext(string taskDirectory)
+        {
+            string baseId = string.Empty;
+            string shiftId = string.Empty;
+            string jsonPath = Path.Combine(taskDirectory, "task_info.json");
+            if (File.Exists(jsonPath))
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(File.ReadAllText(jsonPath));
+                    void Visit(JsonElement element)
+                    {
+                        if (element.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (var property in element.EnumerateObject())
+                            {
+                                string key = new string(property.Name.Where(char.IsLetterOrDigit)
+                                    .Select(char.ToLowerInvariant).ToArray());
+                                string value = property.Value.ValueKind == JsonValueKind.String
+                                    ? property.Value.GetString() ?? string.Empty
+                                    : property.Value.ValueKind == JsonValueKind.Number
+                                        ? property.Value.ToString() : string.Empty;
+                                if (key == "baseid" && string.IsNullOrWhiteSpace(baseId)) baseId = value.Trim();
+                                if ((key == "corsshiftid" || key == "coordinateshiftid" || key == "shiftid") &&
+                                    string.IsNullOrWhiteSpace(shiftId)) shiftId = value.Trim();
+                                Visit(property.Value);
+                            }
+                        }
+                        else if (element.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var child in element.EnumerateArray()) Visit(child);
+                        }
+                    }
+                    Visit(document.RootElement);
+                }
+                catch { /* Missing/invalid context metadata disables local-coordinate candidate matching. */ }
+            }
+
+            string textPath = Path.Combine(taskDirectory, "task_info.txt");
+            if (File.Exists(textPath))
+            {
+                try
+                {
+                    foreach (string line in File.ReadLines(textPath))
+                    {
+                        int split = line.IndexOfAny(new[] { '=', ':' });
+                        if (split <= 0) continue;
+                        string key = new string(line[..split].Where(char.IsLetterOrDigit)
+                            .Select(char.ToLowerInvariant).ToArray());
+                        string value = line[(split + 1)..].Trim();
+                        if (key == "baseid" && string.IsNullOrWhiteSpace(baseId)) baseId = value;
+                        if ((key == "corsshiftid" || key == "coordinateshiftid" || key == "shiftid") &&
+                            string.IsNullOrWhiteSpace(shiftId)) shiftId = value;
+                    }
+                }
+                catch { }
+            }
+            return (baseId, shiftId);
         }
 
         private static async Task WaitForMemoryHeadroomAsync(CancellationToken token, IProgress<string>? progress)
