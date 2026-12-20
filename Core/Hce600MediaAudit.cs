@@ -152,7 +152,10 @@ public static class Hce600MediaAudit
                 byte[] allowedMask = BuildRedOverlayMask(pixels, bgra.PixelWidth, bgra.PixelHeight, stride, out redPixels);
                 redDetected = redPixels > 0;
                 string maskRoot = Path.Combine(outputDirectory, "MASKS");
-                string maskPath = Path.Combine(maskRoot, Path.ChangeExtension(Path.GetRelativePath(root, path), ".png"));
+                string relativeImagePath = Path.GetRelativePath(root, path);
+// COLMAP requires the original filename plus ".png" (e.g. frame.jpg.png).
+// Keep the full relative path to avoid collisions between same-stem formats.
+string maskPath = Path.Combine(maskRoot, relativeImagePath + ".png");
                 Directory.CreateDirectory(Path.GetDirectoryName(maskPath)!);
                 SaveMask(allowedMask, bgra.PixelWidth, bgra.PixelHeight, maskPath);
                 maskRelative = Path.GetRelativePath(outputDirectory, maskPath);
