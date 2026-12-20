@@ -141,11 +141,11 @@ static void TestLocalCoordinatesIndex(string root)
             result.ImagesWithoutHeight == 0,
         "Complete local E/N/H rows were not counted correctly.");
     Require(csv.Contains("Elevation_local_source") &&
-            csv.Contains("1396460.579") && csv.Contains("346657.918") && csv.Contains("15.631") &&
-            csv.Contains("1396460.766") && csv.Contains("15.698") &&
+            csv.Contains("140123.25") && csv.Contains("357456.5") && csv.Contains("82.375") &&
+            csv.Contains("140124.25") && csv.Contains("357457.5") && csv.Contains("82.625") &&
             csv.Contains("LOCAL_ENH_PRESENT") && !csv.Contains("PREFIX_MISMATCH") &&
             !result.Warnings.Any(x => x.Contains("E=14", StringComparison.OrdinalIgnoreCase)),
-        "Local E/N/H values must be preserved without an arbitrary coordinate-prefix warning.");
+        "Local E/N/H source values must be copied verbatim without coordinate conversion or arbitrary prefix warnings.");
 }
 
 static void TestColmapPosePriors(string root)
