@@ -417,7 +417,7 @@ namespace ExpertNormCAD.Core
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
             report.Add("WGS84 posFile.txt сохраняется только как исходная GNSS/IMU диагностика; его повторное преобразование не используется вместо готовой локальной привязки posFile_NE.txt.");
             report.Add("Геопривязка блоков: для блоков с минимум 6 однозначно сопоставленными кадрами с локальными E/N/H и устойчивыми остатками dense PLY преобразуется в систему исходных E/N/H; высота берётся из Elevation в posFile_NE.txt, оценивается по высотной плоскости камеры и проверяется отдельной RMS_H. Для успешного блока сохраняются CSV/JSON QA и dense_georeferenced_ENH.ply. При недостатке связей/плохом остатке исходный PLY сохраняется без преобразования.");
-            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. После успешной sparse-увязки двух и более блоков запускается отдельная глобальная OpenMVS dense reconstruction внутри ImageTask; отдельные PLY блоков сохраняются. Независимые ImageTask объединяются только при совпадении непустых BaseId и CorsShiftId; перекрывающиеся точки в общей PLY пока не дедуплицируются. DSM создаётся из плотного облака и объединяется в пределах ImageTask только при успешной E/N/H-геопривязке. DTM, Ground/AboveGround/Unknown классификация, mesh/texture, ортофото и контуры зданий ещё не реализованы.");
+            report.Add("ОГРАНИЧЕНИЕ: перекрывающиеся COLMAP sparse-блоки объединяются внутри каждого ImageTask, если найдено достаточно общих зарегистрированных кадров. После успешной sparse-увязки двух и более блоков запускается отдельная глобальная OpenMVS dense reconstruction внутри ImageTask; отдельные PLY блоков сохраняются. Независимые ImageTask объединяются только при совпадении непустых BaseId и CorsShiftId; перекрывающиеся точки в общей PLY пока не дедуплицируются. DSM создаётся из плотного облака и объединяется в пределах ImageTask только при успешной E/N/H-геопривязке. DTM, Ground/AboveGround/Unknown классификация, OpenMVS ReconstructMesh/TextureMesh запускаются после глобального dense stage при наличии соответствующих runtime executables; ортофото и автоматические контуры зданий ещё не реализованы.");
             progress?.Report($"Очередь завершена: готово {completed}/{plannedBlocks} блоков; восстановлено без пересчёта {resumed}.");
             string reportPath = Path.Combine(outputRoot, "HCE600_BLOCK_STITCH_REPORT.txt");
             await File.WriteAllLinesAsync(reportPath, report, token);
@@ -552,6 +552,9 @@ namespace ExpertNormCAD.Core
                 var surface = Hce600SurfaceProductEngine.BuildDsmFromPly(plyPath, dsmPath, 0.5,
                     message => progress?.Report($"HCE600 {taskName} / блок {blockNo}: {message}"));
                 report.Add($"  DSM BLOCK: {surface.Message} Файл: {surface.RasterPath}");
+                if (georeferenced)
+                    progress?.Report("ПОВЕРХНОСТЬ ГОТОВА: " + surface.RasterPath +
+                        "; доступна первая поверхность завершённого блока, дальнейшая обработка идёт в фоне.");
                 if (!georeferenced)
                     report.Add("  DSM BLOCK WARNING: preview рассчитан в локальной системе COLMAP и не является проектной геопривязанной поверхностью.");
                 SessionBlackBoxLogger.Log("HCE600 / DSM block", surface.Message,
@@ -568,6 +571,88 @@ namespace ExpertNormCAD.Core
                     new Dictionary<string, string> { ["Task"] = taskName, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
                         ["PLY"] = plyPath, ["DSM"] = dsmPath });
                 return null;
+            }
+        }
+
+        private static async Task BuildMeshAndTextureTaskAsync(string openMvsBin, TaskImages task,
+            string taskOutput, string resultDirectory, string sparseTxt, string openMvsOutput,
+            string densePlyPath, CancellationToken token, List<string> report, IProgress<string>? progress)
+        {
+            string reconstructExe = Path.Combine(openMvsBin, "ReconstructMesh.exe");
+            string textureExe = Path.Combine(openMvsBin, "TextureMesh.exe");
+            if (!File.Exists(reconstructExe) || !File.Exists(textureExe))
+            {
+                report.Add($"  MESH/TEXTURE: OpenMVS ReconstructMesh.exe or TextureMesh.exe отсутствует; dense PLY и DSM сохранены.");
+                return;
+            }
+
+            try
+            {
+                string denseMvs = Path.Combine(openMvsOutput, "scene_dense.mvs");
+                string meshPly = Path.Combine(openMvsOutput, "scene_dense_mesh.ply");
+                string texturedMvs = Path.Combine(openMvsOutput, "scene_dense_mesh_textured.mvs");
+                string texturedPly = Path.Combine(openMvsOutput, "scene_dense_mesh_textured.ply");
+                if (File.Exists(meshPly)) File.Delete(meshPly);
+                if (File.Exists(texturedMvs)) File.Delete(texturedMvs);
+                if (File.Exists(texturedPly)) File.Delete(texturedPly);
+
+                await WaitForMemoryHeadroomAsync(token, progress);
+                progress?.Report($"Фоновая 3D-модель {task.Name}: OpenMVS ReconstructMesh...");
+                await Run(reconstructExe, new[] { "--input-file", denseMvs,
+                    "--pointcloud-file", densePlyPath, "--output-file", meshPly, "--max-threads", "2" },
+                    taskOutput, token, task.Name, 9998, "global_reconstruct_mesh");
+                if (!File.Exists(meshPly))
+                    throw new InvalidDataException("ReconstructMesh завершился без scene_dense_mesh.ply.");
+
+                await WaitForMemoryHeadroomAsync(token, progress);
+                progress?.Report($"Фоновая текстуризация {task.Name}: OpenMVS TextureMesh...");
+                await Run(textureExe, new[] { "--input-file", denseMvs,
+                    "--mesh-file", meshPly, "--output-file", texturedMvs, "--max-threads", "2" },
+                    taskOutput, token, task.Name, 9997, "global_texture_mesh");
+
+                bool hasTexturePly = File.Exists(texturedPly);
+                string meshSource = hasTexturePly ? texturedPly : meshPly;
+                string georeferencedMesh = Path.Combine(openMvsOutput, "scene_dense_mesh_ENH_local.ply");
+                var meshGeoreference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
+                    Path.Combine(sparseTxt, "images.txt"), task.Images, task.Directory,
+                    meshSource, georeferencedMesh,
+                    Path.Combine(openMvsOutput, "HCE600_MESH_GEOREFERENCING_REPORT.csv"));
+                string suffix = meshGeoreference.Success ? "ENH_local" : "COLMAP_local";
+                string resultName = hasTexturePly ? $"merged_mesh_textured_{suffix}.ply" : $"merged_mesh_{suffix}.ply";
+                string finalMesh = Path.Combine(resultDirectory, resultName);
+                File.Copy(meshGeoreference.Success ? georeferencedMesh : meshSource, finalMesh, overwrite: true);
+
+                string textureBase = Path.GetFileNameWithoutExtension(texturedMvs);
+                if (File.Exists(texturedMvs))
+                    File.Copy(texturedMvs, Path.Combine(resultDirectory, Path.GetFileName(texturedMvs)), overwrite: true);
+                foreach (string sidecar in Directory.EnumerateFiles(openMvsOutput)
+                    .Where(f => Path.GetFileName(f).StartsWith(textureBase, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(Path.GetFullPath(f), Path.GetFullPath(texturedMvs), StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(Path.GetFullPath(f), Path.GetFullPath(texturedPly), StringComparison.OrdinalIgnoreCase)))
+                {
+                    string target = Path.Combine(resultDirectory, Path.GetFileName(sidecar));
+                    if (!string.Equals(Path.GetFullPath(sidecar), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+                        File.Copy(sidecar, target, overwrite: true);
+                }
+
+                report.Add($"  OPENMVS MESH: {(hasTexturePly ? "textured" : "untextured")} mesh сохранён: {finalMesh}");
+                report.Add($"  OPENMVS TEXTURE SCENE: {(File.Exists(texturedMvs) ? Path.Combine(resultDirectory, Path.GetFileName(texturedMvs)) : "не создана")}");
+                report.Add($"  MESH GEOREFERENCE: {(meshGeoreference.Success ? meshGeoreference.Message : "не подтверждена; mesh оставлен в системе COLMAP: " + meshGeoreference.Message)}");
+                SessionBlackBoxLogger.Log("HCE600 / mesh texture",
+                    "OpenMVS ReconstructMesh/TextureMesh completed for merged ImageTask dense scene.",
+                    new Dictionary<string, string> { ["Task"] = task.Name, ["Mesh"] = finalMesh,
+                        ["Textured"] = hasTexturePly.ToString(), ["Georeferenced"] = meshGeoreference.Success.ToString(),
+                        ["TextureScene"] = texturedMvs, ["OpenMVS"] = openMvsOutput });
+                progress?.Report("МОДЕЛЬ ГОТОВА: " + finalMesh +
+                    "; 3D mesh зарегистрирован в результатах, CRS/вертикальный датум требуют проверки.");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                report.Add($"  OPENMVS MESH/TEXTURE WARNING ({task.Name}): {ex.Message}. Dense PLY/DSM сохранены.");
+                SessionBlackBoxLogger.LogError("HCE600 / mesh texture",
+                    "OpenMVS mesh/texture stage failed; dense cloud and surface products remain available.", ex,
+                    new Dictionary<string, string> { ["Task"] = task.Name, ["OpenMVS"] = openMvsOutput });
             }
         }
 
@@ -640,6 +725,8 @@ namespace ExpertNormCAD.Core
                         report.Add("  GLOBAL DTM GROUND CANDIDATE WARNING: " + dtmError.Message);
                     }
                 }
+                await BuildMeshAndTextureTaskAsync(openMvsBin, task, taskOutput, resultDirectory,
+                    sparseTxt, openMvsOutput, dense.DensePlyPath, token, report, progress);
                 SessionBlackBoxLogger.Log("HCE600 / global dense", "Завершена фоновая плотная реконструкция объединённой sparse-модели ImageTask.",
                     new Dictionary<string, string> { ["Task"] = task.Name, ["RegisteredSparseBlocks"] = "2+",
                         ["Georeferenced"] = georeference.Success.ToString(), ["DensePly"] = finalPly,

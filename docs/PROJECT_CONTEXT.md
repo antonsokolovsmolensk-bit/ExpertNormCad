@@ -6566,3 +6566,13 @@ HCE600 должен выдавать не просто одну визуальн
 - Добавлен `.asc` в ручной фильтр подключения пространственных продуктов. DTM GroundCandidate не подключается автоматически, чтобы предварительная классификация не попала в рабочую сцену без проверки.
 - После глобальной OpenMVS плотной реконструкции также создаётся global DTM GroundCandidate, если E/N/H геопривязка прошла QA. При совместимых ImageTask их candidate DTM объединяется.
 - Build 2196 / workflow run `50599448543`, commit `5557a55ecf34c39315962b0df5f15bfd91b93e81`: Release build и обе регрессии успешны; OpenMVS CPU и COLMAP 4.1.1 CPU smoke-tests успешны. Artifact `ExpertNormCAD-win-x64-2196`, ID `17355570135`, size `125624349` bytes, digest `sha256:ffc8740ebec7bfc001e19a4b0d8263e4911b0ed1d4f73505976d9522235f4890`. Updater control prerelease tag `control-50599448543`; stable release не создавался.
+
+
+## 2026-12-20 — OpenMVS mesh/texture stage and first-block surface notification
+
+- В `BuildGlobalDenseTaskAsync` добавлен следующий фоновой этап: OpenMVS `ReconstructMesh` из глобального dense PLY, затем `TextureMesh` с сохранением MVS/texture sidecars. Оба процесса идут через общий process diagnostics, CPU cap 2 threads и memory-headroom gate; при отсутствии exe или ошибке dense PLY/DSM не теряются.
+- Если TextureMesh создаёт textured PLY, он геопривязывается тем же проверенным E/N/H transform (включая normals/faces, если PLY schema поддерживается) и сохраняется как `merged_mesh_textured_ENH_local.ply`; если геопривязка не прошла, остаётся явно маркированный COLMAP-local mesh. Исходные OpenMVS MVS/texture sidecars копируются в результатную папку.
+- В `BuildBlockDsm` добавлено событие готовности поверхности сразу после первого геопривязанного блока, а не только после мозаики всей задачи. Так DSM первого блока появляется и автоматически регистрируется в проекте, пока следующие блоки продолжают фоновую очередь.
+- Полная очередь HCE600 теперь также обрабатывает события автоматического подключения DSM; ранее callback был подключён только к запуску одного блока.
+- Ручное подключение PLY с именем содержащим `mesh` классифицируется как Mesh, а не PointCloud.
+- Build 2197 / run `50599800802`, commit `25046b15f4ef8f3bb6180380b1695fd1eddeca0a`: Release build и regression прошли; control prerelease tag `control-50599800802`, artifact `ExpertNormCAD-win-x64-2197`, ID `17354804814`, 125625426 bytes, digest `sha256:ce1dca391df7967f05703e4fe2944109d4628cb7cedea7d3d04448698b625d06`.

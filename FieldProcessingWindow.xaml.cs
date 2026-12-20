@@ -143,6 +143,7 @@ namespace ExpertNormCAD
             string extension = Path.GetExtension(dlg.FileName).ToLowerInvariant();
             string productKind = extension switch
             {
+                ".ply" when Path.GetFileNameWithoutExtension(dlg.FileName).Contains("mesh", StringComparison.OrdinalIgnoreCase) => "Mesh",
                 ".ply" or ".las" or ".laz" or ".pcd" or ".xyz" or ".e57" => "PointCloud",
                 ".obj" => "Mesh",
                 ".tif" or ".tiff" or ".asc" => "RasterSurfaceOrOrthophoto",
@@ -798,6 +799,7 @@ namespace ExpertNormCAD
                         return;
                     }
                     UpdateHce600Progress(message);
+                    TryAutoAttachHce600Dsm(message);
                     TxtScanStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
