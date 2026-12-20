@@ -7247,3 +7247,56 @@ Run #2258 (`50623094127`) для коммита `b82adb98a40ab73a421146baecc37db
 
 ### Следующий конкретный инженерный шаг
 Добавить общий workspace builder и pair-candidate generator, используя per-task pose/local indexes, task-prefixed image paths и манифесты. Затем добавить CI smoke проверки фактического COLMAP 4.1.1 CLI для `matches_importer`, `--match_type pairs`, `--match_list_path`, `--ImageReader.mask_path` и `single_camera_per_folder`. После этого подключить matching database reader, геометрические метрики и resolver; завершить единый QA-агрегатор и регрессионные тесты. До завершения этих этапов статус графа остаётся `NOT BUILT`, а не «сшито 26 задач».
+
+
+---
+
+## 2026-12-20 — Реализация общего межзадачного COLMAP workspace и graph QA
+
+Эта запись дополняет и актуализирует обязательный стандарт межзадачной увязки, утверждённый выше. Все изменения — только в `integration/full-control-build-2026-12`; `main` не изменять.
+
+### Реализованный orchestration pipeline
+Добавлен `Core/Hce600InterTaskGraphPipeline.cs` и подключён к `Hce600BlockStitchEngine.RunAsync` после завершения независимой обработки ImageTask.
+
+1. В каталоге результатов создаётся единое пространство `_IMAGE_TASK_GRAPH`:
+   - `images/task_XX/<escaped-relative-path>` — копии исходных изображений с уникальным префиксом задачи;
+   - `masks/task_XX/` — зеркальные каталоги масок; на текущем этапе для ImageTask маски не назначаются (`masksPresent=false`), Media-маски не подмешиваются;
+   - `task-databases/task_XX.db` — staging-базы для извлечения признаков с отдельной калибровкой каждой задачи;
+   - `database.db` — итоговая общая COLMAP database после последовательного `database_merger`;
+   - `pairs.txt`, manifests, CSV/JSON QA и отдельные журналы команд.
+2. Staging DB объединяются точными параметрами COLMAP 4.1.1: `--database_path1`, `--database_path2`, `--merged_database_path`. Идентификаторы камер/изображений могут быть переназначены COLMAP; соответствие сохраняется по уникальному `images.name=task_XX/...`.
+3. Признаки извлекаются отдельно для каждой ImageTask через `feature_extractor` и image list. `camera.txt` читается независимо на задачу и передаётся как её собственная модель/параметры, если калибровка пригодна.
+4. `ImageReader.single_camera_per_folder=1` включается только при пригодной калибровке, совпадении размеров всех изображений с camera.txt и единой EXIF-идентичности Make/Model/Lens/FocalLength по всем кадрам задачи. Если условие не подтверждено, общий camera ID не принудителен. Разные ImageTask не получают одну глобальную калибровку.
+5. Кандидаты теперь строятся из уже сформированных per-task CSV индексов `HCE600_CAMERA_POSE_INDEX.csv` и `HCE600_LOCAL_NE_COORDINATES.csv`, а не из повторного независимого парсинга sidecar-файлов:
+   - WGS84: радиус предварительного поиска 50 м;
+   - локальные E/N: радиус 35 м и только при совпадающих явных `BaseId` и `CorsShiftId`/coordinate-shift ID;
+   - не более 12 ближайших кандидатов на изображение;
+   - координаты используются только для генерации кандидатов, никогда как доказательство ребра.
+   - `BaseId`/shift ID считываются только из явных `task_info.json` или `task_info.txt`; если метаданные отсутствуют, локальные координаты не сравниваются между задачами.
+6. Для custom pair list запускается `COLMAP 4.1.1 matches_importer --match_type pairs` на общей базе. Этот режим выполняет feature matching указанных пар и встроенную COLMAP two-view geometric verification (RANSAC). Полный N² matcher не запускается.
+7. Из SQLite читаются межзадачные пары из `matches` и `two_view_geometries`. QA сохраняет и raw matches, не прошедшие геометрическую проверку, как явно отклонённые/неподтверждённые кандидаты. Для проверенных inliers рассчитывается Sampson epipolar residual по F-матрице и keypoint coordinates. Эта метрика называется геометрическим эпиполярным остатком, а НЕ reprojection error из bundle adjustment.
+8. В `Hce600TaskLinkGraph.Resolve` поступают измеренные task-to-task evidence. Текущее консервативное условие принятия ребра: минимум 2 разные verified image pairs, минимум 30 verified inliers суммарно, inlier ratio не ниже 0.25, медиана попарных Sampson residual не выше 2 px, доступна измеренная F-геометрия. GNSS-only ребро не принимается.
+9. Общий QA:
+   - `HCE600_INTER_TASK_CANDIDATE_PAIRS.csv`;
+   - `HCE600_INTER_TASK_VERIFIED_EDGES.csv` — принятые и отклонённые межзадачные рёбра с причинами и метриками;
+   - `HCE600_INTER_TASK_COMPONENTS.csv`;
+   - `HCE600_INTER_TASK_GRAPH_QA.json` — ожидаемое/фактическое число задач (26 — контрольное ожидание), инвентарь, количество кадров, candidate/verified pairs, принятые/отклонённые task edges, компоненты, isolated tasks, доля крупнейшей компоненты, параметры и пути отчётов.
+   - При сбое общего этапа сохраняется `BLOCKED` QA manifest с инвентарём задач; независимые результаты ImageTask не удаляются и не блокируются.
+10. Исходные файлы и sidecar-файлы не изменяются. В workspace копируются изображения; все DB, masks, manifests и логи создаются только в каталоге результатов. Общий mapper и межзадачное слияние облаков автоматически не запускаются только из-за факта наличия рёбер: сначала требуется отдельный QA графа и координатной согласованности.
+
+### Проверки COLMAP 4.1.1
+- CI #2282 успешно завершил сборку и регрессионные тесты для предыдущего этапа генерации кандидатов.
+- В workflow добавлены проверки точной поставляемой версии COLMAP 4.1.1: help для `matches_importer`, `feature_extractor`, `single_camera_per_folder`, `image_list_path`, `database_merger` и его точных аргументов.
+- Дополнительно добавлен runtime smoke fixture: извлечение признаков двух task-prefixed папок в staging DB, объединение через `database_merger`, затем вызов `matches_importer --match_type pairs`. Этот smoke fixture проверяет выполнение команд и совместимость схемы, но не заменяет запуск на реальных 26 ImageTask.
+- При разработке подтверждены точные опции `database_merger` по исходному коду официального тега COLMAP 4.1.1. Использование опций `input_path1/input_path2/output_path` было ошибочным и исправлено на `database_path1/database_path2/merged_database_path`.
+
+### Текущая граница готовности
+- **Реализовано в коде:** общий task-prefixed workspace; отдельные per-task staging DB; общий merged DB; калибровочный preflight; кандидаты из готовых CSV индексов; custom pair list; запуск COLMAP custom matching/geometric verification; чтение DB геометрии; Sampson residual; graph resolver; task components; global QA manifest; blocked QA fallback.
+- **Требует CI подтверждения:** компиляция новой pipeline реализации, регрессионные тесты и новый COLMAP 4.1.1 runtime smoke fixture на текущей голове ветки.
+- **Не выполнено на пользовательских исходных данных:** фактический прогон всех 26 ImageTask, измеренное количество candidate/verified pairs, реальные принятые рёбра и компоненты. У текущих диагностических пакетов нет полного набора исходных ImageTask/sidecar для выполнения этой операции на стороне репозитория. Эти числа нельзя выдумывать или выдавать за полученные.
+- **Не является частью этой реализации:** Media spatial registration и допуск Media в сцену; автоматическая генерация/визуальная валидация масок для ImageTask; межзадачный mapper; общая sparse/dense сцена; абсолютная геодезическая проверка трансформаций; DSM/DTM/orthophoto QA.
+- До успешного CI и реального прогона на полном наборе статус 26 задач — `IMPLEMENTED_NOT_YET_VALIDATED_ON_SOURCE_DATA`, не `PASS` и не «26 задач сшиты».
+- Windows ZIP не выпускать до успешного CI текущей головы и завершения согласованной проверки. Ночной режим остаётся выключенным.
+
+### Следующий шаг
+Дождаться CI на текущей голове. После успешного CI — использовать свежую сборку на исходной выгрузке с 26 ImageTask; проверить в `_IMAGE_TASK_GRAPH` manifests, единую `database.db`, число пар и граф QA. До получения этого реального результата не объявлять граф готовым.
