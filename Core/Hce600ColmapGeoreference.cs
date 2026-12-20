@@ -17,7 +17,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600ColmapGeoreference
 {
-    public const string AlgorithmVersion = "colmap-local-enh-control-plane-v2";
+    public const string AlgorithmVersion = "colmap-local-enh-control-plane-v3";
 
     public static Hce600GeoreferenceResult TryGeoreferenceBlock(
         string colmapImagesTxt,
@@ -56,7 +56,8 @@ public static class Hce600ColmapGeoreference
                 if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1 ||
                     !poseGroups.TryGetValue(sourceName, out var pose) || pose is null ||
                     !pose.Easting.HasValue || !pose.Northing.HasValue || !pose.Elevation.HasValue ||
-                    !HasExpectedLocalPrefix(pose.Easting.Value, "14") || !HasExpectedLocalPrefix(pose.Northing.Value, "35")) continue;
+                    !double.IsFinite(pose.Easting.Value) || !double.IsFinite(pose.Northing.Value) ||
+                    !double.IsFinite(pose.Elevation.Value)) continue;
                 pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value, pose.Elevation.Value));
             }
 
@@ -222,11 +223,19 @@ public static class Hce600ColmapGeoreference
     private static Vec3 TransformDirection(Vec3 direction, Vec3 u, Vec3 v, Vec3 normal,
         Similarity2D fit, HeightPlane height)
     {
+        // PLY normals are covectors: transform them by inverse-transpose(J),
+        // not by the point/direction Jacobian J. J maps camera-plane coordinates
+        // (u,v,n) to local (E,N,H), including the fitted height-plane slopes.
         double x = Dot(direction, u), y = Dot(direction, v), z = Dot(direction, normal);
-        return Normalize(new Vec3(
-            fit.Scale * (fit.Cos * x - fit.Sin * y),
-            fit.Scale * (fit.Sin * x + fit.Cos * y),
-            height.SlopeU * x + height.SlopeV * y + fit.Scale * z));
+        double scale = fit.Scale;
+        if (!double.IsFinite(scale) || scale <= 0)
+            throw new InvalidDataException("Некорректный масштаб при преобразовании нормалей.");
+        double nx = (fit.Cos * x - fit.Sin * y) / scale -
+            (fit.Cos * height.SlopeU - fit.Sin * height.SlopeV) * z / (scale * scale);
+        double ny = (fit.Sin * x + fit.Cos * y) / scale -
+            (fit.Sin * height.SlopeU + fit.Cos * height.SlopeV) * z / (scale * scale);
+        double nz = z / scale;
+        return Normalize(new Vec3(nx, ny, nz));
     }
 
     private static Similarity2D FitSimilarity(List<ControlPair> pairs, Vec3 origin, Vec3 u, Vec3 v)
