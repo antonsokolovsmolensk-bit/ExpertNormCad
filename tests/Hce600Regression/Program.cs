@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Globalization;
+using System.Threading;
 using ExpertNormCAD.Core;
 using OpenCvSharp;
 
@@ -25,6 +26,7 @@ try
     TestHce600Orthophoto(root);
     TestHce600OrthophotoBinary(root);
     TestHce600DsmSurface(root);
+    TestHce600OutputSourceGuard(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -32,6 +34,24 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestHce600OutputSourceGuard(string root)
+{
+    string source = Path.Combine(root, "source-tree-guard");
+    Directory.CreateDirectory(source);
+    bool rejected = false;
+    try
+    {
+        Hce600BlockStitchEngine.RunAsync(
+            source, Path.Combine(source, "results"), 200, 30, 1, CancellationToken.None)
+            .GetAwaiter().GetResult();
+    }
+    catch (InvalidOperationException ex) when (ex.Message.Contains("внутри исходной папки", StringComparison.OrdinalIgnoreCase))
+    {
+        rejected = true;
+    }
+    Require(rejected, "HCE600 must reject an output directory inside the source export tree.");
 }
 
 static void TestPhotoFilter(string root)
