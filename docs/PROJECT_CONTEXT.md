@@ -6595,3 +6595,8 @@ HCE600 должен выдавать не просто одну визуальн
 ### Full OpenMVS runtime toolchain smoke and output working directory
 - Build 2200 / run `50600980798`, commit `4bfb451960ecafb2194ed37407c37fb8144c010e`: Windows Release build and both regression suites succeeded. OpenMVS CPU runtime v2.4.0 smoke-started all five executables: InterfaceCOLMAP, DensifyPointCloud, ReconstructMesh, RefineMesh, TextureMesh. COLMAP 4.1.1 CPU smoke passed. Artifact `ExpertNormCAD-win-x64-2200`, ID `17355354463`, 125630136 bytes, digest `sha256:1ea8c09e9d8a61c1c3ca830e6f16e4ea4d4e78b3ddaabeffb020a7f92d814f65`; updater control prerelease `control-50600980798`, stable release not created.
 - Mesh/Refine/Texture process working directory is explicitly the OpenMVS scene directory so default output names such as `scene_dense_mesh.ply` are written beside `scene_dense.mvs`, independent of the caller's task workspace.
+
+
+### OpenMVS mesh artifact preservation and run 2201
+- Build 2201 / run `50601277904`, commit `ed7c9a863238cb8da4c71fb99a64629ca9dfd4b4`: Release build, raster regression, HCE600 regression, full OpenMVS 2.4.0 five-tool smoke and COLMAP 4.1.1 CPU smoke all passed. Control prerelease `control-50601277904`, artifact `ExpertNormCAD-win-x64-2201`, ID `17356001360`, 125630248 bytes, digest `sha256:a38b80b2bec2ee536e608afe2dfcad741d8a42f48a677001c723975854611d62`.
+- Texture output packaging now retains the original local textured PLY, the mesh PLY passed into TextureMesh, the MVS scene, and texture sidecars alongside the georeferenced PLY. This prevents a copied MVS scene from losing its referenced mesh file.

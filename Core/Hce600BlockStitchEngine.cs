@@ -668,9 +668,14 @@ namespace ExpertNormCAD.Core
                 string finalMesh = Path.Combine(resultDirectory, resultName);
                 File.Copy(meshGeoreference.Success ? georeferencedMesh : meshSource, finalMesh, overwrite: true);
 
+                // Keep the original local mesh inputs beside the MVS scene; the MVS file may reference them by filename.
+                foreach (string meshSidecar in new[] { meshForTexture, texturedPly, texturedMvs }.Where(File.Exists))
+                {
+                    string target = Path.Combine(resultDirectory, Path.GetFileName(meshSidecar));
+                    if (!string.Equals(Path.GetFullPath(meshSidecar), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+                        File.Copy(meshSidecar, target, overwrite: true);
+                }
                 string textureBase = Path.GetFileNameWithoutExtension(texturedMvs);
-                if (File.Exists(texturedMvs))
-                    File.Copy(texturedMvs, Path.Combine(resultDirectory, Path.GetFileName(texturedMvs)), overwrite: true);
                 foreach (string sidecar in Directory.EnumerateFiles(openMvsOutput)
                     .Where(f => Path.GetFileName(f).StartsWith(textureBase, StringComparison.OrdinalIgnoreCase) &&
                         !string.Equals(Path.GetFullPath(f), Path.GetFullPath(texturedMvs), StringComparison.OrdinalIgnoreCase) &&
