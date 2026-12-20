@@ -51,13 +51,35 @@ namespace ExpertNormCAD.Engines
                 string logsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs");
                 if (Directory.Exists(logsDir))
                 {
+                    const long processLogBudget = 12L * 1024 * 1024;
+                    const long processLogLimit = 4L * 1024 * 1024;
+                    long copiedLogBytes = 0;
+                    var logManifest = new StringBuilder();
+                    logManifest.AppendLine("# Автоматически собранные журналы процессов фотограмметрии");
+                    logManifest.AppendLine("- Рекурсивный сбор всех доступных *.log из SessionLogs.");
+                    logManifest.AppendLine("- Лимит одного файла: 4 MiB; общий лимит: 12 MiB.");
                     string targetLogs = Path.Combine(workDir, "SessionLogs");
                     Directory.CreateDirectory(targetLogs);
-                    foreach (string file in Directory.GetFiles(logsDir, "*.log").TakeLast(12))
+                    foreach (string file in Directory.GetFiles(logsDir, "*.log", SearchOption.AllDirectories)
+                        .OrderByDescending(File.GetLastWriteTimeUtc))
                     {
-                        string content = SanitizeText(File.ReadAllText(file, Encoding.UTF8));
-                        File.WriteAllText(Path.Combine(targetLogs, Path.GetFileName(file)), content, new UTF8Encoding(true));
+                        try
+                        {
+                            var info = new FileInfo(file);
+                            string relative = Path.GetRelativePath(logsDir, file);
+                            if (info.Length > processLogLimit) { logManifest.AppendLine("- SKIPPED " + relative + ": больше 4 MiB"); continue; }
+                            if (copiedLogBytes + info.Length > processLogBudget) { logManifest.AppendLine("- SKIPPED " + relative + ": общий лимит 12 MiB"); continue; }
+                            string target = Path.Combine(targetLogs, relative);
+                            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                            string content = SanitizeText(File.ReadAllText(file, Encoding.UTF8));
+                            File.WriteAllText(target, content, new UTF8Encoding(true));
+                            copiedLogBytes += info.Length;
+                            logManifest.AppendLine("- INCLUDED " + relative + " (" + info.Length + " bytes)");
+                        }
+                        catch (Exception ex) { logManifest.AppendLine("- ERROR " + Path.GetFileName(file) + ": " + ex.Message); }
                     }
+                    logManifest.AppendLine("- Copied bytes: " + copiedLogBytes);
+                    File.WriteAllText(Path.Combine(workDir, "SessionLogs", "collection-manifest.md"), logManifest.ToString(), new UTF8Encoding(true));
                     string crash = Path.Combine(logsDir, "crash_startup.txt");
                     if (File.Exists(crash))
                         File.WriteAllText(Path.Combine(workDir, "crash_startup.txt"),
