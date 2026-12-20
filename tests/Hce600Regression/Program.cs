@@ -27,6 +27,7 @@ try
     TestHce600OrthophotoBinary(root);
     TestHce600DsmSurface(root);
     TestHce600OutputSourceGuard(root);
+    TestHce600GroundPointDiscovery(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -34,6 +35,28 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestHce600GroundPointDiscovery(string root)
+{
+    string task = Path.Combine(root, "ground-point-discovery");
+    Directory.CreateDirectory(task);
+    File.WriteAllText(Path.Combine(task, "survey_points.csv"),
+        "PointID,Easting,Northing,Elevation,Code\\n" +
+        "G-01,140001.25,357001.50,82.375,GROUND\\n" +
+        "C-01,140002.25,357002.50,82.475,CHECK\\n" +
+        "U-01,140003.25,357003.50,82.575,OTHER\\n");
+    File.WriteAllText(Path.Combine(task, "posFile_NE.txt"),
+        "ImgName,Easting,Northing,Elevation\\nframe.jpg,140000,357000,82\\n");
+    var result = Hce600GroundPointDiscovery.Scan(task);
+    Require(result.Files.Count == 1, "Only a candidate survey-point sidecar should be discovered; image pose sidecars must be excluded.");
+    var points = result.Files[0];
+    Require(points.PointCount == 3 && points.GroundLabelCount == 1 &&
+            points.CheckPointLabelCount == 1 && points.UnknownLabelCount == 1,
+        "Ground/check/unknown point labels were not counted correctly.");
+    Require(points.Status == "DISCOVERED_NOT_YET_USABLE" &&
+            points.Note.Contains("CRS", StringComparison.OrdinalIgnoreCase),
+        "Discovered points must remain gated until local CRS and vertical datum are verified.");
 }
 
 static void TestHce600OutputSourceGuard(string root)
