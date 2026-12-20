@@ -554,7 +554,23 @@ namespace ExpertNormCAD.Core
             catch (OperationCanceledException) { throw; }
             catch (Exception graphEx)
             {
+                string graphDirectory = Path.Combine(resultsRoot, "_IMAGE_TASK_GRAPH");
+                Directory.CreateDirectory(graphDirectory);
+                string blockedQaPath = Path.Combine(graphDirectory, "HCE600_INTER_TASK_GRAPH_QA.json");
+                File.WriteAllText(blockedQaPath, JsonSerializer.Serialize(new
+                {
+                    status = "BLOCKED",
+                    generatedUtc = DateTime.UtcNow,
+                    expectedTaskCount = 26,
+                    discoveredTaskCount = tasks.Count,
+                    imageCount = tasks.Sum(t => t.Images.Count),
+                    taskInventory = tasks.Select(t => new { task = t.Name, imageCount = t.Images.Count }).ToArray(),
+                    acceptedTaskEdges = 0,
+                    sourceImagesModified = false,
+                    error = graphEx.ToString()
+                }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
                 report.Add("INTER-TASK GRAPH STATUS: BLOCKED; independent per-task outputs are preserved. " + graphEx.Message);
+                report.Add("  Blocked QA manifest: " + blockedQaPath);
                 SessionBlackBoxLogger.LogError("HCE600 / inter-task graph", "Межзадачный граф не завершён; независимые продукты ImageTask сохранены.", graphEx);
                 progress?.Report("Межзадачный граф заблокирован ошибкой; независимые продукты ImageTask сохранены. " + graphEx.Message);
             }
