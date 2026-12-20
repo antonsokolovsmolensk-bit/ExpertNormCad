@@ -255,7 +255,10 @@ static void TestHce600MediaGeometryProfile(string root)
         "A user-editable Media geometry profile must be emitted outside the source tree.");
     Require(profile.RansacMaxErrorPx == 6.0 && profile.RansacMinNumInliers == 8 &&
         profile.RansacMinInlierRatio == 0.10 && profile.MinimumVerifiedInliers == 24 &&
-        profile.MaximumMedianSampsonResidualPx == 3.5,
+        profile.MaximumMedianSampsonResidualPx == 3.5 &&
+        profile.Wgs84CandidateRadiusMeters == 50.0 &&
+        profile.ComparableLocalCandidateRadiusMeters == 35.0 &&
+        profile.MaximumCandidateNeighborsPerImage == 12,
         "Ground Media profile defaults must be more permissive than the UAV neighbor profile.");
     profile.RansacMaxErrorPx = 8.5;
     profile.RansacMinNumInliers = 10;
@@ -265,6 +268,13 @@ static void TestHce600MediaGeometryProfile(string root)
         args.Contains("8.5") && args.Contains("--TwoViewGeometry.min_num_inliers") &&
         args.Contains("10") && args.Contains("--TwoViewGeometry.min_inlier_ratio"),
         "Media RANSAC CLI arguments must reflect configurable profile values.");
+
+    var sift = Hce600InterTaskGraphPipeline.BuildMediaSiftExtractionArguments();
+    Require(sift.SequenceEqual(new[]
+        {
+            "--SiftExtraction.estimate_affine_shape", "1",
+            "--SiftExtraction.domain_size_pooling", "1"
+        }), "Affine SIFT and domain-size pooling must be enabled only through the Media-specific argument helper.");
 }
 
 static void TestHce600MatcherDiagnostics(string root)
