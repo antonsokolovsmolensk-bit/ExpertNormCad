@@ -472,7 +472,9 @@ public static class Hce600InterTaskGraphPipeline
                 {
                     string make = metadata.GetQuery("/app1/ifd/{ushort=271}")?.ToString() ?? "";
                     string model = metadata.GetQuery("/app1/ifd/{ushort=272}")?.ToString() ?? "";
-                    string id = (make + "|" + model).Trim('|');
+                    string lens = metadata.GetQuery("/app1/ifd/{ushort=42036}")?.ToString() ?? "";
+                    string focal = metadata.GetQuery("/app1/ifd/exif/{ushort=37386}")?.ToString() ?? "";
+                    string id = string.Join("|", new[] { make, model, lens, focal }.Where(x => !string.IsNullOrWhiteSpace(x)));
                     if (!string.IsNullOrWhiteSpace(id)) cameraIds.Add(id);
                 }
             }
