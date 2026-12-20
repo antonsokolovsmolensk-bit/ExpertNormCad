@@ -93,7 +93,7 @@ public static class FieldPosNeFileParser
         {
             "n" or "localn" or "northinglocal" => "northing",
             "e" or "locale" or "eastinglocal" => "easting",
-            "el" or "z" or "localh" or "localz" or "localel" or "localheight" => "elevation",
+            "el" or "z" or "h" or "height" or "localh" or "localz" or "localel" or "localheight" => "elevation",
             _ => normalized
         };
     }
