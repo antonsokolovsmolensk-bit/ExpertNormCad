@@ -154,6 +154,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish ExpertNormCAD
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')
         shell: pwsh
         run: |
           dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
@@ -179,6 +180,7 @@ jobs:
           Write-Host "External COLMAP/OpenMVS runtimes remain outside publish-standard."
 
       - name: Assemble ExpertNormCAD-only package
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -235,6 +237,7 @@ jobs:
           Write-Host "Verified: no COLMAP/OpenMVS binaries or directories are present in the distributable."
 
       - name: Upload the single full control build
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')
         uses: actions/upload-artifact@v4
         with:
           name: ExpertNormCAD-win-x64-${{ github.run_number }}
@@ -245,6 +248,7 @@ jobs:
           retention-days: 30
 
       - name: Prepare updater-compatible control release
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')
         if: github.ref == 'refs/heads/integration/full-control-build-2026-12' && !contains(github.event.head_commit.message, '[artifact-only]')
         shell: pwsh
         run: |
@@ -271,6 +275,7 @@ jobs:
           Write-Host "Prepared updater alias $alias with SHA256 $sha"
 
       - name: Publish updater-visible control prerelease
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')
         if: github.ref == 'refs/heads/integration/full-control-build-2026-12' && !contains(github.event.head_commit.message, '[artifact-only]')
         uses: softprops/action-gh-release@v2
         with:
