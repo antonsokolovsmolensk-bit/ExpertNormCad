@@ -63,6 +63,7 @@ namespace ExpertNormCAD.Core
             int plannedBlocks = tasks.Sum(t => CountPlannedBlocks(t.Images.Count, blockSize, overlap));
             int mediaImages = CountMediaImages(Path.Combine(fullRoot, "Media"));
             var totalTimer = Stopwatch.StartNew();
+            SessionBlackBoxLogger.Log("HCE600 / запуск", "Начата блочная фотограмметрия.", new Dictionary<string, string> { ["Источник"] = fullRoot, ["Выход"] = outputRoot, ["COLMAP"] = colmap, ["OpenMVS_bin"] = openMvsBin, ["Задач"] = tasks.Count.ToString(CultureInfo.InvariantCulture), ["Кадров_после_фильтра"] = totalImages.ToString(CultureInfo.InvariantCulture), ["Блоков_план"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие"] = overlap.ToString(CultureInfo.InvariantCulture), ["Потоков"] = threads.ToString(CultureInfo.InvariantCulture) });
             var report = new List<string> { "HCE600 — БЛОЧНАЯ СШИВКА ФОТО", "Аппаратная проверка: " + preflight, "Источник: " + sourceRoot,
                 "COLMAP: " + colmap, "OpenMVS bin: " + openMvsBin,
                 $"Размер блока: {blockSize}; перекрытие: {overlap}; CPU threads: {threads}",
@@ -81,6 +82,7 @@ namespace ExpertNormCAD.Core
                 Directory.CreateDirectory(taskOut);
                 TryMarkHidden(taskOut);
                 report.Add($"Задача {task.Name}: фото {task.Images.Count}");
+                SessionBlackBoxLogger.Log("HCE600 / задача", "Начата обработка ImageTask.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Каталог"] = task.Directory, ["Кадров"] = task.Images.Count.ToString(CultureInfo.InvariantCulture) });
                 var poseIndex = Hce600PoseIndex.Build(task.Directory, task.Images,
                     Path.Combine(taskOut, "HCE600_CAMERA_POSE_INDEX.csv"));
                 var localNeIndex = Hce600LocalNeIndex.Build(task.Directory, task.Images,
@@ -111,6 +113,7 @@ namespace ExpertNormCAD.Core
                     string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
                     string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, threads);
                     attempted++;
+                    SessionBlackBoxLogger.Log("HCE600 / блок", "Начата подготовка блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Попытка"] = attempted.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Кадров"] = images.Count.ToString(CultureInfo.InvariantCulture), ["Первый_индекс"] = start.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие"] = overlap.ToString(CultureInfo.InvariantCulture), ["Fingerprint"] = fingerprint });
                     if (TryLoadBlockCheckpoint(checkpointPath, block, outputRoot, fingerprint, blockSize, overlap, threads, images.Count, out var savedCheckpoint))
                     {
                         string promotedPath = PromoteBlockResult(resultsRoot, task.Name, blockNo, savedCheckpoint!);
@@ -119,6 +122,8 @@ namespace ExpertNormCAD.Core
                             savedCheckpoint = savedCheckpoint with { DensePlyPath = promotedPath };
                             SaveBlockCheckpoint(checkpointPath, savedCheckpoint);
                         }
+                        var resultInfo = new FileInfo(checkpointDensePath);
+                        SessionBlackBoxLogger.Log("HCE600 / checkpoint", "Контрольная точка блока сохранена.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Checkpoint"] = checkpointPath, ["Результат"] = checkpointDensePath, ["Результат_байт"] = resultInfo.Exists ? resultInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Fingerprint"] = fingerprint });
                         CleanupCompletedBlockWorkspace(block);
                         completed++;
                         resumed++;
@@ -167,14 +172,14 @@ namespace ExpertNormCAD.Core
                     {
                         report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
                     }
-                    await Run(colmap, featureArgs, block, token);
+                    await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor");
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
                     await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
                         "--SequentialMatching.overlap", overlap.ToString(), "--FeatureMatching.use_gpu", "0",
-                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token);
+                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "sequential_matcher");
                     progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                     await Run(colmap, new[] { "mapper", "--database_path", db, "--image_path", imageDir,
-                        "--output_path", sparse, "--Mapper.num_threads", Math.Max(1, threads).ToString() }, block, token);
+                        "--output_path", sparse, "--Mapper.num_threads", Math.Max(1, threads).ToString() }, block, token, task.Name, blockNo, "mapper");
                     string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
                         .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
                         .FirstOrDefault() : null;
@@ -182,18 +187,19 @@ namespace ExpertNormCAD.Core
                     else
                     {
                         string txt = Path.Combine(block, "sparse_txt"); Directory.CreateDirectory(txt);
-                        await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token);
+                        await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token, task.Name, blockNo, "model_converter");
                         int cameras = File.Exists(Path.Combine(txt, "images.txt")) ? File.ReadLines(Path.Combine(txt, "images.txt"))
                             .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#") && l.Contains("hce_")) : 0;
                         int points = File.Exists(Path.Combine(txt, "points3D.txt")) ? File.ReadLines(Path.Combine(txt, "points3D.txt"))
                             .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) : 0;
                         report.Add($"  block_{blockNo:D4}: зарегистрировано камер {cameras}; sparse-точек {points:N0}; {block}");
+                        SessionBlackBoxLogger.Log("HCE600 / COLMAP sparse", "Sparse-модель сформирована.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Камер"] = cameras.ToString(CultureInfo.InvariantCulture), ["Sparse_точек"] = points.ToString(CultureInfo.InvariantCulture), ["Каталог"] = model, ["База_байт"] = File.Exists(db) ? new FileInfo(db).Length.ToString(CultureInfo.InvariantCulture) : "0" });
 
                         string denseWorkspace = Path.Combine(block, "colmap_dense");
                         progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — подготовка dense workspace COLMAP");
                         await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
                             "--input_path", model, "--output_path", denseWorkspace,
-                            "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token);
+                            "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token, task.Name, blockNo, "image_undistorter");
 
                         progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
                         var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
@@ -206,6 +212,8 @@ namespace ExpertNormCAD.Core
                             throw new InvalidOperationException($"OpenMVS не построил плотное облако для {task.Name}/block_{blockNo:D4}: {dense.Message}");
                         }
                         report.Add($"  block_{blockNo:D4}: OpenMVS dense vertices {dense.VertexCount:N0}; RGB={dense.HasRgb}; backend={dense.Backend}; PLY={dense.DensePlyPath}");
+                        var denseInfo = new FileInfo(dense.DensePlyPath);
+                        SessionBlackBoxLogger.Log("HCE600 / OpenMVS dense", "Плотное облако OpenMVS проверено.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Вершин"] = dense.VertexCount.ToString(CultureInfo.InvariantCulture), ["RGB"] = dense.HasRgb.ToString(), ["Backend"] = dense.Backend, ["PLY"] = dense.DensePlyPath, ["PLY_байт"] = denseInfo.Exists ? denseInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Scene_MVS"] = dense.ScenePath, ["Логи"] = dense.LogDirectory });
                         string checkpointDensePath = dense.DensePlyPath;
                         string georeferencedPly = Path.Combine(block, "openmvs", "dense_georeferenced_ENH.ply");
                         var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
@@ -236,6 +244,7 @@ namespace ExpertNormCAD.Core
                         newlyCompleted++;
                     }
                     blockTimer.Stop();
+                    SessionBlackBoxLogger.Log("HCE600 / блок", "Завершён цикл обработки блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Успешно_готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = blockTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Новых_в_сессии"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture) });
                     double percent = plannedBlocks == 0 ? 100.0 : completed * 100.0 / plannedBlocks;
                     string etaText = newlyCompleted > 0
                         ? FormatDuration(TimeSpan.FromSeconds(Math.Max(0,
@@ -266,6 +275,7 @@ namespace ExpertNormCAD.Core
                     string.Join(Environment.NewLine, report) + Environment.NewLine + "Отчёт: " + stoppedReportPath;
             }
             report.Add($"Готовых блоков: {completed} из {plannedBlocks}; попыток в этой сессии: {attempted}; восстановлено из контрольных точек: {resumed}; новых завершено: {newlyCompleted}; общее время: {FormatDuration(totalTimer.Elapsed)}.");
+            SessionBlackBoxLogger.Log("HCE600 / итог", "Обработка очереди завершена.", new Dictionary<string, string> { ["Готово"] = completed.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Попыток"] = attempted.ToString(CultureInfo.InvariantCulture), ["Восстановлено"] = resumed.ToString(CultureInfo.InvariantCulture), ["Новых"] = newlyCompleted.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = totalTimer.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture), ["Результаты"] = resultsRoot });
             report.Add($"Media-фото, отложенные до подтверждения парности: {mediaImages:N0}.");
             report.Add("Dense cloud: OpenMVS CPU PatchMatch, отдельно для каждого COLMAP-блока.");
             report.Add("Локальная привязка: posFile_NE.txt читается в исходных E/N без пересчёта. Координаты E с началом 14 и N с началом 35 отмечаются как соответствующие рабочему диапазону; значения не сдвигаются и не преобразуются. Для каждого ImageTask создан отдельный HCE600_LOCAL_NE_COORDINATES.csv с точным сопоставлением имени кадра.");
@@ -627,30 +637,19 @@ namespace ExpertNormCAD.Core
             return "";
         }
 
-        private static async Task Run(string executable, IEnumerable<string> args, string cwd, CancellationToken token)
+        private static async Task Run(string executable, IEnumerable<string> args, string cwd, CancellationToken token,
+            string taskName, int blockNo, string stage)
         {
             bool batch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
             var psi = new ProcessStartInfo { FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
                 WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
             if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
             foreach (string arg in args) psi.ArgumentList.Add(arg);
-            using var p = new Process { StartInfo = psi };
-            if (!p.Start()) throw new InvalidOperationException("Не удалось запустить COLMAP.");
-            GroundColmapProcessSupervisor.Register(p);
-            ComputerPerformanceMonitor.RegisterHeavyChild(p);
-            try
-            {
-                var stdout = p.StandardOutput.ReadToEndAsync(token); var stderr = p.StandardError.ReadToEndAsync(token);
-                using (token.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } }))
-                    await p.WaitForExitAsync(token);
-                string log = (await stdout) + Environment.NewLine + (await stderr);
-                if (p.ExitCode != 0) throw new InvalidOperationException($"COLMAP exit {p.ExitCode}: {(log.Length > 4000 ? log[^4000..] : log)}");
-            }
-            finally
-            {
-                ComputerPerformanceMonitor.UnregisterHeavyChild(p);
-                GroundColmapProcessSupervisor.Unregister(p);
-            }
+            string logDirectory = Path.Combine(cwd, "logs", "COLMAP");
+            Directory.CreateDirectory(logDirectory);
+            string logPath = Path.Combine(logDirectory, stage + ".log");
+            string context = $"pipeline=HCE600; task={taskName}; block={blockNo:D4}; stage={stage}";
+            await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token).ConfigureAwait(false);
         }
         private static string SafeName(string name) { foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }
         private sealed record TaskImages(string Name, string Directory, List<string> Images);
