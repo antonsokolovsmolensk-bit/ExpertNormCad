@@ -23,6 +23,7 @@ try
     TestHce600DenseCloudMerge(root);
     TestHce600DtmCandidate(root);
     TestHce600Orthophoto(root);
+    TestHce600OrthophotoBinary(root);
     TestHce600DsmSurface(root);
     TestHce600StereoIntersection(root);
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -292,6 +293,49 @@ static void TestHce600Orthophoto(string root)
         "Top-down textured mesh orthophoto was not generated.");
     Require(File.ReadAllText(result.MetadataPath).Contains("Local E/N only"),
         "Orthophoto metadata must preserve the unassigned local coordinate reference.");
+}
+
+static void TestHce600OrthophotoBinary(string root)
+{
+    string texturePath = Path.Combine(root, "ortho_texture_binary.png");
+    using (var texture = new OpenCvSharp.Mat(2, 2, OpenCvSharp.MatType.CV_8UC3, new OpenCvSharp.Scalar(0, 255, 0)))
+        Require(OpenCvSharp.Cv2.ImWrite(texturePath, texture), "Could not create binary orthophoto texture fixture.");
+
+    string ply = Path.Combine(root, "textured-mesh-binary.ply");
+    string header = "ply\nformat binary_little_endian 1.0\ncomment TextureFile ortho_texture_binary.png\n" +
+        "element vertex 3\nproperty float x\nproperty float y\nproperty float z\n" +
+        "property float nx\nproperty float ny\nproperty float nz\n" +
+        "property uchar red\nproperty uchar green\nproperty uchar blue\n" +
+        "element face 1\nproperty list uchar int vertex_indices\n" +
+        "property list uchar float texcoord\nproperty int texnumber\nend_header\n";
+    using (var stream = new FileStream(ply, FileMode.Create, FileAccess.Write, FileShare.None))
+    {
+        byte[] headerBytes = System.Text.Encoding.ASCII.GetBytes(header);
+        stream.Write(headerBytes, 0, headerBytes.Length);
+        using var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, leaveOpen: true);
+        WriteVertex(writer, 0, 0, 0, 0, 0, 1, 255, 255, 255);
+        WriteVertex(writer, 2, 0, 0, 0, 0, 1, 255, 255, 255);
+        WriteVertex(writer, 0, 2, 0, 0, 0, 1, 255, 255, 255);
+        writer.Write((byte)3);
+        writer.Write(0); writer.Write(1); writer.Write(2);
+        writer.Write((byte)6);
+        writer.Write(0f); writer.Write(0f);
+        writer.Write(1f); writer.Write(0f);
+        writer.Write(0f); writer.Write(1f);
+        writer.Write(0);
+    }
+    static void WriteVertex(BinaryWriter writer, float x, float y, float z,
+        float nx, float ny, float nz, byte red, byte green, byte blue)
+    {
+        writer.Write(x); writer.Write(y); writer.Write(z);
+        writer.Write(nx); writer.Write(ny); writer.Write(nz);
+        writer.Write(red); writer.Write(green); writer.Write(blue);
+    }
+
+    string output = Path.Combine(root, "orthophoto-binary.tif");
+    var result = Hce600OrthophotoEngine.BuildFromTexturedMeshPly(ply, output, 0.5, 512);
+    Require(result.Success && result.CoveredPixels > 0 && File.Exists(output),
+        "Binary little-endian OpenMVS PLY orthophoto was not generated.");
 }
 
 static void TestHce600DsmSurface(string root)

@@ -6608,3 +6608,8 @@ HCE600 должен выдавать не просто одну визуальн
 - Output: `ORTHOPHOTO_ENH_local.tif`, matching `.tfw` world file and JSON metadata. Pixel size is in coordinate units; CRS and vertical datum remain unassigned. This is a top-down textured-mesh orthophoto, not a facade ortho and not a substitute for source-image orthorectification where mesh coverage is missing.
 - After successful E/N/H mesh georeference, the orthophoto is generated in the same background queue. It is automatically registered in the active project as a disabled Preview; user must verify coordinate reference before inclusion.
 - Regression fixture uses a textured ASCII PLY triangle and synthetic texture, checks TIFF/world-file output and explicit local-coordinate metadata.
+
+
+### Orthophoto build 2204 and binary PLY coverage
+- Build 2204 / run `50601952896`, commit `90630b8e0f52ca7d37c031710ddbf35c71291d28`: Release build, raster regression and HCE600 regression passed; control prerelease `control-50601952896`, artifact `ExpertNormCAD-win-x64-2204`, ID `17356043938`, 125640397 bytes, digest `sha256:07bb4b7d9cc8d90098bdc8722de286210b8fbd3550b9f99f3a86f7a8e169895e`.
+- Build 2204's HCE600 regression includes an ASCII textured PLY orthophoto fixture. Added a second binary_little_endian PLY fixture with vertex normals/RGB and face UV/texture number to verify the exact family of PLY structures emitted by OpenMVS. The binary fixture is part of the next CI run.
