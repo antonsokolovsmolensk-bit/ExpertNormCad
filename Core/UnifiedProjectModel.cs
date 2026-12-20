@@ -479,15 +479,23 @@ namespace ExpertNormCAD.Core
         public string Notes { get; set; } = string.Empty;
     }
 
-    /// <summary>Default thresholds for point-quality traffic-light assessment. All values are centimetres.</summary>
+    /// <summary>Default point-quality thresholds in centimetres; boundary semantics are defined by SpatialPointAccuracyEngine.</summary>
     public sealed class SpatialPointQualitySettings
     {
-        public double PlanGreenMaxCm { get; set; } = 3.0;
-        public double PlanYellowMaxCm { get; set; } = 5.0;
-        public double PlanBlueMaxCm { get; set; } = 10.0;
+        public int SchemaVersion { get; set; } = 1;
+        public double PlanGreenMaxCm { get; set; } = 4.0;
+        public double PlanYellowMaxCm { get; set; } = 6.0;
+        public double PlanBlueMaxCm { get; set; } = 8.0;
         public double HeightGreenMaxCm { get; set; } = 4.0;
         public double HeightYellowMaxCm { get; set; } = 6.0;
         public double HeightBlueMaxCm { get; set; } = 10.0;
+        public string GreenColorHex { get; set; } = "#2EAD62";
+        public string YellowColorHex { get; set; } = "#FACC15";
+        public string BlueColorHex { get; set; } = "#3B82F6";
+        public string RedColorHex { get; set; } = "#EF4444";
+        public string UnknownColorHex { get; set; } = "#9CA3AF";
+        public bool ExcludeRedHeightPointsFromDtm { get; set; } = true;
+        public bool IncludeUnknownHeightPointsInDtm { get; set; } = false;
     }
 
     /// <summary>Semantic LandStar point observation and its verified media links.</summary>
