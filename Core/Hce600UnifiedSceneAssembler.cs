@@ -27,7 +27,7 @@ public static class Hce600UnifiedSceneAssembler
         int MinimumCorrespondences = 100,
         double MinimumInlierRatio = 0.10,
         double MaximumIcpRms = 0.05,
-        int MaximumOverlapVoxels = 12000000);
+        int MaximumOverlapVoxels = 4000000);
 
     public sealed record IcpReport(
         string SourceBlock, string TargetBlock, int SharedSourceImages, string Status, string Message,
@@ -104,6 +104,15 @@ public static class Hce600UnifiedSceneAssembler
         string metadataPath = fullOutput + ".json";
         if (File.Exists(fullOutput) || File.Exists(metadataPath))
             throw new IOException("Итоговая единая сцена уже существует. Она не будет перезаписана: выберите новый отдельный каталог/имя.");
+        foreach (BlockInput block in blocks)
+        {
+            string workspace = Path.GetFullPath(block.Workspace).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string workspacePrefix = workspace + Path.DirectorySeparatorChar;
+            if (fullOutput.Equals(workspace, StringComparison.OrdinalIgnoreCase) ||
+                fullOutput.StartsWith(workspacePrefix, StringComparison.OrdinalIgnoreCase) ||
+                metadataPath.StartsWith(workspacePrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unified scene output must be outside every input block workspace.");
+        }
 
         var inputs = new List<CloudInput>();
         foreach (BlockInput block in blocks)
