@@ -452,10 +452,10 @@ public static class Hce600ResumeArtifactRecovery
         using (var command = connection.CreateCommand())
         {
             command.CommandText = @"
-SELECT c.camera_id, c.model, c.width, c.height, length(c.params), c.prior_focal_length,
+SELECT c.camera_id, c.model, c.width, c.height, c.params, c.prior_focal_length,
        COUNT(i.image_id)
 FROM cameras c JOIN images i ON i.camera_id=c.camera_id
-GROUP BY c.camera_id, c.model, c.width, c.height, length(c.params), c.prior_focal_length
+GROUP BY c.camera_id, c.model, c.width, c.height, c.params, c.prior_focal_length
 ORDER BY c.camera_id;";
             using var reader = command.ExecuteReader();
             while (reader.Read())
@@ -464,7 +464,10 @@ ORDER BY c.camera_id;";
                 {
                     cameraId = reader.GetInt64(0), modelId = reader.GetInt64(1),
                     width = reader.GetInt64(2), height = reader.GetInt64(3),
-                    parameterBytes = reader.GetInt64(4), priorFocalLength = reader.GetInt64(5) != 0,
+                    parameterBytes = ((byte[])reader["params"]).Length,
+                    parameterValues = Enumerable.Range(0, ((byte[])reader["params"]).Length / sizeof(double))
+                        .Select(index => BitConverter.ToDouble((byte[])reader["params"], index * sizeof(double))).ToArray(),
+                    priorFocalLength = reader.GetInt64(5) != 0,
                     images = reader.GetInt64(6)
                 });
             }
