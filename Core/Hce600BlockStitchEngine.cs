@@ -137,6 +137,35 @@ namespace ExpertNormCAD.Core
             var interTaskGraphPositions = new List<Hce600TaskPairCandidateBuilder.ImagePosition>();
             string queueManifestPath = Hce600ResumeQueueStore.GetDefaultPath(outputRoot);
             var durableQueue = Hce600ResumeQueueStore.LoadOrCreate(queueManifestPath);
+            // Materialize the complete queue before processing so blocks not reached after
+            // stop-after-current remain durably visible as Queued.
+            foreach (var queuedTask in tasks)
+            {
+                int queuedStep = blockSize - overlap;
+                int queuedBlockNo = 0;
+                for (int queuedStart = 0; queuedStart < queuedTask.Images.Count; queuedStart += queuedStep)
+                {
+                    var queuedImages = queuedTask.Images.Skip(queuedStart).Take(blockSize).ToList();
+                    if (queuedImages.Count < 3) break;
+                    queuedBlockNo++;
+                    string queuedFingerprint = ComputeBlockFingerprint(queuedTask.Directory, queuedImages,
+                        blockSize, overlap, matcherOverlap, maxFeatures, threads);
+                    string queuedKey = queuedTask.Name + "/" + $"block_{queuedBlockNo:D4}";
+                    var existing = durableQueue.Blocks.FirstOrDefault(x => string.Equals(x.Key, queuedKey, StringComparison.Ordinal));
+                    string previousFingerprint = existing?.Fingerprint ?? string.Empty;
+                    var queuedState = Hce600ResumeQueueStore.Upsert(durableQueue, queuedKey,
+                        queuedTask.Name, $"block_{queuedBlockNo:D4}", queuedFingerprint);
+                    if (!string.IsNullOrEmpty(previousFingerprint) &&
+                        !string.Equals(previousFingerprint, queuedFingerprint, StringComparison.Ordinal))
+                    {
+                        queuedState.Status = Hce600QueueBlockStatus.Queued;
+                        queuedState.LastCompletedStage = null;
+                        queuedState.Error = "Fingerprint входных данных изменился; требуется повторная проверка артефактов.";
+                    }
+                    queuedState.ImagePaths = queuedImages.Select(p => Path.GetRelativePath(queuedTask.Directory, p)).ToList();
+                }
+            }
+            Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
             int attempted = 0, completed = 0, resumed = 0, newlyCompleted = 0, failedBlocks = 0;
             bool stopRequested = false;
             foreach (var task in tasks)
