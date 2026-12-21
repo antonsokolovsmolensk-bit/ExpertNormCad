@@ -281,6 +281,13 @@ static void TestHce600SparseBlockCoverage(string root)
     Require(complete.IsComplete && complete.AvailableBlockCount == 3 &&
             complete.MissingBlockNumbers.Count == 0,
         "Final task stitching may proceed only when every planned block has a complete sparse model.");
+
+    var partialMerge = new Hce600BlockStitchEngine.Hce600SparseMergeResult(2, 1, "merged_sparse");
+    Require(!partialMerge.IsComplete,
+        "A model_merger failure must prevent global dense reconstruction from a partial sparse model.");
+    var fullMerge = new Hce600BlockStitchEngine.Hce600SparseMergeResult(3, 0, "merged_sparse");
+    Require(fullMerge.IsComplete,
+        "Global dense reconstruction may proceed only after every sparse block merged successfully.");
 }
 
 static void TestHce600MediaAuditAndOverlayMask(string root)
