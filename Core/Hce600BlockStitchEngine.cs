@@ -859,8 +859,17 @@ namespace ExpertNormCAD.Core
                 else report.Add("  DSM MOSAIC: нет блоков с подтверждённой локальной геопривязкой; доступны только отдельные локальные preview, они не публикуются как проектная поверхность.");
 
                 if (stopRequested) break;
-                int expectedTaskBlocks = CountPlannedBlocks(task.Images.Count, blockSize, overlap);
-                var sparseCoverage = InspectSparseBlockCoverage(taskOut, expectedTaskBlocks);
+                var expectedSparseFingerprints = new Dictionary<int, string>();
+                int expectedBlockNo = 0;
+                for (int expectedStart = 0; expectedStart < task.Images.Count; expectedStart += step)
+                {
+                    var expectedImages = task.Images.Skip(expectedStart).Take(blockSize).ToList();
+                    if (expectedImages.Count < 3) break;
+                    expectedBlockNo++;
+                    expectedSparseFingerprints[expectedBlockNo] = ComputeBlockFingerprint(task.Directory,
+                        expectedImages, blockSize, overlap, matcherOverlap, maxFeatures, threads);
+                }
+                var sparseCoverage = InspectSparseBlockCoverage(taskOut, expectedSparseFingerprints);
                 if (!sparseCoverage.IsComplete)
                 {
                     string missing = string.Join(", ", sparseCoverage.MissingBlockNumbers.Select(n => n.ToString("D4", CultureInfo.InvariantCulture)));
@@ -868,7 +877,8 @@ namespace ExpertNormCAD.Core
                 }
                 else
                 {
-                    int mergedSparseBlockCount = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name, token, report, progress);
+                    int mergedSparseBlockCount = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name,
+                        expectedSparseFingerprints, token, report, progress);
                     if (mergedSparseBlockCount > 1)
                         await BuildGlobalDenseTaskAsync(colmap, openMvsBin, task, taskOut, resultsRoot, token, report, progress);
                 }
@@ -1425,33 +1435,41 @@ namespace ExpertNormCAD.Core
             public bool IsComplete => ExpectedBlockCount > 0 && MissingBlockNumbers.Count == 0;
         }
 
-        public static Hce600SparseBlockCoverage InspectSparseBlockCoverage(string taskOutput, int expectedBlockCount)
+        public static Hce600SparseBlockCoverage InspectSparseBlockCoverage(
+            string taskOutput, IReadOnlyDictionary<int, string> expectedFingerprints)
         {
-            if (expectedBlockCount < 0) throw new ArgumentOutOfRangeException(nameof(expectedBlockCount));
+            if (expectedFingerprints == null) throw new ArgumentNullException(nameof(expectedFingerprints));
             string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
             var available = new HashSet<int>();
             if (Directory.Exists(blocksDirectory))
             {
-                foreach (string directory in Directory.GetDirectories(blocksDirectory))
+                foreach (var expected in expectedFingerprints)
                 {
-                    string name = Path.GetFileName(directory);
-                    if (!name.StartsWith("block_", StringComparison.OrdinalIgnoreCase) ||
-                        name.Length < 10 || !int.TryParse(name.Substring(6, 4), NumberStyles.None,
-                            CultureInfo.InvariantCulture, out int blockNo) ||
-                        blockNo < 1 || blockNo > expectedBlockCount)
+                    if (expected.Key < 1 || string.IsNullOrWhiteSpace(expected.Value) || expected.Value.Length < 8)
                         continue;
-                    if (IsCompleteSparseModel(directory)) available.Add(blockNo);
+                    string prefix = $"block_{expected.Key:D4}_{expected.Value[..8]}";
+                    bool found = Directory.GetDirectories(blocksDirectory)
+                        .Where(d => Path.GetFileName(d).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        .Any(IsCompleteSparseModel);
+                    if (found) available.Add(expected.Key);
                 }
             }
 
-            var missing = Enumerable.Range(1, expectedBlockCount).Where(n => !available.Contains(n)).ToArray();
-            return new Hce600SparseBlockCoverage(expectedBlockCount, available.Count, missing);
+            var missing = expectedFingerprints.Keys.OrderBy(n => n).Where(n => !available.Contains(n)).ToArray();
+            return new Hce600SparseBlockCoverage(expectedFingerprints.Count, available.Count, missing);
         }
 
-        private static bool IsCompleteSparseModel(string directory) =>
-            File.Exists(Path.Combine(directory, "cameras.bin")) &&
-            File.Exists(Path.Combine(directory, "images.bin")) &&
-            File.Exists(Path.Combine(directory, "points3D.bin"));
+        private static bool IsCompleteSparseModel(string directory)
+        {
+            static bool HasMinimumSize(string path, long minimumBytes)
+            {
+                try { var info = new FileInfo(path); return info.Exists && info.Length >= minimumBytes; }
+                catch { return false; }
+            }
+            return HasMinimumSize(Path.Combine(directory, "cameras.bin"), 16) &&
+                HasMinimumSize(Path.Combine(directory, "images.bin"), 32) &&
+                HasMinimumSize(Path.Combine(directory, "points3D.bin"), 16);
+        }
 
         private static string GetSparseBlockKey(string directory)
         {
@@ -1462,16 +1480,23 @@ namespace ExpertNormCAD.Core
         }
 
         private static async Task<int> MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
+            IReadOnlyDictionary<int, string> expectedFingerprints,
             CancellationToken token, List<string> report, IProgress<string>? progress)
         {
             string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
             if (!Directory.Exists(blocksDirectory)) return 0;
-            var models = Directory.GetDirectories(blocksDirectory)
-                .Where(IsCompleteSparseModel)
-                .Where(d => GetSparseBlockKey(d).Length > 0)
-                .GroupBy(GetSparseBlockKey, StringComparer.OrdinalIgnoreCase)
-                .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.OrderByDescending(d => Directory.GetLastWriteTimeUtc(d)).First())
+            var models = expectedFingerprints.OrderBy(x => x.Key)
+                .Select(expected =>
+                {
+                    string prefix = $"block_{expected.Key:D4}_{expected.Value[..8]}";
+                    return Directory.GetDirectories(blocksDirectory)
+                        .Where(d => Path.GetFileName(d).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        .Where(IsCompleteSparseModel)
+                        .OrderByDescending(d => Directory.GetLastWriteTimeUtc(d))
+                        .FirstOrDefault();
+                })
+                .Where(d => d != null)
+                .Cast<string>()
                 .ToList();
             if (models.Count == 0) return 0;
 
