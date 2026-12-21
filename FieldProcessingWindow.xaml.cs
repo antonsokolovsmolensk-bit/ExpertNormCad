@@ -599,7 +599,8 @@ namespace ExpertNormCAD
                 TxtInventory.AppendText("SELECTED BLOCK SUCCESS" + Environment.NewLine +
                     $"Workspace: {result.Workspace}" + Environment.NewLine +
                     $"Isolated DB: {result.IsolatedDatabase}" + Environment.NewLine +
-                    $"Dense PLY: {result.DensePly}" + Environment.NewLine);
+                    $"Dense PLY: {result.DensePly}" + Environment.NewLine +
+                    $"Result QA: {result.Message}" + Environment.NewLine);
             }
             catch (Exception ex)
             {
