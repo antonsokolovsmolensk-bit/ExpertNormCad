@@ -447,6 +447,7 @@ namespace ExpertNormCAD.Core
                                                     ["Ambiguous"] = positionPriors.Ambiguous.ToString(CultureInfo.InvariantCulture),
                                                     ["Report"] = positionPriors.ReportPath });
                                             bool usePosePriorMapper = positionPriors.Usable;
+                                            string fallbackSparse = Path.Combine(block, "sparse_fallback_" + Guid.NewGuid().ToString("N"));
                                             var mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, usePosePriorMapper).ToList();
                                             int mapperThreads = int.Parse(mapperArgs[mapperArgs.IndexOf("--Mapper.num_threads") + 1], CultureInfo.InvariantCulture);
                                             string mappingCommand = usePosePriorMapper ? "pose_prior_mapper" : "mapper";
@@ -462,17 +463,22 @@ namespace ExpertNormCAD.Core
                                                 SessionBlackBoxLogger.LogWarning("HCE600 / pose_prior_mapper",
                                                     "COLMAP pose_prior_mapper завершился ошибкой; выполняется контролируемый fallback на стандартный mapper.",
                                                     new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Ошибка"] = priorMapperError.Message });
-                                                if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
-                                                Directory.CreateDirectory(sparse);
-                                                mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, false).ToList();
+                                                // Preserve failed pose-prior mapper output and retry into a new directory.
+                                                Directory.CreateDirectory(fallbackSparse);
+                                                mapperArgs = BuildMappingArguments(db, imageDir, fallbackSparse, threads, false).ToList();
                                                 mappingCommand = "mapper_fallback";
                                                 await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
                                             }
                                             durableBlock.LastCompletedStage = Hce600ResumeStage.Mapper;
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
-                    string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
-                                                .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
-                                                .FirstOrDefault() : null;
+                    string? model = new[] { sparse, fallbackSparse }
+                                                .Where(Directory.Exists)
+                                                .SelectMany(d => Directory.GetDirectories(d))
+                                                .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
+                                                            File.Exists(Path.Combine(d, "cameras.bin")) &&
+                                                            File.Exists(Path.Combine(d, "points3D.bin")))
+                                                .OrderByDescending(d => new FileInfo(Path.Combine(d, "images.bin")).Length)
+                                                .FirstOrDefault();
                                             if (model == null)
                                                 throw new InvalidOperationException("COLMAP mapper не сформировал sparse-модель; OpenMVS и image_undistorter пропущены.");
                                             else
@@ -485,9 +491,10 @@ namespace ExpertNormCAD.Core
                                                 int points = File.Exists(Path.Combine(txt, "points3D.txt")) ? File.ReadLines(Path.Combine(txt, "points3D.txt"))
                                                     .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) : 0;
                                                 string sparseBlocksDirectory = Path.Combine(taskOut, "sparse_blocks");
-                                                string retainedSparse = Path.Combine(sparseBlocksDirectory, $"block_{blockNo:D4}");
+                                                string retainedSparse = Path.Combine(sparseBlocksDirectory, $"block_{blockNo:D4}_{fingerprint[..8]}");
                                                 Directory.CreateDirectory(sparseBlocksDirectory);
-                                                if (Directory.Exists(retainedSparse)) Directory.Delete(retainedSparse, recursive: true);
+                                                if (Directory.Exists(retainedSparse))
+                                                    retainedSparse = Path.Combine(sparseBlocksDirectory, $"block_{blockNo:D4}_{fingerprint[..8]}_{Guid.NewGuid():N}");
                                                 CopyDirectory(model, retainedSparse);
                                                 report.Add($"  block_{blockNo:D4}: registered cameras={cameras}; sparse points={points:N0}; {block}");
                                                 report.Add($"  Сохранена sparse-модель блока для последующей увязки: {Path.GetRelativePath(outputRoot, retainedSparse)}");
@@ -552,9 +559,8 @@ namespace ExpertNormCAD.Core
                         Directory.CreateDirectory(resultDirectory);
                         string resultSuffix = georeference.Success ? "ENH_local" : "COLMAP_local";
                         string userResultPly = Path.Combine(resultDirectory, $"block_{blockNo:D4}_{resultSuffix}.ply");
-                        if (File.Exists(userResultPly)) File.Delete(userResultPly);
                         if (!string.Equals(Path.GetFullPath(checkpointDensePath), Path.GetFullPath(userResultPly), StringComparison.OrdinalIgnoreCase))
-                            File.Move(checkpointDensePath, userResultPly);
+                            File.Move(checkpointDensePath, userResultPly, overwrite: true);
                         checkpointDensePath = userResultPly;
                         report.Add("  ПОЛЬЗОВАТЕЛЬСКИЙ РЕЗУЛЬТАТ: " + Path.GetRelativePath(outputRoot, userResultPly));
                         string? blockDsm = BuildBlockDsm(userResultPly, resultDirectory, blockNo,
