@@ -742,9 +742,12 @@ static void TestHce600SparseModelOverlap(string root)
     string second = Path.Combine(root, "overlap-second");
     string twoFrames = Path.Combine(root, "overlap-two-frame");
     string weakRatio = Path.Combine(root, "overlap-weak-ratio");
+    string wideFirst = Path.Combine(root, "overlap-wide-first");
     WriteSparseImageNames(first, Enumerable.Range(1, 10).Select(i => $"task/frame-{i:D3}.jpg").ToArray());
     WriteSparseImageNames(second, new[] { "task/frame-001.jpg", "task/frame-002.jpg", "task/frame-003.jpg", "task/other-004.jpg" });
     WriteSparseImageNames(twoFrames, new[] { "task/frame-001.jpg", "task/frame-002.jpg" });
+    WriteSparseImageNames(wideFirst, new[] { "task/frame-001.jpg", "task/frame-002.jpg", "task/frame-003.jpg" }
+        .Concat(Enumerable.Range(1, 37).Select(i => $"task/wide-{i:D3}.jpg")).ToArray());
     WriteSparseImageNames(weakRatio, Enumerable.Range(1, 20).Select(i => $"task/weak-{i:D3}.jpg")
         .Concat(new[] { "task/frame-001.jpg", "task/frame-002.jpg", "task/frame-003.jpg" }).ToArray());
     var accepted = Hce600BlockStitchEngine.AssessSparseModelOverlap(first, second);
@@ -753,7 +756,7 @@ static void TestHce600SparseModelOverlap(string root)
     var rejectedSmall = Hce600BlockStitchEngine.AssessSparseModelOverlap(first, twoFrames);
     Require(!rejectedSmall.CanMerge && rejectedSmall.CommonImageCount == 2,
         "Sparse merge preflight must reject a tiny two-frame fragment even if every image overlaps.");
-    var rejectedRatio = Hce600BlockStitchEngine.AssessSparseModelOverlap(first, weakRatio);
+    var rejectedRatio = Hce600BlockStitchEngine.AssessSparseModelOverlap(wideFirst, weakRatio);
     Require(!rejectedRatio.CanMerge && rejectedRatio.CommonImageCount == 3 && rejectedRatio.SmallerModelOverlapRatio < 0.25,
         "Sparse merge preflight must reject a weak relative overlap.");
 }
