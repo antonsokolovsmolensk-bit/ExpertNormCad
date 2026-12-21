@@ -240,9 +240,15 @@ namespace ExpertNormCAD.Core
                         continue;
                     }
                     await WaitForMemoryHeadroomAsync(token, progress);
-                    // An incomplete block is rebuilt from its immutable source images;
-                    // completed sibling blocks remain checkpointed and are not recalculated.
-                    if (Directory.Exists(block)) Directory.Delete(block, recursive: true);
+                    // Preserve incomplete workspaces when an OpenMVS scene already exists.
+                    // A failed dense stage can then be resumed without deleting scene.mvs,
+                    // COLMAP sparse data, undistorted images or diagnostic logs.
+                    string retainedScene = Path.Combine(block, "openmvs", "scene.mvs");
+                    bool hasReusableScene = File.Exists(retainedScene) && new FileInfo(retainedScene).Length >= 256;
+                    if (Directory.Exists(block) && !hasReusableScene)
+                        Directory.Delete(block, recursive: true);
+                    else if (hasReusableScene)
+                        report.Add($"  RESUME: сохранённый OpenMVS scene.mvs найден; рабочий каталог блока сохраняется: {block}.");
                     var blockTimer = Stopwatch.StartNew();
                     string imageDir = Path.Combine(block, "images");
                     string db = Path.Combine(block, "database.db");
