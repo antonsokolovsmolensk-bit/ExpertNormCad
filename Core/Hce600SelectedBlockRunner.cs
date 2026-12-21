@@ -129,7 +129,7 @@ public static class Hce600SelectedBlockRunner
         if (string.IsNullOrWhiteSpace(outputRoot) || string.IsNullOrWhiteSpace(blockKey))
             throw new ArgumentException("Output root and block key are required.");
         return Path.GetFullPath(Path.Combine(Path.GetFullPath(outputRoot), "_SELECTED_BLOCK_RUNS",
-            SafeName(blockKey.Replace('/', '_'))));
+            SafeName(blockKey.Replace('/', '_').Replace('\\', '_'))));
     }
 
     public static Task<Result> RunAsync(
