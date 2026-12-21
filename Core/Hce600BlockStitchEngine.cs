@@ -1444,37 +1444,11 @@ namespace ExpertNormCAD.Core
 
         private static void CleanupCompletedBlockWorkspace(string blockDirectory)
         {
-            foreach (string name in new[] { "images", "sparse", "sparse_txt", "colmap_dense" })
-            {
-                string path = Path.Combine(blockDirectory, name);
-                try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch { }
-            }
-            try
-            {
-                string db = Path.Combine(blockDirectory, "database.db");
-                if (File.Exists(db)) File.Delete(db);
-            }
-            catch { }
-            string openMvs = Path.Combine(blockDirectory, "openmvs");
-            if (!Directory.Exists(openMvs)) return;
-            try
-            {
-                string sourceLogs = Path.Combine(openMvs, "logs");
-                if (Directory.Exists(sourceLogs))
-                {
-                    string targetLogs = Path.Combine(blockDirectory, "logs", "OpenMVS");
-                    Directory.CreateDirectory(targetLogs);
-                    foreach (string log in Directory.EnumerateFiles(sourceLogs, "*", SearchOption.AllDirectories))
-                    {
-                        string relative = Path.GetRelativePath(sourceLogs, log);
-                        string target = Path.Combine(targetLogs, relative);
-                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        File.Copy(log, target, overwrite: true);
-                    }
-                }
-            }
-            catch { }
-            try { Directory.Delete(openMvs, recursive: true); } catch { }
+            // Intentionally retain all resumable artifacts. The owner requires sparse,
+            // undistorted images, COLMAP database, scene.mvs, scene_dense.mvs/PLY and
+            // process logs to survive success, failure, cancellation and later retries.
+            // Disk usage can be reclaimed only by a separate explicit user action with
+            // a reviewed inventory; automatic block cleanup is forbidden.
         }
 
         private static void WriteUserFacingSummary(string outputRoot, string resultsRoot, List<string> report, bool stopped)
