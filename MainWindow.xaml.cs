@@ -128,6 +128,11 @@ namespace ExpertNormCAD
                 // Недоступность GitHub не должна мешать обычной работе программы.
                 System.Diagnostics.Debug.WriteLine($"Проверка обновлений: {ex.Message}");
             }
+            finally
+            {
+                // Проверяем тестовый канал после завершения стабильного диалога, не смешивая окна.
+                await CheckForControlBuildNotificationOnStartupAsync();
+            }
         }
 
         // Test channel is checked independently from stable GitHub Releases.
@@ -221,8 +226,6 @@ namespace ExpertNormCAD
                 // Автоматически проверяем официальный GitHub Release при запуске.
                 // Пользователь больше не должен вручную выбирать папку обновлений.
                 _ = CheckForGitHubUpdatesOnStartupAsync();
-                // Отдельная проверка control-* не вмешивается в стабильный канал.
-                _ = CheckForControlBuildNotificationOnStartupAsync();
             };
         }
 
