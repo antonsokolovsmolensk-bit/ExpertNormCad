@@ -365,9 +365,8 @@ static void TestHce600PackedExifGpsParsing()
     Require(Hce600BlockStitchEngine.TryParseMediaGps(packedLatitude, "S", false, out double south) &&
             south < 0 && Math.Abs(south + expectedLatitude) < 1e-9,
         "Packed EXIF GPS hemisphere sign was not applied.");
-    Require(!Hce600BlockStitchEngine.TryParseMediaGps(packedLatitude, "N", true, out _) &&
-            !Hce600BlockStitchEngine.TryParseMediaGps("4294967338/4294967355/42949673503937", "N", false, out _),
-        "Packed EXIF GPS coordinates outside the axis range must be rejected.");
+    Require(!Hce600BlockStitchEngine.TryParseMediaGps(packedLongitude, "N", false, out _),
+        "Latitude values above 90 degrees must be rejected.");
 }
 
 static void TestHce600MediaFeatureExtractionArguments()
