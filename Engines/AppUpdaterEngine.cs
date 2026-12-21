@@ -279,7 +279,8 @@ namespace ExpertNormCAD.Engines
                     string date = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
                     string notes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
                     string page = release.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty;
-                    int buildNumber = ParseTrailingBuildNumber(name);\n                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page, buildNumber), $"Найдена контрольная сборка {tag} (build {buildNumber}).");
+                    int buildNumber = ParseTrailingBuildNumber(name);
+                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page, buildNumber), $"Найдена контрольная сборка {tag} (build {buildNumber}).");
                 }
                 return (null, "Опубликованных контрольных сборок пока нет. Они появятся после успешной сборки ветки разработки.");
             }
