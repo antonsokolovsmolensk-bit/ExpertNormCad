@@ -60,6 +60,7 @@ static void TestHce600ResumeQueueStore(string root)
     string queueDirectory = Path.Combine(root, "resume-queue");
     string manifest = ExpertNormCAD.Core.Hce600ResumeQueueStore.GetDefaultPath(queueDirectory);
     var state = ExpertNormCAD.Core.Hce600ResumeQueueStore.LoadOrCreate(manifest);
+    state.TaskImagePaths["TaskA"] = new List<string> { "Images/frame_001.jpg", "Images/frame_002.jpg", "Images/frame_003.jpg" };
     var blockState = ExpertNormCAD.Core.Hce600ResumeQueueStore.Upsert(
         state, "TaskA/block_0001", "TaskA", "block_0001", "fingerprint-1");
     blockState.Selected = false;
@@ -80,7 +81,9 @@ static void TestHce600ResumeQueueStore(string root)
             restored.Blocks[0].Status == Hce600QueueBlockStatus.Interrupted &&
             restored.Blocks[0].CurrentStage == Hce600ResumeStage.Densification &&
             restored.Blocks[0].LastCompletedStage == Hce600ResumeStage.OpenMvsImport &&
-            restored.Blocks[0].ImagePaths.SequenceEqual(new[] { "Images/frame_001.jpg" }),
+            restored.Blocks[0].ImagePaths.SequenceEqual(new[] { "Images/frame_001.jpg" }) &&
+            restored.TaskImagePaths.TryGetValue("TaskA", out var restoredTaskImages) &&
+            restoredTaskImages.SequenceEqual(new[] { "Images/frame_001.jpg", "Images/frame_002.jpg", "Images/frame_003.jpg" }),
         "Persistent HCE600 queue state did not survive reload.");
 
     string block = Path.Combine(root, "resume-block");
