@@ -1,0 +1,541 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using ExpertNormCAD.Engines;
+using Microsoft.Data.Sqlite;
+
+namespace ExpertNormCAD.Core;
+
+/// <summary>
+/// Runs exactly one recovered HCE600 block from an immutable task database snapshot.
+/// This path deliberately does not call Hce600BlockStitchEngine.RunAsync/RunResumeAsync.
+/// </summary>
+public static class Hce600SelectedBlockRunner
+{
+    public sealed record Result(string Workspace, string IsolatedDatabase, string DensePly,
+        int ImageCount, string Message);
+
+    public delegate Task ColmapStageRunner(string executable, IEnumerable<string> arguments,
+        string workingDirectory, string logPath, CancellationToken token);
+
+    public delegate GroundOpenMvsCpuDenseEngine.Result OpenMvsStageRunner(string binDirectory,
+        string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
+        CancellationToken token, string diagnosticContext);
+
+    public static Task<Result> RunAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
+        string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
+        IProgress<string>? progress = null) =>
+        RunCoreAsync(inspection, queue, blockKey, outputRoot, threads, cancellationToken, progress,
+            ResolveColmap(), ResolveOpenMvsBin(), RunColmap, RunOpenMvs, validateToolchain: true);
+
+    public static Task<Result> RunWithAdaptersAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
+        string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
+        IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner) =>
+        RunCoreAsync(inspection, queue, blockKey, outputRoot, threads, cancellationToken, progress,
+            colmapExecutable, openMvsBinDirectory, colmapRunner, openMvsRunner, validateToolchain: false);
+
+    private static async Task<Result> RunCoreAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection,
+        Hce600QueueState queue,
+        string blockKey,
+        string outputRoot,
+        int threads,
+        CancellationToken cancellationToken,
+        IProgress<string>? progress,
+        string colmap,
+        string openMvs,
+        ColmapStageRunner colmapRunner,
+        OpenMvsStageRunner openMvsRunner,
+        bool validateToolchain)
+    {
+        if (inspection == null) throw new ArgumentNullException(nameof(inspection));
+        if (queue == null) throw new ArgumentNullException(nameof(queue));
+        if (string.IsNullOrWhiteSpace(blockKey)) throw new ArgumentException("Block key is required.", nameof(blockKey));
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+
+        var block = queue.Blocks.SingleOrDefault(x => string.Equals(x.Key, blockKey, StringComparison.Ordinal))
+            ?? throw new InvalidDataException("Selected block is not present in the recovered queue.");
+        if (!block.Selected || queue.Blocks.Count(x => x.Selected) != 1)
+            throw new InvalidOperationException("Exactly one block must be checked before the selected-block runner can start.");
+        if (block.ImagePaths.Count < 3) throw new InvalidDataException("A selected block must contain at least three images.");
+        var task = inspection.Tasks.SingleOrDefault(x => string.Equals(x.TaskName, block.TaskName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
+
+        string selectedRunsRoot = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS"));
+        string workspace = Path.GetFullPath(Path.Combine(selectedRunsRoot, SafeName(block.Key.Replace('/', '_'))));
+        string graphRoot = Path.GetDirectoryName(inspection.CommonDatabasePath)!;
+        EnsureOutside(workspace, graphRoot, "selected workspace");
+        EnsureOutside(workspace, task.SourceDirectory, "selected workspace");
+        string selectedRunsPrefix = selectedRunsRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!workspace.StartsWith(selectedRunsPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Selected-block workspace escaped _SELECTED_BLOCK_RUNS.");
+        if (File.Exists(workspace))
+            throw new IOException("Selected-block workspace path is an existing file: " + workspace);
+        if (Directory.Exists(workspace))
+        {
+            if ((File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Refusing to replace a reparse-point selected-block workspace: " + workspace);
+            bool hasReadyDenseScene = Directory.EnumerateFiles(workspace, "scene_dense.ply", SearchOption.AllDirectories)
+                .Any(path => new FileInfo(path).Length >= 128);
+            if (hasReadyDenseScene)
+                throw new IOException("Refusing to overwrite a selected-block workspace containing a ready scene_dense.ply: " + workspace);
+            // Only an incomplete workspace for this exact block is disposable. Source databases,
+            // source images and manifests are outside this dedicated output directory.
+            Directory.Delete(workspace, recursive: true);
+        }
+
+        if (validateToolchain && (string.IsNullOrWhiteSpace(colmap) || !File.Exists(colmap)))
+            throw new FileNotFoundException("COLMAP executable was not found in application settings or Tools/COLMAP.");
+        if (validateToolchain && (string.IsNullOrWhiteSpace(openMvs) ||
+            !File.Exists(Path.Combine(openMvs, "InterfaceCOLMAP.exe")) ||
+            !File.Exists(Path.Combine(openMvs, "DensifyPointCloud.exe"))))
+            throw new FileNotFoundException("A complete CPU-only OpenMVS runtime was not found.");
+        if (colmapRunner == null || openMvsRunner == null)
+            throw new ArgumentNullException("Selected-block stage adapters are required.");
+
+        Directory.CreateDirectory(workspace);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string imageRoot = Path.Combine(workspace, "images");
+            Directory.CreateDirectory(imageRoot);
+            var selected = new HashSet<string>(block.ImagePaths.Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
+            if (selected.Count != block.ImagePaths.Count || selected.Any(x => !task.ImagePaths.Contains(x, StringComparer.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Block contains duplicate or unverified source paths.");
+
+            var indexByPath = task.ImagePaths.Select((path, index) => (Path: Path.GetFullPath(path), Index: index))
+                .ToDictionary(x => x.Path, x => x.Index, StringComparer.OrdinalIgnoreCase);
+            var copiedNames = new List<string>();
+            foreach (string sourcePathRaw in block.ImagePaths)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string sourcePath = Path.GetFullPath(sourcePathRaw);
+                int index = indexByPath[sourcePath];
+                string virtualName = task.VirtualImageNames[index].Replace('\\', '/');
+                string targetPath = Path.GetFullPath(Path.Combine(imageRoot, virtualName.Replace('/', Path.DirectorySeparatorChar)));
+                EnsureInside(targetPath, imageRoot, "copied image");
+                Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+                CopyVerified(sourcePath, targetPath);
+                copiedNames.Add(virtualName);
+            }
+
+            string database = Hce600ResumeArtifactRecovery.CreateIsolatedBlockDatabase(
+                inspection, task.TaskId, block.ImagePaths, Path.Combine(workspace, "database.db"));
+            string sparse = Path.Combine(workspace, "sparse");
+            Directory.CreateDirectory(sparse);
+            string logs = Path.Combine(workspace, "logs");
+            Directory.CreateDirectory(logs);
+
+            progress?.Report("COLMAP Matching: используем сохранённые keypoints/descriptors; Feature Extraction пропущен.");
+            await colmapRunner(colmap, BuildMatcherArguments(database, threads),
+                workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
+
+            progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
+            Hce600CameraCalibration calibration = Hce600CameraCalibration.Read(
+                Path.Combine(task.SourceDirectory, "camera.txt"));
+            bool calibratedCamera = calibration.IsUsable &&
+                AllSelectedCamerasMatchCalibration(database, calibration);
+            var mapper = BuildSelectedBlockMappingArguments(
+                database, imageRoot, sparse, threads, calibratedCamera);
+            File.WriteAllText(Path.Combine(workspace, "HCE600_MAPPER_PROFILE.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    profile = "ground-mobile-close-range-v1",
+                    calibratedCamera,
+                    cameraTxtUsable = calibration.IsUsable,
+                    cameraModel = calibration.IsUsable ? calibration.ColmapCameraModel : null,
+                    cameraWidth = calibration.IsUsable ? calibration.Width : 0,
+                    cameraHeight = calibration.IsUsable ? calibration.Height : 0,
+                    cameraCalibrationMessage = calibration.Message,
+                    initMinTriAngleDegrees = 5.0,
+                    absPoseMaxErrorPixels = 12.0,
+                    absPoseMinNumInliers = 20,
+                    absPoseMinInlierRatio = 0.15,
+                    filterMaxReprojectionErrorPixels = 4.0,
+                    refineFocalLength = !calibratedCamera,
+                    refinePrincipalPoint = false,
+                    refineExtraParams = !calibratedCamera
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            progress?.Report(calibratedCamera
+                ? "Mapper profile: наземная съёмка, подтверждённая camera.txt калибровка зафиксирована."
+                : "Mapper profile: наземная съёмка, калибровка не подтверждена; focal/distortion refinement включён.");
+            await colmapRunner(colmap, mapper, workspace, Path.Combine(logs, "mapper.log"), cancellationToken).ConfigureAwait(false);
+            SparseModelQuality quality = SelectBestSparseModel(sparse);
+            int minimumRegistered = Math.Max(15, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
+            string qaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
+            var qa = new
+            {
+                selectedModel = quality.Directory,
+                inputImages = block.ImagePaths.Count,
+                registeredImages = quality.RegisteredImages,
+                registeredRatio = quality.RegisteredImages / (double)block.ImagePaths.Count,
+                minimumRegisteredImages = minimumRegistered,
+                pointCount = quality.PointCount,
+                meanReprojectionErrorPixels = quality.MeanReprojectionError,
+                p95ReprojectionErrorPixels = quality.P95ReprojectionError,
+                maximumMeanReprojectionErrorPixels = 2.0,
+                maximumP95ReprojectionErrorPixels = 4.0,
+                accepted = quality.RegisteredImages >= minimumRegistered &&
+                    quality.MeanReprojectionError <= 2.0 && quality.P95ReprojectionError <= 4.0
+            };
+            File.WriteAllText(qaPath, System.Text.Json.JsonSerializer.Serialize(qa,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            if (quality.RegisteredImages < minimumRegistered)
+                throw new InvalidDataException($"COLMAP sparse QA rejected all models: best model registered {quality.RegisteredImages}/{block.ImagePaths.Count} images; required at least {minimumRegistered} (75% and minimum 15). QA: {qaPath}");
+            if (!double.IsFinite(quality.MeanReprojectionError) || quality.MeanReprojectionError > 2.0 ||
+                !double.IsFinite(quality.P95ReprojectionError) || quality.P95ReprojectionError > 4.0)
+                throw new InvalidDataException($"COLMAP sparse QA rejected model: mean reprojection error {quality.MeanReprojectionError:F3}px (limit 2.0), P95 {quality.P95ReprojectionError:F3}px (limit 4.0). QA: {qaPath}");
+            string model = quality.Directory;
+            progress?.Report($"COLMAP sparse QA: {quality.RegisteredImages}/{block.ImagePaths.Count} registered, {quality.PointCount} 3D points, reprojection mean {quality.MeanReprojectionError:F3}px / P95 {quality.P95ReprojectionError:F3}px.");
+
+            string sparseText = Path.Combine(workspace, "sparse_txt");
+            Directory.CreateDirectory(sparseText);
+            progress?.Report("COLMAP model_converter: экспортирую sparse-модель для геопривязки E/N/H.");
+            await colmapRunner(colmap, new[]
+            {
+                "model_converter", "--input_path", model, "--output_path", sparseText,
+                "--output_type", "TXT"
+            }, workspace, Path.Combine(logs, "model-converter.log"), cancellationToken).ConfigureAwait(false);
+            string colmapImagesText = Path.Combine(sparseText, "images.txt");
+            if (!File.Exists(colmapImagesText))
+                throw new InvalidDataException("COLMAP model_converter did not create sparse_txt/images.txt.");
+
+            string denseWorkspace = Path.Combine(workspace, "colmap_dense");
+            progress?.Report("COLMAP image_undistorter: готовлю workspace для OpenMVS.");
+            await colmapRunner(colmap, BuildUndistorterArguments(imageRoot, model, denseWorkspace),
+                workspace, Path.Combine(logs, "image-undistorter.log"), cancellationToken).ConfigureAwait(false);
+
+            int undistorted = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
+            if (undistorted != quality.RegisteredImages)
+                throw new InvalidDataException($"Undistorted image count mismatch: selected sparse model registered {quality.RegisteredImages}, but undistorter produced {undistorted}.");
+
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report("OpenMVS: CPU-only InterfaceCOLMAP + DensifyPointCloud; CUDA options are not passed.");
+            string openMvsOutput = Path.Combine(workspace, "openmvs");
+            var dense = openMvsRunner(
+                openMvs, denseWorkspace, openMvsOutput,
+                progress == null ? null : message => progress.Report(message),
+                cancellationToken, "HCE600 selected block " + block.Key);
+            if (!dense.Success || !File.Exists(dense.DensePlyPath))
+                throw new InvalidDataException("OpenMVS CPU reconstruction failed: " + dense.Message);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            string georeferencedPly = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
+            string georeferenceReport = Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv");
+            var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
+                colmapImagesText, block.ImagePaths, task.SourceDirectory, dense.DensePlyPath,
+                georeferencedPly, georeferenceReport);
+            string finalPly = georeference.Success ? georeference.GeoreferencedPlyPath : dense.DensePlyPath;
+            string finalMessage = dense.Message + " Геопривязка E/N/H: " + georeference.Message;
+            progress?.Report(finalMessage);
+            progress?.Report("Выбранный блок завершён; исходные task_XX.db и database.db не изменялись.");
+            return new Result(workspace, database, finalPly, block.ImagePaths.Count, finalMessage);
+        }
+        catch
+        {
+            // Keep the unique workspace and logs for diagnosis. Never clean up or touch source artifacts.
+            throw;
+        }
+    }
+
+    public sealed record SparseModelQuality(string Directory, int RegisteredImages, int PointCount,
+        double MeanReprojectionError, double P95ReprojectionError);
+
+    /// <summary>Reads actual registered camera records and 3D-point reprojection errors from COLMAP binary model files.</summary>
+    public static SparseModelQuality SelectBestSparseModel(string sparseRoot)
+    {
+        if (!Directory.Exists(sparseRoot)) throw new DirectoryNotFoundException("COLMAP sparse output directory is missing: " + sparseRoot);
+        var candidates = new List<SparseModelQuality>();
+        var errors = new List<string>();
+        foreach (string directory in Directory.GetDirectories(sparseRoot))
+        {
+            try
+            {
+                foreach (string file in new[] { "cameras.bin", "images.bin", "points3D.bin" })
+                    if (!File.Exists(Path.Combine(directory, file)))
+                        throw new InvalidDataException("missing " + file);
+                int registered = ReadRegisteredImageCount(Path.Combine(directory, "images.bin"));
+                var reprojection = ReadReprojectionErrors(Path.Combine(directory, "points3D.bin"));
+                if (reprojection.Count == 0) throw new InvalidDataException("points3D.bin contains no 3D points");
+                double[] sorted = reprojection.OrderBy(x => x).ToArray();
+                double mean = sorted.Average();
+                double p95 = sorted[Math.Min(sorted.Length - 1, (int)Math.Ceiling(sorted.Length * 0.95) - 1)];
+                candidates.Add(new SparseModelQuality(Path.GetFullPath(directory), registered, sorted.Length, mean, p95));
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is OverflowException)
+            {
+                errors.Add(Path.GetFileName(directory) + ": " + ex.Message);
+            }
+        }
+        var best = candidates.OrderByDescending(x => x.RegisteredImages)
+            .ThenBy(x => x.MeanReprojectionError).ThenByDescending(x => x.PointCount).FirstOrDefault();
+        if (best == null)
+            throw new InvalidDataException("COLMAP Mapper did not create a readable sparse model. " + string.Join("; ", errors));
+        return best;
+    }
+
+    private static int ReadRegisteredImageCount(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var reader = new BinaryReader(stream);
+        ulong count = reader.ReadUInt64();
+        if (count > 1000000) throw new InvalidDataException("images.bin image count is unreasonable.");
+        for (ulong i = 0; i < count; i++)
+        {
+            reader.ReadInt32();
+            for (int j = 0; j < 7; j++) reader.ReadDouble();
+            reader.ReadInt32();
+            bool terminated = false;
+            for (int j = 0; j < 1024 * 1024; j++)
+            {
+                if (reader.ReadByte() == 0) { terminated = true; break; }
+            }
+            if (!terminated) throw new InvalidDataException("images.bin image name is not null-terminated.");
+            ulong observations = reader.ReadUInt64();
+            if (observations > 100000000) throw new InvalidDataException("images.bin observation count is unreasonable.");
+            long bytes = checked((long)observations * 24L);
+            if (bytes > stream.Length - stream.Position) throw new EndOfStreamException("images.bin observation records are truncated.");
+            stream.Seek(bytes, SeekOrigin.Current);
+        }
+        if (stream.Position != stream.Length) throw new InvalidDataException("images.bin has trailing or malformed data.");
+        return checked((int)count);
+    }
+
+    private static List<double> ReadReprojectionErrors(string path)
+    {
+        var errors = new List<double>();
+        using var stream = File.OpenRead(path);
+        using var reader = new BinaryReader(stream);
+        ulong count = reader.ReadUInt64();
+        if (count > 100000000) throw new InvalidDataException("points3D.bin point count is unreasonable.");
+        for (ulong i = 0; i < count; i++)
+        {
+            reader.ReadUInt64();
+            for (int j = 0; j < 3; j++) reader.ReadDouble();
+            reader.ReadBytes(3);
+            double error = reader.ReadDouble();
+            ulong trackLength = reader.ReadUInt64();
+            if (trackLength > 100000000) throw new InvalidDataException("points3D.bin track length is unreasonable.");
+            long trackBytes = checked((long)trackLength * 8L);
+            if (trackBytes > stream.Length - stream.Position) throw new EndOfStreamException("points3D.bin track records are truncated.");
+            stream.Seek(trackBytes, SeekOrigin.Current);
+            if (double.IsFinite(error) && error >= 0) errors.Add(error);
+        }
+        if (stream.Position != stream.Length) throw new InvalidDataException("points3D.bin has trailing or malformed data.");
+        return errors;
+    }
+
+    /// <summary>
+    /// Ground/mobile close-range Mapper profile. A verified camera.txt calibration
+    /// with COLMAP prior_focal_length set is held fixed; without it, focal/distortion
+    /// refinement remains enabled. Small-baseline initialization is allowed at 5 deg.
+    /// </summary>
+    public static IReadOnlyList<string> BuildSelectedBlockMappingArguments(
+        string databasePath, string imagePath, string outputPath, int threads, bool calibratedCamera)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
+            string.IsNullOrWhiteSpace(outputPath))
+            throw new ArgumentException("Selected-block mapper paths are required.");
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "mapper", "--database_path", databasePath,
+            "--image_path", imagePath, "--output_path", outputPath,
+            "--Mapper.num_threads", Math.Min(8, threads).ToString(CultureInfo.InvariantCulture),
+            "--Mapper.init_min_tri_angle", "5.0",
+            "--Mapper.abs_pose_max_error", "12.0",
+            "--Mapper.abs_pose_min_num_inliers", "20",
+            "--Mapper.abs_pose_min_inlier_ratio", "0.15",
+            "--Mapper.filter_max_reproj_error", "4.0",
+            "--Mapper.ba_refine_focal_length", calibratedCamera ? "0" : "1",
+            "--Mapper.ba_refine_principal_point", "0",
+            "--Mapper.ba_refine_extra_params", calibratedCamera ? "0" : "1"
+        };
+    }
+
+    private static bool AllSelectedCamerasMatchCalibration(
+        string databasePath, Hce600CameraCalibration calibration)
+    {
+        long expectedModel = calibration.UseFullOpenCv ? 6 : 4; // COLMAP FULL_OPENCV / OPENCV
+        long expectedParameterBytes = (calibration.UseFullOpenCv ? 12L : 8L) * sizeof(double);
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private, Pooling = false
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT COUNT(DISTINCT c.camera_id),
+       COUNT(DISTINCT CASE WHEN c.prior_focal_length<>0
+             AND c.model=$model AND c.width=$width AND c.height=$height
+             AND length(c.params)=$parameterBytes THEN c.camera_id END)
+FROM images i JOIN cameras c ON c.camera_id=i.camera_id;";
+        command.Parameters.AddWithValue("$model", expectedModel);
+        command.Parameters.AddWithValue("$width", calibration.Width);
+        command.Parameters.AddWithValue("$height", calibration.Height);
+        command.Parameters.AddWithValue("$parameterBytes", expectedParameterBytes);
+        using var reader = command.ExecuteReader();
+        return reader.Read() && reader.GetInt64(0) > 0 && reader.GetInt64(0) == reader.GetInt64(1);
+    }
+
+    public static IReadOnlyList<string> BuildMatcherArguments(string databasePath, int threads)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath)) throw new ArgumentException("Database path is required.", nameof(databasePath));
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "exhaustive_matcher", "--database_path", databasePath,
+            "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
+        };
+    }
+
+    public static IReadOnlyList<string> BuildUndistorterArguments(string imagePath, string sparsePath, string outputPath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath) || string.IsNullOrWhiteSpace(sparsePath) ||
+            string.IsNullOrWhiteSpace(outputPath)) throw new ArgumentException("Undistorter paths are required.");
+        return new[]
+        {
+            "image_undistorter", "--image_path", imagePath,
+            "--input_path", sparsePath, "--output_path", outputPath,
+            "--output_type", "COLMAP"
+        };
+    }
+
+    // Pin the selected-block path to CPU PatchMatch; regression tests exercise this exact setting.
+    public static GroundOpenMvsCpuDenseEngine.DenseAlgorithm SelectedBlockDenseAlgorithm =>
+        GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch;
+
+    public static IReadOnlyList<string> BuildSelectedBlockDensifyArguments(string scenePath, int threads) =>
+        GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(scenePath, threads, SelectedBlockDenseAlgorithm);
+
+    private static GroundOpenMvsCpuDenseEngine.Result RunOpenMvs(string binDirectory,
+        string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
+        CancellationToken token, string diagnosticContext) =>
+        GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+            binDirectory, colmapWorkspace, outputDirectory,
+            SelectedBlockDenseAlgorithm,
+            onProgress, token, diagnosticContext);
+
+    private static async Task RunColmap(string executable, IEnumerable<string> args, string cwd,
+        string logPath, CancellationToken token)
+    {
+        bool batch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+        var psi = new ProcessStartInfo
+        {
+            FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
+            WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true,
+            RedirectStandardError = true, CreateNoWindow = true
+        };
+        if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
+        foreach (string arg in args) psi.ArgumentList.Add(arg);
+        var output = new StringBuilder();
+        using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        process.OutputDataReceived += (_, e) => { if (e.Data != null) lock (output) output.AppendLine(e.Data); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (output) output.AppendLine(e.Data); };
+        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+        if (!process.Start()) throw new InvalidOperationException("Could not start COLMAP: " + executable);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        using var registration = token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch { } });
+        try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); } catch { } throw; }
+        lock (output) File.WriteAllText(logPath, output.ToString(), new UTF8Encoding(false));
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"COLMAP exited with code {process.ExitCode}. Log: {logPath}");
+    }
+
+    private static void CopyVerified(string source, string destination)
+    {
+        string copiedHash;
+        using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+            1024 * 1024, FileOptions.SequentialScan))
+        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        {
+            using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 1024 * 1024, FileOptions.SequentialScan))
+            {
+                byte[] buffer = new byte[1024 * 1024];
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    hash.AppendData(buffer, 0, read);
+                    output.Write(buffer, 0, read);
+                }
+                output.Flush(true);
+            }
+            copiedHash = Convert.ToHexString(hash.GetHashAndReset());
+        }
+        using var verify = File.OpenRead(destination);
+        string verifiedHash = Convert.ToHexString(SHA256.HashData(verify));
+        if (!string.Equals(copiedHash, verifiedHash, StringComparison.Ordinal))
+            throw new IOException("Copied image SHA-256 verification failed: " + source);
+    }
+
+    private static void EnsureInside(string path, string allowedRoot, string label)
+    {
+        string full = Path.GetFullPath(path);
+        string root = Path.GetFullPath(allowedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(label + " escapes its isolated workspace: " + full);
+    }
+
+    private static void EnsureOutside(string path, string protectedRoot, string label)
+    {
+        string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string root = Path.GetFullPath(protectedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (full.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+            full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(label + " must be outside protected source/artifact tree: " + root);
+    }
+
+    private static string SafeName(string value)
+    {
+        foreach (char ch in Path.GetInvalidFileNameChars()) value = value.Replace(ch, '_');
+        return string.IsNullOrWhiteSpace(value) ? "block" : value;
+    }
+
+    private static string ResolveColmap()
+    {
+        string configured = AppSettingsManager.Current.PhotogrammetryExePath ?? "";
+        if (File.Exists(configured)) return configured;
+        string root = AppDomain.CurrentDomain.BaseDirectory;
+        foreach (string folder in new[] { Path.Combine(root, "COLMAP"), Path.Combine(root, "Tools", "COLMAP") })
+        {
+            if (!Directory.Exists(folder)) continue;
+            string? batch = Directory.GetFiles(folder, "COLMAP.bat", SearchOption.AllDirectories).FirstOrDefault();
+            if (batch != null) return batch;
+            string? exe = Directory.GetFiles(folder, "colmap.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (exe != null) return exe;
+        }
+        return "";
+    }
+
+    private static string ResolveOpenMvsBin()
+    {
+        string configured = AppSettingsManager.Current.OpenMvsBinDirectory ?? "";
+        if (Directory.Exists(configured) && File.Exists(Path.Combine(configured, "InterfaceCOLMAP.exe")) &&
+            File.Exists(Path.Combine(configured, "DensifyPointCloud.exe"))) return configured;
+        string root = AppDomain.CurrentDomain.BaseDirectory;
+        foreach (string folder in new[] { Path.Combine(root, "OpenMVS"), Path.Combine(root, "Tools", "OpenMVS") })
+        {
+            if (!Directory.Exists(folder)) continue;
+            string? exe = Directory.GetFiles(folder, "InterfaceCOLMAP.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (exe == null) continue;
+            string candidate = Path.GetDirectoryName(exe)!;
+            if (File.Exists(Path.Combine(candidate, "DensifyPointCloud.exe"))) return candidate;
+        }
+        return "";
+    }
+}
