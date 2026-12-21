@@ -19,6 +19,47 @@ public static class Hce600ResumeArtifactRecovery
     public sealed record InspectionResult(IReadOnlyList<RecoveredTask> Tasks,
         int TotalImages, string CommonDatabasePath);
 
+    /// <summary>
+    /// Resolves the generated HCE600 stitch output folder from any supported user selection.
+    /// The selected folder may be HCE600_Stitch_Current itself, its results parent, the original
+    /// source export folder (legacy layout), or the _IMAGE_TASK_GRAPH folder itself.
+    /// This method only checks existing directories and never creates or changes project data.
+    /// </summary>
+    public static string ResolveStitchOutputRoot(string selectedPath)
+    {
+        if (string.IsNullOrWhiteSpace(selectedPath))
+            throw new ArgumentException("A project folder must be selected.", nameof(selectedPath));
+        string selected = Path.GetFullPath(selectedPath.Trim());
+        if (!Directory.Exists(selected))
+            throw new DirectoryNotFoundException("Selected project folder does not exist: " + selected);
+
+        var candidates = new List<string>();
+        string selectedName = Path.GetFileName(selected.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (selectedName.Equals("_IMAGE_TASK_GRAPH", StringComparison.OrdinalIgnoreCase))
+            candidates.Add(Directory.GetParent(selected)?.FullName ?? selected);
+        candidates.Add(selected);
+        candidates.Add(Path.Combine(selected, "HCE600_Stitch_Current"));
+
+        DirectoryInfo? selectedInfo = Directory.GetParent(selected);
+        if (selectedInfo != null)
+            candidates.Add(Path.Combine(selectedInfo.FullName, selectedName + "_ExpertNormCAD_Results", "HCE600_Stitch_Current"));
+
+        foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            string fullCandidate = Path.GetFullPath(candidate);
+            if (Directory.Exists(Path.Combine(fullCandidate, "_IMAGE_TASK_GRAPH")))
+                return fullCandidate;
+            if (Path.GetFileName(fullCandidate.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                .Equals("_IMAGE_TASK_GRAPH", StringComparison.OrdinalIgnoreCase) && Directory.Exists(fullCandidate))
+                return Directory.GetParent(fullCandidate)?.FullName ?? fullCandidate;
+        }
+
+        throw new DirectoryNotFoundException(
+            "Папка _IMAGE_TASK_GRAPH не найдена. Выберите HCE600_Stitch_Current, " +
+            "папку результатов с вложенной HCE600_Stitch_Current или исходную папку выгрузки. " +
+            "Проверены только существующие каталоги; данные проекта не изменялись.");
+    }
+
     public static InspectionResult Inspect(string graphRoot)
     {
         if (string.IsNullOrWhiteSpace(graphRoot))
