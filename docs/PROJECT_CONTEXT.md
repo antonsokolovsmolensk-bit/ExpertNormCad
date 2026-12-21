@@ -8106,3 +8106,6 @@ Georeference-only safety gate уточнён: HCE600_SPARSE_MODEL_QA.json дол
 Не запускать пакетную очередь и не изменять `HCE600_Stitch_Current` в рамках диагностики preflight. Проверка остаётся read-only.
 
 CI/package request — HCE600 read-only preflight: remove repeated full SQLite quick_check from interactive inventory, add progress reporting, preserve WPF asynchronous execution, regression coverage and publish updater-compatible ZIP.
+
+
+Package trigger for the HCE600 read-only preflight performance correction and progress reporting.
