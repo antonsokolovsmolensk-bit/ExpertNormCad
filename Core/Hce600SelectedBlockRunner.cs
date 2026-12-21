@@ -144,7 +144,7 @@ public static class Hce600SelectedBlockRunner
             Hce600CameraCalibration calibration = Hce600CameraCalibration.Read(
                 Path.Combine(task.SourceDirectory, "camera.txt"));
             bool calibratedCamera = calibration.IsUsable &&
-                AllSelectedCamerasMatchCalibration(database, calibration);
+                AreSelectedCamerasConsistentWithCalibration(database, calibration);
             var mapper = BuildSelectedBlockMappingArguments(
                 database, imageRoot, sparse, threads, calibratedCamera);
             File.WriteAllText(Path.Combine(workspace, "HCE600_MAPPER_PROFILE.json"),
@@ -363,11 +363,18 @@ public static class Hce600SelectedBlockRunner
         };
     }
 
-    private static bool AllSelectedCamerasMatchCalibration(
+    public static bool AreSelectedCamerasConsistentWithCalibration(
         string databasePath, Hce600CameraCalibration calibration)
     {
         long expectedModel = calibration.UseFullOpenCv ? 6 : 4; // COLMAP FULL_OPENCV / OPENCV
-        long expectedParameterBytes = (calibration.UseFullOpenCv ? 12L : 8L) * sizeof(double);
+        var expected = new List<double>
+        {
+            calibration.Fx, calibration.Fy, calibration.Cx, calibration.Cy,
+            calibration.K1, calibration.K2, calibration.P1, calibration.P2
+        };
+        if (calibration.UseFullOpenCv)
+            expected.AddRange(new[] { calibration.K3, calibration.K4, calibration.K5, calibration.K6 });
+
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly,
@@ -376,17 +383,32 @@ public static class Hce600SelectedBlockRunner
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = @"
-SELECT COUNT(DISTINCT c.camera_id),
-       COUNT(DISTINCT CASE WHEN c.prior_focal_length<>0
-             AND c.model=$model AND c.width=$width AND c.height=$height
-             AND length(c.params)=$parameterBytes THEN c.camera_id END)
-FROM images i JOIN cameras c ON c.camera_id=i.camera_id;";
-        command.Parameters.AddWithValue("$model", expectedModel);
-        command.Parameters.AddWithValue("$width", calibration.Width);
-        command.Parameters.AddWithValue("$height", calibration.Height);
-        command.Parameters.AddWithValue("$parameterBytes", expectedParameterBytes);
+SELECT DISTINCT c.camera_id, c.model, c.width, c.height, c.params, c.prior_focal_length
+FROM images i JOIN cameras c ON c.camera_id=i.camera_id
+ORDER BY c.camera_id;";
         using var reader = command.ExecuteReader();
-        return reader.Read() && reader.GetInt64(0) > 0 && reader.GetInt64(0) == reader.GetInt64(1);
+        int matchedCameras = 0;
+        while (reader.Read())
+        {
+            if (reader.GetInt64(1) != expectedModel ||
+                reader.GetInt64(2) != calibration.Width ||
+                reader.GetInt64(3) != calibration.Height ||
+                reader.GetInt64(5) == 0)
+                return false;
+
+            byte[] parameterBlob = reader.GetFieldValue<byte[]>(4);
+            if (parameterBlob.Length != expected.Count * sizeof(double))
+                return false;
+            for (int i = 0; i < expected.Count; i++)
+            {
+                double actual = BitConverter.ToDouble(parameterBlob, i * sizeof(double));
+                double tolerance = Math.Max(1e-10, Math.Abs(expected[i]) * 1e-10);
+                if (!double.IsFinite(actual) || Math.Abs(actual - expected[i]) > tolerance)
+                    return false;
+            }
+            matchedCameras++;
+        }
+        return matchedCameras > 0;
     }
 
     public static IReadOnlyList<string> BuildMatcherArguments(string databasePath, int threads)
