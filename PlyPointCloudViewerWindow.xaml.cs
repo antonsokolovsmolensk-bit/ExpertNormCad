@@ -90,7 +90,7 @@ public partial class PlyPointCloudViewerWindow : Window
     private void TopView_Click(object sender, RoutedEventArgs e)
     {
         _yaw = 0;
-        _pitch = 89.9;
+        _pitch = 0;
         _zoom = 1;
         _panX = _panY = 0;
         CloudCanvas.InvalidateVisual();
