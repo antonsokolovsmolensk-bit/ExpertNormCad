@@ -548,6 +548,7 @@ public static class Hce600SelectedBlockRunner
         string imagesTxt = Path.Combine(workspace, "sparse_txt", "images.txt");
         if (!File.Exists(imagesTxt))
             throw new FileNotFoundException("COLMAP sparse_txt/images.txt is required; georeference-only mode will not rerun COLMAP.", imagesTxt);
+        ValidateSparseImageList(imagesTxt, task, block);
         string outputPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
         if (File.Exists(outputPly))
             throw new IOException("scene_dense_georef.ply already exists without a matching accepted manifest; preserve it for review.");
@@ -844,6 +845,82 @@ ORDER BY c.camera_id;";
         string verifiedHash = Convert.ToHexString(SHA256.HashData(verify));
         if (!string.Equals(copiedHash, verifiedHash, StringComparison.Ordinal))
             throw new IOException("Copied image SHA-256 verification failed: " + source);
+    }
+
+    private static void ValidateSparseImageList(
+        string imagesTxtPath,
+        Hce600ResumeArtifactRecovery.RecoveredTask task,
+        Hce600QueueBlockState block)
+    {
+        if (task.VirtualImageNames.Count != task.ImagePaths.Count)
+            throw new InvalidDataException("Recovered task virtual image-name mapping is incomplete.");
+        var virtualByPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < task.ImagePaths.Count; i++)
+            virtualByPath[Path.GetFullPath(task.ImagePaths[i])] = NormalizeColmapImageName(task.VirtualImageNames[i]);
+
+        var expectedVirtual = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var basenameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string imagePath in block.ImagePaths)
+        {
+            string full = Path.GetFullPath(imagePath);
+            if (!virtualByPath.TryGetValue(full, out string? virtualName))
+                throw new InvalidDataException("Selected block image is not present in the recovered task image-name map: " + imagePath);
+            expectedVirtual.Add(virtualName);
+            string basename = GetColmapImageBasename(virtualName);
+            basenameCounts[basename] = basenameCounts.TryGetValue(basename, out int count) ? count + 1 : 1;
+        }
+
+        var registered = ReadColmapRegisteredImageNames(imagesTxtPath);
+        int required = Math.Max(6, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
+        if (registered.Count < required || registered.Count > block.ImagePaths.Count)
+            throw new InvalidDataException($"Existing sparse model registers {registered.Count}/{block.ImagePaths.Count} images; georeference-only mode requires at least {required} and will not use a stale/incomplete model.");
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rawName in registered)
+        {
+            string name = NormalizeColmapImageName(rawName);
+            if (!unique.Add(name))
+                throw new InvalidDataException("COLMAP images.txt contains duplicate registered image names: " + rawName);
+            if (expectedVirtual.Contains(name)) continue;
+            string basename = GetColmapImageBasename(name);
+            if (!basenameCounts.TryGetValue(basename, out int count) || count != 1)
+                throw new InvalidDataException("COLMAP registered image does not map unambiguously to the selected block: " + rawName);
+        }
+    }
+
+    private static List<string> ReadColmapRegisteredImageNames(string imagesTxtPath)
+    {
+        string[] lines = File.ReadAllLines(imagesTxtPath);
+        var names = new List<string>();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+            string[] parts = line.Split((char[]?)null, 10, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 10 ||
+                !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[6], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[7], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !int.TryParse(parts[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                string.IsNullOrWhiteSpace(parts[9]))
+                throw new InvalidDataException($"Malformed COLMAP images.txt image record at line {i + 1}.");
+            names.Add(parts[9]);
+            if (i + 1 < lines.Length) i++; // skip the following 2D-observation line
+        }
+        return names;
+    }
+
+    private static string NormalizeColmapImageName(string name) =>
+        (name ?? string.Empty).Trim().Replace('\\\\', '/').TrimStart('/').TrimStart('.').TrimStart('/');
+
+    private static string GetColmapImageBasename(string name)
+    {
+        int slash = name.LastIndexOf('/');
+        return slash >= 0 ? name[(slash + 1)..] : name;
     }
 
     private static void EnsureNoReparsePointPath(string path, string allowedRoot)
