@@ -8040,3 +8040,21 @@ CI/package request — COLMAP 4.1.1 isolated frame/rig correction and ground Map
 Порядок этапов: **PLY list-property fix → приёмка геопривязки одного реального блока → пакетный допрогон отмеченных блоков с пропуском подтверждённо готовых → review всех геопривязанных блоков → сборка единого облака и QA стыков/дедупликации → контроль VRMS по пикетам HCE600 → SOR/PMF → DTM**.
 
 До отдельного подтверждения пользователя не запускать пакетный допрогон, не собирать единую сцену и не менять алгоритм разбиения блоков. В частности, предложение о пространственно-угловой группировке и размере блоков до 500 кадров остаётся отдельной задачей исследования/сравнения в read-only режиме, а не частью автоматически утверждённого изменения текущей очереди.
+
+
+### HCE600 batch completion and unified scene assembly — 22.12.2026
+
+Следующий этап после PLY list-property fix и проверки геопривязки одного реального блока реализуется отдельными безопасными командами:
+- georeference-only recovery для уже готового OpenMVS scene_dense.ply (без повторного COLMAP/OpenMVS);
+- пакетный последовательный runner для отмеченных блоков, skip только при подтверждённых scene_dense_georef.ply + QA manifest + SHA-256 + fingerprint исходного списка кадров; dense-only или stale workspace отправляется на review;
+- отдельная сборка единой сцены из всех QA-ready блоков после явного подтверждения общей локальной HCE600 E/N/H системы, метровых единиц и единой локальной высотной основы.
+
+Результат геопривязки сохраняется как openmvs/scene_dense_georef.ply с HCE600_GEOREFERENCED_BLOCK_QA.json. Manifest содержит ordered source-image fingerprint, PLY SHA-256, vertex count, inlier controls, EN/H residuals, факт применения H и статус знака вертикали. Пакетный runner не перезаписывает dense-only workspace; он направляет его на review. Исходные task/common DB, фотографии, manifests и готовые блоковые PLY остаются read-only.
+
+Hce600UnifiedSceneAssembler строит отдельный _UNIFIED_SCENE/HCE600_UNIFIED_SCENE.ply: pairwise ICP на перекрытиях (correspondence gate 0.25 м, коррекция не более 0.10 м и 0.5°, минимум 100 соответствий, inlier ratio 10%, RMS после ICP не более 0.05 м), fixed first-block anchor, проверка согласованности найденных стыков; voxel dedup 0.01 м только в overlap AABB. В итоговом PLY сохраняются XYZ/RGB; OpenMVS list/visibility и прочие атрибуты не переносятся. Metadata честно указывает, что текущий метод — anchored sequential overlap-graph ICP consensus, а не полноценная глобальная least-squares pose-graph optimization.
+
+Сборка требует пользовательского подтверждения общей локальной E/N/H системы, метров и общего H reference; внешняя CRS/vertical datum не назначаются автоматически. Независимый контроль VRMS < 0.10 м по пикетам HCE600 остаётся обязательным отдельным gate до SOR, PMF и DTM. Эти последующие операции данным этапом не объявляются выполненными.
+
+Подробные алгоритмы, safety gates, параметры, ограничения и regression coverage: [docs/HCE600_BATCH_AND_UNIFIED_SCENE.md](HCE600_BATCH_AND_UNIFIED_SCENE.md). Синтетические тесты не заменяют реальную приёмку; пакетный расчёт и объединение на пользовательских данных не запускать без отдельного согласования.
+
+CI/package request — HCE600 georeference-only recovery, sequential checked-block runner, verified skip manifest and anchored ICP unified-scene assembly: полный Windows build, HCE600 regression, publish и updater-compatible ZIP.
