@@ -276,10 +276,13 @@ namespace ExpertNormCAD.Core
                     string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
                     string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, matcherOverlap, maxFeatures, threads);
                     string queueKey = task.Name + "/" + $"block_{blockNo:D4}";
+                    var selectionState = durableQueue.Blocks.FirstOrDefault(x => string.Equals(x.Key, queueKey, StringComparison.Ordinal));
+                    bool fingerprintChanged = selectionState?.Error?.StartsWith(
+                        "Fingerprint входных данных изменился", StringComparison.OrdinalIgnoreCase) == true;
 
                     // In Resume-only mode, inventory every block before applying the selection gate.
                     // This preserves sparse models of unchecked blocks for a complete task-level merge.
-                    if (resumeOnly)
+                    if (resumeOnly && !fingerprintChanged)
                     {
                         var savedInventory = Hce600ResumeQueueStore.InspectBlock(block);
                         if (savedInventory.SparseModelDirectory is string reusableSparse &&
@@ -303,7 +306,6 @@ namespace ExpertNormCAD.Core
                         }
                     }
 
-                    var selectionState = durableQueue.Blocks.FirstOrDefault(x => string.Equals(x.Key, queueKey, StringComparison.Ordinal));
                     if (resumeOnly && (selectionState == null || !selectionState.Selected))
                     {
                         report.Add($"  {queueKey}: пропущен — блок не отмечен в сохранённой очереди.");
@@ -328,6 +330,8 @@ namespace ExpertNormCAD.Core
                     try
                     {
                     WriteBlockQa(blockQaPath, "RUNNING", task.Name, blockNo, block, images.Count, fingerprint);
+                    if (resumeOnly && fingerprintChanged)
+                        throw new InvalidDataException("Resume-only остановлен: fingerprint входных кадров изменился; прежние COLMAP/OpenMVS артефакты не будут переименованы или использованы как данные новой версии блока.");
                     if (TryLoadBlockCheckpoint(checkpointPath, block, outputRoot, fingerprint, blockSize, overlap, matcherOverlap, maxFeatures, threads, images.Count, out var savedCheckpoint))
                     {
                         string promotedPath = PromoteBlockResult(resultsRoot, task.Name, blockNo, savedCheckpoint!);
