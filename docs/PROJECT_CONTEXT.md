@@ -7555,3 +7555,15 @@ Run #2258 (`50623094127`) для коммита `b82adb98a40ab73a421146baecc37db
 - **НЕ ИЗМЕНЯТЬ ПОКА:** XAML/UI, обычный полный запуск, существующие параметры параллелизма (1–2 CPU threads на dense process), исходные фото и геометрию, координаты/CRS, уже сохранённые результаты.
 - **ПРИЁМКА:** ни один успешный артефакт не удаляется из-за ошибки соседнего блока; после перезапуска очередь и выбор восстанавливаются; один выбранный блок можно прогнать отдельно; повторный допрогон не повторяет валидные этапы; отчёт однозначно объясняет для каждого блока, что пропущено, что выполнено и почему.
 
+
+
+## Resume-only queue backend — 21.12.2026 (implementation in progress)
+
+- CI baseline for commit `34118197f7a50412e7e33ea397beb95d3a332ee0`: workflow run #2420 SUCCESS (build, runtime smoke tests, raster guide regression, HCE600 filter/georeference regression).
+- Added explicit `Hce600BlockStitchEngine.RunResumeAsync(...)` entry point. Existing `RunAsync(...)` callers retain ordinary full-run behavior; the new entry point selects `resumeOnly: true`.
+- Resume-only mode loads the durable queue manifest before photo prefilter. It does not call `Hce600PhotoPreFilter.Filter`; it restores each task's ordered image list from the manifest and processes only blocks whose persisted `Selected` flag is true.
+- The queue manifest now persists `TaskImagePaths` (ordered, task-relative paths) so subsequent resume runs reproduce the same task image sequence and overlapping block boundaries. Older manifests are supported by reconstructing the task sequence from each block's saved `ImagePaths` and joining adjacent blocks by their saved overlap.
+- Resume-only validates that saved paths are relative, remain inside the task directory, and still exist. Missing or unsafe entries fail closed; no photo prefilter is silently re-run.
+- Regression coverage now includes persistence of the ordered task image list. Full CI for this implementation is pending; do not treat Resume-only as accepted until CI passes and one control block is run.
+- Current limitations: Media audit and task metadata/coordinate indexing still execute in Resume-only mode; the UI has not been changed and no new button is wired. The existing final graph/product stages remain in the shared pipeline and require verification against the selected-block workflow.
+- Next: verify current CI, add targeted tests for selected-only block execution and legacy manifest reconstruction, inspect final-stage semantics, then request one-block control validation. UI remains deferred.
