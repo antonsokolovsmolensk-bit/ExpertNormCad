@@ -124,7 +124,9 @@ static void TestHce600ResumeArtifactRecovery(string root)
     File.WriteAllText(graphQaPath, System.Text.Json.JsonSerializer.Serialize(new
     {
         status = "PARTIAL", discoveredTaskCount = 1, commonDatabase = commonDb,
-        candidatePairsFile = candidatesPath, verifiedEdgesFile = edgesPath, componentsFile = componentsPath
+        // The production QA writer may persist artifact paths relative to _IMAGE_TASK_GRAPH.
+        candidatePairsFile = Path.GetFileName(candidatesPath).Replace('/', '\\\\'),
+        verifiedEdgesFile = edgesPath, componentsFile = componentsPath
     }));
     File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\\n");
     File.WriteAllText(componentsPath, "Task,Component\\n");
