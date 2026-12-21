@@ -335,6 +335,58 @@ public static class Hce600ResumeArtifactRecovery
                 pruneImages.CommandText = "DELETE FROM images WHERE name NOT IN (SELECT name FROM selected_block_names);";
                 pruneImages.ExecuteNonQuery();
             }
+
+            // COLMAP 4.1.1 stores image-to-frame membership in frame_data
+            // (data_id=image_id, sensor_type=CAMERA), not in images.frame_id.
+            // Prune camera frame-data for removed images first, then remove empty
+            // frames and rigs. Keep camera calibration and all sensors belonging to
+            // a still-used rig intact; COLMAP ignores cameras not referenced by images.
+            if (tables.Contains("frames") || tables.Contains("frame_data") ||
+                tables.Contains("rigs") || tables.Contains("rig_sensors"))
+            {
+                string[] requiredRigTables = { "frames", "frame_data", "rigs", "rig_sensors", "cameras" };
+                foreach (string required in requiredRigTables)
+                    if (!tables.Contains(required))
+                        throw new InvalidDataException("Incomplete COLMAP 4.1.1 rig/frame schema: missing table " + required + ".");
+
+                using (var pruneFrameData = connection.CreateCommand())
+                {
+                    pruneFrameData.Transaction = transaction;
+                    pruneFrameData.CommandText =
+                        "DELETE FROM frame_data WHERE sensor_type=0 AND data_id NOT IN (SELECT image_id FROM images);";
+                    pruneFrameData.ExecuteNonQuery();
+                }
+                using (var pruneFrames = connection.CreateCommand())
+                {
+                    pruneFrames.Transaction = transaction;
+                    pruneFrames.CommandText =
+                        "DELETE FROM frames WHERE frame_id NOT IN " +
+                        "(SELECT DISTINCT frame_id FROM frame_data WHERE sensor_type=0 " +
+                        "AND data_id IN (SELECT image_id FROM images));";
+                    pruneFrames.ExecuteNonQuery();
+                }
+                using (var pruneOtherFrameData = connection.CreateCommand())
+                {
+                    pruneOtherFrameData.Transaction = transaction;
+                    pruneOtherFrameData.CommandText =
+                        "DELETE FROM frame_data WHERE frame_id NOT IN (SELECT frame_id FROM frames);";
+                    pruneOtherFrameData.ExecuteNonQuery();
+                }
+                using (var pruneRigSensors = connection.CreateCommand())
+                {
+                    pruneRigSensors.Transaction = transaction;
+                    pruneRigSensors.CommandText =
+                        "DELETE FROM rig_sensors WHERE rig_id NOT IN (SELECT rig_id FROM frames);";
+                    pruneRigSensors.ExecuteNonQuery();
+                }
+                using (var pruneRigs = connection.CreateCommand())
+                {
+                    pruneRigs.Transaction = transaction;
+                    pruneRigs.CommandText =
+                        "DELETE FROM rigs WHERE rig_id NOT IN (SELECT rig_id FROM frames);";
+                    pruneRigs.ExecuteNonQuery();
+                }
+            }
             transaction.Commit();
 
             using var check = connection.CreateCommand();
@@ -351,7 +403,95 @@ public static class Hce600ResumeArtifactRecovery
             try { File.Delete(destination); } catch { }
             throw;
         }
+        WriteIsolatedDatabaseQa(destination, selected.Count);
         return destination;
+    }
+
+    private static void WriteIsolatedDatabaseQa(string databasePath, int expectedImages)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private, Pooling = false
+        }.ToString());
+        connection.Open();
+
+        long Scalar(string sql)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        long imageCount = Scalar("SELECT COUNT(*) FROM images;");
+        long cameraCount = Scalar("SELECT COUNT(DISTINCT camera_id) FROM images;");
+        long missingCameras = Scalar("SELECT COUNT(*) FROM images i LEFT JOIN cameras c ON c.camera_id=i.camera_id WHERE c.camera_id IS NULL;");
+        long frames = Scalar("SELECT COUNT(*) FROM frames;");
+        long frameData = Scalar("SELECT COUNT(*) FROM frame_data WHERE sensor_type=0;");
+        long missingFrameLinks = Scalar("SELECT COUNT(*) FROM images i LEFT JOIN frame_data fd ON fd.data_id=i.image_id AND fd.sensor_type=0 WHERE fd.data_id IS NULL;");
+        long orphanCameraFrameData = Scalar("SELECT COUNT(*) FROM frame_data fd LEFT JOIN images i ON i.image_id=fd.data_id WHERE fd.sensor_type=0 AND i.image_id IS NULL;");
+        long emptyFrames = Scalar("SELECT COUNT(*) FROM frames f LEFT JOIN frame_data fd ON fd.frame_id=f.frame_id AND fd.sensor_type=0 WHERE fd.frame_id IS NULL;");
+        long orphanRigs = Scalar("SELECT COUNT(*) FROM rigs r LEFT JOIN frames f ON f.rig_id=r.rig_id WHERE f.frame_id IS NULL;");
+        long rigSensors = Scalar("SELECT COUNT(*) FROM rig_sensors;");
+        long rigs = Scalar("SELECT COUNT(*) FROM rigs;");
+        long camerasWithPrior = Scalar("SELECT COUNT(DISTINCT c.camera_id) FROM cameras c JOIN images i ON i.camera_id=c.camera_id WHERE c.prior_focal_length<>0;");
+        long invalidCameraDimensions = Scalar("SELECT COUNT(*) FROM (SELECT DISTINCT c.camera_id FROM cameras c JOIN images i ON i.camera_id=c.camera_id WHERE c.width<=0 OR c.height<=0 OR c.params IS NULL OR length(c.params)=0);");
+
+        if (imageCount != expectedImages || missingCameras != 0 ||
+            missingFrameLinks != 0 || orphanCameraFrameData != 0 ||
+            emptyFrames != 0 || orphanRigs != 0 || invalidCameraDimensions != 0 ||
+            frameData != imageCount)
+            throw new InvalidDataException(
+                $"COLMAP 4.1.1 isolated database QA failed: images={imageCount}/{expectedImages}, " +
+                $"missingCameras={missingCameras}, cameraFrameData={frameData}, missingFrameLinks={missingFrameLinks}, " +
+                $"orphanCameraFrameData={orphanCameraFrameData}, emptyFrames={emptyFrames}, orphanRigs={orphanRigs}, " +
+                $"invalidCameraDimensions={invalidCameraDimensions}.");
+
+        var cameraRows = new List<object>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = @"
+SELECT c.camera_id, c.model, c.width, c.height, length(c.params), c.prior_focal_length,
+       COUNT(i.image_id)
+FROM cameras c JOIN images i ON i.camera_id=c.camera_id
+GROUP BY c.camera_id, c.model, c.width, c.height, length(c.params), c.prior_focal_length
+ORDER BY c.camera_id;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                cameraRows.Add(new
+                {
+                    cameraId = reader.GetInt64(0), modelId = reader.GetInt64(1),
+                    width = reader.GetInt64(2), height = reader.GetInt64(3),
+                    parameterBytes = reader.GetInt64(4), priorFocalLength = reader.GetInt64(5) != 0,
+                    images = reader.GetInt64(6)
+                });
+            }
+        }
+
+        string qaPath = Path.Combine(Path.GetDirectoryName(databasePath)!,
+            "HCE600_SELECTED_BLOCK_DATABASE_QA.json");
+        var qa = new
+        {
+            schema = "COLMAP 4.1.1",
+            databasePath,
+            images = imageCount,
+            referencedCameras = cameraCount,
+            camerasWithPriorFocalLength = camerasWithPrior,
+            frames,
+            cameraFrameData = frameData,
+            rigs,
+            rigSensors,
+            missingCameras,
+            missingFrameLinks,
+            orphanCameraFrameData,
+            emptyFrames,
+            orphanRigs,
+            invalidCameraDimensions,
+            cameraRows
+        };
+        File.WriteAllText(qaPath, JsonSerializer.Serialize(qa,
+            new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static void VerifyRecordedPath(JsonElement json, string property, string expectedPath,
