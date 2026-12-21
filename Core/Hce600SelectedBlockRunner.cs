@@ -33,6 +33,14 @@ public static class Hce600SelectedBlockRunner
         public string ReportPath { get; init; } = string.Empty;
     }
 
+    private sealed class PrefixProgress : IProgress<string>
+    {
+        private readonly IProgress<string> _inner;
+        private readonly string _prefix;
+        public PrefixProgress(IProgress<string> inner, string prefix) { _inner = inner; _prefix = prefix; }
+        public void Report(string value) => _inner.Report(_prefix + " — " + value);
+    }
+
     public delegate Task ColmapStageRunner(string executable, IEnumerable<string> arguments,
         string workingDirectory, string logPath, CancellationToken token);
 
@@ -188,8 +196,9 @@ public static class Hce600SelectedBlockRunner
 
                 var singleQueue = CreateSingleBlockQueue(queue, block.Key);
                 progress?.Report(prefix + $" — запуск ({block.ImagePaths.Count} кадров).");
+                IProgress<string>? blockProgress = progress == null ? null : new PrefixProgress(progress, prefix);
                 Result run = await RunCoreAsync(inspection, singleQueue, block.Key, root, threads,
-                    cancellationToken, progress, colmap, openMvs, colmapRunner, openMvsRunner,
+                    cancellationToken, blockProgress, colmap, openMvs, colmapRunner, openMvsRunner,
                     validateToolchain).ConfigureAwait(false);
                 var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key);
                 if (!verified.IsReady)
