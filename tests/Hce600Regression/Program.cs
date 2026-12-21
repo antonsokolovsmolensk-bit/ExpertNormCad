@@ -49,6 +49,7 @@ try
     TestGroundOpenMvsNestedUndistortedImages(root);
     TestGroundOpenMvsCpuArguments();
     TestHce600SelectedBlockRunnerArguments();
+    TestHce600SparseModelSelection(root);
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
@@ -192,9 +193,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         {
             string outputPath = values[Array.IndexOf(values, "--output_path") + 1];
             string modelPath = Path.Combine(outputPath, "0");
-            Directory.CreateDirectory(modelPath);
-            foreach (string file in new[] { "cameras.bin", "images.bin", "points3D.bin" })
-                File.WriteAllBytes(Path.Combine(modelPath, file), new byte[] { 1, 2, 3 });
+            WriteSyntheticSparseModel(modelPath, 4, 30, 0.5);
         }
         else if (stage == "model_converter")
         {
@@ -218,8 +217,10 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         }
         await File.WriteAllTextAsync(log, "fake stage completed", token);
     };
+    int openMvsCalls = 0;
     Hce600SelectedBlockRunner.OpenMvsStageRunner fakeOpenMvs = (bin, denseWorkspace, outputDirectory, onProgress, token, context) =>
     {
+        openMvsCalls++;
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(outputDirectory);
         string ply = Path.Combine(outputDirectory, "scene_dense.ply");
@@ -235,15 +236,29 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
     Directory.CreateDirectory(Path.Combine(incompleteWorkspace, "logs"));
     string staleMarker = Path.Combine(incompleteWorkspace, "logs", "old-matching.log");
     File.WriteAllText(staleMarker, "interrupted previous attempt");
-    var integrated = Hce600SelectedBlockRunner.RunWithAdaptersAsync(
-        result, freshQueue, freshQueue.Blocks[0].Key, runnerOutput, 1, CancellationToken.None,
-        null, "fake-colmap", "fake-openmvs", fakeColmap, fakeOpenMvs).GetAwaiter().GetResult();
+    bool sparseCompletenessRejected = false;
+    try
+    {
+        Hce600SelectedBlockRunner.RunWithAdaptersAsync(
+            result, freshQueue, freshQueue.Blocks[0].Key, runnerOutput, 1, CancellationToken.None,
+            null, "fake-colmap", "fake-openmvs", fakeColmap, fakeOpenMvs).GetAwaiter().GetResult();
+    }
+    catch (InvalidDataException ex) when (ex.Message.Contains("at least 15", StringComparison.OrdinalIgnoreCase))
+    {
+        sparseCompletenessRejected = true;
+    }
     Require(!File.Exists(staleMarker),
         "An incomplete selected-block workspace without a ready scene_dense.ply must be replaced before retry.");
-    Require(stageNames.SequenceEqual(new[] { "exhaustive_matcher", "mapper", "model_converter", "image_undistorter" }),
-        "Selected-block runner must execute Matching, Mapper and undistortion only, without Feature Extraction.");
-    Require(integrated.ImageCount == 4 && File.Exists(integrated.DensePly),
-        "Selected-block orchestration must complete through the CPU OpenMVS adapter.");
+    Require(sparseCompletenessRejected &&
+        stageNames.SequenceEqual(new[] { "exhaustive_matcher", "mapper" }) && openMvsCalls == 0,
+        "A sparse model below the 15-image minimum must stop before model conversion, undistortion and OpenMVS.");
+    Require(File.Exists(Path.Combine(incompleteWorkspace, "HCE600_SPARSE_MODEL_QA.json")),
+        "Sparse completeness rejection must persist a machine-readable QA report.");
+    Require(Directory.GetFiles(Path.Combine(incompleteWorkspace, "images"), "*", SearchOption.AllDirectories).Length == 4,
+        "Selected-block workspace must contain only the selected block's copied images.");
+    string protectedPly = Path.Combine(incompleteWorkspace, "openmvs", "scene_dense.ply");
+    Directory.CreateDirectory(Path.GetDirectoryName(protectedPly)!);
+    File.WriteAllText(protectedPly, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n" + new string(' ', 160));
     bool completedWorkspaceProtected = false;
     try
     {
@@ -257,8 +272,6 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
     }
     Require(completedWorkspaceProtected,
         "A selected-block workspace containing a ready scene_dense.ply must never be overwritten.");
-    Require(Directory.GetFiles(Path.Combine(integrated.Workspace, "images"), "*", SearchOption.AllDirectories).Length == 4,
-        "Selected-block workspace must contain only the selected block's copied images.");
     Require(new FileInfo(originalTaskDb).Length == taskDbLengthBefore &&
         File.GetLastWriteTimeUtc(originalTaskDb) == taskDbWriteBefore &&
         new FileInfo(commonDb).Length == beforeLength && File.GetLastWriteTimeUtc(commonDb) == beforeWriteUtc,
@@ -948,6 +961,56 @@ static void TestHce600SelectedBlockRunnerArguments()
     try { Hce600SelectedBlockRunner.BuildMatcherArguments("database.db", 9); }
     catch (ArgumentOutOfRangeException) { rejected = true; }
     Require(rejected, "Selected-block matcher must enforce the bounded thread count.");
+}
+
+static void WriteSyntheticSparseModel(string directory, int registeredImages, int pointCount, double reprojectionError)
+{
+    Directory.CreateDirectory(directory);
+    File.WriteAllBytes(Path.Combine(directory, "cameras.bin"), new byte[32]);
+    using (var stream = File.Create(Path.Combine(directory, "images.bin")))
+    using (var writer = new BinaryWriter(stream))
+    {
+        writer.Write((ulong)registeredImages);
+        for (int i = 0; i < registeredImages; i++)
+        {
+            writer.Write(i + 1);
+            writer.Write(1.0); writer.Write(0.0); writer.Write(0.0); writer.Write(0.0);
+            writer.Write(0.0); writer.Write(0.0); writer.Write(0.0);
+            writer.Write(1);
+            writer.Write(System.Text.Encoding.UTF8.GetBytes("frame_" + (i + 1).ToString("D3", CultureInfo.InvariantCulture) + ".jpg"));
+            writer.Write((byte)0);
+            writer.Write((ulong)0);
+        }
+    }
+    using (var stream = File.Create(Path.Combine(directory, "points3D.bin")))
+    using (var writer = new BinaryWriter(stream))
+    {
+        writer.Write((ulong)pointCount);
+        for (int i = 0; i < pointCount; i++)
+        {
+            writer.Write((ulong)(i + 1));
+            writer.Write((double)i); writer.Write(0.0); writer.Write(1.0);
+            writer.Write((byte)100); writer.Write((byte)120); writer.Write((byte)140);
+            writer.Write(reprojectionError);
+            writer.Write((ulong)0);
+        }
+    }
+}
+
+static void TestHce600SparseModelSelection(string root)
+{
+    string sparse = Path.Combine(root, "sparse-model-selection");
+    WriteSyntheticSparseModel(Path.Combine(sparse, "0"), 16, 40, 0.8);
+    WriteSyntheticSparseModel(Path.Combine(sparse, "1"), 20, 50, 0.9);
+    WriteSyntheticSparseModel(Path.Combine(sparse, "2"), 18, 60, 0.2);
+    var selected = Hce600SelectedBlockRunner.SelectBestSparseModel(sparse);
+    Require(Path.GetFileName(selected.Directory) == "1" && selected.RegisteredImages == 20 &&
+        selected.PointCount == 50 && Math.Abs(selected.MeanReprojectionError - 0.9) < 1e-9,
+        "Sparse selection must prefer the model with the most registered cameras, then use reprojection quality as a tie-breaker.");
+    WriteSyntheticSparseModel(Path.Combine(sparse, "3"), 20, 50, 3.0);
+    var tied = Hce600SelectedBlockRunner.SelectBestSparseModel(sparse);
+    Require(Path.GetFileName(tied.Directory) == "2",
+        "Equal-camera sparse models must prefer lower mean reprojection error.");
 }
 
 static void TestHce600OutputSourceGuard(string root)
