@@ -147,7 +147,7 @@ public static class Hce600SelectedBlockRunner
                 cancellationToken.ThrowIfCancellationRequested();
                 string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
                 string workspace = Path.GetFullPath(Path.Combine(runsRoot,
-                    SafeName(block.Key.Replace('/', '_').Replace('\\\\', '_'))));
+                    SafeName(block.Key.Replace('/', '_').Replace('\\', '_'))));
                 EnsureInside(workspace, runsRoot, "batch workspace");
 
                 if (File.Exists(workspace))
