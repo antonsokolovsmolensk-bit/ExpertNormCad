@@ -437,16 +437,17 @@ public static class Hce600ResumeArtifactRecovery
         long rigs = Scalar("SELECT COUNT(*) FROM rigs;");
         long camerasWithPrior = Scalar("SELECT COUNT(DISTINCT c.camera_id) FROM cameras c JOIN images i ON i.camera_id=c.camera_id WHERE c.prior_focal_length<>0;");
         long invalidCameraDimensions = Scalar("SELECT COUNT(*) FROM (SELECT DISTINCT c.camera_id FROM cameras c JOIN images i ON i.camera_id=c.camera_id WHERE c.width<=0 OR c.height<=0 OR c.params IS NULL OR length(c.params)=0);");
+        long invalidCameraParameterBlob = Scalar("SELECT COUNT(*) FROM (SELECT DISTINCT c.camera_id FROM cameras c JOIN images i ON i.camera_id=c.camera_id WHERE c.params IS NULL OR length(c.params)%8<>0);");
 
         if (imageCount != expectedImages || missingCameras != 0 ||
             missingFrameLinks != 0 || cameraSensorMismatches != 0 || orphanCameraFrameData != 0 ||
             emptyFrames != 0 || orphanRigs != 0 || invalidCameraDimensions != 0 ||
-            frameData != imageCount)
+            invalidCameraParameterBlob != 0 || frameData != imageCount)
             throw new InvalidDataException(
                 $"COLMAP 4.1.1 isolated database QA failed: images={imageCount}/{expectedImages}, " +
                 $"missingCameras={missingCameras}, cameraFrameData={frameData}, missingFrameLinks={missingFrameLinks}, " +
                 $"cameraSensorMismatches={cameraSensorMismatches}, orphanCameraFrameData={orphanCameraFrameData}, emptyFrames={emptyFrames}, orphanRigs={orphanRigs}, " +
-                $"invalidCameraDimensions={invalidCameraDimensions}.");
+                $"invalidCameraDimensions={invalidCameraDimensions}, invalidCameraParameterBlob={invalidCameraParameterBlob}.");
 
         var cameraRows = new List<object>();
         using (var command = connection.CreateCommand())
@@ -493,6 +494,7 @@ ORDER BY c.camera_id;";
             emptyFrames,
             orphanRigs,
             invalidCameraDimensions,
+            invalidCameraParameterBlob,
             cameraRows
         };
         File.WriteAllText(qaPath, JsonSerializer.Serialize(qa,
