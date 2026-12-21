@@ -106,6 +106,16 @@ static void TestHce600ResumeArtifactRecovery(string root)
     Require(before.SequenceEqual(File.ReadAllBytes(commonDb)),
         "Read-only resume inspection must not modify the merged COLMAP database.");
 
+    var freshQueue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(result, 20, 3);
+    Require(freshQueue.Blocks.Count == 1 && freshQueue.Blocks[0].ImagePaths.Count == 2,
+        "Fresh resume queue must use the verified image list and not invent old block boundaries.");
+    Require(freshQueue.Blocks[0].CurrentStage == Hce600ResumeStage.Mapper &&
+        freshQueue.Blocks[0].LastCompletedStage == Hce600ResumeStage.Matching &&
+        freshQueue.Blocks[0].RecoveredFromArtifacts,
+        "Recovered blocks must continue after existing feature extraction and matching.");
+    Require(before.SequenceEqual(File.ReadAllBytes(commonDb)),
+        "Building an in-memory queue must not modify the merged COLMAP database.");
+
     File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), new[] { virtualNames[0] });
     bool rejected = false;
     try { Hce600ResumeArtifactRecovery.Inspect(graph); }
