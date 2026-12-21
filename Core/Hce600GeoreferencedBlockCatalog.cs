@@ -73,7 +73,6 @@ public static class Hce600GeoreferencedBlockCatalog
             inlierCameraControls = georeference.InlierCameraControls,
             matchedCameraControls = georeference.MatchedCameraControls,
             scale = georeference.Scale,
-            matchedCameraControls = georeference.MatchedCameraControls,
             horizontalRmsResidual = georeference.RmsResidual,
             horizontalMedianResidual = georeference.MedianResidual,
             verticalRmsResidual = georeference.RmsHeightResidual,
