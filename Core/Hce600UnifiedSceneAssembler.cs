@@ -118,6 +118,7 @@ public static class Hce600UnifiedSceneAssembler
         var transforms = Enumerable.Repeat(RigidTransform.Identity, inputs.Count).ToArray();
         var globalBounds = new Bounds[inputs.Count];
         var overlapBoxes = new List<OverlapBox>();
+        var overlapBoxesByInput = Enumerable.Range(0, inputs.Count).Select(_ => new List<OverlapBox>()).ToArray();
         var icpReports = new List<IcpReport>();
 
         globalBounds[0] = BoundsOf(inputs[0].Cloud);
@@ -141,7 +142,7 @@ public static class Hce600UnifiedSceneAssembler
                 var report = new IcpReport(inputs[i].Input.BlockKey, inputs[j].Input.BlockKey,
                     registration.Accepted ? "Accepted" : "Rejected", registration.Message,
                     registration.Correspondences, registration.InlierRatio, registration.RmsBefore,
-                    registration.RmsAfter, registration.Transform.T.Length, registration.Transform.RotationDegrees);
+                    registration.RmsAfter, registration.TranslationCorrection, registration.Transform.RotationDegrees);
                 icpReports.Add(report);
                 if (!registration.Accepted)
                     throw new InvalidDataException($"Стык {inputs[i].Input.BlockKey} ↔ {inputs[j].Input.BlockKey} не принят ICP: {registration.Message}");
@@ -153,7 +154,8 @@ public static class Hce600UnifiedSceneAssembler
                 var best = acceptedCandidates.OrderBy(x => x.Report.RmsAfter).ThenByDescending(x => x.Report.Correspondences).First();
                 foreach (var other in acceptedCandidates)
                 {
-                    if (TranslationDifference(best.Transform, other.Transform) > options.MaxTranslationCorrection ||
+                    Point3 sourceCentroid = Mean(inputs[i].Sample);
+                    if (TranslationDifference(best.Transform, other.Transform, sourceCentroid) > options.MaxTranslationCorrection ||
                         RotationDifferenceDegrees(best.Transform, other.Transform) > options.MaxRotationDegrees)
                         throw new InvalidDataException($"Противоречивые ICP-привязки блока {inputs[i].Input.BlockKey}; единая сцена не опубликована.");
                 }
@@ -162,7 +164,11 @@ public static class Hce600UnifiedSceneAssembler
                 foreach (var candidate in acceptedCandidates)
                 {
                     if (TryGetOverlap(globalBounds[i], globalBounds[candidate.TargetIndex], out var finalOverlap, out _))
+                    {
                         overlapBoxes.Add(finalOverlap);
+                        overlapBoxesByInput[i].Add(finalOverlap);
+                        overlapBoxesByInput[candidate.TargetIndex].Add(finalOverlap);
+                    }
                 }
             }
             else
@@ -173,7 +179,7 @@ public static class Hce600UnifiedSceneAssembler
                 globalBounds[i] = BoundsOf(inputs[i].Cloud);
                 icpReports.Add(new IcpReport(inputs[i].Input.BlockKey, string.Empty, "NoOverlap",
                     "Геометрическое перекрытие с ранее добавленными блоками не обнаружено; исходная абсолютная E/N/H привязка сохранена.",
-                    0, 0, double.NaN, double.NaN, 0, 0));
+                    0, 0, 0, 0, 0, 0));
             }
         }
 
@@ -196,7 +202,7 @@ public static class Hce600UnifiedSceneAssembler
                     long read = PlyPointCloudReader.ReadVertices(inputs[i].PlyPath, vertex =>
                     {
                         Point3 point = transforms[index].Apply(new Point3(vertex.X, vertex.Y, vertex.Z));
-                        bool inOverlap = overlapBoxes.Any(box => Contains(box, point));
+                        bool inOverlap = overlapBoxesByInput[index].Any(box => Contains(box, point));
                         if (inOverlap)
                         {
                             var cell = new Cell(
@@ -285,7 +291,8 @@ public static class Hce600UnifiedSceneAssembler
     }
 
     private sealed record Registration(bool Accepted, string Message, RigidTransform Transform,
-        int Correspondences, double InlierRatio, double RmsBefore, double RmsAfter);
+        int Correspondences, double InlierRatio, double RmsBefore, double RmsAfter,
+        double TranslationCorrection);
 
     private static Registration Register(Point3[] source, Point3[] target, Options options,
         CancellationToken token)
@@ -309,7 +316,8 @@ public static class Hce600UnifiedSceneAssembler
                 rmsBefore = Math.Sqrt(pairs.Average(x => x.DistanceSquared));
             if (pairs.Count < options.MinimumCorrespondences)
                 return new Registration(false, $"Найдено соответствий {pairs.Count}, требуется не менее {options.MinimumCorrespondences}.",
-                    transform, pairs.Count, pairs.Count / (double)Math.Max(1, source.Length), rmsBefore, double.NaN);
+                    transform, pairs.Count, pairs.Count / (double)Math.Max(1, source.Length), rmsBefore, double.NaN,
+                    CorrectionAtCentroid(transform, Mean(source)));
 
             pairs = pairs.OrderBy(x => x.DistanceSquared).Take(Math.Max(options.MinimumCorrespondences,
                 (int)Math.Ceiling(pairs.Count * 0.80))).ToList();
@@ -323,10 +331,11 @@ public static class Hce600UnifiedSceneAssembler
         var finalPairs = FindPairs(source, grid, transform, options.MaxCorrespondenceDistance);
         if (finalPairs.Count < options.MinimumCorrespondences)
             return new Registration(false, "После ICP осталось недостаточно устойчивых соответствий.",
-                transform, finalPairs.Count, finalPairs.Count / (double)Math.Max(1, source.Length), rmsBefore, double.NaN);
+                transform, finalPairs.Count, finalPairs.Count / (double)Math.Max(1, source.Length), rmsBefore, double.NaN,
+                CorrectionAtCentroid(transform, Mean(source)));
         rmsAfter = Math.Sqrt(finalPairs.Average(x => x.DistanceSquared));
         double ratio = finalPairs.Count / (double)Math.Max(1, source.Length);
-        double translation = transform.T.Length;
+        double translation = CorrectionAtCentroid(transform, Mean(source));
         double rotation = transform.RotationDegrees;
         bool accepted = finalPairs.Count >= options.MinimumCorrespondences &&
             ratio >= options.MinimumInlierRatio &&
@@ -336,7 +345,7 @@ public static class Hce600UnifiedSceneAssembler
         string message = accepted
             ? $"ICP принят: RMS {rmsBefore:F4} → {rmsAfter:F4}; correction {translation:F4} m / {rotation:F4}°."
             : $"ICP отклонён: matches={finalPairs.Count}, ratio={ratio:P1}, RMS={rmsAfter:F4}, correction={translation:F4} m / {rotation:F4}°.";
-        return new Registration(accepted, message, transform, finalPairs.Count, ratio, rmsBefore, rmsAfter);
+        return new Registration(accepted, message, transform, finalPairs.Count, ratio, rmsBefore, rmsAfter, translation);
     }
 
     private static List<Pair> FindPairs(Point3[] source, Dictionary<Cell, List<Point3>> grid,
@@ -490,8 +499,11 @@ public static class Hce600UnifiedSceneAssembler
         checked((long)Math.Floor(point.Y / size)),
         checked((long)Math.Floor(point.Z / size)));
 
-    private static double TranslationDifference(RigidTransform a, RigidTransform b) =>
-        (a.T - b.T).Length;
+    private static double CorrectionAtCentroid(RigidTransform transform, Point3 centroid) =>
+        (transform.Apply(centroid) - centroid).Length;
+
+    private static double TranslationDifference(RigidTransform a, RigidTransform b, Point3 centroid) =>
+        (a.Apply(centroid) - b.Apply(centroid)).Length;
 
     private static double RotationDifferenceDegrees(RigidTransform a, RigidTransform b)
     {
