@@ -8057,3 +8057,23 @@ CI/package request — COLMAP 4.1.1 isolated frame/rig correction and ground Map
 - Внутренний single-block stage runner остаётся атомарной единицей работы и вызывается пакетным координатором по одному блоку. Он больше не требует, чтобы во всей исходной очереди была отмечена ровно одна галочка; пакетный координатор формирует одно-блочную рабочую проекцию для каждого последовательного запуска.
 - Regression tests покрывают приём/отказ QA manifest, минимальный размер, целостность SHA-256, пропуск подтверждённого результата, защиту dense-only результата, сохранение множественной отметки, переход к следующему блоку после ошибки и запись отчёта. PLY tests отдельно покрывают ASCII и binary little-endian list properties и сохранение list payload при геопривязке.
 - Пакетный запуск не инициируется автоматически: пользователь сам выбирает блоки и подтверждает запуск. Исходные ночные task/common DB и фотографии остаются неизменными; каждый запуск использует отдельную копию базы.
+
+
+### HCE600 batch completion and unified scene assembly — 22.12.2026
+
+Реализуется отдельный этап после PLY list-property fix и проверки геопривязки одного реального блока:
+- georeference-only recovery для уже готового OpenMVS scene_dense.ply без повторного COLMAP/OpenMVS; перед запуском сверяется зарегистрированный список COLMAP images.txt с virtual names/basename выбранного блока и требуется >=75% registered images (минимум 6);
+- пакетный последовательный runner для отмеченных блоков; skip только при подтверждённых scene_dense_georef.ply + QA manifest + SHA-256 + fingerprint упорядоченного списка исходных кадров; dense-only, legacy georef или orphan/stale manifest отправляется на review;
+- отдельная сборка единой сцены из всех QA-ready блоков после явного подтверждения общей локальной HCE600 E/N/H системы, метровых единиц и единой локальной высотной основы.
+
+HCE600_GEOREFERENCED_BLOCK_QA.json фиксирует ключ блока, source-image fingerprint, SHA-256, vertex count, inlier controls, EN/H residuals, факт применения H и статус знака вертикали. Существующий manifest не перезаписывается. Исходные task/common DB, фотографии, manifests и готовые блоковые PLY остаются read-only.
+
+Hce600UnifiedSceneAssembler строит отдельный _UNIFIED_SCENE/HCE600_UNIFIED_SCENE.ply: pairwise ICP на перекрытиях (gate 0.25 м, коррекция не более 0.10 м и 0.5°, минимум 100 соответствий, inlier ratio 10%, RMS после ICP не более 0.05 м), fixed first-block anchor, проверка согласованности найденных стыков; voxel dedup 0.01 м только в overlap AABB. В итоговом PLY сохраняются XYZ/RGB; OpenMVS list/visibility и прочие атрибуты не переносятся. Metadata включает manifest/source fingerprints, QA residuals, ICP и дедупликацию. Метод — anchored sequential overlap-graph ICP consensus, не полноценная global least-squares pose-graph optimization; это ограничение явно отражается в отчёте.
+
+Сборка требует пользовательского подтверждения общей локальной E/N/H системы, метров и общего H reference; внешняя CRS/vertical datum не назначаются автоматически. Независимый контроль VRMS < 0.10 м по пикетам HCE600 остаётся обязательным отдельным gate до SOR, PMF и DTM. Эти последующие операции данным этапом не объявляются выполненными.
+
+Production block size остаётся 200 кадров / overlap 30; идея пространственно-угловой группировки и блоков до 500 кадров остаётся отдельным read-only сравнением и не меняет очередь автоматически.
+
+Подробные алгоритмы, safety gates, параметры, ограничения и regression coverage: [docs/HCE600_BATCH_AND_UNIFIED_SCENE.md](HCE600_BATCH_AND_UNIFIED_SCENE.md). Синтетические тесты не заменяют реальную приёмку; пакетный расчёт и объединение на пользовательских данных не запускать без отдельного согласования.
+
+CI/package request — HCE600 georeference-only recovery, source-image fingerprint Resume Guard, sequential checked-block runner and anchored ICP unified-scene assembly: полный Windows build, HCE600 regression, publish и updater-compatible ZIP.
