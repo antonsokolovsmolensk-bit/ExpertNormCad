@@ -7771,3 +7771,10 @@ Run #2258 (`50623094127`) для коммита `b82adb98a40ab73a421146baecc37db
 - CI #2476 (run `50777730634`, commit `9abb1445fc54ac6a1b5b1ecf890ab298d982368c`) завершился SUCCESS: build и HCE600 regression прошли. Packaging был пропущен, поскольку commit не содержал маркер `[package]`.
 - Следующий docs-only commit запускает штатные publish/package/release steps для уже проверенного кода. Этот триггер не меняет функциональный код, настройки обработки или данные HCE600.
 - До проверки опубликованного ZIP и SHA-256, а также отдельного разрешения владельца, ночной проект остаётся нетронутым; реальный контрольный блок не запускать.
+
+
+## HCE600 QA path normalization follow-up (2026-12-21)
+- The read-only recovery inspector resolves relative paths recorded in HCE600_INTER_TASK_GRAPH_QA.json against the containing _IMAGE_TASK_GRAPH directory, not the application working directory.
+- Absolute QA paths remain supported; path separators are normalized before comparison.
+- Regression fixture covers candidatePairsFile stored as a relative filename.
+- The output-root resolver accepts direct HCE600_Stitch_Current and its parent *_ExpertNormCAD_Results folder. Do not start reconstruction until read-only inspection has passed and the owner explicitly approves a selected block.
