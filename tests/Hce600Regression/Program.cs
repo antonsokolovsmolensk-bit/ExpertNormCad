@@ -50,6 +50,7 @@ try
     TestGroundOpenMvsCpuArguments();
     TestHce600SelectedBlockRunnerArguments();
     TestHce600SparseModelSelection(root);
+    TestPlyPointCloudReader(root);
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
@@ -60,6 +61,45 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestPlyPointCloudReader(string root)
+{
+    string asciiPath = Path.Combine(root, "viewer-ascii.ply");
+    File.WriteAllText(asciiPath,
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n" +
+        "1 2 3 255 0 0\n4 5 6 0 255 0\n7 8 9 0 0 255\n",
+        System.Text.Encoding.ASCII);
+    var ascii = PlyPointCloudReader.Load(asciiPath, maximumDisplayPoints: 2);
+    Require(ascii.VertexCount == 3 && ascii.DisplayVertices.Count == 2,
+        "PLY ASCII reader must report full vertex count and cap display sample.");
+    Require(ascii.DisplayStride == 2 && ascii.HasColor,
+        "PLY ASCII reader must expose deterministic sampling stride and RGB availability.");
+    Require(Math.Abs(ascii.MinX - 1) < 1e-9 && Math.Abs(ascii.MaxZ - 9) < 1e-9,
+        "PLY ASCII reader must calculate bounds from all source vertices, not only sampled points.");
+
+    string binaryPath = Path.Combine(root, "viewer-binary.ply");
+    using (var stream = File.Create(binaryPath))
+    using (var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, leaveOpen: false))
+    {
+        writer.Write(System.Text.Encoding.ASCII.GetBytes(
+            "ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"));
+        writer.Write(10f); writer.Write(20f); writer.Write(30f); writer.Write((byte)12); writer.Write((byte)34); writer.Write((byte)56);
+        writer.Write(40f); writer.Write(50f); writer.Write(60f); writer.Write((byte)78); writer.Write((byte)90); writer.Write((byte)123);
+    }
+    var binary = PlyPointCloudReader.Load(binaryPath);
+    Require(binary.VertexCount == 2 && binary.DisplayVertices.Count == 2 && binary.HasColor,
+        "PLY binary little-endian reader must load XYZ and RGB vertices.");
+    Require(Math.Abs(binary.MinX - 10) < 1e-6 && Math.Abs(binary.MaxY - 50) < 1e-6,
+        "PLY binary reader must calculate coordinate bounds.");
+
+    string truncatedPath = Path.Combine(root, "viewer-truncated.ply");
+    File.WriteAllBytes(truncatedPath, System.Text.Encoding.ASCII.GetBytes(
+        "ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n"));
+    bool rejected = false;
+    try { _ = PlyPointCloudReader.Load(truncatedPath); }
+    catch (EndOfStreamException) { rejected = true; }
+    Require(rejected, "PLY reader must reject truncated binary vertex data.");
 }
 
 static void TestHce600StitchOutputRootResolution(string root)
