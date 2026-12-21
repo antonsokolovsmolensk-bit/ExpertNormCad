@@ -294,6 +294,9 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         count.CommandText = "SELECT COUNT(*) FROM images;";
         Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 4,
             "Creating an isolated block database must preserve all original task database images.");
+        count.CommandText = "SELECT COUNT(*) FROM pose_priors;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "Creating an isolated block database must preserve original task database pose priors.");
     }
 
     File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), new[] { virtualNames[0] });
