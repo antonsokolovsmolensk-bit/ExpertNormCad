@@ -306,7 +306,9 @@ namespace ExpertNormCAD.Core
                             }
                             Directory.CreateDirectory(denseWorkspace);
                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — восстановление только undistorted workspace из готовой sparse-модели");
-                            await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
+                            durableBlock.CurrentStage = Hce600ResumeStage.Undistortion;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                        await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
                                 "--input_path", sparseModel, "--output_path", denseWorkspace,
                                 "--output_type", "COLMAP", "--max_image_size", "2400" },
                                 block, token, task.Name, blockNo, "resume_image_undistorter", progress);
@@ -325,6 +327,8 @@ namespace ExpertNormCAD.Core
                         }
 
                         report.Add($"  RESUME GUARD: {resumeInventory.Reason} Sparse={sparseModel ?? "(не найден)"}; undistorted={resumeImageCount}.");
+                        durableBlock.CurrentStage = Hce600ResumeStage.Densification;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                         durableBlock.CurrentStage = Hce600ResumeStage.Densification;
                         Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                         dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
@@ -374,9 +378,15 @@ namespace ExpertNormCAD.Core
                                             {
                                                 report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
                                             }
-                                            await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
+                                            durableBlock.CurrentStage = Hce600ResumeStage.FeatureExtraction;
+                    Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                    await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
+                    durableBlock.LastCompletedStage = Hce600ResumeStage.FeatureExtraction;
+                    Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
-                                            int effectiveMatcherOverlap = matcherOverlap;
+                                            durableBlock.CurrentStage = Hce600ResumeStage.Matching;
+                    Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                    int effectiveMatcherOverlap = matcherOverlap;
                                             Hce600MatcherDiagnostics.Result? matcherQa = null;
                                             while (true)
                                             {
@@ -387,6 +397,8 @@ namespace ExpertNormCAD.Core
                                                     "--FeatureMatching.use_gpu", "0",
                                                     "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) },
                                                     block, token, task.Name, blockNo, matcherStage, progress);
+                        durableBlock.LastCompletedStage = Hce600ResumeStage.Matching;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                                                 try
                                                 {
                                                     matcherQa = Hce600MatcherDiagnostics.Inspect(db, Path.Combine(block, "HCE600_MATCHER_QA.csv"));
@@ -421,7 +433,9 @@ namespace ExpertNormCAD.Core
                                                 effectiveMatcherOverlap = nextOverlap;
                                             }
                                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
-                                            var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
+                                            durableBlock.CurrentStage = Hce600ResumeStage.Mapper;
+                    Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                    var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
                                                 db, task.Directory, images,
                                                 Path.Combine(block, "HCE600_COLMAP_POSITION_PRIORS.csv"));
                                             report.Add("  " + positionPriors.Summary);
@@ -454,7 +468,9 @@ namespace ExpertNormCAD.Core
                                                 mappingCommand = "mapper_fallback";
                                                 await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
                                             }
-                                            string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
+                                            durableBlock.LastCompletedStage = Hce600ResumeStage.Mapper;
+                    Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                    string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
                                                 .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
                                                 .FirstOrDefault() : null;
                                             if (model == null)
@@ -488,7 +504,9 @@ namespace ExpertNormCAD.Core
                                                     throw new InvalidDataException("COLMAP image_undistorter завершился без выходных изображений. " +
                                                         $"Workspace={denseWorkspace}; sparseOutputExists={Directory.Exists(undistortedSparse)}; " +
                                                         $"inputImages={images.Count}; журнал={Path.Combine(block, "logs", "COLMAP", "image_undistorter.log")}");
-                                                report.Add($"  image_undistorter QA: undistortedImages={undistortedImages}; sparseOutputExists={Directory.Exists(undistortedSparse)}; workspace={denseWorkspace}");
+                                                durableBlock.LastCompletedStage = Hce600ResumeStage.Undistortion;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                        report.Add($"  image_undistorter QA: undistortedImages={undistortedImages}; sparseOutputExists={Directory.Exists(undistortedSparse)}; workspace={denseWorkspace}");
                                                 SessionBlackBoxLogger.Log("HCE600 / image_undistorter",
                                                     "Выходной COLMAP dense workspace проверен до запуска OpenMVS.",
                                                     new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture),
