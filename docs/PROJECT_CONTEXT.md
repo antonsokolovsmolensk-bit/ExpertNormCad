@@ -7981,3 +7981,5 @@ Run #2258 (`50623094127`) для коммита `b82adb98a40ab73a421146baecc37db
 Регрессии расширены полной схемой COLMAP 4.1.1 и проверкой frame/rig pruning, camera prior preservation, DB QA artifact и mapper profile. Подробный разбор, ссылки на схему, ограничения и критерии следующего реального запуска: [docs/HCE600_COLMAP_4_1_1_MAPPER_DIAGNOSTICS.md](HCE600_COLMAP_4_1_1_MAPPER_DIAGNOSTICS.md).
 
 Реальный SfM пока не подтверждён. Следующий контрольный запуск `Задача16\\block_0001` выполнять только после зелёного CI, публикации и установки нового ZIP, затем read-only preflight и отдельное согласование. Ночные task DB, исходные фото и manifests не изменялись.
+
+CI/package request — COLMAP 4.1.1 isolated frame/rig correction and ground Mapper profile: после обновления кода, регрессионных fixtures и camera-calibration consistency gate требуется полный Windows CI, HCE600 regression, publish и updater-compatible ZIP. До зелёного CI и установки пакета реальный повторный запуск блока не выполнять.
