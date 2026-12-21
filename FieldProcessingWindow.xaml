@@ -163,6 +163,10 @@
                     <Button x:Name="BtnAttachSpatialProduct" Visibility="Collapsed" Content="Подключить готовый продукт к проекту…"
                             Click="BtnAttachSpatialProduct_Click" Background="#0F766E" Foreground="White"
                             Padding="12,7" BorderThickness="0"/>
+                    <Button x:Name="BtnOpenPlyViewer" Content="Просмотреть 3D-облако PLY…"
+                            Click="BtnOpenPlyViewer_Click" Background="#1D4ED8" Foreground="White"
+                            Padding="12,7" BorderThickness="0" Margin="8,0,0,0"
+                            ToolTip="Открыть готовый PLY в отдельном окне просмотра; исходный файл не изменяется."/>
                 </WrapPanel>
                 <ListBox x:Name="LstSpatialProducts" Height="66" Margin="0,7,0,0"
                          Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155">
