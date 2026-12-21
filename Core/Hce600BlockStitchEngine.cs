@@ -1537,12 +1537,14 @@ namespace ExpertNormCAD.Core
             string target = Path.Combine(directory, $"block_{blockNo:D4}_{(georeferenced ? "ENH_local" : "COLMAP_local")}.ply");
             if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
             {
-                if (!File.Exists(target))
-                {
-                    if (!File.Exists(source)) throw new FileNotFoundException("Контрольная точка ссылается на отсутствующее облако.", source);
-                    File.Move(source, target);
-                }
-                else if (File.Exists(source)) File.Delete(source);
+                if (!File.Exists(source) && !File.Exists(target))
+                    throw new FileNotFoundException("Контрольная точка ссылается на отсутствующее облако.", source);
+                if (!File.Exists(target) && File.Exists(source))
+                    File.Copy(source, target, overwrite: false);
+                // If both exist, keep both. Prefer the checkpoint's source path for this
+                // run rather than deleting or silently replacing either saved artifact.
+                else if (File.Exists(source) && File.Exists(target))
+                    return source;
             }
             return target;
         }
@@ -1645,8 +1647,7 @@ namespace ExpertNormCAD.Core
             Directory.CreateDirectory(Path.GetDirectoryName(checkpointPath)!);
             string temporary = checkpointPath + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(checkpoint), new UTF8Encoding(false));
-            if (File.Exists(checkpointPath)) File.Delete(checkpointPath);
-            File.Move(temporary, checkpointPath);
+            File.Move(temporary, checkpointPath, overwrite: true);
         }
 
         private static string ResolveOpenMvsBin()
