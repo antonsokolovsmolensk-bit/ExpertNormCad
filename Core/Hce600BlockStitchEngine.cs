@@ -106,7 +106,33 @@ namespace ExpertNormCAD.Core
                 {
                     token.ThrowIfCancellationRequested();
                     if (!durableQueue.TaskImagePaths.TryGetValue(task.Name, out var savedPaths) || savedPaths.Count < 3)
-                        throw new InvalidDataException($"Resume-only остановлен: в манифесте нет сохранённого упорядоченного списка фото для задачи '{task.Name}'. Сначала выполните обычную подготовку очереди; повторный фотоотбор не запускался.");
+                    {
+                        // Backward compatibility: older manifests persisted each block's ordered
+                        // image paths. Reconstruct the task sequence by joining their saved overlaps.
+                        var savedBlocks = durableQueue.Blocks
+                            .Where(x => string.Equals(x.TaskName, task.Name, StringComparison.OrdinalIgnoreCase) && x.ImagePaths.Count >= 3)
+                            .OrderBy(x => x.BlockName, StringComparer.OrdinalIgnoreCase).ToList();
+                        var reconstructed = new List<string>();
+                        foreach (var savedBlock in savedBlocks)
+                        {
+                            if (reconstructed.Count == 0)
+                            {
+                                reconstructed.AddRange(savedBlock.ImagePaths);
+                                continue;
+                            }
+                            int overlapCount = Math.Min(reconstructed.Count, savedBlock.ImagePaths.Count);
+                            while (overlapCount > 0 &&
+                                !reconstructed.Skip(reconstructed.Count - overlapCount)
+                                    .SequenceEqual(savedBlock.ImagePaths.Take(overlapCount), StringComparer.OrdinalIgnoreCase))
+                                overlapCount--;
+                            reconstructed.AddRange(savedBlock.ImagePaths.Skip(overlapCount));
+                        }
+                        if (reconstructed.Count < 3)
+                            throw new InvalidDataException($"Resume-only остановлен: в манифесте нет сохранённых списков фото для задачи '{task.Name}'. Повторный фотоотбор не запускался.");
+                        savedPaths = reconstructed;
+                        durableQueue.TaskImagePaths[task.Name] = reconstructed;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                    }
                     var restoredImages = new List<string>(savedPaths.Count);
                     string taskPrefix = Path.GetFullPath(task.Directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                     foreach (string relativePath in savedPaths)
