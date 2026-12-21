@@ -1450,6 +1450,73 @@ namespace ExpertNormCAD.Core
             return new Hce600SparseBlockCoverage(expectedFingerprints.Count, available.Count, missing);
         }
 
+        public sealed record SparseModelOverlapResult(
+            bool CanMerge, int FirstImageCount, int SecondImageCount, int CommonImageCount,
+            int RequiredCommonImageCount, double SmallerModelOverlapRatio, string Message);
+
+        /// <summary>Reads registered image names from COLMAP images.bin before sparse merging.</summary>
+        public static SparseModelOverlapResult AssessSparseModelOverlap(
+            string firstModelDirectory, string secondModelDirectory,
+            int minimumCommonImages = 3, double minimumSmallerModelRatio = 0.25)
+        {
+            if (minimumCommonImages < 1) throw new ArgumentOutOfRangeException(nameof(minimumCommonImages));
+            if (minimumSmallerModelRatio <= 0 || minimumSmallerModelRatio > 1 || double.IsNaN(minimumSmallerModelRatio))
+                throw new ArgumentOutOfRangeException(nameof(minimumSmallerModelRatio));
+            int requiredCommon = Math.Max(3, minimumCommonImages);
+            try
+            {
+                HashSet<string> first = ReadRegisteredImageNames(firstModelDirectory);
+                HashSet<string> second = ReadRegisteredImageNames(secondModelDirectory);
+                int common = first.Count(name => second.Contains(name));
+                int smaller = Math.Min(first.Count, second.Count);
+                double ratio = smaller == 0 ? 0 : (double)common / smaller;
+                bool enough = first.Count > 0 && second.Count > 0 && common >= requiredCommon && ratio >= minimumSmallerModelRatio;
+                string message = enough
+                    ? $"registered overlap {common}/{smaller} ({ratio:P0}); accepted"
+                    : $"registered overlap {common}; models={first.Count}/{second.Count}; smaller-model ratio={ratio:P0}; required >= {requiredCommon} common images and >= {minimumSmallerModelRatio:P0} of smaller model";
+                return new SparseModelOverlapResult(enough, first.Count, second.Count, common, requiredCommon, ratio, message);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is EndOfStreamException || ex is OverflowException)
+            {
+                return new SparseModelOverlapResult(false, 0, 0, 0, requiredCommon, 0, "could not inspect registered image names: " + ex.Message);
+            }
+        }
+
+        private static HashSet<string> ReadRegisteredImageNames(string modelDirectory)
+        {
+            string path = Path.Combine(modelDirectory, "images.bin");
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+            if (stream.Length < sizeof(ulong)) throw new InvalidDataException("COLMAP images.bin header is truncated: " + path);
+            ulong imageCount = reader.ReadUInt64();
+            if (imageCount > 1_000_000) throw new InvalidDataException("COLMAP images.bin image count is unreasonable: " + imageCount);
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (ulong i = 0; i < imageCount; i++)
+            {
+                if (stream.Length - stream.Position < 64) throw new InvalidDataException("COLMAP images.bin image record is truncated: " + path);
+                reader.ReadInt32();
+                for (int q = 0; q < 7; q++) reader.ReadDouble();
+                reader.ReadInt32();
+                var nameBytes = new List<byte>();
+                byte value;
+                do
+                {
+                    if (stream.Position >= stream.Length) throw new InvalidDataException("COLMAP image name is not null-terminated: " + path);
+                    value = reader.ReadByte();
+                    if (value != 0) nameBytes.Add(value);
+                } while (value != 0);
+                string name = Encoding.UTF8.GetString(nameBytes.ToArray()).Replace('\\', '/').Trim();
+                if (name.Length == 0) throw new InvalidDataException("COLMAP images.bin contains an empty image name: " + path);
+                names.Add(name);
+                if (stream.Length - stream.Position < sizeof(ulong)) throw new InvalidDataException("COLMAP images.bin point count is truncated: " + path);
+                ulong pointCount = reader.ReadUInt64();
+                if (pointCount > (ulong)(stream.Length - stream.Position) / 24UL)
+                    throw new InvalidDataException("COLMAP images.bin 2D point table is truncated: " + path);
+                stream.Seek(checked((long)pointCount * 24L), SeekOrigin.Current);
+            }
+            return names;
+        }
+
         private static bool IsCompleteSparseModel(string directory)
         {
             static bool HasMinimumSize(string path, long minimumBytes)
@@ -1499,10 +1566,20 @@ namespace ExpertNormCAD.Core
                     continue;
                 }
 
+                var overlap = AssessSparseModelOverlap(current, model);
+                if (!overlap.CanMerge)
+                {
+                    unmergedCount++;
+                    string warning = $"  GLOBAL SPARSE SKIP: {Path.GetFileName(model)} оставлен отдельной sparse-моделью; model_merger не запускался: {overlap.Message}.";
+                    report.Add(warning);
+                    progress?.Report(warning.Trim());
+                    continue;
+                }
+                report.Add($"  GLOBAL SPARSE PREFLIGHT: {Path.GetFileName(model)} — {overlap.Message}.");
                 string candidate = Path.Combine(taskOutput, "merged_sparse_candidate_" + Guid.NewGuid().ToString("N"));
                 try
                 {
-                    progress?.Report($"Увязка COLMAP sparse {taskName}: {Path.GetFileName(model)} с предыдущими блоками…");
+                    progress?.Report($"Увязка COLMAP sparse {taskName}: {Path.GetFileName(model)} с предыдущими блоками; {overlap.Message}…");
                     await Run(colmap, new[] { "model_merger", "--input_path1", current, "--input_path2", model,
                         "--output_path", candidate }, taskOutput, token, taskName, mergedCount + unmergedCount + 1, "model_merger", progress);
                     if (!IsCompleteSparseModel(candidate))
