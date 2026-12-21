@@ -43,6 +43,18 @@ public static class Hce600GeoreferencedBlockCatalog
         if (!plyPath.Equals(expectedPly, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Georeferenced PLY is not at the canonical scene_dense_georef.ply path.");
 
+        var fileInfo = new FileInfo(plyPath);
+        if (!fileInfo.Exists || fileInfo.Length < 128)
+            throw new InvalidDataException("Georeferenced PLY is missing or smaller than the 128-byte readiness threshold.");
+        if (sourceImageCount < 3 || georeference.InlierCameraControls < 6 ||
+            georeference.InlierCameraControls > georeference.MatchedCameraControls ||
+            !double.IsFinite(georeference.RmsResidual) || georeference.RmsResidual < 0 ||
+            georeference.RmsResidual > 1.0 ||
+            !double.IsFinite(georeference.RmsHeightResidual) || georeference.RmsHeightResidual < 0 ||
+            georeference.RmsHeightResidual > 1.0 ||
+            !double.IsFinite(georeference.Scale) || georeference.Scale <= 0)
+            throw new InvalidDataException("E/N/H georeference metrics do not satisfy the accepted inlier/RMS/scale QA thresholds.");
+
         var cloud = PlyPointCloudReader.Load(plyPath, maximumDisplayPoints: 1);
         EnsureFiniteBounds(cloud);
         if (cloud.VertexCount <= 0) throw new InvalidDataException("Georeferenced PLY contains no vertices.");
@@ -51,12 +63,16 @@ public static class Hce600GeoreferencedBlockCatalog
         var manifest = new
         {
             schemaVersion = 1,
+            qaPassed = true,
             blockKey,
             pointCloudPath = plyPath,
             sha256 = ComputeSha256(plyPath),
             vertexCount = cloud.VertexCount,
+            fileLengthBytes = fileInfo.Length,
             sourceImageCount,
             inlierCameraControls = georeference.InlierCameraControls,
+            matchedCameraControls = georeference.MatchedCameraControls,
+            scale = georeference.Scale,
             matchedCameraControls = georeference.MatchedCameraControls,
             horizontalRmsResidual = georeference.RmsResidual,
             horizontalMedianResidual = georeference.MedianResidual,
@@ -92,7 +108,12 @@ public static class Hce600GeoreferencedBlockCatalog
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(manifestPath));
             JsonElement json = document.RootElement;
             int schema = RequiredInt(json, "schemaVersion");
+            bool qaPassed = RequiredBool(json, "qaPassed");
             string blockKey = RequiredString(json, "blockKey");
+            long recordedLength = RequiredLong(json, "fileLengthBytes");
+            int sourceImageCount = RequiredInt(json, "sourceImageCount");
+            int matchedControls = RequiredInt(json, "matchedCameraControls");
+            double scale = RequiredDouble(json, "scale");
             string recordedPath = Path.GetFullPath(RequiredString(json, "pointCloudPath"));
             string recordedHash = RequiredString(json, "sha256");
             long recordedVertices = RequiredLong(json, "vertexCount");
@@ -104,7 +125,7 @@ public static class Hce600GeoreferencedBlockCatalog
             string coordinateFrame = RequiredString(json, "coordinateFrame");
             string algorithm = RequiredString(json, "georeferenceAlgorithm");
 
-            if (schema != 1) return NotReady("Unsupported georeferenced-block QA schema.", plyPath, manifestPath);
+            if (schema != 1 || !qaPassed) return NotReady("Unsupported or failed georeferenced-block QA manifest.", plyPath, manifestPath);
             if (!string.Equals(blockKey, expectedBlockKey, StringComparison.Ordinal))
                 return NotReady("QA manifest belongs to a different block.", plyPath, manifestPath);
             if (!recordedPath.Equals(plyPath, StringComparison.OrdinalIgnoreCase))
@@ -113,9 +134,15 @@ public static class Hce600GeoreferencedBlockCatalog
                 return NotReady("Coordinate frame is missing or not recognized.", plyPath, manifestPath);
             if (!string.Equals(algorithm, Hce600ColmapGeoreference.AlgorithmVersion, StringComparison.Ordinal))
                 return NotReady("Georeference algorithm version does not match the manifest.", plyPath, manifestPath);
-            if (inliers < 3 || !heightApplied || !verticalSignKnown ||
-                !double.IsFinite(horizontalRms) || !double.IsFinite(verticalRms))
-                return NotReady("E/N/H georeference QA is incomplete or contains invalid residuals.", plyPath, manifestPath);
+            if (sourceImageCount < 3 || matchedControls < inliers || inliers < 6 ||
+                !heightApplied || !verticalSignKnown ||
+                !double.IsFinite(horizontalRms) || horizontalRms < 0 || horizontalRms > 1.0 ||
+                !double.IsFinite(verticalRms) || verticalRms < 0 || verticalRms > 1.0 ||
+                !double.IsFinite(scale) || scale <= 0)
+                return NotReady("E/N/H georeference QA is incomplete or outside inlier/RMS/scale thresholds.", plyPath, manifestPath);
+            var fileInfo = new FileInfo(plyPath);
+            if (!fileInfo.Exists || fileInfo.Length < 128 || fileInfo.Length != recordedLength)
+                return NotReady("Georeferenced PLY is missing, too small or has changed length.", plyPath, manifestPath);
 
             var cloud = PlyPointCloudReader.Load(plyPath, maximumDisplayPoints: 1);
             EnsureFiniteBounds(cloud);
