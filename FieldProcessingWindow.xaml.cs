@@ -531,8 +531,13 @@ namespace ExpertNormCAD
                 BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
                 BtnAssembleHce600UnifiedScene.IsEnabled = false;
                 BtnChooseFolder.IsEnabled = false;
-                TxtResumeStatus.Text = "Проверяю манифесты, image lists, task_XX.db, database.db и QA-граф. Только чтение…";
-                var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot));
+                TxtResumeStatus.Text = "Подготовка read-only preflight…";
+                var inspectionProgress = new Progress<string>(message => TxtResumeStatus.Text = message);
+                // Keep all filesystem and SQLite work off the WPF dispatcher; report
+                // task/database progress back through the captured UI SynchronizationContext.
+                var inspection = await Task.Run(() =>
+                    Hce600ResumeArtifactRecovery.Inspect(graphRoot, message => inspectionProgress.Report(message)),
+                    CancellationToken.None);
                 var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
                 foreach (var block in queue.Blocks) block.Selected = false;
                 _resumeInspection = inspection;
