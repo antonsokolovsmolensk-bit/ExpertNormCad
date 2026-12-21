@@ -554,6 +554,7 @@ namespace ExpertNormCAD
                 TxtResumeStatus.Text = "Проверка остановлена: " + ex.Message;
                 BtnRunSelectedResumeBlock.IsEnabled = false;
                 BtnRunSelectedResumeBlocks.IsEnabled = false;
+                BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
             }
             finally
             {
@@ -575,6 +576,7 @@ namespace ExpertNormCAD
             bool ready = !_isAnalyzing && _resumeInspection != null &&
                 !string.IsNullOrWhiteSpace(_resumeOutputRoot);
             BtnRunSelectedResumeBlock.IsEnabled = ready && selected == 1;
+            BtnGeoreferenceExistingDenseBlock.IsEnabled = ready && selected == 1;
             BtnRunSelectedResumeBlocks.IsEnabled = ready && selected > 0;
             if (_resumeQueue != null)
                 TxtResumeStatus.Text = selected == 0
@@ -596,6 +598,61 @@ namespace ExpertNormCAD
             foreach (var block in _resumeQueue.Blocks) block.Selected = false;
             LstResumeBlocks.Items.Refresh();
             UpdateResumeBlockSelection();
+        }
+
+        private async void BtnGeoreferenceExistingDenseBlock_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || _resumeInspection == null || _resumeQueue == null ||
+                string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
+            var selected = _resumeQueue.Blocks.Where(x => x.Selected).ToArray();
+            if (selected.Length != 1) return;
+            string prompt = $"Для блока {selected[0].Key} будет выполнена только геопривязка уже существующего openmvs\\scene_dense.ply. " +
+                "COLMAP Matching/Mapper и OpenMVS повторно запускаться не будут. Исходный dense PLY и SQLite-базы останутся без изменений; " +
+                "новый scene_dense_georef.ply и QA manifest будут записаны отдельно. Продолжить?";
+            if (MessageBox.Show(this, prompt, "Геопривязка готового облака",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                return;
+
+            _isAnalyzing = true;
+            BtnInspectResumeBlocks.IsEnabled = false;
+            BtnRunSelectedResumeBlock.IsEnabled = false;
+            BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
+            BtnRunSelectedResumeBlocks.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            try
+            {
+                var progress = new Progress<string>(message =>
+                {
+                    TxtResumeStatus.Text = message;
+                    TxtInventory.AppendText(message + Environment.NewLine);
+                    TxtInventory.ScrollToEnd();
+                });
+                var result = await Task.Run(() => Hce600SelectedBlockRunner.GeoreferenceExistingDenseBlock(
+                    _resumeInspection, _resumeQueue, selected[0].Key, _resumeOutputRoot, progress));
+                TxtResumeStatus.Text = result.Success
+                    ? "Геопривязка готового облака подтверждена: " + result.Message
+                    : "Геопривязка не принята; исходное плотное облако сохранено: " + result.Message;
+                TxtInventory.AppendText("HCE600 GEOREFERENCE-ONLY RESULT" + Environment.NewLine +
+                    $"Workspace: {result.Workspace}" + Environment.NewLine +
+                    $"Source dense PLY: {result.DensePly}" + Environment.NewLine +
+                    $"Georeferenced PLY: {result.GeoreferencedPly}" + Environment.NewLine +
+                    $"QA manifest: {result.ManifestPath}" + Environment.NewLine +
+                    $"Vertices: {result.VertexCount:N0}" + Environment.NewLine +
+                    $"Status: {result.Success}" + Environment.NewLine + result.Message + Environment.NewLine);
+                TxtInventory.ScrollToEnd();
+            }
+            catch (Exception ex)
+            {
+                TxtResumeStatus.Text = "Геопривязка готового облака остановлена: " + ex.Message;
+                TxtInventory.AppendText(ex + Environment.NewLine);
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnChooseFolder.IsEnabled = true;
+                UpdateResumeBlockSelection();
+            }
         }
 
         private async void BtnRunSelectedResumeBlocks_Click(object sender, RoutedEventArgs e)
@@ -724,6 +781,7 @@ namespace ExpertNormCAD
             BtnInspectResumeBlocks.IsEnabled = true;
             BtnRunSelectedResumeBlock.IsEnabled = false;
             BtnRunSelectedResumeBlocks.IsEnabled = false;
+            BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             BtnRunHce600.IsEnabled = BtnAnalyze.IsEnabled;
