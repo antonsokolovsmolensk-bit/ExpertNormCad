@@ -877,9 +877,13 @@ namespace ExpertNormCAD.Core
                 }
                 else
                 {
-                    int mergedSparseBlockCount = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name,
+                    var sparseMerge = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name,
                         expectedSparseFingerprints, token, report, progress);
-                    if (mergedSparseBlockCount > 1)
+                    if (!sparseMerge.IsComplete || sparseMerge.MergedBlockCount != expectedSparseFingerprints.Count)
+                    {
+                        report.Add($"  GLOBAL DENSE SKIPPED: объединены {sparseMerge.MergedBlockCount}/{expectedSparseFingerprints.Count} sparse-блоков; не объединено {sparseMerge.UnmergedBlockCount}. Частичная модель не передаётся в глобальную плотную реконструкцию.");
+                    }
+                    else if (sparseMerge.MergedBlockCount > 1)
                         await BuildGlobalDenseTaskAsync(colmap, openMvsBin, task, taskOut, resultsRoot, token, report, progress);
                 }
                 report.Add("");
@@ -1435,6 +1439,13 @@ namespace ExpertNormCAD.Core
             public bool IsComplete => ExpectedBlockCount > 0 && MissingBlockNumbers.Count == 0;
         }
 
+        public sealed record Hce600SparseMergeResult(
+            int MergedBlockCount, int UnmergedBlockCount, string? MergedModelPath)
+        {
+            public bool IsComplete => MergedModelPath != null &&
+                MergedBlockCount > 0 && UnmergedBlockCount == 0;
+        }
+
         public static Hce600SparseBlockCoverage InspectSparseBlockCoverage(
             string taskOutput, IReadOnlyDictionary<int, string> expectedFingerprints)
         {
@@ -1479,12 +1490,12 @@ namespace ExpertNormCAD.Core
                     ? blockNo.ToString("D4", CultureInfo.InvariantCulture) : string.Empty;
         }
 
-        private static async Task<int> MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
+        private static async Task<Hce600SparseMergeResult> MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
             IReadOnlyDictionary<int, string> expectedFingerprints,
             CancellationToken token, List<string> report, IProgress<string>? progress)
         {
             string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
-            if (!Directory.Exists(blocksDirectory)) return 0;
+            if (!Directory.Exists(blocksDirectory)) return new Hce600SparseMergeResult(0, 0, null);
             var models = expectedFingerprints.OrderBy(x => x.Key)
                 .Select(expected =>
                 {
@@ -1498,7 +1509,7 @@ namespace ExpertNormCAD.Core
                 .Where(d => d != null)
                 .Cast<string>()
                 .ToList();
-            if (models.Count == 0) return 0;
+            if (models.Count == 0) return new Hce600SparseMergeResult(0, 0, null);
 
             string merged = Path.Combine(taskOutput, "merged_sparse");
             string working = Path.Combine(taskOutput, "merged_sparse_work_" +
@@ -1554,7 +1565,8 @@ namespace ExpertNormCAD.Core
             SessionBlackBoxLogger.Log("HCE600 / global sparse", "Завершена попытка увязки перекрывающихся COLMAP-блоков внутри ImageTask.",
                 new Dictionary<string, string> { ["Task"] = taskName, ["MergedBlocks"] = mergedCount.ToString(CultureInfo.InvariantCulture),
                     ["UnmergedBlocks"] = unmergedCount.ToString(CultureInfo.InvariantCulture), ["Model"] = merged });
-            return mergedCount;
+            return new Hce600SparseMergeResult(mergedCount, unmergedCount,
+                Directory.Exists(merged) ? merged : null);
         }
 
         private static void CopyDirectory(string source, string destination)
