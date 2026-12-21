@@ -117,6 +117,30 @@ static void TestPlyPointCloudReader(string root)
             Math.Abs(binaryList.MinX - 1) < 1e-6 && Math.Abs(binaryList.MaxY - 5) < 1e-6,
         "PLY binary reader must skip variable-length vertex visibility lists.");
 
+    string transformedListPath = Path.Combine(root, "viewer-binary-list-transformed.ply");
+    Hce600ColmapGeoreference.TransformPlyCoordinates(
+        binaryListPath, transformedListPath,
+        point => (point.X + 10, point.Y + 20, point.Z + 30),
+        normal => normal);
+    var transformedList = PlyPointCloudReader.Load(transformedListPath);
+    Require(Math.Abs(transformedList.MinX - 11) < 1e-6 && Math.Abs(transformedList.MaxY - 25) < 1e-6,
+        "PLY georeference writer must transform XYZ in records containing variable-length lists.");
+    byte[] transformedBytes = File.ReadAllBytes(transformedListPath);
+    byte[] headerEnd = System.Text.Encoding.ASCII.GetBytes("end_header\n");
+    int dataOffset = -1;
+    for (int i = 0; i <= transformedBytes.Length - headerEnd.Length; i++)
+    {
+        if (transformedBytes.AsSpan(i, headerEnd.Length).SequenceEqual(headerEnd))
+        {
+            dataOffset = i + headerEnd.Length;
+            break;
+        }
+    }
+    Require(dataOffset >= 0 && transformedBytes[dataOffset + 4] == 2 &&
+            BitConverter.ToInt32(transformedBytes, dataOffset + 5) == 101 &&
+            BitConverter.ToInt32(transformedBytes, dataOffset + 9) == 202,
+        "PLY georeference writer must preserve binary list count and visibility payload byte-for-byte.");
+
     string truncatedPath = Path.Combine(root, "viewer-truncated.ply");
     File.WriteAllBytes(truncatedPath, System.Text.Encoding.ASCII.GetBytes(
         "ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n"));
