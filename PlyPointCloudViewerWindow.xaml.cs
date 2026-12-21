@@ -3,6 +3,7 @@ using Microsoft.Win32;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 
@@ -112,8 +113,9 @@ public partial class PlyPointCloudViewerWindow : Window
         canvas.Clear(new SKColor(5, 10, 18));
         if (_cloud == null || width <= 0 || height <= 0)
         {
-            using var emptyPaint = new SKPaint { Color = new SKColor(148, 163, 184), TextSize = 18, IsAntialias = true };
-            canvas.DrawText("Откройте файл PLY, чтобы увидеть облако точек", 28, 42, emptyPaint);
+            using var emptyPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
+            using var emptyFont = new SKFont(SKTypeface.Default, 18);
+            canvas.DrawText("Откройте файл PLY, чтобы увидеть облако точек", 28, 42, emptyFont, emptyPaint);
             return;
         }
 
@@ -159,11 +161,12 @@ public partial class PlyPointCloudViewerWindow : Window
             canvas.DrawPoints(SKPointMode.Points, points.ToArray(), paint);
         }
 
-        using var axisPaint = new SKPaint { IsAntialias = true, StrokeWidth = 2, TextSize = 12 };
+        using var axisPaint = new SKPaint { IsAntialias = true, StrokeWidth = 2 };
+        using var axisFont = new SKFont(SKTypeface.Default, 12);
         float ax = 28, ay = height - 34;
-        axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, axisPaint);
-        axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, axisPaint);
-        axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, axisPaint);
+        axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, axisFont, axisPaint);
+        axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, axisFont, axisPaint);
+        axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, axisFont, axisPaint);
     }
 
     private void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
