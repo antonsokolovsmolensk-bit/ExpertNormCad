@@ -254,179 +254,257 @@ namespace ExpertNormCAD.Core
                         continue;
                     }
                     await WaitForMemoryHeadroomAsync(token, progress);
-                    // Preserve incomplete workspaces when an OpenMVS scene already exists.
-                    // A failed dense stage can then be resumed without deleting scene.mvs,
-                    // COLMAP sparse data, undistorted images or diagnostic logs.
-                    string retainedScene = Path.Combine(block, "openmvs", "scene.mvs");
-                    bool hasReusableScene = File.Exists(retainedScene) && new FileInfo(retainedScene).Length >= 256;
-                    if (Directory.Exists(block) && !hasReusableScene)
-                        Directory.Delete(block, recursive: true);
-                    else if (hasReusableScene)
-                        report.Add($"  RESUME: сохранённый OpenMVS scene.mvs найден; рабочий каталог блока сохраняется: {block}.");
-                    var blockTimer = Stopwatch.StartNew();
-                    string imageDir = Path.Combine(block, "images");
-                    string db = Path.Combine(block, "database.db");
-                    string sparse = Path.Combine(block, "sparse");
-                    Directory.CreateDirectory(imageDir); Directory.CreateDirectory(sparse);
-                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — копирование {images.Count} кадров");
-                    for (int i = 0; i < images.Count; i++)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        // Preserve the image path relative to the task root. COLMAP stores this
-                        // relative name in images.txt and the georeference matcher uses the same key.
-                        // OpenMVS workspace validation is recursive and therefore accepts this nesting.
-                        string relativeImagePath = Path.GetRelativePath(task.Directory, images[i]);
-                        string dest = Path.Combine(imageDir, relativeImagePath);
-                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                        if (!File.Exists(dest)) File.Copy(images[i], dest);
-                    }
-                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
-                    var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
-                    var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
-                        "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
-                        "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                        "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture) };
-                    if (calibration.IsUsable)
-                    {
-                        featureArgs.Add("--ImageReader.camera_model");
-                        featureArgs.Add(calibration.ColmapCameraModel);
-                        featureArgs.Add("--ImageReader.camera_params");
-                        featureArgs.Add(calibration.ToColmapParameters());
-                        report.Add($"  camera.txt: {calibration.ColmapCameraModel} {calibration.Width}x{calibration.Height}; fx={calibration.Fx:G8}; fy={calibration.Fy:G8}; cx={calibration.Cx:G8}; cy={calibration.Cy:G8}; k1={calibration.K1:G6}; k2={calibration.K2:G6}; p1={calibration.P1:G6}; p2={calibration.P2:G6}; k3={calibration.K3:G6}; k4={calibration.K4:G6}; k5={calibration.K5:G6}; k6={calibration.K6:G6}");
-                    }
-                    else
-                    {
-                        report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
-                    }
-                    await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
-                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
-                    int effectiveMatcherOverlap = matcherOverlap;
-                    Hce600MatcherDiagnostics.Result? matcherQa = null;
-                    while (true)
-                    {
-                        string matcherStage = "sequential_matcher_overlap" + effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture);
-                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление кадров (overlap {effectiveMatcherOverlap})");
-                        await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
-                            "--SequentialMatching.overlap", effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture),
-                            "--FeatureMatching.use_gpu", "0",
-                            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) },
-                            block, token, task.Name, blockNo, matcherStage, progress);
-                        try
-                        {
-                            matcherQa = Hce600MatcherDiagnostics.Inspect(db, Path.Combine(block, "HCE600_MATCHER_QA.csv"));
-                            report.Add($"  MATCHER QA overlap={effectiveMatcherOverlap}: {matcherQa.Summary}; CSV={matcherQa.CsvPath}");
-                            SessionBlackBoxLogger.Log("HCE600 / matcher QA", "Проверен граф verified image pairs COLMAP.",
-                                new Dictionary<string, string> {
-                                    ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture),
-                                    ["Matcher_overlap"] = effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture),
-                                    ["Matched_candidate_pairs"] = matcherQa.MatchedCandidatePairs.ToString(CultureInfo.InvariantCulture),
-                                    ["Verified_pairs"] = matcherQa.VerifiedPairs.ToString(CultureInfo.InvariantCulture),
-                                    ["Total_inliers"] = matcherQa.TotalInliers.ToString(CultureInfo.InvariantCulture),
-                                    ["Connected_components"] = matcherQa.ConnectedComponents.ToString(CultureInfo.InvariantCulture),
-                                    ["Largest_component_images"] = matcherQa.LargestComponentImages.ToString(CultureInfo.InvariantCulture),
-                                    ["Image_count"] = matcherQa.ImageCount.ToString(CultureInfo.InvariantCulture),
-                                    ["Isolated_images"] = matcherQa.IsolatedImages.ToString(CultureInfo.InvariantCulture),
-                                    ["QA_CSV"] = matcherQa.CsvPath
-                                });
-                        }
-                        catch (Exception ex)
-                        {
-                            report.Add("  MATCHER QA WARNING: не удалось прочитать COLMAP matching database: " + ex.Message);
-                            SessionBlackBoxLogger.LogWarning("HCE600 / matcher QA", "Не удалось извлечь метрики COLMAP matching database.",
-                                new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Ошибка"] = ex.Message });
-                            matcherQa = null;
-                        }
+                    var resumeInventory = Hce600ResumeQueueStore.InspectBlock(block);
+                    string txt = Path.Combine(block, "sparse_txt");
+                    GroundOpenMvsCpuDenseEngine.Result dense;
 
-                        if (matcherQa == null || matcherQa.LargestComponentRatio >= 0.90 || effectiveMatcherOverlap >= 12)
-                            break;
-
-                        int nextOverlap = Math.Min(12, effectiveMatcherOverlap * 2);
-                        report.Add($"  MATCHER AUTO-EXPANSION: крупнейшая связная компонента {matcherQa.LargestComponentImages}/{matcherQa.ImageCount}; расширяем overlap {effectiveMatcherOverlap} -> {nextOverlap}.");
-                        effectiveMatcherOverlap = nextOverlap;
-                    }
-                    progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
-                    var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
-                        db, task.Directory, images,
-                        Path.Combine(block, "HCE600_COLMAP_POSITION_PRIORS.csv"));
-                    report.Add("  " + positionPriors.Summary);
-                    SessionBlackBoxLogger.Log("HCE600 / COLMAP pose priors", positionPriors.Summary,
-                        new Dictionary<string, string> { ["Task"] = task.Name, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
-                            ["Matched"] = positionPriors.Matched.ToString(CultureInfo.InvariantCulture),
-                            ["Inserted"] = positionPriors.Inserted.ToString(CultureInfo.InvariantCulture),
-                            ["Missing"] = positionPriors.Missing.ToString(CultureInfo.InvariantCulture),
-                            ["Ambiguous"] = positionPriors.Ambiguous.ToString(CultureInfo.InvariantCulture),
-                            ["Report"] = positionPriors.ReportPath });
-                    bool usePosePriorMapper = positionPriors.Usable;
-                    var mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, usePosePriorMapper).ToList();
-                    int mapperThreads = int.Parse(mapperArgs[mapperArgs.IndexOf("--Mapper.num_threads") + 1], CultureInfo.InvariantCulture);
-                    string mappingCommand = usePosePriorMapper ? "pose_prior_mapper" : "mapper";
-                    report.Add($"  COLMAP {mappingCommand}: {mapperThreads} CPU threads; local E/N/H pose priors " +
-                        (usePosePriorMapper ? "enabled through the dedicated pose_prior_mapper command." : "unavailable; standard mapper used."));
-                    try
+                    if (resumeInventory.Disposition == Hce600ResumeDisposition.IncompleteWorkspace)
                     {
-                        await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
+                        throw new InvalidDataException("Найден неполный COLMAP/OpenMVS workspace. Все артефакты сохранены; автоматическая очистка и повторный SfM запрещены. " + resumeInventory.Reason);
                     }
-                    catch (Exception priorMapperError) when (usePosePriorMapper && priorMapperError is not OperationCanceledException)
+                    else if (resumeInventory.Disposition == Hce600ResumeDisposition.SkipCompletedDense)
                     {
-                        report.Add($"  block_{blockNo:D4}: pose_prior_mapper failed; retrying standard mapper without pose priors. {priorMapperError.Message}");
-                        SessionBlackBoxLogger.LogWarning("HCE600 / pose_prior_mapper",
-                            "COLMAP pose_prior_mapper завершился ошибкой; выполняется контролируемый fallback на стандартный mapper.",
-                            new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Ошибка"] = priorMapperError.Message });
-                        if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
-                        Directory.CreateDirectory(sparse);
-                        mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, false).ToList();
-                        mappingCommand = "mapper_fallback";
-                        await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
+                        if (!GroundOpenMvsCpuDenseEngine.TryReadPlyHeader(
+                            resumeInventory.DensePlyPath!, out long existingVertices, out bool existingRgb, out string plyError))
+                            throw new InvalidDataException("Существующий dense PLY не прошёл структурную проверку: " + plyError);
+                        dense = new GroundOpenMvsCpuDenseEngine.Result(true,
+                            "Повторно использовано готовое плотное облако; DensifyPointCloud пропущен.",
+                            resumeInventory.ScenePath ?? Path.Combine(block, "openmvs", "scene.mvs"),
+                            resumeInventory.DensePlyPath!, existingVertices, existingRgb,
+                            Path.Combine(block, "openmvs", "logs"), "Reused validated OpenMVS dense PLY");
+                        report.Add("  RESUME GUARD: валидный scene_dense.ply найден; COLMAP и DensifyPointCloud пропущены.");
                     }
-                    string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
-                        .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
-                        .FirstOrDefault() : null;
-                    if (model == null)
-                        throw new InvalidOperationException("COLMAP mapper не сформировал sparse-модель; OpenMVS и image_undistorter пропущены.");
-                    else
+                    else if (resumeInventory.Disposition == Hce600ResumeDisposition.DensifyFromScene ||
+                             resumeInventory.Disposition == Hce600ResumeDisposition.ImportThenDensify ||
+                             resumeInventory.Disposition == Hce600ResumeDisposition.UndistortThenImportAndDensify)
                     {
-                        string txt = Path.Combine(block, "sparse_txt"); Directory.CreateDirectory(txt);
-                        await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token, task.Name, blockNo, "model_converter", progress);
-                        int cameras = File.Exists(Path.Combine(txt, "images.txt")) ? File.ReadLines(Path.Combine(txt, "images.txt"))
-                            .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#") &&
-                                Extensions.Contains(Path.GetExtension(l.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? string.Empty))) : 0;
-                        int points = File.Exists(Path.Combine(txt, "points3D.txt")) ? File.ReadLines(Path.Combine(txt, "points3D.txt"))
-                            .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) : 0;
-                        string sparseBlocksDirectory = Path.Combine(taskOut, "sparse_blocks");
-                        string retainedSparse = Path.Combine(sparseBlocksDirectory, $"block_{blockNo:D4}");
-                        Directory.CreateDirectory(sparseBlocksDirectory);
-                        if (Directory.Exists(retainedSparse)) Directory.Delete(retainedSparse, recursive: true);
-                        CopyDirectory(model, retainedSparse);
-                        report.Add($"  block_{blockNo:D4}: registered cameras={cameras}; sparse points={points:N0}; {block}");
-                        report.Add($"  Сохранена sparse-модель блока для последующей увязки: {Path.GetRelativePath(outputRoot, retainedSparse)}");
-                        SessionBlackBoxLogger.Log("HCE600 / COLMAP sparse", "Sparse-модель сформирована.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Камер"] = cameras.ToString(CultureInfo.InvariantCulture), ["Sparse_точек"] = points.ToString(CultureInfo.InvariantCulture), ["Каталог"] = model, ["База_байт"] = File.Exists(db) ? new FileInfo(db).Length.ToString(CultureInfo.InvariantCulture) : "0" });
-
                         string denseWorkspace = Path.Combine(block, "colmap_dense");
-                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — подготовка dense workspace COLMAP");
-                        await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
-                            "--input_path", model, "--output_path", denseWorkspace,
-                            "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token, task.Name, blockNo, "image_undistorter", progress);
-                        int undistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
-                        string undistortedSparse = Path.Combine(denseWorkspace, "sparse");
-                        if (undistortedImages == 0)
-                            throw new InvalidDataException("COLMAP image_undistorter завершился без выходных изображений. " +
-                                $"Workspace={denseWorkspace}; sparseOutputExists={Directory.Exists(undistortedSparse)}; " +
-                                $"inputImages={images.Count}; журнал={Path.Combine(block, "logs", "COLMAP", "image_undistorter.log")}");
-                        report.Add($"  image_undistorter QA: undistortedImages={undistortedImages}; sparseOutputExists={Directory.Exists(undistortedSparse)}; workspace={denseWorkspace}");
-                        SessionBlackBoxLogger.Log("HCE600 / image_undistorter",
-                            "Выходной COLMAP dense workspace проверен до запуска OpenMVS.",
-                            new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture),
-                                ["Входных_кадров"] = images.Count.ToString(CultureInfo.InvariantCulture),
-                                ["Выпрямленных_кадров"] = undistortedImages.ToString(CultureInfo.InvariantCulture),
-                                ["Sparse_output"] = Directory.Exists(undistortedSparse).ToString(),
-                                ["Workspace"] = denseWorkspace });
+                        string imageDir = Path.Combine(block, "images");
+                        string? sparseModel = resumeInventory.SparseModelDirectory;
+                        if (resumeInventory.Disposition != Hce600ResumeDisposition.DensifyFromScene && sparseModel == null)
+                            throw new InvalidDataException("Resume Guard не нашёл валидную COLMAP sparse-модель; ранние стадии не пропускаются.");
 
-                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
-                        var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                        if (resumeInventory.UndistortedImageCount == 0)
+                        {
+                            if (sparseModel == null)
+                                throw new InvalidDataException("Нельзя восстановить undistorted workspace без валидной sparse-модели.");
+                            Directory.CreateDirectory(imageDir);
+                            int existingInputImages = Directory.Exists(imageDir)
+                                ? Directory.EnumerateFiles(imageDir, "*", SearchOption.AllDirectories)
+                                    .Count(p => Extensions.Contains(Path.GetExtension(p)))
+                                : 0;
+                            if (existingInputImages == 0)
+                            {
+                                foreach (string sourceImage in images)
+                                {
+                                    token.ThrowIfCancellationRequested();
+                                    string relative = Path.GetRelativePath(task.Directory, sourceImage);
+                                    string destination = Path.Combine(imageDir, relative);
+                                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                                    if (!File.Exists(destination)) File.Copy(sourceImage, destination);
+                                }
+                            }
+                            Directory.CreateDirectory(denseWorkspace);
+                            progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — восстановление только undistorted workspace из готовой sparse-модели");
+                            await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
+                                "--input_path", sparseModel, "--output_path", denseWorkspace,
+                                "--output_type", "COLMAP", "--max_image_size", "2400" },
+                                block, token, task.Name, blockNo, "resume_image_undistorter", progress);
+                        }
+
+                        int resumeImageCount = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
+                        if (resumeImageCount == 0)
+                            throw new InvalidDataException("Resume Guard не получил undistorted images; все исходные артефакты сохранены.");
+
+                        Directory.CreateDirectory(txt);
+                        if (sparseModel != null && !File.Exists(Path.Combine(txt, "images.txt")))
+                        {
+                            await Run(colmap, new[] { "model_converter", "--input_path", sparseModel,
+                                "--output_path", txt, "--output_type", "TXT" },
+                                block, token, task.Name, blockNo, "resume_model_converter", progress);
+                        }
+
+                        report.Add($"  RESUME GUARD: {resumeInventory.Reason} Sparse={sparseModel ?? "(не найден)"}; undistorted={resumeImageCount}.");
+                        durableBlock.CurrentStage = Hce600ResumeStage.Densification;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                        dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                             openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
                             GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
                             message => progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token,
-                            $"pipeline=HCE600; task={task.Name}; block={blockNo:D4}"), token);
+                            $"pipeline=HCE600-Resume; task={task.Name}; block={blockNo:D4}"), token);
+                    }
+                    else
+                    {
+                        durableBlock.CurrentStage = Hce600ResumeStage.FeatureExtraction;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                                            // Existing block workspaces are never deleted during retries.
+                                            report.Add("  RESUME: повторное использование/сохранение найденных артефактов; destructive cleanup запрещён.");
+                                            var blockTimer = Stopwatch.StartNew();
+                                            string imageDir = Path.Combine(block, "images");
+                                            string db = Path.Combine(block, "database.db");
+                                            string sparse = Path.Combine(block, "sparse");
+                                            Directory.CreateDirectory(imageDir); Directory.CreateDirectory(sparse);
+                                            progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — копирование {images.Count} кадров");
+                                            for (int i = 0; i < images.Count; i++)
+                                            {
+                                                token.ThrowIfCancellationRequested();
+                                                // Preserve the image path relative to the task root. COLMAP stores this
+                                                // relative name in images.txt and the georeference matcher uses the same key.
+                                                // OpenMVS workspace validation is recursive and therefore accepts this nesting.
+                                                string relativeImagePath = Path.GetRelativePath(task.Directory, images[i]);
+                                                string dest = Path.Combine(imageDir, relativeImagePath);
+                                                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                                                if (!File.Exists(dest)) File.Copy(images[i], dest);
+                                            }
+                                            progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
+                                            var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
+                                            var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
+                                                "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
+                                                "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                                                "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture) };
+                                            if (calibration.IsUsable)
+                                            {
+                                                featureArgs.Add("--ImageReader.camera_model");
+                                                featureArgs.Add(calibration.ColmapCameraModel);
+                                                featureArgs.Add("--ImageReader.camera_params");
+                                                featureArgs.Add(calibration.ToColmapParameters());
+                                                report.Add($"  camera.txt: {calibration.ColmapCameraModel} {calibration.Width}x{calibration.Height}; fx={calibration.Fx:G8}; fy={calibration.Fy:G8}; cx={calibration.Cx:G8}; cy={calibration.Cy:G8}; k1={calibration.K1:G6}; k2={calibration.K2:G6}; p1={calibration.P1:G6}; p2={calibration.P2:G6}; k3={calibration.K3:G6}; k4={calibration.K4:G6}; k5={calibration.K5:G6}; k6={calibration.K6:G6}");
+                                            }
+                                            else
+                                            {
+                                                report.Add("  camera.txt: полная калибровка OPENCV не подтверждена; COLMAP использует штатную оценку камеры. " + calibration.Message);
+                                            }
+                                            await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
+                                            progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
+                                            int effectiveMatcherOverlap = matcherOverlap;
+                                            Hce600MatcherDiagnostics.Result? matcherQa = null;
+                                            while (true)
+                                            {
+                                                string matcherStage = "sequential_matcher_overlap" + effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture);
+                                                progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление кадров (overlap {effectiveMatcherOverlap})");
+                                                await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
+                                                    "--SequentialMatching.overlap", effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture),
+                                                    "--FeatureMatching.use_gpu", "0",
+                                                    "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) },
+                                                    block, token, task.Name, blockNo, matcherStage, progress);
+                                                try
+                                                {
+                                                    matcherQa = Hce600MatcherDiagnostics.Inspect(db, Path.Combine(block, "HCE600_MATCHER_QA.csv"));
+                                                    report.Add($"  MATCHER QA overlap={effectiveMatcherOverlap}: {matcherQa.Summary}; CSV={matcherQa.CsvPath}");
+                                                    SessionBlackBoxLogger.Log("HCE600 / matcher QA", "Проверен граф verified image pairs COLMAP.",
+                                                        new Dictionary<string, string> {
+                                                            ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                                                            ["Matcher_overlap"] = effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture),
+                                                            ["Matched_candidate_pairs"] = matcherQa.MatchedCandidatePairs.ToString(CultureInfo.InvariantCulture),
+                                                            ["Verified_pairs"] = matcherQa.VerifiedPairs.ToString(CultureInfo.InvariantCulture),
+                                                            ["Total_inliers"] = matcherQa.TotalInliers.ToString(CultureInfo.InvariantCulture),
+                                                            ["Connected_components"] = matcherQa.ConnectedComponents.ToString(CultureInfo.InvariantCulture),
+                                                            ["Largest_component_images"] = matcherQa.LargestComponentImages.ToString(CultureInfo.InvariantCulture),
+                                                            ["Image_count"] = matcherQa.ImageCount.ToString(CultureInfo.InvariantCulture),
+                                                            ["Isolated_images"] = matcherQa.IsolatedImages.ToString(CultureInfo.InvariantCulture),
+                                                            ["QA_CSV"] = matcherQa.CsvPath
+                                                        });
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    report.Add("  MATCHER QA WARNING: не удалось прочитать COLMAP matching database: " + ex.Message);
+                                                    SessionBlackBoxLogger.LogWarning("HCE600 / matcher QA", "Не удалось извлечь метрики COLMAP matching database.",
+                                                        new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Ошибка"] = ex.Message });
+                                                    matcherQa = null;
+                                                }
+                        
+                                                if (matcherQa == null || matcherQa.LargestComponentRatio >= 0.90 || effectiveMatcherOverlap >= 12)
+                                                    break;
+                        
+                                                int nextOverlap = Math.Min(12, effectiveMatcherOverlap * 2);
+                                                report.Add($"  MATCHER AUTO-EXPANSION: крупнейшая связная компонента {matcherQa.LargestComponentImages}/{matcherQa.ImageCount}; расширяем overlap {effectiveMatcherOverlap} -> {nextOverlap}.");
+                                                effectiveMatcherOverlap = nextOverlap;
+                                            }
+                                            progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
+                                            var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
+                                                db, task.Directory, images,
+                                                Path.Combine(block, "HCE600_COLMAP_POSITION_PRIORS.csv"));
+                                            report.Add("  " + positionPriors.Summary);
+                                            SessionBlackBoxLogger.Log("HCE600 / COLMAP pose priors", positionPriors.Summary,
+                                                new Dictionary<string, string> { ["Task"] = task.Name, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                                                    ["Matched"] = positionPriors.Matched.ToString(CultureInfo.InvariantCulture),
+                                                    ["Inserted"] = positionPriors.Inserted.ToString(CultureInfo.InvariantCulture),
+                                                    ["Missing"] = positionPriors.Missing.ToString(CultureInfo.InvariantCulture),
+                                                    ["Ambiguous"] = positionPriors.Ambiguous.ToString(CultureInfo.InvariantCulture),
+                                                    ["Report"] = positionPriors.ReportPath });
+                                            bool usePosePriorMapper = positionPriors.Usable;
+                                            var mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, usePosePriorMapper).ToList();
+                                            int mapperThreads = int.Parse(mapperArgs[mapperArgs.IndexOf("--Mapper.num_threads") + 1], CultureInfo.InvariantCulture);
+                                            string mappingCommand = usePosePriorMapper ? "pose_prior_mapper" : "mapper";
+                                            report.Add($"  COLMAP {mappingCommand}: {mapperThreads} CPU threads; local E/N/H pose priors " +
+                                                (usePosePriorMapper ? "enabled through the dedicated pose_prior_mapper command." : "unavailable; standard mapper used."));
+                                            try
+                                            {
+                                                await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
+                                            }
+                                            catch (Exception priorMapperError) when (usePosePriorMapper && priorMapperError is not OperationCanceledException)
+                                            {
+                                                report.Add($"  block_{blockNo:D4}: pose_prior_mapper failed; retrying standard mapper without pose priors. {priorMapperError.Message}");
+                                                SessionBlackBoxLogger.LogWarning("HCE600 / pose_prior_mapper",
+                                                    "COLMAP pose_prior_mapper завершился ошибкой; выполняется контролируемый fallback на стандартный mapper.",
+                                                    new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Ошибка"] = priorMapperError.Message });
+                                                if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
+                                                Directory.CreateDirectory(sparse);
+                                                mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, false).ToList();
+                                                mappingCommand = "mapper_fallback";
+                                                await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
+                                            }
+                                            string? model = Directory.Exists(sparse) ? Directory.GetDirectories(sparse)
+                                                .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
+                                                .FirstOrDefault() : null;
+                                            if (model == null)
+                                                throw new InvalidOperationException("COLMAP mapper не сформировал sparse-модель; OpenMVS и image_undistorter пропущены.");
+                                            else
+                                            {
+                                                txt = Path.Combine(block, "sparse_txt"); Directory.CreateDirectory(txt);
+                                                await Run(colmap, new[] { "model_converter", "--input_path", model, "--output_path", txt, "--output_type", "TXT" }, block, token, task.Name, blockNo, "model_converter", progress);
+                                                int cameras = File.Exists(Path.Combine(txt, "images.txt")) ? File.ReadLines(Path.Combine(txt, "images.txt"))
+                                                    .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#") &&
+                                                        Extensions.Contains(Path.GetExtension(l.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? string.Empty))) : 0;
+                                                int points = File.Exists(Path.Combine(txt, "points3D.txt")) ? File.ReadLines(Path.Combine(txt, "points3D.txt"))
+                                                    .Count(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) : 0;
+                                                string sparseBlocksDirectory = Path.Combine(taskOut, "sparse_blocks");
+                                                string retainedSparse = Path.Combine(sparseBlocksDirectory, $"block_{blockNo:D4}");
+                                                Directory.CreateDirectory(sparseBlocksDirectory);
+                                                if (Directory.Exists(retainedSparse)) Directory.Delete(retainedSparse, recursive: true);
+                                                CopyDirectory(model, retainedSparse);
+                                                report.Add($"  block_{blockNo:D4}: registered cameras={cameras}; sparse points={points:N0}; {block}");
+                                                report.Add($"  Сохранена sparse-модель блока для последующей увязки: {Path.GetRelativePath(outputRoot, retainedSparse)}");
+                                                SessionBlackBoxLogger.Log("HCE600 / COLMAP sparse", "Sparse-модель сформирована.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Камер"] = cameras.ToString(CultureInfo.InvariantCulture), ["Sparse_точек"] = points.ToString(CultureInfo.InvariantCulture), ["Каталог"] = model, ["База_байт"] = File.Exists(db) ? new FileInfo(db).Length.ToString(CultureInfo.InvariantCulture) : "0" });
+                        
+                                                string denseWorkspace = Path.Combine(block, "colmap_dense");
+                                                progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — подготовка dense workspace COLMAP");
+                                                await Run(colmap, new[] { "image_undistorter", "--image_path", imageDir,
+                                                    "--input_path", model, "--output_path", denseWorkspace,
+                                                    "--output_type", "COLMAP", "--max_image_size", "2400" }, block, token, task.Name, blockNo, "image_undistorter", progress);
+                                                int undistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
+                                                string undistortedSparse = Path.Combine(denseWorkspace, "sparse");
+                                                if (undistortedImages == 0)
+                                                    throw new InvalidDataException("COLMAP image_undistorter завершился без выходных изображений. " +
+                                                        $"Workspace={denseWorkspace}; sparseOutputExists={Directory.Exists(undistortedSparse)}; " +
+                                                        $"inputImages={images.Count}; журнал={Path.Combine(block, "logs", "COLMAP", "image_undistorter.log")}");
+                                                report.Add($"  image_undistorter QA: undistortedImages={undistortedImages}; sparseOutputExists={Directory.Exists(undistortedSparse)}; workspace={denseWorkspace}");
+                                                SessionBlackBoxLogger.Log("HCE600 / image_undistorter",
+                                                    "Выходной COLMAP dense workspace проверен до запуска OpenMVS.",
+                                                    new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture),
+                                                        ["Входных_кадров"] = images.Count.ToString(CultureInfo.InvariantCulture),
+                                                        ["Выпрямленных_кадров"] = undistortedImages.ToString(CultureInfo.InvariantCulture),
+                                                        ["Sparse_output"] = Directory.Exists(undistortedSparse).ToString(),
+                                                        ["Workspace"] = denseWorkspace });
+                        
+                                                progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
+                                                dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                                                    openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
+                                                    GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                                                    message => progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token,
+                                                    $"pipeline=HCE600; task={task.Name}; block={blockNo:D4}"), token);
+                        
+                    }
                         if (!dense.Success)
                         {
                             report.Add($"  block_{blockNo:D4}: OpenMVS DENSE FAILED: {dense.Message}");
