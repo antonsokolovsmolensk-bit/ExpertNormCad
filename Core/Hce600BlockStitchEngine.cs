@@ -194,6 +194,12 @@ namespace ExpertNormCAD.Core
                     durableBlock.CurrentStage = Hce600ResumeStage.Inventory;
                     durableBlock.LastAttemptUtc = DateTime.UtcNow;
                     durableBlock.Error = null;
+                    durableBlock.ImagePaths = images.Select(p => Path.GetRelativePath(task.Directory, p)).ToList();
+                    durableBlock.LogPaths = new List<string>
+                    {
+                        Path.Combine(block, "logs", "COLMAP"),
+                        Path.Combine(block, "openmvs", "logs")
+                    };
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                     try
                     {
