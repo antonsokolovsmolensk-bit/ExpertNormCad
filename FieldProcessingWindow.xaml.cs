@@ -25,6 +25,9 @@ namespace ExpertNormCAD
         private CancellationTokenSource? _frameCancellation;
         private readonly UnifiedProjectModel? _project;
         private readonly Action? _projectUpdated;
+        private Hce600ResumeArtifactRecovery.InspectionResult? _resumeInspection;
+        private Hce600QueueState? _resumeQueue;
+        private string? _resumeOutputRoot;
 
         public FieldProcessingWindow(UnifiedProjectModel? project = null, Action? projectUpdated = null)
         {
@@ -492,6 +495,127 @@ namespace ExpertNormCAD
             _copyCancellation?.Cancel();
             BtnCancelMtpCopy.IsEnabled = false;
             TxtMtpStatus.Text = "Запрошена отмена MTP-копирования. Текущий блок завершится, временный незавершённый файл не будет опубликован.";
+        }
+
+        private string GetHce600StitchOutputRoot()
+        {
+            if (string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                throw new InvalidOperationException("Сначала выберите корневую папку выгрузки HCE600.");
+            string fullRoot = Path.GetFullPath(_selectedRoot);
+            string parent = Directory.GetParent(fullRoot)?.FullName
+                ?? throw new InvalidOperationException("Не удалось определить родительский каталог выгрузки.");
+            string sourceName = new DirectoryInfo(fullRoot).Name;
+            return Path.Combine(parent, sourceName + "_ExpertNormCAD_Results", "HCE600_Stitch_Current");
+        }
+
+        private async void BtnInspectResumeBlocks_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing) return;
+            try
+            {
+                string outputRoot = GetHce600StitchOutputRoot();
+                string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
+                _isAnalyzing = true;
+                BtnInspectResumeBlocks.IsEnabled = false;
+                BtnRunSelectedResumeBlock.IsEnabled = false;
+                BtnChooseFolder.IsEnabled = false;
+                TxtResumeStatus.Text = "Проверяю манифесты, image lists, task_XX.db, database.db и QA-граф. Только чтение…";
+                var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot));
+                var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
+                _resumeInspection = inspection;
+                _resumeQueue = queue;
+                _resumeOutputRoot = outputRoot;
+                LstResumeBlocks.ItemsSource = null;
+                LstResumeBlocks.ItemsSource = queue.Blocks;
+                UpdateResumeBlockSelection();
+                TxtResumeStatus.Text = $"Проверка успешна: задач {inspection.Tasks.Count}, кадров {inspection.TotalImages}, блоков {queue.Blocks.Count}. " +
+                    "Признаки будут взяты из готовых баз; следующий этап — Matching.";
+                TxtInventory.AppendText(Environment.NewLine + "READ-ONLY HCE600 RESUME PREFLIGHT: PASS" + Environment.NewLine +
+                    $"Tasks={inspection.Tasks.Count}; images={inspection.TotalImages}; blocks={queue.Blocks.Count}" + Environment.NewLine +
+                    "Исходные task_XX.db и database.db не изменялись." + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                _resumeInspection = null;
+                _resumeQueue = null;
+                _resumeOutputRoot = null;
+                LstResumeBlocks.ItemsSource = null;
+                TxtResumeStatus.Text = "Проверка остановлена: " + ex.Message;
+                BtnRunSelectedResumeBlock.IsEnabled = false;
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnChooseFolder.IsEnabled = true;
+            }
+        }
+
+        private void ResumeBlockSelection_Changed(object sender, RoutedEventArgs e)
+        {
+            UpdateResumeBlockSelection();
+        }
+
+        private void UpdateResumeBlockSelection()
+        {
+            if (BtnRunSelectedResumeBlock == null) return;
+            int selected = _resumeQueue?.Blocks.Count(x => x.Selected) ?? 0;
+            BtnRunSelectedResumeBlock.IsEnabled = !_isAnalyzing && _resumeInspection != null &&
+                !string.IsNullOrWhiteSpace(_resumeOutputRoot) && selected == 1;
+            if (_resumeQueue != null && selected != 1)
+                TxtResumeStatus.Text = selected == 0
+                    ? "Отметьте ровно один блок для запуска."
+                    : $"Отмечено блоков: {selected}. Для безопасного контрольного запуска оставьте ровно один.";
+        }
+
+        private async void BtnRunSelectedResumeBlock_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAnalyzing || _resumeInspection == null || _resumeQueue == null ||
+                string.IsNullOrWhiteSpace(_resumeOutputRoot))
+                return;
+            var selected = _resumeQueue.Blocks.Where(x => x.Selected).ToArray();
+            if (selected.Length != 1)
+            {
+                TxtResumeStatus.Text = "Запуск запрещён: необходимо отметить ровно один блок.";
+                UpdateResumeBlockSelection();
+                return;
+            }
+
+            _isAnalyzing = true;
+            BtnInspectResumeBlocks.IsEnabled = false;
+            BtnRunSelectedResumeBlock.IsEnabled = false;
+            BtnChooseFolder.IsEnabled = false;
+            TxtResumeStatus.Text = "Запускаю только выбранный блок в новом изолированном workspace…";
+            try
+            {
+                var progress = new Progress<string>(message =>
+                {
+                    TxtResumeStatus.Text = message;
+                    TxtInventory.AppendText(message + Environment.NewLine);
+                    TxtInventory.ScrollToEnd();
+                });
+                int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
+                var result = await Task.Run(() => Hce600SelectedBlockRunner.RunAsync(
+                    _resumeInspection, _resumeQueue, selected[0].Key, _resumeOutputRoot,
+                    threads, CancellationToken.None, progress));
+                TxtResumeStatus.Text = $"Блок завершён: {result.ImageCount} кадров. Dense PLY: {result.DensePly}";
+                TxtInventory.AppendText("SELECTED BLOCK SUCCESS" + Environment.NewLine +
+                    $"Workspace: {result.Workspace}" + Environment.NewLine +
+                    $"Isolated DB: {result.IsolatedDatabase}" + Environment.NewLine +
+                    $"Dense PLY: {result.DensePly}" + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                TxtResumeStatus.Text = "Запуск выбранного блока завершился ошибкой: " + ex.Message;
+                TxtInventory.AppendText(ex + Environment.NewLine);
+            }
+            finally
+            {
+                _isAnalyzing = false;
+                BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
+                BtnChooseFolder.IsEnabled = true;
+                UpdateResumeBlockSelection();
+            }
         }
 
         private void BtnChooseFolder_Click(object sender, RoutedEventArgs e)
