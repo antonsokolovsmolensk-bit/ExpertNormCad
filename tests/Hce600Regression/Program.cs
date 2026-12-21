@@ -1339,7 +1339,7 @@ INSERT INTO images(image_id,name,camera_id) VALUES(1,'frame.jpg',1);";
         using var command = connection.CreateCommand();
         command.CommandText = "UPDATE cameras SET params=$params WHERE camera_id=1;";
         byte[] changed = (byte[])parameterBlob.Clone();
-        changed[0] ^= 0x01;
+        BitConverter.GetBytes(501.0).CopyTo(changed, 0);
         command.Parameters.Add("$params", SqliteType.Blob).Value = changed;
         command.ExecuteNonQuery();
     }
