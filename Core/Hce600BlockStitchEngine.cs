@@ -289,6 +289,7 @@ namespace ExpertNormCAD.Core
                         continue;
                     }
                     await WaitForMemoryHeadroomAsync(token, progress);
+                    var blockTimer = Stopwatch.StartNew();
                     var resumeInventory = Hce600ResumeQueueStore.InspectBlock(block);
                     string txt = Path.Combine(block, "sparse_txt");
                     GroundOpenMvsCpuDenseEngine.Result dense;
@@ -378,7 +379,6 @@ namespace ExpertNormCAD.Core
                         Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                                             // Existing block workspaces are never deleted during retries.
                                             report.Add("  RESUME: повторное использование/сохранение найденных артефактов; destructive cleanup запрещён.");
-                                            var blockTimer = Stopwatch.StartNew();
                                             string imageDir = Path.Combine(block, "images");
                                             string db = Path.Combine(block, "database.db");
                                             string sparse = Path.Combine(block, "sparse");
