@@ -12,7 +12,7 @@
 - Попытки регистрации видят как обычные 2D–3D observations, так и сотни/тысячи structure-less correspondences, но изображения не регистрируются; небольшие реконструкции отбрасываются как insufficient size.
 - Сохранённые `images.bin` содержат 2 registered images; `points3D.bin` — 143 точки. `cameras.bin` описывает модель FULL_OPENCV 1600×1200 с 12 параметрами.
 - `project.ini` показывает использованные настройки: `init_min_tri_angle=16`, `abs_pose_max_error=12`, `filter_max_reproj_error=4`, `ba_refine_focal_length=true`, `ba_refine_extra_params=true`. 16° — штатный COLMAP порог, который может быть чрезмерным для малой базы наземной съёмки.
-- В диагностическом архиве нет самого SQLite `database.db`; поэтому нельзя утверждать, что исходные DB camera params или `prior_focal_length` уже непосредственно проверены по этой конкретной копии. Sparse `cameras.bin` — результат Mapper, а не исходная таблица `cameras`. В нём видны экстремальные значения FULL_OPENCV distortion после неустойчивой оптимизации, что согласуется с проблемой оптимизации, но не доказывает исходную ошибку калибровки.
+- В диагностическом архиве нет самого SQLite `database.db` и отдельного `HCE600_SPARSE_MODEL_QA.json`; численный итог QA 2/200 получен из сообщения пользователя и бинарной sparse-модели. Поэтому исходные DB camera params и `prior_focal_length` нельзя считать непосредственно проверенными по этой копии. Sparse `cameras.bin` — результат Mapper, а не исходная таблица `cameras`. В нём присутствуют экстремальные FULL_OPENCV distortion coefficients (k1≈-4.17, k2≈-9.71, k3≈270.30, k4≈-4.12, k5≈-10.81, k6≈277.53) после неустойчивой оптимизации. Это согласуется с overfitting/плохой обусловленностью, но не доказывает исходную ошибку калибровки.
 
 ## Подтверждённая причина несогласованности схемы
 
@@ -40,9 +40,9 @@
 - `Mapper.init_min_tri_angle=5.0°` вместо дефолтных 16° — допускает малый базис; это повышает риск слабой глубины, поэтому остаётся обязательным sparse QA.
 - `abs_pose_max_error=12 px` и `filter_max_reproj_error=4 px` оставлены на штатных значениях; не расширяем reprojection gates без доказательств.
 - `abs_pose_min_num_inliers=20`, `abs_pose_min_inlier_ratio=0.15` вместо 30/0.25, чтобы PnP не отвергал кадр только из-за слишком строгой доли inliers при малом baseline.
-- Если `camera.txt` проходит проверку и все камеры выбранного блока в cloned DB имеют `prior_focal_length=1`, focal length и distortion refinement отключаются: калибровка фиксируется.
-- Если подтверждённой `camera.txt` калибровки нет, focal length и extra-parameter refinement остаются включёнными; principal point остаётся фиксированным.
-- Значения camera table не переписываются автоматически. QA и log показывают, какой режим выбран.
+- Если `camera.txt` проходит проверку, а все используемые DB cameras совпадают с её моделью (OPENCV/FULL_OPENCV), размерами кадра, размером params blob и `prior_focal_length=1`, focal length и distortion refinement отключаются: калибровка фиксируется.
+- Если любая проверка не проходит, focal length и extra-parameter refinement остаются включёнными; principal point остаётся фиксированным.
+- Значения camera table не переписываются автоматически. `HCE600_MAPPER_PROFILE.json` сохраняет выбранный режим и параметры профиля; `HCE600_SELECTED_BLOCK_DATABASE_QA.json` — фактические camera IDs/model/dimensions/params bytes/prior flags.
 
 ## Регрессии и границы доказательства
 
