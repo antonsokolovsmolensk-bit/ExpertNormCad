@@ -59,6 +59,7 @@ public static class Hce600SelectedBlockRunner
         string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
         string workspace = GetBlockWorkspacePath(root, block.Key);
         EnsureInside(workspace, runsRoot, "georeference workspace");
+        EnsureNoReparsePointPath(workspace, runsRoot);
         EnsureOutside(workspace, Path.GetDirectoryName(inspection.CommonDatabasePath)!, "georeference workspace");
         EnsureOutside(workspace, task.SourceDirectory, "georeference workspace");
         if (!Directory.Exists(workspace))
@@ -188,6 +189,7 @@ public static class Hce600SelectedBlockRunner
             string workspace = GetBlockWorkspacePath(root, block.Key);
             string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
             EnsureInside(workspace, runsRoot, "batch workspace");
+            EnsureNoReparsePointPath(workspace, runsRoot);
 
             if (Directory.Exists(workspace) &&
                 (File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
@@ -306,6 +308,7 @@ public static class Hce600SelectedBlockRunner
         string selectedRunsRoot = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS"));
         string workspace = GetBlockWorkspacePath(outputRoot, block.Key);
         string graphRoot = Path.GetDirectoryName(inspection.CommonDatabasePath)!;
+        EnsureNoReparsePointPath(workspace, selectedRunsRoot);
         EnsureOutside(workspace, graphRoot, "selected workspace");
         EnsureOutside(workspace, task.SourceDirectory, "selected workspace");
         string selectedRunsPrefix = selectedRunsRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -757,6 +760,25 @@ ORDER BY c.camera_id;";
         string verifiedHash = Convert.ToHexString(SHA256.HashData(verify));
         if (!string.Equals(copiedHash, verifiedHash, StringComparison.Ordinal))
             throw new IOException("Copied image SHA-256 verification failed: " + source);
+    }
+
+    private static void EnsureNoReparsePointPath(string path, string allowedRoot)
+    {
+        string current = Path.GetFullPath(path);
+        string root = Path.GetFullPath(allowedRoot);
+        while (true)
+        {
+            if (Directory.Exists(current) &&
+                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Refusing to access a selected-block path containing a reparse point: " + current);
+            if (current.Equals(root, StringComparison.OrdinalIgnoreCase)) break;
+            string? parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) ||
+                !current.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                    Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Selected-block path escaped its approved root.");
+            current = parent;
+        }
     }
 
     private static void EnsureInside(string path, string allowedRoot, string label)
