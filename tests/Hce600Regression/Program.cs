@@ -96,10 +96,18 @@ static void TestHce600ResumeArtifactRecovery(string root)
     }
 
     string commonDb = Path.Combine(graph, "database.db");
-    File.WriteAllText(Path.Combine(graph, "HCE600_INTER_TASK_GRAPH_QA.json"),
-        System.Text.Json.JsonSerializer.Serialize(new { status = "PARTIAL", discoveredTaskCount = 1 }));
-    File.WriteAllText(Path.Combine(graph, "HCE600_INTER_TASK_VERIFIED_EDGES.csv"), "TaskA,TaskB,Accepted\\n");
-    File.WriteAllText(Path.Combine(graph, "HCE600_INTER_TASK_COMPONENTS.csv"), "Task,Component\\n");
+    string graphQaPath = Path.Combine(graph, "HCE600_INTER_TASK_GRAPH_QA.json");
+    string edgesPath = Path.Combine(graph, "HCE600_INTER_TASK_VERIFIED_EDGES.csv");
+    string componentsPath = Path.Combine(graph, "HCE600_INTER_TASK_COMPONENTS.csv");
+    string candidatesPath = Path.Combine(graph, "HCE600_INTER_TASK_CANDIDATE_PAIRS.csv");
+    File.WriteAllText(graphQaPath, System.Text.Json.JsonSerializer.Serialize(new
+    {
+        status = "PARTIAL", discoveredTaskCount = 1, commonDatabase = commonDb,
+        candidatePairsFile = candidatesPath, verifiedEdgesFile = edgesPath, componentsFile = componentsPath
+    }));
+    File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\\n");
+    File.WriteAllText(componentsPath, "Task,Component\\n");
+    File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\\n");
     byte[] before = File.ReadAllBytes(commonDb);
     var result = Hce600ResumeArtifactRecovery.Inspect(graph);
     Require(result.Tasks.Count == 1 && result.TotalImages == 3,
