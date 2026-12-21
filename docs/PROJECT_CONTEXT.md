@@ -8109,3 +8109,18 @@ CI/package request — HCE600 read-only preflight: remove repeated full SQLite q
 
 
 Package trigger for the HCE600 read-only preflight performance correction and progress reporting.
+
+
+## Диагностика большого блока 200 кадров — 2026-12-22
+
+Диагностический пакет `ExpertNormCAD-Diagnostics/uploads/20261222_091908_94997e1c` снят с установленной сборки 2617. В ZIP присутствуют `selected_exports/03_matching.log`, `02_mapper.log`, `01_image-undistorter.log`; `04_model-converter.log` пуст. Отдельные `HCE600_SPARSE_MODEL_QA.json`, `HCE600_MAPPER_PROFILE.json` и `HCE600_SELECTED_BLOCK_DATABASE_QA.json` в архив не включены, поэтому численные reprojection metrics и итоговый JSON QA из этого пакета проверить нельзя.
+
+Факты по повторному запуску `ImageTask_Задача16_block_0001`:
+- Matching завершился за 20.050 мин; Mapper загрузил 1 rig, 1 camera, 200 frames, 200 images, 2771 match records; pose priors — 0.
+- Mapper завершился за 3.732 мин. Сформированы две успешные реконструкции; третья отброшена как недостаточная по размеру. В журнале 24 предупреждения Eigen dense Cholesky / linear solver failure, но это не остановило построение основной модели.
+- `image_undistorter` прочитал реконструкцию с 170 images и 41659 points, обработал все 170 изображений и завершился за 0.185 мин. 170/200 = 85%, выше порога регистрации 75% (150 кадров), действовавшего в сборке 2617.
+- Поскольку runner перешёл к `image_undistorter`, sparse QA gate перед этим этапом был пройден. Однако без JSON нельзя подтвердить точные mean/P95 reprojection error и прочие записанные QA-поля; не подменять это предположением, что все метрики известны.
+
+Интерпретация: проблема прежних запусков с 2/200 зарегистрированными кадрами на этом прогоне устранена на уровне размера sparse-модели; rig/frame pruning и профиль Mapper дали работоспособную реконструкцию на 85% кадров. Остаточные Cholesky warnings требуют наблюдения, но сами по себе не означают провал, поскольку модель успешно завершилась. Не запускать следующий блок без отдельного review результата dense PLY и геопривязки.
+
+CI #2622 (run ID `50924529503`) выявил compile error в `FieldProcessingWindow.xaml.cs`: конкретный тип `Progress<string>` не публикует `Report` как доступный член; исправлено явным типом интерфейса `IProgress<string>` (commit `e9981aeaefd4263eb32302c25a1b2e695981bfeb`). Следующий package-trigger commit повторно запускает полный CI.
