@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 16
+Версия документа: 17
 Последнее обновление: 21.12.2026
 Рабочая ветка: `integration/full-control-build-2026-12`
 
@@ -7778,3 +7778,37 @@ Run #2258 (`50623094127`) для коммита `b82adb98a40ab73a421146baecc37db
 - Absolute QA paths remain supported; path separators are normalized before comparison.
 - Regression fixture covers candidatePairsFile stored as a relative filename.
 - The output-root resolver accepts direct HCE600_Stitch_Current and its parent *_ExpertNormCAD_Results folder. Do not start reconstruction until read-only inspection has passed and the owner explicitly approves a selected block.
+
+
+## Итоговая фиксация HCE600 QA и безопасного блока — 21.12.2026
+
+### Нормализация путей QA
+
+- Исправлена проверка путей в `HCE600_INTER_TASK_GRAPH_QA.json`: записанные относительные пути разрешаются относительно каталога `_IMAGE_TASK_GRAPH`, в котором находится QA-файл, а не относительно current working directory приложения.
+- Перед сравнением обрезаются внешние пробелы и кавычки, разделители `/` и `\\` приводятся к системному разделителю, путь канонизируется через `Path.GetFullPath`. Абсолютные пути остаются поддержаны.
+- Проверка применяется к `commonDatabase`, `candidatePairsFile`, `verifiedEdgesFile` и `componentsFile`. При несовпадении диагностика включает записанный и ожидаемый путь; некорректный формат приводит к безопасному отказу preflight.
+- Регрессионная фикстура проверяет `candidatePairsFile`, сохранённый относительным именем файла. Тестовый коммит: `44faa38c0baa9b09a603a643666ac30f41a6bb3f`.
+- Resolver корня поддерживает непосредственный выбор `HCE600_Stitch_Current` и родительского каталога `*_ExpertNormCAD_Results`; также поддержаны исходная папка выгрузки и сам `_IMAGE_TASK_GRAPH`. Проверки не создают и не изменяют ночные артефакты.
+
+### Безопасный запуск ровно одного контрольного блока
+
+- Ветка содержит отдельный `Hce600SelectedBlockRunner`, не использующий старые общие маршруты `RunAsync` / `RunResumeAsync`. Он принимает ровно один явно выбранный блок после успешного read-only preflight.
+- Для блока создаётся новый уникальный workspace и изолированная копия task DB. Исходные `task_XX.db`, общая `database.db`, граф, манифесты и прежние результаты не используются для записи и не перезаписываются.
+- В копии базы остаются только выбранные изображения и их признаки/pose priors; прежние pair matches и two-view geometries очищаются. Повторное извлечение признаков не запускается: последовательность обработки — Matching → Mapper → image_undistorter → OpenMVS CPU-only. В выбранном маршруте не передаётся `--cuda-device`.
+- В UI после read-only проверки блоки восстанавливаются в памяти по проверенным image lists; автоматического выбора нет, пользователь должен явно отметить ровно один блок. Исторические границы блоков не выдумываются: при отсутствии доказуемых границ создаётся новая очередь в памяти.
+- Регрессионный runner-тест использует детерминированные fake adapters. Он проверяет порядок стадий, отсутствие Feature Extraction и сохранность исходных баз, но **не является реальной фотограмметрической реконструкцией**.
+
+### CI и контрольная сборка
+
+- CI #2481, run `50785729955`, commit `b00d16c738a1399a6c47c0a7018faad13105bfb3`, завершился **SUCCESS**. Успешны сборка, raster guide preservation regression, HCE600 filter/georeference regression, публикация приложения, упаковка, загрузка артефакта и публикация updater-visible prerelease.
+- Опубликована приёмочная сборка `ExpertNormCAD-win-x64-1.10.15-build2481.zip` (Windows x64, 126,559,209 bytes). Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-50785729955
+- ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-50785729955/ExpertNormCAD-win-x64-1.10.15-build2481.zip
+- SHA-256 ZIP: `01d076e7f2d07630b480d6e2d08758503c7d1fe0c68fd005b0439d3f6c1171e9`. Отдельный checksum asset опубликован рядом с ZIP.
+- Это контрольный prerelease для приёмки, не стабильный релиз. COLMAP и OpenMVS в архив не входят: приложение использует внешние установленные инструменты, указанные в настройках.
+
+### Статус реального проекта и следующий шаг
+
+- **СДЕЛАНО В КОДЕ:** нормализация QA-путей, resolver корня, read-only preflight, очередь блоков в памяти, изолированная DB и отдельный runner выбранного блока.
+- **СОБРАНО:** build 2481; CI #2481 зелёный; ZIP и SHA-256 опубликованы.
+- **ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ:** ещё не выполнено. Ночной проект `HCE600_Stitch_Current` не подключался, базы и артефакты не изменялись, реальная реконструкция не запускалась.
+- **ПЛАН ПРИЁМКИ:** установить build 2481; выполнить «ПРОВЕРИТЬ ГОТОВЫЕ БАЗЫ (ТОЛЬКО ЧТЕНИЕ)» для `HCE600_Stitch_Current` или родительской папки результатов; проверить список/статусы блоков и предупреждения по скриншоту владельца. Только после совместной проверки и отдельного разрешения владельца выбрать один контрольный блок и запустить его. До этого любые команды автоматической обработки и запуск блока запрещены.
