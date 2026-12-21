@@ -140,7 +140,7 @@ static void TestHce600GeoreferenceOnlyRecovery(string root)
         File.WriteAllBytes(image, new byte[] { 1, 2, 3 });
         sourcePaths.Add(image);
         virtualNames.Add("task/" + name);
-        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 task/{name}");
+        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {name}");
         lines.Add("");
         double east = 5123.0 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
         double north = 8765.0 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
