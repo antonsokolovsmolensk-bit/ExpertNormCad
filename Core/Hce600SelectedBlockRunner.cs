@@ -106,7 +106,7 @@ public static class Hce600SelectedBlockRunner
 
             string denseWorkspace = Path.Combine(workspace, "colmap_dense");
             progress?.Report("COLMAP image_undistorter: готовлю workspace для OpenMVS.");
-            await RunColmap(colmap, BuildUndistorterArguments(imageRoot, sparse, denseWorkspace),
+            await RunColmap(colmap, BuildUndistorterArguments(imageRoot, model, denseWorkspace),
                 workspace, Path.Combine(logs, "image-undistorter.log"), cancellationToken).ConfigureAwait(false);
 
             int undistorted = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
@@ -119,7 +119,7 @@ public static class Hce600SelectedBlockRunner
             var dense = GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                 openMvs, denseWorkspace, openMvsOutput,
                 GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                progress?.Report, cancellationToken, "HCE600 selected block " + block.Key);
+                progress == null ? null : message => progress.Report(message), cancellationToken, "HCE600 selected block " + block.Key);
             if (!dense.Success || !File.Exists(dense.DensePlyPath))
                 throw new InvalidDataException("OpenMVS CPU reconstruction failed: " + dense.Message);
 
