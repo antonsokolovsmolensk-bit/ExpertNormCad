@@ -532,7 +532,7 @@ namespace ExpertNormCAD
                 BtnAssembleHce600UnifiedScene.IsEnabled = false;
                 BtnChooseFolder.IsEnabled = false;
                 TxtResumeStatus.Text = "Подготовка read-only preflight…";
-                var inspectionProgress = new Progress<string>(message => TxtResumeStatus.Text = message);
+                IProgress<string> inspectionProgress = new Progress<string>(message => TxtResumeStatus.Text = message);
                 // Keep all filesystem and SQLite work off the WPF dispatcher; report
                 // task/database progress back through the captured UI SynchronizationContext.
                 var inspection = await Task.Run(() =>
