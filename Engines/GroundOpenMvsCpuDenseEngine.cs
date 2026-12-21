@@ -157,8 +157,9 @@ namespace ExpertNormCAD.Engines
             }
             catch (OperationCanceledException)
             {
-                return Fail("Плотная реконструкция отменена пользователем. Промежуточные файлы сохранены.",
-                    scenePath, densePlyPath, logDirectory);
+                // Cancellation is control flow, not a dense-stage failure. Propagate it so
+                // the block queue can persist Interrupted and stop without running cleanup.
+                throw;
             }
             catch (Exception ex)
             {
