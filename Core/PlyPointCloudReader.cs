@@ -112,6 +112,8 @@ public static class PlyPointCloudReader
             else if (parts[0] == "element" && parts.Length >= 3)
             {
                 inVertex = string.Equals(parts[1], "vertex", StringComparison.OrdinalIgnoreCase);
+                if (!inVertex && !vertexSeen)
+                    throw new NotSupportedException("PLY vertex element must be the first data element.");
                 if (inVertex)
                 {
                     if (vertexSeen) throw new InvalidDataException("PLY contains multiple vertex elements.");
@@ -236,7 +238,7 @@ public static class PlyPointCloudReader
 
     private static byte ToByte(double value, string type)
     {
-        if (type is "float32" or "float64" && value >= 0 && value <= 1) value *= 255;
+        if ((type is "float32" or "float64") && value >= 0 && value <= 1) value *= 255;
         return (byte)Math.Clamp(Math.Round(value), 0, 255);
     }
 
