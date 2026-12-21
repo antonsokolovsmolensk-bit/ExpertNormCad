@@ -57,7 +57,7 @@ public static class Hce600SelectedBlockRunner
 
         string root = Path.GetFullPath(outputRoot);
         string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
-        string workspace = Path.GetFullPath(Path.Combine(runsRoot, SafeName(block.Key.Replace('/', '_'))));
+        string workspace = GetBlockWorkspacePath(root, block.Key);
         EnsureInside(workspace, runsRoot, "georeference workspace");
         EnsureOutside(workspace, Path.GetDirectoryName(inspection.CommonDatabasePath)!, "georeference workspace");
         EnsureOutside(workspace, task.SourceDirectory, "georeference workspace");
@@ -123,6 +123,14 @@ public static class Hce600SelectedBlockRunner
         string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
         CancellationToken token, string diagnosticContext);
 
+    public static string GetBlockWorkspacePath(string outputRoot, string blockKey)
+    {
+        if (string.IsNullOrWhiteSpace(outputRoot) || string.IsNullOrWhiteSpace(blockKey))
+            throw new ArgumentException("Output root and block key are required.");
+        return Path.GetFullPath(Path.Combine(Path.GetFullPath(outputRoot), "_SELECTED_BLOCK_RUNS",
+            SafeName(blockKey.Replace('/', '_'))));
+    }
+
     public static Task<Result> RunAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
@@ -177,8 +185,7 @@ public static class Hce600SelectedBlockRunner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var block = selected[index];
-            string workspace = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS",
-                SafeName(block.Key.Replace('/', '_'))));
+            string workspace = GetBlockWorkspacePath(root, block.Key);
             string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
             EnsureInside(workspace, runsRoot, "batch workspace");
 
@@ -297,7 +304,7 @@ public static class Hce600SelectedBlockRunner
             ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
 
         string selectedRunsRoot = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS"));
-        string workspace = Path.GetFullPath(Path.Combine(selectedRunsRoot, SafeName(block.Key.Replace('/', '_'))));
+        string workspace = GetBlockWorkspacePath(outputRoot, block.Key);
         string graphRoot = Path.GetDirectoryName(inspection.CommonDatabasePath)!;
         EnsureOutside(workspace, graphRoot, "selected workspace");
         EnsureOutside(workspace, task.SourceDirectory, "selected workspace");
