@@ -47,6 +47,7 @@ try
     TestHce600MapperArguments();
     TestGroundOpenMvsNestedUndistortedImages(root);
     TestGroundOpenMvsCpuArguments();
+    TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
@@ -55,6 +56,61 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestHce600ResumeArtifactRecovery(string root)
+{
+    string graph = Path.Combine(root, "resume-artifact-recovery");
+    string source = Path.Combine(graph, "source-task");
+    string dbRoot = Path.Combine(graph, "task-databases");
+    Directory.CreateDirectory(source);
+    Directory.CreateDirectory(dbRoot);
+
+    string[] names = { "frame 01.jpg", "nested/frame_02.jpg" };
+    foreach (string name in names)
+    {
+        string path = Path.Combine(source, name.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+    }
+
+    string taskId = "task_01";
+    string[] virtualNames = { "task_01/frame%2001.jpg", "task_01/nested/frame_02.jpg" };
+    File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), virtualNames);
+    File.WriteAllText(Path.Combine(graph, taskId + "-manifest.json"),
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            task = "Task A", taskId, sourceDirectory = source, isMedia = false,
+            imageCount = 2, virtualImageRoot = "images/task_01"
+        }));
+
+    foreach (string database in new[] { Path.Combine(dbRoot, taskId + ".db"), Path.Combine(graph, "database.db") })
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = database, Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL); " +
+            "INSERT INTO images(image_id,name) VALUES(1,'task_01/frame%2001.jpg'),(2,'task_01/nested/frame_02.jpg');";
+        command.ExecuteNonQuery();
+    }
+
+    string commonDb = Path.Combine(graph, "database.db");
+    byte[] before = File.ReadAllBytes(commonDb);
+    var result = Hce600ResumeArtifactRecovery.Inspect(graph);
+    Require(result.Tasks.Count == 1 && result.TotalImages == 2,
+        "Resume artifact recovery must inventory the complete task image set.");
+    Require(result.Tasks[0].ImagePaths[0].EndsWith("frame 01.jpg", StringComparison.Ordinal) &&
+        result.Tasks[0].ImagePaths[1].EndsWith(Path.Combine("nested", "frame_02.jpg"), StringComparison.Ordinal),
+        "Resume recovery must preserve the saved image-list order and decode escaped path segments.");
+    Require(before.SequenceEqual(File.ReadAllBytes(commonDb)),
+        "Read-only resume inspection must not modify the merged COLMAP database.");
+
+    File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), new[] { virtualNames[0] });
+    bool rejected = false;
+    try { Hce600ResumeArtifactRecovery.Inspect(graph); }
+    catch (InvalidDataException) { rejected = true; }
+    Require(rejected, "Resume recovery must fail closed when manifest and saved image-list counts disagree.");
 }
 
 static void TestHce600ResumeQueueStore(string root)
