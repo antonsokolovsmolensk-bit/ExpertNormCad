@@ -64,7 +64,8 @@ public static class Hce600SelectedBlockRunner
 
         var block = queue.Blocks.SingleOrDefault(x => string.Equals(x.Key, blockKey, StringComparison.Ordinal))
             ?? throw new InvalidDataException("Selected block is not present in the recovered queue.");
-        if (!block.Selected) throw new InvalidOperationException("The selected block is unchecked.");
+        if (!block.Selected || queue.Blocks.Count(x => x.Selected) != 1)
+            throw new InvalidOperationException("Exactly one block must be checked before the selected-block runner can start.");
         if (block.ImagePaths.Count < 3) throw new InvalidDataException("A selected block must contain at least three images.");
         var task = inspection.Tasks.SingleOrDefault(x => string.Equals(x.TaskName, block.TaskName, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");

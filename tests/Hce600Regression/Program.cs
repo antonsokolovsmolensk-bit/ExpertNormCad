@@ -139,12 +139,13 @@ static void TestHce600ResumeArtifactRecovery(string root)
     Hce600SelectedBlockRunner.ColmapStageRunner fakeColmap = async (exe, args, cwd, log, token) =>
     {
         token.ThrowIfCancellationRequested();
-        string stage = args.First();
+        string[] values = args.ToArray();
+        string stage = values[0];
         stageNames.Add(stage);
         if (stage == "exhaustive_matcher")
         {
             using var db = new SqliteConnection(new SqliteConnectionStringBuilder
-                { DataSource = args[Array.IndexOf(args.ToArray(), "--database_path") + 1], Mode = SqliteOpenMode.ReadOnly }.ToString());
+                { DataSource = values[Array.IndexOf(values, "--database_path") + 1], Mode = SqliteOpenMode.ReadOnly }.ToString());
             db.Open();
             using var count = db.CreateCommand();
             count.CommandText = "SELECT COUNT(*) FROM images;";
@@ -153,7 +154,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
         }
         else if (stage == "mapper")
         {
-            string outputPath = args[Array.IndexOf(args.ToArray(), "--output_path") + 1];
+            string outputPath = values[Array.IndexOf(values, "--output_path") + 1];
             string modelPath = Path.Combine(outputPath, "0");
             Directory.CreateDirectory(modelPath);
             foreach (string file in new[] { "cameras.bin", "images.bin", "points3D.bin" })
@@ -161,8 +162,8 @@ static void TestHce600ResumeArtifactRecovery(string root)
         }
         else if (stage == "image_undistorter")
         {
-            string sourceImages = args[Array.IndexOf(args.ToArray(), "--image_path") + 1];
-            string outputPath = args[Array.IndexOf(args.ToArray(), "--output_path") + 1];
+            string sourceImages = values[Array.IndexOf(values, "--image_path") + 1];
+            string outputPath = values[Array.IndexOf(values, "--output_path") + 1];
             string targetImages = Path.Combine(outputPath, "images");
             Directory.CreateDirectory(targetImages);
             foreach (string file in Directory.GetFiles(sourceImages, "*", SearchOption.AllDirectories))
