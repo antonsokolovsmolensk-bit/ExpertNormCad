@@ -45,6 +45,7 @@ try
     TestHce600MapperArguments();
     TestGroundOpenMvsNestedUndistortedImages(root);
     TestGroundOpenMvsCpuArguments();
+    TestHce600ResumeQueueStore(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -52,6 +53,68 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestHce600ResumeQueueStore(string root)
+{
+    string queueDirectory = Path.Combine(root, "resume-queue");
+    string manifest = ExpertNormCAD.Core.Hce600ResumeQueueStore.GetDefaultPath(queueDirectory);
+    var state = ExpertNormCAD.Core.Hce600ResumeQueueStore.LoadOrCreate(manifest);
+    var blockState = ExpertNormCAD.Core.Hce600ResumeQueueStore.Upsert(
+        state, "TaskA/block_0001", "TaskA", "block_0001", "fingerprint-1");
+    blockState.Selected = false;
+    blockState.Status = Hce600QueueBlockStatus.Interrupted;
+    blockState.CurrentStage = Hce600ResumeStage.Densification;
+    blockState.LastCompletedStage = Hce600ResumeStage.OpenMvsImport;
+    blockState.Error = "cancelled";
+    ExpertNormCAD.Core.Hce600ResumeQueueStore.SaveAtomic(manifest, state);
+
+    var restored = ExpertNormCAD.Core.Hce600ResumeQueueStore.LoadOrCreate(manifest);
+    Require(restored.Blocks.Count == 1 &&
+            !restored.Blocks[0].Selected &&
+            restored.Blocks[0].Status == Hce600QueueBlockStatus.Interrupted &&
+            restored.Blocks[0].CurrentStage == Hce600ResumeStage.Densification &&
+            restored.Blocks[0].LastCompletedStage == Hce600ResumeStage.OpenMvsImport,
+        "Persistent HCE600 queue state did not survive reload.");
+
+    string block = Path.Combine(root, "resume-block");
+    string openMvs = Path.Combine(block, "openmvs");
+    string workspaceImages = Path.Combine(block, "colmap_dense", "images", "nested");
+    string workspaceSparse = Path.Combine(block, "colmap_dense", "sparse", "0");
+    Directory.CreateDirectory(openMvs);
+    Directory.CreateDirectory(workspaceImages);
+    Directory.CreateDirectory(workspaceSparse);
+    File.WriteAllBytes(Path.Combine(workspaceImages, "frame.jpg"), new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(Path.Combine(workspaceSparse, "cameras.bin"), new byte[32]);
+    File.WriteAllBytes(Path.Combine(workspaceSparse, "images.bin"), new byte[64]);
+    File.WriteAllBytes(Path.Combine(workspaceSparse, "points3D.bin"), new byte[64]);
+    File.WriteAllBytes(Path.Combine(openMvs, "scene.mvs"), new byte[512]);
+
+    var sceneInventory = ExpertNormCAD.Core.Hce600ResumeQueueStore.InspectBlock(block);
+    Require(sceneInventory.Disposition == Hce600ResumeDisposition.DensifyFromScene &&
+            sceneInventory.UndistortedImageCount == 1,
+        "A validated OpenMVS scene with nested undistorted images must resume at densification.");
+
+    string densePly = Path.Combine(openMvs, "scene_dense.ply");
+    string plyHeader = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n";
+    File.WriteAllText(densePly, plyHeader + new string(' ', Math.Max(0, 160 - plyHeader.Length)));
+    var denseInventory = ExpertNormCAD.Core.Hce600ResumeQueueStore.InspectBlock(block);
+    Require(denseInventory.Disposition == Hce600ResumeDisposition.SkipCompletedDense,
+        "A structurally valid dense PLY must be skipped on resume.");
+
+    string sparseOnlyBlock = Path.Combine(root, "resume-sparse-only");
+    string sparseModel = Path.Combine(sparseOnlyBlock, "sparse", "0");
+    Directory.CreateDirectory(sparseModel);
+    File.WriteAllBytes(Path.Combine(sparseModel, "cameras.bin"), new byte[32]);
+    File.WriteAllBytes(Path.Combine(sparseModel, "images.bin"), new byte[64]);
+    File.WriteAllBytes(Path.Combine(sparseModel, "points3D.bin"), new byte[64]);
+    var sparseInventory = ExpertNormCAD.Core.Hce600ResumeQueueStore.InspectBlock(sparseOnlyBlock);
+    Require(sparseInventory.Disposition == Hce600ResumeDisposition.UndistortThenImportAndDensify,
+        "A valid sparse model without undistorted images must resume after mapper, not restart SfM.");
+
+    Require(File.Exists(Path.Combine(openMvs, "scene.mvs")) &&
+            File.Exists(Path.Combine(workspaceSparse, "images.bin")),
+        "Resume inventory must never delete source artifacts.");
 }
 
 static void TestLegacyDxfPolylineVertex(string root)
