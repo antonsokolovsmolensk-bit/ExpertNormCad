@@ -35,6 +35,7 @@ try
     TestHce600MeshTopologyQa(root);
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
+    TestHce600SparseBlockCoverage(root);
     TestHce600MatcherDiagnostics(root);
     TestHce600MediaAuditAndOverlayMask(root);
     TestHce600MediaFeatureExtractionArguments();
@@ -242,6 +243,38 @@ static void TestHce600GroundPointDiscovery(string root)
         "A camera-only survey without ground points must remain a valid optional-input scenario.");
 }
 
+
+static void TestHce600SparseBlockCoverage(string root)
+{
+    string taskOutput = Path.Combine(root, "sparse-coverage");
+    string sparseRoot = Path.Combine(taskOutput, "sparse_blocks");
+    Directory.CreateDirectory(sparseRoot);
+
+    void AddModel(string name, bool includeCameras = true)
+    {
+        string directory = Path.Combine(sparseRoot, name);
+        Directory.CreateDirectory(directory);
+        if (includeCameras) File.WriteAllBytes(Path.Combine(directory, "cameras.bin"), new byte[32]);
+        File.WriteAllBytes(Path.Combine(directory, "images.bin"), new byte[64]);
+        File.WriteAllBytes(Path.Combine(directory, "points3D.bin"), new byte[64]);
+    }
+
+    AddModel("block_0001_old");
+    AddModel("block_0001_current");
+    AddModel("block_0003_current");
+    AddModel("block_0002_incomplete", includeCameras: false);
+
+    var partial = Hce600BlockStitchEngine.InspectSparseBlockCoverage(taskOutput, 3);
+    Require(partial.ExpectedBlockCount == 3 && partial.AvailableBlockCount == 2 &&
+            partial.MissingBlockNumbers.SequenceEqual(new[] { 2 }) && !partial.IsComplete,
+        "Final task stitching must be blocked when any planned block lacks a complete sparse model; duplicate attempts must count once.");
+
+    AddModel("block_0002_current");
+    var complete = Hce600BlockStitchEngine.InspectSparseBlockCoverage(taskOutput, 3);
+    Require(complete.IsComplete && complete.AvailableBlockCount == 3 &&
+            complete.MissingBlockNumbers.Count == 0,
+        "Final task stitching may proceed only when every planned block has a complete sparse model.");
+}
 
 static void TestHce600MediaAuditAndOverlayMask(string root)
 {
