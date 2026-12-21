@@ -133,6 +133,18 @@ public static class Hce600SelectedBlockRunner
                 if (!File.Exists(Path.Combine(model, required)))
                     throw new InvalidDataException("COLMAP sparse model is incomplete: " + required);
 
+            string sparseText = Path.Combine(workspace, "sparse_txt");
+            Directory.CreateDirectory(sparseText);
+            progress?.Report("COLMAP model_converter: экспортирую sparse-модель для геопривязки E/N/H.");
+            await colmapRunner(colmap, new[]
+            {
+                "model_converter", "--input_path", model, "--output_path", sparseText,
+                "--output_type", "TXT"
+            }, workspace, Path.Combine(logs, "model-converter.log"), cancellationToken).ConfigureAwait(false);
+            string colmapImagesText = Path.Combine(sparseText, "images.txt");
+            if (!File.Exists(colmapImagesText))
+                throw new InvalidDataException("COLMAP model_converter did not create sparse_txt/images.txt.");
+
             string denseWorkspace = Path.Combine(workspace, "colmap_dense");
             progress?.Report("COLMAP image_undistorter: готовлю workspace для OpenMVS.");
             await colmapRunner(colmap, BuildUndistorterArguments(imageRoot, model, denseWorkspace),
@@ -152,8 +164,17 @@ public static class Hce600SelectedBlockRunner
             if (!dense.Success || !File.Exists(dense.DensePlyPath))
                 throw new InvalidDataException("OpenMVS CPU reconstruction failed: " + dense.Message);
 
+            cancellationToken.ThrowIfCancellationRequested();
+            string georeferencedPly = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
+            string georeferenceReport = Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv");
+            var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
+                colmapImagesText, block.ImagePaths, task.SourceDirectory, dense.DensePlyPath,
+                georeferencedPly, georeferenceReport);
+            string finalPly = georeference.Success ? georeference.GeoreferencedPlyPath : dense.DensePlyPath;
+            string finalMessage = dense.Message + " Геопривязка E/N/H: " + georeference.Message;
+            progress?.Report(finalMessage);
             progress?.Report("Выбранный блок завершён; исходные task_XX.db и database.db не изменялись.");
-            return new Result(workspace, database, dense.DensePlyPath, block.ImagePaths.Count, dense.Message);
+            return new Result(workspace, database, finalPly, block.ImagePaths.Count, finalMessage);
         }
         catch
         {
