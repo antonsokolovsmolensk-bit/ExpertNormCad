@@ -611,8 +611,7 @@ namespace ExpertNormCAD
             var review = new List<string>();
             foreach (var block in _resumeQueue.Blocks)
             {
-                string workspace = Path.Combine(_resumeOutputRoot, "_SELECTED_BLOCK_RUNS",
-                    string.Join("_", block.Key.Split('/')));
+                string workspace = Hce600SelectedBlockRunner.GetBlockWorkspacePath(_resumeOutputRoot, block.Key);
                 var qa = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
                 if (qa.IsReady)
                     readyBlocks.Add(new Hce600UnifiedSceneAssembler.BlockInput(block.Key, workspace, block.ImagePaths));
