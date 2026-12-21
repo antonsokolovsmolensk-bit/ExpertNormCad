@@ -257,6 +257,11 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
         "A georeferenced PLY with matching manifest and SHA-256 must be accepted.");
     var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002", sourceImages);
     Require(!wrongKey.IsReady, "A QA manifest from another block must not be accepted.");
+    string[] changedImages = sourceImages.ToArray();
+    changedImages[0] = Path.Combine(root, "replacement-frame.jpg");
+    var changedDefinition = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001", changedImages);
+    Require(!changedDefinition.IsReady && changedDefinition.Reason.Contains("fingerprint", StringComparison.OrdinalIgnoreCase),
+        "A previously georeferenced PLY must not be skipped when the recovered block image list changes.");
     File.AppendAllText(ply, "\n");
     var changed = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
     Require(!changed.IsReady && changed.Reason.Contains("SHA-256", StringComparison.Ordinal),
