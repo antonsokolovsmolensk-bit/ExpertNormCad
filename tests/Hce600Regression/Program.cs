@@ -66,7 +66,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
     Directory.CreateDirectory(source);
     Directory.CreateDirectory(dbRoot);
 
-    string[] names = { "frame 01.jpg", "nested/frame_02.jpg", "frame_03.jpg" };
+    string[] names = { "frame 01.jpg", "nested/frame_02.jpg", "frame_03.jpg", "frame_04.jpg" };
     foreach (string name in names)
     {
         string path = Path.Combine(source, name.Replace('/', Path.DirectorySeparatorChar));
@@ -75,13 +75,13 @@ static void TestHce600ResumeArtifactRecovery(string root)
     }
 
     string taskId = "task_01";
-    string[] virtualNames = { "task_01/frame%2001.jpg", "task_01/nested/frame_02.jpg", "task_01/frame_03.jpg" };
+    string[] virtualNames = { "task_01/frame%2001.jpg", "task_01/nested/frame_02.jpg", "task_01/frame_03.jpg", "task_01/frame_04.jpg" };
     File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), virtualNames);
     File.WriteAllText(Path.Combine(graph, taskId + "-manifest.json"),
         System.Text.Json.JsonSerializer.Serialize(new
         {
             task = "Task A", taskId, sourceDirectory = source, isMedia = false,
-            imageCount = 3, virtualImageRoot = "images/task_01"
+            imageCount = 4, virtualImageRoot = "images/task_01"
         }));
 
     foreach (string database in new[] { Path.Combine(dbRoot, taskId + ".db"), Path.Combine(graph, "database.db") })
@@ -91,7 +91,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL); " +
-            "INSERT INTO images(image_id,name) VALUES(1,'task_01/frame%2001.jpg'),(2,'task_01/nested/frame_02.jpg'),(3,'task_01/frame_03.jpg');";
+            "INSERT INTO images(image_id,name) VALUES(1,'task_01/frame%2001.jpg'),(2,'task_01/nested/frame_02.jpg'),(3,'task_01/frame_03.jpg'),(4,'task_01/frame_04.jpg');";
         command.ExecuteNonQuery();
     }
 
@@ -111,7 +111,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
     long beforeLength = new FileInfo(commonDb).Length;
     DateTime beforeWriteUtc = File.GetLastWriteTimeUtc(commonDb);
     var result = Hce600ResumeArtifactRecovery.Inspect(graph);
-    Require(result.Tasks.Count == 1 && result.TotalImages == 3,
+    Require(result.Tasks.Count == 1 && result.TotalImages == 4,
         "Resume artifact recovery must inventory the complete task image set.");
     Require(result.Tasks[0].ImagePaths[0].EndsWith("frame 01.jpg", StringComparison.Ordinal) &&
         result.Tasks[0].ImagePaths[1].EndsWith(Path.Combine("nested", "frame_02.jpg"), StringComparison.Ordinal) &&
@@ -121,7 +121,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
         "Read-only resume inspection must not modify the merged COLMAP database.");
 
     var freshQueue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(result, 20, 3);
-    Require(freshQueue.Blocks.Count == 1 && freshQueue.Blocks[0].ImagePaths.Count == 3,
+    Require(freshQueue.Blocks.Count == 1 && freshQueue.Blocks[0].ImagePaths.Count == 4,
         "Fresh resume queue must use the verified image list and not invent old block boundaries.");
     Require(freshQueue.Blocks[0].CurrentStage == Hce600ResumeStage.Matching &&
         freshQueue.Blocks[0].LastCompletedStage == Hce600ResumeStage.FeatureExtraction &&
@@ -132,7 +132,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
 
     string isolatedDb = Path.Combine(graph, "isolated-block", "database.db");
     string createdDb = Hce600ResumeArtifactRecovery.CreateIsolatedBlockDatabase(
-        result, taskId, result.Tasks[0].ImagePaths.Take(2).ToArray(), isolatedDb);
+        result, taskId, result.Tasks[0].ImagePaths.Take(3).ToArray(), isolatedDb);
     Require(File.Exists(createdDb), "An isolated per-block COLMAP database must be created.");
     using (var isolated = new SqliteConnection(new SqliteConnectionStringBuilder
         { DataSource = createdDb, Mode = SqliteOpenMode.ReadOnly }.ToString()))
@@ -140,7 +140,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
         isolated.Open();
         using var count = isolated.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM images;";
-        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 2,
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
             "The isolated block database must contain only the selected images.");
     }
     using (var original = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -149,7 +149,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
         original.Open();
         using var count = original.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM images;";
-        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 4,
             "Creating an isolated block database must preserve all original task database images.");
     }
 
