@@ -310,6 +310,13 @@ namespace ExpertNormCAD.Core
                             resumeInventory.DensePlyPath!, existingVertices, existingRgb,
                             Path.Combine(block, "openmvs", "logs"), "Reused validated OpenMVS dense PLY");
                         report.Add("  RESUME GUARD: валидный scene_dense.ply найден; COLMAP и DensifyPointCloud пропущены.");
+                        if (resumeInventory.SparseModelDirectory is string savedSparse &&
+                            !File.Exists(Path.Combine(txt, "images.txt")))
+                        {
+                            await Run(colmap, new[] { "model_converter", "--input_path", savedSparse,
+                                "--output_path", txt, "--output_type", "TXT" },
+                                block, token, task.Name, blockNo, "resume_model_converter", progress);
+                        }
                     }
                     else if (resumeInventory.Disposition == Hce600ResumeDisposition.DensifyFromScene ||
                              resumeInventory.Disposition == Hce600ResumeDisposition.ImportThenDensify ||
