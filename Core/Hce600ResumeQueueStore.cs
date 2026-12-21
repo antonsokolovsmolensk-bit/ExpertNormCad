@@ -47,6 +47,7 @@ namespace ExpertNormCAD.Core
         public int SchemaVersion { get; set; } = 1;
         public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
         public List<Hce600QueueBlockState> Blocks { get; set; } = new();
+        public Dictionary<string, List<string>> TaskImagePaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public sealed class Hce600QueueBlockState
@@ -103,6 +104,7 @@ namespace ExpertNormCAD.Core
             if (state.SchemaVersion != 1)
                 throw new InvalidDataException("Unsupported HCE600 queue manifest schema: " + state.SchemaVersion);
             state.Blocks ??= new List<Hce600QueueBlockState>();
+            state.TaskImagePaths ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var block in state.Blocks)
             {
                 if (string.IsNullOrWhiteSpace(block.Key) ||
