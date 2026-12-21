@@ -82,6 +82,9 @@ public static class Hce600SelectedBlockRunner
         string outputPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
         if (File.Exists(outputPly))
             throw new IOException("scene_dense_georef.ply already exists without a matching accepted manifest; preserve it for review instead of overwriting.");
+        string existingManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
+        if (File.Exists(existingManifest))
+            throw new IOException("An unaccepted georeferenced-block QA manifest already exists; preserve it for review instead of overwriting.");
 
         var sourceCloud = PlyPointCloudReader.Load(densePly, maximumDisplayPoints: 1);
         if (sourceCloud.VertexCount <= 0)
