@@ -869,12 +869,26 @@ ORDER BY c.camera_id;";
         double p95 = json.TryGetProperty("p95ReprojectionErrorPixels", out var p95Element) ? p95Element.GetDouble() : double.NaN;
         string selectedModel = json.TryGetProperty("selectedModel", out var modelElement) &&
             modelElement.ValueKind == JsonValueKind.String ? modelElement.GetString() ?? string.Empty : string.Empty;
+        int pointCount = json.TryGetProperty("pointCount", out var pointElement) ? pointElement.GetInt32() : 0;
         int required = Math.Max(15, (int)Math.Ceiling(expectedInputImages * 0.75));
         if (!accepted || inputImages != expectedInputImages || registeredImages < required ||
             minimumRegistered < required || registeredImages < minimumRegistered ||
             !double.IsFinite(mean) || mean > 2.0 || !double.IsFinite(p95) || p95 > 4.0 ||
-            string.IsNullOrWhiteSpace(selectedModel))
+            string.IsNullOrWhiteSpace(selectedModel) || pointCount <= 0)
             throw new InvalidDataException("Existing sparse model QA is missing, rejected, stale, or below the 75%/reprojection gates; georeference-only mode will not use it.");
+
+        string sparseRoot = Path.GetFullPath(Path.Combine(workspace, "sparse"));
+        string selectedModelPath = Path.GetFullPath(Path.IsPathRooted(selectedModel)
+            ? selectedModel : Path.Combine(workspace, selectedModel));
+        EnsureInside(selectedModelPath, sparseRoot, "selected sparse model");
+        if (!Directory.Exists(selectedModelPath))
+            throw new DirectoryNotFoundException("Sparse QA selected model directory is missing: " + selectedModelPath);
+        SparseModelQuality actual = SelectBestSparseModel(sparseRoot);
+        if (!selectedModelPath.Equals(actual.Directory, StringComparison.OrdinalIgnoreCase) ||
+            actual.RegisteredImages != registeredImages || actual.PointCount != pointCount ||
+            Math.Abs(actual.MeanReprojectionError - mean) > 1e-6 ||
+            Math.Abs(actual.P95ReprojectionError - p95) > 1e-6)
+            throw new InvalidDataException("HCE600 sparse QA JSON does not match the current selected COLMAP binary model.");
         return new SparseModelQa(inputImages, registeredImages, minimumRegistered, mean, p95);
     }
 
