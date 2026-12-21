@@ -62,6 +62,7 @@ namespace ExpertNormCAD.Core
         public DateTime? LastAttemptUtc { get; set; }
         public string? Error { get; set; }
         public List<string> LogPaths { get; set; } = new();
+        public List<string> ImagePaths { get; set; } = new();
         public bool RecoveredFromArtifacts { get; set; }
     }
 
@@ -109,6 +110,7 @@ namespace ExpertNormCAD.Core
                     string.IsNullOrWhiteSpace(block.BlockName))
                     throw new InvalidDataException("Queue manifest contains a block without a stable identity.");
                 block.LogPaths ??= new List<string>();
+                block.ImagePaths ??= new List<string>();
             }
             return state;
         }
@@ -174,6 +176,22 @@ namespace ExpertNormCAD.Core
             item.Fingerprint = fingerprint ?? string.Empty;
             return item;
         }
+
+        public static void SetSelected(Hce600QueueState state, string key, bool selected)
+        {
+            var item = state.Blocks.FirstOrDefault(x => string.Equals(x.Key, key, StringComparison.Ordinal));
+            if (item == null) throw new KeyNotFoundException("Queue block not found: " + key);
+            item.Selected = selected;
+        }
+
+        public static void SetAllSelected(Hce600QueueState state, bool selected)
+        {
+            foreach (var item in state.Blocks) item.Selected = selected;
+        }
+
+        public static IReadOnlyList<Hce600QueueBlockState> GetSelectedBlocks(Hce600QueueState state) =>
+            state.Blocks.Where(x => x.Selected).OrderBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.BlockName, StringComparer.OrdinalIgnoreCase).ToArray();
 
         public static Hce600ResumeInventory InspectBlock(string blockDirectory)
         {
