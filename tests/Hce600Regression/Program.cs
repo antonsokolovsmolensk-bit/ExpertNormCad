@@ -53,6 +53,7 @@ try
     TestHce600SparseModelSelection(root);
     TestPlyPointCloudReader(root);
     TestHce600GeoreferencedBlockCatalog(root);
+    TestHce600GeoreferenceOnlyRecovery(root);
     TestHce600SelectedBlockBatchSkip(root);
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
@@ -66,6 +67,76 @@ finally
     try { Directory.Delete(root, true); } catch { }
 }
 
+
+
+static void TestHce600GeoreferenceOnlyRecovery(string root)
+{
+    string outputRoot = Path.Combine(root, "georef-only-output");
+    string workspace = Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS", "task_block_0001");
+    string task = Path.Combine(root, "georef-only-task");
+    string openMvs = Path.Combine(workspace, "openmvs");
+    string sparseText = Path.Combine(workspace, "sparse_txt");
+    Directory.CreateDirectory(openMvs);
+    Directory.CreateDirectory(sparseText);
+    Directory.CreateDirectory(task);
+    string dense = Path.Combine(openMvs, "scene_dense.ply");
+    File.WriteAllText(dense,
+        "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n2 3 1\n");
+    string imagesTxt = Path.Combine(sparseText, "images.txt");
+    const double q = 0.7071067811865476;
+    const double scale = 2.4;
+    const double angle = 0.37;
+    var lines = new List<string>();
+    var poses = new List<string> { "ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw" };
+    var sourcePaths = new List<string>();
+    var virtualNames = new List<string>();
+    for (int i = 0; i < 12; i++)
+    {
+        double x = i * 1.7;
+        double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
+        double tx = -x, ty = 0, tz = -y;
+        string name = "frame_" + (i + 1).ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
+        string image = Path.Combine(task, name);
+        File.WriteAllBytes(image, new byte[] { 1, 2, 3 });
+        sourcePaths.Add(image);
+        virtualNames.Add("task/" + name);
+        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 task/{name}");
+        lines.Add("");
+        double east = 5123.0 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
+        double north = 8765.0 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
+        poses.Add($"{name},{north.ToString("R", CultureInfo.InvariantCulture)},{east.ToString("R", CultureInfo.InvariantCulture)},10,0,0,0");
+    }
+    File.WriteAllLines(imagesTxt, lines);
+    File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), poses);
+    string graph = Path.Combine(root, "georef-only-graph");
+    Directory.CreateDirectory(graph);
+    string commonDb = Path.Combine(graph, "database.db");
+    File.WriteAllBytes(commonDb, new byte[] { 7, 8, 9 });
+
+    var inspection = new Hce600ResumeArtifactRecovery.InspectionResult(
+        new[] { new Hce600ResumeArtifactRecovery.RecoveredTask(
+            "task", "task-id", task, false, sourcePaths, virtualNames) },
+        sourcePaths.Count, commonDb);
+    var queue = new Hce600QueueState();
+    queue.Blocks.Add(new Hce600QueueBlockState
+    {
+        Key = "task/block_0001", TaskName = "task", BlockName = "block_0001",
+        Selected = true, ImagePaths = sourcePaths.ToList(), RecoveredFromArtifacts = true
+    });
+
+    byte[] denseBefore = File.ReadAllBytes(dense);
+    var result = Hce600SelectedBlockRunner.GeoreferenceExistingDenseBlock(
+        inspection, queue, "task/block_0001", outputRoot);
+    Require(result.Success && File.Exists(result.GeoreferencedPly) && File.Exists(result.ManifestPath),
+        "Georeference-only mode must create and validate a separate georeferenced PLY.");
+    Require(File.ReadAllBytes(dense).SequenceEqual(denseBefore),
+        "Georeference-only mode must preserve the original OpenMVS dense PLY byte-for-byte.");
+    var qa = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001", sourcePaths);
+    Require(qa.IsReady && qa.VertexCount == 1,
+        "Georeference-only output must pass the block manifest and source-image fingerprint QA.");
+    Require(File.ReadAllBytes(commonDb).SequenceEqual(new byte[] { 7, 8, 9 }),
+        "Georeference-only mode must not touch the common SQLite database.");
+}
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
 {
