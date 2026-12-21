@@ -113,7 +113,8 @@ static void TestHce600ResumeArtifactRecovery(string root)
     Require(result.Tasks.Count == 1 && result.TotalImages == 3,
         "Resume artifact recovery must inventory the complete task image set.");
     Require(result.Tasks[0].ImagePaths[0].EndsWith("frame 01.jpg", StringComparison.Ordinal) &&
-        result.Tasks[0].ImagePaths[1].EndsWith(Path.Combine("nested", "frame_02.jpg"), StringComparison.Ordinal) &&\n        result.Tasks[0].ImagePaths[2].EndsWith("frame_03.jpg", StringComparison.Ordinal),
+        result.Tasks[0].ImagePaths[1].EndsWith(Path.Combine("nested", "frame_02.jpg"), StringComparison.Ordinal) &&
+        result.Tasks[0].ImagePaths[2].EndsWith("frame_03.jpg", StringComparison.Ordinal),
         "Resume recovery must preserve the saved image-list order and decode escaped path segments.");
     Require(before.SequenceEqual(File.ReadAllBytes(commonDb)),
         "Read-only resume inspection must not modify the merged COLMAP database.");
