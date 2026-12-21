@@ -103,7 +103,7 @@ public static class Hce600SelectedBlockRunner
                 continue;
             }
 
-            var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key);
+            var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
             if (existing.IsReady)
             {
                 string message = $"Пропуск готового блока: {existing.VertexCount:N0} вершин; SHA-256 подтверждён.";
@@ -380,7 +380,7 @@ public static class Hce600SelectedBlockRunner
                 try
                 {
                     georeferenceManifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
-                        workspace, block.Key, block.ImagePaths.Count, georeference);
+                        workspace, block.Key, block.ImagePaths.Count, georeference, block.ImagePaths);
                     georeferenceReady = true;
                 }
                 catch (Exception qaError)
