@@ -54,7 +54,19 @@ public static class Hce600ColmapGeoreference
             foreach (var camera in cameras)
             {
                 string key = NormalizeImageName(camera.ImageName);
-                if (!imageMap.TryGetValue(key, out string? sourcePath)) continue;
+                if (!imageMap.TryGetValue(key, out string? sourcePath))
+                {
+                    // Recovered task databases may store a task namespace prefix
+                    // (for example task_16/frame.jpg), while posFile_NE and the
+                    // source directory use only the original relative path. Fall
+                    // back to basename only when that basename is unique in this block.
+                    string basename = Path.GetFileName(key);
+                    if (!sourceNameCounts.TryGetValue(basename, out int basenameCount) || basenameCount != 1)
+                        continue;
+                    sourcePath = sourceImages.SingleOrDefault(x =>
+                        string.Equals(Path.GetFileName(x), basename, StringComparison.OrdinalIgnoreCase));
+                    if (sourcePath == null) continue;
+                }
                 string sourceName = Path.GetFileName(sourcePath);
                 if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1 ||
                     !poseGroups.TryGetValue(sourceName, out var pose) || pose is null ||
