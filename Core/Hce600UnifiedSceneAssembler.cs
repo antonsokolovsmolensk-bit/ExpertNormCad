@@ -221,9 +221,9 @@ public static class Hce600UnifiedSceneAssembler
                         if (inOverlap)
                         {
                             var cell = new Cell(
-                                checked((long)Math.Floor(point.X / options.VoxelDeduplicationSize)),
-                                checked((long)Math.Floor(point.Y / options.VoxelDeduplicationSize)),
-                                checked((long)Math.Floor(point.Z / options.VoxelDeduplicationSize)));
+                                checked((long)Math.Round(point.X / options.VoxelDeduplicationSize, MidpointRounding.AwayFromZero)),
+                                checked((long)Math.Round(point.Y / options.VoxelDeduplicationSize, MidpointRounding.AwayFromZero)),
+                                checked((long)Math.Round(point.Z / options.VoxelDeduplicationSize, MidpointRounding.AwayFromZero)));
                             if (!seenOverlapVoxels.Add(cell))
                             {
                                 removed++;
@@ -296,7 +296,7 @@ public static class Hce600UnifiedSceneAssembler
             icpReports,
             attributePolicy = "Unified output preserves XYZ and RGB. OpenMVS list/visibility properties and other non-XYZ/RGB vertex attributes are parsed safely but are not copied into the final terrain-oriented point cloud.",
             sourcePolicy = "All block PLYs and QA manifests were read-only; the unified scene is a new separate file.",
-            deduplication = "Within accepted block-overlap AABBs, one point is retained per 3D voxel. Points outside overlap areas are retained. No averaging or surface smoothing is performed.",
+            deduplication = "Within accepted block-overlap AABBs, one point is retained per nearest-center 3D voxel cell (round-to-nearest). Points outside overlap areas are retained. No averaging or surface smoothing is performed.",
             alignmentLimitations = "The first block is the fixed anchor; pairwise ICP edges are checked for consistency but no full global bundle/pose-graph optimization is run. Weak, conflicting or unregistered overlaps abort assembly for manual review.",
             independentAccuracy = "This assembly report does not certify VRMS. Independent HCE600 check-point VRMS < 0.10 m remains a separate acceptance gate before DTM."
         };
