@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace ExpertNormCAD.Core;
@@ -32,7 +33,8 @@ public static class Hce600GeoreferencedBlockCatalog
         string blockWorkspace,
         string blockKey,
         int sourceImageCount,
-        Hce600GeoreferenceResult georeference)
+        Hce600GeoreferenceResult georeference,
+        IReadOnlyList<string>? sourceImages = null)
     {
         if (georeference == null) throw new ArgumentNullException(nameof(georeference));
         if (!georeference.Success || !georeference.HeightApplied || !georeference.VerticalSignKnown)
@@ -56,6 +58,7 @@ public static class Hce600GeoreferencedBlockCatalog
             sha256 = ComputeSha256(plyPath),
             vertexCount = cloud.VertexCount,
             sourceImageCount,
+            sourceImageFingerprint = sourceImages == null ? string.Empty : ComputeSourceFingerprint(sourceImages),
             inlierCameraControls = georeference.InlierCameraControls,
             matchedCameraControls = georeference.MatchedCameraControls,
             horizontalRmsResidual = georeference.RmsResidual,
@@ -77,7 +80,7 @@ public static class Hce600GeoreferencedBlockCatalog
         return manifestPath;
     }
 
-    public static Inspection Inspect(string blockWorkspace, string expectedBlockKey)
+    public static Inspection Inspect(string blockWorkspace, string expectedBlockKey, IReadOnlyList<string>? expectedImages = null)
     {
         string root = Path.GetFullPath(blockWorkspace);
         string plyPath = GetPointCloudPath(root);
@@ -96,6 +99,8 @@ public static class Hce600GeoreferencedBlockCatalog
             string recordedPath = Path.GetFullPath(RequiredString(json, "pointCloudPath"));
             string recordedHash = RequiredString(json, "sha256");
             long recordedVertices = RequiredLong(json, "vertexCount");
+            int sourceImageCount = RequiredInt(json, "sourceImageCount");
+            string sourceImageFingerprint = RequiredString(json, "sourceImageFingerprint");
             int inliers = RequiredInt(json, "inlierCameraControls");
             double horizontalRms = RequiredDouble(json, "horizontalRmsResidual");
             double verticalRms = RequiredDouble(json, "verticalRmsResidual");
@@ -107,6 +112,10 @@ public static class Hce600GeoreferencedBlockCatalog
             if (schema != 1) return NotReady("Unsupported georeferenced-block QA schema.", plyPath, manifestPath);
             if (!string.Equals(blockKey, expectedBlockKey, StringComparison.Ordinal))
                 return NotReady("QA manifest belongs to a different block.", plyPath, manifestPath);
+            if (expectedImages != null &&
+                (sourceImageCount != expectedImages.Count ||
+                 !string.Equals(sourceImageFingerprint, ComputeSourceFingerprint(expectedImages), StringComparison.Ordinal)))
+                return NotReady("QA manifest source-image fingerprint does not match the recovered block definition.", plyPath, manifestPath);
             if (!recordedPath.Equals(plyPath, StringComparison.OrdinalIgnoreCase))
                 return NotReady("QA manifest points to a different PLY path.", plyPath, manifestPath);
             if (!string.Equals(coordinateFrame, "HCE600 local E/N/H from posFile_NE.txt", StringComparison.Ordinal))
@@ -139,6 +148,15 @@ public static class Hce600GeoreferencedBlockCatalog
 
     private static Inspection NotReady(string reason, string ply, string manifest) =>
         new(false, reason, ply, manifest, 0, string.Empty, 0, double.NaN, double.NaN);
+
+    private static string ComputeSourceFingerprint(IReadOnlyList<string> sourceImages)
+    {
+        if (sourceImages == null || sourceImages.Count == 0)
+            throw new InvalidDataException("A georeferenced block must record its source image list.");
+        string canonical = string.Join("\n", sourceImages.Select(path =>
+            Path.GetFullPath(path).Trim().ToUpperInvariant()));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
 
     private static string ComputeSha256(string path)
     {
