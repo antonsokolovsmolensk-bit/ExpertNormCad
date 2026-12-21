@@ -130,6 +130,29 @@ static void TestHce600ResumeArtifactRecovery(string root)
     Require(new FileInfo(commonDb).Length == beforeLength && File.GetLastWriteTimeUtc(commonDb) == beforeWriteUtc,
         "Building an in-memory queue must not modify the merged COLMAP database.");
 
+    string isolatedDb = Path.Combine(graph, "isolated-block", "database.db");
+    string createdDb = Hce600ResumeArtifactRecovery.CreateIsolatedBlockDatabase(
+        result, taskId, result.Tasks[0].ImagePaths.Take(2).ToArray(), isolatedDb);
+    Require(File.Exists(createdDb), "An isolated per-block COLMAP database must be created.");
+    using (var isolated = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = createdDb, Mode = SqliteOpenMode.ReadOnly }.ToString()))
+    {
+        isolated.Open();
+        using var count = isolated.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM images;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 2,
+            "The isolated block database must contain only the selected images.");
+    }
+    using (var original = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = Path.Combine(dbRoot, taskId + ".db"), Mode = SqliteOpenMode.ReadOnly }.ToString()))
+    {
+        original.Open();
+        using var count = original.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM images;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
+            "Creating an isolated block database must preserve all original task database images.");
+    }
+
     File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), new[] { virtualNames[0] });
     bool rejected = false;
     try { Hce600ResumeArtifactRecovery.Inspect(graph); }
