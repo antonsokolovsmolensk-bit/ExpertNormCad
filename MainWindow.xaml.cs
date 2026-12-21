@@ -151,7 +151,7 @@ namespace ExpertNormCAD
                 if (notes.Length > 900) notes = notes.Substring(0, 900) + "…";
 
                 var answer = MessageBox.Show(
-                    $"Доступна новая контрольная сборка ExpertNormCAD.\\n\\n" +
+                    $"Доступна новая контрольная сборка ExpertNormCAD.\n\n" +
                     $"{build.Name}\\nТег: {build.Tag}\\nУстановленная сборка: {installedBuildNumber}\\n" +
                     $"Новая сборка: {build.BuildNumber}\\n\\n{notes}\\n\\n" +
                     "Это отдельный тестовый канал. Стабильная версия не изменяется. " +
