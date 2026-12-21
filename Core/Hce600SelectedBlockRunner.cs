@@ -29,6 +29,93 @@ public static class Hce600SelectedBlockRunner
 
     public sealed record BatchItemResult(string BlockKey, string Status, string Message, Result? RunResult = null);
 
+    public sealed record GeoreferenceOnlyResult(
+        bool Success, string Workspace, string DensePly, string GeoreferencedPly,
+        string ManifestPath, long VertexCount, string Message);
+
+    /// <summary>
+    /// Applies E/N/H georeferencing to an already completed OpenMVS dense PLY.
+    /// It does not invoke COLMAP/OpenMVS and never edits the dense source or SQLite databases.
+    /// </summary>
+    public static GeoreferenceOnlyResult GeoreferenceExistingDenseBlock(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection,
+        Hce600QueueState queue, string blockKey, string outputRoot,
+        IProgress<string>? progress = null)
+    {
+        if (inspection == null) throw new ArgumentNullException(nameof(inspection));
+        if (queue == null) throw new ArgumentNullException(nameof(queue));
+        if (string.IsNullOrWhiteSpace(blockKey)) throw new ArgumentException("Block key is required.", nameof(blockKey));
+        var selected = queue.Blocks.Where(x => x.Selected).ToArray();
+        if (selected.Length != 1 || !string.Equals(selected[0].Key, blockKey, StringComparison.Ordinal))
+            throw new InvalidOperationException("Для геопривязки готового облака отметьте ровно один соответствующий блок.");
+        var block = selected[0];
+        if (block.ImagePaths.Count < 3)
+            throw new InvalidDataException("A georeference block must contain at least three source images.");
+        var task = inspection.Tasks.SingleOrDefault(x =>
+            string.Equals(x.TaskName, block.TaskName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
+
+        string root = Path.GetFullPath(outputRoot);
+        string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
+        string workspace = Path.GetFullPath(Path.Combine(runsRoot, SafeName(block.Key.Replace('/', '_'))));
+        EnsureInside(workspace, runsRoot, "georeference workspace");
+        EnsureOutside(workspace, Path.GetDirectoryName(inspection.CommonDatabasePath)!, "georeference workspace");
+        EnsureOutside(workspace, task.SourceDirectory, "georeference workspace");
+        if (!Directory.Exists(workspace))
+            throw new DirectoryNotFoundException("Selected-block workspace does not exist: " + workspace);
+        if ((File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Refusing to georeference through a reparse-point workspace.");
+
+        var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
+        if (accepted.IsReady)
+            return new GeoreferenceOnlyResult(true, workspace, Path.Combine(workspace, "openmvs", "scene_dense.ply"),
+                accepted.PointCloudPath, accepted.ManifestPath, accepted.VertexCount,
+                "Геопривязанный PLY уже готов и прошёл проверку; повторное преобразование пропущено.");
+
+        string densePly = Path.Combine(workspace, "openmvs", "scene_dense.ply");
+        if (!File.Exists(densePly) || new FileInfo(densePly).Length < 128)
+            throw new FileNotFoundException("Completed OpenMVS scene_dense.ply was not found or is incomplete.", densePly);
+        string imagesTxt = Path.Combine(workspace, "sparse_txt", "images.txt");
+        if (!File.Exists(imagesTxt))
+            throw new FileNotFoundException("COLMAP sparse_txt/images.txt is required; georeference-only mode will not rerun COLMAP.", imagesTxt);
+        string outputPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+        if (File.Exists(outputPly))
+            throw new IOException("scene_dense_georef.ply already exists without a matching accepted manifest; preserve it for review instead of overwriting.");
+
+        var sourceCloud = PlyPointCloudReader.Load(densePly, maximumDisplayPoints: 1);
+        if (sourceCloud.VertexCount <= 0)
+            throw new InvalidDataException("OpenMVS dense PLY contains no vertices.");
+
+        progress?.Report($"Проверяю существующее плотное облако: {sourceCloud.VertexCount:N0} вершин. Matching/Mapper/OpenMVS повторно не запускаются.");
+        string reportPath = Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv");
+        var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
+            imagesTxt, block.ImagePaths, task.SourceDirectory, densePly, outputPly, reportPath);
+        if (!georeference.Success)
+            return new GeoreferenceOnlyResult(false, workspace, densePly, string.Empty, string.Empty,
+                sourceCloud.VertexCount, georeference.Message);
+
+        string manifest;
+        try
+        {
+            manifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
+                workspace, block.Key, block.ImagePaths.Count, georeference, block.ImagePaths);
+        }
+        catch (Exception ex)
+        {
+            return new GeoreferenceOnlyResult(false, workspace, densePly, outputPly, string.Empty,
+                sourceCloud.VertexCount, "PLY геопривязки создан, но QA manifest не принят: " + ex.Message);
+        }
+
+        var verified = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
+        if (!verified.IsReady)
+            return new GeoreferenceOnlyResult(false, workspace, densePly, outputPly, manifest,
+                sourceCloud.VertexCount, "Геопривязка рассчитана, но финальная QA-проверка не пройдена: " + verified.Reason);
+
+        progress?.Report($"Геопривязка E/N/H завершена: inliers={georeference.InlierCameraControls}, RMS E/N={georeference.RmsResidual:F3}, RMS H={georeference.RmsHeightResidual:F3}.");
+        return new GeoreferenceOnlyResult(true, workspace, densePly, outputPly, manifest,
+            verified.VertexCount, georeference.Message);
+    }
+
     public delegate Task ColmapStageRunner(string executable, IEnumerable<string> arguments,
         string workingDirectory, string logPath, CancellationToken token);
 
