@@ -259,18 +259,25 @@ static void TestHce600SparseBlockCoverage(string root)
         File.WriteAllBytes(Path.Combine(directory, "points3D.bin"), new byte[64]);
     }
 
-    AddModel("block_0001_old");
-    AddModel("block_0001_current");
-    AddModel("block_0003_current");
-    AddModel("block_0002_incomplete", includeCameras: false);
+    AddModel("block_0001_aaaaaaaa_old");
+    AddModel("block_0001_aaaaaaaa_current");
+    AddModel("block_0001_deadbeef_stale");
+    AddModel("block_0003_cccccccc_current");
+    AddModel("block_0002_bbbbbbbb_incomplete", includeCameras: false);
 
-    var partial = Hce600BlockStitchEngine.InspectSparseBlockCoverage(taskOutput, 3);
+    var expected = new Dictionary<int, string>
+    {
+        [1] = "aaaaaaaa11111111",
+        [2] = "bbbbbbbb22222222",
+        [3] = "cccccccc33333333"
+    };
+    var partial = Hce600BlockStitchEngine.InspectSparseBlockCoverage(taskOutput, expected);
     Require(partial.ExpectedBlockCount == 3 && partial.AvailableBlockCount == 2 &&
             partial.MissingBlockNumbers.SequenceEqual(new[] { 2 }) && !partial.IsComplete,
-        "Final task stitching must be blocked when any planned block lacks a complete sparse model; duplicate attempts must count once.");
+        "Final task stitching must be blocked when any planned block lacks a complete fingerprint-matched sparse model; duplicate attempts count once and stale fingerprints are ignored.");
 
-    AddModel("block_0002_current");
-    var complete = Hce600BlockStitchEngine.InspectSparseBlockCoverage(taskOutput, 3);
+    AddModel("block_0002_bbbbbbbb_current");
+    var complete = Hce600BlockStitchEngine.InspectSparseBlockCoverage(taskOutput, expected);
     Require(complete.IsComplete && complete.AvailableBlockCount == 3 &&
             complete.MissingBlockNumbers.Count == 0,
         "Final task stitching may proceed only when every planned block has a complete sparse model.");
