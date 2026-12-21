@@ -59,6 +59,9 @@
                                     Background="#334155" Foreground="White" Padding="9,7" Margin="8,0,0,0"/>
                             <Button Content="Снять отметки" Click="BtnClearResumeBlocks_Click"
                                     Background="#334155" Foreground="White" Padding="9,7" Margin="6,0,0,0"/>
+                            <Button x:Name="BtnAssembleHce600UnifiedScene" Content="СОБРАТЬ ЕДИНОЕ ОБЛАКО ИЗ ГОТОВЫХ БЛОКОВ"
+                                    Click="BtnAssembleHce600UnifiedScene_Click" Background="#92400E" Foreground="White"
+                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
                         </WrapPanel>
                         <ListBox x:Name="LstResumeBlocks" Height="112" Margin="0,8,0,0"
                                  Background="#080C14" Foreground="#F8FAFC" BorderBrush="#64748B"
