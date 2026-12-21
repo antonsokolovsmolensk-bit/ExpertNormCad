@@ -527,8 +527,7 @@ namespace ExpertNormCAD
                 string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
                 _isAnalyzing = true;
                 BtnInspectResumeBlocks.IsEnabled = false;
-                BtnRunSelectedResumeBlock.IsEnabled = false;
-                BtnChooseFolder.IsEnabled = false;
+                                BtnChooseFolder.IsEnabled = false;
                 TxtResumeStatus.Text = "Проверяю манифесты, image lists, task_XX.db, database.db и QA-граф. Только чтение…";
                 var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot));
                 var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
@@ -552,8 +551,7 @@ namespace ExpertNormCAD
                 _resumeOutputRoot = null;
                 LstResumeBlocks.ItemsSource = null;
                 TxtResumeStatus.Text = "Проверка остановлена: " + ex.Message;
-                BtnRunSelectedResumeBlock.IsEnabled = false;
-                BtnRunSelectedResumeBlocks.IsEnabled = false;
+                                BtnRunSelectedResumeBlocks.IsEnabled = false;
             }
             finally
             {
@@ -570,16 +568,15 @@ namespace ExpertNormCAD
 
         private void UpdateResumeBlockSelection()
         {
-            if (BtnRunSelectedResumeBlock == null) return;
+            if (BtnRunSelectedResumeBlocks == null) return;
             int selected = _resumeQueue?.Blocks.Count(x => x.Selected) ?? 0;
             bool ready = !_isAnalyzing && _resumeInspection != null &&
                 !string.IsNullOrWhiteSpace(_resumeOutputRoot);
-            BtnRunSelectedResumeBlock.IsEnabled = ready && selected == 1;
             BtnRunSelectedResumeBlocks.IsEnabled = ready && selected > 0;
             if (_resumeQueue != null)
                 TxtResumeStatus.Text = selected == 0
-                    ? "Отметьте один или несколько блоков. Готовые геопривязанные результаты пакетный запуск пропустит после проверки QA."
-                    : $"Отмечено блоков: {selected}. Одиночный запуск доступен при одной отметке; пакетный — при любой.";
+                    ? "Отметьте от 1 до всех блоков. Запуск пойдёт последовательно; готовые результаты будут пропущены только после Resume Guard."
+                    : $"Отмечено блоков: {selected} из {_resumeQueue.Blocks.Count}. Обработка будет строго последовательной.";
         }
 
         private void BtnSelectAllResumeBlocks_Click(object sender, RoutedEventArgs e)
@@ -605,9 +602,10 @@ namespace ExpertNormCAD
 
             var selected = _resumeQueue.Blocks.Where(x => x.Selected).ToArray();
             if (selected.Length == 0) return;
-            string summary = $"Будет обработано последовательно: {selected.Length} блок(ов). " +
-                "Блоки с подтверждённым scene_dense_georef.ply будут пропущены. " +
-                "Блоки с уже готовым dense PLY без подтверждённой геопривязки будут остановлены для review. " +
+            string summary = $"Будет обработано последовательно: {selected.Length} блок(ов), строго по одному. " +
+                "Готовые геопривязанные облака с пройденным QA будут пропущены. " +
+                "Повреждённые или непроверенные результаты будут отправлены на review без перезаписи. " +
+                "Ошибка отдельного блока попадёт в отчёт, после чего очередь продолжится. " +
                 "Исходные базы и фотографии не изменяются. Продолжить?";
             if (MessageBox.Show(this, summary, "Подтверждение пакетной обработки",
                     MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
@@ -615,8 +613,7 @@ namespace ExpertNormCAD
 
             _isAnalyzing = true;
             BtnInspectResumeBlocks.IsEnabled = false;
-            BtnRunSelectedResumeBlock.IsEnabled = false;
-            BtnRunSelectedResumeBlocks.IsEnabled = false;
+                        BtnRunSelectedResumeBlocks.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
             try
             {
@@ -634,66 +631,17 @@ namespace ExpertNormCAD
                 int skipped = results.Count(x => x.Status == "SkippedReady");
                 int review = results.Count(x => x.Status == "NeedsReview");
                 int failed = results.Count(x => x.Status == "Failed");
+                string reportPath = results.FirstOrDefault()?.ReportPath ?? string.Empty;
                 TxtResumeStatus.Text = $"Пакет завершён: готово {completed}, пропущено {skipped}, review {review}, ошибок {failed}.";
-                TxtInventory.AppendText("HCE600 SELECTED-BLOCK BATCH SUMMARY" + Environment.NewLine);
+                TxtInventory.AppendText("HCE600 SELECTED-BLOCK BATCH SUMMARY" + Environment.NewLine +
+                    (string.IsNullOrWhiteSpace(reportPath) ? string.Empty : "JSON report: " + reportPath + Environment.NewLine));
                 foreach (var item in results)
-                    TxtInventory.AppendText($"{item.BlockKey}: {item.Status} — {item.Message}" + Environment.NewLine);
+                    TxtInventory.AppendText($"{item.BlockKey}: {item.Status switch { "SkippedReady" => "Готов (пропущен)", "Completed" => "Готов", "NeedsReview" => "Требуется проверка", "Failed" => "Ошибка", "Cancelled" => "Отменён", _ => item.Status }} — {item.Message}" + Environment.NewLine);
                 TxtInventory.ScrollToEnd();
             }
             catch (Exception ex)
             {
                 TxtResumeStatus.Text = "Пакетный запуск остановлен: " + ex.Message;
-                TxtInventory.AppendText(ex + Environment.NewLine);
-            }
-            finally
-            {
-                _isAnalyzing = false;
-                BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
-                BtnChooseFolder.IsEnabled = true;
-                UpdateResumeBlockSelection();
-            }
-        }
-
-        private async void BtnRunSelectedResumeBlock_Click(object sender, RoutedEventArgs e)
-        {
-            if (_isAnalyzing || _resumeInspection == null || _resumeQueue == null ||
-                string.IsNullOrWhiteSpace(_resumeOutputRoot))
-                return;
-            var selected = _resumeQueue.Blocks.Where(x => x.Selected).ToArray();
-            if (selected.Length != 1)
-            {
-                TxtResumeStatus.Text = "Запуск запрещён: необходимо отметить ровно один блок.";
-                UpdateResumeBlockSelection();
-                return;
-            }
-
-            _isAnalyzing = true;
-            BtnInspectResumeBlocks.IsEnabled = false;
-            BtnRunSelectedResumeBlock.IsEnabled = false;
-            BtnChooseFolder.IsEnabled = false;
-            TxtResumeStatus.Text = "Запускаю только выбранный блок в новом изолированном workspace…";
-            try
-            {
-                var progress = new Progress<string>(message =>
-                {
-                    TxtResumeStatus.Text = message;
-                    TxtInventory.AppendText(message + Environment.NewLine);
-                    TxtInventory.ScrollToEnd();
-                });
-                int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
-                var result = await Task.Run(() => Hce600SelectedBlockRunner.RunAsync(
-                    _resumeInspection, _resumeQueue, selected[0].Key, _resumeOutputRoot,
-                    threads, CancellationToken.None, progress));
-                TxtResumeStatus.Text = $"Блок обработан: {result.ImageCount} кадров. {result.Message}";
-                TxtInventory.AppendText("SELECTED BLOCK FINISHED — CHECK GEOREFERENCING QA" + Environment.NewLine +
-                    $"Workspace: {result.Workspace}" + Environment.NewLine +
-                    $"Isolated DB: {result.IsolatedDatabase}" + Environment.NewLine +
-                    $"Dense PLY: {result.DensePly}" + Environment.NewLine +
-                    $"Result QA: {result.Message}" + Environment.NewLine);
-            }
-            catch (Exception ex)
-            {
-                TxtResumeStatus.Text = "Запуск выбранного блока завершился ошибкой: " + ex.Message;
                 TxtInventory.AppendText(ex + Environment.NewLine);
             }
             finally
@@ -722,8 +670,7 @@ namespace ExpertNormCAD
             _resumeOutputRoot = null;
             LstResumeBlocks.ItemsSource = null;
             BtnInspectResumeBlocks.IsEnabled = true;
-            BtnRunSelectedResumeBlock.IsEnabled = false;
-            BtnRunSelectedResumeBlocks.IsEnabled = false;
+                        BtnRunSelectedResumeBlocks.IsEnabled = false;
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             BtnRunHce600.IsEnabled = BtnAnalyze.IsEnabled;
