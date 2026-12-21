@@ -8084,3 +8084,6 @@ CI/package request — HCE600 georeference-only recovery, source-image fingerpri
 - После исправления regression assertion HCE600 regression suite и raster guide preservation regression прошли в CI run 50852250429; сборка приложения также успешна.
 - Этот прогон был validation-only, поэтому publish/package steps были намеренно пропущены. Финальный пакет создаётся отдельным package-trigger commit после зелёной проверки.
 - Реальную ночную очередь не запускать автоматически. После установки нового ZIP сначала выполнить read-only preflight, проверить список и QA статусы, затем отдельно согласовать пакетный запуск.
+
+
+Georeference-only safety gate уточнён: HCE600_SPARSE_MODEL_QA.json должен иметь accepted=true и соответствовать числу входных/зарегистрированных кадров, reprojection gates и текущему выбранному COLMAP binary sparse model; registered names из images.txt сверяются с virtual names/уникальными basename выбранного блока. Только после этого разрешается E/N/H преобразование готового dense PLY.
