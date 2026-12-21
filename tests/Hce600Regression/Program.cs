@@ -184,21 +184,62 @@ static void TestHce600GroundPointDiscovery(string root)
     string task = Path.Combine(root, "ground-point-discovery");
     Directory.CreateDirectory(task);
     File.WriteAllText(Path.Combine(task, "survey_points.csv"),
-        "PointID,Easting,Northing,Elevation,Code\n" +
-        "G-01,140001.25,357001.50,82.375,GROUND\n" +
-        "C-01,140002.25,357002.50,82.475,CHECK\n" +
-        "U-01,140003.25,357003.50,82.575,OTHER\n");
+        "PointID,Easting,Northing,Elevation,Code,HRMS_m,VRMS_cm\n" +
+        "G-01,140001.25,357001.50,82.375,GROUND,0.05,9.9\n" +
+        "G-02,140002.25,357002.50,82.475,GROUND,0.08,5.0\n" +
+        "G-03,140003.25,357003.50,82.575,GROUND,0.04,10.0\n" +
+        "C-01,140004.25,357004.50,82.675,CHECK,0.02,2.0\n" +
+        "U-01,140005.25,357005.50,82.775,OTHER,0.02,2.0\n");
     File.WriteAllText(Path.Combine(task, "posFile_NE.txt"),
         "ImgName,Easting,Northing,Elevation\nframe.jpg,140000,357000,82\n");
+
     var result = Hce600GroundPointDiscovery.Scan(task);
     Require(result.Files.Count == 1, "Only a candidate survey-point sidecar should be discovered; image pose sidecars must be excluded.");
-    var points = result.Files[0];
-    Require(points.PointCount == 3 && points.GroundLabelCount == 1 &&
-            points.CheckPointLabelCount == 1 && points.UnknownLabelCount == 1,
+    var file = result.Files[0];
+    Require(file.PointCount == 5 && file.GroundLabelCount == 3 &&
+            file.CheckPointLabelCount == 1 && file.UnknownLabelCount == 1,
         "Ground/check/unknown point labels were not counted correctly.");
-    Require(points.Status == "DISCOVERED_NOT_YET_USABLE" &&
-            points.Note.Contains("CRS", StringComparison.OrdinalIgnoreCase),
-        "Discovered points must remain gated until local CRS and vertical datum are verified.");
+    Require(file.Status == "READY_STRUCTURED_POINTS" && file.AcceptedGroundPointCount == 1 &&
+            result.Status == "READY_STRUCTURED_POINTS" && result.GroundPoints.Count == 1,
+        "Only explicitly classified ground points passing both accuracy thresholds should become structured anchors.");
+
+    var point = result.GroundPoints.Single();
+    Require(point.Id == "G-01" && Math.Abs(point.Easting - 140001.25) < 1e-9 &&
+            Math.Abs(point.Northing - 357001.50) < 1e-9 &&
+            Math.Abs(point.GroundElevation - 82.375) < 1e-9,
+        "Structured ground point coordinates and elevation must be copied unchanged.");
+    Require(Math.Abs(point.HrmsMeters - 0.05) < 1e-12 &&
+            Math.Abs(point.VrmsMeters - 0.099) < 1e-12,
+        "Accuracy values with explicit metre/centimetre units were not normalized to metres.");
+    Require(point.HeightIsGroundElevation && !point.PoleHeightCorrectionApplied,
+        "Ground elevation must be passed through without subtracting pole height.");
+    Require(point.CoordinateReferenceStatus == "UNVERIFIED" &&
+            file.Note.Contains("CRS", StringComparison.OrdinalIgnoreCase),
+        "Structured coordinates must retain an explicit CRS/datum verification gate.");
+
+    var tighter = Hce600GroundPointDiscovery.Scan(task,
+        new GroundPointDiscoverySettings { MaximumHrmsMeters = 0.04 });
+    Require(tighter.GroundPoints.Count == 0,
+        "The configurable HRMS threshold must be applied strictly.");
+
+    string unknownUnits = Path.Combine(root, "ground-point-unknown-units");
+    Directory.CreateDirectory(unknownUnits);
+    File.WriteAllText(Path.Combine(unknownUnits, "ground_points.csv"),
+        "PointID,Easting,Northing,Elevation,Code,HRMS,VRMS\n" +
+        "G-01,1,2,3,GROUND,0.02,0.03\n");
+    var unknown = Hce600GroundPointDiscovery.Scan(unknownUnits);
+    Require(unknown.GroundPoints.Count == 0 &&
+            unknown.Files.Single().Status == "UNKNOWN_ACCURACY_UNITS",
+        "Unknown HRMS/VRMS units must fail closed instead of being guessed.");
+
+    string cameraOnly = Path.Combine(root, "camera-only-no-ground-points");
+    Directory.CreateDirectory(cameraOnly);
+    File.WriteAllText(Path.Combine(cameraOnly, "posFile_NE.txt"),
+        "ImgName,Easting,Northing,Elevation\nframe.jpg,140000,357000,82\n");
+    var noPoints = Hce600GroundPointDiscovery.Scan(cameraOnly);
+    Require(noPoints.GroundPoints.Count == 0 && noPoints.CanContinueWithoutGroundPoints &&
+            noPoints.Status == "NO_GROUND_POINTS_OPTIONAL",
+        "A camera-only survey without ground points must remain a valid optional-input scenario.");
 }
 
 
