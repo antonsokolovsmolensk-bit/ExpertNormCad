@@ -7987,3 +7987,16 @@ CI/package request — COLMAP 4.1.1 isolated frame/rig correction and ground Map
 Промежуточный CI #2563 выявил ещё одну ошибку компиляции в пустом состоянии PLY viewer: был потерян Y-координат вызова SkiaSharp DrawText. Исправлено; тестовая камера в SQL fixture также приведена к корректной SIMPLE_PINHOLE модели с 3 параметрами. Повторить полный build/regression/package на текущем HEAD.
 
 Финальная проверка калибровки: Mapper теперь сравнивает каждый численный параметр DB camera с `camera.txt`, а не только model/dimensions/blob length/prior flag. QA JSON сохраняет сами значения параметров; malformed BLOB отклоняется. Regression test проверяет как точное совпадение OPENCV intrinsics, так и отказ при изменённом focal value. После этого изменения запрошен новый полный CI/package.
+
+
+### OpenMVS PLY vertex list-property compatibility — 22.12.2026
+
+Реальный контрольный блок ImageTask\Задача16\block_0002 (43 кадра) завершил COLMAP и OpenMVS CPU PatchMatch; scene_dense.ply содержит 452 043 вершины (около 33,1 МБ). При чтении и геопривязке оба PLY-пути падали на property list внутри element vertex, используемом OpenMVS для per-vertex visibility/camera metadata.
+
+Исправления:
+- Core/PlyPointCloudReader.cs теперь разбирает scalar и list properties в исходном порядке для ASCII и binary little-endian. Списки пропускаются по объявленному integer count type; count проверяется на неотрицательность, целочисленность и разумный предел. XYZ и RGB ищутся только среди scalar properties, независимо от позиции полей.
+- Core/Hce600ColmapGeoreference.cs теперь сохраняет variable-length list properties при преобразовании PLY: меняются только XYZ и доступные float/double normal XYZ; count и payload списков копируются без изменений. Остальные vertex properties и последующие элементы сохраняются.
+- Добавлен публичный TransformPlyCoordinates как тестируемый координатный rewrite API; он использует тот же production writer, что и E/N/H pipeline.
+- Регрессии проверяют ASCII list до XYZ и после RGB, binary list между скалярными полями, чтение XYZ/RGB и binary rewrite: XYZ изменяются, list count и payload visibility сохраняются byte-for-byte. Усечённые бинарные записи по-прежнему отклоняются.
+
+Приёмка после установки ZIP: открыть исходный scene_dense.ply в кнопке «Просмотреть 3D-облако PLY…», затем выполнить геопривязку E/N/H на завершённом блоке и открыть полученный PLY. Синтетические регрессии не заменяют эту проверку на реальном OpenMVS файле. Исходный dense PLY и ночные task/common DB не переписываются.
