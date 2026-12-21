@@ -125,9 +125,10 @@ static void TestHce600ResumeArtifactRecovery(string root)
     {
         status = "PARTIAL", discoveredTaskCount = 1, commonDatabase = commonDb,
         // The production QA writer may persist artifact paths relative to _IMAGE_TASK_GRAPH.
-        candidatePairsFile = Path.GetFileName(candidatesPath),
+        candidatePairsFile = "pairs.txt",
         verifiedEdgesFile = edgesPath, componentsFile = componentsPath
     }));
+    File.WriteAllText(Path.Combine(graph, "pairs.txt"), "legacy candidate pairs\\n");
     File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\\n");
     File.WriteAllText(componentsPath, "Task,Component\\n");
     File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\\n");
