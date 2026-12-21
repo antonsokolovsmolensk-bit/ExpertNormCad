@@ -548,7 +548,10 @@ public static class Hce600SelectedBlockRunner
         string imagesTxt = Path.Combine(workspace, "sparse_txt", "images.txt");
         if (!File.Exists(imagesTxt))
             throw new FileNotFoundException("COLMAP sparse_txt/images.txt is required; georeference-only mode will not rerun COLMAP.", imagesTxt);
-        ValidateSparseImageList(imagesTxt, task, block);
+        SparseModelQa sparseQa = ValidateSparseModelQa(workspace, block.ImagePaths.Count);
+        int registeredImageCount = ValidateSparseImageList(imagesTxt, task, block);
+        if (registeredImageCount != sparseQa.RegisteredImages)
+            throw new InvalidDataException($"Sparse QA records {sparseQa.RegisteredImages} registered images but images.txt contains {registeredImageCount}.");
         string outputPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
         if (File.Exists(outputPly))
             throw new IOException("scene_dense_georef.ply already exists without a matching accepted manifest; preserve it for review.");
@@ -847,7 +850,35 @@ ORDER BY c.camera_id;";
             throw new IOException("Copied image SHA-256 verification failed: " + source);
     }
 
-    private static void ValidateSparseImageList(
+    private sealed record SparseModelQa(int InputImages, int RegisteredImages,
+        int MinimumRegisteredImages, double MeanReprojectionError, double P95ReprojectionError);
+
+    private static SparseModelQa ValidateSparseModelQa(string workspace, int expectedInputImages)
+    {
+        string path = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
+        if (!File.Exists(path))
+            throw new FileNotFoundException("HCE600_SPARSE_MODEL_QA.json is required for georeference-only recovery.", path);
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+        JsonElement json = document.RootElement;
+        bool accepted = json.TryGetProperty("accepted", out var acceptedElement) &&
+            acceptedElement.ValueKind == JsonValueKind.True;
+        int inputImages = json.TryGetProperty("inputImages", out var inputElement) ? inputElement.GetInt32() : 0;
+        int registeredImages = json.TryGetProperty("registeredImages", out var registeredElement) ? registeredElement.GetInt32() : 0;
+        int minimumRegistered = json.TryGetProperty("minimumRegisteredImages", out var minimumElement) ? minimumElement.GetInt32() : 0;
+        double mean = json.TryGetProperty("meanReprojectionErrorPixels", out var meanElement) ? meanElement.GetDouble() : double.NaN;
+        double p95 = json.TryGetProperty("p95ReprojectionErrorPixels", out var p95Element) ? p95Element.GetDouble() : double.NaN;
+        string selectedModel = json.TryGetProperty("selectedModel", out var modelElement) &&
+            modelElement.ValueKind == JsonValueKind.String ? modelElement.GetString() ?? string.Empty : string.Empty;
+        int required = Math.Max(15, (int)Math.Ceiling(expectedInputImages * 0.75));
+        if (!accepted || inputImages != expectedInputImages || registeredImages < required ||
+            minimumRegistered < required || registeredImages < minimumRegistered ||
+            !double.IsFinite(mean) || mean > 2.0 || !double.IsFinite(p95) || p95 > 4.0 ||
+            string.IsNullOrWhiteSpace(selectedModel))
+            throw new InvalidDataException("Existing sparse model QA is missing, rejected, stale, or below the 75%/reprojection gates; georeference-only mode will not use it.");
+        return new SparseModelQa(inputImages, registeredImages, minimumRegistered, mean, p95);
+    }
+
+    private static int ValidateSparseImageList(
         string imagesTxtPath,
         Hce600ResumeArtifactRecovery.RecoveredTask task,
         Hce600QueueBlockState block)
@@ -871,7 +902,7 @@ ORDER BY c.camera_id;";
         }
 
         var registered = ReadColmapRegisteredImageNames(imagesTxtPath);
-        int required = Math.Max(6, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
+        int required = Math.Max(15, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
         if (registered.Count < required || registered.Count > block.ImagePaths.Count)
             throw new InvalidDataException($"Existing sparse model registers {registered.Count}/{block.ImagePaths.Count} images; georeference-only mode requires at least {required} and will not use a stale/incomplete model.");
         var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -885,6 +916,7 @@ ORDER BY c.camera_id;";
             if (!basenameCounts.TryGetValue(basename, out int count) || count != 1)
                 throw new InvalidDataException("COLMAP registered image does not map unambiguously to the selected block: " + rawName);
         }
+        return registered.Count;
     }
 
     private static List<string> ReadColmapRegisteredImageNames(string imagesTxtPath)
