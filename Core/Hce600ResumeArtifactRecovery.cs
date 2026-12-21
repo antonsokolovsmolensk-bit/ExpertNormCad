@@ -105,7 +105,9 @@ public static class Hce600ResumeArtifactRecovery
         string graphQaPath = Path.Combine(root, "HCE600_INTER_TASK_GRAPH_QA.json");
         string edgesPath = Path.Combine(root, "HCE600_INTER_TASK_VERIFIED_EDGES.csv");
         string componentsPath = Path.Combine(root, "HCE600_INTER_TASK_COMPONENTS.csv");
-        if (!File.Exists(graphQaPath) || !File.Exists(edgesPath) || !File.Exists(componentsPath))
+        string candidatesPath = Path.Combine(root, "HCE600_INTER_TASK_CANDIDATE_PAIRS.csv");
+        if (!File.Exists(graphQaPath) || !File.Exists(edgesPath) ||
+            !File.Exists(componentsPath) || !File.Exists(candidatesPath))
             throw new FileNotFoundException("Verified inter-task graph artifacts are incomplete; recovery is unsafe.");
         using (JsonDocument graphQa = JsonDocument.Parse(File.ReadAllText(graphQaPath)))
         {
@@ -117,6 +119,10 @@ public static class Hce600ResumeArtifactRecovery
             int expected = recovered.Count(x => !x.IsMedia);
             if (discovered != expected)
                 throw new InvalidDataException("Inter-task graph QA task count does not match recovered task manifests.");
+            VerifyRecordedPath(qa, "commonDatabase", commonDatabase);
+            VerifyRecordedPath(qa, "candidatePairsFile", candidatesPath);
+            VerifyRecordedPath(qa, "verifiedEdgesFile", edgesPath);
+            VerifyRecordedPath(qa, "componentsFile", componentsPath);
         }
 
         return new InspectionResult(recovered, recovered.Sum(x => x.ImagePaths.Count), commonDatabase);
@@ -168,6 +174,13 @@ public static class Hce600ResumeArtifactRecovery
             throw new InvalidDataException("No ImageTask blocks with at least three verified images can be reconstructed.");
         state.UpdatedUtc = DateTime.UtcNow;
         return state;
+    }
+
+    private static void VerifyRecordedPath(JsonElement json, string property, string expectedPath)
+    {
+        string recorded = RequiredString(json, property);
+        if (!Path.GetFullPath(recorded).Equals(Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Inter-task graph QA path mismatch: " + property + ".");
     }
 
     private static string RequiredString(JsonElement json, string property)
