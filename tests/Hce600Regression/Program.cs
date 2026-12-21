@@ -48,6 +48,7 @@ try
     TestGroundOpenMvsNestedUndistortedImages(root);
     TestGroundOpenMvsCpuArguments();
     TestHce600SelectedBlockRunnerArguments();
+    TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
     TestHce600StereoIntersection(root);
@@ -57,6 +58,24 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void TestHce600StitchOutputRootResolution(string root)
+{
+    string source = Path.Combine(root, "source-export");
+    string results = Path.Combine(root, "source-export_ExpertNormCAD_Results");
+    string stitch = Path.Combine(results, "HCE600_Stitch_Current");
+    string graph = Path.Combine(stitch, "_IMAGE_TASK_GRAPH");
+    Directory.CreateDirectory(graph);
+
+    Require(Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(stitch) == Path.GetFullPath(stitch),
+        "Output-root resolver must accept HCE600_Stitch_Current directly.");
+    Require(Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(results) == Path.GetFullPath(stitch),
+        "Output-root resolver must accept the parent results folder.");
+    Require(Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(source) == Path.GetFullPath(stitch),
+        "Output-root resolver must preserve legacy source-export folder selection.");
+    Require(Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(graph) == Path.GetFullPath(stitch),
+        "Output-root resolver must accept the graph folder directly.");
 }
 
 static void TestHce600ResumeArtifactRecovery(string root)
