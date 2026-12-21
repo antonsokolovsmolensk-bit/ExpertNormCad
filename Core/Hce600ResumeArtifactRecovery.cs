@@ -102,6 +102,23 @@ public static class Hce600ResumeArtifactRecovery
         if (!allVirtualNames.IsSubsetOf(new HashSet<string>(commonNames, StringComparer.Ordinal)))
             throw new InvalidDataException("Merged database is missing one or more task images.");
 
+        string graphQaPath = Path.Combine(root, "HCE600_INTER_TASK_GRAPH_QA.json");
+        string edgesPath = Path.Combine(root, "HCE600_INTER_TASK_VERIFIED_EDGES.csv");
+        string componentsPath = Path.Combine(root, "HCE600_INTER_TASK_COMPONENTS.csv");
+        if (!File.Exists(graphQaPath) || !File.Exists(edgesPath) || !File.Exists(componentsPath))
+            throw new FileNotFoundException("Verified inter-task graph artifacts are incomplete; recovery is unsafe.");
+        using (JsonDocument graphQa = JsonDocument.Parse(File.ReadAllText(graphQaPath)))
+        {
+            JsonElement qa = graphQa.RootElement;
+            string status = RequiredString(qa, "status");
+            if (status != "CONNECTED" && status != "PARTIAL" && status != "DISCONNECTED")
+                throw new InvalidDataException("Inter-task graph QA has an unknown status.");
+            int discovered = qa.GetProperty("discoveredTaskCount").GetInt32();
+            int expected = recovered.Count(x => !x.IsMedia);
+            if (discovered != expected)
+                throw new InvalidDataException("Inter-task graph QA task count does not match recovered task manifests.");
+        }
+
         return new InspectionResult(recovered, recovered.Sum(x => x.ImagePaths.Count), commonDatabase);
     }
 
