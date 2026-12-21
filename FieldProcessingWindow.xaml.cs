@@ -623,7 +623,7 @@ namespace ExpertNormCAD
             BtnChooseFolder.IsEnabled = false;
             try
             {
-                var progress = new Progress<string>(message =>
+                IProgress<string> progress = new Progress<string>(message =>
                 {
                     TxtResumeStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
