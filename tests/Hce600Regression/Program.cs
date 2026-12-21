@@ -93,6 +93,30 @@ static void TestPlyPointCloudReader(string root)
     Require(Math.Abs(binary.MinX - 10) < 1e-6 && Math.Abs(binary.MaxY - 50) < 1e-6,
         "PLY binary reader must calculate coordinate bounds.");
 
+    string asciiListPath = Path.Combine(root, "viewer-ascii-list.ply");
+    File.WriteAllText(asciiListPath,
+        "ply\nformat ascii 1.0\nelement vertex 2\nproperty list uchar int camera_ids\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nproperty list uchar float confidence\nend_header\n" +
+        "2 4 9 1 2 3 255 0 0 2 0.25 0.75\n1 7 4 5 6 0 255 0 1 0.5\n",
+        System.Text.Encoding.ASCII);
+    var asciiList = PlyPointCloudReader.Load(asciiListPath);
+    Require(asciiList.VertexCount == 2 && asciiList.HasColor &&
+            Math.Abs(asciiList.MinX - 1) < 1e-9 && Math.Abs(asciiList.MaxZ - 6) < 1e-9,
+        "PLY ASCII reader must skip variable-length vertex lists before and after XYZ/RGB.");
+
+    string binaryListPath = Path.Combine(root, "viewer-binary-list.ply");
+    using (var stream = File.Create(binaryListPath))
+    using (var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, leaveOpen: false))
+    {
+        writer.Write(System.Text.Encoding.ASCII.GetBytes(
+            "ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty float x\nproperty list uchar int visibility\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"));
+        writer.Write(1f); writer.Write((byte)2); writer.Write(101); writer.Write(202); writer.Write(2f); writer.Write(3f); writer.Write((byte)10); writer.Write((byte)20); writer.Write((byte)30);
+        writer.Write(4f); writer.Write((byte)1); writer.Write(303); writer.Write(5f); writer.Write(6f); writer.Write((byte)40); writer.Write((byte)50); writer.Write((byte)60);
+    }
+    var binaryList = PlyPointCloudReader.Load(binaryListPath);
+    Require(binaryList.VertexCount == 2 && binaryList.HasColor &&
+            Math.Abs(binaryList.MinX - 1) < 1e-6 && Math.Abs(binaryList.MaxY - 5) < 1e-6,
+        "PLY binary reader must skip variable-length vertex visibility lists.");
+
     string truncatedPath = Path.Combine(root, "viewer-truncated.ply");
     File.WriteAllBytes(truncatedPath, System.Text.Encoding.ASCII.GetBytes(
         "ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n"));
