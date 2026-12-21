@@ -128,7 +128,7 @@ public static class Hce600SelectedBlockRunner
                 Result run = await RunCoreAsync(inspection, singleQueue, block.Key, root, threads,
                     cancellationToken, progress, colmap, openMvs, colmapRunner, openMvsRunner,
                     validateToolchain).ConfigureAwait(false);
-                var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key);
+                var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key, block.ImagePaths);
                 if (!verified.IsReady)
                 {
                     results.Add(new BatchItemResult(block.Key, "NeedsReview",
