@@ -154,14 +154,24 @@ static void TestHce600ResumeArtifactRecovery(string root)
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = @"
-CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE rigs(rig_id INTEGER PRIMARY KEY AUTOINCREMENT, ref_sensor_id INTEGER NOT NULL, ref_sensor_type INTEGER NOT NULL);
+CREATE TABLE rig_sensors(rig_id INTEGER NOT NULL, sensor_id INTEGER NOT NULL, sensor_type INTEGER NOT NULL, sensor_from_rig BLOB);
+CREATE TABLE cameras(camera_id INTEGER PRIMARY KEY AUTOINCREMENT, model INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, params BLOB, prior_focal_length INTEGER NOT NULL);
+CREATE TABLE frames(frame_id INTEGER PRIMARY KEY AUTOINCREMENT, rig_id INTEGER NOT NULL);
+CREATE TABLE frame_data(frame_id INTEGER NOT NULL, data_id INTEGER NOT NULL, sensor_id INTEGER NOT NULL, sensor_type INTEGER NOT NULL);
+CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL, camera_id INTEGER NOT NULL);
 CREATE TABLE keypoints(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
 CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
 CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
 CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB, config INTEGER NOT NULL, F BLOB, E BLOB, H BLOB, qvec BLOB, tvec BLOB);
 CREATE TABLE pose_priors(pose_prior_id INTEGER PRIMARY KEY NOT NULL,corr_data_id INTEGER NOT NULL,corr_sensor_id INTEGER NOT NULL,corr_sensor_type INTEGER NOT NULL,position BLOB,position_covariance BLOB,gravity BLOB,coordinate_system INTEGER NOT NULL);
 CREATE UNIQUE INDEX pose_prior_data_assignment ON pose_priors(corr_data_id,corr_sensor_id,corr_sensor_type);
-INSERT INTO images(image_id,name) VALUES(1,'task_01/frame%2001.jpg'),(2,'task_01/nested/frame_02.jpg'),(3,'task_01/frame_03.jpg'),(4,'task_01/frame_04.jpg');
+INSERT INTO rigs(rig_id,ref_sensor_id,ref_sensor_type) VALUES(1,1,0);
+INSERT INTO rig_sensors(rig_id,sensor_id,sensor_type,sensor_from_rig) VALUES(1,1,0,NULL);
+INSERT INTO cameras(camera_id,model,width,height,params,prior_focal_length) VALUES(1,1,1600,1200,zeroblob(24),1);
+INSERT INTO frames(frame_id,rig_id) VALUES(1,1),(2,1),(3,1),(4,1);
+INSERT INTO frame_data(frame_id,data_id,sensor_id,sensor_type) VALUES(1,1,1,0),(2,2,1,0),(3,3,1,0),(4,4,1,0);
+INSERT INTO images(image_id,name,camera_id) VALUES(1,'task_01/frame%2001.jpg',1),(2,'task_01/nested/frame_02.jpg',1),(3,'task_01/frame_03.jpg',1),(4,'task_01/frame_04.jpg',1);
 INSERT INTO keypoints(image_id,rows,cols) VALUES(1,10,2),(2,10,2),(3,10,2),(4,10,2);
 INSERT INTO descriptors(image_id,rows,cols) VALUES(1,10,128),(2,10,128),(3,10,128),(4,10,128);
 INSERT INTO matches(pair_id,rows,cols) VALUES(2147483649,20,2);
@@ -360,6 +370,20 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         count.CommandText = "SELECT COUNT(*) FROM two_view_geometries;";
         Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 0,
             "The isolated block must clear pair_id-keyed two-view geometries.");
+        count.CommandText = "SELECT COUNT(*) FROM frames;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
+            "COLMAP 4.1.1 isolated DB must prune frames belonging only to removed images.");
+        count.CommandText = "SELECT COUNT(*) FROM frame_data WHERE sensor_type=0;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
+            "COLMAP 4.1.1 frame_data must retain exactly the selected camera-image links.");
+        count.CommandText = "SELECT COUNT(*) FROM rigs;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "A rig still referenced by selected frames must be retained.");
+        count.CommandText = "SELECT COUNT(*) FROM cameras WHERE prior_focal_length=1;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "Camera calibration and prior_focal_length must remain unchanged in the isolated clone.");
+        Require(File.Exists(Path.Combine(Path.GetDirectoryName(createdDb)!, "HCE600_SELECTED_BLOCK_DATABASE_QA.json")),
+            "The isolated database must emit its COLMAP 4.1.1 schema/camera QA report.");
     }
     using (var original = new SqliteConnection(new SqliteConnectionStringBuilder
         { DataSource = Path.Combine(dbRoot, taskId + ".db"), Mode = SqliteOpenMode.ReadOnly }.ToString()))
@@ -980,12 +1004,26 @@ static void TestHce600SelectedBlockRunnerArguments()
         "Selected-block SfM must use COLMAP 4.1.1 FeatureMatching CPU options.");
     Require(!matcher.Any(x => x.Contains("SiftMatching", StringComparison.OrdinalIgnoreCase)),
         "Selected-block matching must not pass legacy SiftMatching options.");
-    var mapper = Hce600BlockStitchEngine.BuildMappingArguments("database.db", "images", "sparse", 4, false);
+    var mapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
+        "database.db", "images", "sparse", 4, calibratedCamera: true);
     Require(mapper[0] == "mapper" &&
         !mapper.Any(x => x.Contains("SiftMatching", StringComparison.OrdinalIgnoreCase) ||
                          x.Contains("FeatureMatching", StringComparison.OrdinalIgnoreCase) ||
                          x.Contains("pose_prior", StringComparison.OrdinalIgnoreCase)),
         "Selected-block Mapper must use standard COLMAP 4.1.1 options without legacy matching or pose-prior flags.");
+    string Arg(string[] args, string name) => args[Array.IndexOf(args, name) + 1];
+    Require(Arg(mapper.ToArray(), "--Mapper.init_min_tri_angle") == "5.0" &&
+        Arg(mapper.ToArray(), "--Mapper.abs_pose_min_num_inliers") == "20" &&
+        Arg(mapper.ToArray(), "--Mapper.abs_pose_min_inlier_ratio") == "0.15" &&
+        Arg(mapper.ToArray(), "--Mapper.ba_refine_focal_length") == "0" &&
+        Arg(mapper.ToArray(), "--Mapper.ba_refine_extra_params") == "0",
+        "Ground profile must lower the initialization parallax gate and keep a verified camera calibration fixed.");
+    var uncalibratedMapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
+        "database.db", "images", "sparse", 4, calibratedCamera: false);
+    Require(Arg(uncalibratedMapper.ToArray(), "--Mapper.ba_refine_focal_length") == "1" &&
+        Arg(uncalibratedMapper.ToArray(), "--Mapper.ba_refine_extra_params") == "1" &&
+        Arg(uncalibratedMapper.ToArray(), "--Mapper.ba_refine_principal_point") == "0",
+        "Without a verified camera.txt calibration, Mapper must retain focal/distortion refinement but keep principal point fixed.");
     Require(!matcher.Contains("feature_extractor", StringComparer.OrdinalIgnoreCase),
         "Selected-block SfM must not repeat Feature Extraction.");
     Require(!matcher.Any(x => x.Contains("cuda", StringComparison.OrdinalIgnoreCase)),
