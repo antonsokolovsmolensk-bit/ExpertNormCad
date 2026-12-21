@@ -112,8 +112,20 @@ static void TestHce600ResumeArtifactRecovery(string root)
             { DataSource = database, Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL); " +
-            "INSERT INTO images(image_id,name) VALUES(1,'task_01/frame%2001.jpg'),(2,'task_01/nested/frame_02.jpg'),(3,'task_01/frame_03.jpg'),(4,'task_01/frame_04.jpg');";
+        command.CommandText = @"
+CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE keypoints(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
+CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
+CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB);
+CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB, config INTEGER NOT NULL, F BLOB, E BLOB, H BLOB, qvec BLOB, tvec BLOB);
+CREATE TABLE pose_priors(pose_prior_id INTEGER PRIMARY KEY NOT NULL,corr_data_id INTEGER NOT NULL,corr_sensor_id INTEGER NOT NULL,corr_sensor_type INTEGER NOT NULL,position BLOB,position_covariance BLOB,gravity BLOB,coordinate_system INTEGER NOT NULL);
+CREATE UNIQUE INDEX pose_prior_data_assignment ON pose_priors(corr_data_id,corr_sensor_id,corr_sensor_type);
+INSERT INTO images(image_id,name) VALUES(1,'task_01/frame%2001.jpg'),(2,'task_01/nested/frame_02.jpg'),(3,'task_01/frame_03.jpg'),(4,'task_01/frame_04.jpg');
+INSERT INTO keypoints(image_id,rows,cols) VALUES(1,10,2),(2,10,2),(3,10,2),(4,10,2);
+INSERT INTO descriptors(image_id,rows,cols) VALUES(1,10,128),(2,10,128),(3,10,128),(4,10,128);
+INSERT INTO matches(pair_id,rows,cols) VALUES(2147483649,20,2);
+INSERT INTO two_view_geometries(pair_id,rows,cols,config) VALUES(2147483649,7,2,2);
+INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_type,coordinate_system) VALUES(1,1,1,1,0);";
         command.ExecuteNonQuery();
     }
 
@@ -258,6 +270,21 @@ static void TestHce600ResumeArtifactRecovery(string root)
         count.CommandText = "SELECT COUNT(*) FROM images;";
         Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
             "The isolated block database must contain only the selected images.");
+        count.CommandText = "SELECT COUNT(*) FROM keypoints;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
+            "The isolated block must retain selected-image keypoints.");
+        count.CommandText = "SELECT COUNT(*) FROM descriptors;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
+            "The isolated block must retain selected-image descriptors.");
+        count.CommandText = "SELECT COUNT(*) FROM pose_priors;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 0,
+            "The standard-mapper isolated block must clear COLMAP 4.1.1 pose_priors without image_id filtering.");
+        count.CommandText = "SELECT COUNT(*) FROM matches;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 0,
+            "The isolated block must clear pair_id-keyed matches.");
+        count.CommandText = "SELECT COUNT(*) FROM two_view_geometries;";
+        Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 0,
+            "The isolated block must clear pair_id-keyed two-view geometries.");
     }
     using (var original = new SqliteConnection(new SqliteConnectionStringBuilder
         { DataSource = Path.Combine(dbRoot, taskId + ".db"), Mode = SqliteOpenMode.ReadOnly }.ToString()))
