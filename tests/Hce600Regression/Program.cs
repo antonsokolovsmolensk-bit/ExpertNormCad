@@ -419,6 +419,15 @@ static void TestPlyPointCloudReader(string root)
     Require(streamedBinaryCount == 2 && streamedBinary.Count == 2 &&
             streamedBinary[0].R == 10 && streamedBinary[1].B == 60,
         "Streaming PLY reader must return every binary vertex and skip list properties.");
+    var streamedAscii = new List<PlyPointCloudReader.Vertex>();
+    long streamedAsciiCount = PlyPointCloudReader.ReadVertices(asciiListPath, streamedAscii.Add);
+    Require(streamedAsciiCount == 2 && streamedAscii.Count == 2 && streamedAscii[1].G == 255,
+        "Streaming PLY reader must return every ASCII vertex and skip list properties.");
+    var streamedBinary = new List<PlyPointCloudReader.Vertex>();
+    long streamedBinaryCount = PlyPointCloudReader.ReadVertices(binaryListPath, streamedBinary.Add);
+    Require(streamedBinaryCount == 2 && streamedBinary.Count == 2 &&
+            streamedBinary[0].R == 10 && streamedBinary[1].B == 60,
+        "Streaming PLY reader must return every binary vertex and skip list properties.");
 
     string transformedListPath = Path.Combine(root, "viewer-binary-list-transformed.ply");
     Hce600ColmapGeoreference.TransformPlyCoordinates(
