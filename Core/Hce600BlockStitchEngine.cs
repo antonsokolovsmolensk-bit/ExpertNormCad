@@ -135,6 +135,8 @@ namespace ExpertNormCAD.Core
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
             var interTaskGraphPositions = new List<Hce600TaskPairCandidateBuilder.ImagePosition>();
+            string queueManifestPath = Hce600ResumeQueueStore.GetDefaultPath(outputRoot);
+            var durableQueue = Hce600ResumeQueueStore.LoadOrCreate(queueManifestPath);
             int attempted = 0, completed = 0, resumed = 0, newlyCompleted = 0, failedBlocks = 0;
             bool stopRequested = false;
             foreach (var task in tasks)
@@ -186,6 +188,13 @@ namespace ExpertNormCAD.Core
                     attempted++;
                     SessionBlackBoxLogger.Log("HCE600 / блок", "Начата подготовка блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Попытка"] = attempted.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Кадров"] = images.Count.ToString(CultureInfo.InvariantCulture), ["Первый_индекс"] = start.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие"] = overlap.ToString(CultureInfo.InvariantCulture), ["Fingerprint"] = fingerprint });
                     string blockQaPath = Path.Combine(taskOut, $"block_{blockNo:D4}_QA.json");
+                    var durableBlock = Hce600ResumeQueueStore.Upsert(durableQueue,
+                        task.Name + "/" + $"block_{blockNo:D4}", task.Name, $"block_{blockNo:D4}", fingerprint);
+                    durableBlock.Status = Hce600QueueBlockStatus.Running;
+                    durableBlock.CurrentStage = Hce600ResumeStage.Inventory;
+                    durableBlock.LastAttemptUtc = DateTime.UtcNow;
+                    durableBlock.Error = null;
+                    Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                     try
                     {
                     WriteBlockQa(blockQaPath, "RUNNING", task.Name, blockNo, block, images.Count, fingerprint);
@@ -224,6 +233,11 @@ namespace ExpertNormCAD.Core
                                 resumedOpenMvs, resumedDense, token, report, progress);
                         }
                         CleanupCompletedBlockWorkspace(block);
+                        durableBlock.Status = Hce600QueueBlockStatus.Completed;
+                        durableBlock.CurrentStage = Hce600ResumeStage.DenseValidation;
+                        durableBlock.LastCompletedStage = Hce600ResumeStage.DenseValidation;
+                        durableBlock.Error = null;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                         completed++;
                         resumed++;
                         WriteBlockQa(blockQaPath, "COMPLETE", task.Name, blockNo, block, images.Count, fingerprint,
@@ -463,6 +477,11 @@ namespace ExpertNormCAD.Core
                             Version: 2, Fingerprint: fingerprint, BlockSize: blockSize, Overlap: overlap, MatcherOverlap: matcherOverlap, MaxFeatures: maxFeatures,
                             Threads: threads, ImageCount: images.Count, DensePlyPath: checkpointDensePath,
                             CompletedUtc: DateTime.UtcNow));
+                        durableBlock.Status = Hce600QueueBlockStatus.Completed;
+                        durableBlock.CurrentStage = Hce600ResumeStage.DenseValidation;
+                        durableBlock.LastCompletedStage = Hce600ResumeStage.DenseValidation;
+                        durableBlock.Error = null;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                         var resultInfo = new FileInfo(checkpointDensePath);
                         SessionBlackBoxLogger.Log("HCE600 / checkpoint", "Контрольная точка блока сохранена.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Checkpoint"] = checkpointPath, ["Результат"] = checkpointDensePath, ["Результат_байт"] = resultInfo.Exists ? resultInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Fingerprint"] = fingerprint });
                         if (plannedBlocks == 1)
@@ -499,9 +518,18 @@ namespace ExpertNormCAD.Core
                     }
                     if (start + blockSize >= task.Images.Count) break;
                     }
-                    catch (OperationCanceledException) { throw; }
+                    catch (OperationCanceledException)
+                    {
+                        durableBlock.Status = Hce600QueueBlockStatus.Interrupted;
+                        durableBlock.Error = "Операция отменена пользователем; сохранены последняя стадия и имеющиеся артефакты.";
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                        throw;
+                    }
                     catch (Exception blockEx)
                     {
+                        durableBlock.Status = Hce600QueueBlockStatus.Failed;
+                        durableBlock.Error = blockEx.ToString();
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                         failedBlocks++;
                         string failureMessage = blockEx.ToString();
                         report.Add($"  block_{blockNo:D4}: FAILED; очередь продолжится со следующим блоком. {blockEx.Message}");
