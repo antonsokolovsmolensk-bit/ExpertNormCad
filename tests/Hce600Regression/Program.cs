@@ -176,7 +176,7 @@ static void TestHce600GeoreferenceOnlyRecovery(string root)
     Directory.CreateDirectory(task);
     string dense = Path.Combine(openMvs, "scene_dense.ply");
     File.WriteAllText(dense,
-        "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n2 3 1\n");
+        "ply\ncomment completed OpenMVS dense fixture for georeference-only recovery\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n2 3 1\n");
     string imagesTxt = Path.Combine(sparseText, "images.txt");
     const double q = 0.7071067811865476;
     const double scale = 2.4;
