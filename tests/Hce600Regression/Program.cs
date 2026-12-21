@@ -223,7 +223,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(outputDirectory);
         string ply = Path.Combine(outputDirectory, "scene_dense.ply");
-        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n");
+        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\ncomment synthetic regression fixture padded beyond readiness threshold\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n");
         return new ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.Result(
             true, "fake CPU dense pass", Path.Combine(outputDirectory, "scene.mvs"), ply,
             1, false, Path.Combine(outputDirectory, "logs"), "test adapter");
