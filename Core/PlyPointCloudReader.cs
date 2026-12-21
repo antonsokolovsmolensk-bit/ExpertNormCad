@@ -238,7 +238,7 @@ public static class PlyPointCloudReader
     private static int FindProperty(IReadOnlyList<Property> properties, params string[] names)
     {
         for (int i = 0; i < properties.Count; i++)
-            if (names.Contains(properties[i].Name, StringComparer.OrdinalIgnoreCase)) return i;
+            if (!properties[i].IsList && names.Contains(properties[i].Name, StringComparer.OrdinalIgnoreCase)) return i;
         return -1;
     }
 
