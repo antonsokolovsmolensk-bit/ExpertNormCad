@@ -117,7 +117,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
         });
     string unverifiedDense = Path.Combine(reviewWorkspace, "openmvs", "scene_dense.ply");
     File.WriteAllText(unverifiedDense,
-        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+        "ply\ncomment fixture keeps the dense result above the minimum size guard\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
 
     var queue = new Hce600QueueState();
     queue.Blocks.Add(new Hce600QueueBlockState
