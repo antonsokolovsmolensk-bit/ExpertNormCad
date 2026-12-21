@@ -60,7 +60,7 @@ public static class Hce600ResumeArtifactRecovery
             "Проверены только существующие каталоги; данные проекта не изменялись.");
     }
 
-    public static InspectionResult Inspect(string graphRoot)
+    public static InspectionResult Inspect(string graphRoot, Action<string>? progress = null)
     {
         if (string.IsNullOrWhiteSpace(graphRoot))
             throw new ArgumentException("Graph root is required.", nameof(graphRoot));
@@ -76,8 +76,12 @@ public static class Hce600ResumeArtifactRecovery
 
         var recovered = new List<RecoveredTask>();
         var allVirtualNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        progress?.Invoke($"Найдено манифестов задач: {manifests.Length}. Начинаю проверку image lists и SQLite image records…");
+        int inspectedTasks = 0;
         foreach (string manifestPath in manifests)
         {
+            string manifestName = Path.GetFileName(manifestPath);
+            progress?.Invoke($"Задача {++inspectedTasks} из {manifests.Length}: манифест и список кадров — {manifestName}");
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(manifestPath));
             JsonElement json = document.RootElement;
             string taskName = RequiredString(json, "task");
@@ -109,7 +113,8 @@ public static class Hce600ResumeArtifactRecovery
             if (virtualNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != virtualNames.Length)
                 throw new InvalidDataException("Duplicate virtual image names in " + taskId + " image list.");
 
-            var dbNames = ReadDatabaseImageNames(taskDatabasePath);
+            progress?.Invoke($"Задача {inspectedTasks} из {manifests.Length}: читаю image records SQLite ({Path.GetFileName(taskDatabasePath)}); полная проверка страниц БД вынесена из быстрого preflight.");
+            var dbNames = ReadDatabaseImageNames(taskDatabasePath, progress, Path.GetFileName(taskDatabasePath));
             if (dbNames.Count != virtualNames.Length ||
                 !new HashSet<string>(dbNames, StringComparer.Ordinal).SetEquals(virtualNames))
                 throw new InvalidDataException("Task database images do not match the saved image list for " + taskId + ".");
@@ -139,7 +144,8 @@ public static class Hce600ResumeArtifactRecovery
         string commonDatabase = Path.Combine(root, "database.db");
         if (!File.Exists(commonDatabase))
             throw new FileNotFoundException("The merged COLMAP database is missing.", commonDatabase);
-        var commonNames = ReadDatabaseImageNames(commonDatabase);
+        progress?.Invoke("Общая database.db: сверяю image records с манифестами задач…");
+        var commonNames = ReadDatabaseImageNames(commonDatabase, progress, "database.db");
         if (!allVirtualNames.IsSubsetOf(new HashSet<string>(commonNames, StringComparer.Ordinal)))
             throw new InvalidDataException("Merged database is missing one or more task images.");
 
@@ -166,6 +172,7 @@ public static class Hce600ResumeArtifactRecovery
             VerifyRecordedPath(qa, "componentsFile", componentsPath, root);
         }
 
+        progress?.Invoke($"Read-only preflight завершён: задач {recovered.Count}, кадров {recovered.Sum(x => x.ImagePaths.Count)}. Полный SQLite quick_check не выполнялся.");
         return new InspectionResult(recovered, recovered.Sum(x => x.ImagePaths.Count), commonDatabase);
     }
 
@@ -561,22 +568,31 @@ ORDER BY c.camera_id;";
         return string.Join("/", parts.Select(Uri.UnescapeDataString));
     }
 
-    private static List<string> ReadDatabaseImageNames(string databasePath)
+    private static List<string> ReadDatabaseImageNames(
+        string databasePath, Action<string>? progress = null, string? displayName = null)
     {
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = Path.GetFullPath(databasePath),
             Mode = SqliteOpenMode.ReadOnly,
-            Cache = SqliteCacheMode.Private
+            Cache = SqliteCacheMode.Private,
+            Pooling = false,
+            DefaultTimeout = 5
         };
         using var connection = new SqliteConnection(builder.ToString());
         connection.Open();
-        using (var check = connection.CreateCommand())
+
+        // The interactive preflight must not run PRAGMA quick_check here: it scans every
+        // database page and was repeated for every task DB plus database.db. On large
+        // COLMAP databases this turns a lightweight inventory into minutes of disk I/O.
+        // Validate that the expected table exists, then perform the required indexed
+        // image-record comparison. A full integrity scan belongs in a separate,
+        // explicitly requested maintenance/diagnostic operation.
+        using (var schema = connection.CreateCommand())
         {
-            check.CommandText = "PRAGMA quick_check;";
-            string? result = check.ExecuteScalar()?.ToString();
-            if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("SQLite quick_check failed for " + databasePath + ": " + result);
+            schema.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='images' LIMIT 1;";
+            if (schema.ExecuteScalar() is null)
+                throw new InvalidDataException("SQLite images table is missing in " + databasePath);
         }
 
         var names = new List<string>();
@@ -589,7 +605,10 @@ ORDER BY c.camera_id;";
             if (string.IsNullOrWhiteSpace(name))
                 throw new InvalidDataException("Empty image name in " + databasePath);
             names.Add(name);
+            if (names.Count % 5000 == 0)
+                progress?.Invoke($"{displayName ?? Path.GetFileName(databasePath)}: прочитано image records {names.Count:N0}…");
         }
+        progress?.Invoke($"{displayName ?? Path.GetFileName(databasePath)}: image records проверены ({names.Count:N0}).");
         return names;
     }
 }
