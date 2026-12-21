@@ -287,8 +287,9 @@ namespace ExpertNormCAD.Core
                         {
                             string sparseBlocks = Path.Combine(taskOut, "sparse_blocks");
                             Directory.CreateDirectory(sparseBlocks);
+                            string retainedPrefix = $"block_{blockNo:D4}_{fingerprint[..8]}";
                             bool alreadyRetained = Directory.GetDirectories(sparseBlocks)
-                                .Any(d => GetSparseBlockKey(d) == blockNo.ToString("D4", CultureInfo.InvariantCulture) &&
+                                .Any(d => Path.GetFileName(d).StartsWith(retainedPrefix, StringComparison.OrdinalIgnoreCase) &&
                                     IsCompleteSparseModel(d));
                             if (!alreadyRetained)
                             {
