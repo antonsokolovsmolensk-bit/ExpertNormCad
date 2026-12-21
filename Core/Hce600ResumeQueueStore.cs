@@ -210,8 +210,7 @@ namespace ExpertNormCAD.Core
                     "Sparse model exists but undistorted workspace is missing; skip feature extraction, matching and mapper.",
                     root, null, validScene ? scene : null, sparse, null, 0);
 
-            if (Directory.Exists(Path.Combine(root, "database.db")) ||
-                Directory.Exists(Path.Combine(root, "_IMAGE_TASK_GRAPH")))
+            if (File.Exists(Path.Combine(root, "database.db")))
                 return new(Hce600ResumeDisposition.FullSfMRequired,
                     "Only database/graph metadata was found; no validated sparse model is available for this block.",
                     root, null, validScene ? scene : null, null, null, imageCount);
