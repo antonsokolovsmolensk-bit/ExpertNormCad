@@ -130,6 +130,46 @@ namespace ExpertNormCAD
             }
         }
 
+        // Test channel is checked independently from stable GitHub Releases.
+        // This startup path only notifies and can open Settings; installation stays behind
+        // the explicit action in the dedicated "Контрольные сборки" settings section.
+        private async Task CheckForControlBuildNotificationOnStartupAsync()
+        {
+            try
+            {
+                await Task.Delay(2600);
+                var result = await AppUpdaterEngine.GetLatestControlBuildAsync();
+                var build = result.Build;
+                if (build == null || build.BuildNumber <= 0) return;
+
+                int installedBuildNumber = AppUpdaterEngine.GetCurrentBuildNumber();
+                if (build.BuildNumber <= installedBuildNumber) return;
+
+                string notes = string.IsNullOrWhiteSpace(build.Notes)
+                    ? "Контрольная сборка прошла публикацию после успешного CI."
+                    : build.Notes;
+                if (notes.Length > 900) notes = notes.Substring(0, 900) + "…";
+
+                var answer = MessageBox.Show(
+                    $"Доступна новая контрольная сборка ExpertNormCAD.\\n\\n" +
+                    $"{build.Name}\\nТег: {build.Tag}\\nУстановленная сборка: {installedBuildNumber}\\n" +
+                    $"Новая сборка: {build.BuildNumber}\\n\\n{notes}\\n\\n" +
+                    "Это отдельный тестовый канал. Стабильная версия не изменяется. " +
+                    "Открыть настройки и перейти к блоку «Контрольные сборки»?",
+                    "Доступна контрольная сборка ExpertNormCAD",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (answer == MessageBoxResult.Yes)
+                    BtnAppSettings_Click(this, new RoutedEventArgs());
+            }
+            catch (Exception ex)
+            {
+                // A failed test-channel check must never interfere with the stable updater.
+                System.Diagnostics.Debug.WriteLine($"Проверка контрольных сборок: {ex.Message}");
+            }
+        }
+
         private static string GetBuildVersionDisplay()
         {
             var assembly = System.Reflection.Assembly.GetExecutingAssembly();
@@ -181,6 +221,8 @@ namespace ExpertNormCAD
                 // Автоматически проверяем официальный GitHub Release при запуске.
                 // Пользователь больше не должен вручную выбирать папку обновлений.
                 _ = CheckForGitHubUpdatesOnStartupAsync();
+                // Отдельная проверка control-* не вмешивается в стабильный канал.
+                _ = CheckForControlBuildNotificationOnStartupAsync();
             };
         }
 
