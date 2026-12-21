@@ -220,7 +220,6 @@ public static class Hce600UnifiedSceneAssembler
             {
                 spoolCreated = true;
                 using var writer = new BinaryWriter(spoolStream, Encoding.UTF8, leaveOpen: true);
-            {
                 for (int i = 0; i < inputs.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
