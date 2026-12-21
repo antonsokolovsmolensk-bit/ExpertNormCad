@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ExpertNormCAD.Engines;
@@ -14,8 +15,8 @@ using Microsoft.Data.Sqlite;
 namespace ExpertNormCAD.Core;
 
 /// <summary>
-/// Runs exactly one recovered HCE600 block from an immutable task database snapshot.
-/// This path deliberately does not call Hce600BlockStitchEngine.RunAsync/RunResumeAsync.
+/// Runs recovered HCE600 blocks sequentially from immutable task database snapshots.
+/// Each reconstruction invocation is isolated to one block and never calls the legacy batch pipeline.
 /// </summary>
 public static class Hce600SelectedBlockRunner
 {
@@ -27,7 +28,10 @@ public static class Hce600SelectedBlockRunner
         public string GeoreferenceManifest { get; init; } = string.Empty;
     }
 
-    public sealed record BatchItemResult(string BlockKey, string Status, string Message, Result? RunResult = null);
+    public sealed record BatchItemResult(string BlockKey, string Status, string Message, Result? RunResult = null)
+    {
+        public string ReportPath { get; init; } = string.Empty;
+    }
 
     public delegate Task ColmapStageRunner(string executable, IEnumerable<string> arguments,
         string workingDirectory, string logPath, CancellationToken token);
@@ -85,75 +89,141 @@ public static class Hce600SelectedBlockRunner
         if (selected.Select(x => x.Key).Distinct(StringComparer.Ordinal).Count() != selected.Length)
             throw new InvalidDataException("Пакетная очередь содержит повторяющиеся ключи блоков.");
 
+        Directory.CreateDirectory(root);
+        string reportPath = Path.Combine(root,
+            "HCE600_SELECTED_BLOCK_BATCH_REPORT_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".json");
         var results = new List<BatchItemResult>();
-        for (int index = 0; index < selected.Length; index++)
+        string reportWriteError = string.Empty;
+
+        void SaveReport(string currentBlock, int currentIndex)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var block = selected[index];
-            string workspace = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS",
-                SafeName(block.Key.Replace('/', '_'))));
-            string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
-            EnsureInside(workspace, runsRoot, "batch workspace");
-
-            if (Directory.Exists(workspace) &&
-                (File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
-            {
-                results.Add(new BatchItemResult(block.Key, "NeedsReview",
-                    "Workspace является reparse point; автоматический доступ запрещён."));
-                continue;
-            }
-
-            var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key);
-            if (existing.IsReady)
-            {
-                string message = $"Пропуск готового блока: {existing.VertexCount:N0} вершин; SHA-256 подтверждён.";
-                results.Add(new BatchItemResult(block.Key, "SkippedReady", message));
-                progress?.Report($"[{index + 1}/{selected.Length}] {block.Key}: {message}");
-                continue;
-            }
-
-            string densePath = Path.Combine(workspace, "openmvs", "scene_dense.ply");
-            if (File.Exists(densePath) && new FileInfo(densePath).Length >= 128)
-            {
-                string message = "Плотное облако уже существует, но подтверждённого геопривязанного продукта нет. Workspace сохранён для review; повторный расчёт запрещён.";
-                results.Add(new BatchItemResult(block.Key, "NeedsReview", message));
-                progress?.Report($"[{index + 1}/{selected.Length}] {block.Key}: {message}");
-                continue;
-            }
-
             try
             {
+                var report = new
+                {
+                    schemaVersion = 1,
+                    createdUtc = DateTime.UtcNow,
+                    totalSelected = selected.Length,
+                    processed = results.Count,
+                    currentBlock,
+                    currentIndex,
+                    reportWriteError,
+                    items = results.Select(x => new
+                    {
+                        x.BlockKey, x.Status, x.Message,
+                        workspace = x.RunResult?.Workspace,
+                        isolatedDatabase = x.RunResult?.IsolatedDatabase,
+                        densePly = x.RunResult?.DensePly,
+                        imageCount = x.RunResult?.ImageCount,
+                        georeferenceSucceeded = x.RunResult?.GeoreferenceSucceeded,
+                        georeferencedPly = x.RunResult?.GeoreferencedPly,
+                        georeferenceManifest = x.RunResult?.GeoreferenceManifest
+                    }).ToArray()
+                };
+                File.WriteAllText(reportPath, JsonSerializer.Serialize(report,
+                    new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                reportWriteError = ex.Message;
+                progress?.Report("Не удалось обновить JSON-отчёт пакетной очереди: " + ex.Message);
+            }
+        }
+
+        for (int index = 0; index < selected.Length; index++)
+        {
+            var block = selected[index];
+            string prefix = $"Блок {index + 1} из {selected.Length}: {block.Key}";
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
+                string workspace = Path.GetFullPath(Path.Combine(runsRoot,
+                    SafeName(block.Key.Replace('/', '_').Replace('\\\\', '_'))));
+                EnsureInside(workspace, runsRoot, "batch workspace");
+
+                if (File.Exists(workspace))
+                    throw new InvalidDataException("Путь workspace занят файлом; автоматическая очистка запрещена.");
+                if (Directory.Exists(workspace) &&
+                    (File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
+                {
+                    results.Add(new BatchItemResult(block.Key, "NeedsReview",
+                        "Workspace является reparse point; автоматический доступ запрещён.") { ReportPath = reportPath });
+                    progress?.Report(prefix + " — требуется проверка: reparse point.");
+                    SaveReport(block.Key, index + 1);
+                    continue;
+                }
+
+                var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key);
+                if (existing.IsReady)
+                {
+                    string message = $"Готов (пропущен): {existing.VertexCount:N0} вершин; PLY, QA и SHA-256 подтверждены.";
+                    results.Add(new BatchItemResult(block.Key, "SkippedReady", message) { ReportPath = reportPath });
+                    progress?.Report(prefix + " — " + message);
+                    SaveReport(block.Key, index + 1);
+                    continue;
+                }
+
+                string georefPath = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+                string georefManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
+                if (File.Exists(georefPath) || File.Exists(georefManifest))
+                {
+                    string message = "Геопривязанный PLY или его QA manifest уже существует, но не прошёл Resume Guard: " +
+                        existing.Reason + " Workspace сохранён для review; повторный расчёт запрещён.";
+                    results.Add(new BatchItemResult(block.Key, "NeedsReview", message) { ReportPath = reportPath });
+                    progress?.Report(prefix + " — требуется review геопривязанного результата.");
+                    SaveReport(block.Key, index + 1);
+                    continue;
+                }
+
+                string densePath = Path.Combine(workspace, "openmvs", "scene_dense.ply");
+                if (File.Exists(densePath) && new FileInfo(densePath).Length >= 128)
+                {
+                    string message = "Dense PLY уже существует без подтверждённой E/N/H геопривязки. Workspace сохранён для review; повторный расчёт запрещён.";
+                    results.Add(new BatchItemResult(block.Key, "NeedsReview", message) { ReportPath = reportPath });
+                    progress?.Report(prefix + " — найдено непроверенное плотное облако; пропуск для review.");
+                    SaveReport(block.Key, index + 1);
+                    continue;
+                }
+
                 var singleQueue = CreateSingleBlockQueue(queue, block.Key);
-                progress?.Report($"[{index + 1}/{selected.Length}] Запуск {block.Key} ({block.ImagePaths.Count} кадров).");
+                progress?.Report(prefix + $" — запуск ({block.ImagePaths.Count} кадров).");
                 Result run = await RunCoreAsync(inspection, singleQueue, block.Key, root, threads,
                     cancellationToken, progress, colmap, openMvs, colmapRunner, openMvsRunner,
                     validateToolchain).ConfigureAwait(false);
                 var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key);
                 if (!verified.IsReady)
                 {
-                    results.Add(new BatchItemResult(block.Key, "NeedsReview",
-                        "Реконструкция завершилась, но геопривязанный PLY не прошёл manifest/SHA/geometry QA: " +
-                        verified.Reason, run));
-                    progress?.Report($"[{index + 1}/{selected.Length}] {block.Key}: результат требует review.");
+                    string message = "Реконструкция завершилась, но геопривязанный PLY не прошёл Resume Guard: " +
+                        verified.Reason;
+                    results.Add(new BatchItemResult(block.Key, "NeedsReview", message, run) { ReportPath = reportPath });
+                    progress?.Report(prefix + " — результат требует review.");
                 }
                 else
                 {
-                    results.Add(new BatchItemResult(block.Key, "Completed",
-                        $"Геопривязанный PLY подтверждён: {verified.VertexCount:N0} вершин.", run));
-                    progress?.Report($"[{index + 1}/{selected.Length}] {block.Key}: готово.");
+                    string message = $"Готов: геопривязанный PLY подтверждён, {verified.VertexCount:N0} вершин.";
+                    results.Add(new BatchItemResult(block.Key, "Completed", message, run) { ReportPath = reportPath });
+                    progress?.Report(prefix + " — " + message);
                 }
+                SaveReport(block.Key, index + 1);
             }
             catch (OperationCanceledException)
             {
-                results.Add(new BatchItemResult(block.Key, "Cancelled", "Пакетный запуск отменён; текущий workspace и диагностика сохранены."));
+                results.Add(new BatchItemResult(block.Key, "Cancelled",
+                    "Пакетный запуск отменён; текущий workspace и диагностика сохранены.") { ReportPath = reportPath });
+                SaveReport(block.Key, index + 1);
                 break;
             }
             catch (Exception ex)
             {
-                results.Add(new BatchItemResult(block.Key, "Failed", ex.Message));
-                progress?.Report($"[{index + 1}/{selected.Length}] {block.Key}: ошибка; следующий блок будет обработан отдельно.");
+                results.Add(new BatchItemResult(block.Key, "Failed", ex.ToString()) { ReportPath = reportPath });
+                progress?.Report(prefix + " — ОШИБКА: " + ex.Message + ". Перехожу к следующему блоку.");
+                SaveReport(block.Key, index + 1);
+                // Continue deliberately: one block failure must not terminate the night queue.
             }
         }
+
+        SaveReport(string.Empty, results.Count);
         return results;
     }
 
@@ -203,8 +273,8 @@ public static class Hce600SelectedBlockRunner
 
         var block = queue.Blocks.SingleOrDefault(x => string.Equals(x.Key, blockKey, StringComparison.Ordinal))
             ?? throw new InvalidDataException("Selected block is not present in the recovered queue.");
-        if (!block.Selected || queue.Blocks.Count(x => x.Selected) != 1)
-            throw new InvalidOperationException("Exactly one block must be checked before the selected-block runner can start.");
+        if (!block.Selected)
+            throw new InvalidOperationException("The requested block must be checked before it can be run.");
         if (block.ImagePaths.Count < 3) throw new InvalidDataException("A selected block must contain at least three images.");
         var task = inspection.Tasks.SingleOrDefault(x => string.Equals(x.TaskName, block.TaskName, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
