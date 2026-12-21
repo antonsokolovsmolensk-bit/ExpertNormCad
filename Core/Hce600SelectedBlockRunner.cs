@@ -142,12 +142,33 @@ public static class Hce600SelectedBlockRunner
             progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
             var mapper = Hce600BlockStitchEngine.BuildMappingArguments(database, imageRoot, sparse, threads, false);
             await colmapRunner(colmap, mapper, workspace, Path.Combine(logs, "mapper.log"), cancellationToken).ConfigureAwait(false);
-            string model = Directory.Exists(Path.Combine(sparse, "0")) ? Path.Combine(sparse, "0") :
-                Directory.GetDirectories(sparse).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).FirstOrDefault()
-                ?? throw new InvalidDataException("COLMAP Mapper did not create a sparse model.");
-            foreach (string required in new[] { "cameras.bin", "images.bin", "points3D.bin" })
-                if (!File.Exists(Path.Combine(model, required)))
-                    throw new InvalidDataException("COLMAP sparse model is incomplete: " + required);
+            SparseModelQuality quality = SelectBestSparseModel(sparse);
+            int minimumRegistered = Math.Max(15, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
+            string qaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
+            var qa = new
+            {
+                selectedModel = quality.Directory,
+                inputImages = block.ImagePaths.Count,
+                registeredImages = quality.RegisteredImages,
+                registeredRatio = quality.RegisteredImages / (double)block.ImagePaths.Count,
+                minimumRegisteredImages = minimumRegistered,
+                pointCount = quality.PointCount,
+                meanReprojectionErrorPixels = quality.MeanReprojectionError,
+                p95ReprojectionErrorPixels = quality.P95ReprojectionError,
+                maximumMeanReprojectionErrorPixels = 2.0,
+                maximumP95ReprojectionErrorPixels = 4.0,
+                accepted = quality.RegisteredImages >= minimumRegistered &&
+                    quality.MeanReprojectionError <= 2.0 && quality.P95ReprojectionError <= 4.0
+            };
+            File.WriteAllText(qaPath, System.Text.Json.JsonSerializer.Serialize(qa,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            if (quality.RegisteredImages < minimumRegistered)
+                throw new InvalidDataException($"COLMAP sparse QA rejected all models: best model registered {quality.RegisteredImages}/{block.ImagePaths.Count} images; required at least {minimumRegistered} (75% and minimum 15). QA: {qaPath}");
+            if (!double.IsFinite(quality.MeanReprojectionError) || quality.MeanReprojectionError > 2.0 ||
+                !double.IsFinite(quality.P95ReprojectionError) || quality.P95ReprojectionError > 4.0)
+                throw new InvalidDataException($"COLMAP sparse QA rejected model: mean reprojection error {quality.MeanReprojectionError:F3}px (limit 2.0), P95 {quality.P95ReprojectionError:F3}px (limit 4.0). QA: {qaPath}");
+            string model = quality.Directory;
+            progress?.Report($"COLMAP sparse QA: {quality.RegisteredImages}/{block.ImagePaths.Count} registered, {quality.PointCount} 3D points, reprojection mean {quality.MeanReprojectionError:F3}px / P95 {quality.P95ReprojectionError:F3}px.");
 
             string sparseText = Path.Combine(workspace, "sparse_txt");
             Directory.CreateDirectory(sparseText);
@@ -167,8 +188,8 @@ public static class Hce600SelectedBlockRunner
                 workspace, Path.Combine(logs, "image-undistorter.log"), cancellationToken).ConfigureAwait(false);
 
             int undistorted = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
-            if (undistorted != block.ImagePaths.Count)
-                throw new InvalidDataException($"Undistorted image count mismatch: expected {block.ImagePaths.Count}, got {undistorted}.");
+            if (undistorted != quality.RegisteredImages)
+                throw new InvalidDataException($"Undistorted image count mismatch: selected sparse model registered {quality.RegisteredImages}, but undistorter produced {undistorted}.");
 
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report("OpenMVS: CPU-only InterfaceCOLMAP + DensifyPointCloud; CUDA options are not passed.");
@@ -197,6 +218,93 @@ public static class Hce600SelectedBlockRunner
             // Keep the unique workspace and logs for diagnosis. Never clean up or touch source artifacts.
             throw;
         }
+    }
+
+    public sealed record SparseModelQuality(string Directory, int RegisteredImages, int PointCount,
+        double MeanReprojectionError, double P95ReprojectionError);
+
+    /// <summary>Reads actual registered camera records and 3D-point reprojection errors from COLMAP binary model files.</summary>
+    public static SparseModelQuality SelectBestSparseModel(string sparseRoot)
+    {
+        if (!Directory.Exists(sparseRoot)) throw new DirectoryNotFoundException("COLMAP sparse output directory is missing: " + sparseRoot);
+        var candidates = new List<SparseModelQuality>();
+        var errors = new List<string>();
+        foreach (string directory in Directory.GetDirectories(sparseRoot))
+        {
+            try
+            {
+                foreach (string file in new[] { "cameras.bin", "images.bin", "points3D.bin" })
+                    if (!File.Exists(Path.Combine(directory, file)))
+                        throw new InvalidDataException("missing " + file);
+                int registered = ReadRegisteredImageCount(Path.Combine(directory, "images.bin"));
+                var reprojection = ReadReprojectionErrors(Path.Combine(directory, "points3D.bin"));
+                if (reprojection.Count == 0) throw new InvalidDataException("points3D.bin contains no 3D points");
+                double[] sorted = reprojection.OrderBy(x => x).ToArray();
+                double mean = sorted.Average();
+                double p95 = sorted[Math.Min(sorted.Length - 1, (int)Math.Ceiling(sorted.Length * 0.95) - 1)];
+                candidates.Add(new SparseModelQuality(Path.GetFullPath(directory), registered, sorted.Length, mean, p95));
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is OverflowException)
+            {
+                errors.Add(Path.GetFileName(directory) + ": " + ex.Message);
+            }
+        }
+        var best = candidates.OrderByDescending(x => x.RegisteredImages)
+            .ThenBy(x => x.MeanReprojectionError).ThenByDescending(x => x.PointCount).FirstOrDefault();
+        if (best == null)
+            throw new InvalidDataException("COLMAP Mapper did not create a readable sparse model. " + string.Join("; ", errors));
+        return best;
+    }
+
+    private static int ReadRegisteredImageCount(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var reader = new BinaryReader(stream);
+        ulong count = reader.ReadUInt64();
+        if (count > 1000000) throw new InvalidDataException("images.bin image count is unreasonable.");
+        for (ulong i = 0; i < count; i++)
+        {
+            reader.ReadInt32();
+            for (int j = 0; j < 7; j++) reader.ReadDouble();
+            reader.ReadInt32();
+            bool terminated = false;
+            for (int j = 0; j < 1024 * 1024; j++)
+            {
+                if (reader.ReadByte() == 0) { terminated = true; break; }
+            }
+            if (!terminated) throw new InvalidDataException("images.bin image name is not null-terminated.");
+            ulong observations = reader.ReadUInt64();
+            if (observations > 100000000) throw new InvalidDataException("images.bin observation count is unreasonable.");
+            long bytes = checked((long)observations * 24L);
+            if (bytes > stream.Length - stream.Position) throw new EndOfStreamException("images.bin observation records are truncated.");
+            stream.Seek(bytes, SeekOrigin.Current);
+        }
+        if (stream.Position != stream.Length) throw new InvalidDataException("images.bin has trailing or malformed data.");
+        return checked((int)count);
+    }
+
+    private static List<double> ReadReprojectionErrors(string path)
+    {
+        var errors = new List<double>();
+        using var stream = File.OpenRead(path);
+        using var reader = new BinaryReader(stream);
+        ulong count = reader.ReadUInt64();
+        if (count > 100000000) throw new InvalidDataException("points3D.bin point count is unreasonable.");
+        for (ulong i = 0; i < count; i++)
+        {
+            reader.ReadUInt64();
+            for (int j = 0; j < 3; j++) reader.ReadDouble();
+            reader.ReadBytes(3);
+            double error = reader.ReadDouble();
+            ulong trackLength = reader.ReadUInt64();
+            if (trackLength > 100000000) throw new InvalidDataException("points3D.bin track length is unreasonable.");
+            long trackBytes = checked((long)trackLength * 8L);
+            if (trackBytes > stream.Length - stream.Position) throw new EndOfStreamException("points3D.bin track records are truncated.");
+            stream.Seek(trackBytes, SeekOrigin.Current);
+            if (double.IsFinite(error) && error >= 0) errors.Add(error);
+        }
+        if (stream.Position != stream.Length) throw new InvalidDataException("points3D.bin has trailing or malformed data.");
+        return errors;
     }
 
     public static IReadOnlyList<string> BuildMatcherArguments(string databasePath, int threads)
