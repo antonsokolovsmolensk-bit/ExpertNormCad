@@ -49,6 +49,13 @@
                             <Button x:Name="BtnRunSelectedResumeBlock" Content="ЗАПУСТИТЬ ОДИН ОТМЕЧЕННЫЙ БЛОК"
                                     Click="BtnRunSelectedResumeBlock_Click" Background="#0F766E" Foreground="White"
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
+                            <Button x:Name="BtnRunSelectedResumeBlocks" Content="ЗАПУСТИТЬ ОТМЕЧЕННЫЕ ПО ОЧЕРЕДИ"
+                                    Click="BtnRunSelectedResumeBlocks_Click" Background="#166534" Foreground="White"
+                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
+                            <Button Content="Отметить все" Click="BtnSelectAllResumeBlocks_Click"
+                                    Background="#334155" Foreground="White" Padding="9,7" Margin="8,0,0,0"/>
+                            <Button Content="Снять отметки" Click="BtnClearResumeBlocks_Click"
+                                    Background="#334155" Foreground="White" Padding="9,7" Margin="6,0,0,0"/>
                         </WrapPanel>
                         <ListBox x:Name="LstResumeBlocks" Height="112" Margin="0,8,0,0"
                                  Background="#080C14" Foreground="#F8FAFC" BorderBrush="#64748B"
