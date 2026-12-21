@@ -1307,6 +1307,44 @@ static void TestHce600CameraCalibration(string root)
     Require(basic.IsUsable && basic.ColmapCameraModel == "OPENCV" &&
             basic.ToColmapParameters().Split(',').Length == 8,
         "Basic OPENCV calibration must remain compatible.");
+
+    string databasePath = Path.Combine(root, "camera-calibration-match.db");
+    byte[] parameterBlob;
+    using (var stream = new MemoryStream())
+    using (var writer = new BinaryWriter(stream))
+    {
+        foreach (string value in basic.ToColmapParameters().Split(','))
+            writer.Write(double.Parse(value, CultureInfo.InvariantCulture));
+        parameterBlob = stream.ToArray();
+    }
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = databasePath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+CREATE TABLE cameras(camera_id INTEGER PRIMARY KEY, model INTEGER, width INTEGER, height INTEGER, params BLOB, prior_focal_length INTEGER);
+CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT, camera_id INTEGER);
+INSERT INTO cameras(camera_id,model,width,height,params,prior_focal_length) VALUES(1,4,640,480,$params,1);
+INSERT INTO images(image_id,name,camera_id) VALUES(1,'frame.jpg',1);";
+        command.Parameters.Add("$params", SqliteType.Blob).Value = parameterBlob;
+        command.ExecuteNonQuery();
+    }
+    Require(Hce600SelectedBlockRunner.AreSelectedCamerasConsistentWithCalibration(databasePath, basic),
+        "Mapper must recognize a camera DB row whose full OPENCV params exactly match camera.txt.");
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        { DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE cameras SET params=$params WHERE camera_id=1;";
+        byte[] changed = (byte[])parameterBlob.Clone();
+        changed[0] ^= 0x01;
+        command.Parameters.Add("$params", SqliteType.Blob).Value = changed;
+        command.ExecuteNonQuery();
+    }
+    Require(!Hce600SelectedBlockRunner.AreSelectedCamerasConsistentWithCalibration(databasePath, basic),
+        "A camera DB row with changed focal/distortion bytes must not be treated as verified calibration.");
 }
 
 static void TestHce600DenseCloudMerge(string root)
