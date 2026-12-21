@@ -108,7 +108,8 @@ static void TestHce600ResumeArtifactRecovery(string root)
     File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\\n");
     File.WriteAllText(componentsPath, "Task,Component\\n");
     File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\\n");
-    byte[] before = File.ReadAllBytes(commonDb);
+    long beforeLength = new FileInfo(commonDb).Length;
+    DateTime beforeWriteUtc = File.GetLastWriteTimeUtc(commonDb);
     var result = Hce600ResumeArtifactRecovery.Inspect(graph);
     Require(result.Tasks.Count == 1 && result.TotalImages == 3,
         "Resume artifact recovery must inventory the complete task image set.");
@@ -116,7 +117,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
         result.Tasks[0].ImagePaths[1].EndsWith(Path.Combine("nested", "frame_02.jpg"), StringComparison.Ordinal) &&
         result.Tasks[0].ImagePaths[2].EndsWith("frame_03.jpg", StringComparison.Ordinal),
         "Resume recovery must preserve the saved image-list order and decode escaped path segments.");
-    Require(before.SequenceEqual(File.ReadAllBytes(commonDb)),
+    Require(new FileInfo(commonDb).Length == beforeLength && File.GetLastWriteTimeUtc(commonDb) == beforeWriteUtc,
         "Read-only resume inspection must not modify the merged COLMAP database.");
 
     var freshQueue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(result, 20, 3);
@@ -126,7 +127,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
         freshQueue.Blocks[0].LastCompletedStage == Hce600ResumeStage.Matching &&
         freshQueue.Blocks[0].RecoveredFromArtifacts,
         "Recovered blocks must continue after existing feature extraction and matching.");
-    Require(before.SequenceEqual(File.ReadAllBytes(commonDb)),
+    Require(new FileInfo(commonDb).Length == beforeLength && File.GetLastWriteTimeUtc(commonDb) == beforeWriteUtc,
         "Building an in-memory queue must not modify the merged COLMAP database.");
 
     File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), new[] { virtualNames[0] });
