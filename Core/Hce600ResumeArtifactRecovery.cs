@@ -129,8 +129,9 @@ public static class Hce600ResumeArtifactRecovery
     }
 
     /// <summary>
-    /// Creates an in-memory, clean block queue over already verified task databases.
-    /// No files are written; FeatureExtraction and Matching are marked as already available.
+    /// Creates an in-memory queue over verified task databases and saved image order.
+    /// Feature extraction is reusable, but intra-task matching has not been run by the
+    /// inter-task graph pipeline; therefore the next stage is Matching, not Mapper.
     /// Media is intentionally excluded from the ImageTask dense-block queue.
     /// </summary>
     public static Hce600QueueState CreateFreshBlockQueue(InspectionResult inspection,
