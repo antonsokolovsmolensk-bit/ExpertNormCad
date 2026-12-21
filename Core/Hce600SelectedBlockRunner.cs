@@ -207,12 +207,19 @@ public static class Hce600SelectedBlockRunner
         };
     }
 
+    // Pin the selected-block path to CPU PatchMatch; regression tests exercise this exact setting.
+    public static GroundOpenMvsCpuDenseEngine.DenseAlgorithm SelectedBlockDenseAlgorithm =>
+        GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch;
+
+    public static IReadOnlyList<string> BuildSelectedBlockDensifyArguments(string scenePath, int threads) =>
+        GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(scenePath, threads, SelectedBlockDenseAlgorithm);
+
     private static GroundOpenMvsCpuDenseEngine.Result RunOpenMvs(string binDirectory,
         string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
         CancellationToken token, string diagnosticContext) =>
         GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
             binDirectory, colmapWorkspace, outputDirectory,
-            GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+            SelectedBlockDenseAlgorithm,
             onProgress, token, diagnosticContext);
 
     private static async Task RunColmap(string executable, IEnumerable<string> args, string cwd,
