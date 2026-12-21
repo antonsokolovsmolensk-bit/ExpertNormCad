@@ -19,9 +19,15 @@ namespace ExpertNormCAD.Core
         private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
             { ".jpg", ".jpeg", ".png", ".tif", ".tiff" };
 
+        public static Task<string> RunResumeAsync(string sourceRoot, string outputRoot, int blockSize,
+            int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token,
+            IProgress<string>? progress = null, Func<bool>? stopAfterCurrentBlock = null) =>
+            RunAsync(sourceRoot, outputRoot, blockSize, overlap, matcherOverlap, maxFeatures, threads,
+                token, progress, stopAfterCurrentBlock, resumeOnly: true);
+
         public static async Task<string> RunAsync(string sourceRoot, string outputRoot, int blockSize,
             int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress = null,
-            Func<bool>? stopAfterCurrentBlock = null)
+            Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false)
         {
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
@@ -91,29 +97,59 @@ namespace ExpertNormCAD.Core
                     ? task with { BaseId = identity.BaseId, CoordinateShiftId = identity.CoordinateShiftId }
                     : task;
             }).ToList();
+            string queueManifestPath = Hce600ResumeQueueStore.GetDefaultPath(outputRoot);
+            var durableQueue = Hce600ResumeQueueStore.LoadOrCreate(queueManifestPath);
             var prefilterSummary = new List<string>();
-            foreach (var task in tasks)
+            if (resumeOnly)
             {
-                token.ThrowIfCancellationRequested();
-                string filterDirectory = Path.Combine(outputRoot, SafeName(task.Name));
-                Directory.CreateDirectory(filterDirectory);
-                TryMarkHidden(filterDirectory);
-                prefilterSummary.Add($"Task coordinate identity {task.Name}: BaseId={task.BaseId}; CorsShiftId={task.CoordinateShiftId}.");
-                string precisionPath = Path.Combine(task.Directory, "precisionCoefficient.txt");
-                if (File.Exists(precisionPath))
+                foreach (var task in tasks)
                 {
-                    string rawPrecision = File.ReadAllText(precisionPath).Trim();
-                    prefilterSummary.Add("  precisionCoefficient.txt raw (meaning/units unconfirmed): " + rawPrecision);
+                    token.ThrowIfCancellationRequested();
+                    if (!durableQueue.TaskImagePaths.TryGetValue(task.Name, out var savedPaths) || savedPaths.Count < 3)
+                        throw new InvalidDataException($"Resume-only остановлен: в манифесте нет сохранённого упорядоченного списка фото для задачи '{task.Name}'. Сначала выполните обычную подготовку очереди; повторный фотоотбор не запускался.");
+                    var restoredImages = new List<string>(savedPaths.Count);
+                    string taskPrefix = Path.GetFullPath(task.Directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    foreach (string relativePath in savedPaths)
+                    {
+                        if (Path.IsPathRooted(relativePath))
+                            throw new InvalidDataException($"Resume-only: абсолютный путь в манифесте запрещён ({relativePath}).");
+                        string imagePath = Path.GetFullPath(Path.Combine(task.Directory, relativePath));
+                        if (!imagePath.StartsWith(taskPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(imagePath))
+                            throw new FileNotFoundException($"Resume-only: сохранённый кадр отсутствует или выходит за каталог задачи: {relativePath}", imagePath);
+                        restoredImages.Add(imagePath);
+                    }
+                    task.Images.Clear();
+                    task.Images.AddRange(restoredImages);
+                    prefilterSummary.Add($"RESUME-ONLY {task.Name}: восстановлено {restoredImages.Count} кадров из манифеста; повторный фотоотбор отключён.");
                 }
-                var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
-                    Path.Combine(filterDirectory, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
-                    message => progress?.Report($"Предварительный отбор {task.Name}: {message}"));
-                task.Images.Clear();
-                task.Images.AddRange(filter.SelectedImages);
-                prefilterSummary.Add($"Предварительный отбор {task.Name}: исходно {filter.InputCount}; оставлено {filter.SelectedImages.Count}; исключено {filter.ExcludedCount}; проверено близких пар {filter.CandidatePairsCompared}; время {filter.ElapsedMilliseconds} мс.");
-                SessionBlackBoxLogger.Log("HCE600 / фильтр кадров", "Предварительный отбор кадров завершён.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Исходно"] = filter.InputCount.ToString(CultureInfo.InvariantCulture), ["Оставлено"] = filter.SelectedImages.Count.ToString(CultureInfo.InvariantCulture), ["Исключено"] = filter.ExcludedCount.ToString(CultureInfo.InvariantCulture), ["Сравнено_пар"] = filter.CandidatePairsCompared.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = filter.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture), ["Отчёт"] = filter.ReportPath });
-                foreach (string note in filter.Notes) prefilterSummary.Add("  FILTER: " + note);
-                prefilterSummary.Add("  FILTER CSV: " + filter.ReportPath);
+            }
+            else
+            {
+                foreach (var task in tasks)
+                {
+                    token.ThrowIfCancellationRequested();
+                    string filterDirectory = Path.Combine(outputRoot, SafeName(task.Name));
+                    Directory.CreateDirectory(filterDirectory);
+                    TryMarkHidden(filterDirectory);
+                    prefilterSummary.Add($"Task coordinate identity {task.Name}: BaseId={task.BaseId}; CorsShiftId={task.CoordinateShiftId}.");
+                    string precisionPath = Path.Combine(task.Directory, "precisionCoefficient.txt");
+                    if (File.Exists(precisionPath))
+                    {
+                        string rawPrecision = File.ReadAllText(precisionPath).Trim();
+                        prefilterSummary.Add("  precisionCoefficient.txt raw (meaning/units unconfirmed): " + rawPrecision);
+                    }
+                    var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
+                        Path.Combine(filterDirectory, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
+                        message => progress?.Report($"Предварительный отбор {task.Name}: {message}"));
+                    task.Images.Clear();
+                    task.Images.AddRange(filter.SelectedImages);
+                    prefilterSummary.Add($"Предварительный отбор {task.Name}: исходно {filter.InputCount}; оставлено {filter.SelectedImages.Count}; исключено {filter.ExcludedCount}; проверено близких пар {filter.CandidatePairsCompared}; время {filter.ElapsedMilliseconds} мс.");
+                    SessionBlackBoxLogger.Log("HCE600 / фильтр кадров", "Предварительный отбор кадров завершён.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Исходно"] = filter.InputCount.ToString(CultureInfo.InvariantCulture), ["Оставлено"] = filter.SelectedImages.Count.ToString(CultureInfo.InvariantCulture), ["Исключено"] = filter.ExcludedCount.ToString(CultureInfo.InvariantCulture), ["Сравнено_пар"] = filter.CandidatePairsCompared.ToString(CultureInfo.InvariantCulture), ["Длительность_мс"] = filter.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture), ["Отчёт"] = filter.ReportPath });
+                    foreach (string note in filter.Notes) prefilterSummary.Add("  FILTER: " + note);
+                    prefilterSummary.Add("  FILTER CSV: " + filter.ReportPath);
+                    durableQueue.TaskImagePaths[task.Name] = task.Images.Select(p => Path.GetRelativePath(task.Directory, p)).ToList();
+                }
+                Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
             }
             int totalImages = tasks.Sum(t => t.Images.Count);
             int plannedBlocks = tasks.Sum(t => CountPlannedBlocks(t.Images.Count, blockSize, overlap));
@@ -124,6 +160,7 @@ namespace ExpertNormCAD.Core
                 "COLMAP: " + colmap, "OpenMVS bin: " + openMvsBin,
                 $"Размер блока: {blockSize}; перекрытие блоков: {overlap}; matcher overlap: {matcherOverlap}; max features: {maxFeatures}; CPU threads: {threads}",
                 "Исходники не изменяются. ImageTask обрабатываются раздельно.",
+                resumeOnly ? "РЕЖИМ: ДОПРОГОН ИЗ МАНИФЕСТА; повторный фотоотбор отключён; обрабатываются только отмеченные блоки." : "РЕЖИМ: ОБЫЧНЫЙ ПОЛНЫЙ ЗАПУСК.",
                 "Каждый блок: COLMAP SfM -> undistorted COLMAP workspace -> OpenMVS CPU dense cloud.", "" };
             report.AddRange(prefilterSummary);
             report.Add($"Media audit: files={mediaAudit.FileCount}; AUDIT_PENDING={mediaAudit.AuditPending}; METADATA_ONLY={mediaAudit.MetadataOnly}; SPATIALLY_VERIFIED={mediaAudit.SpatiallyVerified}; REJECTED/AMBIGUOUS={mediaAudit.RejectedOrAmbiguous}.");
@@ -135,8 +172,6 @@ namespace ExpertNormCAD.Core
             if (mediaImages > 0) report.Add($"Отдельно обнаружено Media-фото: {mediaImages:N0}. Они не смешиваются с ImageTask до подтверждения автоматической парности и траекторной привязки.");
             progress?.Report($"План готов: {tasks.Count} задач, {totalImages:N0} фото ImageTask, {plannedBlocks:N0} блоков. Щадящий CPU-режим; предварительный ETA уточнится после первого блока.");
             var interTaskGraphPositions = new List<Hce600TaskPairCandidateBuilder.ImagePosition>();
-            string queueManifestPath = Hce600ResumeQueueStore.GetDefaultPath(outputRoot);
-            var durableQueue = Hce600ResumeQueueStore.LoadOrCreate(queueManifestPath);
             // Materialize the complete queue before processing so blocks not reached after
             // stop-after-current remain durably visible as Queued.
             foreach (var queuedTask in tasks)
@@ -214,11 +249,18 @@ namespace ExpertNormCAD.Core
                     string block = Path.Combine(taskOut, $"block_{blockNo:D4}");
                     string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
                     string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, matcherOverlap, maxFeatures, threads);
+                    string queueKey = task.Name + "/" + $"block_{blockNo:D4}";
+                    var selectionState = durableQueue.Blocks.FirstOrDefault(x => string.Equals(x.Key, queueKey, StringComparison.Ordinal));
+                    if (resumeOnly && (selectionState == null || !selectionState.Selected))
+                    {
+                        report.Add($"  {queueKey}: пропущен — блок не отмечен в сохранённой очереди.");
+                        continue;
+                    }
                     attempted++;
                     SessionBlackBoxLogger.Log("HCE600 / блок", "Начата подготовка блока.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Попытка"] = attempted.ToString(CultureInfo.InvariantCulture), ["План"] = plannedBlocks.ToString(CultureInfo.InvariantCulture), ["Кадров"] = images.Count.ToString(CultureInfo.InvariantCulture), ["Первый_индекс"] = start.ToString(CultureInfo.InvariantCulture), ["Размер_блока"] = blockSize.ToString(CultureInfo.InvariantCulture), ["Перекрытие"] = overlap.ToString(CultureInfo.InvariantCulture), ["Fingerprint"] = fingerprint });
                     string blockQaPath = Path.Combine(taskOut, $"block_{blockNo:D4}_QA.json");
                     var durableBlock = Hce600ResumeQueueStore.Upsert(durableQueue,
-                        task.Name + "/" + $"block_{blockNo:D4}", task.Name, $"block_{blockNo:D4}", fingerprint);
+                        queueKey, task.Name, $"block_{blockNo:D4}", fingerprint);
                     durableBlock.Status = Hce600QueueBlockStatus.Running;
                     durableBlock.CurrentStage = Hce600ResumeStage.Inventory;
                     durableBlock.LastAttemptUtc = DateTime.UtcNow;
