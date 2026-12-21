@@ -1965,32 +1965,56 @@ namespace ExpertNormCAD.Core
             };
         }
 
-    private static bool TryParseMediaGps(string raw, string reference, bool longitude, out double value)
+    // WPF exposes EXIF GPS RATIONAL[3] entries as packed UInt64 values:
+    // denominator in the high 32 bits and numerator in the low 32 bits.
+    // Treating those packed values as ordinary doubles produces coordinates
+    // millions of degrees outside the valid range.
+    public static bool TryParseMediaGps(string raw, string reference, bool longitude, out double value)
     {
         value = double.NaN;
         if (string.IsNullOrWhiteSpace(raw)) return false;
         var tokens = raw.Split(new[] { '/', ',', ';', ' ', '\t' },
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var numbers = new List<double>();
-        foreach (string token in tokens)
-        {
-            if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) &&
-                double.IsFinite(n)) numbers.Add(n);
-        }
-        if (numbers.Count == 0) return false;
+
         double degrees;
-        if (numbers.Count >= 6)
+        if (tokens.Length == 3 && tokens.All(token =>
+                ulong.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong packed) &&
+                packed > uint.MaxValue))
         {
-            double d = numbers[1] == 0 ? double.NaN : numbers[0] / numbers[1];
-            double m = numbers[3] == 0 ? double.NaN : numbers[2] / numbers[3];
-            double sec = numbers[5] == 0 ? double.NaN : numbers[4] / numbers[5];
-            degrees = d + m / 60.0 + sec / 3600.0;
+            var components = new double[3];
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                ulong packed = ulong.Parse(tokens[i], NumberStyles.Integer, CultureInfo.InvariantCulture);
+                uint denominator = (uint)(packed >> 32);
+                uint numerator = (uint)(packed & uint.MaxValue);
+                if (denominator == 0) return false;
+                components[i] = numerator / (double)denominator;
+            }
+            degrees = Math.Abs(components[0]) + components[1] / 60.0 + components[2] / 3600.0;
         }
-        else if (numbers.Count >= 3)
-            degrees = Math.Abs(numbers[0]) + numbers[1] / 60.0 + numbers[2] / 3600.0;
-        else if (numbers.Count == 2)
-            degrees = Math.Abs(numbers[0]) + numbers[1] / 60.0;
-        else degrees = numbers[0];
+        else
+        {
+            var numbers = new List<double>();
+            foreach (string token in tokens)
+            {
+                if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) &&
+                    double.IsFinite(n)) numbers.Add(n);
+            }
+            if (numbers.Count == 0) return false;
+            if (numbers.Count >= 6)
+            {
+                double d = numbers[1] == 0 ? double.NaN : numbers[0] / numbers[1];
+                double m = numbers[3] == 0 ? double.NaN : numbers[2] / numbers[3];
+                double sec = numbers[5] == 0 ? double.NaN : numbers[4] / numbers[5];
+                degrees = d + m / 60.0 + sec / 3600.0;
+            }
+            else if (numbers.Count >= 3)
+                degrees = Math.Abs(numbers[0]) + numbers[1] / 60.0 + numbers[2] / 3600.0;
+            else if (numbers.Count == 2)
+                degrees = Math.Abs(numbers[0]) + numbers[1] / 60.0;
+            else degrees = numbers[0];
+        }
+
         string hemisphere = (reference ?? "").Trim().ToUpperInvariant();
         if (hemisphere is "S" or "W") degrees = -Math.Abs(degrees);
         else if (hemisphere is "N" or "E") degrees = Math.Abs(degrees);
