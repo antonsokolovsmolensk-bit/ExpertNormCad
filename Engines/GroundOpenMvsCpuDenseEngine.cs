@@ -242,7 +242,7 @@ namespace ExpertNormCAD.Engines
                 .Count(path => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
         }
 
-        private static bool TryReadPlyHeader(
+        public static bool TryReadPlyHeader(
             string plyPath,
             out long vertexCount,
             out bool hasRgb,
