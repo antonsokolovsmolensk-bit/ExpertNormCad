@@ -276,6 +276,32 @@ namespace ExpertNormCAD.Core
                     string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
                     string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, matcherOverlap, maxFeatures, threads);
                     string queueKey = task.Name + "/" + $"block_{blockNo:D4}";
+
+                    // In Resume-only mode, inventory every block before applying the selection gate.
+                    // This preserves sparse models of unchecked blocks for a complete task-level merge.
+                    if (resumeOnly)
+                    {
+                        var savedInventory = Hce600ResumeQueueStore.InspectBlock(block);
+                        if (savedInventory.SparseModelDirectory is string reusableSparse &&
+                            IsCompleteSparseModel(reusableSparse))
+                        {
+                            string sparseBlocks = Path.Combine(taskOut, "sparse_blocks");
+                            Directory.CreateDirectory(sparseBlocks);
+                            bool alreadyRetained = Directory.GetDirectories(sparseBlocks)
+                                .Any(d => GetSparseBlockKey(d) == blockNo.ToString("D4", CultureInfo.InvariantCulture) &&
+                                    IsCompleteSparseModel(d));
+                            if (!alreadyRetained)
+                            {
+                                string retained = Path.Combine(sparseBlocks,
+                                    $"block_{blockNo:D4}_{fingerprint[..8]}");
+                                if (Directory.Exists(retained))
+                                    retained += "_" + Guid.NewGuid().ToString("N");
+                                CopyDirectory(reusableSparse, retained);
+                                report.Add($"  RESUME INVENTORY: sparse unchecked/previous block {blockNo:D4} retained for final task merge.");
+                            }
+                        }
+                    }
+
                     var selectionState = durableQueue.Blocks.FirstOrDefault(x => string.Equals(x.Key, queueKey, StringComparison.Ordinal));
                     if (resumeOnly && (selectionState == null || !selectionState.Selected))
                     {
@@ -832,10 +858,20 @@ namespace ExpertNormCAD.Core
                 }
                 else report.Add("  DSM MOSAIC: нет блоков с подтверждённой локальной геопривязкой; доступны только отдельные локальные preview, они не публикуются как проектная поверхность.");
 
-                int mergedSparseBlockCount = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name, token, report, progress);
                 if (stopRequested) break;
-                if (mergedSparseBlockCount > 1)
-                    await BuildGlobalDenseTaskAsync(colmap, openMvsBin, task, taskOut, resultsRoot, token, report, progress);
+                int expectedTaskBlocks = CountPlannedBlocks(task.Images.Count, blockSize, overlap);
+                var sparseCoverage = InspectSparseBlockCoverage(taskOut, expectedTaskBlocks);
+                if (!sparseCoverage.IsComplete)
+                {
+                    string missing = string.Join(", ", sparseCoverage.MissingBlockNumbers.Select(n => n.ToString("D4", CultureInfo.InvariantCulture)));
+                    report.Add($"  FINAL TASK STITCH SKIPPED: sparse-модели есть для {sparseCoverage.AvailableBlockCount}/{sparseCoverage.ExpectedBlockCount} блоков; отсутствуют: {missing}. Частичная выборка не выдаётся за полную увязку.");
+                }
+                else
+                {
+                    int mergedSparseBlockCount = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name, token, report, progress);
+                    if (mergedSparseBlockCount > 1)
+                        await BuildGlobalDenseTaskAsync(colmap, openMvsBin, task, taskOut, resultsRoot, token, report, progress);
+                }
                 report.Add("");
             }
             if (stopRequested)
@@ -1383,14 +1419,60 @@ namespace ExpertNormCAD.Core
             }
         }
 
+        public sealed record Hce600SparseBlockCoverage(
+            int ExpectedBlockCount, int AvailableBlockCount, IReadOnlyList<int> MissingBlockNumbers)
+        {
+            public bool IsComplete => ExpectedBlockCount > 0 && MissingBlockNumbers.Count == 0;
+        }
+
+        public static Hce600SparseBlockCoverage InspectSparseBlockCoverage(string taskOutput, int expectedBlockCount)
+        {
+            if (expectedBlockCount < 0) throw new ArgumentOutOfRangeException(nameof(expectedBlockCount));
+            string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
+            var available = new HashSet<int>();
+            if (Directory.Exists(blocksDirectory))
+            {
+                foreach (string directory in Directory.GetDirectories(blocksDirectory))
+                {
+                    string name = Path.GetFileName(directory);
+                    if (!name.StartsWith("block_", StringComparison.OrdinalIgnoreCase) ||
+                        name.Length < 10 || !int.TryParse(name.Substring(6, 4), NumberStyles.None,
+                            CultureInfo.InvariantCulture, out int blockNo) ||
+                        blockNo < 1 || blockNo > expectedBlockCount)
+                        continue;
+                    if (IsCompleteSparseModel(directory)) available.Add(blockNo);
+                }
+            }
+
+            var missing = Enumerable.Range(1, expectedBlockCount).Where(n => !available.Contains(n)).ToArray();
+            return new Hce600SparseBlockCoverage(expectedBlockCount, available.Count, missing);
+        }
+
+        private static bool IsCompleteSparseModel(string directory) =>
+            File.Exists(Path.Combine(directory, "cameras.bin")) &&
+            File.Exists(Path.Combine(directory, "images.bin")) &&
+            File.Exists(Path.Combine(directory, "points3D.bin"));
+
+        private static string GetSparseBlockKey(string directory)
+        {
+            string name = Path.GetFileName(directory);
+            return name.Length >= 10 && name.StartsWith("block_", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(name.Substring(6, 4), NumberStyles.None, CultureInfo.InvariantCulture, out int blockNo)
+                    ? blockNo.ToString("D4", CultureInfo.InvariantCulture) : string.Empty;
+        }
+
         private static async Task<int> MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
             CancellationToken token, List<string> report, IProgress<string>? progress)
         {
             string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
             if (!Directory.Exists(blocksDirectory)) return 0;
             var models = Directory.GetDirectories(blocksDirectory)
-                .Where(d => File.Exists(Path.Combine(d, "images.bin")) && File.Exists(Path.Combine(d, "points3D.bin")))
-                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList();
+                .Where(IsCompleteSparseModel)
+                .Where(d => GetSparseBlockKey(d).Length > 0)
+                .GroupBy(GetSparseBlockKey, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderByDescending(d => Directory.GetLastWriteTimeUtc(d)).First())
+                .ToList();
             if (models.Count == 0) return 0;
 
             string merged = Path.Combine(taskOutput, "merged_sparse");
