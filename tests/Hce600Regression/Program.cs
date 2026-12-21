@@ -1008,8 +1008,9 @@ static void TestHce600SparseModelSelection(string root)
         selected.PointCount == 50 && Math.Abs(selected.MeanReprojectionError - 0.9) < 1e-9,
         "Sparse selection must prefer the model with the most registered cameras, then use reprojection quality as a tie-breaker.");
     WriteSyntheticSparseModel(Path.Combine(sparse, "3"), 20, 50, 3.0);
+    WriteSyntheticSparseModel(Path.Combine(sparse, "4"), 20, 55, 0.4);
     var tied = Hce600SelectedBlockRunner.SelectBestSparseModel(sparse);
-    Require(Path.GetFileName(tied.Directory) == "2",
+    Require(Path.GetFileName(tied.Directory) == "4",
         "Equal-camera sparse models must prefer lower mean reprojection error.");
 }
 
