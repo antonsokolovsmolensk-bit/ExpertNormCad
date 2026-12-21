@@ -668,7 +668,7 @@ namespace ExpertNormCAD
                     $"Metadata: {result.MetadataPath}" + Environment.NewLine +
                     $"Blocks: {result.InputBlocks}; input vertices: {result.InputVertices:N0}; output vertices: {result.OutputVertices:N0}; removed overlap voxels: {result.RemovedOverlapVoxels:N0}" + Environment.NewLine);
                 foreach (var edge in result.IcpReports)
-                    TxtInventory.AppendText($"ICP {edge.SourceBlock} ↔ {edge.TargetBlock}: {edge.Status}; matches={edge.Correspondences}; RMS {edge.RmsBefore:F4} → {edge.RmsAfter:F4}; correction={edge.TranslationCorrection:F4} m / {edge.RotationCorrectionDegrees:F4}°; {edge.Message}" + Environment.NewLine);
+                    TxtInventory.AppendText($"ICP {edge.SourceBlock} ↔ {edge.TargetBlock}: {edge.Status}; shared frames={edge.SharedSourceImages}; matches={edge.Correspondences}; RMS {edge.RmsBefore:F4} → {edge.RmsAfter:F4}; correction={edge.TranslationCorrection:F4} m / {edge.RotationCorrectionDegrees:F4}°; {edge.Message}" + Environment.NewLine);
                 foreach (string item in inventory.Review.Take(20))
                     TxtInventory.AppendText("NOT INCLUDED — REVIEW REQUIRED: " + item + Environment.NewLine);
                 TxtInventory.AppendText("Важно: итоговый VRMS не сертифицирован; сначала независимая проверка по пикетам HCE600, затем SOR/PMF и DTM." + Environment.NewLine);
