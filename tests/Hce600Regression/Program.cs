@@ -129,7 +129,7 @@ static void TestHce600GeoreferenceOnlyRecovery(string root)
     var poses = new List<string> { "ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw" };
     var sourcePaths = new List<string>();
     var virtualNames = new List<string>();
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < 20; i++)
     {
         double x = i * 1.7;
         double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
@@ -147,6 +147,8 @@ static void TestHce600GeoreferenceOnlyRecovery(string root)
     }
     File.WriteAllLines(imagesTxt, lines);
     File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), poses);
+    File.WriteAllText(Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json"),
+        "{\"selectedModel\":\"sparse/0\",\"inputImages\":20,\"registeredImages\":20,\"registeredRatio\":1.0,\"minimumRegisteredImages\":15,\"pointCount\":500,\"meanReprojectionErrorPixels\":1.0,\"p95ReprojectionErrorPixels\":2.0,\"maximumMeanReprojectionErrorPixels\":2.0,\"maximumP95ReprojectionErrorPixels\":4.0,\"accepted\":true}");
     string graph = Path.Combine(root, "georef-only-graph");
     Directory.CreateDirectory(graph);
     string commonDb = Path.Combine(graph, "database.db");
