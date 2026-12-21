@@ -23,7 +23,7 @@ public static class Hce600SelectedBlockRunner
 
     public static async Task<Result> RunAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection,
-        Hce600ResumeQueueStore.Hce600ResumeQueueState queue,
+        Hce600QueueState queue,
         string blockKey,
         string outputRoot,
         int threads,
@@ -77,7 +77,7 @@ public static class Hce600SelectedBlockRunner
                 int index = indexByPath[sourcePath];
                 string virtualName = task.VirtualImageNames[index].Replace('\\', '/');
                 string targetPath = Path.GetFullPath(Path.Combine(imageRoot, virtualName.Replace('/', Path.DirectorySeparatorChar)));
-                EnsureOutside(targetPath, imageRoot, "copied image");
+                EnsureInside(targetPath, imageRoot, "copied image");
                 Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
                 CopyVerified(sourcePath, targetPath);
                 copiedNames.Add(virtualName);
@@ -183,6 +183,14 @@ public static class Hce600SelectedBlockRunner
         string verifiedHash = Convert.ToHexString(SHA256.HashData(verify));
         if (!string.Equals(copiedHash, verifiedHash, StringComparison.Ordinal))
             throw new IOException("Copied image SHA-256 verification failed: " + source);
+    }
+
+    private static void EnsureInside(string path, string allowedRoot, string label)
+    {
+        string full = Path.GetFullPath(path);
+        string root = Path.GetFullPath(allowedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(label + " escapes its isolated workspace: " + full);
     }
 
     private static void EnsureOutside(string path, string protectedRoot, string label)
