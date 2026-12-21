@@ -224,8 +224,31 @@ namespace ExpertNormCAD.Engines
             }
             catch (Exception ex)
             {
-                return (false, ex.Message);
+                string stderrPath = PersistFullStderr(logPath);
+                return (false, ex.Message + Environment.NewLine +
+                    "Полный stdout/stderr: " + logPath + Environment.NewLine +
+                    "Полный stderr: " + stderrPath);
             }
+        }
+
+        private static string PersistFullStderr(string logPath)
+        {
+            string stderrPath = logPath + ".stderr.txt";
+            try
+            {
+                var stderr = new StringBuilder();
+                if (File.Exists(logPath))
+                    foreach (string line in File.ReadLines(logPath))
+                    {
+                        int marker = line.IndexOf("[stderr] ", StringComparison.Ordinal);
+                        if (marker >= 0) stderr.AppendLine(line.Substring(marker + "[stderr] ".Length));
+                    }
+                File.WriteAllText(stderrPath,
+                    stderr.Length == 0 ? "<stderr пуст или процесс не успел выдать stderr>" + Environment.NewLine : stderr.ToString(),
+                    new UTF8Encoding(false));
+            }
+            catch (Exception ex) { return logPath + " (не удалось вынести stderr отдельно: " + ex.Message + ")"; }
+            return stderrPath;
         }
 
         /// <summary>
