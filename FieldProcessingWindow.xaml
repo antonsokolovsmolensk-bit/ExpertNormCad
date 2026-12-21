@@ -44,7 +44,7 @@
                                    Foreground="#F8FAFC" FontWeight="Bold" Margin="0,0,0,7"/>
                         <WrapPanel>
                             <Button x:Name="BtnInspectResumeBlocks" Content="ПРОВЕРИТЬ ГОТОВЫЕ БАЗЫ (ТОЛЬКО ЧТЕНИЕ)"
-                                    Click="BtnInspectResumeBlocks_Click" Background="#1D4ED8" Foreground="White"
+                                    Click="BtnInspectResumeBlocks_Click" Background="#1D4ED8" Foreground="White" IsEnabled="False"
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0"/>
                             <Button x:Name="BtnRunSelectedResumeBlock" Content="ЗАПУСТИТЬ ОДИН ОТМЕЧЕННЫЙ БЛОК"
                                     Click="BtnRunSelectedResumeBlock_Click" Background="#0F766E" Foreground="White"
@@ -62,7 +62,7 @@
                                                   Margin="0,0,9,0"/>
                                         <TextBlock Text="{Binding Key}" Foreground="#F8FAFC"
                                                    FontFamily="Consolas" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding ImagePaths.Count, StringFormat= — {0} кадров}"
+                                        <TextBlock Text="{Binding ImagePaths.Count, StringFormat=' — {0} кадров'}"
                                                    Foreground="#CBD5E1" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </DockPanel>
                                 </DataTemplate>
