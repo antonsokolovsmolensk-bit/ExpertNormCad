@@ -34,7 +34,7 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public sealed record UpdateProgress(string Stage, long BytesReceived, long? TotalBytes);
 
-    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ReleasePageUrl);
+    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ReleasePageUrl, int BuildNumber);
 
     public static class AppUpdaterEngine
     {
@@ -66,6 +66,36 @@ namespace ExpertNormCAD.Engines
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
             return v ?? new Version(1, 0, 0, 0);
+        }
+
+        // Control builds use the independent CI run number in InformationalVersion:
+        // 1.10.15+build.2482. Stable release version comparison remains unchanged.
+        public static int GetCurrentBuildNumber()
+        {
+            string informationalVersion = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
+            const string marker = "+build.";
+            int markerIndex = informationalVersion.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (markerIndex < 0) return 0;
+            string suffix = informationalVersion.Substring(markerIndex + marker.Length);
+            int digitCount = 0;
+            while (digitCount < suffix.Length && char.IsDigit(suffix[digitCount])) digitCount++;
+            return digitCount > 0 && int.TryParse(suffix.Substring(0, digitCount), out int buildNumber)
+                ? buildNumber
+                : 0;
+        }
+
+        private static int ParseTrailingBuildNumber(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return 0;
+            int end = value.Length - 1;
+            while (end >= 0 && !char.IsDigit(value[end])) end--;
+            if (end < 0) return 0;
+            int start = end;
+            while (start >= 0 && char.IsDigit(value[start])) start--;
+            return int.TryParse(value.Substring(start + 1, end - start), out int buildNumber)
+                ? buildNumber
+                : 0;
         }
 
         public static string ResolveUpdatesFolder()
@@ -249,7 +279,7 @@ namespace ExpertNormCAD.Engines
                     string date = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
                     string notes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
                     string page = release.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty;
-                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page), $"Найдена контрольная сборка {tag}.");
+                    int buildNumber = ParseTrailingBuildNumber(name);\n                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page, buildNumber), $"Найдена контрольная сборка {tag} (build {buildNumber}).");
                 }
                 return (null, "Опубликованных контрольных сборок пока нет. Они появятся после успешной сборки ветки разработки.");
             }
