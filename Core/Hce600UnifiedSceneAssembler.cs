@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -52,7 +53,8 @@ public static class Hce600UnifiedSceneAssembler
     private sealed record OverlapBox(Point3 Min, Point3 Max);
     private sealed record Pair(Point3 Source, Point3 Target, double DistanceSquared);
     private sealed record CloudInput(BlockInput Input, string PlyPath, string ManifestPath,
-        string Sha256, PlyPointCloudReader.PointCloud Cloud, Point3[] Sample);
+        string Sha256, string ManifestSha256, Hce600GeoreferencedBlockCatalog.Inspection Qa,
+        PlyPointCloudReader.PointCloud Cloud, Point3[] Sample);
     private sealed record RigidTransform(double[,] R, Point3 T)
     {
         public static RigidTransform Identity => new(new double[,] {
@@ -124,7 +126,8 @@ public static class Hce600UnifiedSceneAssembler
             var cloud = PlyPointCloudReader.Load(qa.PointCloudPath, options.MaximumIcpSamples, cancellationToken);
             if (cloud.VertexCount <= 0 || cloud.DisplayVertices.Count < options.MinimumCorrespondences)
                 throw new InvalidDataException($"Блок {block.BlockKey} содержит недостаточно точек для устойчивой ICP-проверки.");
-            inputs.Add(new CloudInput(block, qa.PointCloudPath, qa.ManifestPath, qa.Sha256, cloud,
+            inputs.Add(new CloudInput(block, qa.PointCloudPath, qa.ManifestPath, qa.Sha256,
+                ComputeSha256(qa.ManifestPath), qa, cloud,
                 cloud.DisplayVertices.Select(v => new Point3(v.X, v.Y, v.Z)).ToArray()));
         }
 
@@ -296,6 +299,19 @@ public static class Hce600UnifiedSceneAssembler
             inputs = inputs.Select((x, i) => new
             {
                 x.Input.BlockKey, x.PlyPath, x.ManifestPath, x.Sha256,
+                manifestSha256 = x.ManifestSha256,
+                sourceImageCount = x.Input.SourceImages.Count,
+                sourceImageFingerprint = ReadManifestString(x.ManifestPath, "sourceImageFingerprint"),
+                georeferenceQa = new
+                {
+                    x.Qa.InlierCameraControls,
+                    horizontalRmsResidual = x.Qa.HorizontalRms,
+                    verticalRmsResidual = x.Qa.VerticalRms,
+                    x.Qa.VertexCount
+                },
+                coordinateFrame,
+                coordinateUnit = "metre (explicitly confirmed by user at assembly time)",
+                verticalReference = "common HCE600 local H reference (explicitly confirmed by user at assembly time)",
                 x.Cloud.VertexCount, transform = DescribeTransform(transforms[i])
             }).ToArray(),
             inputVertices,
@@ -562,6 +578,21 @@ public static class Hce600UnifiedSceneAssembler
         a[2,0] * p.X + a[2,1] * p.Y + a[2,2] * p.Z);
 
     private static Point3 Add(Point3 a, Point3 b) => a + b;
+
+    private static string ComputeSha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    private static string ReadManifestString(string path, string property)
+    {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+        if (!document.RootElement.TryGetProperty(property, out var value) ||
+            value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+            throw new InvalidDataException("Georeferenced-block manifest field is missing: " + property);
+        return value.GetString()!;
+    }
 
     private static string BuildOutputHeader(long vertices) =>
         "ply\nformat binary_little_endian 1.0\ncomment HCE600 unified scene; local E/N/H; see sidecar QA JSON\nelement vertex " +
