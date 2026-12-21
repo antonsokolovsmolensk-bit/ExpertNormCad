@@ -205,6 +205,14 @@ namespace ExpertNormCAD.Core
                     "Sparse model and undistorted images exist; run only InterfaceCOLMAP and DensifyPointCloud.",
                     root, null, validScene ? scene : null, sparse, workspace, imageCount);
 
+            bool hasSparseDirectory = Directory.Exists(Path.Combine(root, "sparse")) ||
+                Directory.Exists(Path.Combine(workspace, "sparse"));
+            if (hasSparseDirectory && sparse == null)
+                return new(Hce600ResumeDisposition.IncompleteWorkspace,
+                    "Sparse directory exists but does not contain a complete COLMAP binary model; preserve it and do not overwrite automatically.",
+                    root, null, validScene ? scene : null, null,
+                    Directory.Exists(workspace) ? workspace : null, imageCount);
+
             if (sparse != null)
                 return new(Hce600ResumeDisposition.UndistortThenImportAndDensify,
                     "Sparse model exists but undistorted workspace is missing; skip feature extraction, matching and mapper.",
