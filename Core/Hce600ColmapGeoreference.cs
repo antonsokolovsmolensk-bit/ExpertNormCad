@@ -19,6 +19,21 @@ public static class Hce600ColmapGeoreference
 {
     public const string AlgorithmVersion = "colmap-local-enh-control-plane-v3";
 
+    /// <summary>
+    /// Rewrites PLY point coordinates while preserving unrelated scalar and variable-length list properties.
+    /// </summary>
+    public static void TransformPlyCoordinates(
+        string inputPath, string outputPath,
+        Func<(double X, double Y, double Z), (double X, double Y, double Z)> transform,
+        Func<(double X, double Y, double Z), (double X, double Y, double Z)> transformNormal)
+    {
+        ArgumentNullException.ThrowIfNull(transform);
+        ArgumentNullException.ThrowIfNull(transformNormal);
+        TransformPly(inputPath, outputPath,
+            p => { var q = transform((p.X, p.Y, p.Z)); return new Vec3(q.X, q.Y, q.Z); },
+            n => { var q = transformNormal((n.X, n.Y, n.Z)); return new Vec3(q.X, q.Y, q.Z); });
+    }
+
     public static Hce600GeoreferenceResult TryGeoreferenceBlock(
         string colmapImagesTxt,
         IReadOnlyList<string> sourceImages,
