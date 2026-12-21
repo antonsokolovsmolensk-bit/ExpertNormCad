@@ -91,12 +91,8 @@ public static class Hce600SelectedBlockRunner
             Directory.CreateDirectory(logs);
 
             progress?.Report("COLMAP Matching: используем сохранённые keypoints/descriptors; Feature Extraction пропущен.");
-            await RunColmap(colmap, new[]
-            {
-                "exhaustive_matcher", "--database_path", database,
-                "--SiftMatching.use_gpu", "0",
-                "--SiftMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
-            }, workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
+            await RunColmap(colmap, BuildMatcherArguments(database, threads),
+                workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
 
             progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
             var mapper = Hce600BlockStitchEngine.BuildMappingArguments(database, imageRoot, sparse, threads, false);
@@ -110,12 +106,8 @@ public static class Hce600SelectedBlockRunner
 
             string denseWorkspace = Path.Combine(workspace, "colmap_dense");
             progress?.Report("COLMAP image_undistorter: готовлю workspace для OpenMVS.");
-            await RunColmap(colmap, new[]
-            {
-                "image_undistorter", "--image_path", imageRoot,
-                "--input_path", sparse, "--output_path", denseWorkspace,
-                "--output_type", "COLMAP"
-            }, workspace, Path.Combine(logs, "image-undistorter.log"), cancellationToken).ConfigureAwait(false);
+            await RunColmap(colmap, BuildUndistorterArguments(imageRoot, sparse, denseWorkspace),
+                workspace, Path.Combine(logs, "image-undistorter.log"), cancellationToken).ConfigureAwait(false);
 
             int undistorted = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
             if (undistorted != block.ImagePaths.Count)
@@ -139,6 +131,30 @@ public static class Hce600SelectedBlockRunner
             // Keep the unique workspace and logs for diagnosis. Never clean up or touch source artifacts.
             throw;
         }
+    }
+
+    public static IReadOnlyList<string> BuildMatcherArguments(string databasePath, int threads)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath)) throw new ArgumentException("Database path is required.", nameof(databasePath));
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "exhaustive_matcher", "--database_path", databasePath,
+            "--SiftMatching.use_gpu", "0",
+            "--SiftMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
+        };
+    }
+
+    public static IReadOnlyList<string> BuildUndistorterArguments(string imagePath, string sparsePath, string outputPath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath) || string.IsNullOrWhiteSpace(sparsePath) ||
+            string.IsNullOrWhiteSpace(outputPath)) throw new ArgumentException("Undistorter paths are required.");
+        return new[]
+        {
+            "image_undistorter", "--image_path", imagePath,
+            "--input_path", sparsePath, "--output_path", outputPath,
+            "--output_type", "COLMAP"
+        };
     }
 
     private static async Task RunColmap(string executable, IEnumerable<string> args, string cwd,
