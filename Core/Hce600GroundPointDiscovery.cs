@@ -8,19 +8,22 @@ using System.Text;
 namespace ExpertNormCAD.Core;
 
 /// <summary>
-/// Read-only discovery of survey point sidecars that may support a local landing/ground surface.
-/// Discovery is deliberately conservative: image-pose files are excluded, coordinate columns
-/// must be explicit, and no CRS or ground classification is inferred from numeric values alone.
+/// Read-only discovery and quality-gated extraction of explicit HCE600 ground control points.
+/// Coordinates and elevations are preserved exactly as supplied: no CRS conversion, datum shift,
+/// axis swap, or pole-height correction is performed.
 /// </summary>
 public static class Hce600GroundPointDiscovery
 {
     private static readonly HashSet<string> CandidateExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".csv", ".txt", ".tsv" };
 
-    public static DiscoveryResult Scan(string sourceRoot)
+    public static DiscoveryResult Scan(string sourceRoot, GroundPointDiscoverySettings? settings = null)
     {
         if (string.IsNullOrWhiteSpace(sourceRoot) || !Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Каталог исходной задачи не найден.");
+
+        settings ??= new GroundPointDiscoverySettings();
+        settings.Validate();
 
         var result = new DiscoveryResult { SourceRoot = Path.GetFullPath(sourceRoot) };
         foreach (string path in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
@@ -39,7 +42,8 @@ public static class Hce600GroundPointDiscovery
                 var lines = File.ReadLines(path).Take(5001).ToArray();
                 if (lines.Length < 2 || lines.Length > 5000) continue;
                 char delimiter = DetectDelimiter(lines[0]);
-                var headers = Split(lines[0], delimiter).Select(Normalize).ToArray();
+                var rawHeaders = Split(lines[0], delimiter);
+                var headers = rawHeaders.Select(Normalize).ToArray();
                 int e = Find(headers, "easting", "east", "e", "x", "locale", "localx");
                 int n = Find(headers, "northing", "north", "n", "y", "localn", "localy");
                 int h = Find(headers, "elevation", "height", "altitude", "h", "z", "localh", "localz");
@@ -47,24 +51,69 @@ public static class Hce600GroundPointDiscovery
                 int code = Find(headers, "code", "class", "classification", "featurecode", "description", "тип", "класс");
                 if (e < 0 || n < 0 || h < 0 || id < 0) continue;
 
-                int parsed = 0, valid = 0, ground = 0, check = 0, unknown = 0;
+                int hrms = FindMetricColumn(headers, "hrms", "horizontalrms", "horizontalaccuracy", "planaccuracy");
+                int vrms = FindMetricColumn(headers, "vrms", "verticalrms", "verticalaccuracy", "heightaccuracy");
+                MetricUnit hrmsUnit = hrms >= 0 ? ReadMetricUnit(rawHeaders[hrms]) : MetricUnit.Unknown;
+                MetricUnit vrmsUnit = vrms >= 0 ? ReadMetricUnit(rawHeaders[vrms]) : MetricUnit.Unknown;
+
+                int parsed = 0, valid = 0, ground = 0, check = 0, unknown = 0, accepted = 0;
                 foreach (string line in lines.Skip(1))
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     parsed++;
                     var values = Split(line, delimiter);
-                    if (e >= values.Count || n >= values.Count || h >= values.Count) continue;
-                    if (!TryNumber(values[e], out _) || !TryNumber(values[n], out _) || !TryNumber(values[h], out _)) continue;
+                    if (e >= values.Count || n >= values.Count || h >= values.Count || id >= values.Count) continue;
+                    if (!TryNumber(values[e], out double east) ||
+                        !TryNumber(values[n], out double north) ||
+                        !TryNumber(values[h], out double elevation)) continue;
                     valid++;
+
                     string label = code >= 0 && code < values.Count ? values[code] : string.Empty;
                     string normalizedLabel = Normalize(label);
-                    if (ContainsAny(normalizedLabel, "ground", "terrain", "earth", "грунт", "земля", "поверхность", "отметказемли"))
-                        ground++;
-                    else if (ContainsAny(normalizedLabel, "check", " контроль", "контроль", "ровер", "checkpoint", "контр"))
-                        check++;
+                    bool isGround = ContainsAny(normalizedLabel, "ground", "terrain", "earth", "грунт", "земля", "поверхность", "отметказемли");
+                    if (isGround) ground++;
+                    else if (ContainsAny(normalizedLabel, "check", "контроль", "ровер", "checkpoint", "контр")) check++;
                     else unknown++;
+
+                    if (!isGround || hrms < 0 || vrms < 0 ||
+                        hrmsUnit == MetricUnit.Unknown || vrmsUnit == MetricUnit.Unknown ||
+                        hrms >= values.Count || vrms >= values.Count ||
+                        !TryNumber(values[hrms], out double rawHrms) ||
+                        !TryNumber(values[vrms], out double rawVrms))
+                        continue;
+
+                    double hrmsM = ToMeters(rawHrms, hrmsUnit);
+                    double vrmsM = ToMeters(rawVrms, vrmsUnit);
+                    if (!double.IsFinite(hrmsM) || !double.IsFinite(vrmsM) ||
+                        hrmsM < 0 || vrmsM < 0 ||
+                        !(hrmsM < settings.MaximumHrmsMeters) ||
+                        !(vrmsM < settings.MaximumVrmsMetersExclusive))
+                        continue;
+
+                    string pointId = values[id].Trim();
+                    if (pointId.Length == 0) continue;
+                    result.GroundPoints.Add(new Hce600GroundControlPoint
+                    {
+                        Id = pointId,
+                        Easting = east,
+                        Northing = north,
+                        GroundElevation = elevation,
+                        HrmsMeters = hrmsM,
+                        VrmsMeters = vrmsM,
+                        Classification = label.Trim(),
+                        SourceFilePath = Path.GetFullPath(path),
+                        SourceRowNumber = parsed + 1,
+                        HeightIsGroundElevation = true,
+                        PoleHeightCorrectionApplied = false,
+                        CoordinateReferenceStatus = "UNVERIFIED"
+                    });
+                    accepted++;
                 }
+
                 if (!suggestiveName && valid == 0) continue;
+                string status = hrms < 0 || vrms < 0 ? "MISSING_HRMS_VRMS_COLUMNS" :
+                    hrmsUnit == MetricUnit.Unknown || vrmsUnit == MetricUnit.Unknown ? "UNKNOWN_ACCURACY_UNITS" :
+                    accepted > 0 ? "READY_STRUCTURED_POINTS" : "NO_POINTS_PASSED_QUALITY_FILTER";
                 result.Files.Add(new DiscoveredPointFile
                 {
                     Path = Path.GetFullPath(path),
@@ -73,14 +122,17 @@ public static class Hce600GroundPointDiscovery
                     GroundLabelCount = ground,
                     CheckPointLabelCount = check,
                     UnknownLabelCount = unknown,
-                    EastingColumn = headers[e],
-                    NorthingColumn = headers[n],
-                    HeightColumn = headers[h],
-                    IdColumn = headers[id],
-                    ClassificationColumn = code >= 0 ? headers[code] : null,
+                    AcceptedGroundPointCount = accepted,
+                    EastingColumn = rawHeaders[e],
+                    NorthingColumn = rawHeaders[n],
+                    HeightColumn = rawHeaders[h],
+                    IdColumn = rawHeaders[id],
+                    ClassificationColumn = code >= 0 ? rawHeaders[code] : null,
+                    HrmsColumn = hrms >= 0 ? rawHeaders[hrms] : null,
+                    VrmsColumn = vrms >= 0 ? rawHeaders[vrms] : null,
                     HasExplicitGroundLabels = ground > 0,
-                    Status = "DISCOVERED_NOT_YET_USABLE",
-                    Note = "Требуется подтвердить локальную CRS/единицы/вертикальный датум и назначение точек. Файл не изменён; точки не подмешаны в поверхность."
+                    Status = status,
+                    Note = "Координаты и H сохранены без преобразований. Высота трактуется как отметка грунта; высота вехи повторно не вычитается. CRS/единицы координат/вертикальный датум остаются непроверенными."
                 });
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is DecoderFallbackException)
@@ -88,7 +140,44 @@ public static class Hce600GroundPointDiscovery
                 result.Warnings.Add(Path.GetFileName(path) + ": " + ex.Message);
             }
         }
+
+        result.Status = result.GroundPoints.Count > 0 ? "READY_STRUCTURED_POINTS" : "NO_GROUND_POINTS_OPTIONAL";
+        result.CanContinueWithoutGroundPoints = result.GroundPoints.Count == 0;
+        result.QualityProfile = new GroundPointQualityProfile
+        {
+            MaximumHrmsMetersExclusive = settings.MaximumHrmsMeters,
+            MaximumVrmsMetersExclusive = settings.MaximumVrmsMetersExclusive
+        };
         return result;
+    }
+
+    private enum MetricUnit { Unknown, Meters, Centimeters, Millimeters }
+
+    private static double ToMeters(double value, MetricUnit unit) => unit switch
+    {
+        MetricUnit.Meters => value,
+        MetricUnit.Centimeters => value / 100.0,
+        MetricUnit.Millimeters => value / 1000.0,
+        _ => double.NaN
+    };
+
+    private static MetricUnit ReadMetricUnit(string header)
+    {
+        string normalized = Normalize(header);
+        if (normalized.EndsWith("mm", StringComparison.Ordinal)) return MetricUnit.Millimeters;
+        if (normalized.EndsWith("cm", StringComparison.Ordinal)) return MetricUnit.Centimeters;
+        if (normalized.EndsWith("m", StringComparison.Ordinal)) return MetricUnit.Meters;
+        return MetricUnit.Unknown;
+    }
+
+    private static int FindMetricColumn(IReadOnlyList<string> headers, params string[] aliases)
+    {
+        for (int i = 0; i < headers.Count; i++)
+            if (aliases.Any(a => headers[i] == Normalize(a) ||
+                headers[i].StartsWith(Normalize(a), StringComparison.Ordinal) &&
+                headers[i].Length > Normalize(a).Length))
+                return i;
+        return -1;
     }
 
     private static bool ContainsAny(string value, params string[] tokens) =>
@@ -111,10 +200,9 @@ public static class Hce600GroundPointDiscovery
     private static char DetectDelimiter(string header)
     {
         char[] candidates = { '\t', ';', ',', '|' };
-        return candidates.Select(c => (c, Count: header.Count(x => x == c)))
-            .OrderByDescending(x => x.Count).First().Count > 0
-            ? candidates.Select(c => (c, Count: header.Count(x => x == c))).OrderByDescending(x => x.Count).First().c
-            : ',';
+        var best = candidates.Select(c => (Delimiter: c, Count: header.Count(x => x == c)))
+            .OrderByDescending(x => x.Count).First();
+        return best.Count > 0 ? best.Delimiter : ',';
     }
 
     private static List<string> Split(string line, char delimiter)
@@ -138,9 +226,52 @@ public static class Hce600GroundPointDiscovery
     }
 }
 
+public sealed class GroundPointDiscoverySettings
+{
+    /// <summary>Maximum HRMS in metres; accepted points must be strictly below this value.</summary>
+    public double MaximumHrmsMeters { get; set; } = 0.08;
+    /// <summary>VRMS limit in metres; accepted points must be strictly below 0.10 m.</summary>
+    public double MaximumVrmsMetersExclusive { get; set; } = 0.10;
+
+    public void Validate()
+    {
+        if (!double.IsFinite(MaximumHrmsMeters) || MaximumHrmsMeters <= 0 ||
+            !double.IsFinite(MaximumVrmsMetersExclusive) ||
+            Math.Abs(MaximumVrmsMetersExclusive - 0.10) > 1e-12)
+            throw new ArgumentOutOfRangeException(nameof(MaximumHrmsMeters),
+                "HRMS должен быть положительным конечным порогом; VRMS для HCE600 фиксирован на строгом пределе 0,10 м.");
+    }
+}
+
+public sealed class GroundPointQualityProfile
+{
+    public double MaximumHrmsMetersExclusive { get; init; }
+    public double MaximumVrmsMetersExclusive { get; init; }
+}
+
+public sealed class Hce600GroundControlPoint
+{
+    public string Id { get; init; } = string.Empty;
+    public double Easting { get; init; }
+    public double Northing { get; init; }
+    public double GroundElevation { get; init; }
+    public double HrmsMeters { get; init; }
+    public double VrmsMeters { get; init; }
+    public string Classification { get; init; } = string.Empty;
+    public string SourceFilePath { get; init; } = string.Empty;
+    public int SourceRowNumber { get; init; }
+    public bool HeightIsGroundElevation { get; init; }
+    public bool PoleHeightCorrectionApplied { get; init; }
+    public string CoordinateReferenceStatus { get; init; } = "UNVERIFIED";
+}
+
 public sealed class DiscoveryResult
 {
     public string SourceRoot { get; set; } = string.Empty;
+    public string Status { get; set; } = "NO_GROUND_POINTS_OPTIONAL";
+    public bool CanContinueWithoutGroundPoints { get; set; } = true;
+    public GroundPointQualityProfile QualityProfile { get; set; } = new();
+    public List<Hce600GroundControlPoint> GroundPoints { get; } = new();
     public List<DiscoveredPointFile> Files { get; } = new();
     public List<string> Warnings { get; } = new();
 }
@@ -153,11 +284,14 @@ public sealed class DiscoveredPointFile
     public int GroundLabelCount { get; set; }
     public int CheckPointLabelCount { get; set; }
     public int UnknownLabelCount { get; set; }
+    public int AcceptedGroundPointCount { get; set; }
     public string EastingColumn { get; set; } = string.Empty;
     public string NorthingColumn { get; set; } = string.Empty;
     public string HeightColumn { get; set; } = string.Empty;
     public string IdColumn { get; set; } = string.Empty;
     public string? ClassificationColumn { get; set; }
+    public string? HrmsColumn { get; set; }
+    public string? VrmsColumn { get; set; }
     public bool HasExplicitGroundLabels { get; set; }
     public string Status { get; set; } = string.Empty;
     public string Note { get; set; } = string.Empty;
