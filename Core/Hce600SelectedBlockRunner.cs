@@ -914,8 +914,15 @@ ORDER BY c.camera_id;";
         return names;
     }
 
-    private static string NormalizeColmapImageName(string name) =>
-        (name ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/').TrimStart('.').TrimStart('/');
+    private static string NormalizeColmapImageName(string name)
+    {
+        string normalized = (name ?? string.Empty).Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal)) normalized = normalized[2..];
+        if (normalized.StartsWith("/", StringComparison.Ordinal) ||
+            normalized.Split('/').Any(part => part == ".." || part == "."))
+            throw new InvalidDataException("COLMAP image name contains an absolute or parent-relative path: " + name);
+        return normalized;
+    }
 
     private static string GetColmapImageBasename(string name)
     {
