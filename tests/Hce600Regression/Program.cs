@@ -228,13 +228,35 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
             true, "fake CPU dense pass", Path.Combine(outputDirectory, "scene.mvs"), ply,
             1, false, Path.Combine(outputDirectory, "logs"), "test adapter");
     };
+    string selectedWorkspaceName = freshQueue.Blocks[0].Key.Replace('/', '_');
+    foreach (char invalid in Path.GetInvalidFileNameChars())
+        selectedWorkspaceName = selectedWorkspaceName.Replace(invalid, '_');
+    string incompleteWorkspace = Path.Combine(runnerOutput, "_SELECTED_BLOCK_RUNS", selectedWorkspaceName);
+    Directory.CreateDirectory(Path.Combine(incompleteWorkspace, "logs"));
+    string staleMarker = Path.Combine(incompleteWorkspace, "logs", "old-matching.log");
+    File.WriteAllText(staleMarker, "interrupted previous attempt");
     var integrated = Hce600SelectedBlockRunner.RunWithAdaptersAsync(
         result, freshQueue, freshQueue.Blocks[0].Key, runnerOutput, 1, CancellationToken.None,
         null, "fake-colmap", "fake-openmvs", fakeColmap, fakeOpenMvs).GetAwaiter().GetResult();
+    Require(!File.Exists(staleMarker),
+        "An incomplete selected-block workspace without a ready scene_dense.ply must be replaced before retry.");
     Require(stageNames.SequenceEqual(new[] { "exhaustive_matcher", "mapper", "model_converter", "image_undistorter" }),
         "Selected-block runner must execute Matching, Mapper and undistortion only, without Feature Extraction.");
     Require(integrated.ImageCount == 4 && File.Exists(integrated.DensePly),
         "Selected-block orchestration must complete through the CPU OpenMVS adapter.");
+    bool completedWorkspaceProtected = false;
+    try
+    {
+        Hce600SelectedBlockRunner.RunWithAdaptersAsync(
+            result, freshQueue, freshQueue.Blocks[0].Key, runnerOutput, 1, CancellationToken.None,
+            null, "fake-colmap", "fake-openmvs", fakeColmap, fakeOpenMvs).GetAwaiter().GetResult();
+    }
+    catch (IOException ex) when (ex.Message.Contains("ready scene_dense.ply", StringComparison.OrdinalIgnoreCase))
+    {
+        completedWorkspaceProtected = true;
+    }
+    Require(completedWorkspaceProtected,
+        "A selected-block workspace containing a ready scene_dense.ply must never be overwritten.");
     Require(Directory.GetFiles(Path.Combine(integrated.Workspace, "images"), "*", SearchOption.AllDirectories).Length == 4,
         "Selected-block workspace must contain only the selected block's copied images.");
     Require(new FileInfo(originalTaskDb).Length == taskDbLengthBefore &&
@@ -899,9 +921,18 @@ static void TestHce600SelectedBlockRunnerArguments()
     var matcher = Hce600SelectedBlockRunner.BuildMatcherArguments(@"C:\\isolated\\database.db", 4);
     Require(matcher[0] == "exhaustive_matcher" &&
         matcher.Contains("--database_path") &&
-        matcher.Contains("--SiftMatching.use_gpu") &&
+        matcher.Contains("--FeatureMatching.use_gpu") &&
+        matcher.Contains("--FeatureMatching.num_threads") &&
         matcher.Contains("0"),
-        "Selected-block SfM must run matching from the isolated database on CPU.");
+        "Selected-block SfM must use COLMAP 4.1.1 FeatureMatching CPU options.");
+    Require(!matcher.Any(x => x.Contains("SiftMatching", StringComparison.OrdinalIgnoreCase)),
+        "Selected-block matching must not pass legacy SiftMatching options.");
+    var mapper = Hce600BlockStitchEngine.BuildMappingArguments("database.db", "images", "sparse", 4, false);
+    Require(mapper[0] == "mapper" &&
+        !mapper.Any(x => x.Contains("SiftMatching", StringComparison.OrdinalIgnoreCase) ||
+                         x.Contains("FeatureMatching", StringComparison.OrdinalIgnoreCase) ||
+                         x.Contains("pose_prior", StringComparison.OrdinalIgnoreCase)),
+        "Selected-block Mapper must use standard COLMAP 4.1.1 options without legacy matching or pose-prior flags.");
     Require(!matcher.Contains("feature_extractor", StringComparer.OrdinalIgnoreCase),
         "Selected-block SfM must not repeat Feature Extraction.");
     Require(!matcher.Any(x => x.Contains("cuda", StringComparison.OrdinalIgnoreCase)),
