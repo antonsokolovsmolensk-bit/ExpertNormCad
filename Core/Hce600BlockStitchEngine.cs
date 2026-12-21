@@ -528,6 +528,9 @@ namespace ExpertNormCAD.Core
                             report.Add($"  block_{blockNo:D4}: OpenMVS DENSE FAILED: {dense.Message}");
                             throw new InvalidOperationException($"OpenMVS не построил плотное облако для {task.Name}/block_{blockNo:D4}: {dense.Message}");
                         }
+                        durableBlock.CurrentStage = Hce600ResumeStage.DenseValidation;
+                        durableBlock.LastCompletedStage = Hce600ResumeStage.DenseValidation;
+                        Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                         report.Add($"  block_{blockNo:D4}: OpenMVS dense vertices {dense.VertexCount:N0}; RGB={dense.HasRgb}; backend={dense.Backend}; PLY={dense.DensePlyPath}");
                         var denseInfo = new FileInfo(dense.DensePlyPath);
                         SessionBlackBoxLogger.Log("HCE600 / OpenMVS dense", "Плотное облако OpenMVS проверено.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Вершин"] = dense.VertexCount.ToString(CultureInfo.InvariantCulture), ["RGB"] = dense.HasRgb.ToString(), ["Backend"] = dense.Backend, ["PLY"] = dense.DensePlyPath, ["PLY_байт"] = denseInfo.Exists ? denseInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Scene_MVS"] = dense.ScenePath, ["Логи"] = dense.LogDirectory });
