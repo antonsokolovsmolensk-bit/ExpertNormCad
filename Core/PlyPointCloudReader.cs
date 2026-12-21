@@ -87,6 +87,109 @@ public static class PlyPointCloudReader
         };
     }
 
+
+    /// <summary>
+    /// Streams every vertex without retaining the point cloud in memory. List properties
+    /// are parsed and skipped; XYZ/RGB scalar fields are returned in declaration order.
+    /// </summary>
+    public static long ReadVertices(string filePath, Action<Vertex> onVertex,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) throw new ArgumentException("PLY path is required.", nameof(filePath));
+        ArgumentNullException.ThrowIfNull(onVertex);
+        string fullPath = Path.GetFullPath(filePath);
+        var info = new FileInfo(fullPath);
+        if (!info.Exists) throw new FileNotFoundException("PLY file was not found.", fullPath);
+        if (info.Length < 16) throw new InvalidDataException("PLY file is empty or too short.");
+
+        using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            1024 * 1024, FileOptions.SequentialScan);
+        using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true);
+        Header header = ReadHeader(reader);
+        if (header.VertexCount <= 0) throw new InvalidDataException("PLY contains no vertices.");
+
+        int xi = FindProperty(header.Properties, "x");
+        int yi = FindProperty(header.Properties, "y");
+        int zi = FindProperty(header.Properties, "z");
+        int ri = FindProperty(header.Properties, "red", "r");
+        int gi = FindProperty(header.Properties, "green", "g");
+        int bi = FindProperty(header.Properties, "blue", "b");
+        if (xi < 0 || yi < 0 || zi < 0)
+            throw new InvalidDataException("PLY vertex element must contain scalar x, y and z properties.");
+        bool hasColor = ri >= 0 && gi >= 0 && bi >= 0;
+
+        if (header.Format == "ascii")
+        {
+            using var text = new StreamReader(stream, Encoding.ASCII, false, 1024 * 1024, leaveOpen: true);
+            for (long index = 0; index < header.VertexCount; index++)
+            {
+                if ((index & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+                string? line = text.ReadLine();
+                if (line == null) throw new InvalidDataException($"PLY ended at vertex {index} of {header.VertexCount}.");
+                string[] values = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                int cursor = 0;
+                double x = 0, y = 0, z = 0, red = 190, green = 205, blue = 220;
+                for (int p = 0; p < header.Properties.Count; p++)
+                {
+                    Property property = header.Properties[p];
+                    if (property.IsList)
+                    {
+                        long count = ParseListCount(values, ref cursor, index);
+                        if (count > 10_000_000 || count > values.Length - cursor)
+                            throw new InvalidDataException($"PLY vertex {index} list is invalid or truncated.");
+                        cursor += (int)count;
+                        continue;
+                    }
+                    if (cursor >= values.Length)
+                        throw new InvalidDataException($"PLY vertex {index} has fewer values than declared properties.");
+                    double value = ParseDouble(values[cursor++]);
+                    if (p == xi) x = value; else if (p == yi) y = value; else if (p == zi) z = value;
+                    else if (p == ri) red = value; else if (p == gi) green = value; else if (p == bi) blue = value;
+                }
+                if (cursor != values.Length) throw new InvalidDataException($"PLY vertex {index} has unexpected trailing values.");
+                if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z))
+                    throw new InvalidDataException($"PLY vertex {index} has non-finite XYZ coordinates.");
+                onVertex(new Vertex(x, y, z,
+                    hasColor ? ToByte(red, header.Properties[ri].Type) : (byte)190,
+                    hasColor ? ToByte(green, header.Properties[gi].Type) : (byte)205,
+                    hasColor ? ToByte(blue, header.Properties[bi].Type) : (byte)220, hasColor));
+            }
+        }
+        else if (header.Format == "binary_little_endian")
+        {
+            for (long index = 0; index < header.VertexCount; index++)
+            {
+                if ((index & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+                double x = 0, y = 0, z = 0, red = 190, green = 205, blue = 220;
+                for (int p = 0; p < header.Properties.Count; p++)
+                {
+                    Property property = header.Properties[p];
+                    if (property.IsList)
+                    {
+                        long count = ValidateListCount(ReadScalar(reader, property.CountType), index);
+                        if (count > 10_000_000)
+                            throw new InvalidDataException($"PLY vertex {index} list is unreasonably large.");
+                        for (long item = 0; item < count; item++) _ = ReadScalar(reader, property.ItemType);
+                        continue;
+                    }
+                    double value = ReadScalar(reader, property.Type);
+                    if (p == xi) x = value; else if (p == yi) y = value; else if (p == zi) z = value;
+                    else if (p == ri) red = value; else if (p == gi) green = value; else if (p == bi) blue = value;
+                }
+                if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z))
+                    throw new InvalidDataException($"PLY vertex {index} has non-finite XYZ coordinates.");
+                onVertex(new Vertex(x, y, z,
+                    hasColor ? ToByte(red, header.Properties[ri].Type) : (byte)190,
+                    hasColor ? ToByte(green, header.Properties[gi].Type) : (byte)205,
+                    hasColor ? ToByte(blue, header.Properties[bi].Type) : (byte)220, hasColor));
+            }
+        }
+        else
+            throw new NotSupportedException("Supported PLY formats: ASCII and binary little-endian. Found: " + header.Format);
+
+        return header.VertexCount;
+    }
+
     private static Header ReadHeader(BinaryReader reader)
     {
         string? first = ReadAsciiLine(reader);
