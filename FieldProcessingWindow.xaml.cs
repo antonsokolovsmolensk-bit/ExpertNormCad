@@ -630,6 +630,12 @@ namespace ExpertNormCAD
                 return;
 
             _selectedRoot = dialog.FolderName;
+            _resumeInspection = null;
+            _resumeQueue = null;
+            _resumeOutputRoot = null;
+            LstResumeBlocks.ItemsSource = null;
+            BtnInspectResumeBlocks.IsEnabled = true;
+            BtnRunSelectedResumeBlock.IsEnabled = false;
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             BtnRunHce600.IsEnabled = BtnAnalyze.IsEnabled;
