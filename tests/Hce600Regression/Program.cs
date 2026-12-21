@@ -168,7 +168,7 @@ CREATE TABLE pose_priors(pose_prior_id INTEGER PRIMARY KEY NOT NULL,corr_data_id
 CREATE UNIQUE INDEX pose_prior_data_assignment ON pose_priors(corr_data_id,corr_sensor_id,corr_sensor_type);
 INSERT INTO rigs(rig_id,ref_sensor_id,ref_sensor_type) VALUES(1,1,0);
 INSERT INTO rig_sensors(rig_id,sensor_id,sensor_type,sensor_from_rig) VALUES(1,1,0,NULL);
-INSERT INTO cameras(camera_id,model,width,height,params,prior_focal_length) VALUES(1,1,1600,1200,zeroblob(24),1);
+INSERT INTO cameras(camera_id,model,width,height,params,prior_focal_length) VALUES(1,0,1600,1200,zeroblob(24),1);
 INSERT INTO frames(frame_id,rig_id) VALUES(1,1),(2,1),(3,1),(4,1);
 INSERT INTO frame_data(frame_id,data_id,sensor_id,sensor_type) VALUES(1,1,1,0),(2,2,1,0),(3,3,1,0),(4,4,1,0);
 INSERT INTO images(image_id,name,camera_id) VALUES(1,'task_01/frame%2001.jpg',1),(2,'task_01/nested/frame_02.jpg',1),(3,'task_01/frame_03.jpg',1),(4,'task_01/frame_04.jpg',1);
