@@ -8077,3 +8077,10 @@ Production block size остаётся 200 кадров / overlap 30; идея �
 Подробные алгоритмы, safety gates, параметры, ограничения и regression coverage: [docs/HCE600_BATCH_AND_UNIFIED_SCENE.md](HCE600_BATCH_AND_UNIFIED_SCENE.md). Синтетические тесты не заменяют реальную приёмку; пакетный расчёт и объединение на пользовательских данных не запускать без отдельного согласования.
 
 CI/package request — HCE600 georeference-only recovery, source-image fingerprint Resume Guard, sequential checked-block runner and anchored ICP unified-scene assembly: полный Windows build, HCE600 regression, publish и updater-compatible ZIP.
+
+
+#### CI-проверка пакетного запуска и PLY list properties
+
+- После исправления regression assertion HCE600 regression suite и raster guide preservation regression прошли в CI run 50852250429; сборка приложения также успешна.
+- Этот прогон был validation-only, поэтому publish/package steps были намеренно пропущены. Финальный пакет создаётся отдельным package-trigger commit после зелёной проверки.
+- Реальную ночную очередь не запускать автоматически. После установки нового ZIP сначала выполнить read-only preflight, проверить список и QA статусы, затем отдельно согласовать пакетный запуск.
