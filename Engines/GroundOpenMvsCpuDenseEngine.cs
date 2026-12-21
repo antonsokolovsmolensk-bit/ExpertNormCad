@@ -120,14 +120,7 @@ namespace ExpertNormCAD.Engines
                 int cpuThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
                 SessionBlackBoxLogger.Log("GoPro",
                     $"OpenMVS CPU: ограничение плотной реконструкции до {cpuThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
-                // This runtime is CPU-only (OpenMVS v2.4.0); --cuda-device is not a
-                // supported option in CPU builds and causes an immediate ExitCode=1.
-                var densifyArgs = new List<string> { scenePath, "--max-threads", cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture) };
-                if (algorithm == DenseAlgorithm.CpuSemiGlobalMatching)
-                {
-                    densifyArgs.Add("--fusion-mode");
-                    densifyArgs.Add("-2");
-                }
+                var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm);
 
                 var densify = RunStage(
                     densifyExe,
@@ -171,6 +164,30 @@ namespace ExpertNormCAD.Engines
             {
                 return Fail("Ошибка CPU MVS: " + ex.Message, scenePath, densePlyPath, logDirectory);
             }
+        }
+
+        /// <summary>
+        /// Builds arguments for CPU-only OpenMVS runtimes. Never pass --cuda-device:
+        /// CPU builds (including the project's v2.4.0 runtime) reject that option.
+        /// </summary>
+        public static IReadOnlyList<string> BuildCpuDensifyArguments(
+            string scenePath, int cpuThreads, DenseAlgorithm algorithm = DenseAlgorithm.CpuPatchMatch)
+        {
+            if (string.IsNullOrWhiteSpace(scenePath))
+                throw new ArgumentException("Scene path must be non-empty.", nameof(scenePath));
+            if (cpuThreads < 1 || cpuThreads > 2)
+                throw new ArgumentOutOfRangeException(nameof(cpuThreads), "HCE600 CPU densification is limited to 1-2 threads.");
+            var args = new List<string>
+            {
+                scenePath, "--max-threads",
+                cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            };
+            if (algorithm == DenseAlgorithm.CpuSemiGlobalMatching)
+            {
+                args.Add("--fusion-mode");
+                args.Add("-2");
+            }
+            return args;
         }
 
         private static (bool Success, string Message) RunStage(
