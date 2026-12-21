@@ -182,7 +182,8 @@ public static class Hce600SelectedBlockRunner
 
                 string georefPath = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
                 string georefManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
-                if (File.Exists(georefPath) || File.Exists(georefManifest))
+                string legacyGeorefPath = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
+                if (File.Exists(georefPath) || File.Exists(georefManifest) || File.Exists(legacyGeorefPath))
                 {
                     string message = "Геопривязанный PLY или его QA manifest уже существует, но не прошёл Resume Guard: " +
                         existing.Reason + " Workspace сохранён для review; повторный расчёт запрещён.";
