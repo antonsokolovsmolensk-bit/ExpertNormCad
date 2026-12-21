@@ -915,7 +915,7 @@ ORDER BY c.camera_id;";
     }
 
     private static string NormalizeColmapImageName(string name) =>
-        (name ?? string.Empty).Trim().Replace('\\\\', '/').TrimStart('/').TrimStart('.').TrimStart('/');
+        (name ?? string.Empty).Trim().Replace('\\', '/').TrimStart('/').TrimStart('.').TrimStart('/');
 
     private static string GetColmapImageBasename(string name)
     {
