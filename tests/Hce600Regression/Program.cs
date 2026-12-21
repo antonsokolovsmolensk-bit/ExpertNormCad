@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Globalization;
+using System.Text.Json;
 using System.Threading;
 using ExpertNormCAD.Core;
 using ExpertNormCAD.Engines;
