@@ -115,7 +115,7 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             using var emptyPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
             using var emptyFont = new SKFont(SKTypeface.Default, 18);
-            canvas.DrawText("Откройте файл PLY, чтобы увидеть облако точек", 28, 42, emptyFont, emptyPaint);
+            canvas.DrawText("Откройте файл PLY, чтобы увидеть облако точек", 28, SKTextAlign.Left, emptyFont, emptyPaint);
             return;
         }
 
@@ -164,9 +164,9 @@ public partial class PlyPointCloudViewerWindow : Window
         using var axisPaint = new SKPaint { IsAntialias = true, StrokeWidth = 2 };
         using var axisFont = new SKFont(SKTypeface.Default, 12);
         float ax = 28, ay = height - 34;
-        axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, axisFont, axisPaint);
-        axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, axisFont, axisPaint);
-        axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, axisFont, axisPaint);
+        axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, SKTextAlign.Left, axisFont, axisPaint);
+        axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, SKTextAlign.Left, axisFont, axisPaint);
+        axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, SKTextAlign.Left, axisFont, axisPaint);
     }
 
     private void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
