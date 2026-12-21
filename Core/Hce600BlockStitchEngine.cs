@@ -292,6 +292,7 @@ namespace ExpertNormCAD.Core
                     var blockTimer = Stopwatch.StartNew();
                     var resumeInventory = Hce600ResumeQueueStore.InspectBlock(block);
                     string txt = Path.Combine(block, "sparse_txt");
+                    Directory.CreateDirectory(txt);
                     GroundOpenMvsCpuDenseEngine.Result dense;
 
                     if (resumeInventory.Disposition == Hce600ResumeDisposition.IncompleteWorkspace)
@@ -565,6 +566,16 @@ namespace ExpertNormCAD.Core
                                                     $"pipeline=HCE600; task={task.Name}; block={blockNo:D4}"), token);
                         
                     }
+                    if (resumeInventory.SparseModelDirectory is string reusableSparse &&
+                        Directory.Exists(reusableSparse))
+                    {
+                        string sparseBlocksDirectory = Path.Combine(taskOut, "sparse_blocks");
+                        string retainedSparse = Path.Combine(sparseBlocksDirectory, $"block_{blockNo:D4}_{fingerprint[..8]}");
+                        Directory.CreateDirectory(sparseBlocksDirectory);
+                        if (!Directory.Exists(retainedSparse))
+                            CopyDirectory(reusableSparse, retainedSparse);
+                        report.Add("  RESUME GUARD: сохранённая sparse-модель включена в финальную межблочную увязку: " + retainedSparse);
+                    }
                         if (!dense.Success)
                         {
                             report.Add($"  block_{blockNo:D4}: OpenMVS DENSE FAILED: {dense.Message}");
@@ -595,7 +606,7 @@ namespace ExpertNormCAD.Core
                         string resultSuffix = georeference.Success ? "ENH_local" : "COLMAP_local";
                         string userResultPly = Path.Combine(resultDirectory, $"block_{blockNo:D4}_{resultSuffix}.ply");
                         if (!string.Equals(Path.GetFullPath(checkpointDensePath), Path.GetFullPath(userResultPly), StringComparison.OrdinalIgnoreCase))
-                            File.Move(checkpointDensePath, userResultPly, overwrite: true);
+                            File.Copy(checkpointDensePath, userResultPly, overwrite: true);
                         checkpointDensePath = userResultPly;
                         report.Add("  ПОЛЬЗОВАТЕЛЬСКИЙ РЕЗУЛЬТАТ: " + Path.GetRelativePath(outputRoot, userResultPly));
                         string? blockDsm = BuildBlockDsm(userResultPly, resultDirectory, blockNo,
