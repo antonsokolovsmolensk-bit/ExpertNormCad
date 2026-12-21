@@ -161,9 +161,9 @@ public partial class PlyPointCloudViewerWindow : Window
 
         using var axisPaint = new SKPaint { IsAntialias = true, StrokeWidth = 2, TextSize = 12 };
         float ax = 28, ay = height - 34;
-        axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("E/X", ax + 31, ay + 4, axisPaint);
-        axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("H/Z", ax + 5, ay - 30, axisPaint);
-        axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("N/Y", ax + 5, ay + 18, axisPaint);
+        axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, axisPaint);
+        axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, axisPaint);
+        axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, axisPaint);
     }
 
     private void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
