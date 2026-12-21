@@ -177,6 +177,130 @@ public static class Hce600ResumeArtifactRecovery
         return state;
     }
 
+    /// <summary>
+    /// Creates a disposable COLMAP database snapshot containing only the selected block.
+    /// The verified task database is opened read-only and is never modified.
+    /// Existing feature rows are retained; stale pair matches are cleared so the block
+    /// can run its own intra-task matcher without repeating feature extraction.
+    /// </summary>
+    public static string CreateIsolatedBlockDatabase(InspectionResult inspection,
+        string taskId, IReadOnlyList<string> blockImagePaths, string destinationPath)
+    {
+        if (inspection == null) throw new ArgumentNullException(nameof(inspection));
+        if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(destinationPath))
+            throw new ArgumentException("Task id and destination path are required.");
+        if (blockImagePaths == null || blockImagePaths.Count < 3)
+            throw new InvalidDataException("A block must contain at least three verified images.");
+
+        RecoveredTask task = inspection.Tasks.SingleOrDefault(x =>
+            string.Equals(x.TaskId, taskId, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException("Task is not part of the verified inspection: " + taskId);
+        var selected = new HashSet<string>(blockImagePaths.Select(Path.GetFullPath),
+            StringComparer.OrdinalIgnoreCase);
+        if (selected.Count != blockImagePaths.Count ||
+            selected.Any(path => !task.ImagePaths.Contains(path, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Selected block contains duplicate or unverified source image paths.");
+
+        var selectedVirtualNames = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < task.ImagePaths.Count; i++)
+            if (selected.Contains(Path.GetFullPath(task.ImagePaths[i])))
+                selectedVirtualNames.Add(task.VirtualImageNames[i]);
+
+        string sourceDatabase = Path.Combine(Path.GetDirectoryName(inspection.CommonDatabasePath)!,
+            "task-databases", taskId + ".db");
+        if (!File.Exists(sourceDatabase))
+            throw new FileNotFoundException("Verified task database is missing.", sourceDatabase);
+        string destination = Path.GetFullPath(destinationPath);
+        if (File.Exists(destination) || Directory.Exists(destination))
+            throw new IOException("Refusing to overwrite an existing isolated block database: " + destination);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+
+        var sourceBuilder = new SqliteConnectionStringBuilder
+        {
+            DataSource = sourceDatabase, Mode = SqliteOpenMode.ReadOnly, Cache = SqliteCacheMode.Private
+        };
+        var destinationBuilder = new SqliteConnectionStringBuilder
+        {
+            DataSource = destination, Mode = SqliteOpenMode.ReadWriteCreate, Cache = SqliteCacheMode.Private
+        };
+        using (var source = new SqliteConnection(sourceBuilder.ToString()))
+        using (var target = new SqliteConnection(destinationBuilder.ToString()))
+        {
+            source.Open();
+            target.Open();
+            source.BackupDatabase(target);
+        }
+
+        try
+        {
+            using var connection = new SqliteConnection(destinationBuilder.ToString());
+            connection.Open();
+            using var transaction = connection.BeginTransaction();
+            using (var create = connection.CreateCommand())
+            {
+                create.Transaction = transaction;
+                create.CommandText = "CREATE TEMP TABLE selected_block_names(name TEXT PRIMARY KEY);";
+                create.ExecuteNonQuery();
+            }
+            foreach (string name in selectedVirtualNames)
+            {
+                using var insert = connection.CreateCommand();
+                insert.Transaction = transaction;
+                insert.CommandText = "INSERT INTO selected_block_names(name) VALUES($name);";
+                insert.Parameters.AddWithValue("$name", name);
+                insert.ExecuteNonQuery();
+            }
+
+            var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var list = connection.CreateCommand())
+            {
+                list.Transaction = transaction;
+                list.CommandText = "SELECT name FROM sqlite_master WHERE type='table';";
+                using var reader = list.ExecuteReader();
+                while (reader.Read()) tables.Add(reader.GetString(0));
+            }
+            foreach (string table in new[] { "keypoints", "descriptors", "pose_priors" })
+            {
+                if (!tables.Contains(table)) continue;
+                using var prune = connection.CreateCommand();
+                prune.Transaction = transaction;
+                prune.CommandText = $"DELETE FROM \"{table}\" WHERE image_id NOT IN " +
+                    "(SELECT image_id FROM images WHERE name IN (SELECT name FROM selected_block_names));";
+                prune.ExecuteNonQuery();
+            }
+            foreach (string table in new[] { "matches", "two_view_geometries" })
+            {
+                if (!tables.Contains(table)) continue;
+                using var clear = connection.CreateCommand();
+                clear.Transaction = transaction;
+                clear.CommandText = $"DELETE FROM \"{table}\";";
+                clear.ExecuteNonQuery();
+            }
+            using (var pruneImages = connection.CreateCommand())
+            {
+                pruneImages.Transaction = transaction;
+                pruneImages.CommandText = "DELETE FROM images WHERE name NOT IN (SELECT name FROM selected_block_names);";
+                pruneImages.ExecuteNonQuery();
+            }
+            transaction.Commit();
+
+            using var check = connection.CreateCommand();
+            check.CommandText = "PRAGMA quick_check;";
+            if (!string.Equals(check.ExecuteScalar()?.ToString(), "ok", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Isolated block database failed SQLite quick_check.");
+            using var count = connection.CreateCommand();
+            count.CommandText = "SELECT COUNT(*) FROM images;";
+            if (Convert.ToInt32(count.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != selected.Count)
+                throw new InvalidDataException("Isolated block database image count does not match the selected block.");
+        }
+        catch
+        {
+            try { File.Delete(destination); } catch { }
+            throw;
+        }
+        return destination;
+    }
+
     private static void VerifyRecordedPath(JsonElement json, string property, string expectedPath)
     {
         string recorded = RequiredString(json, property);
