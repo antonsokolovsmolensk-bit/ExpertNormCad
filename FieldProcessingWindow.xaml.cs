@@ -500,12 +500,8 @@ namespace ExpertNormCAD
         private string GetHce600StitchOutputRoot()
         {
             if (string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
-                throw new InvalidOperationException("Сначала выберите корневую папку выгрузки HCE600.");
-            string fullRoot = Path.GetFullPath(_selectedRoot);
-            string parent = Directory.GetParent(fullRoot)?.FullName
-                ?? throw new InvalidOperationException("Не удалось определить родительский каталог выгрузки.");
-            string sourceName = new DirectoryInfo(fullRoot).Name;
-            return Path.Combine(parent, sourceName + "_ExpertNormCAD_Results", "HCE600_Stitch_Current");
+                throw new InvalidOperationException("Сначала выберите папку проекта HCE600.");
+            return Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(_selectedRoot);
         }
 
         private async void BtnInspectResumeBlocks_Click(object sender, RoutedEventArgs e)
