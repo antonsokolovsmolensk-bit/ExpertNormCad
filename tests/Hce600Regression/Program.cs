@@ -183,6 +183,12 @@ static void TestHce600ResumeArtifactRecovery(string root)
             foreach (string file in new[] { "cameras.bin", "images.bin", "points3D.bin" })
                 File.WriteAllBytes(Path.Combine(modelPath, file), new byte[] { 1, 2, 3 });
         }
+        else if (stage == "model_converter")
+        {
+            string outputPath = values[Array.IndexOf(values, "--output_path") + 1];
+            Directory.CreateDirectory(outputPath);
+            File.WriteAllText(Path.Combine(outputPath, "images.txt"), "# synthetic model with no pose sidecar in this isolation fixture\n");
+        }
         else if (stage == "image_undistorter")
         {
             string sourceImages = values[Array.IndexOf(values, "--image_path") + 1];
@@ -212,7 +218,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
     var integrated = Hce600SelectedBlockRunner.RunWithAdaptersAsync(
         result, freshQueue, freshQueue.Blocks[0].Key, runnerOutput, 1, CancellationToken.None,
         null, "fake-colmap", "fake-openmvs", fakeColmap, fakeOpenMvs).GetAwaiter().GetResult();
-    Require(stageNames.SequenceEqual(new[] { "exhaustive_matcher", "mapper", "image_undistorter" }),
+    Require(stageNames.SequenceEqual(new[] { "exhaustive_matcher", "mapper", "model_converter", "image_undistorter" }),
         "Selected-block runner must execute Matching, Mapper and undistortion only, without Feature Extraction.");
     Require(integrated.ImageCount == 4 && File.Exists(integrated.DensePly),
         "Selected-block orchestration must complete through the CPU OpenMVS adapter.");
@@ -908,7 +914,9 @@ static void TestGeoreference(string root)
         double z = 0.0;
         double tx = -x, ty = z, tz = -y;
         string sourceName = "source_" + (i + 1).ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
-        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {sourceName}");
+        // Recovered task DBs may namespace image names (task_XX/...), while
+        // posFile_NE.txt retains the original basename. Resolve only unique basenames.
+        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 task_16/{sourceName}");
         lines.Add("");
         double east = 5123.0 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
         double north = 8765.0 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
