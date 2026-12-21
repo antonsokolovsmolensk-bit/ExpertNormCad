@@ -141,11 +141,34 @@ public static class Hce600SelectedBlockRunner
                 workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
 
             progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
-            bool calibratedCamera = Hce600CameraCalibration.Read(
-                Path.Combine(task.SourceDirectory, "camera.txt")).IsUsable &&
-                AllSelectedCamerasHavePriorFocalLength(database);
+            Hce600CameraCalibration calibration = Hce600CameraCalibration.Read(
+                Path.Combine(task.SourceDirectory, "camera.txt"));
+            bool calibratedCamera = calibration.IsUsable &&
+                AllSelectedCamerasMatchCalibration(database, calibration);
             var mapper = BuildSelectedBlockMappingArguments(
                 database, imageRoot, sparse, threads, calibratedCamera);
+            File.WriteAllText(Path.Combine(workspace, "HCE600_MAPPER_PROFILE.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    profile = "ground-mobile-close-range-v1",
+                    calibratedCamera,
+                    cameraTxtUsable = calibration.IsUsable,
+                    cameraModel = calibration.IsUsable ? calibration.ColmapCameraModel : null,
+                    cameraWidth = calibration.IsUsable ? calibration.Width : 0,
+                    cameraHeight = calibration.IsUsable ? calibration.Height : 0,
+                    cameraCalibrationMessage = calibration.Message,
+                    initMinTriAngleDegrees = 5.0,
+                    absPoseMaxErrorPixels = 12.0,
+                    absPoseMinNumInliers = 20,
+                    absPoseMinInlierRatio = 0.15,
+                    filterMaxReprojectionErrorPixels = 4.0,
+                    refineFocalLength = !calibratedCamera,
+                    refinePrincipalPoint = false,
+                    refineExtraParams = !calibratedCamera
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            progress?.Report(calibratedCamera
+                ? "Mapper profile: наземная съёмка, подтверждённая camera.txt калибровка зафиксирована."
+                : "Mapper profile: наземная съёмка, калибровка не подтверждена; focal/distortion refinement включён.");
             await colmapRunner(colmap, mapper, workspace, Path.Combine(logs, "mapper.log"), cancellationToken).ConfigureAwait(false);
             SparseModelQuality quality = SelectBestSparseModel(sparse);
             int minimumRegistered = Math.Max(15, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
@@ -340,8 +363,11 @@ public static class Hce600SelectedBlockRunner
         };
     }
 
-    private static bool AllSelectedCamerasHavePriorFocalLength(string databasePath)
+    private static bool AllSelectedCamerasMatchCalibration(
+        string databasePath, Hce600CameraCalibration calibration)
     {
+        long expectedModel = calibration.UseFullOpenCv ? 6 : 4; // COLMAP FULL_OPENCV / OPENCV
+        long expectedParameterBytes = (calibration.UseFullOpenCv ? 12L : 8L) * sizeof(double);
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly,
@@ -351,8 +377,14 @@ public static class Hce600SelectedBlockRunner
         using var command = connection.CreateCommand();
         command.CommandText = @"
 SELECT COUNT(DISTINCT c.camera_id),
-       COUNT(DISTINCT CASE WHEN c.prior_focal_length<>0 THEN c.camera_id END)
+       COUNT(DISTINCT CASE WHEN c.prior_focal_length<>0
+             AND c.model=$model AND c.width=$width AND c.height=$height
+             AND length(c.params)=$parameterBytes THEN c.camera_id END)
 FROM images i JOIN cameras c ON c.camera_id=i.camera_id;";
+        command.Parameters.AddWithValue("$model", expectedModel);
+        command.Parameters.AddWithValue("$width", calibration.Width);
+        command.Parameters.AddWithValue("$height", calibration.Height);
+        command.Parameters.AddWithValue("$parameterBytes", expectedParameterBytes);
         using var reader = command.ExecuteReader();
         return reader.Read() && reader.GetInt64(0) > 0 && reader.GetInt64(0) == reader.GetInt64(1);
     }
