@@ -49,6 +49,9 @@
                             <Button x:Name="BtnRunSelectedResumeBlock" Content="ЗАПУСТИТЬ ОДИН ОТМЕЧЕННЫЙ БЛОК"
                                     Click="BtnRunSelectedResumeBlock_Click" Background="#0F766E" Foreground="White"
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
+                            <Button x:Name="BtnGeoreferenceExistingDenseBlock" Content="ГЕОПРИВЯЗАТЬ ГОТОВОЕ ПЛОТНОЕ ОБЛАКО"
+                                    Click="BtnGeoreferenceExistingDenseBlock_Click" Background="#7C3AED" Foreground="White"
+                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
                             <Button x:Name="BtnRunSelectedResumeBlocks" Content="ЗАПУСТИТЬ ОТМЕЧЕННЫЕ ПО ОЧЕРЕДИ"
                                     Click="BtnRunSelectedResumeBlocks_Click" Background="#166534" Foreground="White"
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False"/>
