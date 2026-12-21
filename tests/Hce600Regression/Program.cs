@@ -63,6 +63,7 @@ finally
 static void TestHce600StitchOutputRootResolution(string root)
 {
     string source = Path.Combine(root, "source-export");
+    Directory.CreateDirectory(source);
     string results = Path.Combine(root, "source-export_ExpertNormCAD_Results");
     string stitch = Path.Combine(results, "HCE600_Stitch_Current");
     string graph = Path.Combine(stitch, "_IMAGE_TASK_GRAPH");
