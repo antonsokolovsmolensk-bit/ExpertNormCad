@@ -39,6 +39,10 @@ public static class Hce600GeoreferencedBlockCatalog
         IReadOnlyList<string>? sourceImages = null)
     {
         if (georeference == null) throw new ArgumentNullException(nameof(georeference));
+        if (sourceImages == null || sourceImages.Count != sourceImageCount || sourceImages.Count < 3 ||
+            sourceImages.Any(string.IsNullOrWhiteSpace) ||
+            sourceImages.Select(x => Path.GetFullPath(x)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != sourceImages.Count)
+            throw new InvalidDataException("Georeferenced-block manifest requires a unique, ordered source image list matching sourceImageCount.");
         if (!georeference.Success || !georeference.HeightApplied || !georeference.VerticalSignKnown)
             throw new InvalidDataException("Georeferencing cannot be marked ready: successful E/N/H fit and known vertical sign are required.");
 
