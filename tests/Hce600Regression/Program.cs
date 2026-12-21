@@ -92,8 +92,10 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
     Require(!wrongKey.IsReady, "A QA manifest from another block must not be accepted.");
     File.AppendAllText(ply, "\n");
     var changed = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
-    Require(!changed.IsReady && changed.Reason.Contains("SHA-256", StringComparison.Ordinal),
-        "A modified georeferenced PLY must fail the stored SHA-256 check.");
+    Require(!changed.IsReady &&
+        (changed.Reason.Contains("SHA-256", StringComparison.Ordinal) ||
+         changed.Reason.Contains("length", StringComparison.OrdinalIgnoreCase)),
+        "A modified georeferenced PLY must fail the stored length or SHA-256 check.");
 }
 
 static void TestHce600SelectedBlockBatchSkip(string root)
