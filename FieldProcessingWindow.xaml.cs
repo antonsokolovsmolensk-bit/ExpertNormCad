@@ -595,8 +595,8 @@ namespace ExpertNormCAD
                 var result = await Task.Run(() => Hce600SelectedBlockRunner.RunAsync(
                     _resumeInspection, _resumeQueue, selected[0].Key, _resumeOutputRoot,
                     threads, CancellationToken.None, progress));
-                TxtResumeStatus.Text = $"Блок завершён: {result.ImageCount} кадров. Dense PLY: {result.DensePly}";
-                TxtInventory.AppendText("SELECTED BLOCK SUCCESS" + Environment.NewLine +
+                TxtResumeStatus.Text = $"Блок обработан: {result.ImageCount} кадров. {result.Message}";
+                TxtInventory.AppendText("SELECTED BLOCK FINISHED — CHECK GEOREFERENCING QA" + Environment.NewLine +
                     $"Workspace: {result.Workspace}" + Environment.NewLine +
                     $"Isolated DB: {result.IsolatedDatabase}" + Environment.NewLine +
                     $"Dense PLY: {result.DensePly}" + Environment.NewLine +
