@@ -160,10 +160,10 @@ public static class Hce600ResumeArtifactRecovery
             int expected = recovered.Count(x => !x.IsMedia);
             if (discovered != expected)
                 throw new InvalidDataException("Inter-task graph QA task count does not match recovered task manifests.");
-            VerifyRecordedPath(qa, "commonDatabase", commonDatabase);
-            VerifyRecordedPath(qa, "candidatePairsFile", candidatesPath);
-            VerifyRecordedPath(qa, "verifiedEdgesFile", edgesPath);
-            VerifyRecordedPath(qa, "componentsFile", componentsPath);
+            VerifyRecordedPath(qa, "commonDatabase", commonDatabase, root);
+            VerifyRecordedPath(qa, "candidatePairsFile", candidatesPath, root);
+            VerifyRecordedPath(qa, "verifiedEdgesFile", edgesPath, root);
+            VerifyRecordedPath(qa, "componentsFile", componentsPath, root);
         }
 
         return new InspectionResult(recovered, recovered.Sum(x => x.ImagePaths.Count), commonDatabase);
@@ -342,11 +342,30 @@ public static class Hce600ResumeArtifactRecovery
         return destination;
     }
 
-    private static void VerifyRecordedPath(JsonElement json, string property, string expectedPath)
+    private static void VerifyRecordedPath(JsonElement json, string property, string expectedPath,
+        string artifactDirectory)
     {
-        string recorded = RequiredString(json, property);
-        if (!Path.GetFullPath(recorded).Equals(Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Inter-task graph QA path mismatch: " + property + ".");
+        string recorded = RequiredString(json, property).Trim().Trim('"');
+        string normalizedRecorded = recorded.Replace('\\', Path.DirectorySeparatorChar)
+            .Replace('/', Path.DirectorySeparatorChar);
+        string resolvedRecorded;
+        try
+        {
+            // QA files may store absolute paths or paths relative to the graph artifact folder.
+            // Resolve relative paths against the folder containing HCE600_INTER_TASK_GRAPH_QA.json,
+            // not the application's current working directory.
+            resolvedRecorded = Path.GetFullPath(normalizedRecorded, Path.GetFullPath(artifactDirectory));
+        }
+        catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException ||
+                                   ex is PathTooLongException)
+        {
+            throw new InvalidDataException("Inter-task graph QA contains an invalid path: " + property + ".", ex);
+        }
+
+        string normalizedExpected = Path.GetFullPath(expectedPath);
+        if (!resolvedRecorded.Equals(normalizedExpected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Inter-task graph QA path mismatch: " + property +
+                " (recorded: " + recorded + "; expected: " + normalizedExpected + ").");
     }
 
     private static string RequiredString(JsonElement json, string property)
