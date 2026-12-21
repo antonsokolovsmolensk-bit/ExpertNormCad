@@ -119,6 +119,19 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     File.WriteAllText(unverifiedDense,
         "ply\ncomment fixture keeps the dense result above the minimum size guard\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
 
+    string readyWorkspace4 = Path.Combine(runsRoot, "task_block_0004");
+    Directory.CreateDirectory(Path.Combine(readyWorkspace4, "openmvs"));
+    string readyPly4 = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(readyWorkspace4);
+    File.WriteAllText(readyPly4,
+        "ply\ncomment ready block after a failed item; file exceeds Resume Guard threshold\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+    Hce600GeoreferencedBlockCatalog.WriteManifest(readyWorkspace4, "task/block_0004", 3,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = readyPly4, MatchedCameraControls = 6,
+            InlierCameraControls = 6, RmsResidual = 0.01, MedianResidual = 0.01,
+            Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
+        });
     var queue = new Hce600QueueState();
     queue.Blocks.Add(new Hce600QueueBlockState
     {
@@ -129,6 +142,16 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     {
         Key = "task/block_0002", TaskName = "task", BlockName = "block_0002",
         Selected = true, ImagePaths = new List<string> { "d.jpg", "e.jpg", "f.jpg" }
+    });
+    queue.Blocks.Add(new Hce600QueueBlockState
+    {
+        Key = "task/block_0003", TaskName = "missing-task", BlockName = "block_0003",
+        Selected = true, ImagePaths = new List<string> { "g.jpg", "h.jpg", "i.jpg" }
+    });
+    queue.Blocks.Add(new Hce600QueueBlockState
+    {
+        Key = "task/block_0004", TaskName = "task", BlockName = "block_0004",
+        Selected = true, ImagePaths = new List<string> { "j.jpg", "k.jpg", "l.jpg" }
     });
     var inspection = new Hce600ResumeArtifactRecovery.InspectionResult(
         Array.Empty<Hce600ResumeArtifactRecovery.RecoveredTask>(), 0, string.Empty);
@@ -142,11 +165,18 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     var results = Hce600SelectedBlockRunner.RunSelectedBlocksWithAdaptersAsync(
         inspection, queue, outputRoot, 2, CancellationToken.None, null,
         "fake-colmap", "fake-openmvs", NeverColmap, NeverOpenMvs).GetAwaiter().GetResult();
-    Require(results.Count == 2, "Batch runner must report every selected block.");
+    Require(results.Count == 4, "Batch runner must report every selected block, including items after an error.");
     Require(results[0].Status == "SkippedReady",
         "A georeferenced block with verified manifest and hash must be skipped.");
     Require(results[1].Status == "NeedsReview" && File.Exists(unverifiedDense),
         "A dense but un-georeferenced block must be preserved and sent to review, not overwritten.");
+    Require(results[2].Status == "Failed" && results[3].Status == "SkippedReady",
+        "A failed block must be reported and the sequential queue must continue to later blocks.");
+    string batchReport = results[0].ReportPath;
+    Require(File.Exists(batchReport) &&
+        File.ReadAllText(batchReport).Contains("task/block_0003", StringComparison.Ordinal) &&
+        File.ReadAllText(batchReport).Contains("task/block_0004", StringComparison.Ordinal),
+        "Batch report must be persisted with per-block statuses, including failures and later items.");
     Require(queue.Blocks.All(x => x.Selected),
         "Batch orchestration must not mutate the user's multi-selection.");
 }
