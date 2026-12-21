@@ -152,8 +152,8 @@ namespace ExpertNormCAD
 
                 var answer = MessageBox.Show(
                     $"Доступна новая контрольная сборка ExpertNormCAD.\n\n" +
-                    $"{build.Name}\\nТег: {build.Tag}\\nУстановленная сборка: {installedBuildNumber}\\n" +
-                    $"Новая сборка: {build.BuildNumber}\\n\\n{notes}\\n\\n" +
+                    $"{build.Name}\nТег: {build.Tag}\nУстановленная сборка: {installedBuildNumber}\n" +
+                    $"Новая сборка: {build.BuildNumber}\n\n{notes}\n\n" +
                     "Это отдельный тестовый канал. Стабильная версия не изменяется. " +
                     "Открыть настройки и перейти к блоку «Контрольные сборки»?",
                     "Доступна контрольная сборка ExpertNormCAD",
