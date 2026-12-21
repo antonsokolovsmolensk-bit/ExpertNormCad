@@ -54,6 +54,7 @@ try
     TestPlyPointCloudReader(root);
     TestHce600GeoreferencedBlockCatalog(root);
     TestHce600GeoreferenceOnlyRecovery(root);
+    TestHce600UnifiedSceneAssembler(root);
     TestHce600SelectedBlockBatchSkip(root);
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
@@ -68,6 +69,94 @@ finally
 }
 
 
+
+
+static void TestHce600UnifiedSceneAssembler(string root)
+{
+    string sceneRoot = Path.Combine(root, "unified-scene-test");
+    string workspaceA = Path.Combine(sceneRoot, "block-a");
+    string workspaceB = Path.Combine(sceneRoot, "block-b");
+    Directory.CreateDirectory(Path.Combine(workspaceA, "openmvs"));
+    Directory.CreateDirectory(Path.Combine(workspaceB, "openmvs"));
+    string plyA = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspaceA);
+    string plyB = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspaceB);
+    var rowsA = new List<string>();
+    var rowsB = new List<string>();
+    for (int iy = 0; iy < 20; iy++)
+    for (int ix = 0; ix < 20; ix++)
+    {
+        double x = ix * 0.1;
+        double y = iy * 0.1;
+        double z = 0.03 * x + 0.02 * y + 0.01 * Math.Sin(x * 1.7 + y * 0.8);
+        rowsA.Add($"{x.ToString("R", CultureInfo.InvariantCulture)} {y.ToString("R", CultureInfo.InvariantCulture)} {z.ToString("R", CultureInfo.InvariantCulture)} 200 100 50");
+        rowsB.Add($"{(x + 0.02).ToString("R", CultureInfo.InvariantCulture)} {y.ToString("R", CultureInfo.InvariantCulture)} {z.ToString("R", CultureInfo.InvariantCulture)} 200 100 50");
+    }
+    string header = "ply\nformat ascii 1.0\nelement vertex 400\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+    File.WriteAllText(plyA, header + string.Join("\n", rowsA) + "\n");
+    File.WriteAllText(plyB, header + string.Join("\n", rowsB) + "\n");
+    string[] imagesA = { "block-a-1.jpg", "block-a-2.jpg", "block-a-3.jpg" };
+    string[] imagesB = { "block-b-1.jpg", "block-b-2.jpg", "block-b-3.jpg" };
+    Hce600GeoreferencedBlockCatalog.WriteManifest(workspaceA, "task-a/block_0001", 3,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = plyA, MatchedCameraControls = 3,
+            InlierCameraControls = 3, RmsResidual = 0.01, MedianResidual = 0.01,
+            HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
+        }, imagesA);
+    Hce600GeoreferencedBlockCatalog.WriteManifest(workspaceB, "task-b/block_0001", 3,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = plyB, MatchedCameraControls = 3,
+            InlierCameraControls = 3, RmsResidual = 0.01, MedianResidual = 0.01,
+            HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
+        }, imagesB);
+    byte[] originalA = File.ReadAllBytes(plyA);
+    byte[] originalB = File.ReadAllBytes(plyB);
+    string output = Path.Combine(sceneRoot, "assembled", "HCE600_UNIFIED_SCENE.ply");
+    var options = new Hce600UnifiedSceneAssembler.Options(
+        MaxCorrespondenceDistance: 0.25, MaxTranslationCorrection: 0.10,
+        MaxRotationDegrees: 0.5, VoxelDeduplicationSize: 0.01,
+        MaximumIcpSamples: 1000, MinimumCorrespondences: 100,
+        MinimumInlierRatio: 0.10, MaximumIcpRms: 0.05, MaximumOverlapVoxels: 12000);
+    var result = Hce600UnifiedSceneAssembler.Assemble(
+        new[]
+        {
+            new Hce600UnifiedSceneAssembler.BlockInput("task-a/block_0001", workspaceA, imagesA),
+            new Hce600UnifiedSceneAssembler.BlockInput("task-b/block_0001", workspaceB, imagesB)
+        }, output, true, options);
+    Require(result.Success && result.InputBlocks == 2 && result.InputVertices == 800,
+        "Unified scene assembler must include both QA-approved block clouds.");
+    Require(result.IcpReports.Any(x => x.Status == "Accepted" &&
+            x.TranslationCorrection > 0.01 && x.TranslationCorrection < 0.03 &&
+            x.RmsAfter < x.RmsBefore),
+        "Pairwise ICP must recover the small relative translation and improve seam residual.");
+    Require(result.OutputVertices < result.InputVertices && result.RemovedOverlapVoxels > 300,
+        "Overlap voxel deduplication must remove duplicate points after ICP alignment.");
+    var merged = PlyPointCloudReader.Load(output);
+    Require(merged.VertexCount == result.OutputVertices && merged.HasColor,
+        "Unified scene must be a readable XYZ/RGB PLY.");
+    Require(File.Exists(result.MetadataPath) &&
+            File.ReadAllText(result.MetadataPath).Contains("independentAccuracy"),
+        "Unified scene metadata must preserve ICP/dedup details and separate VRMS acceptance.");
+    Require(File.ReadAllBytes(plyA).SequenceEqual(originalA) &&
+            File.ReadAllBytes(plyB).SequenceEqual(originalB),
+        "Unified scene assembly must leave all input block PLYs unchanged.");
+
+    bool confirmationRequired = false;
+    try
+    {
+        Hce600UnifiedSceneAssembler.Assemble(
+            new[]
+            {
+                new Hce600UnifiedSceneAssembler.BlockInput("task-a/block_0001", workspaceA, imagesA),
+                new Hce600UnifiedSceneAssembler.BlockInput("task-b/block_0001", workspaceB, imagesB)
+            }, Path.Combine(sceneRoot, "assembled", "must-not-exist.ply"), false, options);
+    }
+    catch (InvalidOperationException) { confirmationRequired = true; }
+    Require(confirmationRequired, "Unified scene assembly must require explicit common E/N/H context confirmation.");
+}
 
 static void TestHce600GeoreferenceOnlyRecovery(string root)
 {
