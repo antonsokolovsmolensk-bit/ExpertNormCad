@@ -70,12 +70,28 @@ public static class Hce600SelectedBlockRunner
         var task = inspection.Tasks.SingleOrDefault(x => string.Equals(x.TaskName, block.TaskName, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
 
-        string workspace = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS", SafeName(block.Key.Replace('/', '_'))));
+        string selectedRunsRoot = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS"));
+        string workspace = Path.GetFullPath(Path.Combine(selectedRunsRoot, SafeName(block.Key.Replace('/', '_'))));
         string graphRoot = Path.GetDirectoryName(inspection.CommonDatabasePath)!;
         EnsureOutside(workspace, graphRoot, "selected workspace");
         EnsureOutside(workspace, task.SourceDirectory, "selected workspace");
-        if (Directory.Exists(workspace) || File.Exists(workspace))
-            throw new IOException("Refusing to overwrite an existing selected-block workspace: " + workspace);
+        string selectedRunsPrefix = selectedRunsRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!workspace.StartsWith(selectedRunsPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Selected-block workspace escaped _SELECTED_BLOCK_RUNS.");
+        if (File.Exists(workspace))
+            throw new IOException("Selected-block workspace path is an existing file: " + workspace);
+        if (Directory.Exists(workspace))
+        {
+            if ((File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Refusing to replace a reparse-point selected-block workspace: " + workspace);
+            bool hasReadyDenseScene = Directory.EnumerateFiles(workspace, "scene_dense.ply", SearchOption.AllDirectories)
+                .Any(path => new FileInfo(path).Length >= 128);
+            if (hasReadyDenseScene)
+                throw new IOException("Refusing to overwrite a selected-block workspace containing a ready scene_dense.ply: " + workspace);
+            // Only an incomplete workspace for this exact block is disposable. Source databases,
+            // source images and manifests are outside this dedicated output directory.
+            Directory.Delete(workspace, recursive: true);
+        }
 
         if (validateToolchain && (string.IsNullOrWhiteSpace(colmap) || !File.Exists(colmap)))
             throw new FileNotFoundException("COLMAP executable was not found in application settings or Tools/COLMAP.");
@@ -190,8 +206,8 @@ public static class Hce600SelectedBlockRunner
         return new[]
         {
             "exhaustive_matcher", "--database_path", databasePath,
-            "--SiftMatching.use_gpu", "0",
-            "--SiftMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
+            "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
         };
     }
 
