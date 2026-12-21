@@ -36,6 +36,7 @@ try
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
     TestHce600SparseBlockCoverage(root);
+    TestHce600SparseModelOverlap(root);
     TestHce600MatcherDiagnostics(root);
     TestHce600MediaAuditAndOverlayMask(root);
     TestHce600PackedExifGpsParsing();
@@ -735,6 +736,48 @@ static void TestHce600MediaGeometryProfile(string root)
         }), "Affine SIFT and domain-size pooling must be enabled only through the Media-specific argument helper.");
 }
 
+static void TestHce600SparseModelOverlap(string root)
+{
+    string first = Path.Combine(root, "overlap-first");
+    string second = Path.Combine(root, "overlap-second");
+    string twoFrames = Path.Combine(root, "overlap-two-frame");
+    string weakRatio = Path.Combine(root, "overlap-weak-ratio");
+    WriteSparseImageNames(first, Enumerable.Range(1, 10).Select(i => $"task/frame-{i:D3}.jpg").ToArray());
+    WriteSparseImageNames(second, new[] { "task/frame-001.jpg", "task/frame-002.jpg", "task/frame-003.jpg", "task/other-004.jpg" });
+    WriteSparseImageNames(twoFrames, new[] { "task/frame-001.jpg", "task/frame-002.jpg" });
+    WriteSparseImageNames(weakRatio, Enumerable.Range(1, 20).Select(i => $"task/weak-{i:D3}.jpg")
+        .Concat(new[] { "task/frame-001.jpg", "task/frame-002.jpg", "task/frame-003.jpg" }).ToArray());
+    var accepted = Hce600BlockStitchEngine.AssessSparseModelOverlap(first, second);
+    Require(accepted.CanMerge && accepted.CommonImageCount == 3 && accepted.FirstImageCount == 10,
+        "Sparse merge preflight must accept a real three-image overlap with sufficient smaller-model ratio.");
+    var rejectedSmall = Hce600BlockStitchEngine.AssessSparseModelOverlap(first, twoFrames);
+    Require(!rejectedSmall.CanMerge && rejectedSmall.CommonImageCount == 2,
+        "Sparse merge preflight must reject a tiny two-frame fragment even if every image overlaps.");
+    var rejectedRatio = Hce600BlockStitchEngine.AssessSparseModelOverlap(first, weakRatio);
+    Require(!rejectedRatio.CanMerge && rejectedRatio.CommonImageCount == 3 && rejectedRatio.SmallerModelOverlapRatio < 0.25,
+        "Sparse merge preflight must reject a weak relative overlap.");
+}
+
+static void WriteSparseImageNames(string directory, IReadOnlyList<string> names)
+{
+    Directory.CreateDirectory(directory);
+    File.WriteAllBytes(Path.Combine(directory, "cameras.bin"), new byte[32]);
+    File.WriteAllBytes(Path.Combine(directory, "points3D.bin"), new byte[32]);
+    using var stream = new FileStream(Path.Combine(directory, "images.bin"), FileMode.Create, FileAccess.Write, FileShare.None);
+    using var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: false);
+    writer.Write((ulong)names.Count);
+    int id = 1;
+    foreach (string name in names)
+    {
+        writer.Write(id++);
+        for (int i = 0; i < 7; i++) writer.Write(i == 0 ? 1.0 : 0.0);
+        writer.Write(1);
+        writer.Write(System.Text.Encoding.UTF8.GetBytes(name));
+        writer.Write((byte)0);
+        writer.Write((ulong)0);
+    }
+}
+
 static void TestHce600MatcherDiagnostics(string root)
 {
     string db = Path.Combine(root, "matcher-qa.db");
@@ -800,12 +843,15 @@ static void TestGroundOpenMvsNestedUndistortedImages(string root)
 
 static void TestGroundOpenMvsCpuArguments()
 {
-    var args = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
+    var args = Hce600SelectedBlockRunner.BuildSelectedBlockDensifyArguments(
         @"C:\\work\\scene.mvs", 2);
     Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2" }),
         "CPU OpenMVS arguments must omit unsupported --cuda-device and retain the two-thread limit.");
     Require(!args.Contains("--cuda-device", StringComparer.OrdinalIgnoreCase),
         "CPU OpenMVS arguments must never contain --cuda-device.");
+    Require(Hce600SelectedBlockRunner.SelectedBlockDenseAlgorithm ==
+            ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+        "Selected-block runner must remain pinned to the CPU PatchMatch implementation.");
     bool rejected = false;
     try
     {
