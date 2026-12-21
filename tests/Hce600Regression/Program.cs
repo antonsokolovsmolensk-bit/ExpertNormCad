@@ -141,6 +141,17 @@ static void TestPlyPointCloudReader(string root)
             BitConverter.ToInt32(transformedBytes, dataOffset + 9) == 202,
         "PLY georeference writer must preserve binary list count and visibility payload byte-for-byte.");
 
+    string asciiTransformedPath = Path.Combine(root, "viewer-ascii-list-transformed.ply");
+    Hce600ColmapGeoreference.TransformPlyCoordinates(
+        asciiListPath, asciiTransformedPath,
+        point => (point.X + 10, point.Y + 20, point.Z + 30),
+        normal => normal);
+    var asciiTransformed = PlyPointCloudReader.Load(asciiTransformedPath);
+    string[] transformedRows = File.ReadAllLines(asciiTransformedPath);
+    Require(asciiTransformed.HasColor && Math.Abs(asciiTransformed.MinX - 11) < 1e-9 &&
+            transformedRows.Any(row => row.Contains("2 4 9 11 22 33 255 0 0 2 0.25 0.75", StringComparison.Ordinal)),
+        "ASCII PLY georeference rewrite must transform XYZ and preserve list payloads.");
+
     string truncatedPath = Path.Combine(root, "viewer-truncated.ply");
     File.WriteAllBytes(truncatedPath, System.Text.Encoding.ASCII.GetBytes(
         "ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n"));
