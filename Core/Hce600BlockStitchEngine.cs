@@ -858,7 +858,7 @@ namespace ExpertNormCAD.Core
                 else
                 {
                     var sparseMerge = await MergeTaskSparseBlocksAsync(colmap, taskOut, task.Name,
-                        expectedSparseFingerprints, token, report, progress);
+                        expectedSparseFingerprints, blockSize, overlap, token, report, progress);
                     if (!sparseMerge.IsComplete || sparseMerge.MergedBlockCount != expectedSparseFingerprints.Count)
                     {
                         report.Add($"  GLOBAL DENSE SKIPPED: объединены {sparseMerge.MergedBlockCount}/{expectedSparseFingerprints.Count} sparse-блоков; не объединено {sparseMerge.UnmergedBlockCount}. Частичная модель не передаётся в глобальную плотную реконструкцию.");
@@ -1530,11 +1530,16 @@ namespace ExpertNormCAD.Core
         }
 
         private static async Task<Hce600SparseMergeResult> MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
-            IReadOnlyDictionary<int, string> expectedFingerprints,
+            IReadOnlyDictionary<int, string> expectedFingerprints, int blockSize, int blockOverlap,
             CancellationToken token, List<string> report, IProgress<string>? progress)
         {
             string blocksDirectory = Path.Combine(taskOutput, "sparse_blocks");
             if (!Directory.Exists(blocksDirectory)) return new Hce600SparseMergeResult(0, 0, null);
+            if (blockSize < 1 || blockOverlap < 1 || blockOverlap >= blockSize)
+                throw new ArgumentOutOfRangeException(nameof(blockOverlap), "Sparse merge requires the original positive block size and overlap.");
+            // Require at least half the planned block-overlap fraction, bounded to 1%-25%.
+            // The absolute three-image floor below remains mandatory for tiny fragments.
+            double requiredOverlapRatio = Math.Min(0.25, Math.Max(0.01, 0.5 * blockOverlap / (double)blockSize));
             var models = expectedFingerprints.OrderBy(x => x.Key)
                 .Select(expected =>
                 {
@@ -1566,7 +1571,7 @@ namespace ExpertNormCAD.Core
                     continue;
                 }
 
-                var overlap = AssessSparseModelOverlap(current, model);
+                var overlap = AssessSparseModelOverlap(current, model, minimumSmallerModelRatio: requiredOverlapRatio);
                 if (!overlap.CanMerge)
                 {
                     unmergedCount++;
