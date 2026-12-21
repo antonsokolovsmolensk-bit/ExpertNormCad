@@ -258,11 +258,11 @@ public static class Hce600ResumeArtifactRecovery
 
         var sourceBuilder = new SqliteConnectionStringBuilder
         {
-            DataSource = sourceDatabase, Mode = SqliteOpenMode.ReadOnly, Cache = SqliteCacheMode.Private
+            DataSource = sourceDatabase, Mode = SqliteOpenMode.ReadOnly, Cache = SqliteCacheMode.Private, Pooling = false
         };
         var destinationBuilder = new SqliteConnectionStringBuilder
         {
-            DataSource = destination, Mode = SqliteOpenMode.ReadWriteCreate, Cache = SqliteCacheMode.Private
+            DataSource = destination, Mode = SqliteOpenMode.ReadWriteCreate, Cache = SqliteCacheMode.Private, Pooling = false
         };
         using (var source = new SqliteConnection(sourceBuilder.ToString()))
         using (var target = new SqliteConnection(destinationBuilder.ToString()))
