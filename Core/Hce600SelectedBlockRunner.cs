@@ -215,6 +215,7 @@ public static class Hce600SelectedBlockRunner
             string canonicalGeorefPath = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
             string legacyGeorefPath = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
             bool hasUnverifiedProduct =
+                File.Exists(Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace)) ||
                 (File.Exists(densePath) && new FileInfo(densePath).Length >= 128) ||
                 (File.Exists(canonicalGeorefPath) && new FileInfo(canonicalGeorefPath).Length >= 128) ||
                 (File.Exists(legacyGeorefPath) && new FileInfo(legacyGeorefPath).Length >= 128);
