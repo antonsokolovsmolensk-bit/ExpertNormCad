@@ -707,7 +707,7 @@ namespace ExpertNormCAD
                 }
 
                 string output = Path.Combine(_resumeOutputRoot, "_UNIFIED_SCENE", "HCE600_UNIFIED_SCENE.ply");
-                var progress = new Progress<string>(message =>
+                IProgress<string> progress = new Progress<string>(message =>
                 {
                     TxtResumeStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
@@ -766,7 +766,7 @@ namespace ExpertNormCAD
             BtnChooseFolder.IsEnabled = false;
             try
             {
-                var progress = new Progress<string>(message =>
+                IProgress<string> progress = new Progress<string>(message =>
                 {
                     TxtResumeStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
@@ -1083,7 +1083,7 @@ namespace ExpertNormCAD
             TxtInventory.Clear();
             try
             {
-                var progress = new Progress<string>(message =>
+                IProgress<string> progress = new Progress<string>(message =>
                 {
                     if (message.StartsWith("[РЕСУРСЫ] ", StringComparison.Ordinal))
                     {
@@ -1162,7 +1162,7 @@ namespace ExpertNormCAD
             try
             {
                 TxtInventory.Clear();
-                var progress = new Progress<string>(message =>
+                IProgress<string> progress = new Progress<string>(message =>
                 {
                     if (message.StartsWith("[РЕСУРСЫ] ", StringComparison.Ordinal))
                     {
