@@ -269,12 +269,12 @@ public static class Hce600UnifiedSceneAssembler
         var metadata = new
         {
             schemaVersion = 1,
-            algorithm = "hce600-georeferenced-block-icp-pose-graph-voxel-dedup-v1",
+            algorithm = "hce600-georeferenced-block-anchored-icp-consensus-voxel-dedup-v1",
             product = "Unified HCE600 local E/N/H dense point cloud",
             coordinateFrame,
             coordinateUnit = "metre (explicitly confirmed by user at assembly time)",
             verticalReference = "common HCE600 local H reference (explicitly confirmed by user at assembly time); no external vertical datum is assigned",
-            absoluteGeoreferencePolicy = "Each block begins in its field E/N/H frame. ICP may apply only bounded rigid corrections; no free scale or unconstrained global drift is permitted.",
+            absoluteGeoreferencePolicy = "The first block is the fixed absolute anchor. Later blocks are registered to already anchored overlapping blocks; multiple accepted edges must agree within the correction limits. This is a bounded sequential overlap-graph consensus, not an unconstrained global least-squares pose-graph relaxation. No free scale is permitted.",
             userConfirmedCommonLocalEnhMetresAndHeightReference = true,
             options,
             inputs = inputs.Select((x, i) => new
@@ -290,6 +290,7 @@ public static class Hce600UnifiedSceneAssembler
             attributePolicy = "Unified output preserves XYZ and RGB. OpenMVS list/visibility properties and other non-XYZ/RGB vertex attributes are parsed safely but are not copied into the final terrain-oriented point cloud.",
             sourcePolicy = "All block PLYs and QA manifests were read-only; the unified scene is a new separate file.",
             deduplication = "Within accepted block-overlap AABBs, one point is retained per 3D voxel. Points outside overlap areas are retained. No averaging or surface smoothing is performed.",
+            alignmentLimitations = "The first block is the fixed anchor; pairwise ICP edges are checked for consistency but no full global bundle/pose-graph optimization is run. Weak, conflicting or unregistered overlaps abort assembly for manual review.",
             independentAccuracy = "This assembly report does not certify VRMS. Independent HCE600 check-point VRMS < 0.10 m remains a separate acceptance gate before DTM."
         };
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(metadata,
