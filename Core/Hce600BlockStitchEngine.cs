@@ -577,43 +577,18 @@ namespace ExpertNormCAD.Core
                                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                                             durableBlock.CurrentStage = Hce600ResumeStage.Mapper;
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
-                    var positionPriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
-                                                db, task.Directory, images,
-                                                Path.Combine(block, "HCE600_COLMAP_POSITION_PRIORS.csv"));
-                                            report.Add("  " + positionPriors.Summary);
-                                            SessionBlackBoxLogger.Log("HCE600 / COLMAP pose priors", positionPriors.Summary,
-                                                new Dictionary<string, string> { ["Task"] = task.Name, ["Block"] = blockNo.ToString(CultureInfo.InvariantCulture),
-                                                    ["Matched"] = positionPriors.Matched.ToString(CultureInfo.InvariantCulture),
-                                                    ["Inserted"] = positionPriors.Inserted.ToString(CultureInfo.InvariantCulture),
-                                                    ["Missing"] = positionPriors.Missing.ToString(CultureInfo.InvariantCulture),
-                                                    ["Ambiguous"] = positionPriors.Ambiguous.ToString(CultureInfo.InvariantCulture),
-                                                    ["Report"] = positionPriors.ReportPath });
-                                            bool usePosePriorMapper = positionPriors.Usable;
-                                            string fallbackSparse = Path.Combine(block, "sparse_fallback_" + Guid.NewGuid().ToString("N"));
-                                            var mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, usePosePriorMapper).ToList();
-                                            int mapperThreads = int.Parse(mapperArgs[mapperArgs.IndexOf("--Mapper.num_threads") + 1], CultureInfo.InvariantCulture);
-                                            string mappingCommand = usePosePriorMapper ? "pose_prior_mapper" : "mapper";
-                                            report.Add($"  COLMAP {mappingCommand}: {mapperThreads} CPU threads; local E/N/H pose priors " +
-                                                (usePosePriorMapper ? "enabled through the dedicated pose_prior_mapper command." : "unavailable; standard mapper used."));
-                                            try
-                                            {
-                                                await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
-                                            }
-                                            catch (Exception priorMapperError) when (usePosePriorMapper && priorMapperError is not OperationCanceledException)
-                                            {
-                                                report.Add($"  block_{blockNo:D4}: pose_prior_mapper failed; retrying standard mapper without pose priors. {priorMapperError.Message}");
-                                                SessionBlackBoxLogger.LogWarning("HCE600 / pose_prior_mapper",
-                                                    "COLMAP pose_prior_mapper завершился ошибкой; выполняется контролируемый fallback на стандартный mapper.",
-                                                    new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Ошибка"] = priorMapperError.Message });
-                                                // Preserve failed pose-prior mapper output and retry into a new directory.
-                                                Directory.CreateDirectory(fallbackSparse);
-                                                mapperArgs = BuildMappingArguments(db, imageDir, fallbackSparse, threads, false).ToList();
-                                                mappingCommand = "mapper_fallback";
-                                                await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
-                                            }
+                    // Local E/N/H observations are used only after SfM for robust
+                    // dense-cloud georeferencing. Do not write pose_priors with NULL
+                    // position_covariance or invoke pose_prior_mapper: residual/Jacobian
+                    // evaluation can become non-finite for this legacy COLMAP schema.
+                    var mapperArgs = BuildMappingArguments(db, imageDir, sparse, threads, false).ToList();
+                    int mapperThreads = int.Parse(mapperArgs[mapperArgs.IndexOf("--Mapper.num_threads") + 1], CultureInfo.InvariantCulture);
+                    const string mappingCommand = "mapper";
+                    report.Add($"  COLMAP mapper: {mapperThreads} CPU threads; pose priors disabled; local E/N/H will be applied after dense reconstruction.");
+                    await Run(colmap, mapperArgs, block, token, task.Name, blockNo, mappingCommand, progress);
                                             durableBlock.LastCompletedStage = Hce600ResumeStage.Mapper;
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
-                    string? model = new[] { sparse, fallbackSparse }
+                    string? model = new[] { sparse }
                                                 .Where(Directory.Exists)
                                                 .SelectMany(d => Directory.GetDirectories(d))
                                                 .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
