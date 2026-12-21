@@ -607,35 +607,6 @@ namespace ExpertNormCAD
             if (_isAnalyzing || _resumeInspection == null || _resumeQueue == null ||
                 string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
 
-            var readyBlocks = new List<Hce600UnifiedSceneAssembler.BlockInput>();
-            var review = new List<string>();
-            foreach (var block in _resumeQueue.Blocks)
-            {
-                string workspace = Hce600SelectedBlockRunner.GetBlockWorkspacePath(_resumeOutputRoot, block.Key);
-                var qa = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
-                if (qa.IsReady)
-                    readyBlocks.Add(new Hce600UnifiedSceneAssembler.BlockInput(block.Key, workspace, block.ImagePaths));
-                else
-                    review.Add(block.Key + ": " + qa.Reason);
-            }
-
-            if (readyBlocks.Count < 2)
-            {
-                TxtResumeStatus.Text = $"Для единой сцены нужно минимум два проверенных геопривязанных блока. Сейчас готово: {readyBlocks.Count}.";
-                foreach (string item in review.Take(10))
-                    TxtInventory.AppendText("BLOCK NOT READY: " + item + Environment.NewLine);
-                return;
-            }
-
-            string prompt = $"Найдено готовых блоков: {readyBlocks.Count}; требуют review: {review.Count}. " +
-                "Подтвердите, что E/N/H всех этих блоков относятся к одной локальной системе HCE600, координатные единицы — метры, а локальная высотная основа H общая. " +
-                "ICP будет ограничен поправкой до 10 см и 0,5°, дедупликация — voxel 1 см только в зонах перекрытия. " +
-                "Это не подтверждает VRMS: контроль по независимым пикетам остаётся обязательным. Собрать отдельную единую сцену?";
-            if (MessageBox.Show(this, prompt, "Подтверждение общей системы E/N/H",
-                    MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-                return;
-
-            string output = Path.Combine(_resumeOutputRoot, "_UNIFIED_SCENE", "HCE600_UNIFIED_SCENE.ply");
             _isAnalyzing = true;
             BtnInspectResumeBlocks.IsEnabled = false;
             BtnRunSelectedResumeBlock.IsEnabled = false;
@@ -645,6 +616,43 @@ namespace ExpertNormCAD
             BtnChooseFolder.IsEnabled = false;
             try
             {
+                TxtResumeStatus.Text = "Проверяю QA-манифесты, fingerprint кадров и SHA-256 всех готовых геопривязанных блоков…";
+                var inventory = await Task.Run(() =>
+                {
+                    var ready = new List<Hce600UnifiedSceneAssembler.BlockInput>();
+                    var review = new List<string>();
+                    foreach (var block in _resumeQueue.Blocks)
+                    {
+                        string workspace = Hce600SelectedBlockRunner.GetBlockWorkspacePath(_resumeOutputRoot, block.Key);
+                        var qa = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
+                        if (qa.IsReady)
+                            ready.Add(new Hce600UnifiedSceneAssembler.BlockInput(block.Key, workspace, block.ImagePaths));
+                        else
+                            review.Add(block.Key + ": " + qa.Reason);
+                    }
+                    return (Ready: ready, Review: review);
+                });
+
+                if (inventory.Ready.Count < 2)
+                {
+                    TxtResumeStatus.Text = $"Для единой сцены нужно минимум два проверенных геопривязанных блока. Сейчас готово: {inventory.Ready.Count}.";
+                    foreach (string item in inventory.Review.Take(20))
+                        TxtInventory.AppendText("BLOCK NOT READY: " + item + Environment.NewLine);
+                    return;
+                }
+
+                string prompt = $"Найдено готовых блоков: {inventory.Ready.Count}; требуют review: {inventory.Review.Count}. " +
+                    "Подтвердите, что E/N/H всех этих блоков относятся к одной локальной системе HCE600, координатные единицы — метры, а локальная высотная основа H общая. " +
+                    "ICP будет ограничен поправкой до 10 см и 0,5°, дедупликация — voxel 1 см только в зонах перекрытия. " +
+                    "Это не подтверждает VRMS: контроль по независимым пикетам остаётся обязательным. Собрать отдельную единую сцену?";
+                if (MessageBox.Show(this, prompt, "Подтверждение общей системы E/N/H",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    TxtResumeStatus.Text = "Сборка единой сцены отменена пользователем; исходные облака не изменены.";
+                    return;
+                }
+
+                string output = Path.Combine(_resumeOutputRoot, "_UNIFIED_SCENE", "HCE600_UNIFIED_SCENE.ply");
                 var progress = new Progress<string>(message =>
                 {
                     TxtResumeStatus.Text = message;
@@ -652,7 +660,7 @@ namespace ExpertNormCAD
                     TxtInventory.ScrollToEnd();
                 });
                 var result = await Task.Run(() => Hce600UnifiedSceneAssembler.Assemble(
-                    readyBlocks, output, userConfirmedCommonLocalEnhMetresAndHeightReference: true,
+                    inventory.Ready, output, userConfirmedCommonLocalEnhMetresAndHeightReference: true,
                     progress: message => progress.Report(message)));
                 TxtResumeStatus.Text = result.Message;
                 TxtInventory.AppendText("HCE600 UNIFIED SCENE RESULT" + Environment.NewLine +
@@ -661,7 +669,7 @@ namespace ExpertNormCAD
                     $"Blocks: {result.InputBlocks}; input vertices: {result.InputVertices:N0}; output vertices: {result.OutputVertices:N0}; removed overlap voxels: {result.RemovedOverlapVoxels:N0}" + Environment.NewLine);
                 foreach (var edge in result.IcpReports)
                     TxtInventory.AppendText($"ICP {edge.SourceBlock} ↔ {edge.TargetBlock}: {edge.Status}; matches={edge.Correspondences}; RMS {edge.RmsBefore:F4} → {edge.RmsAfter:F4}; correction={edge.TranslationCorrection:F4} m / {edge.RotationCorrectionDegrees:F4}°; {edge.Message}" + Environment.NewLine);
-                foreach (string item in review.Take(20))
+                foreach (string item in inventory.Review.Take(20))
                     TxtInventory.AppendText("NOT INCLUDED — REVIEW REQUIRED: " + item + Environment.NewLine);
                 TxtInventory.AppendText("Важно: итоговый VRMS не сертифицирован; сначала независимая проверка по пикетам HCE600, затем SOR/PMF и DTM." + Environment.NewLine);
                 TxtInventory.ScrollToEnd();
