@@ -38,6 +38,7 @@ try
     TestHce600SparseBlockCoverage(root);
     TestHce600MatcherDiagnostics(root);
     TestHce600MediaAuditAndOverlayMask(root);
+    TestHce600PackedExifGpsParsing();
     TestHce600MediaFeatureExtractionArguments();
     TestHce600TaskLinkGraph();
     TestHce600TaskPairCandidateBuilder();
@@ -346,6 +347,27 @@ static void TestHce600MediaAuditAndOverlayMask(string root)
     var empty = Hce600MediaAudit.Run(Path.Combine(root, "missing-media-root"), Path.Combine(root, "empty-media-audit"));
     Require(empty.FileCount == 0 && empty.SpatiallyVerified == 0,
         "A missing Media folder must produce an empty audit without failure.");
+}
+
+static void TestHce600PackedExifGpsParsing()
+{
+    const string packedLatitude = "4294967338/4294967355/42949673503937";
+    const string packedLongitude = "4294967427/4294967349/42949673529566";
+    Require(Hce600BlockStitchEngine.TryParseMediaGps(packedLatitude, "N", false, out double latitude),
+        "Packed EXIF latitude rational values were not parsed.");
+    Require(Hce600BlockStitchEngine.TryParseMediaGps(packedLongitude, "E", true, out double longitude),
+        "Packed EXIF longitude rational values were not parsed.");
+    double expectedLatitude = 42.0 + 59.0 / 60.0 + 54.3937 / 3600.0;
+    double expectedLongitude = 131.0 + 53.0 / 60.0 + 56.9566 / 3600.0;
+    Require(Math.Abs(latitude - expectedLatitude) < 1e-9 &&
+            Math.Abs(longitude - expectedLongitude) < 1e-9,
+        "Packed EXIF GPS rational values decoded to incorrect WGS84 coordinates.");
+    Require(Hce600BlockStitchEngine.TryParseMediaGps(packedLatitude, "S", false, out double south) &&
+            south < 0 && Math.Abs(south + expectedLatitude) < 1e-9,
+        "Packed EXIF GPS hemisphere sign was not applied.");
+    Require(!Hce600BlockStitchEngine.TryParseMediaGps(packedLatitude, "N", true, out _) &&
+            !Hce600BlockStitchEngine.TryParseMediaGps("4294967338/4294967355/42949673503937", "N", false, out _),
+        "Packed EXIF GPS coordinates outside the axis range must be rejected.");
 }
 
 static void TestHce600MediaFeatureExtractionArguments()
