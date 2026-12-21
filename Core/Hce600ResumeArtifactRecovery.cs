@@ -105,6 +105,54 @@ public static class Hce600ResumeArtifactRecovery
         return new InspectionResult(recovered, recovered.Sum(x => x.ImagePaths.Count), commonDatabase);
     }
 
+    /// <summary>
+    /// Creates an in-memory, clean block queue over already verified task databases.
+    /// No files are written; FeatureExtraction and Matching are marked as already available.
+    /// Media is intentionally excluded from the ImageTask dense-block queue.
+    /// </summary>
+    public static Hce600QueueState CreateFreshBlockQueue(InspectionResult inspection,
+        int blockSize, int overlap)
+    {
+        if (inspection == null) throw new ArgumentNullException(nameof(inspection));
+        if (blockSize < 20 || blockSize > 1000 || overlap < 3 || overlap >= blockSize)
+            throw new ArgumentOutOfRangeException(nameof(blockSize));
+
+        var state = new Hce600QueueState();
+        foreach (RecoveredTask task in inspection.Tasks.Where(x => !x.IsMedia))
+        {
+            if (state.TaskImagePaths.ContainsKey(task.TaskName))
+                throw new InvalidDataException("Duplicate task name prevents safe queue reconstruction: " + task.TaskName);
+            state.TaskImagePaths[task.TaskName] = task.ImagePaths.ToList();
+
+            int step = blockSize - overlap;
+            int blockNumber = 0;
+            for (int start = 0; start < task.ImagePaths.Count; start += step)
+            {
+                List<string> blockImages = task.ImagePaths.Skip(start).Take(blockSize).ToList();
+                if (blockImages.Count < 3) break;
+                blockNumber++;
+                state.Blocks.Add(new Hce600QueueBlockState
+                {
+                    Key = task.TaskName + "/block_" + blockNumber.ToString("D4", System.Globalization.CultureInfo.InvariantCulture),
+                    TaskName = task.TaskName,
+                    BlockName = "block_" + blockNumber.ToString("D4", System.Globalization.CultureInfo.InvariantCulture),
+                    Selected = true,
+                    Status = Hce600QueueBlockStatus.Queued,
+                    CurrentStage = Hce600ResumeStage.Mapper,
+                    LastCompletedStage = Hce600ResumeStage.Matching,
+                    ImagePaths = blockImages,
+                    RecoveredFromArtifacts = true
+                });
+                if (start + blockSize >= task.ImagePaths.Count) break;
+            }
+        }
+
+        if (state.Blocks.Count == 0)
+            throw new InvalidDataException("No ImageTask blocks with at least three verified images can be reconstructed.");
+        state.UpdatedUtc = DateTime.UtcNow;
+        return state;
+    }
+
     private static string RequiredString(JsonElement json, string property)
     {
         if (!json.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.String ||
