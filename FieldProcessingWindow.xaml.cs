@@ -527,7 +527,10 @@ namespace ExpertNormCAD
                 string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
                 _isAnalyzing = true;
                 BtnInspectResumeBlocks.IsEnabled = false;
-                                BtnChooseFolder.IsEnabled = false;
+                BtnRunSelectedResumeBlocks.IsEnabled = false;
+                BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
+                BtnAssembleHce600UnifiedScene.IsEnabled = false;
+                BtnChooseFolder.IsEnabled = false;
                 TxtResumeStatus.Text = "Проверяю манифесты, image lists, task_XX.db, database.db и QA-граф. Только чтение…";
                 var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot));
                 var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
