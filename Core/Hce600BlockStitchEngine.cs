@@ -1177,17 +1177,15 @@ namespace ExpertNormCAD.Core
             TaskImages task, string taskOutput, string resultsRoot, CancellationToken token,
             List<string> report, IProgress<string>? progress)
         {
+            string runSuffix = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N")[..8];
             string mergedSparse = Path.Combine(taskOutput, "merged_sparse");
-            string sparseTxt = Path.Combine(taskOutput, "merged_sparse_txt");
-            string denseWorkspace = Path.Combine(taskOutput, "global_dense_workspace");
-            string openMvsOutput = Path.Combine(taskOutput, "global_openmvs");
+            string sparseTxt = Path.Combine(taskOutput, "merged_sparse_txt_" + runSuffix);
+            string denseWorkspace = Path.Combine(taskOutput, "global_dense_workspace_" + runSuffix);
+            string openMvsOutput = Path.Combine(taskOutput, "global_openmvs_" + runSuffix);
             string resultDirectory = Path.Combine(resultsRoot, SafeName(task.Name));
             try
             {
                 await WaitForMemoryHeadroomAsync(token, progress);
-                foreach (string directory in new[] { sparseTxt, denseWorkspace, openMvsOutput })
-                    if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-
                 progress?.Report($"Фоновая увязка {task.Name}: подготовка общей sparse-модели...");
                 await Run(colmap, new[] { "model_converter", "--input_path", mergedSparse,
                     "--output_path", sparseTxt, "--output_type", "TXT" },
@@ -1275,6 +1273,8 @@ namespace ExpertNormCAD.Core
             if (models.Count == 0) return 0;
 
             string merged = Path.Combine(taskOutput, "merged_sparse");
+            string working = Path.Combine(taskOutput, "merged_sparse_work_" +
+                DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N")[..8]);
             string? current = null;
             int mergedCount = 0, unmergedCount = 0;
             foreach (string model in models)
@@ -1282,15 +1282,13 @@ namespace ExpertNormCAD.Core
                 token.ThrowIfCancellationRequested();
                 if (current is null)
                 {
-                    if (Directory.Exists(merged)) Directory.Delete(merged, recursive: true);
-                    CopyDirectory(model, merged);
-                    current = merged;
+                    CopyDirectory(model, working);
+                    current = working;
                     mergedCount = 1;
                     continue;
                 }
 
-                string candidate = Path.Combine(taskOutput, "merged_sparse_candidate");
-                if (Directory.Exists(candidate)) Directory.Delete(candidate, recursive: true);
+                string candidate = Path.Combine(taskOutput, "merged_sparse_candidate_" + Guid.NewGuid().ToString("N"));
                 try
                 {
                     progress?.Report($"Увязка COLMAP sparse {taskName}: {Path.GetFileName(model)} с предыдущими блоками…");
@@ -1299,12 +1297,10 @@ namespace ExpertNormCAD.Core
                     if (!File.Exists(Path.Combine(candidate, "images.bin")) ||
                         !File.Exists(Path.Combine(candidate, "points3D.bin")))
                         throw new InvalidDataException("COLMAP model_merger завершился без полной sparse-модели.");
-                    string previous = Path.Combine(taskOutput, "merged_sparse_previous");
-                    if (Directory.Exists(previous)) Directory.Delete(previous, recursive: true);
+                    string previous = current + "_previous_" + Guid.NewGuid().ToString("N");
                     Directory.Move(current, previous);
-                    Directory.Move(candidate, merged);
-                    try { Directory.Delete(previous, recursive: true); } catch { }
-                    current = merged;
+                    Directory.Move(candidate, working);
+                    current = working;
                     mergedCount++;
                     report.Add($"  GLOBAL SPARSE: {Path.GetFileName(model)} добавлен; объединённых блоков: {mergedCount}.");
                 }
@@ -1312,8 +1308,18 @@ namespace ExpertNormCAD.Core
                 {
                     unmergedCount++;
                     report.Add($"  GLOBAL SPARSE WARNING: {Path.GetFileName(model)} не объединён с текущей моделью (нет достаточного общего набора зарегистрированных кадров или ошибка COLMAP): {ex.Message}");
-                    try { if (Directory.Exists(candidate)) Directory.Delete(candidate, recursive: true); } catch { }
+                    // Keep a partial model_merger candidate as diagnostics/checkpoint; never delete it.
                 }
+            }
+
+            if (current != null && !string.Equals(Path.GetFullPath(current), Path.GetFullPath(merged), StringComparison.OrdinalIgnoreCase))
+            {
+                if (Directory.Exists(merged))
+                {
+                    string previousFinal = Path.Combine(taskOutput, "merged_sparse_previous_" + Guid.NewGuid().ToString("N"));
+                    Directory.Move(merged, previousFinal);
+                }
+                Directory.Move(current, merged);
             }
 
             report.Add($"  Итог sparse-увязки ImageTask: объединено блоков {mergedCount}; отдельно оставлено {unmergedCount}; каталог: {Path.GetRelativePath(taskOutput, merged)}.");
