@@ -74,7 +74,7 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
     Directory.CreateDirectory(openMvs);
     string ply = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
     File.WriteAllText(ply,
-        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n1 0 0\\n0 1 1\\n");
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
     var result = new Hce600GeoreferenceResult
     {
         Success = true, GeoreferencedPlyPath = ply, MatchedCameraControls = 4,
@@ -90,7 +90,7 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
         "A georeferenced PLY with matching manifest and SHA-256 must be accepted.");
     var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002");
     Require(!wrongKey.IsReady, "A QA manifest from another block must not be accepted.");
-    File.AppendAllText(ply, "\\n");
+    File.AppendAllText(ply, "\n");
     var changed = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
     Require(!changed.IsReady && changed.Reason.Contains("SHA-256", StringComparison.Ordinal),
         "A modified georeferenced PLY must fail the stored SHA-256 check.");
@@ -106,7 +106,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     Directory.CreateDirectory(Path.Combine(reviewWorkspace, "openmvs"));
     string readyPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(readyWorkspace);
     File.WriteAllText(readyPly,
-        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n1 0 0\\n0 1 1\\n");
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
     Hce600GeoreferencedBlockCatalog.WriteManifest(readyWorkspace, "task/block_0001", 3,
         new Hce600GeoreferenceResult
         {
@@ -117,7 +117,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
         });
     string unverifiedDense = Path.Combine(reviewWorkspace, "openmvs", "scene_dense.ply");
     File.WriteAllText(unverifiedDense,
-        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n1 0 0\\n0 1 1\\n");
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
 
     var queue = new Hce600QueueState();
     queue.Blocks.Add(new Hce600QueueBlockState
