@@ -74,19 +74,19 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
     Directory.CreateDirectory(openMvs);
     string ply = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
     File.WriteAllText(ply,
-        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+        "ply\ncomment regression fixture has a file length above the Resume Guard minimum\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
     var result = new Hce600GeoreferenceResult
     {
-        Success = true, GeoreferencedPlyPath = ply, MatchedCameraControls = 4,
-        InlierCameraControls = 4, RmsResidual = 0.025, MedianResidual = 0.018,
-        HeightApplied = true, VerticalSignKnown = true,
+        Success = true, GeoreferencedPlyPath = ply, MatchedCameraControls = 6,
+        InlierCameraControls = 6, RmsResidual = 0.025, MedianResidual = 0.018,
+        Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
         RmsHeightResidual = 0.031, MedianHeightResidual = 0.020
     };
     string manifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
         workspace, "task/block_0001", 43, result);
     Require(File.Exists(manifest), "Accepted georeferenced block must persist its QA manifest.");
     var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
-    Require(accepted.IsReady && accepted.VertexCount == 3 && accepted.InlierCameraControls == 4,
+    Require(accepted.IsReady && accepted.VertexCount == 3 && accepted.InlierCameraControls == 6,
         "A georeferenced PLY with matching manifest and SHA-256 must be accepted.");
     var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002");
     Require(!wrongKey.IsReady, "A QA manifest from another block must not be accepted.");
@@ -106,13 +106,13 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     Directory.CreateDirectory(Path.Combine(reviewWorkspace, "openmvs"));
     string readyPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(readyWorkspace);
     File.WriteAllText(readyPly,
-        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+        "ply\ncomment regression fixture above 128 bytes for Resume Guard\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
     Hce600GeoreferencedBlockCatalog.WriteManifest(readyWorkspace, "task/block_0001", 3,
         new Hce600GeoreferenceResult
         {
-            Success = true, GeoreferencedPlyPath = readyPly, MatchedCameraControls = 3,
-            InlierCameraControls = 3, RmsResidual = 0.01, MedianResidual = 0.01,
-            HeightApplied = true, VerticalSignKnown = true,
+            Success = true, GeoreferencedPlyPath = readyPly, MatchedCameraControls = 6,
+            InlierCameraControls = 6, RmsResidual = 0.01, MedianResidual = 0.01,
+            Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
             RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
         });
     string unverifiedDense = Path.Combine(reviewWorkspace, "openmvs", "scene_dense.ply");
