@@ -123,10 +123,10 @@ static void TestHce600ResumeArtifactRecovery(string root)
     var freshQueue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(result, 20, 3);
     Require(freshQueue.Blocks.Count == 1 && freshQueue.Blocks[0].ImagePaths.Count == 3,
         "Fresh resume queue must use the verified image list and not invent old block boundaries.");
-    Require(freshQueue.Blocks[0].CurrentStage == Hce600ResumeStage.Mapper &&
-        freshQueue.Blocks[0].LastCompletedStage == Hce600ResumeStage.Matching &&
+    Require(freshQueue.Blocks[0].CurrentStage == Hce600ResumeStage.Matching &&
+        freshQueue.Blocks[0].LastCompletedStage == Hce600ResumeStage.FeatureExtraction &&
         freshQueue.Blocks[0].RecoveredFromArtifacts,
-        "Recovered blocks must continue after existing feature extraction and matching.");
+        "Recovered blocks must reuse existing features but still run intra-task matching.");
     Require(new FileInfo(commonDb).Length == beforeLength && File.GetLastWriteTimeUtc(commonDb) == beforeWriteUtc,
         "Building an in-memory queue must not modify the merged COLMAP database.");
 
