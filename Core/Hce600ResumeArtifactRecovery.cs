@@ -161,8 +161,8 @@ public static class Hce600ResumeArtifactRecovery
                     BlockName = "block_" + blockNumber.ToString("D4", System.Globalization.CultureInfo.InvariantCulture),
                     Selected = true,
                     Status = Hce600QueueBlockStatus.Queued,
-                    CurrentStage = Hce600ResumeStage.Mapper,
-                    LastCompletedStage = Hce600ResumeStage.Matching,
+                    CurrentStage = Hce600ResumeStage.Matching,
+                    LastCompletedStage = Hce600ResumeStage.FeatureExtraction,
                     ImagePaths = blockImages,
                     RecoveredFromArtifacts = true
                 });
