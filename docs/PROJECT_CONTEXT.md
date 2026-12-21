@@ -7985,3 +7985,5 @@ Run #2258 (`50623094127`) для коммита `b82adb98a40ab73a421146baecc37db
 CI/package request — COLMAP 4.1.1 isolated frame/rig correction and ground Mapper profile: после обновления кода, регрессионных fixtures и camera-calibration consistency gate требуется полный Windows CI, HCE600 regression, publish и updater-compatible ZIP. До зелёного CI и установки пакета реальный повторный запуск блока не выполнять.
 
 Промежуточный CI #2563 выявил ещё одну ошибку компиляции в пустом состоянии PLY viewer: был потерян Y-координат вызова SkiaSharp DrawText. Исправлено; тестовая камера в SQL fixture также приведена к корректной SIMPLE_PINHOLE модели с 3 параметрами. Повторить полный build/regression/package на текущем HEAD.
+
+Финальная проверка калибровки: Mapper теперь сравнивает каждый численный параметр DB camera с `camera.txt`, а не только model/dimensions/blob length/prior flag. QA JSON сохраняет сами значения параметров; malformed BLOB отклоняется. Regression test проверяет как точное совпадение OPENCV intrinsics, так и отказ при изменённом focal value. После этого изменения запрошен новый полный CI/package.
