@@ -343,7 +343,20 @@ namespace ExpertNormCAD.Engines
             return value.Length <= limit ? value : value.Substring(value.Length - limit);
         }
 
-        private static Result Fail(string message, string scenePath, string densePlyPath, string logDirectory) =>
-            new Result(false, message, scenePath, densePlyPath, 0, false, logDirectory, "OpenMVS CPU");
+        private static Result Fail(string message, string scenePath, string densePlyPath, string logDirectory)
+        {
+            var stderrFiles = new List<string>();
+            try
+            {
+                if (Directory.Exists(logDirectory))
+                    foreach (string logPath in Directory.GetFiles(logDirectory, "*.log", SearchOption.TopDirectoryOnly))
+                        stderrFiles.Add(PersistFullStderr(logPath));
+            }
+            catch (Exception ex) { stderrFiles.Add("Не удалось перечислить журналы OpenMVS: " + ex.Message); }
+            string diagnostics = "OpenMVS diagnostic directory: " + logDirectory +
+                (stderrFiles.Count == 0 ? "" : Environment.NewLine + "Full stderr files: " + string.Join("; ", stderrFiles));
+            return new Result(false, message + Environment.NewLine + diagnostics,
+                scenePath, densePlyPath, 0, false, logDirectory, "OpenMVS CPU");
+        }
     }
 }
