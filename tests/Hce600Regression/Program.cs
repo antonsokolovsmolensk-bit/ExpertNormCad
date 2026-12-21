@@ -51,6 +51,8 @@ try
     TestHce600SelectedBlockRunnerArguments();
     TestHce600SparseModelSelection(root);
     TestPlyPointCloudReader(root);
+    TestHce600GeoreferencedBlockCatalog(root);
+    TestHce600SelectedBlockBatchSkip(root);
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
@@ -61,6 +63,91 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+
+static void TestHce600GeoreferencedBlockCatalog(string root)
+{
+    string workspace = Path.Combine(root, "georef-catalog", "task_block_0001");
+    string openMvs = Path.Combine(workspace, "openmvs");
+    Directory.CreateDirectory(openMvs);
+    string ply = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+    File.WriteAllText(ply,
+        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n1 0 0\\n0 1 1\\n");
+    var result = new Hce600GeoreferenceResult
+    {
+        Success = true, GeoreferencedPlyPath = ply, MatchedCameraControls = 4,
+        InlierCameraControls = 4, RmsResidual = 0.025, MedianResidual = 0.018,
+        HeightApplied = true, VerticalSignKnown = true,
+        RmsHeightResidual = 0.031, MedianHeightResidual = 0.020
+    };
+    string manifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
+        workspace, "task/block_0001", 43, result);
+    Require(File.Exists(manifest), "Accepted georeferenced block must persist its QA manifest.");
+    var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
+    Require(accepted.IsReady && accepted.VertexCount == 3 && accepted.InlierCameraControls == 4,
+        "A georeferenced PLY with matching manifest and SHA-256 must be accepted.");
+    var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002");
+    Require(!wrongKey.IsReady, "A QA manifest from another block must not be accepted.");
+    File.AppendAllText(ply, "\\n");
+    var changed = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
+    Require(!changed.IsReady && changed.Reason.Contains("SHA-256", StringComparison.Ordinal),
+        "A modified georeferenced PLY must fail the stored SHA-256 check.");
+}
+
+static void TestHce600SelectedBlockBatchSkip(string root)
+{
+    string outputRoot = Path.Combine(root, "batch-skip-output");
+    string runsRoot = Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS");
+    string readyWorkspace = Path.Combine(runsRoot, "task_block_0001");
+    string reviewWorkspace = Path.Combine(runsRoot, "task_block_0002");
+    Directory.CreateDirectory(Path.Combine(readyWorkspace, "openmvs"));
+    Directory.CreateDirectory(Path.Combine(reviewWorkspace, "openmvs"));
+    string readyPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(readyWorkspace);
+    File.WriteAllText(readyPly,
+        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n1 0 0\\n0 1 1\\n");
+    Hce600GeoreferencedBlockCatalog.WriteManifest(readyWorkspace, "task/block_0001", 3,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = readyPly, MatchedCameraControls = 3,
+            InlierCameraControls = 3, RmsResidual = 0.01, MedianResidual = 0.01,
+            HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
+        });
+    string unverifiedDense = Path.Combine(reviewWorkspace, "openmvs", "scene_dense.ply");
+    File.WriteAllText(unverifiedDense,
+        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n1 0 0\\n0 1 1\\n");
+
+    var queue = new Hce600QueueState();
+    queue.Blocks.Add(new Hce600QueueBlockState
+    {
+        Key = "task/block_0001", TaskName = "task", BlockName = "block_0001",
+        Selected = true, ImagePaths = new List<string> { "a.jpg", "b.jpg", "c.jpg" }
+    });
+    queue.Blocks.Add(new Hce600QueueBlockState
+    {
+        Key = "task/block_0002", TaskName = "task", BlockName = "block_0002",
+        Selected = true, ImagePaths = new List<string> { "d.jpg", "e.jpg", "f.jpg" }
+    });
+    var inspection = new Hce600ResumeArtifactRecovery.InspectionResult(
+        Array.Empty<Hce600ResumeArtifactRecovery.RecoveredTask>(), 0, string.Empty);
+    Task NeverColmap(string executable, IEnumerable<string> arguments, string workingDirectory,
+        string logPath, CancellationToken token) =>
+        throw new InvalidOperationException("Batch skip/review test must not start COLMAP.");
+    GroundOpenMvsCpuDenseEngine.Result NeverOpenMvs(string binDirectory, string colmapWorkspace,
+        string outputDirectory, Action<string>? onProgress, CancellationToken token, string diagnosticContext) =>
+        throw new InvalidOperationException("Batch skip/review test must not start OpenMVS.");
+
+    var results = Hce600SelectedBlockRunner.RunSelectedBlocksWithAdaptersAsync(
+        inspection, queue, outputRoot, 2, CancellationToken.None, null,
+        "fake-colmap", "fake-openmvs", NeverColmap, NeverOpenMvs).GetAwaiter().GetResult();
+    Require(results.Count == 2, "Batch runner must report every selected block.");
+    Require(results[0].Status == "SkippedReady",
+        "A georeferenced block with verified manifest and hash must be skipped.");
+    Require(results[1].Status == "NeedsReview" && File.Exists(unverifiedDense),
+        "A dense but un-georeferenced block must be preserved and sent to review, not overwritten.");
+    Require(queue.Blocks.All(x => x.Selected),
+        "Batch orchestration must not mutate the user's multi-selection.");
 }
 
 static void TestPlyPointCloudReader(string root)
