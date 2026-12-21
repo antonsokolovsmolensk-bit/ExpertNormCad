@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using ExpertNormCAD.Engines;
+using Microsoft.Data.Sqlite;
 
 namespace ExpertNormCAD.Core;
 
@@ -140,7 +141,11 @@ public static class Hce600SelectedBlockRunner
                 workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
 
             progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
-            var mapper = Hce600BlockStitchEngine.BuildMappingArguments(database, imageRoot, sparse, threads, false);
+            bool calibratedCamera = Hce600CameraCalibration.Read(
+                Path.Combine(task.SourceDirectory, "camera.txt")).IsUsable &&
+                AllSelectedCamerasHavePriorFocalLength(database);
+            var mapper = BuildSelectedBlockMappingArguments(
+                database, imageRoot, sparse, threads, calibratedCamera);
             await colmapRunner(colmap, mapper, workspace, Path.Combine(logs, "mapper.log"), cancellationToken).ConfigureAwait(false);
             SparseModelQuality quality = SelectBestSparseModel(sparse);
             int minimumRegistered = Math.Max(15, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
@@ -305,6 +310,51 @@ public static class Hce600SelectedBlockRunner
         }
         if (stream.Position != stream.Length) throw new InvalidDataException("points3D.bin has trailing or malformed data.");
         return errors;
+    }
+
+    /// <summary>
+    /// Ground/mobile close-range Mapper profile. A verified camera.txt calibration
+    /// with COLMAP prior_focal_length set is held fixed; without it, focal/distortion
+    /// refinement remains enabled. Small-baseline initialization is allowed at 5 deg.
+    /// </summary>
+    public static IReadOnlyList<string> BuildSelectedBlockMappingArguments(
+        string databasePath, string imagePath, string outputPath, int threads, bool calibratedCamera)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
+            string.IsNullOrWhiteSpace(outputPath))
+            throw new ArgumentException("Selected-block mapper paths are required.");
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "mapper", "--database_path", databasePath,
+            "--image_path", imagePath, "--output_path", outputPath,
+            "--Mapper.num_threads", Math.Min(8, threads).ToString(CultureInfo.InvariantCulture),
+            "--Mapper.init_min_tri_angle", "5.0",
+            "--Mapper.abs_pose_max_error", "12.0",
+            "--Mapper.abs_pose_min_num_inliers", "20",
+            "--Mapper.abs_pose_min_inlier_ratio", "0.15",
+            "--Mapper.filter_max_reproj_error", "4.0",
+            "--Mapper.ba_refine_focal_length", calibratedCamera ? "0" : "1",
+            "--Mapper.ba_refine_principal_point", "0",
+            "--Mapper.ba_refine_extra_params", calibratedCamera ? "0" : "1"
+        };
+    }
+
+    private static bool AllSelectedCamerasHavePriorFocalLength(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private, Pooling = false
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT COUNT(DISTINCT c.camera_id),
+       COUNT(DISTINCT CASE WHEN c.prior_focal_length<>0 THEN c.camera_id END)
+FROM images i JOIN cameras c ON c.camera_id=i.camera_id;";
+        using var reader = command.ExecuteReader();
+        return reader.Read() && reader.GetInt64(0) > 0 && reader.GetInt64(0) == reader.GetInt64(1);
     }
 
     public static IReadOnlyList<string> BuildMatcherArguments(string databasePath, int threads)
