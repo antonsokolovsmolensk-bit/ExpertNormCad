@@ -209,9 +209,15 @@ public static class Hce600SelectedBlockRunner
             }
 
             string densePath = Path.Combine(workspace, "openmvs", "scene_dense.ply");
-            if (File.Exists(densePath) && new FileInfo(densePath).Length >= 128)
+            string canonicalGeorefPath = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+            string legacyGeorefPath = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
+            bool hasUnverifiedProduct =
+                (File.Exists(densePath) && new FileInfo(densePath).Length >= 128) ||
+                (File.Exists(canonicalGeorefPath) && new FileInfo(canonicalGeorefPath).Length >= 128) ||
+                (File.Exists(legacyGeorefPath) && new FileInfo(legacyGeorefPath).Length >= 128);
+            if (hasUnverifiedProduct)
             {
-                string message = "Плотное облако уже существует, но подтверждённого геопривязанного продукта нет. Workspace сохранён для review; повторный расчёт запрещён.";
+                string message = "Dense/georeferenced PLY уже существует, но подтверждённого georeference QA manifest нет или он не соответствует кадрам. Workspace сохранён для review; повторный расчёт запрещён.";
                 results.Add(new BatchItemResult(block.Key, "NeedsReview", message));
                 progress?.Report($"[{index + 1}/{selected.Length}] {block.Key}: {message}");
                 continue;
