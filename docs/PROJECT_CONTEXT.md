@@ -8087,3 +8087,22 @@ CI/package request — HCE600 georeference-only recovery, source-image fingerpri
 
 
 Georeference-only safety gate уточнён: HCE600_SPARSE_MODEL_QA.json должен иметь accepted=true и соответствовать числу входных/зарегистрированных кадров, reprojection gates и текущему выбранному COLMAP binary sparse model; registered names из images.txt сверяются с virtual names/уникальными basename выбранного блока. Только после этого разрешается E/N/H преобразование готового dense PLY.
+
+
+### HCE600 read-only preflight performance correction — 22.12.2026
+
+Пользователь сообщил, что кнопка «ПРОВЕРИТЬ ГОТОВЫЕ БАЗЫ (ТОЛЬКО ЧТЕНИЕ)» после усиления Resume Guard стала задерживаться на сообщении проверки манифестов/SQLite/QA-графа. Проверка исходного кода показала:
+
+- WPF handler уже выполняет `Hce600ResumeArtifactRecovery.Inspect(...)` внутри `await Task.Run(...)`; сам вызов не выполняется на UI dispatcher.
+- Реальная тяжёлая операция находилась в `ReadDatabaseImageNames`: `PRAGMA quick_check;` запускался отдельно для каждой `task_XX.db` и ещё раз для общей `database.db`. Это полный проход по страницам SQLite и многократное повторение на больших COLMAP базах; данная операция не нужна для быстрой сверки image records и могла превратить preflight в многоминутный дисковый проход.
+- В интерактивном read-only preflight полный `quick_check` удалён. Вместо него выполняется проверка наличия таблицы `images` в sqlite_master и чтение/сверка image records. Полную проверку целостности SQLite следует выполнять отдельно как явную диагностическую/maintenance операцию, а не неявно при восстановлении очереди.
+- Для SQLite-соединений проверки выставлены read-only, private cache, pooling=false и ограниченный timeout. Исходные базы не изменяются.
+- `Inspect` получил callback прогресса: сообщает число найденных манифестов, текущую задачу, имя проверяемой task DB, ход чтения image records (каждые 5000 строк), общую database.db и завершение preflight.
+- UI продолжает запускать всю файловую/SQLite работу через `Task.Run`, а сообщения прогресса передаются обратно через `Progress<string>` в UI SynchronizationContext. Это даёт живой статус без синхронного блокирования WPF.
+- Regression test проверяет последовательность прогресса по task DB, общей database.db и финальному завершению. Проверка не выполняет тяжёлый полный integrity scan.
+
+Ограничение диагностики: в диагностическом пакете `uploads/20261222_091908_94997e1c` доступны два внешних OpenMVS process logs, относящихся к `Задача12\\block_0001`; они не содержат трассировки Resume preflight и не позволяют доказать конкретный файл, на котором пользовательский запуск остановился. Поэтому quick_check признан подтверждённым тяжёлым участком по коду, но не заявляется как доказанная единственная причина наблюдавшегося зависания. После установки исправленной сборки нужно проверить фактическое время preflight и сообщения прогресса на исходной папке проекта.
+
+Не запускать пакетную очередь и не изменять `HCE600_Stitch_Current` в рамках диагностики preflight. Проверка остаётся read-only.
+
+CI/package request — HCE600 read-only preflight: remove repeated full SQLite quick_check from interactive inventory, add progress reporting, preserve WPF asynchronous execution, regression coverage and publish updater-compatible ZIP.
