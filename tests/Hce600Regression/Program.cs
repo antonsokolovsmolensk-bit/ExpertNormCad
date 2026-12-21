@@ -5,6 +5,7 @@ using System.Linq;
 using System.Globalization;
 using System.Threading;
 using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
 using OpenCvSharp;
 using Microsoft.Data.Sqlite;
 using System.Windows.Media;
