@@ -30,7 +30,7 @@ public static class Hce600UnifiedSceneAssembler
         int MaximumOverlapVoxels = 12000000);
 
     public sealed record IcpReport(
-        string SourceBlock, string TargetBlock, string Status, string Message,
+        string SourceBlock, string TargetBlock, int SharedSourceImages, string Status, string Message,
         int Correspondences, double InlierRatio, double RmsBefore, double RmsAfter,
         double TranslationCorrection, double RotationCorrectionDegrees);
 
@@ -136,16 +136,23 @@ public static class Hce600UnifiedSceneAssembler
             {
                 Bounds targetBounds = globalBounds[j];
                 Bounds sourceBounds = BoundsOf(inputs[i].Cloud);
-                if (!TryGetOverlap(targetBounds, sourceBounds, out OverlapBox overlap, out double overlapRatio) ||
-                    overlapRatio < 0.01)
+                int sharedSourceImages = inputs[i].Input.SourceImages.Intersect(
+                    inputs[j].Input.SourceImages, StringComparer.OrdinalIgnoreCase).Count();
+                if (!TryGetOverlap(targetBounds, sourceBounds, options.MaxCorrespondenceDistance,
+                        out OverlapBox overlap, out double overlapRatio))
+                {
+                    if (sharedSourceImages >= 3)
+                        throw new InvalidDataException($"Блоки {inputs[i].Input.BlockKey} и {inputs[j].Input.BlockKey} имеют {sharedSourceImages} общих исходных кадров, но их геометрические границы не пересекаются.");
                     continue;
+                }
+                if (overlapRatio < 0.01 && sharedSourceImages < 3) continue;
 
                 hadGeometricOverlapCandidate = true;
                 Point3[] targetPoints = inputs[j].Sample.Select(transforms[j].Apply).ToArray();
                 progress?.Invoke($"ICP стыка {inputs[i].Input.BlockKey} ↔ {inputs[j].Input.BlockKey}: перекрытие {overlapRatio:P1}...");
                 var registration = Register(inputs[i].Sample, targetPoints, options, cancellationToken);
                 var report = new IcpReport(inputs[i].Input.BlockKey, inputs[j].Input.BlockKey,
-                    registration.Accepted ? "Accepted" : "Rejected", registration.Message,
+                    sharedSourceImages, registration.Accepted ? "Accepted" : "Rejected", registration.Message,
                     registration.Correspondences, registration.InlierRatio, registration.RmsBefore,
                     registration.RmsAfter, registration.TranslationCorrection, registration.Transform.RotationDegrees);
                 icpReports.Add(report);
@@ -168,7 +175,7 @@ public static class Hce600UnifiedSceneAssembler
                 globalBounds[i] = TransformBounds(BoundsOf(inputs[i].Cloud), transforms[i]);
                 foreach (var candidate in acceptedCandidates)
                 {
-                    if (TryGetOverlap(globalBounds[i], globalBounds[candidate.TargetIndex], out var finalOverlap, out _))
+                    if (TryGetOverlap(globalBounds[i], globalBounds[candidate.TargetIndex], options.MaxCorrespondenceDistance, out var finalOverlap, out _))
                     {
                         overlapBoxes.Add(finalOverlap);
                         overlapBoxesByInput[i].Add(finalOverlap);
@@ -182,7 +189,7 @@ public static class Hce600UnifiedSceneAssembler
                     throw new InvalidDataException($"Для блока {inputs[i].Input.BlockKey} найдено перекрытие, но нет принятого ICP-стыка.");
                 transforms[i] = RigidTransform.Identity;
                 globalBounds[i] = BoundsOf(inputs[i].Cloud);
-                icpReports.Add(new IcpReport(inputs[i].Input.BlockKey, string.Empty, "NoOverlap",
+                icpReports.Add(new IcpReport(inputs[i].Input.BlockKey, string.Empty, 0, "NoOverlap",
                     "Геометрическое перекрытие с ранее добавленными блоками не обнаружено; исходная абсолютная E/N/H привязка сохранена.",
                     0, 0, 0, 0, 0, 0));
             }
@@ -480,7 +487,7 @@ public static class Hce600UnifiedSceneAssembler
             new Point3(corners.Max(p => p.X), corners.Max(p => p.Y), corners.Max(p => p.Z)));
     }
 
-    private static bool TryGetOverlap(Bounds a, Bounds b, out OverlapBox box, out double ratio)
+    private static bool TryGetOverlap(Bounds a, Bounds b, double verticalTolerance, out OverlapBox box, out double ratio)
     {
         Point3 min = new(Math.Max(a.Min.X, b.Min.X), Math.Max(a.Min.Y, b.Min.Y), Math.Max(a.Min.Z, b.Min.Z));
         Point3 max = new(Math.Min(a.Max.X, b.Max.X), Math.Min(a.Max.Y, b.Max.Y), Math.Min(a.Max.Z, b.Max.Z));
@@ -489,7 +496,7 @@ public static class Hce600UnifiedSceneAssembler
         double areaB = Math.Max(1e-9, (b.Max.X - b.Min.X) * (b.Max.Y - b.Min.Y));
         double area = Math.Max(0, width) * Math.Max(0, depth);
         ratio = area / Math.Min(areaA, areaB);
-        if (width <= 0 || depth <= 0 || height < -0.25)
+        if (width <= 0 || depth <= 0 || height < -verticalTolerance)
         {
             box = new OverlapBox(new Point3(0,0,0), new Point3(0,0,0));
             return false;
