@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -32,9 +35,14 @@ public static class Hce600GeoreferencedBlockCatalog
         string blockWorkspace,
         string blockKey,
         int sourceImageCount,
-        Hce600GeoreferenceResult georeference)
+        Hce600GeoreferenceResult georeference,
+        IReadOnlyList<string>? sourceImages = null)
     {
         if (georeference == null) throw new ArgumentNullException(nameof(georeference));
+        if (sourceImages == null || sourceImages.Count != sourceImageCount || sourceImages.Count < 3 ||
+            sourceImages.Any(x => string.IsNullOrWhiteSpace(x)) ||
+            sourceImages.Select(x => Path.GetFullPath(x)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != sourceImages.Count)
+            throw new InvalidDataException("Georeferenced-block manifest requires a unique, ordered source image list matching sourceImageCount.");
         if (!georeference.Success || !georeference.HeightApplied || !georeference.VerticalSignKnown)
             throw new InvalidDataException("Georeferencing cannot be marked ready: successful E/N/H fit and known vertical sign are required.");
 
@@ -60,6 +68,8 @@ public static class Hce600GeoreferencedBlockCatalog
         if (cloud.VertexCount <= 0) throw new InvalidDataException("Georeferenced PLY contains no vertices.");
 
         string manifestPath = GetManifestPath(blockWorkspace);
+        if (File.Exists(manifestPath))
+            throw new IOException("An existing georeferenced-block QA manifest will not be overwritten; manual review is required.");
         var manifest = new
         {
             schemaVersion = 1,
@@ -70,6 +80,7 @@ public static class Hce600GeoreferencedBlockCatalog
             vertexCount = cloud.VertexCount,
             fileLengthBytes = fileInfo.Length,
             sourceImageCount,
+            sourceImageFingerprint = ComputeSourceFingerprint(sourceImages),
             inlierCameraControls = georeference.InlierCameraControls,
             matchedCameraControls = georeference.MatchedCameraControls,
             scale = georeference.Scale,
@@ -92,7 +103,7 @@ public static class Hce600GeoreferencedBlockCatalog
         return manifestPath;
     }
 
-    public static Inspection Inspect(string blockWorkspace, string expectedBlockKey)
+    public static Inspection Inspect(string blockWorkspace, string expectedBlockKey, IReadOnlyList<string>? expectedImages = null)
     {
         string root = Path.GetFullPath(blockWorkspace);
         string plyPath = GetPointCloudPath(root);
@@ -112,6 +123,13 @@ public static class Hce600GeoreferencedBlockCatalog
             long recordedLength = RequiredLong(json, "fileLengthBytes");
             int sourceImageCount = RequiredInt(json, "sourceImageCount");
             int matchedControls = RequiredInt(json, "matchedCameraControls");
+            if (expectedImages != null)
+            {
+                string fingerprint = RequiredString(json, "sourceImageFingerprint");
+                if (sourceImageCount != expectedImages.Count ||
+                    !string.Equals(fingerprint, ComputeSourceFingerprint(expectedImages), StringComparison.Ordinal))
+                    return NotReady("QA manifest source-image fingerprint does not match the recovered block definition.", plyPath, manifestPath);
+            }
             double scale = RequiredDouble(json, "scale");
             string recordedPath = Path.GetFullPath(RequiredString(json, "pointCloudPath"));
             string recordedHash = RequiredString(json, "sha256");
@@ -165,6 +183,15 @@ public static class Hce600GeoreferencedBlockCatalog
 
     private static Inspection NotReady(string reason, string ply, string manifest) =>
         new(false, reason, ply, manifest, 0, string.Empty, 0, double.NaN, double.NaN);
+
+    private static string ComputeSourceFingerprint(IReadOnlyList<string> sourceImages)
+    {
+        if (sourceImages == null || sourceImages.Count == 0)
+            throw new InvalidDataException("A georeferenced block must record its source image list.");
+        string canonical = string.Join("\n", sourceImages.Select(path =>
+            Path.GetFullPath(path).Trim().ToUpperInvariant()));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
 
     private static string ComputeSha256(string path)
     {

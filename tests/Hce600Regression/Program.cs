@@ -53,6 +53,8 @@ try
     TestHce600SparseModelSelection(root);
     TestPlyPointCloudReader(root);
     TestHce600GeoreferencedBlockCatalog(root);
+    TestHce600GeoreferenceOnlyRecovery(root);
+    TestHce600UnifiedSceneAssembler(root);
     TestHce600SelectedBlockBatchSkip(root);
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
@@ -82,20 +84,190 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
         Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
         RmsHeightResidual = 0.031, MedianHeightResidual = 0.020
     };
+    string[] sourceImages = Enumerable.Range(0, 43)
+        .Select(i => Path.Combine(root, "georef-source-" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg")).ToArray();
     string manifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
-        workspace, "task/block_0001", 43, result);
+        workspace, "task/block_0001", 43, result, sourceImages);
     Require(File.Exists(manifest), "Accepted georeferenced block must persist its QA manifest.");
-    var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
+    var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001", sourceImages);
     Require(accepted.IsReady && accepted.VertexCount == 3 && accepted.InlierCameraControls == 6,
-        "A georeferenced PLY with matching manifest and SHA-256 must be accepted.");
-    var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002");
+        "A georeferenced PLY with matching manifest, source-image fingerprint and SHA-256 must be accepted.");
+    var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002", sourceImages);
     Require(!wrongKey.IsReady, "A QA manifest from another block must not be accepted.");
+    string[] changedImages = sourceImages.ToArray();
+    changedImages[0] = Path.Combine(root, "replacement-frame.jpg");
+    var changedDefinition = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001", changedImages);
+    Require(!changedDefinition.IsReady && changedDefinition.Reason.Contains("fingerprint", StringComparison.OrdinalIgnoreCase),
+        "A previous georeferenced PLY must not be skipped when the recovered block image list changes.");
     File.AppendAllText(ply, "\n");
-    var changed = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
+    var changed = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001", sourceImages);
     Require(!changed.IsReady &&
         (changed.Reason.Contains("SHA-256", StringComparison.Ordinal) ||
          changed.Reason.Contains("length", StringComparison.OrdinalIgnoreCase)),
         "A modified georeferenced PLY must fail the stored length or SHA-256 check.");
+}
+
+
+static void TestHce600GeoreferenceOnlyRecovery(string root)
+{
+    string outputRoot = Path.Combine(root, "georef-only-output");
+    string workspace = Hce600SelectedBlockRunner.GetBlockWorkspacePath(outputRoot, "task/block_0001");
+    string task = Path.Combine(root, "georef-only-task");
+    string openMvs = Path.Combine(workspace, "openmvs");
+    string sparseText = Path.Combine(workspace, "sparse_txt");
+    Directory.CreateDirectory(openMvs);
+    Directory.CreateDirectory(sparseText);
+    Directory.CreateDirectory(task);
+    string dense = Path.Combine(openMvs, "scene_dense.ply");
+    File.WriteAllText(dense,
+        "ply\ncomment completed OpenMVS dense fixture for georeference-only recovery\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n2 3 1\n");
+    string imagesTxt = Path.Combine(sparseText, "images.txt");
+    const double q = 0.7071067811865476;
+    const double scale = 2.4;
+    const double angle = 0.37;
+    var lines = new List<string>();
+    var poses = new List<string> { "ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw" };
+    var sourcePaths = new List<string>();
+    var virtualNames = new List<string>();
+    for (int i = 0; i < 12; i++)
+    {
+        double x = i * 1.7;
+        double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
+        double tx = -x, ty = 0, tz = -y;
+        string name = "frame_" + (i + 1).ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
+        string image = Path.Combine(task, name);
+        File.WriteAllBytes(image, new byte[] { 1, 2, 3 });
+        sourcePaths.Add(image);
+        virtualNames.Add("task/" + name);
+        lines.Add($"{i + 1} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 task/{name}");
+        lines.Add("");
+        double east = 5123.0 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
+        double north = 8765.0 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
+        poses.Add($"{name},{north.ToString("R", CultureInfo.InvariantCulture)},{east.ToString("R", CultureInfo.InvariantCulture)},10,0,0,0");
+    }
+    File.WriteAllLines(imagesTxt, lines);
+    File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), poses);
+    string graph = Path.Combine(root, "georef-only-graph");
+    Directory.CreateDirectory(graph);
+    string commonDb = Path.Combine(graph, "database.db");
+    File.WriteAllBytes(commonDb, new byte[] { 7, 8, 9 });
+
+    var inspection = new Hce600ResumeArtifactRecovery.InspectionResult(
+        new[] { new Hce600ResumeArtifactRecovery.RecoveredTask(
+            "task", "task-id", task, false, sourcePaths, virtualNames) },
+        sourcePaths.Count, commonDb);
+    var queue = new Hce600QueueState();
+    queue.Blocks.Add(new Hce600QueueBlockState
+    {
+        Key = "task/block_0001", TaskName = "task", BlockName = "block_0001",
+        Selected = true, ImagePaths = sourcePaths.ToList(), RecoveredFromArtifacts = true
+    });
+
+    byte[] denseBefore = File.ReadAllBytes(dense);
+    var result = Hce600SelectedBlockRunner.GeoreferenceExistingDenseBlock(
+        inspection, queue, "task/block_0001", outputRoot);
+    Require(result.Success && File.Exists(result.GeoreferencedPly) && File.Exists(result.ManifestPath),
+        "Georeference-only mode must create and validate a separate georeferenced PLY.");
+    Require(File.ReadAllBytes(dense).SequenceEqual(denseBefore),
+        "Georeference-only mode must preserve the original OpenMVS dense PLY byte-for-byte.");
+    var qa = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001", sourcePaths);
+    Require(qa.IsReady && qa.VertexCount == 1,
+        "Georeference-only output must pass the block manifest and source-image fingerprint QA.");
+    Require(File.ReadAllBytes(commonDb).SequenceEqual(new byte[] { 7, 8, 9 }),
+        "Georeference-only mode must not touch the common SQLite database.");
+}
+
+static void TestHce600UnifiedSceneAssembler(string root)
+{
+    string sceneRoot = Path.Combine(root, "unified-scene-test");
+    string workspaceA = Path.Combine(sceneRoot, "block-a");
+    string workspaceB = Path.Combine(sceneRoot, "block-b");
+    Directory.CreateDirectory(Path.Combine(workspaceA, "openmvs"));
+    Directory.CreateDirectory(Path.Combine(workspaceB, "openmvs"));
+    string plyA = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspaceA);
+    string plyB = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspaceB);
+    var rowsA = new List<string>();
+    var rowsB = new List<string>();
+    double theta = 0.1 * Math.PI / 180.0;
+    double cos = Math.Cos(theta), sin = Math.Sin(theta);
+    const double center = 0.95;
+    for (int iy = 0; iy < 20; iy++)
+    for (int ix = 0; ix < 20; ix++)
+    {
+        double x = ix * 0.1;
+        double y = iy * 0.1;
+        double z = 0.03 * x + 0.02 * y + 0.01 * Math.Sin(x * 1.7 + y * 0.8);
+        double bx = center + cos * (x - center) - sin * (y - center) + 0.02;
+        double by = center + sin * (x - center) + cos * (y - center);
+        rowsA.Add($"{x.ToString("R", CultureInfo.InvariantCulture)} {y.ToString("R", CultureInfo.InvariantCulture)} {z.ToString("R", CultureInfo.InvariantCulture)} 200 100 50");
+        rowsB.Add($"{bx.ToString("R", CultureInfo.InvariantCulture)} {by.ToString("R", CultureInfo.InvariantCulture)} {z.ToString("R", CultureInfo.InvariantCulture)} 200 100 50");
+    }
+    string header = "ply\nformat ascii 1.0\nelement vertex 400\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+    File.WriteAllText(plyA, header + string.Join("\n", rowsA) + "\n");
+    File.WriteAllText(plyB, header + string.Join("\n", rowsB) + "\n");
+    string[] imagesA = { "block-a-1.jpg", "block-a-2.jpg", "block-a-3.jpg" };
+    string[] imagesB = { "block-b-1.jpg", "block-b-2.jpg", "block-b-3.jpg" };
+    Hce600GeoreferencedBlockCatalog.WriteManifest(workspaceA, "task-a/block_0001", 3,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = plyA, MatchedCameraControls = 6,
+            InlierCameraControls = 6, RmsResidual = 0.01, MedianResidual = 0.01,
+            Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
+        }, imagesA);
+    Hce600GeoreferencedBlockCatalog.WriteManifest(workspaceB, "task-b/block_0001", 3,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = plyB, MatchedCameraControls = 6,
+            InlierCameraControls = 6, RmsResidual = 0.01, MedianResidual = 0.01,
+            Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
+        }, imagesB);
+    byte[] originalA = File.ReadAllBytes(plyA);
+    byte[] originalB = File.ReadAllBytes(plyB);
+    string output = Path.Combine(sceneRoot, "assembled", "HCE600_UNIFIED_SCENE.ply");
+    var options = new Hce600UnifiedSceneAssembler.Options(
+        MaxCorrespondenceDistance: 0.25, MaxTranslationCorrection: 0.10,
+        MaxRotationDegrees: 0.5, VoxelDeduplicationSize: 0.01,
+        MaximumIcpSamples: 1000, MinimumCorrespondences: 100,
+        MinimumInlierRatio: 0.10, MaximumIcpRms: 0.05, MaximumOverlapVoxels: 12000);
+    var result = Hce600UnifiedSceneAssembler.Assemble(
+        new[]
+        {
+            new Hce600UnifiedSceneAssembler.BlockInput("task-a/block_0001", workspaceA, imagesA),
+            new Hce600UnifiedSceneAssembler.BlockInput("task-b/block_0001", workspaceB, imagesB)
+        }, output, true, options);
+    Require(result.Success && result.InputBlocks == 2 && result.InputVertices == 800,
+        "Unified scene assembler must include both QA-approved block clouds.");
+    Require(result.IcpReports.Any(x => x.Status == "Accepted" &&
+            x.TranslationCorrection > 0.01 && x.TranslationCorrection < 0.03 &&
+            x.RotationCorrectionDegrees > 0.05 && x.RotationCorrectionDegrees < 0.2 &&
+            x.RmsAfter < x.RmsBefore),
+        "Pairwise ICP must recover the small relative translation and rotation and improve seam residual.");
+    Require(result.OutputVertices < result.InputVertices && result.RemovedOverlapVoxels > 300,
+        "Overlap voxel deduplication must remove duplicate points after ICP alignment.");
+    var merged = PlyPointCloudReader.Load(output);
+    Require(merged.VertexCount == result.OutputVertices && merged.HasColor,
+        "Unified scene must be a readable XYZ/RGB PLY.");
+    Require(File.Exists(result.MetadataPath) &&
+            File.ReadAllText(result.MetadataPath).Contains("independentAccuracy"),
+        "Unified scene metadata must preserve ICP/dedup details and separate VRMS acceptance.");
+    Require(File.ReadAllBytes(plyA).SequenceEqual(originalA) &&
+            File.ReadAllBytes(plyB).SequenceEqual(originalB),
+        "Unified scene assembly must leave all input block PLYs unchanged.");
+
+    bool confirmationRequired = false;
+    try
+    {
+        Hce600UnifiedSceneAssembler.Assemble(
+            new[]
+            {
+                new Hce600UnifiedSceneAssembler.BlockInput("task-a/block_0001", workspaceA, imagesA),
+                new Hce600UnifiedSceneAssembler.BlockInput("task-b/block_0001", workspaceB, imagesB)
+            }, Path.Combine(sceneRoot, "assembled", "must-not-exist.ply"), false, options);
+    }
+    catch (InvalidOperationException) { confirmationRequired = true; }
+    Require(confirmationRequired, "Unified scene assembly must require explicit common E/N/H context confirmation.");
 }
 
 static void TestHce600SelectedBlockBatchSkip(string root)
@@ -109,6 +281,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     string readyPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(readyWorkspace);
     File.WriteAllText(readyPly,
         "ply\ncomment regression fixture above 128 bytes for Resume Guard\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+    string[] readyImages = { "a.jpg", "b.jpg", "c.jpg" };
     Hce600GeoreferencedBlockCatalog.WriteManifest(readyWorkspace, "task/block_0001", 3,
         new Hce600GeoreferenceResult
         {
@@ -116,7 +289,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
             InlierCameraControls = 6, RmsResidual = 0.01, MedianResidual = 0.01,
             Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
             RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
-        });
+        }, readyImages);
     string unverifiedDense = Path.Combine(reviewWorkspace, "openmvs", "scene_dense.ply");
     File.WriteAllText(unverifiedDense,
         "ply\ncomment fixture keeps the dense result above the minimum size guard\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
@@ -126,6 +299,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     string readyPly4 = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(readyWorkspace4);
     File.WriteAllText(readyPly4,
         "ply\ncomment ready block after a failed item; file exceeds Resume Guard threshold\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+    string[] readyImages4 = { "j.jpg", "k.jpg", "l.jpg" };
     Hce600GeoreferencedBlockCatalog.WriteManifest(readyWorkspace4, "task/block_0004", 3,
         new Hce600GeoreferenceResult
         {
@@ -133,12 +307,12 @@ static void TestHce600SelectedBlockBatchSkip(string root)
             InlierCameraControls = 6, RmsResidual = 0.01, MedianResidual = 0.01,
             Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
             RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
-        });
+        }, readyImages4);
     var queue = new Hce600QueueState();
     queue.Blocks.Add(new Hce600QueueBlockState
     {
         Key = "task/block_0001", TaskName = "task", BlockName = "block_0001",
-        Selected = true, ImagePaths = new List<string> { "a.jpg", "b.jpg", "c.jpg" }
+        Selected = true, ImagePaths = readyImages.ToList()
     });
     queue.Blocks.Add(new Hce600QueueBlockState
     {
@@ -153,7 +327,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     queue.Blocks.Add(new Hce600QueueBlockState
     {
         Key = "task/block_0004", TaskName = "task", BlockName = "block_0004",
-        Selected = true, ImagePaths = new List<string> { "j.jpg", "k.jpg", "l.jpg" }
+        Selected = true, ImagePaths = readyImages4.ToList()
     });
     var inspection = new Hce600ResumeArtifactRecovery.InspectionResult(
         Array.Empty<Hce600ResumeArtifactRecovery.RecoveredTask>(), 0, string.Empty);
@@ -236,6 +410,24 @@ static void TestPlyPointCloudReader(string root)
     Require(binaryList.VertexCount == 2 && binaryList.HasColor &&
             Math.Abs(binaryList.MinX - 1) < 1e-6 && Math.Abs(binaryList.MaxY - 5) < 1e-6,
         "PLY binary reader must skip variable-length vertex visibility lists.");
+    var streamedAscii = new List<PlyPointCloudReader.Vertex>();
+    long streamedAsciiCount = PlyPointCloudReader.ReadVertices(asciiListPath, streamedAscii.Add);
+    Require(streamedAsciiCount == 2 && streamedAscii.Count == 2 && streamedAscii[1].G == 255,
+        "Streaming PLY reader must return every ASCII vertex and skip list properties.");
+    var streamedBinary = new List<PlyPointCloudReader.Vertex>();
+    long streamedBinaryCount = PlyPointCloudReader.ReadVertices(binaryListPath, streamedBinary.Add);
+    Require(streamedBinaryCount == 2 && streamedBinary.Count == 2 &&
+            streamedBinary[0].R == 10 && streamedBinary[1].B == 60,
+        "Streaming PLY reader must return every binary vertex and skip list properties.");
+    var streamedAscii = new List<PlyPointCloudReader.Vertex>();
+    long streamedAsciiCount = PlyPointCloudReader.ReadVertices(asciiListPath, streamedAscii.Add);
+    Require(streamedAsciiCount == 2 && streamedAscii.Count == 2 && streamedAscii[1].G == 255,
+        "Streaming PLY reader must return every ASCII vertex and skip list properties.");
+    var streamedBinary = new List<PlyPointCloudReader.Vertex>();
+    long streamedBinaryCount = PlyPointCloudReader.ReadVertices(binaryListPath, streamedBinary.Add);
+    Require(streamedBinaryCount == 2 && streamedBinary.Count == 2 &&
+            streamedBinary[0].R == 10 && streamedBinary[1].B == 60,
+        "Streaming PLY reader must return every binary vertex and skip list properties.");
 
     string transformedListPath = Path.Combine(root, "viewer-binary-list-transformed.ply");
     Hce600ColmapGeoreference.TransformPlyCoordinates(

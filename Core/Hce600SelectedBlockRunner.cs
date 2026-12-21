@@ -48,6 +48,14 @@ public static class Hce600SelectedBlockRunner
         string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
         CancellationToken token, string diagnosticContext);
 
+    public static string GetBlockWorkspacePath(string outputRoot, string blockKey)
+    {
+        if (string.IsNullOrWhiteSpace(outputRoot) || string.IsNullOrWhiteSpace(blockKey))
+            throw new ArgumentException("Output root and block key are required.");
+        return Path.GetFullPath(Path.Combine(Path.GetFullPath(outputRoot), "_SELECTED_BLOCK_RUNS",
+            SafeName(blockKey.Replace('/', '_').Replace('\\', '_'))));
+    }
+
     public static Task<Result> RunAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
@@ -146,9 +154,9 @@ public static class Hce600SelectedBlockRunner
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
-                string workspace = Path.GetFullPath(Path.Combine(runsRoot,
-                    SafeName(block.Key.Replace('/', '_').Replace('\\', '_'))));
+                string workspace = GetBlockWorkspacePath(root, block.Key);
                 EnsureInside(workspace, runsRoot, "batch workspace");
+                EnsureNoReparsePointPath(workspace, runsRoot);
 
                 if (File.Exists(workspace))
                     throw new InvalidDataException("Путь workspace занят файлом; автоматическая очистка запрещена.");
@@ -162,7 +170,7 @@ public static class Hce600SelectedBlockRunner
                     continue;
                 }
 
-                var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key);
+                var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
                 if (existing.IsReady)
                 {
                     string message = $"Готов (пропущен): {existing.VertexCount:N0} вершин; PLY, QA и SHA-256 подтверждены.";
@@ -174,7 +182,8 @@ public static class Hce600SelectedBlockRunner
 
                 string georefPath = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
                 string georefManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
-                if (File.Exists(georefPath) || File.Exists(georefManifest))
+                string legacyGeorefPath = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
+                if (File.Exists(georefPath) || File.Exists(georefManifest) || File.Exists(legacyGeorefPath))
                 {
                     string message = "Геопривязанный PLY или его QA manifest уже существует, но не прошёл Resume Guard: " +
                         existing.Reason + " Workspace сохранён для review; повторный расчёт запрещён.";
@@ -200,7 +209,7 @@ public static class Hce600SelectedBlockRunner
                 Result run = await RunCoreAsync(inspection, singleQueue, block.Key, root, threads,
                     cancellationToken, blockProgress, colmap, openMvs, colmapRunner, openMvsRunner,
                     validateToolchain).ConfigureAwait(false);
-                var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key);
+                var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key, block.ImagePaths);
                 if (!verified.IsReady)
                 {
                     string message = "Реконструкция завершилась, но геопривязанный PLY не прошёл Resume Guard: " +
@@ -289,7 +298,8 @@ public static class Hce600SelectedBlockRunner
             ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
 
         string selectedRunsRoot = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS"));
-        string workspace = Path.GetFullPath(Path.Combine(selectedRunsRoot, SafeName(block.Key.Replace('/', '_'))));
+        string workspace = GetBlockWorkspacePath(outputRoot, block.Key);
+        EnsureNoReparsePointPath(workspace, selectedRunsRoot);
         string graphRoot = Path.GetDirectoryName(inspection.CommonDatabasePath)!;
         EnsureOutside(workspace, graphRoot, "selected workspace");
         EnsureOutside(workspace, task.SourceDirectory, "selected workspace");
@@ -459,7 +469,7 @@ public static class Hce600SelectedBlockRunner
                 try
                 {
                     georeferenceManifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
-                        workspace, block.Key, block.ImagePaths.Count, georeference);
+                        workspace, block.Key, block.ImagePaths.Count, georeference, block.ImagePaths);
                     georeferenceReady = true;
                 }
                 catch (Exception qaError)
@@ -485,6 +495,99 @@ public static class Hce600SelectedBlockRunner
             // Keep the unique workspace and logs for diagnosis. Never clean up or touch source artifacts.
             throw;
         }
+    }
+
+
+    public sealed record GeoreferenceOnlyResult(
+        bool Success, string Workspace, string DensePly, string GeoreferencedPly,
+        string ManifestPath, long VertexCount, string Message);
+
+    /// <summary>
+    /// Applies E/N/H georeferencing to an already completed OpenMVS dense PLY.
+    /// It does not invoke COLMAP/OpenMVS and never edits the dense source or SQLite databases.
+    /// </summary>
+    public static GeoreferenceOnlyResult GeoreferenceExistingDenseBlock(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection,
+        Hce600QueueState queue, string blockKey, string outputRoot,
+        IProgress<string>? progress = null)
+    {
+        if (inspection == null) throw new ArgumentNullException(nameof(inspection));
+        if (queue == null) throw new ArgumentNullException(nameof(queue));
+        if (string.IsNullOrWhiteSpace(blockKey)) throw new ArgumentException("Block key is required.", nameof(blockKey));
+        var selected = queue.Blocks.Where(x => x.Selected).ToArray();
+        if (selected.Length != 1 || !string.Equals(selected[0].Key, blockKey, StringComparison.Ordinal))
+            throw new InvalidOperationException("Для геопривязки готового облака отметьте ровно один соответствующий блок.");
+        var block = selected[0];
+        if (block.ImagePaths.Count < 3)
+            throw new InvalidDataException("A georeference block must contain at least three source images.");
+        var task = inspection.Tasks.SingleOrDefault(x =>
+            string.Equals(x.TaskName, block.TaskName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
+
+        string root = Path.GetFullPath(outputRoot);
+        string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
+        string workspace = GetBlockWorkspacePath(root, block.Key);
+        EnsureInside(workspace, runsRoot, "georeference workspace");
+        EnsureNoReparsePointPath(workspace, runsRoot);
+        EnsureOutside(workspace, Path.GetDirectoryName(inspection.CommonDatabasePath)!,
+            "georeference workspace");
+        EnsureOutside(workspace, task.SourceDirectory, "georeference workspace");
+        if (!Directory.Exists(workspace))
+            throw new DirectoryNotFoundException("Selected-block workspace does not exist: " + workspace);
+
+        var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
+        if (accepted.IsReady)
+            return new GeoreferenceOnlyResult(true, workspace,
+                Path.Combine(workspace, "openmvs", "scene_dense.ply"),
+                accepted.PointCloudPath, accepted.ManifestPath, accepted.VertexCount,
+                "Геопривязанный PLY уже готов и прошёл проверку; повторное преобразование пропущено.");
+
+        string densePly = Path.Combine(workspace, "openmvs", "scene_dense.ply");
+        if (!File.Exists(densePly) || new FileInfo(densePly).Length < 128)
+            throw new FileNotFoundException("Completed OpenMVS scene_dense.ply was not found or is incomplete.", densePly);
+        string imagesTxt = Path.Combine(workspace, "sparse_txt", "images.txt");
+        if (!File.Exists(imagesTxt))
+            throw new FileNotFoundException("COLMAP sparse_txt/images.txt is required; georeference-only mode will not rerun COLMAP.", imagesTxt);
+        ValidateSparseImageList(imagesTxt, task, block);
+        string outputPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+        if (File.Exists(outputPly))
+            throw new IOException("scene_dense_georef.ply already exists without a matching accepted manifest; preserve it for review.");
+        string existingManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
+        if (File.Exists(existingManifest))
+            throw new IOException("An unaccepted georeferenced-block QA manifest already exists; preserve it for review.");
+
+        var sourceCloud = PlyPointCloudReader.Load(densePly, maximumDisplayPoints: 1);
+        if (sourceCloud.VertexCount <= 0)
+            throw new InvalidDataException("OpenMVS dense PLY contains no vertices.");
+        progress?.Report($"Проверяю существующее плотное облако: {sourceCloud.VertexCount:N0} вершин. Matching/Mapper/OpenMVS повторно не запускаются.");
+
+        string reportPath = Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv");
+        var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
+            imagesTxt, block.ImagePaths, task.SourceDirectory, densePly, outputPly, reportPath);
+        if (!georeference.Success)
+            return new GeoreferenceOnlyResult(false, workspace, densePly, string.Empty, string.Empty,
+                sourceCloud.VertexCount, georeference.Message);
+
+        string manifest;
+        try
+        {
+            manifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
+                workspace, block.Key, block.ImagePaths.Count, georeference, block.ImagePaths);
+        }
+        catch (Exception ex)
+        {
+            return new GeoreferenceOnlyResult(false, workspace, densePly, outputPly, string.Empty,
+                sourceCloud.VertexCount, "PLY геопривязки создан, но QA manifest не принят: " + ex.Message);
+        }
+
+        var verified = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
+        if (!verified.IsReady)
+            return new GeoreferenceOnlyResult(false, workspace, densePly, outputPly, manifest,
+                sourceCloud.VertexCount, "Геопривязка рассчитана, но финальная QA-проверка не пройдена: " + verified.Reason);
+
+        progress?.Report($"Геопривязка E/N/H завершена: inliers={georeference.InlierCameraControls}, RMS E/N={georeference.RmsResidual:F3}, RMS H={georeference.RmsHeightResidual:F3}.");
+        return new GeoreferenceOnlyResult(true, workspace, densePly, outputPly, manifest,
+            verified.VertexCount, georeference.Message);
     }
 
     public sealed record SparseModelQuality(string Directory, int RegisteredImages, int PointCount,
@@ -742,6 +845,108 @@ ORDER BY c.camera_id;";
         string verifiedHash = Convert.ToHexString(SHA256.HashData(verify));
         if (!string.Equals(copiedHash, verifiedHash, StringComparison.Ordinal))
             throw new IOException("Copied image SHA-256 verification failed: " + source);
+    }
+
+    private static void ValidateSparseImageList(
+        string imagesTxtPath,
+        Hce600ResumeArtifactRecovery.RecoveredTask task,
+        Hce600QueueBlockState block)
+    {
+        if (task.VirtualImageNames.Count != task.ImagePaths.Count)
+            throw new InvalidDataException("Recovered task virtual image-name mapping is incomplete.");
+        var virtualByPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < task.ImagePaths.Count; i++)
+            virtualByPath[Path.GetFullPath(task.ImagePaths[i])] = NormalizeColmapImageName(task.VirtualImageNames[i]);
+
+        var expectedVirtual = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var basenameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string imagePath in block.ImagePaths)
+        {
+            string full = Path.GetFullPath(imagePath);
+            if (!virtualByPath.TryGetValue(full, out string? virtualName))
+                throw new InvalidDataException("Selected block image is not present in the recovered task image-name map: " + imagePath);
+            expectedVirtual.Add(virtualName);
+            string basename = GetColmapImageBasename(virtualName);
+            basenameCounts[basename] = basenameCounts.TryGetValue(basename, out int count) ? count + 1 : 1;
+        }
+
+        var registered = ReadColmapRegisteredImageNames(imagesTxtPath);
+        int required = Math.Max(6, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
+        if (registered.Count < required || registered.Count > block.ImagePaths.Count)
+            throw new InvalidDataException($"Existing sparse model registers {registered.Count}/{block.ImagePaths.Count} images; georeference-only mode requires at least {required} and will not use a stale/incomplete model.");
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rawName in registered)
+        {
+            string name = NormalizeColmapImageName(rawName);
+            if (!unique.Add(name))
+                throw new InvalidDataException("COLMAP images.txt contains duplicate registered image names: " + rawName);
+            if (expectedVirtual.Contains(name)) continue;
+            string basename = GetColmapImageBasename(name);
+            if (!basenameCounts.TryGetValue(basename, out int count) || count != 1)
+                throw new InvalidDataException("COLMAP registered image does not map unambiguously to the selected block: " + rawName);
+        }
+    }
+
+    private static List<string> ReadColmapRegisteredImageNames(string imagesTxtPath)
+    {
+        string[] lines = File.ReadAllLines(imagesTxtPath);
+        var names = new List<string>();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+            string[] parts = line.Split((char[]?)null, 10, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 10 ||
+                !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[6], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !double.TryParse(parts[7], NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
+                !int.TryParse(parts[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                string.IsNullOrWhiteSpace(parts[9]))
+                throw new InvalidDataException($"Malformed COLMAP images.txt image record at line {i + 1}.");
+            names.Add(parts[9]);
+            if (i + 1 < lines.Length) i++; // skip the following 2D-observation line
+        }
+        return names;
+    }
+
+    private static string NormalizeColmapImageName(string name)
+    {
+        string normalized = (name ?? string.Empty).Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal)) normalized = normalized[2..];
+        if (normalized.StartsWith("/", StringComparison.Ordinal) ||
+            normalized.Split('/').Any(part => part == ".." || part == "."))
+            throw new InvalidDataException("COLMAP image name contains an absolute or parent-relative path: " + name);
+        return normalized;
+    }
+
+    private static string GetColmapImageBasename(string name)
+    {
+        int slash = name.LastIndexOf('/');
+        return slash >= 0 ? name[(slash + 1)..] : name;
+    }
+
+    private static void EnsureNoReparsePointPath(string path, string allowedRoot)
+    {
+        string current = Path.GetFullPath(path);
+        string root = Path.GetFullPath(allowedRoot);
+        while (true)
+        {
+            if (Directory.Exists(current) &&
+                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Refusing to access a selected-block path containing a reparse point: " + current);
+            if (current.Equals(root, StringComparison.OrdinalIgnoreCase)) break;
+            string? parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) ||
+                !current.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                    Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Selected-block path escaped its approved root.");
+            current = parent;
+        }
     }
 
     private static void EnsureInside(string path, string allowedRoot, string label)
