@@ -31,7 +31,7 @@ public static class PlyPointCloudReader
         public long DisplayStride { get; init; }
     }
 
-    private sealed record Property(string Name, string Type);
+    private sealed record Property(string Name, string Type, bool IsList = false, string CountType = "", string ItemType = "");
     private sealed record Header(string Format, long VertexCount, IReadOnlyList<Property> Properties);
 
     public static PointCloud Load(string filePath, int maximumDisplayPoints = DefaultMaximumDisplayPoints,
@@ -125,10 +125,16 @@ public static class PlyPointCloudReader
             }
             else if (parts[0] == "property" && inVertex)
             {
-                if (parts.Length >= 3 && parts[1] != "list")
+                if (parts.Length == 3 && parts[1] != "list")
                     properties.Add(new Property(parts[2].ToLowerInvariant(), NormalizeType(parts[1])));
-                else
-                    throw new NotSupportedException("List properties inside the PLY vertex element are not supported.");
+                else if (parts.Length == 5 && parts[1] == "list")
+                {
+                    string countType = NormalizeType(parts[2]);
+                    string itemType = NormalizeType(parts[3]);
+                    if (!IsIntegerType(countType)) throw new InvalidDataException("PLY list count type must be an integer.");
+                    properties.Add(new Property(parts[4].ToLowerInvariant(), itemType, true, countType, itemType));
+                }
+                else throw new InvalidDataException("Malformed PLY vertex property declaration.");
             }
             else if (parts[0] == "end_header")
                 break;
@@ -137,7 +143,7 @@ public static class PlyPointCloudReader
             throw new NotSupportedException("Supported PLY formats: ASCII and binary little-endian.");
         if (!vertexSeen) throw new InvalidDataException("PLY header has no vertex element.");
         if (properties.Count == 0) throw new InvalidDataException("PLY vertex properties are missing.");
-        foreach (var p in properties) _ = ScalarSize(p.Type);
+        foreach (var p in properties) { _ = ScalarSize(p.IsList ? p.CountType : p.Type); _ = ScalarSize(p.Type); }
         return new Header(format, vertexCount, properties);
     }
 
@@ -167,16 +173,32 @@ public static class PlyPointCloudReader
             string? line = text.ReadLine();
             if (line == null) throw new InvalidDataException($"PLY ended at vertex {index} of {header.VertexCount}.");
             string[] values = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (values.Length < header.Properties.Count)
-                throw new InvalidDataException($"PLY vertex {index} has fewer values than declared properties.");
-            double x = ParseDouble(values[xi]), y = ParseDouble(values[yi]), z = ParseDouble(values[zi]);
+            int cursor = 0;
+            double x = 0, y = 0, z = 0, r = 190, g = 205, b = 220;
+            for (int p = 0; p < header.Properties.Count; p++)
+            {
+                Property property = header.Properties[p];
+                if (property.IsList)
+                {
+                    long count = ParseListCount(values, ref cursor, index);
+                    if (count > 10_000_000 || count > values.Length - cursor)
+                        throw new InvalidDataException($"PLY vertex {index} list is invalid or truncated.");
+                    cursor += (int)count;
+                    continue;
+                }
+                if (cursor >= values.Length) throw new InvalidDataException($"PLY vertex {index} has fewer values than declared properties.");
+                double value = ParseDouble(values[cursor++]);
+                if (p == xi) x = value; else if (p == yi) y = value; else if (p == zi) z = value;
+                else if (p == ri) r = value; else if (p == gi) g = value; else if (p == bi) b = value;
+            }
+            if (cursor != values.Length) throw new InvalidDataException($"PLY vertex {index} has unexpected trailing values.");
             if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z))
                 throw new InvalidDataException($"PLY vertex {index} has non-finite XYZ coordinates.");
             UpdateBounds(x, y, z, ref minX, ref minY, ref minZ, ref maxX, ref maxY, ref maxZ);
             if (index % stride == 0)
-                output.Add(new Vertex(x, y, z, hasColor ? ToByte(ParseDouble(values[ri]), header.Properties[ri].Type) : (byte)190,
-                    hasColor ? ToByte(ParseDouble(values[gi]), header.Properties[gi].Type) : (byte)205,
-                    hasColor ? ToByte(ParseDouble(values[bi]), header.Properties[bi].Type) : (byte)220, hasColor));
+                output.Add(new Vertex(x, y, z, hasColor ? ToByte(r, header.Properties[ri].Type) : (byte)190,
+                    hasColor ? ToByte(g, header.Properties[gi].Type) : (byte)205,
+                    hasColor ? ToByte(b, header.Properties[bi].Type) : (byte)220, hasColor));
         }
     }
 
@@ -191,7 +213,15 @@ public static class PlyPointCloudReader
             double x = 0, y = 0, z = 0, r = 190, g = 205, b = 220;
             for (int p = 0; p < header.Properties.Count; p++)
             {
-                double value = ReadScalar(reader, header.Properties[p].Type);
+                Property property = header.Properties[p];
+                if (property.IsList)
+                {
+                    long count = ValidateListCount(ReadScalar(reader, property.CountType), index);
+                    if (count > 10_000_000) throw new InvalidDataException($"PLY vertex {index} list is unreasonably large.");
+                    for (long item = 0; item < count; item++) _ = ReadScalar(reader, property.ItemType);
+                    continue;
+                }
+                double value = ReadScalar(reader, property.Type);
                 if (p == xi) x = value; else if (p == yi) y = value; else if (p == zi) z = value;
                 else if (p == ri) r = value; else if (p == gi) g = value; else if (p == bi) b = value;
             }
@@ -217,20 +247,34 @@ public static class PlyPointCloudReader
         "char" or "int8" => "int8", "uchar" or "uint8" => "uint8",
         "short" or "int16" => "int16", "ushort" or "uint16" => "uint16",
         "int" or "int32" => "int32", "uint" or "uint32" => "uint32",
+        "long" or "int64" => "int64", "ulong" or "uint64" => "uint64",
         "float" or "float32" => "float32", "double" or "float64" => "float64",
         _ => throw new NotSupportedException("Unsupported PLY scalar type: " + type)
     };
 
+    private static bool IsIntegerType(string type) => type is "int8" or "uint8" or "int16" or "uint16" or "int32" or "uint32" or "int64" or "uint64";
+    private static long ValidateListCount(double value, long index)
+    {
+        if (!double.IsFinite(value) || value < 0 || value > long.MaxValue || value != Math.Truncate(value))
+            throw new InvalidDataException($"PLY vertex {index} has an invalid list count.");
+        return (long)value;
+    }
+    private static long ParseListCount(string[] values, ref int cursor, long index)
+    {
+        if (cursor >= values.Length) throw new InvalidDataException($"PLY vertex {index} list count is missing.");
+        return ValidateListCount(ParseDouble(values[cursor++]), index);
+    }
     private static int ScalarSize(string type) => type switch
     {
         "int8" or "uint8" => 1, "int16" or "uint16" => 2, "int32" or "uint32" or "float32" => 4,
-        "float64" => 8, _ => throw new NotSupportedException("Unsupported PLY scalar type: " + type)
+        "int64" or "uint64" or "float64" => 8, _ => throw new NotSupportedException("Unsupported PLY scalar type: " + type)
     };
 
     private static double ReadScalar(BinaryReader r, string type) => type switch
     {
         "int8" => r.ReadSByte(), "uint8" => r.ReadByte(), "int16" => r.ReadInt16(), "uint16" => r.ReadUInt16(),
-        "int32" => r.ReadInt32(), "uint32" => r.ReadUInt32(), "float32" => r.ReadSingle(), "float64" => r.ReadDouble(),
+        "int32" => r.ReadInt32(), "uint32" => r.ReadUInt32(), "int64" => r.ReadInt64(), "uint64" => r.ReadUInt64(),
+        "float32" => r.ReadSingle(), "float64" => r.ReadDouble(),
         _ => throw new NotSupportedException("Unsupported PLY scalar type: " + type)
     };
 
