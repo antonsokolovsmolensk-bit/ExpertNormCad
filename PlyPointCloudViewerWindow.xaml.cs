@@ -115,7 +115,7 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             using var emptyPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
             using var emptyFont = new SKFont(SKTypeface.Default, 18);
-            canvas.DrawText("Откройте файл PLY, чтобы увидеть облако точек", 28, SKTextAlign.Left, emptyFont, emptyPaint);
+            canvas.DrawText("Откройте файл PLY, чтобы увидеть облако точек", 28, 42, SKTextAlign.Left, emptyFont, emptyPaint);
             return;
         }
 
