@@ -128,6 +128,90 @@ static void TestHce600ResumeArtifactRecovery(string root)
         freshQueue.Blocks[0].LastCompletedStage == Hce600ResumeStage.FeatureExtraction &&
         freshQueue.Blocks[0].RecoveredFromArtifacts,
         "Recovered blocks must reuse existing features but still run intra-task matching.");
+
+    // A selected-block integration pass with deterministic process adapters exercises the
+    // real isolation/copy/queue/command orchestration without invoking photogrammetry on CI data.
+    string runnerOutput = Path.Combine(Path.GetDirectoryName(graph)!, "selected-runner-output");
+    var originalTaskDb = Path.Combine(dbRoot, taskId + ".db");
+    long taskDbLengthBefore = new FileInfo(originalTaskDb).Length;
+    DateTime taskDbWriteBefore = File.GetLastWriteTimeUtc(originalTaskDb);
+    var stageNames = new List<string>();
+    Hce600SelectedBlockRunner.ColmapStageRunner fakeColmap = async (exe, args, cwd, log, token) =>
+    {
+        token.ThrowIfCancellationRequested();
+        string stage = args.First();
+        stageNames.Add(stage);
+        if (stage == "exhaustive_matcher")
+        {
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = args[Array.IndexOf(args.ToArray(), "--database_path") + 1], Mode = SqliteOpenMode.ReadOnly }.ToString());
+            db.Open();
+            using var count = db.CreateCommand();
+            count.CommandText = "SELECT COUNT(*) FROM images;";
+            Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 4,
+                "Matcher adapter must receive the four-image isolated database.");
+        }
+        else if (stage == "mapper")
+        {
+            string outputPath = args[Array.IndexOf(args.ToArray(), "--output_path") + 1];
+            string modelPath = Path.Combine(outputPath, "0");
+            Directory.CreateDirectory(modelPath);
+            foreach (string file in new[] { "cameras.bin", "images.bin", "points3D.bin" })
+                File.WriteAllBytes(Path.Combine(modelPath, file), new byte[] { 1, 2, 3 });
+        }
+        else if (stage == "image_undistorter")
+        {
+            string sourceImages = args[Array.IndexOf(args.ToArray(), "--image_path") + 1];
+            string outputPath = args[Array.IndexOf(args.ToArray(), "--output_path") + 1];
+            string targetImages = Path.Combine(outputPath, "images");
+            Directory.CreateDirectory(targetImages);
+            foreach (string file in Directory.GetFiles(sourceImages, "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(sourceImages, file);
+                string target = Path.Combine(targetImages, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target);
+            }
+        }
+        await File.WriteAllTextAsync(log, "fake stage completed", token);
+    };
+    Hce600SelectedBlockRunner.OpenMvsStageRunner fakeOpenMvs = (bin, denseWorkspace, outputDirectory, onProgress, token, context) =>
+    {
+        token.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(outputDirectory);
+        string ply = Path.Combine(outputDirectory, "scene_dense.ply");
+        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n");
+        return new ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.Result(
+            true, "fake CPU dense pass", Path.Combine(outputDirectory, "scene.mvs"), ply,
+            1, false, Path.Combine(outputDirectory, "logs"), "test adapter");
+    };
+    var integrated = Hce600SelectedBlockRunner.RunWithAdaptersAsync(
+        result, freshQueue, freshQueue.Blocks[0].Key, runnerOutput, 1, CancellationToken.None,
+        null, "fake-colmap", "fake-openmvs", fakeColmap, fakeOpenMvs).GetAwaiter().GetResult();
+    Require(stageNames.SequenceEqual(new[] { "exhaustive_matcher", "mapper", "image_undistorter" }),
+        "Selected-block runner must execute Matching, Mapper and undistortion only, without Feature Extraction.");
+    Require(integrated.ImageCount == 4 && File.Exists(integrated.DensePly),
+        "Selected-block orchestration must complete through the CPU OpenMVS adapter.");
+    Require(Directory.GetFiles(Path.Combine(integrated.Workspace, "images"), "*", SearchOption.AllDirectories).Length == 4,
+        "Selected-block workspace must contain only the selected block's copied images.");
+    Require(new FileInfo(originalTaskDb).Length == taskDbLengthBefore &&
+        File.GetLastWriteTimeUtc(originalTaskDb) == taskDbWriteBefore &&
+        new FileInfo(commonDb).Length == beforeLength && File.GetLastWriteTimeUtc(commonDb) == beforeWriteUtc,
+        "Selected-block orchestration must preserve original task and common databases.");
+
+    string rejectedOutput = Path.Combine(Path.GetDirectoryName(graph)!, "unchecked-block-output");
+    freshQueue.Blocks[0].Selected = false;
+    bool uncheckedRejected = false;
+    try
+    {
+        Hce600SelectedBlockRunner.RunWithAdaptersAsync(result, freshQueue, freshQueue.Blocks[0].Key,
+            rejectedOutput, 1, CancellationToken.None, null, "fake-colmap", "fake-openmvs",
+            fakeColmap, fakeOpenMvs).GetAwaiter().GetResult();
+    }
+    catch (InvalidOperationException) { uncheckedRejected = true; }
+    Require(uncheckedRejected && !Directory.Exists(rejectedOutput),
+        "An unchecked block must be rejected before creating any workspace.");
+    freshQueue.Blocks[0].Selected = true;
     Require(new FileInfo(commonDb).Length == beforeLength && File.GetLastWriteTimeUtc(commonDb) == beforeWriteUtc,
         "Building an in-memory queue must not modify the merged COLMAP database.");
 

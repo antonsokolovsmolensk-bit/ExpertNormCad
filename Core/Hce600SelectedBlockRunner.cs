@@ -21,14 +21,41 @@ public static class Hce600SelectedBlockRunner
     public sealed record Result(string Workspace, string IsolatedDatabase, string DensePly,
         int ImageCount, string Message);
 
-    public static async Task<Result> RunAsync(
+    public delegate Task ColmapStageRunner(string executable, IEnumerable<string> arguments,
+        string workingDirectory, string logPath, CancellationToken token);
+
+    public delegate GroundOpenMvsCpuDenseEngine.Result OpenMvsStageRunner(string binDirectory,
+        string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
+        CancellationToken token, string diagnosticContext);
+
+    public static Task<Result> RunAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
+        string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
+        IProgress<string>? progress = null) =>
+        RunCoreAsync(inspection, queue, blockKey, outputRoot, threads, cancellationToken, progress,
+            ResolveColmap(), ResolveOpenMvsBin(), RunColmap, RunOpenMvs, validateToolchain: true);
+
+    public static Task<Result> RunWithAdaptersAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
+        string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
+        IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner) =>
+        RunCoreAsync(inspection, queue, blockKey, outputRoot, threads, cancellationToken, progress,
+            colmapExecutable, openMvsBinDirectory, colmapRunner, openMvsRunner, validateToolchain: false);
+
+    private static async Task<Result> RunCoreAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection,
         Hce600QueueState queue,
         string blockKey,
         string outputRoot,
         int threads,
         CancellationToken cancellationToken,
-        IProgress<string>? progress = null)
+        IProgress<string>? progress,
+        string colmap,
+        string openMvs,
+        ColmapStageRunner colmapRunner,
+        OpenMvsStageRunner openMvsRunner,
+        bool validateToolchain)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
@@ -49,13 +76,14 @@ public static class Hce600SelectedBlockRunner
         if (Directory.Exists(workspace) || File.Exists(workspace))
             throw new IOException("Refusing to overwrite an existing selected-block workspace: " + workspace);
 
-        string colmap = ResolveColmap();
-        string openMvs = ResolveOpenMvsBin();
-        if (string.IsNullOrWhiteSpace(colmap) || !File.Exists(colmap))
+        if (validateToolchain && (string.IsNullOrWhiteSpace(colmap) || !File.Exists(colmap)))
             throw new FileNotFoundException("COLMAP executable was not found in application settings or Tools/COLMAP.");
-        if (string.IsNullOrWhiteSpace(openMvs) || !File.Exists(Path.Combine(openMvs, "InterfaceCOLMAP.exe")) ||
-            !File.Exists(Path.Combine(openMvs, "DensifyPointCloud.exe")))
+        if (validateToolchain && (string.IsNullOrWhiteSpace(openMvs) ||
+            !File.Exists(Path.Combine(openMvs, "InterfaceCOLMAP.exe")) ||
+            !File.Exists(Path.Combine(openMvs, "DensifyPointCloud.exe"))))
             throw new FileNotFoundException("A complete CPU-only OpenMVS runtime was not found.");
+        if (colmapRunner == null || openMvsRunner == null)
+            throw new ArgumentNullException("Selected-block stage adapters are required.");
 
         Directory.CreateDirectory(workspace);
         try
@@ -91,12 +119,12 @@ public static class Hce600SelectedBlockRunner
             Directory.CreateDirectory(logs);
 
             progress?.Report("COLMAP Matching: используем сохранённые keypoints/descriptors; Feature Extraction пропущен.");
-            await RunColmap(colmap, BuildMatcherArguments(database, threads),
+            await colmapRunner(colmap, BuildMatcherArguments(database, threads),
                 workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
 
             progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
             var mapper = Hce600BlockStitchEngine.BuildMappingArguments(database, imageRoot, sparse, threads, false);
-            await RunColmap(colmap, mapper, workspace, Path.Combine(logs, "mapper.log"), cancellationToken).ConfigureAwait(false);
+            await colmapRunner(colmap, mapper, workspace, Path.Combine(logs, "mapper.log"), cancellationToken).ConfigureAwait(false);
             string model = Directory.Exists(Path.Combine(sparse, "0")) ? Path.Combine(sparse, "0") :
                 Directory.GetDirectories(sparse).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).FirstOrDefault()
                 ?? throw new InvalidDataException("COLMAP Mapper did not create a sparse model.");
@@ -106,7 +134,7 @@ public static class Hce600SelectedBlockRunner
 
             string denseWorkspace = Path.Combine(workspace, "colmap_dense");
             progress?.Report("COLMAP image_undistorter: готовлю workspace для OpenMVS.");
-            await RunColmap(colmap, BuildUndistorterArguments(imageRoot, model, denseWorkspace),
+            await colmapRunner(colmap, BuildUndistorterArguments(imageRoot, model, denseWorkspace),
                 workspace, Path.Combine(logs, "image-undistorter.log"), cancellationToken).ConfigureAwait(false);
 
             int undistorted = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace);
@@ -116,10 +144,10 @@ public static class Hce600SelectedBlockRunner
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report("OpenMVS: CPU-only InterfaceCOLMAP + DensifyPointCloud; CUDA options are not passed.");
             string openMvsOutput = Path.Combine(workspace, "openmvs");
-            var dense = GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+            var dense = openMvsRunner(
                 openMvs, denseWorkspace, openMvsOutput,
-                GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                progress == null ? null : message => progress.Report(message), cancellationToken, "HCE600 selected block " + block.Key);
+                progress == null ? null : message => progress.Report(message),
+                cancellationToken, "HCE600 selected block " + block.Key);
             if (!dense.Success || !File.Exists(dense.DensePlyPath))
                 throw new InvalidDataException("OpenMVS CPU reconstruction failed: " + dense.Message);
 
@@ -157,6 +185,14 @@ public static class Hce600SelectedBlockRunner
         };
     }
 
+    private static GroundOpenMvsCpuDenseEngine.Result RunOpenMvs(string binDirectory,
+        string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
+        CancellationToken token, string diagnosticContext) =>
+        GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+            binDirectory, colmapWorkspace, outputDirectory,
+            GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+            onProgress, token, diagnosticContext);
+
     private static async Task RunColmap(string executable, IEnumerable<string> args, string cwd,
         string logPath, CancellationToken token)
     {
@@ -187,14 +223,25 @@ public static class Hce600SelectedBlockRunner
 
     private static void CopyVerified(string source, string destination)
     {
-        using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024, FileOptions.SequentialScan);
-        byte[] buffer = new byte[1024 * 1024];
-        int read;
-        while ((read = input.Read(buffer, 0, buffer.Length)) > 0) { hash.AppendData(buffer, 0, read); output.Write(buffer, 0, read); }
-        output.Flush(true);
-        string copiedHash = Convert.ToHexString(hash.GetHashAndReset());
+        string copiedHash;
+        using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+            1024 * 1024, FileOptions.SequentialScan))
+        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        {
+            using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 1024 * 1024, FileOptions.SequentialScan))
+            {
+                byte[] buffer = new byte[1024 * 1024];
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    hash.AppendData(buffer, 0, read);
+                    output.Write(buffer, 0, read);
+                }
+                output.Flush(true);
+            }
+            copiedHash = Convert.ToHexString(hash.GetHashAndReset());
+        }
         using var verify = File.OpenRead(destination);
         string verifiedHash = Convert.ToHexString(SHA256.HashData(verify));
         if (!string.Equals(copiedHash, verifiedHash, StringComparison.Ordinal))

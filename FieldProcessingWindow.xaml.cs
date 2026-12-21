@@ -522,6 +522,7 @@ namespace ExpertNormCAD
                 TxtResumeStatus.Text = "Проверяю манифесты, image lists, task_XX.db, database.db и QA-граф. Только чтение…";
                 var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot));
                 var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
+                foreach (var block in queue.Blocks) block.Selected = false;
                 _resumeInspection = inspection;
                 _resumeQueue = queue;
                 _resumeOutputRoot = outputRoot;
