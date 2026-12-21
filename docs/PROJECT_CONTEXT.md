@@ -7969,3 +7969,15 @@ Run #2258 (`50623094127`) для коммита `b82adb98a40ab73a421146baecc37db
 Это начальная версия, а не подтверждённая готовая функция: необходимы компиляция/CI, UI smoke test и проверка на реальном PLY из завершённого HCE600 блока. Просмотрщик не должен запускать COLMAP/OpenMVS, менять PLY, task DB, manifests или исходные фотографии.
 
 Активный расчёт `Задача16\\block_0001` остаётся неприкосновенным. Результаты реального блока следует открыть только после завершения прогона и review QA.
+
+### COLMAP 4.1.1 isolated DB rig/frame integrity and ground Mapper profile — 22.12.2026
+
+Диагностический пакет `ExpertNormCAD-Diagnostics/uploads/20261222_010819_eee62b4b` по `Задача16\\block_0001` разобран. Matching завершился за 18.895 мин, verified pairs=2228. Mapper загрузил 213 frames при 200 images (199 connected/loaded), зафиксировано 209 сообщений Eigen dense Cholesky failure; sparse output содержал 2 registered images и 143 points. `project.ini` подтверждает `init_min_tri_angle=16`, `abs_pose_max_error=12`, `filter_max_reproj_error=4`, `ba_refine_focal_length=true`, `ba_refine_extra_params=true`. В архиве отсутствует сам SQLite database.db, поэтому значения исходной таблицы cameras/prior_focal_length не считаются проверенными. Бинарная sparse cameras.bin — это результат нестабильного Mapper, а не исходная camera table.
+
+Исправлено в `Core/Hce600ResumeArtifactRecovery.cs`: при создании изолированной копии COLMAP 4.1.1 после отбора images синхронно фильтруются camera rows в `frame_data` (data_id=image_id, sensor_type=CAMERA), frames без выбранных camera links, frame_data удалённых frames, неиспользуемые rig_sensors и rigs. Камеры и calibration values не переписываются. Добавлена fail-closed schema QA и `HCE600_SELECTED_BLOCK_DATABASE_QA.json` с counts, camera IDs/model/dimensions/parameter bytes/prior_focal_length.
+
+В `Core/Hce600SelectedBlockRunner.cs` добавлен отдельный ground/mobile Mapper profile: `init_min_tri_angle=5°`, abs-pose min inliers=20 и min ratio=0.15; reprojection gates 12 px / 4 px сохранены. При валидном `camera.txt` и prior_focal_length=1 для всех используемых камер focal/distortion refinement отключается; без подтверждённой калибровки эти параметры остаются оптимизируемыми, principal point фиксирован. Общий batch pipeline не менялся.
+
+Регрессии расширены полной схемой COLMAP 4.1.1 и проверкой frame/rig pruning, camera prior preservation, DB QA artifact и mapper profile. Подробный разбор, ссылки на схему, ограничения и критерии следующего реального запуска: [docs/HCE600_COLMAP_4_1_1_MAPPER_DIAGNOSTICS.md](HCE600_COLMAP_4_1_1_MAPPER_DIAGNOSTICS.md).
+
+Реальный SfM пока не подтверждён. Следующий контрольный запуск `Задача16\\block_0001` выполнять только после зелёного CI, публикации и установки нового ZIP, затем read-only preflight и отдельное согласование. Ночные task DB, исходные фото и manifests не изменялись.
