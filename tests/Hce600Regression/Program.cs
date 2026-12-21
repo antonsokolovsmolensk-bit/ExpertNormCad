@@ -44,6 +44,7 @@ try
     TestHce600MediaGeometryProfile(root);
     TestHce600MapperArguments();
     TestGroundOpenMvsNestedUndistortedImages(root);
+    TestGroundOpenMvsCpuArguments();
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -387,6 +388,23 @@ static void TestGroundOpenMvsNestedUndistortedImages(string root)
     File.Delete(Path.Combine(images, "frame-001.jpg"));
     Require(ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.CountUndistortedImages(workspace) == 0,
         "OpenMVS workspace validation must reject a nested folder containing no image files.");
+}
+
+static void TestGroundOpenMvsCpuArguments()
+{
+    var args = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
+        @"C:\\work\\scene.mvs", 2);
+    Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2" }),
+        "CPU OpenMVS arguments must omit unsupported --cuda-device and retain the two-thread limit.");
+    Require(!args.Contains("--cuda-device", StringComparer.OrdinalIgnoreCase),
+        "CPU OpenMVS arguments must never contain --cuda-device.");
+    bool rejected = false;
+    try
+    {
+        ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 3);
+    }
+    catch (ArgumentOutOfRangeException) { rejected = true; }
+    Require(rejected, "CPU OpenMVS argument builder must enforce the agreed maximum of two threads.");
 }
 
 static void TestHce600OutputSourceGuard(string root)
