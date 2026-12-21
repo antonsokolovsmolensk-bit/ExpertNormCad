@@ -94,6 +94,11 @@ public static class Hce600UnifiedSceneAssembler
             throw new InvalidOperationException("Сборка отменена: требуется подтверждение общей локальной E/N/H системы, метровых единиц и единой высотной основы.");
         if (blocks == null || blocks.Count < 2)
             throw new ArgumentException("Для единой сцены нужны как минимум два геопривязанных блока.", nameof(blocks));
+        if (blocks.Any(x => x == null || string.IsNullOrWhiteSpace(x.BlockKey) ||
+                            string.IsNullOrWhiteSpace(x.Workspace) || x.SourceImages == null || x.SourceImages.Count < 3))
+            throw new InvalidDataException("Каждый блок должен иметь ключ, workspace и проверяемый список исходных кадров.");
+        if (blocks.Select(x => x.BlockKey).Distinct(StringComparer.Ordinal).Count() != blocks.Count)
+            throw new InvalidDataException("Список входов содержит повторяющиеся ключи блоков.");
 
         string fullOutput = Path.GetFullPath(outputPath);
         string metadataPath = fullOutput + ".json";
@@ -187,12 +192,15 @@ public static class Hce600UnifiedSceneAssembler
         string spool = fullOutput + ".vertices.tmp";
         string temporary = fullOutput + ".tmp";
         long inputVertices = 0, outputVertices = 0, removed = 0;
+        bool spoolCreated = false, temporaryCreated = false;
         var seenOverlapVoxels = new HashSet<Cell>();
         try
         {
             using (var spoolStream = new FileStream(spool, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 1024 * 1024, FileOptions.SequentialScan))
-            using (var writer = new BinaryWriter(spoolStream, Encoding.UTF8, leaveOpen: true))
+            {
+                spoolCreated = true;
+                using var writer = new BinaryWriter(spoolStream, Encoding.UTF8, leaveOpen: true);
             {
                 for (int i = 0; i < inputs.Count; i++)
                 {
@@ -235,25 +243,27 @@ public static class Hce600UnifiedSceneAssembler
             string header = BuildOutputHeader(outputVertices);
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 1024 * 1024, FileOptions.SequentialScan))
-            using (var input = new FileStream(spool, FileMode.Open, FileAccess.Read, FileShare.Read,
-                1024 * 1024, FileOptions.SequentialScan))
             {
+                temporaryCreated = true;
+                using var input = new FileStream(spool, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    1024 * 1024, FileOptions.SequentialScan);
                 byte[] headerBytes = Encoding.ASCII.GetBytes(header);
                 output.Write(headerBytes);
                 input.CopyTo(output);
                 output.Flush(true);
             }
             File.Move(temporary, fullOutput, overwrite: false);
+            temporaryCreated = false;
         }
         catch
         {
-            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
-            try { if (File.Exists(spool)) File.Delete(spool); } catch { }
+            try { if (temporaryCreated && File.Exists(temporary)) File.Delete(temporary); } catch { }
+            try { if (spoolCreated && File.Exists(spool)) File.Delete(spool); } catch { }
             throw;
         }
         finally
         {
-            try { if (File.Exists(spool)) File.Delete(spool); } catch { }
+            try { if (spoolCreated && File.Exists(spool)) File.Delete(spool); } catch { }
         }
 
         var metadata = new
