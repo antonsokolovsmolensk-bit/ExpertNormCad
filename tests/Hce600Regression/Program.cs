@@ -263,6 +263,10 @@ static void TestPlyPointCloudReader(string root)
     Require(asciiList.VertexCount == 2 && asciiList.HasColor &&
             Math.Abs(asciiList.MinX - 1) < 1e-9 && Math.Abs(asciiList.MaxZ - 6) < 1e-9,
         "PLY ASCII reader must skip variable-length vertex lists before and after XYZ/RGB.");
+    var streamedAscii = new List<PlyPointCloudReader.Vertex>();
+    long streamedAsciiCount = PlyPointCloudReader.ReadVertices(asciiListPath, streamedAscii.Add);
+    Require(streamedAsciiCount == 2 && streamedAscii.Count == 2 && streamedAscii[1].G == 255,
+        "Streaming PLY reader must return every ASCII vertex and skip list properties.");
 
     string binaryListPath = Path.Combine(root, "viewer-binary-list.ply");
     using (var stream = File.Create(binaryListPath))
@@ -277,6 +281,11 @@ static void TestPlyPointCloudReader(string root)
     Require(binaryList.VertexCount == 2 && binaryList.HasColor &&
             Math.Abs(binaryList.MinX - 1) < 1e-6 && Math.Abs(binaryList.MaxY - 5) < 1e-6,
         "PLY binary reader must skip variable-length vertex visibility lists.");
+    var streamedBinary = new List<PlyPointCloudReader.Vertex>();
+    long streamedBinaryCount = PlyPointCloudReader.ReadVertices(binaryListPath, streamedBinary.Add);
+    Require(streamedBinaryCount == 2 && streamedBinary.Count == 2 &&
+            streamedBinary[0].R == 10 && streamedBinary[1].B == 60,
+        "Streaming PLY reader must return every binary vertex and skip list properties.");
 
     string transformedListPath = Path.Combine(root, "viewer-binary-list-transformed.ply");
     Hce600ColmapGeoreference.TransformPlyCoordinates(
