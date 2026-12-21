@@ -82,14 +82,19 @@ static void TestHce600UnifiedSceneAssembler(string root)
     string plyB = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspaceB);
     var rowsA = new List<string>();
     var rowsB = new List<string>();
+    double theta = 0.1 * Math.PI / 180.0;
+    double cos = Math.Cos(theta), sin = Math.Sin(theta);
+    const double center = 0.95;
     for (int iy = 0; iy < 20; iy++)
     for (int ix = 0; ix < 20; ix++)
     {
         double x = ix * 0.1;
         double y = iy * 0.1;
         double z = 0.03 * x + 0.02 * y + 0.01 * Math.Sin(x * 1.7 + y * 0.8);
+        double bx = center + cos * (x - center) - sin * (y - center) + 0.02;
+        double by = center + sin * (x - center) + cos * (y - center);
         rowsA.Add($"{x.ToString("R", CultureInfo.InvariantCulture)} {y.ToString("R", CultureInfo.InvariantCulture)} {z.ToString("R", CultureInfo.InvariantCulture)} 200 100 50");
-        rowsB.Add($"{(x + 0.02).ToString("R", CultureInfo.InvariantCulture)} {y.ToString("R", CultureInfo.InvariantCulture)} {z.ToString("R", CultureInfo.InvariantCulture)} 200 100 50");
+        rowsB.Add($"{bx.ToString("R", CultureInfo.InvariantCulture)} {by.ToString("R", CultureInfo.InvariantCulture)} {z.ToString("R", CultureInfo.InvariantCulture)} 200 100 50");
     }
     string header = "ply\nformat ascii 1.0\nelement vertex 400\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
     File.WriteAllText(plyA, header + string.Join("\n", rowsA) + "\n");
@@ -130,6 +135,7 @@ static void TestHce600UnifiedSceneAssembler(string root)
         "Unified scene assembler must include both QA-approved block clouds.");
     Require(result.IcpReports.Any(x => x.Status == "Accepted" &&
             x.TranslationCorrection > 0.01 && x.TranslationCorrection < 0.03 &&
+            x.RotationCorrectionDegrees > 0.05 && x.RotationCorrectionDegrees < 0.2 &&
             x.RmsAfter < x.RmsBefore),
         "Pairwise ICP must recover the small relative translation and improve seam residual.");
     Require(result.OutputVertices < result.InputVertices && result.RemovedOverlapVoxels > 300,
