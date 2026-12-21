@@ -67,6 +67,11 @@ static void TestHce600ResumeQueueStore(string root)
     blockState.CurrentStage = Hce600ResumeStage.Densification;
     blockState.LastCompletedStage = Hce600ResumeStage.OpenMvsImport;
     blockState.Error = "cancelled";
+    blockState.ImagePaths.Add("Images/frame_001.jpg");
+    ExpertNormCAD.Core.Hce600ResumeQueueStore.SetAllSelected(state, true);
+    ExpertNormCAD.Core.Hce600ResumeQueueStore.SetSelected(state, "TaskA/block_0001", false);
+    Require(ExpertNormCAD.Core.Hce600ResumeQueueStore.GetSelectedBlocks(state).Count == 0,
+        "Batch selection controls did not preserve the unchecked state.");
     ExpertNormCAD.Core.Hce600ResumeQueueStore.SaveAtomic(manifest, state);
 
     var restored = ExpertNormCAD.Core.Hce600ResumeQueueStore.LoadOrCreate(manifest);
@@ -74,7 +79,8 @@ static void TestHce600ResumeQueueStore(string root)
             !restored.Blocks[0].Selected &&
             restored.Blocks[0].Status == Hce600QueueBlockStatus.Interrupted &&
             restored.Blocks[0].CurrentStage == Hce600ResumeStage.Densification &&
-            restored.Blocks[0].LastCompletedStage == Hce600ResumeStage.OpenMvsImport,
+            restored.Blocks[0].LastCompletedStage == Hce600ResumeStage.OpenMvsImport &&
+            restored.Blocks[0].ImagePaths.SequenceEqual(new[] { "Images/frame_001.jpg" }),
         "Persistent HCE600 queue state did not survive reload.");
 
     string block = Path.Combine(root, "resume-block");
@@ -115,6 +121,15 @@ static void TestHce600ResumeQueueStore(string root)
     Require(File.Exists(Path.Combine(openMvs, "scene.mvs")) &&
             File.Exists(Path.Combine(workspaceSparse, "images.bin")),
         "Resume inventory must never delete source artifacts.");
+
+    string incomplete = Path.Combine(root, "resume-incomplete-sparse");
+    string incompleteModel = Path.Combine(incomplete, "sparse", "0");
+    Directory.CreateDirectory(incompleteModel);
+    File.WriteAllBytes(Path.Combine(incompleteModel, "cameras.bin"), new byte[32]);
+    File.WriteAllBytes(Path.Combine(incompleteModel, "images.bin"), new byte[64]);
+    var incompleteInventory = ExpertNormCAD.Core.Hce600ResumeQueueStore.InspectBlock(incomplete);
+    Require(incompleteInventory.Disposition == Hce600ResumeDisposition.IncompleteWorkspace,
+        "An incomplete sparse model must be retained and must not trigger destructive full SfM.");
 }
 
 static void TestLegacyDxfPolylineVertex(string root)
