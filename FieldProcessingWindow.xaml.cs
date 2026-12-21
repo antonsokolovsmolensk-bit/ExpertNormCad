@@ -551,7 +551,9 @@ namespace ExpertNormCAD
                 _resumeOutputRoot = null;
                 LstResumeBlocks.ItemsSource = null;
                 TxtResumeStatus.Text = "Проверка остановлена: " + ex.Message;
-                                BtnRunSelectedResumeBlocks.IsEnabled = false;
+                BtnRunSelectedResumeBlocks.IsEnabled = false;
+                BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
+                BtnAssembleHce600UnifiedScene.IsEnabled = false;
             }
             finally
             {
@@ -755,7 +757,9 @@ namespace ExpertNormCAD
 
             _isAnalyzing = true;
             BtnInspectResumeBlocks.IsEnabled = false;
-                        BtnRunSelectedResumeBlocks.IsEnabled = false;
+            BtnRunSelectedResumeBlocks.IsEnabled = false;
+            BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
+            BtnAssembleHce600UnifiedScene.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
             try
             {
@@ -812,7 +816,9 @@ namespace ExpertNormCAD
             _resumeOutputRoot = null;
             LstResumeBlocks.ItemsSource = null;
             BtnInspectResumeBlocks.IsEnabled = true;
-                        BtnRunSelectedResumeBlocks.IsEnabled = false;
+            BtnRunSelectedResumeBlocks.IsEnabled = false;
+            BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
+            BtnAssembleHce600UnifiedScene.IsEnabled = false;
             TxtSelectedFolder.Text = _selectedRoot;
             BtnAnalyze.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
             BtnRunHce600.IsEnabled = BtnAnalyze.IsEnabled;
