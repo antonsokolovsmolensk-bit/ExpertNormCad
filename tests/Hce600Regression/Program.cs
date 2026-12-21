@@ -75,6 +75,7 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
     string ply = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
     File.WriteAllText(ply,
         "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+    string[] sourceImages = Enumerable.Range(0, 43).Select(i => Path.Combine(root, "image-" + i + ".jpg")).ToArray();
     var result = new Hce600GeoreferenceResult
     {
         Success = true, GeoreferencedPlyPath = ply, MatchedCameraControls = 4,
@@ -83,12 +84,12 @@ static void TestHce600GeoreferencedBlockCatalog(string root)
         RmsHeightResidual = 0.031, MedianHeightResidual = 0.020
     };
     string manifest = Hce600GeoreferencedBlockCatalog.WriteManifest(
-        workspace, "task/block_0001", 43, result);
+        workspace, "task/block_0001", 43, result, sourceImages);
     Require(File.Exists(manifest), "Accepted georeferenced block must persist its QA manifest.");
-    var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
+    var accepted = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001", sourceImages);
     Require(accepted.IsReady && accepted.VertexCount == 3 && accepted.InlierCameraControls == 4,
         "A georeferenced PLY with matching manifest and SHA-256 must be accepted.");
-    var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002");
+    var wrongKey = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0002", sourceImages);
     Require(!wrongKey.IsReady, "A QA manifest from another block must not be accepted.");
     File.AppendAllText(ply, "\n");
     var changed = Hce600GeoreferencedBlockCatalog.Inspect(workspace, "task/block_0001");
@@ -107,6 +108,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     string readyPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(readyWorkspace);
     File.WriteAllText(readyPly,
         "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+    string[] readyImages = { "a.jpg", "b.jpg", "c.jpg" };
     Hce600GeoreferencedBlockCatalog.WriteManifest(readyWorkspace, "task/block_0001", 3,
         new Hce600GeoreferenceResult
         {
@@ -114,7 +116,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
             InlierCameraControls = 3, RmsResidual = 0.01, MedianResidual = 0.01,
             HeightApplied = true, VerticalSignKnown = true,
             RmsHeightResidual = 0.02, MedianHeightResidual = 0.02
-        });
+        }, readyImages);
     string unverifiedDense = Path.Combine(reviewWorkspace, "openmvs", "scene_dense.ply");
     File.WriteAllText(unverifiedDense,
         "ply\ncomment fixture keeps the dense result above the minimum size guard\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
@@ -123,7 +125,7 @@ static void TestHce600SelectedBlockBatchSkip(string root)
     queue.Blocks.Add(new Hce600QueueBlockState
     {
         Key = "task/block_0001", TaskName = "task", BlockName = "block_0001",
-        Selected = true, ImagePaths = new List<string> { "a.jpg", "b.jpg", "c.jpg" }
+        Selected = true, ImagePaths = readyImages.ToList()
     });
     queue.Blocks.Add(new Hce600QueueBlockState
     {
