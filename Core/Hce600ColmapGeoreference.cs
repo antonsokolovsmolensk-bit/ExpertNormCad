@@ -389,28 +389,30 @@ public static class Hce600ColmapGeoreference
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
     }
 
+    private sealed record PlyVertexProperty(string Name, string Type, bool IsList, string CountType, string ItemType);
+
     private static void TransformPly(string inputPath, string outputPath, Func<Vec3, Vec3> transform, Func<Vec3, Vec3> transformNormal)
     {
         using var input = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var headerBuffer = new MemoryStream();
-        string line = "";
         while (true)
         {
-            int b = input.ReadByte();
-            if (b < 0) throw new InvalidDataException("PLY header is truncated.");
-            headerBuffer.WriteByte((byte)b);
-            if (b == 10)
+            int value = input.ReadByte();
+            if (value < 0) throw new InvalidDataException("PLY header is truncated.");
+            headerBuffer.WriteByte((byte)value);
+            if (value == 10)
             {
-                line = Encoding.ASCII.GetString(headerBuffer.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-                if (line.TrimEnd('\r', '\n') == "end_header") break;
+                string last = Encoding.ASCII.GetString(headerBuffer.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+                if (last.TrimEnd('\r', '\n') == "end_header") break;
             }
             if (headerBuffer.Length > 1024 * 1024) throw new InvalidDataException("PLY header is unexpectedly large.");
         }
+
         byte[] headerBytes = headerBuffer.ToArray();
         string header = Encoding.ASCII.GetString(headerBytes);
         string format = header.Split('\n').FirstOrDefault(x => x.StartsWith("format ", StringComparison.Ordinal)) ?? "";
-        int vertexCount = 0, vertexProperties = 0, xIndex = -1, yIndex = -1, zIndex = -1, nxIndex = -1, nyIndex = -1, nzIndex = -1;
-        var propertyTypes = new List<string>();
+        int vertexCount = -1, xIndex = -1, yIndex = -1, zIndex = -1, nxIndex = -1, nyIndex = -1, nzIndex = -1;
+        var properties = new List<PlyVertexProperty>();
         bool inVertex = false;
         foreach (string raw in header.Split('\n'))
         {
@@ -418,25 +420,31 @@ public static class Hce600ColmapGeoreference
             if (p.Length >= 3 && p[0] == "element")
             {
                 inVertex = p[1] == "vertex";
-                if (inVertex && !int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out vertexCount))
+                if (inVertex && (!int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out vertexCount) || vertexCount < 0))
                     throw new InvalidDataException("Invalid PLY vertex count.");
             }
-            else if (inVertex && p.Length >= 2 && p[0] == "property" && p[1] == "list")
-                throw new InvalidDataException("List properties inside PLY vertex records are unsupported.");
-            else if (inVertex && p.Length == 3 && p[0] == "property")
+            else if (inVertex && p.Length == 3 && p[0] == "property" && p[1] != "list")
             {
-                if (p[2] == "x") xIndex = vertexProperties;
-                if (p[2] == "y") yIndex = vertexProperties;
-                if (p[2] == "z") zIndex = vertexProperties;
-                if (p[2] == "nx" || p[2] == "normal_x") nxIndex = vertexProperties;
-                if (p[2] == "ny" || p[2] == "normal_y") nyIndex = vertexProperties;
-                if (p[2] == "nz" || p[2] == "normal_z") nzIndex = vertexProperties;
-                propertyTypes.Add(p[1]);
-                vertexProperties++;
+                string name = p[2].ToLowerInvariant();
+                int index = properties.Count;
+                if (name == "x") xIndex = index;
+                if (name == "y") yIndex = index;
+                if (name == "z") zIndex = index;
+                if (name is "nx" or "normal_x") nxIndex = index;
+                if (name is "ny" or "normal_y") nyIndex = index;
+                if (name is "nz" or "normal_z") nzIndex = index;
+                properties.Add(new PlyVertexProperty(name, p[1], false, "", ""));
+            }
+            else if (inVertex && p.Length == 5 && p[0] == "property" && p[1] == "list")
+            {
+                if (!IsIntegerPlyType(p[2])) throw new InvalidDataException("PLY list count type must be an integer.");
+                properties.Add(new PlyVertexProperty(p[4].ToLowerInvariant(), p[3], true, p[2], p[3]));
+                _ = TypeSize(p[2]); _ = TypeSize(p[3]);
             }
         }
-        if (vertexCount <= 0 || xIndex < 0 || yIndex < 0 || zIndex < 0)
+        if (vertexCount < 0 || xIndex < 0 || yIndex < 0 || zIndex < 0)
             throw new InvalidDataException("PLY does not contain a valid vertex element with x/y/z.");
+
         if (format.Contains("ascii", StringComparison.Ordinal))
         {
             using var output = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
@@ -447,20 +455,50 @@ public static class Hce600ColmapGeoreference
                 string? row = ReadAsciiLine(input);
                 if (row is null) throw new InvalidDataException("PLY vertex data is truncated.");
                 string[] values = row.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (values.Length < vertexProperties) throw new InvalidDataException("Invalid ASCII PLY vertex row.");
-                Vec3 p = new(Parse(values[xIndex]), Parse(values[yIndex]), Parse(values[zIndex]));
-                Vec3 q = transform(p);
-                values[xIndex] = q.X.ToString("R", CultureInfo.InvariantCulture);
-                values[yIndex] = q.Y.ToString("R", CultureInfo.InvariantCulture);
-                values[zIndex] = q.Z.ToString("R", CultureInfo.InvariantCulture);
+                int cursor = 0;
+                var scalarTokens = new string[properties.Count];
+                for (int p = 0; p < properties.Count; p++)
+                {
+                    PlyVertexProperty property = properties[p];
+                    if (property.IsList)
+                    {
+                        if (cursor >= values.Length) throw new InvalidDataException("PLY vertex list count is missing.");
+                        long count = ParsePlyListCount(values[cursor++]);
+                        if (count > 10_000_000 || count > values.Length - cursor)
+                            throw new InvalidDataException("PLY vertex list is invalid or truncated.");
+                        cursor += (int)count;
+                    }
+                    else
+                    {
+                        if (cursor >= values.Length) throw new InvalidDataException("Invalid ASCII PLY vertex row.");
+                        scalarTokens[p] = values[cursor++];
+                    }
+                }
+                if (cursor != values.Length) throw new InvalidDataException("ASCII PLY vertex has trailing values.");
+                Vec3 point = new(Parse(scalarTokens[xIndex]), Parse(scalarTokens[yIndex]), Parse(scalarTokens[zIndex]));
+                Vec3 moved = transform(point);
+                scalarTokens[xIndex] = moved.X.ToString("R", CultureInfo.InvariantCulture);
+                scalarTokens[yIndex] = moved.Y.ToString("R", CultureInfo.InvariantCulture);
+                scalarTokens[zIndex] = moved.Z.ToString("R", CultureInfo.InvariantCulture);
                 if (nxIndex >= 0 && nyIndex >= 0 && nzIndex >= 0)
                 {
-                    Vec3 normal = transformNormal(new Vec3(Parse(values[nxIndex]), Parse(values[nyIndex]), Parse(values[nzIndex])));
-                    values[nxIndex] = normal.X.ToString("R", CultureInfo.InvariantCulture);
-                    values[nyIndex] = normal.Y.ToString("R", CultureInfo.InvariantCulture);
-                    values[nzIndex] = normal.Z.ToString("R", CultureInfo.InvariantCulture);
+                    Vec3 normal = transformNormal(new Vec3(Parse(scalarTokens[nxIndex]), Parse(scalarTokens[nyIndex]), Parse(scalarTokens[nzIndex])));
+                    scalarTokens[nxIndex] = normal.X.ToString("R", CultureInfo.InvariantCulture);
+                    scalarTokens[nyIndex] = normal.Y.ToString("R", CultureInfo.InvariantCulture);
+                    scalarTokens[nzIndex] = normal.Z.ToString("R", CultureInfo.InvariantCulture);
                 }
-                writer.WriteLine(string.Join(" ", values));
+                var rebuilt = new List<string>(values.Length);
+                int sourceCursor = 0;
+                for (int p = 0; p < properties.Count; p++)
+                {
+                    if (properties[p].IsList)
+                    {
+                        long count = ParsePlyListCount(values[sourceCursor]);
+                        for (long k = 0; k <= count; k++) rebuilt.Add(values[sourceCursor++]);
+                    }
+                    else { rebuilt.Add(scalarTokens[p]); sourceCursor++; }
+                }
+                writer.WriteLine(string.Join(" ", rebuilt));
             }
             writer.Flush();
             input.CopyTo(output);
@@ -469,40 +507,90 @@ public static class Hce600ColmapGeoreference
 
         if (!format.Contains("binary_little_endian", StringComparison.Ordinal))
             throw new InvalidDataException("Only ASCII and binary_little_endian PLY are supported.");
-        int[] sizes = propertyTypes.Select(TypeSize).ToArray();
-        int recordSize = sizes.Sum();
-        int[] offsets = new int[propertyTypes.Count];
-        for (int i = 1; i < offsets.Length; i++) offsets[i] = offsets[i - 1] + sizes[i - 1];
-        if (!IsFloat(propertyTypes[xIndex]) || !IsFloat(propertyTypes[yIndex]) || !IsFloat(propertyTypes[zIndex]))
+        if (!IsFloatPlyType(properties[xIndex].Type) || !IsFloatPlyType(properties[yIndex].Type) || !IsFloatPlyType(properties[zIndex].Type))
             throw new InvalidDataException("PLY x/y/z must be float or double.");
+
         using (var output = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None))
         {
             output.Write(headerBytes);
-            byte[] record = new byte[recordSize];
             for (int i = 0; i < vertexCount; i++)
             {
-                ReadExactly(input, record);
-                Vec3 p = new(ReadFloat(record, offsets[xIndex], propertyTypes[xIndex]),
-                    ReadFloat(record, offsets[yIndex], propertyTypes[yIndex]),
-                    ReadFloat(record, offsets[zIndex], propertyTypes[zIndex]));
-                Vec3 q = transform(p);
-                WriteFloat(record, offsets[xIndex], propertyTypes[xIndex], q.X);
-                WriteFloat(record, offsets[yIndex], propertyTypes[yIndex], q.Y);
-                WriteFloat(record, offsets[zIndex], propertyTypes[zIndex], q.Z);
-                if (nxIndex >= 0 && nyIndex >= 0 && nzIndex >= 0 &&
-                    IsFloat(propertyTypes[nxIndex]) && IsFloat(propertyTypes[nyIndex]) && IsFloat(propertyTypes[nzIndex]))
+                var rawProperties = new List<byte[]>(properties.Count);
+                for (int p = 0; p < properties.Count; p++)
                 {
-                    Vec3 normal = transformNormal(new Vec3(ReadFloat(record, offsets[nxIndex], propertyTypes[nxIndex]),
-                        ReadFloat(record, offsets[nyIndex], propertyTypes[nyIndex]),
-                        ReadFloat(record, offsets[nzIndex], propertyTypes[nzIndex])));
-                    WriteFloat(record, offsets[nxIndex], propertyTypes[nxIndex], normal.X);
-                    WriteFloat(record, offsets[nyIndex], propertyTypes[nyIndex], normal.Y);
-                    WriteFloat(record, offsets[nzIndex], propertyTypes[nzIndex], normal.Z);
+                    PlyVertexProperty property = properties[p];
+                    if (!property.IsList)
+                    {
+                        rawProperties.Add(ReadPlyBytes(input, TypeSize(property.Type)));
+                    }
+                    else
+                    {
+                        byte[] countBytes = ReadPlyBytes(input, TypeSize(property.CountType));
+                        long count = ReadPlyListCount(countBytes, property.CountType);
+                        if (count < 0 || count > 10_000_000) throw new InvalidDataException("PLY vertex list count is invalid.");
+                        long payloadLength = checked(count * TypeSize(property.ItemType));
+                        if (payloadLength > int.MaxValue) throw new InvalidDataException("PLY vertex list exceeds supported size.");
+                        byte[] payload = ReadPlyBytes(input, (int)payloadLength);
+                        byte[] combined = new byte[countBytes.Length + payload.Length];
+                        Buffer.BlockCopy(countBytes, 0, combined, 0, countBytes.Length);
+                        Buffer.BlockCopy(payload, 0, combined, countBytes.Length, payload.Length);
+                        rawProperties.Add(combined);
+                    }
                 }
-                output.Write(record);
+
+                Vec3 point = new(ReadFloat(rawProperties[xIndex], 0, properties[xIndex].Type),
+                    ReadFloat(rawProperties[yIndex], 0, properties[yIndex].Type),
+                    ReadFloat(rawProperties[zIndex], 0, properties[zIndex].Type));
+                Vec3 moved = transform(point);
+                WriteFloat(rawProperties[xIndex], 0, properties[xIndex].Type, moved.X);
+                WriteFloat(rawProperties[yIndex], 0, properties[yIndex].Type, moved.Y);
+                WriteFloat(rawProperties[zIndex], 0, properties[zIndex].Type, moved.Z);
+                if (nxIndex >= 0 && nyIndex >= 0 && nzIndex >= 0 &&
+                    IsFloatPlyType(properties[nxIndex].Type) && IsFloatPlyType(properties[nyIndex].Type) && IsFloatPlyType(properties[nzIndex].Type))
+                {
+                    Vec3 normal = transformNormal(new Vec3(ReadFloat(rawProperties[nxIndex], 0, properties[nxIndex].Type),
+                        ReadFloat(rawProperties[nyIndex], 0, properties[nyIndex].Type),
+                        ReadFloat(rawProperties[nzIndex], 0, properties[nzIndex].Type)));
+                    WriteFloat(rawProperties[nxIndex], 0, properties[nxIndex].Type, normal.X);
+                    WriteFloat(rawProperties[nyIndex], 0, properties[nyIndex].Type, normal.Y);
+                    WriteFloat(rawProperties[nzIndex], 0, properties[nzIndex].Type, normal.Z);
+                }
+                foreach (byte[] propertyBytes in rawProperties) output.Write(propertyBytes);
             }
             input.CopyTo(output);
         }
+    }
+
+    private static bool IsIntegerPlyType(string type) => type is "char" or "int8" or "uchar" or "uint8" or "short" or "int16" or "ushort" or "uint16" or "int" or "int32" or "uint" or "uint32" or "long" or "int64" or "ulong" or "uint64";
+    private static bool IsFloatPlyType(string type) => type is "float" or "float32" or "double" or "float64";
+    private static long ParsePlyListCount(string value)
+    {
+        if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long count) || count < 0)
+            throw new InvalidDataException("Invalid PLY list count.");
+        return count;
+    }
+    private static long ReadPlyListCount(byte[] bytes, string type) => type switch
+    {
+        "char" or "int8" => (sbyte)bytes[0], "uchar" or "uint8" => bytes[0],
+        "short" or "int16" => BinaryPrimitives.ReadInt16LittleEndian(bytes),
+        "ushort" or "uint16" => BinaryPrimitives.ReadUInt16LittleEndian(bytes),
+        "int" or "int32" => BinaryPrimitives.ReadInt32LittleEndian(bytes),
+        "uint" or "uint32" => BinaryPrimitives.ReadUInt32LittleEndian(bytes),
+        "long" or "int64" => BinaryPrimitives.ReadInt64LittleEndian(bytes),
+        "ulong" or "uint64" => checked((long)BinaryPrimitives.ReadUInt64LittleEndian(bytes)),
+        _ => throw new InvalidDataException("Unsupported PLY list count type: " + type)
+    };
+    private static byte[] ReadPlyBytes(Stream input, int count)
+    {
+        byte[] bytes = new byte[count];
+        int offset = 0;
+        while (offset < count)
+        {
+            int read = input.Read(bytes, offset, count - offset);
+            if (read == 0) throw new EndOfStreamException("PLY vertex data is truncated.");
+            offset += read;
+        }
+        return bytes;
     }
 
     private static string? ReadAsciiLine(Stream stream)
