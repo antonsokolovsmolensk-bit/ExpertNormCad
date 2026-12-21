@@ -83,3 +83,13 @@
 - `FieldProcessingWindow.xaml(.cs)` — UI полевой обработки и результаты блоков.
 - `Engines/SpatialGeometryProductAttachmentEngine.cs` — текущая регистрация метаданных spatial product (не viewer).
 - `MainWindow.xaml(.cs)` — существующая CAD/DTM 3D-сцена, которую нельзя регрессировать.
+
+## Реализация в текущей ветке — 22.12.2026
+
+Начальная версия добавлена:
+- `Core/PlyPointCloudReader.cs` — PLY ASCII и binary little-endian, XYZ/RGB, статистика полного облака, ограниченный отображаемый sample.
+- `PlyPointCloudViewerWindow.xaml(.cs)` — отдельный SkiaSharp viewport, вращение/панорамирование/масштабирование, top/isometric, статистика и диапазоны координат.
+- `FieldProcessingWindow` — отдельная видимая кнопка открытия PLY.
+- Regression tests — ASCII/binary/RGB/bounds/sample/truncation.
+
+До прохождения CI, smoke test и проверки на реальном результате это считается предварительной реализацией. Не заявлять функцию готовой только по факту наличия кода. Big-endian PLY, mesh/faces, LAS/LAZ/PCD и семантика CRS остаются за пределами первой версии.
