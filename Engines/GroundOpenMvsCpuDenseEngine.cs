@@ -74,27 +74,41 @@ namespace ExpertNormCAD.Engines
                 Directory.CreateDirectory(logDirectory);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                onProgress?.Invoke("OpenMVS CPU 1/2: импорт камер и sparse-модели COLMAP...");
-                var import = RunStage(
-                    interfaceExe,
-                    new[]
-                    {
-                        "-i", colmapDenseWorkspace,
-                        "-o", scenePath,
-                        "--image-folder", imagesDirectory
-                    },
-                    outputDirectory,
-                    Path.Combine(logDirectory, "interface-colmap.log"),
-                    cancellationToken,
-                    diagnosticContext + "; stage=InterfaceCOLMAP");
+                // Resume dense stage from an already imported OpenMVS scene when present.
+                // Keep the existing scene and its COLMAP workspace; do not re-import over it.
+                bool reuseScene = File.Exists(scenePath) && new FileInfo(scenePath).Length >= 256;
+                if (reuseScene)
+                {
+                    onProgress?.Invoke("OpenMVS CPU 1/2: найден сохранённый scene.mvs — импорт COLMAP пропущен.");
+                    SessionBlackBoxLogger.Log("HCE600 / OpenMVS resume", "Повторно используется существующий scene.mvs; InterfaceCOLMAP пропущен.",
+                        new System.Collections.Generic.Dictionary<string, string> {
+                            ["Scene"] = scenePath, ["Context"] = diagnosticContext
+                        });
+                }
+                else
+                {
+                    onProgress?.Invoke("OpenMVS CPU 1/2: импорт камер и sparse-модели COLMAP...");
+                    var import = RunStage(
+                        interfaceExe,
+                        new[]
+                        {
+                            "-i", colmapDenseWorkspace,
+                            "-o", scenePath,
+                            "--image-folder", imagesDirectory
+                        },
+                        outputDirectory,
+                        Path.Combine(logDirectory, "interface-colmap.log"),
+                        cancellationToken,
+                        diagnosticContext + "; stage=InterfaceCOLMAP");
 
-                if (!import.Success)
-                    return Fail("InterfaceCOLMAP не смог импортировать COLMAP workspace: " + import.Message,
-                        scenePath, densePlyPath, logDirectory);
+                    if (!import.Success)
+                        return Fail("InterfaceCOLMAP не смог импортировать COLMAP workspace: " + import.Message,
+                            scenePath, densePlyPath, logDirectory);
 
-                if (!File.Exists(scenePath) || new FileInfo(scenePath).Length < 256)
-                    return Fail("InterfaceCOLMAP завершился без корректного scene.mvs.",
-                        scenePath, densePlyPath, logDirectory);
+                    if (!File.Exists(scenePath) || new FileInfo(scenePath).Length < 256)
+                        return Fail("InterfaceCOLMAP завершился без корректного scene.mvs.",
+                            scenePath, densePlyPath, logDirectory);
+                }
 
                 cancellationToken.ThrowIfCancellationRequested();
                 onProgress?.Invoke(algorithm == DenseAlgorithm.CpuPatchMatch
@@ -106,7 +120,9 @@ namespace ExpertNormCAD.Engines
                 int cpuThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
                 SessionBlackBoxLogger.Log("GoPro",
                     $"OpenMVS CPU: ограничение плотной реконструкции до {cpuThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
-                var densifyArgs = new List<string> { scenePath, "--cuda-device", "-2", "--max-threads", cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                // This runtime is CPU-only (OpenMVS v2.4.0); --cuda-device is not a
+                // supported option in CPU builds and causes an immediate ExitCode=1.
+                var densifyArgs = new List<string> { scenePath, "--max-threads", cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture) };
                 if (algorithm == DenseAlgorithm.CpuSemiGlobalMatching)
                 {
                     densifyArgs.Add("--fusion-mode");
