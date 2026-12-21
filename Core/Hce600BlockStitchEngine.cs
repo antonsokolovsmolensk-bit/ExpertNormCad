@@ -1482,14 +1482,6 @@ namespace ExpertNormCAD.Core
                 HasMinimumSize(Path.Combine(directory, "points3D.bin"), 16);
         }
 
-        private static string GetSparseBlockKey(string directory)
-        {
-            string name = Path.GetFileName(directory);
-            return name.Length >= 10 && name.StartsWith("block_", StringComparison.OrdinalIgnoreCase) &&
-                int.TryParse(name.Substring(6, 4), NumberStyles.None, CultureInfo.InvariantCulture, out int blockNo)
-                    ? blockNo.ToString("D4", CultureInfo.InvariantCulture) : string.Empty;
-        }
-
         private static async Task<Hce600SparseMergeResult> MergeTaskSparseBlocksAsync(string colmap, string taskOutput, string taskName,
             IReadOnlyDictionary<int, string> expectedFingerprints,
             CancellationToken token, List<string> report, IProgress<string>? progress)
@@ -1533,9 +1525,8 @@ namespace ExpertNormCAD.Core
                     progress?.Report($"Увязка COLMAP sparse {taskName}: {Path.GetFileName(model)} с предыдущими блоками…");
                     await Run(colmap, new[] { "model_merger", "--input_path1", current, "--input_path2", model,
                         "--output_path", candidate }, taskOutput, token, taskName, mergedCount + unmergedCount + 1, "model_merger", progress);
-                    if (!File.Exists(Path.Combine(candidate, "images.bin")) ||
-                        !File.Exists(Path.Combine(candidate, "points3D.bin")))
-                        throw new InvalidDataException("COLMAP model_merger завершился без полной sparse-модели.");
+                    if (!IsCompleteSparseModel(candidate))
+                        throw new InvalidDataException("COLMAP model_merger завершился без полной sparse-модели (cameras/images/points3D).");
                     string previous = current + "_previous_" + Guid.NewGuid().ToString("N");
                     Directory.Move(current, previous);
                     Directory.Move(candidate, working);
