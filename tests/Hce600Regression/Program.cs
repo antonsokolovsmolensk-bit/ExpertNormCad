@@ -578,7 +578,12 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
     File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\\n");
     long beforeLength = new FileInfo(commonDb).Length;
     DateTime beforeWriteUtc = File.GetLastWriteTimeUtc(commonDb);
-    var result = Hce600ResumeArtifactRecovery.Inspect(graph);
+    var inspectionProgress = new List<string>();
+    var result = Hce600ResumeArtifactRecovery.Inspect(graph, inspectionProgress.Add);
+    Require(inspectionProgress.Any(x => x.Contains("task_01.db", StringComparison.Ordinal)) &&
+        inspectionProgress.Any(x => x.Contains("database.db", StringComparison.Ordinal)) &&
+        inspectionProgress.Any(x => x.Contains("preflight завершён", StringComparison.OrdinalIgnoreCase)),
+        "Read-only preflight must report task/common database progress and completion.");
     Require(result.Tasks.Count == 1 && result.TotalImages == 4,
         "Resume artifact recovery must inventory the complete task image set.");
     Require(result.Tasks[0].ImagePaths[0].EndsWith("frame 01.jpg", StringComparison.Ordinal) &&
