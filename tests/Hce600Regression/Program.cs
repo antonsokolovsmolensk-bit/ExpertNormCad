@@ -47,6 +47,7 @@ try
     TestHce600MapperArguments();
     TestGroundOpenMvsNestedUndistortedImages(root);
     TestGroundOpenMvsCpuArguments();
+    TestHce600SelectedBlockRunnerArguments();
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
     TestHce600StereoIntersection(root);
@@ -698,6 +699,31 @@ static void TestGroundOpenMvsCpuArguments()
     }
     catch (ArgumentOutOfRangeException) { rejected = true; }
     Require(rejected, "CPU OpenMVS argument builder must enforce the agreed maximum of two threads.");
+}
+
+static void TestHce600SelectedBlockRunnerArguments()
+{
+    var matcher = Hce600SelectedBlockRunner.BuildMatcherArguments(@"C:\\isolated\\database.db", 4);
+    Require(matcher[0] == "exhaustive_matcher" &&
+        matcher.Contains("--database_path") &&
+        matcher.Contains("--SiftMatching.use_gpu") &&
+        matcher.Contains("0"),
+        "Selected-block SfM must run matching from the isolated database on CPU.");
+    Require(!matcher.Contains("feature_extractor", StringComparer.OrdinalIgnoreCase),
+        "Selected-block SfM must not repeat Feature Extraction.");
+    Require(!matcher.Any(x => x.Contains("cuda", StringComparison.OrdinalIgnoreCase)),
+        "Selected-block COLMAP matching must not request CUDA.");
+
+    var undistorter = Hce600SelectedBlockRunner.BuildUndistorterArguments("images", "sparse", "dense");
+    Require(undistorter[0] == "image_undistorter" && undistorter.Contains("COLMAP"),
+        "Selected-block SfM must export the mapper result as a COLMAP workspace.");
+    Require(!undistorter.Any(x => x.Contains("cuda", StringComparison.OrdinalIgnoreCase)),
+        "Selected-block undistorter must not request CUDA.");
+
+    bool rejected = false;
+    try { Hce600SelectedBlockRunner.BuildMatcherArguments("database.db", 9); }
+    catch (ArgumentOutOfRangeException) { rejected = true; }
+    Require(rejected, "Selected-block matcher must enforce the bounded thread count.");
 }
 
 static void TestHce600OutputSourceGuard(string root)
