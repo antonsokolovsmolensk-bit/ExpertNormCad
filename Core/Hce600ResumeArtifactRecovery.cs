@@ -363,6 +363,16 @@ public static class Hce600ResumeArtifactRecovery
         }
 
         string normalizedExpected = Path.GetFullPath(expectedPath);
+        // Legacy night runs recorded the candidate-pairs artifact as pairs.txt.
+        // Accept this one historical name only when it resolves directly inside the
+        // graph directory and the referenced file is present. All other QA paths
+        // continue to require an exact canonical-path match.
+        string legacyPairsPath = Path.GetFullPath(Path.Combine(artifactDirectory, "pairs.txt"));
+        if (property.Equals("candidatePairsFile", StringComparison.Ordinal) &&
+            resolvedRecorded.Equals(legacyPairsPath, StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(legacyPairsPath))
+            return;
+
         if (!resolvedRecorded.Equals(normalizedExpected, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Inter-task graph QA path mismatch: " + property +
                 " (recorded: " + recorded + "; expected: " + normalizedExpected + ").");
