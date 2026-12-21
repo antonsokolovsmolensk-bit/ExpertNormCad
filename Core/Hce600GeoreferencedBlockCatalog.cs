@@ -56,6 +56,8 @@ public static class Hce600GeoreferencedBlockCatalog
         if (cloud.VertexCount <= 0) throw new InvalidDataException("Georeferenced PLY contains no vertices.");
 
         string manifestPath = GetManifestPath(blockWorkspace);
+        if (File.Exists(manifestPath))
+            throw new IOException("An existing georeferenced-block QA manifest will not be overwritten; manual review is required.");
         var manifest = new
         {
             schemaVersion = 1,
