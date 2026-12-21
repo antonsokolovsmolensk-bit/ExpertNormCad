@@ -429,6 +429,7 @@ public static class Hce600ResumeArtifactRecovery
         long frames = Scalar("SELECT COUNT(*) FROM frames;");
         long frameData = Scalar("SELECT COUNT(*) FROM frame_data WHERE sensor_type=0;");
         long missingFrameLinks = Scalar("SELECT COUNT(*) FROM images i LEFT JOIN frame_data fd ON fd.data_id=i.image_id AND fd.sensor_type=0 WHERE fd.data_id IS NULL;");
+        long cameraSensorMismatches = Scalar("SELECT COUNT(*) FROM images i JOIN frame_data fd ON fd.data_id=i.image_id AND fd.sensor_type=0 WHERE fd.sensor_id<>i.camera_id;");
         long orphanCameraFrameData = Scalar("SELECT COUNT(*) FROM frame_data fd LEFT JOIN images i ON i.image_id=fd.data_id WHERE fd.sensor_type=0 AND i.image_id IS NULL;");
         long emptyFrames = Scalar("SELECT COUNT(*) FROM frames f LEFT JOIN frame_data fd ON fd.frame_id=f.frame_id AND fd.sensor_type=0 WHERE fd.frame_id IS NULL;");
         long orphanRigs = Scalar("SELECT COUNT(*) FROM rigs r LEFT JOIN frames f ON f.rig_id=r.rig_id WHERE f.frame_id IS NULL;");
@@ -438,13 +439,13 @@ public static class Hce600ResumeArtifactRecovery
         long invalidCameraDimensions = Scalar("SELECT COUNT(*) FROM (SELECT DISTINCT c.camera_id FROM cameras c JOIN images i ON i.camera_id=c.camera_id WHERE c.width<=0 OR c.height<=0 OR c.params IS NULL OR length(c.params)=0);");
 
         if (imageCount != expectedImages || missingCameras != 0 ||
-            missingFrameLinks != 0 || orphanCameraFrameData != 0 ||
+            missingFrameLinks != 0 || cameraSensorMismatches != 0 || orphanCameraFrameData != 0 ||
             emptyFrames != 0 || orphanRigs != 0 || invalidCameraDimensions != 0 ||
             frameData != imageCount)
             throw new InvalidDataException(
                 $"COLMAP 4.1.1 isolated database QA failed: images={imageCount}/{expectedImages}, " +
                 $"missingCameras={missingCameras}, cameraFrameData={frameData}, missingFrameLinks={missingFrameLinks}, " +
-                $"orphanCameraFrameData={orphanCameraFrameData}, emptyFrames={emptyFrames}, orphanRigs={orphanRigs}, " +
+                $"cameraSensorMismatches={cameraSensorMismatches}, orphanCameraFrameData={orphanCameraFrameData}, emptyFrames={emptyFrames}, orphanRigs={orphanRigs}, " +
                 $"invalidCameraDimensions={invalidCameraDimensions}.");
 
         var cameraRows = new List<object>();
@@ -484,6 +485,7 @@ ORDER BY c.camera_id;";
             rigSensors,
             missingCameras,
             missingFrameLinks,
+            cameraSensorMismatches,
             orphanCameraFrameData,
             emptyFrames,
             orphanRigs,
