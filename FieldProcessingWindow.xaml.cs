@@ -237,6 +237,20 @@ namespace ExpertNormCAD
             }
         }
 
+        private void BtnOpenPlyViewer_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Открыть результат 3D-реконструкции (PLY)",
+                Filter = "Облако точек PLY (*.ply)|*.ply|Все файлы (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            var viewer = new PlyPointCloudViewerWindow(dialog.FileName) { Owner = this };
+            viewer.Show();
+        }
+
         private async void BtnDiscoverMtp_Click(object sender, RoutedEventArgs e)
         {
             if (_isAnalyzing)
