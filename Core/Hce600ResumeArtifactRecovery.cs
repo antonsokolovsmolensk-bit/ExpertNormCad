@@ -300,7 +300,12 @@ public static class Hce600ResumeArtifactRecovery
                 using var reader = list.ExecuteReader();
                 while (reader.Read()) tables.Add(reader.GetString(0));
             }
-            foreach (string table in new[] { "keypoints", "descriptors", "pose_priors" })
+            // COLMAP 4.1.1 keypoints/descriptors are keyed by images.image_id.
+            // pose_priors is NOT: it is keyed by pose_prior_id and uses corr_data_id /
+            // corr_sensor_id / corr_sensor_type. This selected-block path deliberately
+            // uses the standard mapper (not pose_prior_mapper), so remove priors from
+            // the isolated clone rather than issuing an invalid image_id predicate.
+            foreach (string table in new[] { "keypoints", "descriptors" })
             {
                 if (!tables.Contains(table)) continue;
                 using var prune = connection.CreateCommand();
@@ -308,6 +313,13 @@ public static class Hce600ResumeArtifactRecovery
                 prune.CommandText = $"DELETE FROM \"{table}\" WHERE image_id NOT IN " +
                     "(SELECT image_id FROM images WHERE name IN (SELECT name FROM selected_block_names));";
                 prune.ExecuteNonQuery();
+            }
+            if (tables.Contains("pose_priors"))
+            {
+                using var clearPriors = connection.CreateCommand();
+                clearPriors.Transaction = transaction;
+                clearPriors.CommandText = "DELETE FROM pose_priors;";
+                clearPriors.ExecuteNonQuery();
             }
             foreach (string table in new[] { "matches", "two_view_geometries" })
             {
