@@ -713,11 +713,11 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             double exposure = Math.Max(1, Math.Min(intervalSeconds, duration - group.Key.Start));
             Execute(connection, transaction, """
                 INSERT INTO traffic_interval_totals
-                (analysis_id,interval_start_seconds,interval_duration_seconds,direction,vehicle_category,
+                (analysis_id,interval_start_seconds,interval_duration_seconds,gate_id,direction,vehicle_category,
                  axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
-                VALUES ($analysis,$start,$duration,$direction,$category,$axles,$count,$equivalent,$vph,$eph);
+                VALUES ($analysis,$start,$duration,$gate,$direction,$category,$axles,$count,$equivalent,$vph,$eph);
                 """, ("$analysis", analysisId), ("$start", group.Key.Start), ("$duration", (int)Math.Ceiling(exposure)),
-                ("$direction", group.Key.Direction), ("$category", group.Key.Category.ToUpperInvariant()),
+                ("$gate", group.Key.GateId), ("$direction", group.Key.Direction), ("$category", group.Key.Category.ToUpperInvariant()),
                 ("$axles", group.Key.AxleCount.HasValue ? (object)group.Key.AxleCount.Value : DBNull.Value),
                 ("$count", count), ("$equivalent", group.Sum(x => TrafficReportingRules.GetEquivalentFactor(
                     Enum.Parse<TrafficVehicleCategory>(x.Category, true)))),
@@ -876,19 +876,20 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     TrafficExportFormatting.SetXlsxValue(movementsSheet.Cell(i + 5, col + 1), values[col]);
             }
 
+            var configuredGates = _gates.Where(g => g.Gate.HasValue).ToArray();
             int matrixHeaderRow = _movements.Count + 7;
             movementsSheet.Cell(matrixHeaderRow, 1).Value = "Матрица корреспонденций: откуда → куда (уникальные TrackId)";
-            movementsSheet.Range(matrixHeaderRow, 1, matrixHeaderRow, Math.Max(2, _gates.Count + 1)).Merge().Style.Font.Bold = true;
+            movementsSheet.Range(matrixHeaderRow, 1, matrixHeaderRow, Math.Max(2, configuredGates.Length + 1)).Merge().Style.Font.Bold = true;
             movementsSheet.Cell(matrixHeaderRow + 1, 1).Value = "Откуда / Куда";
-            for (int i = 0; i < _gates.Count; i++)
-                movementsSheet.Cell(matrixHeaderRow + 1, i + 2).Value = _gates[i].Name;
-            for (int row = 0; row < _gates.Count; row++)
+            for (int i = 0; i < configuredGates.Length; i++)
+                movementsSheet.Cell(matrixHeaderRow + 1, i + 2).Value = configuredGates[i].Name;
+            for (int row = 0; row < configuredGates.Length; row++)
             {
-                movementsSheet.Cell(matrixHeaderRow + 2 + row, 1).Value = _gates[row].Name;
-                for (int col = 0; col < _gates.Count; col++)
+                movementsSheet.Cell(matrixHeaderRow + 2 + row, 1).Value = configuredGates[row].Name;
+                for (int col = 0; col < configuredGates.Length; col++)
                 {
-                    int count = _movements.Count(m => m.FromGateId == _gates[row].GateId &&
-                        m.ToGateId == _gates[col].GateId);
+                    int count = _movements.Count(m => m.FromGateId == configuredGates[row].GateId &&
+                        m.ToGateId == configuredGates[col].GateId);
                     movementsSheet.Cell(matrixHeaderRow + 2 + row, col + 2).Value = count;
                 }
             }
