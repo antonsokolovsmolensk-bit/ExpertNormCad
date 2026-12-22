@@ -136,9 +136,24 @@ public sealed class Hce600PooledFrameNamespace
         string outputPlyPath,
         string reportPath)
     {
-        WriteLocalNeSidecar(stagingImageRoot, localControls);
+        ArgumentNullException.ThrowIfNull(localControls);
+        if (localControls.Count != _byFrameKey.Count ||
+            _byFrameKey.Keys.Any(key => !localControls.TryGetValue(key, out var control) ||
+                !control.Easting.HasValue || !control.Northing.HasValue || !control.Elevation.HasValue ||
+                !double.IsFinite(control.Easting.Value) || !double.IsFinite(control.Northing.Value) ||
+                !double.IsFinite(control.Elevation.Value)))
+            throw new InvalidDataException($"Pooled block local-control mapping is incomplete: frames={_byFrameKey.Count}; controls={localControls.Count}. Every staged frame must have finite E/N/H before georeferencing.");
+
+        int sidecarRows = WriteLocalNeSidecar(stagingImageRoot, localControls);
+        if (sidecarRows != _byFrameKey.Count)
+            throw new InvalidDataException($"Pooled staging posFile_NE.txt row count mismatch: staged frames={_byFrameKey.Count}; rows={sidecarRows}.");
+
+        IReadOnlyList<string> stagedImages = GetStagedImagePaths(stagingImageRoot);
+        if (stagedImages.Count != _byFrameKey.Count || stagedImages.Any(path => !File.Exists(path)))
+            throw new InvalidDataException($"Pooled staging image inventory mismatch: expected={_byFrameKey.Count}; staged={stagedImages.Count}.");
+
         return Hce600ColmapGeoreference.TryGeoreferenceBlock(
-            colmapImagesTxt, GetStagedImagePaths(stagingImageRoot), stagingImageRoot,
+            colmapImagesTxt, stagedImages, stagingImageRoot,
             densePlyPath, outputPlyPath, reportPath);
     }
 
