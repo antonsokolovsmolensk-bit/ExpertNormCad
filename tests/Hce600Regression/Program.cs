@@ -94,6 +94,18 @@ static void TestHce600PooledPlanner(string root)
     Require(plan.Blocks.Where(b=>!b.IsBridge&&!b.Key.EndsWith("block_0001",StringComparison.Ordinal)&&b.Primary.Count+b.Context.Count>=450).All(b=>b.Context.Count/(double)(b.Primary.Count+b.Context.Count)>=.20&&b.Context.Count/(double)(b.Primary.Count+b.Context.Count)<=.30),"Full pooled windows must keep context overlap between 20 and 30 percent.");
     Require(plan.Blocks.Where(b=>!b.IsBridge).SelectMany(b=>b.Primary).GroupBy(x=>x,StringComparer.OrdinalIgnoreCase).All(g=>g.Count()==1),"Primary ownership must be unique.");
     Require(Hce600PooledBlockPlanner.FrameKey(frames[0])!=Hce600PooledBlockPlanner.FrameKey(frames[490]),"Same basename from different tasks must have distinct keys.");
+    bool rootedRejected = false;
+    try { Hce600PooledBlockPlanner.FrameKey(frames[0] with { RelativePath = "/outside/frame.jpg" }); }
+    catch (InvalidDataException) { rootedRejected = true; }
+    Require(rootedRejected, "Pooled frame identity must reject rooted paths instead of trimming their root.");
+    bool driveRootedRejected = false;
+    try { Hce600PooledBlockPlanner.FrameKey(frames[0] with { RelativePath = "C:/outside/frame.jpg" }); }
+    catch (InvalidDataException) { driveRootedRejected = true; }
+    Require(driveRootedRejected, "Pooled frame identity must reject Windows drive-rooted paths on every host OS.");
+    bool traversalRejected = false;
+    try { Hce600PooledBlockPlanner.FrameKey(frames[0] with { RelativePath = "frames/../../outside.jpg" }); }
+    catch (InvalidDataException) { traversalRejected = true; }
+    Require(traversalRejected, "Pooled frame identity must reject parent-directory traversal.");
     var calibrationSplit = Hce600PooledBlockPlanner.Build(new[]
     {
         frames[0] with { CalibrationFingerprint = "CAMERA-A" },
