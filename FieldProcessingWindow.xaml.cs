@@ -662,6 +662,7 @@ namespace ExpertNormCAD
             finally
             {
                 _isAnalyzing = false;
+                RefreshResumeGuardStatuses();
                 BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnChooseFolder.IsEnabled = true;
                 UpdateResumeBlockSelection();
@@ -747,6 +748,7 @@ namespace ExpertNormCAD
             finally
             {
                 _isAnalyzing = false;
+                RefreshResumeGuardStatuses();
                 BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnChooseFolder.IsEnabled = true;
                 UpdateResumeBlockSelection();
@@ -775,18 +777,30 @@ namespace ExpertNormCAD
             BtnGeoreferenceExistingDenseBlock.IsEnabled = false;
             BtnAssembleHce600UnifiedScene.IsEnabled = false;
             BtnChooseFolder.IsEnabled = false;
+            IReadOnlyList<Hce600SelectedBlockRunner.BatchItemResult>? batchResults = null;
             try
             {
                 IProgress<string> progress = new Progress<string>(message =>
                 {
                     TxtResumeStatus.Text = message;
+                    foreach (var block in selected)
+                    {
+                        if (message.Contains(block.Key, StringComparison.OrdinalIgnoreCase) &&
+                            message.Contains("запуск", StringComparison.OrdinalIgnoreCase))
+                        {
+                            block.ResumeGuardLabel = "[В РАБОТЕ]";
+                            block.ResumeGuardReason = message;
+                        }
+                    }
+                    LstResumeBlocks.Items.Refresh();
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
                 int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
-                var results = await Task.Run(() => Hce600SelectedBlockRunner.RunSelectedBlocksAsync(
+                batchResults = await Task.Run(() => Hce600SelectedBlockRunner.RunSelectedBlocksAsync(
                     _resumeInspection, _resumeQueue, _resumeOutputRoot, threads,
                     CancellationToken.None, progress));
+                var results = batchResults;
                 int completed = results.Count(x => x.Status == "Completed");
                 int skipped = results.Count(x => x.Status == "SkippedReady");
                 int review = results.Count(x => x.Status == "NeedsReview");
@@ -807,18 +821,35 @@ namespace ExpertNormCAD
             finally
             {
                 _isAnalyzing = false;
-                RefreshResumeGuardStatuses();
+                RefreshResumeGuardStatuses(batchResults);
                 BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnChooseFolder.IsEnabled = true;
                 UpdateResumeBlockSelection();
             }
         }
 
-        private void RefreshResumeGuardStatuses()
+        private void RefreshResumeGuardStatuses(
+            IReadOnlyList<Hce600SelectedBlockRunner.BatchItemResult>? results = null)
         {
             if (_resumeQueue == null || string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
+            var resultByKey = results?.GroupBy(x => x.BlockKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
             foreach (var block in _resumeQueue.Blocks)
             {
+                if (resultByKey != null && resultByKey.TryGetValue(block.Key, out var item) &&
+                    item.Status == "Failed")
+                {
+                    block.ResumeGuardLabel = "[ОШИБКА]";
+                    block.ResumeGuardReason = item.Message;
+                    continue;
+                }
+                if (resultByKey != null && resultByKey.TryGetValue(block.Key, out item) &&
+                    item.Status == "Cancelled")
+                {
+                    block.ResumeGuardLabel = "[ОЖИДАЕТ]";
+                    block.ResumeGuardReason = item.Message;
+                    continue;
+                }
                 var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(_resumeOutputRoot, block);
                 block.ResumeGuardLabel = guard.Label;
                 block.ResumeGuardReason = guard.Message;

@@ -8586,3 +8586,19 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 2. Для старых `queue-state.json` оставить строгую защиту; расширить регрессии на pooled manifest и resume-only.
 3. Подключить UI статусов блоков к тому же Resume Guard inventory, который реально решает skip/process; не использовать эвристику наличия файлов.
 4. Довести тесты ручного Traffic review и проверить полный пакет на всех шагах CI. ZIP выдавать только после интеграции pooled planner и зелёного полного CI с подтверждённым артефактом.
+
+
+## HCE600 Resume Guard UI — реализация статусов блоков (22.12.2026)
+
+- `Hce600SelectedBlockRunner.EvaluateResumeGuard` выделен как единая read-only точка решения. Его вызывает и сам batch runner, и UI; поэтому статус на экране не вычисляется отдельной эвристикой.
+- В списке блоков отображаются `[ГОТОВ]`, `[ОЖИДАЕТ]` и `[ТРЕБУЕТ ПРОВЕРКИ]`; подсказка содержит причину проверки. Во время запуска выбранный блок показывает `[В РАБОТЕ]`; после пакетного запуска статусы обновляются. Для завершившихся ошибкой блоков отображается `[ОШИБКА]`.
+- Ready требует подтверждённый геопривязанный PLY + QA manifest + SHA-256 + совпадающий fingerprint исходных кадров. Один `scene_dense.ply` без E/N/H QA не становится `[ГОТОВ]`; он требует review.
+- UI-поля статуса помечены `JsonIgnore` и не записываются в `queue-state.json`; сохранённый манифест не загрязняется отображаемыми вычисленными значениями.
+- Добавлены regression assertions на три решения Resume Guard: ready, review (dense без геопривязки), waiting.
+
+**CI #2744:** run `51021368646`, head `e36704a98817ca13e5c3cec6e404bbbc4ee9bdfe` — build, PreservationRegression, HCE600Regression и TrafficRegression — **SUCCESS**. Publish/package/release шаги SKIPPED на push; это не выпуск ZIP.
+
+### Оставшаяся работа
+
+- Новый pooled planner для новых проектов всё ещё не реализован: текущий основной `Hce600BlockStitchEngine` режет изображения внутри каждой ImageTask. Нельзя объявлять HCE600-планировщик готовым до интеграции общего пула E/N + Azimuth/Yaw + H-layer, 450–500 кадров, overlap bridge blocks и регрессий manifest/resume.
+- Нужна проверка статусов на реальном проекте и визуальная приёмка владельцем; CI подтверждает только кодовые тесты.
