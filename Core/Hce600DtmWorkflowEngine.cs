@@ -262,6 +262,14 @@ public static class Hce600DtmWorkflowEngine
                 output, metadataPath, inputVertices, voxelCount, retainedCount, groundPoints.Count,
                 excludedCells, residuals.Count, outside, vrms, bias, accuracyStatus);
         }
+        catch
+        {
+            // Do not leave a partially written final DTM that could be mistaken for a valid product.
+            TryDelete(output);
+            TryDelete(output + ".json");
+            TryDelete(output + ".qa.json");
+            throw;
+        }
         finally
         {
             try { if (File.Exists(tempPly)) File.Delete(tempPly); } catch { }
@@ -407,6 +415,11 @@ public static class Hce600DtmWorkflowEngine
             writer.WriteLine($"{p.X.ToString("R", CultureInfo.InvariantCulture)} {p.Y.ToString("R", CultureInfo.InvariantCulture)} {p.Z.ToString("R", CultureInfo.InvariantCulture)}");
         foreach (var p in groundPoints)
             writer.WriteLine($"{p.Easting.ToString("R", CultureInfo.InvariantCulture)} {p.Northing.ToString("R", CultureInfo.InvariantCulture)} {p.GroundElevation.ToString("R", CultureInfo.InvariantCulture)}");
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
     private static string Sha256(string path)
