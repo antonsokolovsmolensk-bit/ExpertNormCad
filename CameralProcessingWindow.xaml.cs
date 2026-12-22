@@ -337,10 +337,10 @@ namespace ExpertNormCAD
                     ServerFolderPath = string.Empty
                 };
                 ProjectAndSyncEngine.ObjectsRegistry.Add(card);
-                ProjectAndSyncEngine.SaveObjectsRegistry();
-                if (!ProjectAndSyncEngine.ObjectsRegistry.Any(x => x.ObjectId == card.ObjectId))
+                if (!ProjectAndSyncEngine.TrySaveObjectsRegistry())
                 {
-                    MessageBox.Show(this, "Не удалось сохранить карточку объекта в реестре. Анализ трафика не открыт.",
+                    ProjectAndSyncEngine.ObjectsRegistry.Remove(card);
+                    MessageBox.Show(this, "Не удалось записать карточку объекта в реестр. Анализ трафика не открыт.",
                         "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
@@ -353,7 +353,7 @@ namespace ExpertNormCAD
                     _project.ObjectId = oldId;
                     ProjectAndSyncEngine.ObjectsRegistry.Remove(card);
                     ProjectAndSyncEngine.ActiveObject = null;
-                    ProjectAndSyncEngine.SaveObjectsRegistry();
+                    ProjectAndSyncEngine.TrySaveObjectsRegistry();
                     MessageBox.Show(this,
                         "ObjectId не закреплён: файл проекта не удалось сохранить. Карточка откатана из реестра; Traffic не запущен.",
                         "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Warning);

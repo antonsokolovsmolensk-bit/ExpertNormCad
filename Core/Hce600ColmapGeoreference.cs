@@ -17,7 +17,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600ColmapGeoreference
 {
-    public const string AlgorithmVersion = "colmap-local-enh-control-plane-v3";
+    public const string AlgorithmVersion = "colmap-local-enh-control-plane-v4-float64-xyz";
 
     /// <summary>
     /// Rewrites PLY point coordinates while preserving unrelated scalar and variable-length list properties.

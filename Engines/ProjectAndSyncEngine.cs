@@ -66,13 +66,19 @@ namespace ExpertNormCAD.Engines
             return ObjectsRegistry;
         }
 
-        public static void SaveObjectsRegistry()
+        public static void SaveObjectsRegistry() => _ = TrySaveObjectsRegistry();
+
+        public static bool TrySaveObjectsRegistry()
         {
             try
             {
-                File.WriteAllText(RegistryFilePath, JsonSerializer.Serialize(ObjectsRegistry, new JsonSerializerOptions { WriteIndented = true }));
+                string? directory = Path.GetDirectoryName(RegistryFilePath);
+                if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+                File.WriteAllText(RegistryFilePath,
+                    JsonSerializer.Serialize(ObjectsRegistry, new JsonSerializerOptions { WriteIndented = true }));
+                return true;
             }
-            catch { }
+            catch { return false; }
         }
 
         /// <summary>
