@@ -64,6 +64,7 @@ try
     TestHce600ResumeQueueStore(root);
     TestHce600PooledPlanner(root);
     TestHce600PooledFrameNamespace(root);
+    TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600PooledFrameIntake(root);
     TestHce600PooledExecutionLegacyGuard(root);
     TestHce600StereoIntersection(root);
@@ -213,6 +214,66 @@ static void TestHce600PooledFrameNamespace(string root)
     Require(!georefMatch.Success && georefMatch.MatchedCameraControls == 2 &&
         georefMatch.Message.Contains("минимум 6", StringComparison.OrdinalIgnoreCase),
         "COLMAP images.txt must resolve duplicate source basenames through exact staged names and task-specific E/N/H.");
+}
+
+static void TestHce600PooledGeoreferenceEndToEnd(string root)
+{
+    string taskA = Path.Combine(root, "pooled-georef-task-a");
+    string taskB = Path.Combine(root, "pooled-georef-task-b");
+    Directory.CreateDirectory(taskA);
+    Directory.CreateDirectory(taskB);
+    var frames = new List<Hce600PooledBlockPlanner.Frame>();
+    var controls = new Dictionary<string, Hce600PooledFrameNamespace.LocalControl>(StringComparer.OrdinalIgnoreCase);
+    var cameraRows = new List<string>();
+    const double q = 0.7071067811865476;
+    const double scale = 2.4;
+    const double angle = 0.37;
+    for (int i = 0; i < 20; i++)
+    {
+        string taskName = i < 10 ? "TaskA" : "TaskB";
+        string taskRoot = i < 10 ? taskA : taskB;
+        string basename = "frame_" + (i % 10).ToString("D3", CultureInfo.InvariantCulture) + ".jpg";
+        string image = Path.Combine(taskRoot, basename);
+        File.WriteAllBytes(image, new byte[] { (byte)i, 2, 3 });
+        double x = i * 1.7;
+        double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
+        double east = 5123.0 + scale * (Math.Cos(angle) * x - Math.Sin(angle) * y);
+        double north = 8765.0 + scale * (Math.Sin(angle) * x + Math.Cos(angle) * y);
+        var frame = new Hce600PooledBlockPlanner.Frame(taskName, basename, image,
+            "BASE", "SHIFT", east, north, 10, i * 2.0, "CALIBRATION-A");
+        frames.Add(frame);
+        string key = Hce600PooledBlockPlanner.FrameKey(frame);
+        controls[key] = new Hce600PooledFrameNamespace.LocalControl(key, east, north, 10, i * 2.0, i + 1);
+    }
+
+    var map = Hce600PooledFrameNamespace.Create(frames);
+    string staging = Path.Combine(root, "pooled-georef-stage");
+    map.Materialize(staging);
+    Require(map.Bindings.Select(x => Path.GetFileName(x.ColmapImageName))
+        .Distinct(StringComparer.OrdinalIgnoreCase).Count() == 20,
+        "Repeated source basenames across ImageTask directories must remain unique in COLMAP.");
+    string imagesTxt = Path.Combine(root, "pooled-georef-images.txt");
+    int imageId = 1;
+    foreach (var binding in map.Bindings.OrderBy(x => x.ColmapImageName, StringComparer.Ordinal))
+    {
+        int i = imageId - 1;
+        double x = i * 1.7;
+        double y = Math.Sin(i * 0.55) * 2.3 + i * 0.12;
+        double tx = -x, ty = 0, tz = -y;
+        cameraRows.Add($"{imageId} {q.ToString("R", CultureInfo.InvariantCulture)} {q.ToString("R", CultureInfo.InvariantCulture)} 0 0 {tx.ToString("R", CultureInfo.InvariantCulture)} {ty.ToString("R", CultureInfo.InvariantCulture)} {tz.ToString("R", CultureInfo.InvariantCulture)} 1 {binding.ColmapImageName}");
+        cameraRows.Add(string.Empty);
+        imageId++;
+    }
+    File.WriteAllLines(imagesTxt, cameraRows);
+    string dense = Path.Combine(root, "pooled-georef-dense.ply");
+    File.WriteAllText(dense,
+        "ply\ncomment pooled georeference synthetic fixture\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n");
+    string output = Path.Combine(root, "pooled-georef-output.ply");
+    var result = map.TryGeoreferenceBlock(imagesTxt, staging, controls, dense, output,
+        Path.Combine(root, "pooled-georef-report.csv"));
+    Require(result.Success && result.MatchedCameraControls == 20 &&
+        result.InlierCameraControls >= 6 && result.HeightApplied && File.Exists(output),
+        "Pooled COLMAP namespaced image IDs must georeference successfully against task-specific E/N/H despite duplicate source basenames.");
 }
 
 static void TestHce600PooledFrameIntake(string root)
