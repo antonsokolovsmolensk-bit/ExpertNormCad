@@ -579,3 +579,14 @@ SHA-256 ZIP:
 - `v1.10.55` остаётся опубликованным стабильным выпуском, но не содержит общего постоянного YOLOX-S storage; полный набор трёх исправлений содержится в `v1.10.56`.
 - Существующие HCE600 очереди и пользовательские данные не затрагивались.
 
+
+
+## 2026-12-23 — старт feature/hce600-cpu-amd-speedup: baseline и диагностический профиль
+
+- Создана ветка `feature/hce600-cpu-amd-speedup` от main commit `e13e9454e47030a9561ad64bd66383cb76cb407c`; опубликованный stable latest — `v1.10.56`, не prerelease, с `ExpertNormCAD_Update.zip`. Стабильный main не менялся.
+- Windows CI run `51098742304` для актуального кодового состояния main — success: build, OpenMVS CPU runtime, COLMAP 4.1.1 CPU runtime, raster preservation, HCE600 и Traffic regressions зелёные.
+- Проверен README и recursive tree приватного `ExpertNormCAD-Diagnostics`; свежая выгрузка `uploads/20261222_091908_94997e1c` содержит ZIP 4,760,804 bytes и отдельные mirrored logs. ZIP нельзя извлечь текущим connector, поэтому session.md/manifest внутри него не объявляются прочитанными.
+- Прочитан densify log: OpenMVS завершился успешно за 2,594,017 ms (~43.2 мин), peak working set ~2.16 GB, I/O ~7.48 GB read / ~4.93 GB write, sampled all-core CPU обычно ~10–16%, affinity mask 15. InterfaceCOLMAP завершился за 1.43 s. Это стартовые наблюдения, а не полный benchmark или доказательство GPU/CPU bottleneck.
+- Аудит кода: HCE600 matching использует COLMAP sequential matcher с `FeatureMatching.use_gpu=0`; OpenMVS CPU PatchMatch имеет ограничение 1–2 threads; `BuildCpuDensifyArguments` пока не содержит resolution-level. COLMAP SIFT нельзя считать ускоренным через OpenCV UMat; OpenCL относится к отдельному preprocessing pipeline. Yaw/Pitch/Roll не включать в frustum расчёт до подтверждения camera/body convention и extrinsics.
+- Старые очереди `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled` и пользовательские `queue-state.json` не затрагивались. Следующий шаг — подтвердить CLI контракт OpenMVS 2.4.0/COLMAP 4.1.1 и добавить первый opt-in этап с regression tests.
+- Статус реализации: только аудит и ветка; ускорители ещё не реализованы, CI feature branch ещё не запускался.
