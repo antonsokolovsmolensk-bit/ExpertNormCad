@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 25
+Версия документа: 26
 Последнее обновление: 23.12.2026
 Рабочая ветка: `main`
 
@@ -8817,4 +8817,18 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - CSV/XLSX locale fix и автоматический `CONFIRMED` для PassengerCar/Motorcycle покрыты существующими TrafficRegression тестами.
 - Стабильные `v1.10.53` и `v1.10.54` уже опубликованы до этого изменения; следующий релиз после зелёного CI должен быть `v1.10.55` с `ExpertNormCAD_Update.zip`, `prerelease=false`, `make_latest=true`.
 - Защита старых HCE600 очередей не менялась; `HCE600_Stitch_Current/queue-state.json` не читался и не изменялся в рамках этой задачи.
+
+
+
+## Подтверждение стабильного релиза ExpertNormCAD v1.10.54 — 23.12.2026
+
+- GitHub Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/v1.10.54, Release ID `493068391`. Тег `v1.10.54` указывает на release commit `215c22aad3fd43fe2d844975ecf3e3d3586b27f3`.
+- API подтверждает `draft=false`, `prerelease=false`; `releases/latest` возвращает `v1.10.54`. Релиз является обычным stable release, а не контрольным prerelease.
+- Полный asset `ExpertNormCAD_Update.zip`: 139,402,335 bytes; SHA-256 `953128877e87b6da42b4df2a70f631169b2f993604069af5bb14c759292437e0`.
+- Прочие assets: `ExpertNormCAD_Delta.zip` 1,933,058 bytes, SHA-256 `b09d82e17d665e6962b73f5cf9e01cb432cd3fbe498eac8a2da43b6343f2f858`; `ExpertNormCAD_Delta.json` 575 bytes; `ExpertNormCAD_Files.json` 76,641 bytes; `version.json` 187 bytes.
+- Publish workflow #44 / run `51094607929` завершился `completed/success`. Windows CI #2832 / run `51094608072` на том же release commit `215c22aad3fd43fe2d844975ecf3e3d3586b27f3` завершился `completed/success`: OpenMVS/COLMAP smoke tests, restore/build, raster preservation, HCE600 и Traffic regressions — успешны. Control prerelease steps пропущены штатно.
+- Updater contract подтверждён: asset имеет точное ожидаемое имя `ExpertNormCAD_Update.zip`; release stable и отмечен как latest; `AppUpdaterEngine` читает GitHub Releases и использует manifest package filename. Реальный клик в пользовательском экземпляре приложения удалённо не выполнялся.
+- Релиз включает Traffic hotfix: CSV с русской десятичной запятой и разделителем `;`; XLSX numeric cells double с явным форматом; PassengerCar/Motorcycle имеют 2 оси и автоматический CONFIRMED в track summary, включая начальное состояние до gate crossing; uncertain trucks/buses сохраняют NEEDS_REVIEW.
+- В tag commit присутствует весь объединённый функционал main: pooled planner, double georeferenced PLY, DXF survey points, orthophoto in local MSK-25, Russian Traffic workflow, wheel-arch heuristic and application icons. Позднейшие коммиты main после tag не входят в этот опубликованный ZIP.
+- Защита старых HCE600 очередей не изменялась; в Git tree нет `HCE600_Stitch_Current` и `queue-state.json`.
 
