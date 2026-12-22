@@ -221,7 +221,53 @@ public static partial class Hce600BlockStitchEngine
                     try
                     {
                         blockNamespace.Materialize(imageDir);
-                        var repair = blockNamespace.TryGeoreferenceBlock(existingImagesTxt, imageDir,
+                        string repairImagesTxt = existingImagesTxt;
+                        string? existingSparseModel = Directory.Exists(sparse)
+                            ? Directory.GetDirectories(sparse)
+                                .Where(path => File.Exists(Path.Combine(path, "images.bin")) &&
+                                    File.Exists(Path.Combine(path, "cameras.bin")) &&
+                                    File.Exists(Path.Combine(path, "points3D.bin")))
+                                .OrderByDescending(path => new FileInfo(Path.Combine(path, "images.bin")).Length)
+                                .FirstOrDefault()
+                            : null;
+                        if (existingSparseModel is not null && File.Exists(database))
+                        {
+                            string repairRegisteredModel = Path.Combine(workspace, "sparse_georef_repair");
+                            if (!File.Exists(Path.Combine(repairRegisteredModel, "images.bin")))
+                            {
+                                try
+                                {
+                                    await Run(colmap, new[]
+                                    {
+                                        "image_registrator", "--database_path", database,
+                                        "--input_path", existingSparseModel,
+                                        "--output_path", repairRegisteredModel
+                                    }, workspace, token, "POOLED", blockNumber,
+                                        "pooled_georeference_repair_image_registrator", progress);
+                                }
+                                catch (OperationCanceledException) { throw; }
+                                catch (Exception ex)
+                                {
+                                    progress?.Report($"POOLED {blockNumber}: georeference repair keeps original sparse model: {ex.Message}");
+                                }
+                            }
+                            if (File.Exists(Path.Combine(repairRegisteredModel, "images.bin")) &&
+                                File.Exists(Path.Combine(repairRegisteredModel, "cameras.bin")) &&
+                                File.Exists(Path.Combine(repairRegisteredModel, "points3D.bin")))
+                            {
+                                string repairTxt = Path.Combine(workspace, "sparse_txt_georef_repair");
+                                Directory.CreateDirectory(repairTxt);
+                                await Run(colmap, new[]
+                                {
+                                    "model_converter", "--input_path", repairRegisteredModel,
+                                    "--output_path", repairTxt, "--output_type", "TXT"
+                                }, workspace, token, "POOLED", blockNumber,
+                                    "pooled_georeference_repair_model_converter", progress);
+                                string candidateImagesTxt = Path.Combine(repairTxt, "images.txt");
+                                if (File.Exists(candidateImagesTxt)) repairImagesTxt = candidateImagesTxt;
+                            }
+                        }
+                        var repair = blockNamespace.TryGeoreferenceBlock(repairImagesTxt, imageDir,
                             blockControls, existingDensePly, repairPly,
                             Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT_REPAIR.csv"));
                         if (!repair.Success)
