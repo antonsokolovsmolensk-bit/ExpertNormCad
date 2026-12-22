@@ -28,6 +28,7 @@ namespace ExpertNormCAD
         private Hce600ResumeArtifactRecovery.InspectionResult? _resumeInspection;
         private Hce600QueueState? _resumeQueue;
         private string? _resumeOutputRoot;
+        private bool _resumeIsPooled;
 
         public FieldProcessingWindow(UnifiedProjectModel? project = null, Action? projectUpdated = null)
         {
@@ -620,12 +621,24 @@ namespace ExpertNormCAD
             return Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(_selectedRoot);
         }
 
+        private string GetHce600PooledOutputRoot()
+        {
+            if (string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
+                throw new InvalidOperationException("Сначала выберите папку проекта HCE600.");
+            string fullRoot = Path.GetFullPath(_selectedRoot);
+            string parent = Directory.GetParent(fullRoot)?.FullName ??
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string sourceName = new DirectoryInfo(fullRoot).Name;
+            return Path.Combine(parent, sourceName + "_ExpertNormCAD_Results", "HCE600_Stitch_Pooled");
+        }
+
         private async void BtnInspectResumeBlocks_Click(object sender, RoutedEventArgs e)
         {
             if (_isAnalyzing) return;
             try
             {
-                string outputRoot = GetHce600StitchOutputRoot();
+                bool pooledMode = ChkUsePooledHce600.IsChecked == true;
+                string outputRoot = pooledMode ? GetHce600PooledOutputRoot() : GetHce600StitchOutputRoot();
                 string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
                 _isAnalyzing = true;
                 BtnInspectResumeBlocks.IsEnabled = false;
@@ -637,28 +650,49 @@ namespace ExpertNormCAD
                 IProgress<string> inspectionProgress = new Progress<string>(message => TxtResumeStatus.Text = message);
                 // Keep all filesystem and SQLite work off the WPF dispatcher; report
                 // task/database progress back through the captured UI SynchronizationContext.
-                var inspection = await Task.Run(() =>
-                    Hce600ResumeArtifactRecovery.Inspect(graphRoot, message => inspectionProgress.Report(message)),
-                    CancellationToken.None);
-                var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
-                foreach (var block in queue.Blocks)
+                if (pooledMode)
                 {
-                    block.Selected = false;
-                    var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot, block);
-                    block.ResumeGuardLabel = guard.Label;
-                    block.ResumeGuardReason = guard.Message;
+                    var pooled = await Task.Run(() =>
+                        Hce600PooledResumeInspection.Inspect(outputRoot,
+                            message => inspectionProgress.Report(message)), CancellationToken.None);
+                    _resumeInspection = null;
+                    _resumeIsPooled = true;
+                    _resumeQueue = pooled.Queue;
+                    _resumeOutputRoot = outputRoot;
+                    LstResumeBlocks.ItemsSource = null;
+                    LstResumeBlocks.ItemsSource = pooled.Queue.Blocks;
+                    UpdateResumeBlockSelection();
+                    TxtResumeStatus.Text = $"Pooled read-only: блоков {pooled.Queue.Blocks.Count}; COLMAP {pooled.ColmapReady}; OpenMVS {pooled.OpenMvsReady}; dense {pooled.DenseReady}; georeference QA {pooled.GeoreferenceReady}.";
+                    TxtInventory.AppendText(Environment.NewLine + "READ-ONLY HCE600 POOLED PREFLIGHT: PASS" + Environment.NewLine +
+                        $"Blocks={pooled.Queue.Blocks.Count}; COLMAP artifacts={pooled.ColmapReady}; OpenMVS scenes={pooled.OpenMvsReady}; dense PLY={pooled.DenseReady}; georeference QA={pooled.GeoreferenceReady}" + Environment.NewLine +
+                        "Pooled manifest, database.db, COLMAP and OpenMVS artifacts были открыты только для чтения." + Environment.NewLine);
                 }
-                _resumeInspection = inspection;
-                _resumeQueue = queue;
-                _resumeOutputRoot = outputRoot;
-                LstResumeBlocks.ItemsSource = null;
-                LstResumeBlocks.ItemsSource = queue.Blocks;
-                UpdateResumeBlockSelection();
-                TxtResumeStatus.Text = $"Проверка успешна: задач {inspection.Tasks.Count}, кадров {inspection.TotalImages}, блоков {queue.Blocks.Count}. " +
-                    "Признаки будут взяты из готовых баз; следующий этап — Matching.";
-                TxtInventory.AppendText(Environment.NewLine + "READ-ONLY HCE600 RESUME PREFLIGHT: PASS" + Environment.NewLine +
-                    $"Tasks={inspection.Tasks.Count}; images={inspection.TotalImages}; blocks={queue.Blocks.Count}" + Environment.NewLine +
-                    "Исходные task_XX.db и database.db не изменялись." + Environment.NewLine);
+                else
+                {
+                    var inspection = await Task.Run(() =>
+                        Hce600ResumeArtifactRecovery.Inspect(graphRoot, message => inspectionProgress.Report(message)),
+                        CancellationToken.None);
+                    var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
+                    foreach (var block in queue.Blocks)
+                    {
+                        block.Selected = false;
+                        var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot, block);
+                        block.ResumeGuardLabel = guard.Label;
+                        block.ResumeGuardReason = guard.Message;
+                    }
+                    _resumeInspection = inspection;
+                    _resumeIsPooled = false;
+                    _resumeQueue = queue;
+                    _resumeOutputRoot = outputRoot;
+                    LstResumeBlocks.ItemsSource = null;
+                    LstResumeBlocks.ItemsSource = queue.Blocks;
+                    UpdateResumeBlockSelection();
+                    TxtResumeStatus.Text = $"Проверка успешна: задач {inspection.Tasks.Count}, кадров {inspection.TotalImages}, блоков {queue.Blocks.Count}. " +
+                        "Признаки будут взяты из готовых баз; следующий этап — Matching.";
+                    TxtInventory.AppendText(Environment.NewLine + "READ-ONLY HCE600 RESUME PREFLIGHT: PASS" + Environment.NewLine +
+                        $"Tasks={inspection.Tasks.Count}; images={inspection.TotalImages}; blocks={queue.Blocks.Count}" + Environment.NewLine +
+                        "Исходные task_XX.db и database.db не изменялись." + Environment.NewLine);
+                }
             }
             catch (Exception ex)
             {
@@ -688,11 +722,11 @@ namespace ExpertNormCAD
         {
             if (BtnRunSelectedResumeBlocks == null) return;
             int selected = _resumeQueue?.Blocks.Count(x => x.Selected) ?? 0;
-            bool ready = !_isAnalyzing && _resumeInspection != null &&
+            bool ready = !_isAnalyzing && (_resumeIsPooled || _resumeInspection != null) &&
                 !string.IsNullOrWhiteSpace(_resumeOutputRoot);
             BtnRunSelectedResumeBlocks.IsEnabled = ready && selected > 0;
-            BtnGeoreferenceExistingDenseBlock.IsEnabled = ready && selected == 1;
-            BtnAssembleHce600UnifiedScene.IsEnabled = ready && (_resumeQueue?.Blocks.Count ?? 0) >= 2;
+            BtnGeoreferenceExistingDenseBlock.IsEnabled = ready && !_resumeIsPooled && selected == 1;
+            BtnAssembleHce600UnifiedScene.IsEnabled = ready && !_resumeIsPooled && (_resumeQueue?.Blocks.Count ?? 0) >= 2;
             if (_resumeQueue != null)
                 TxtResumeStatus.Text = selected == 0
                     ? "Отметьте от 1 до всех блоков. Пакетный запуск идёт последовательно; готовые геопривязанные результаты пропускаются только после Resume Guard."
@@ -859,7 +893,8 @@ namespace ExpertNormCAD
 
         private async void BtnRunSelectedResumeBlocks_Click(object sender, RoutedEventArgs e)
         {
-            if (_isAnalyzing || _resumeInspection == null || _resumeQueue == null ||
+            if (_isAnalyzing || _resumeQueue == null ||
+                (!_resumeIsPooled && _resumeInspection == null) ||
                 string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
 
             var selected = _resumeQueue.Blocks.Where(x => x.Selected).ToArray();
@@ -899,8 +934,27 @@ namespace ExpertNormCAD
                     TxtInventory.ScrollToEnd();
                 });
                 int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
+                if (_resumeIsPooled)
+                {
+                    string sourceRoot = _selectedRoot ??
+                        throw new InvalidOperationException("Не выбрана исходная папка ImageTask для pooled resume.");
+                    string pooledReport = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(
+                        sourceRoot, _resumeOutputRoot, blockSize: 200, overlap: 30,
+                        matcherOverlap: 4, maxFeatures: 2500, threads: threads,
+                        token: CancellationToken.None, progress: progress, resumeOnly: true, pooledMode: true,
+                        pooledOptions: new Hce600PooledBlockPlanner.Options(
+                            TargetBlockSize: 475, OverlapFraction: 0.25, HeightLayerMeters: 3.0),
+                        denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
+                        useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
+                        selectedPooledBlockKeys: selected.Select(x => x.Key).ToArray()));
+                    TxtResumeStatus.Text = "Pooled выбранные блоки обработаны; проверка и отчёт завершены.";
+                    TxtInventory.AppendText("HCE600 POOLED SELECTED-BLOCK RUN" + Environment.NewLine +
+                        pooledReport + Environment.NewLine);
+                    TxtInventory.ScrollToEnd();
+                    return;
+                }
                 batchResults = await Task.Run(() => Hce600SelectedBlockRunner.RunSelectedBlocksAsync(
-                    _resumeInspection, _resumeQueue, _resumeOutputRoot, threads,
+                    _resumeInspection!, _resumeQueue, _resumeOutputRoot, threads,
                     CancellationToken.None, progress));
                 var results = batchResults;
                 int completed = results.Count(x => x.Status == "Completed");
@@ -974,6 +1028,7 @@ namespace ExpertNormCAD
             _resumeInspection = null;
             _resumeQueue = null;
             _resumeOutputRoot = null;
+            _resumeIsPooled = false;
             LstResumeBlocks.ItemsSource = null;
             BtnInspectResumeBlocks.IsEnabled = true;
             BtnRunSelectedResumeBlocks.IsEnabled = false;
