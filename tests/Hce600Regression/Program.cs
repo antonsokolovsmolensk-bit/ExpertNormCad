@@ -1789,8 +1789,16 @@ static void TestGroundOpenMvsCpuArguments()
 {
     var args = Hce600SelectedBlockRunner.BuildSelectedBlockDensifyArguments(
         @"C:\\work\\scene.mvs", 2);
-    Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2" }),
-        "CPU OpenMVS arguments must omit unsupported --cuda-device and retain the two-thread limit.");
+    Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2", "--resolution-level", "0" }),
+        "CPU OpenMVS arguments must preserve full-resolution Level 0 by default and retain the two-thread limit.");
+    var half = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
+        @"C:\\work\\scene.mvs", 2, ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, 1);
+    Require(half.Contains("--resolution-level") && half[Array.IndexOf(half.ToArray(), "--resolution-level") + 1] == "1",
+        "OpenMVS Level 1 must be an explicit opt-in half-resolution setting.");
+    bool invalidLevelRejected = false;
+    try { ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 2, resolutionLevel: 2); }
+    catch (ArgumentOutOfRangeException) { invalidLevelRejected = true; }
+    Require(invalidLevelRejected, "Unsupported resolution levels must be rejected before starting OpenMVS.");
     Require(!args.Contains("--cuda-device", StringComparer.OrdinalIgnoreCase),
         "CPU OpenMVS arguments must never contain --cuda-device.");
     Require(Hce600SelectedBlockRunner.SelectedBlockDenseAlgorithm ==
