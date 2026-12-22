@@ -75,7 +75,7 @@ public static class Hce600PooledBlockPlanner
                     .Where(x=>x.D<=o.BridgeRadiusMeters&&x.Y<=o.BridgeYawToleranceDegrees).OrderBy(x=>x.D).FirstOrDefault();
                 if(nearest.b!=null){bridge.Add(a.K);bridge.Add(nearest.b.K);}
             }
-            if(bridge.Count>0) blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{lower.Key.GetHashCode():X8}/{upper.Key.GetHashCode():X8}",lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,Array.Empty<string>(),bridge.ToArray(),true));
+            if(bridge.Count>0) blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{{Hash(lower.Key + "|" + upper.Key)}",lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,Array.Empty<string>(),bridge.ToArray(),true));
         }
         if(owners.Count!=locatedTotal(all)) warnings.Add($"Primary owner missing for {locatedTotal(all)-owners.Count} spatially unlocated frames.");
         return new Plan(blocks,owners,warnings);
