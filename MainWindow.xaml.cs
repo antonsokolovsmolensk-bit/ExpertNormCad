@@ -3815,6 +3815,13 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             _currentProjectFilePath = Path.GetFullPath(path);
             _project.ProjectName = loaded.ProjectName;
+            // Keep the object's stable registry identity with the project file.
+            // Legacy .encproj files remain unbound until an operator selects an object.
+            _project.ObjectId = loaded.ObjectId ?? string.Empty;
+            ProjectAndSyncEngine.ActiveObject = string.IsNullOrWhiteSpace(_project.ObjectId)
+                ? null
+                : ProjectAndSyncEngine.ObjectsRegistry.FirstOrDefault(x =>
+                    string.Equals(x.ObjectId, _project.ObjectId, StringComparison.OrdinalIgnoreCase));
             _project.Region = loaded.Region;
             _project.FrostDepthMeters = loaded.FrostDepthMeters;
             _project.RainIntensityQ20 = loaded.RainIntensityQ20;
