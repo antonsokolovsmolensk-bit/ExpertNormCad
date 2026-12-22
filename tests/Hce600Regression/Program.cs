@@ -63,6 +63,7 @@ try
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
     TestHce600PooledPlanner(root);
+    TestHce600PooledFrameNamespace(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -98,6 +99,53 @@ static void TestHce600PooledPlanner(string root)
     Require(blocked,"Existing legacy queue-state.json must block pooled replanning.");
     File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan);
     Require(File.Exists(Hce600PooledManifestStore.GetPath(output)),"New pooled project must persist separate v2 manifest.");
+}
+
+static void TestHce600PooledFrameNamespace(string root)
+{
+    string taskA = Path.Combine(root, "pooled-ns-task-a");
+    string taskB = Path.Combine(root, "pooled-ns-task-b");
+    Directory.CreateDirectory(taskA);
+    Directory.CreateDirectory(taskB);
+    string imageA = Path.Combine(taskA, "same.jpg");
+    string imageB = Path.Combine(taskB, "same.jpg");
+    File.WriteAllBytes(imageA, new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(imageB, new byte[] { 4, 5, 6 });
+    File.WriteAllText(Path.Combine(taskA, "posFile_NE.txt"),
+        "ImgName,Northing,Easting,Elevation,Yaw\nsame.jpg,200,100,10,5\n");
+    File.WriteAllText(Path.Combine(taskB, "posFile_NE.txt"),
+        "ImgName,Northing,Easting,Elevation,Yaw\nsame.jpg,900,800,20,15\n");
+
+    var frames = new[]
+    {
+        new Hce600PooledBlockPlanner.Frame("TaskA", "same.jpg", imageA, "BASE", "SHIFT", 100, 200, 10, 5),
+        new Hce600PooledBlockPlanner.Frame("TaskB", "same.jpg", imageB, "BASE", "SHIFT", 800, 900, 20, 15)
+    };
+    var map = Hce600PooledFrameNamespace.Create(frames);
+    Require(map.Bindings.Count == 2, "Namespace map must retain both source frames.");
+    Require(map.Bindings.Select(x => x.ColmapImageName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 2,
+        "Duplicate basenames from different ImageTask directories must receive distinct COLMAP image names.");
+    Require(map.TryResolveColmapName(map.Bindings.Single(x => x.TaskName == "TaskA").ColmapImageName, out var resolvedA) &&
+        resolvedA.SourcePath == imageA, "COLMAP image name must resolve to its exact source ImageTask path.");
+    string staging = Path.Combine(root, "pooled-ns-stage");
+    map.Materialize(staging);
+    Require(map.Bindings.All(x => File.Exists(Path.Combine(staging, x.ColmapImageName.Replace('/', Path.DirectorySeparatorChar)))),
+        "Every namespaced source frame must be materialized in COLMAP staging.");
+    string manifest = Path.Combine(root, "pooled-ns-map.json");
+    map.WriteManifest(manifest);
+    Require(File.Exists(manifest), "Pooled staging namespace manifest must be persisted.");
+
+    var controls = map.ReadLocalControls(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["TaskA"] = taskA, ["TaskB"] = taskB
+    });
+    Require(controls.Matched == 2 && controls.Missing == 0 && controls.Ambiguous == 0,
+        "Task-scoped posFile_NE rows must map independently despite duplicate basenames across tasks.");
+    var controlA = controls.Controls[Hce600PooledBlockPlanner.FrameKey(frames[0])];
+    var controlB = controls.Controls[Hce600PooledBlockPlanner.FrameKey(frames[1])];
+    Require(controlA.Easting == 100 && controlA.Northing == 200 && controlA.Elevation == 10 &&
+        controlB.Easting == 800 && controlB.Northing == 900 && controlB.Elevation == 20,
+        "Namespaced local E/N/H controls must preserve the correct source task coordinates.");
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
