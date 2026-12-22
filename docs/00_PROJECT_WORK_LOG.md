@@ -600,3 +600,6 @@ SHA-256 ZIP:
 - Windows CI workflow получил runtime gate: pinned OpenMVS 2.4.0 CPU binary должен выводить `--resolution-level` в `DensifyPointCloud --help`; при отсутствии параметра CI падает. Feature branch добавлена в Windows workflow branch filters (в main — только изменение CI trigger list).
 - Изменения пока **СДЕЛАНО В КОДЕ**, но не **СОБРАНО/ПРОВЕРЕНО**: требуется дождаться GitHub Windows CI. Скорость 3–4x не подтверждена реальным benchmark; соответствие масштабу 1:500 требует QA на контрольном объекте.
 - Пользовательские очереди и `queue-state.json` не затрагивались.
+
+
+- Windows CI run `51101560957` остановился на smoke gate OpenMVS до compile/test. Первичная проверка `--help` не извлекла строку `--resolution-level`; это может быть проблемой способа вызова/захвата справки, а не отсутствием CLI option. Gate исправлен на `-h` + fallback `--help` с выводом текста. Повторный CI ожидается.
