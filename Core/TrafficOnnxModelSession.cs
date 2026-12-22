@@ -21,7 +21,7 @@ public sealed class TrafficOnnxModelSession : IDisposable
         if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
             throw new FileNotFoundException("Traffic ONNX model file was not found.", modelPath);
 
-        var options = new SessionOptions
+        using var options = new SessionOptions
         {
             ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
