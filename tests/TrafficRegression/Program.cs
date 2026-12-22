@@ -256,13 +256,13 @@ try
     float[] yoloOutput =
     {
         50, 50, 20, 20, .90f, .80f, .10f,
-        51, 50, 20, 20, .85f, .90f, .05f,
+        51, 50, 20, 20, .85f, .70f, .05f,
         50, 50, 20, 20, .70f, .05f, .95f
     };
     var decodeTransform = new TrafficLetterboxTransform(100, 50, 100, 100, 1, 0, 0);
     var yoloDetections = yolo.Decode(yoloOutput, 3, decodeTransform);
     Require(yoloDetections.Count == 2, "YOLOX class-aware NMS did not suppress the duplicate car box.");
-    Require(yoloDetections[0].Label == "car" && Math.Abs(yoloDetections[0].Confidence - .765) < 1e-5,
+    Require(yoloDetections[0].Label == "car" && Math.Abs(yoloDetections[0].Confidence - .72) < 1e-5,
         "YOLOX objectness × class confidence golden value changed.");
     Require(Math.Abs(yoloDetections[0].Box.Left - 40) < 1e-6 &&
         Math.Abs(yoloDetections[0].Box.Top - 40) < 1e-6 &&
