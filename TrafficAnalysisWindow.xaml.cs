@@ -706,7 +706,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     x.EquivalentPerHour, x.AxleDisplay, x.AverageDailyVehicles, x.AverageDailyEquivalent, x.EquivalentFactor,
                     x.NormativeAxleLoadKn, x.ReviewStatusDisplay };
                 for (int col = 0; col < values.Length; col++)
-                    summary.Cell(i + 2, col + 1).Value = XLCellValue.FromObject(values[col]);
+                    SetXlsxValue(summary.Cell(i + 2, col + 1), values[col]);
             }
             summary.Columns().AdjustToContents();
 
@@ -726,7 +726,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 object[] values = { x.Direction, x.CategoryDisplay, x.VehiclesPerHour, x.EquivalentPerHour,
                     x.AverageDailyVehicles, x.AverageDailyEquivalent };
                 for (int col = 0; col < values.Length; col++)
-                    sgsi.Cell(i + 6, col + 1).Value = XLCellValue.FromObject(values[col]);
+                    SetXlsxValue(sgsi.Cell(i + 6, col + 1), values[col]);
             }
             sgsi.Columns().AdjustToContents();
 
@@ -746,7 +746,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     TrafficReportingRules.GetEquivalentFactor(category), axleLoad,
                     TrafficReportingRules.GetReviewDisplayName(x.ReviewStatus) };
                 for (int col = 0; col < values.Length; col++)
-                    events.Cell(i + 2, col + 1).Value = XLCellValue.FromObject(values[col]);
+                    SetXlsxValue(events.Cell(i + 2, col + 1), values[col]);
             }
             events.Columns().AdjustToContents();
             workbook.SaveAs(dialog.FileName);
@@ -759,8 +759,16 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         }
     }
 
+    private static void SetXlsxValue(IXLCell cell, object value)
+    {
+        if (value is double number)
+            TrafficReportingRules.SetXlsxNumber(cell, number);
+        else
+            cell.Value = XLCellValue.FromObject(value);
+    }
+
     private static string Q(string value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
-    private static string N(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string N(double value) => TrafficReportingRules.FormatCsvNumber(value);
 
     private void CancelAnalysis_Click(object sender, RoutedEventArgs e) => _cancellation?.Cancel();
 

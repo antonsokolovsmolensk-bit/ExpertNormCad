@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using ExpertNormCAD.Core;
+using ClosedXML.Excel;
 using ExpertNormCAD.Engines;
 using Microsoft.Data.Sqlite;
 using OpenCvSharp;
@@ -388,8 +389,15 @@ try
     var lowConfidenceAxles = TrafficVehicleClassifier.Classify(
         TrafficVehicleCategory.PassengerCar, .42,
         new TrafficAxleEvidence(2, .99, WheelsOccluded: false, VehicleFullyVisible: true));
-    Require(lowConfidenceAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && lowConfidenceAxles.AxleCount == 2,
-        "Low category confidence must produce NEEDS_REVIEW.");
+    Require(lowConfidenceAxles.AxleStatus == TrafficAxleReviewStatus.Confirmed &&
+            lowConfidenceAxles.AxleCount == 2 && lowConfidenceAxles.ReviewReason.Length == 0,
+        "Passenger cars must be auto-confirmed as two axles even when detector category confidence is low.");
+    var lowConfidenceMotorcycle = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.Motorcycle, .35,
+        new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
+    Require(lowConfidenceMotorcycle.AxleStatus == TrafficAxleReviewStatus.Confirmed &&
+            lowConfidenceMotorcycle.AxleCount == 2 && lowConfidenceMotorcycle.ReviewReason.Length == 0,
+        "Motorcycles must be auto-confirmed as two axles regardless of wheel visibility or confidence.");
     var confirmedAxles = TrafficVehicleClassifier.Classify(
         TrafficVehicleCategory.FivePlusAxleRoadTrain, .97,
         new TrafficAxleEvidence(6, .96, WheelsOccluded: false, VehicleFullyVisible: true));
@@ -407,6 +415,23 @@ try
         "Traffic equivalent factors do not match the project profile.");
     Require(TrafficReportingRules.GetAxleDisplayName(5) == "5+" && TrafficReportingRules.GetAxleDisplayName(4) == "4",
         "Five-or-more axle results must be displayed as 5+.");
+    Require(TrafficReportingRules.FormatCsvNumber(2.5) == "2,5" &&
+            TrafficReportingRules.FormatCsvNumber(3.5) == "3,5",
+        "CSV decimal coefficients must use a Russian comma with semicolon column delimiters.");
+    using (var reportBook = new XLWorkbook())
+    {
+        var reportSheet = reportBook.Worksheets.Add("NumericRegression");
+        var coefficient25 = reportSheet.Cell(1, 1);
+        var coefficient35 = reportSheet.Cell(2, 1);
+        TrafficReportingRules.SetXlsxNumber(coefficient25, 2.5);
+        TrafficReportingRules.SetXlsxNumber(coefficient35, 3.5);
+        Require(coefficient25.DataType == XLDataType.Number && Math.Abs(coefficient25.GetDouble() - 2.5) < 1e-12 &&
+                coefficient35.DataType == XLDataType.Number && Math.Abs(coefficient35.GetDouble() - 3.5) < 1e-12,
+            "XLSX coefficients must be stored as numeric cells, not text or date values.");
+        Require(coefficient25.Style.NumberFormat.Format == "0.###" &&
+                coefficient35.Style.NumberFormat.Format == "0.###",
+            "XLSX numeric coefficient cells must carry an explicit decimal number format.");
+    }
     Require(Math.Abs(TrafficReportingRules.ToAverageDailyTraffic(900, 0.09) - 10000) < 1e-9,
         "Peak-hour to average-daily conversion must divide by the peak-hour share.");
     Require(TrafficVehicleClassifier.MapCategory("motorcycle") == TrafficVehicleCategory.Motorcycle &&

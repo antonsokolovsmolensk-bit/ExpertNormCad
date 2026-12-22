@@ -201,3 +201,13 @@ The adapter follows the upstream YOLOX ValTransform default (legacy=false): Open
 - CI #2817 / run `51076070094` на commit `4913cd4947eeb7bc5170be98b8b8f21c93105ee0` завершился успешно, включая isolated Traffic identity/SQLite regression и Windows build.
 - Постоянный GitHub Release контрольной вехи опубликован: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-51076070094 (`draft=false`, `prerelease=false`). Вложен полный ZIP `ExpertNormCAD-win-x64-1.10.15-build2817.zip` (139,978,457 bytes) и SHA-256 sidecar.
 - Регрессионный успех не равен real-world acceptance: ручная проверка wheel-arch эвристики на исходном 29-минутном видео 2560×1440, FPS/memory benchmark и multi-gate UI остаются открытыми. COCO truck не выводит массу/грузоподъёмность до 3,5 т; проектный профиль Кпр не следует представлять как универсальную нормативную таблицу.
+
+
+## Исправления совместимости CSV/XLSX с русской локалью и статуса осности (23.12.2026)
+
+- CSV/ПОС-АД сохраняет `;` как разделитель и записывает дробные коэффициенты через `ru-RU`: `2,5`, `3,5`; не использовать `InvariantCulture` для полей, предназначенных для открытия двойным щелчком в русской локали. 
+
+- XLSX дробные коэффициенты должны оставаться числовыми ячейками (double), с явным форматом `0.###`, а не текстовыми значениями.
+- Легковые автомобили и мотоциклы: фиксированные 2 оси и `Подтверждено` автоматически, даже при низкой confidence/невидимых колёсах. `Требует проверки` остаётся для грузовиков/автобусов, когда осность ненадёжна (низкая confidence, перекрытие, обрезанный bbox, вне допустимого диапазона).
+- Эти правила покрываются TrafficRegression: проверка русской CSV записи, типа/значения/формата XLSX ячеек и статуса PassengerCar/Motorcycle, а также сохранения review для uncertain truck.
+

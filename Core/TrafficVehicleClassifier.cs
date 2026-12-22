@@ -64,10 +64,11 @@ public static class TrafficVehicleClassifier
             throw new ArgumentOutOfRangeException(nameof(categoryConfidence));
 
         bool defaultTwoAxles = category is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle;
-        bool review = categoryConfidence < minimumCategoryConfidence ||
-            (!defaultTwoAxles && (axle.WheelsOccluded || !axle.VehicleFullyVisible ||
-             axle.Confidence < minimumAxleConfidence || axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12));
-        string reason = categoryConfidence < minimumCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
+        bool review = !defaultTwoAxles && (categoryConfidence < minimumCategoryConfidence ||
+            axle.WheelsOccluded || !axle.VehicleFullyVisible ||
+            axle.Confidence < minimumAxleConfidence || axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12);
+        string reason = defaultTwoAxles ? string.Empty :
+            categoryConfidence < minimumCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
             axle.WheelsOccluded ? "WHEELS_OCCLUDED" :
             !axle.VehicleFullyVisible ? "VEHICLE_PARTIALLY_VISIBLE" :
             axle.Confidence < minimumAxleConfidence ? "LOW_AXLE_CONFIDENCE" :
