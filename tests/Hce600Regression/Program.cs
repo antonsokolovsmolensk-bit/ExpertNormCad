@@ -106,12 +106,21 @@ static void TestHce600PooledPlanner(string root)
     string legacy=Hce600ResumeQueueStore.GetDefaultPath(output);File.WriteAllText(legacy,"{}");
     bool blocked=false;try{Hce600PooledManifestStore.ValidateNewPlanAllowed(legacy,Hce600PooledManifestStore.GetPath(output));}catch(InvalidOperationException){blocked=true;}
     Require(blocked,"Existing legacy queue-state.json must block pooled replanning.");
-    File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan);
+    File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan,frames);
     Require(File.Exists(Hce600PooledManifestStore.GetPath(output)),"New pooled project must persist separate v2 manifest.");
     var snapshot = Hce600PooledManifestStore.Load(output);
     Require(snapshot.Blocks.Count == plan.Blocks.Count &&
         snapshot.States.Values.All(x => x.Status == "PENDING" && x.Fingerprint.Length == 64),
         "Pooled manifest must persist every block with a deterministic fingerprint and initial state.");
+    var frameMap = frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase);
+    Require(snapshot.States[plan.Blocks[0].Key].Fingerprint ==
+        Hce600PooledManifestStore.ComputeBlockFingerprint(plan.Blocks[0], frameMap),
+        "Pooled manifest fingerprint must include exact source image bytes and local coordinate context.");
+    string changedFrameKey = plan.Blocks[0].Primary.First();
+    File.AppendAllBytes(frameMap[changedFrameKey].FullPath, new byte[] { 9 });
+    Require(snapshot.States[plan.Blocks[0].Key].Fingerprint !=
+        Hce600PooledManifestStore.ComputeBlockFingerprint(plan.Blocks[0], frameMap),
+        "A changed source image must invalidate the pooled block resume fingerprint.");
     string firstPooledKey = plan.Blocks[0].Key;
     var updated = Hce600PooledManifestStore.UpdateBlockState(output, firstPooledKey, "RUNNING");
     Require(updated.States[firstPooledKey].Status == "RUNNING",
