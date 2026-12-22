@@ -288,6 +288,8 @@ namespace ExpertNormCAD
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+            string sourceMode = options.SourceMode;
+            double pixelSize = options.PixelSize;
             BtnBuildHce600Orthophoto.IsEnabled = false;
             try
             {
@@ -296,9 +298,9 @@ namespace ExpertNormCAD
                 var result = await Task.Run(() =>
                 {
                     Action<string> report = message => progress.Report(message);
-                    return options.SourceMode == Hce600OrthophotoOptionsWindow.TexturedMeshMode
-                        ? Hce600OrthophotoEngine.BuildFromTexturedMeshPly(sourcePath, outputPath, options.PixelSize, 12000, report)
-                        : Hce600OrthophotoEngine.BuildFromColoredPointCloudPly(sourcePath, outputPath, options.PixelSize, 12000, report);
+                    return sourceMode == Hce600OrthophotoOptionsWindow.TexturedMeshMode
+                        ? Hce600OrthophotoEngine.BuildFromTexturedMeshPly(sourcePath, outputPath, pixelSize, 12000, report)
+                        : Hce600OrthophotoEngine.BuildFromColoredPointCloudPly(sourcePath, outputPath, pixelSize, 12000, report);
                 });
                 TxtHce600Progress.Text = result.Message;
                 MessageBox.Show(result.Message + Environment.NewLine + Environment.NewLine +
