@@ -37,3 +37,14 @@ The first release is intentionally conservative and uses an editable coordinate-
 - This export is independent of `HCE600_Stitch_Current` and `HCE600_Stitch_Pooled`; the UI rejects output paths inside either work directory. No queue, block, manifest, Resume Guard, DSM or DTM files are changed.
 - HCE600Regression covers both textured-mesh and RGB point-cloud TIFF/TFW/TAB generation, NonEarth metre declaration, pixel-centre coordinates, and conservative one-pixel gap filling.
 - Product semantics: textured-mesh rasterization samples the topmost visible mesh face/texture; point-cloud rasterization selects the highest-Z RGB vertex per cell. Neither method is a certified bare-earth DTM, and vertical facades are not represented as a plan-view orthophoto.
+
+
+
+## Pooled trajectory blocks and local coordinate precision (22.12.2026)
+
+- Pooled intake retains ImageTask frame order. The planner no longer partitions on fixed Yaw sectors or fixed 60 m E/N cells: blocks grow sequentially along the capture path, including smooth turns and stair-step descent.
+- A height-level split is allowed only for a plan-overlapping E/N position (default radius 2.5 m) whose H differs by more than 3 m. A bridge between adjacent levels is context-only; it does not own points and must never contribute duplicate DSM/DTM surface samples.
+- Block target remains 450–500 total frames with 20–30% overlap. A final residue below 150 is merged into its predecessor only if the resulting block remains at or below 500 frames. Otherwise the planner preserves the separate tail rather than violating the hard cap.
+- Georeferenced PLY XYZ is written as `double`/float64 in both the PLY header and binary payload. This is required for local МСК-25 coordinates around E≈400,000 / N≈4,700,000; float32 causes visible decimetre-scale bands. The 3D viewer performs centroid subtraction and rotation in double precision before creating float screen points.
+- Source HCE600 PLY, DXF points and raster georeferencing remain in local МСК-25, Зона 1. TIFF/TFW/TAB copy E/N unchanged; no WGS-84, EPSG reprojection, axis swap or vertical datum conversion. MapInfo TAB declares `CoordSys NonEarth Units "m"` and records four pixel-centre tie points.
+- Orthophoto output is isolated in `HCE600_Orthophoto_Exports`; `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, their queue states, manifests and Resume Guard are not rewritten.
