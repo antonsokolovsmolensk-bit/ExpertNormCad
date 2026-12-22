@@ -254,7 +254,7 @@ public static class Hce600DtmWorkflowEngine
                 requiredVrmsMetersExclusive = options.MaximumVrmsMetersExclusive,
                 minimumIndependentCheckPoints = options.MinimumIndependentCheckPoints,
                 sorVoxelCount = voxelCount, sorRetainedVoxels = retainedCount, excludedCells,
-                structuralRasterStatus = qa.StructuralStatus, structuralRasterMessage = qa.Message
+                structuralRasterStatus = qa.StructuralStatus, structuralRasterWarnings = qa.Warnings
             }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
             return new DtmBuildResult(true,
