@@ -8503,3 +8503,46 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 4. Keep this work independent from Traffic. Do not alter the frozen build 2667 user's local project or any active HCE600 queue, database, manifest, or artifact.
 5. The owner asked to be notified when ready to implement; readiness means the Traffic work can proceed independently and the HCE600 acceptance gate has been respected, not that this slicing feature is already implemented.
 
+
+
+## HCE600 update — pooled multi-task, spatial-angular-height slicing and DXF ground points (2026-12-22)
+
+**Status: REQUIREMENTS RECORDED / IMPLEMENTATION GATED.** The owner reports a build 2667 read-only preflight on 25 tasks, 4,190 frames and 32 blocks, and a newly exported object of approximately 5,600 images in 25 folders. The new capture includes vertically separated passes: an upper pass over a canal bridge and a lower pass inside the canal, connected by sloped/stepped ("ladder") transitions. These requirements apply to new projects only.
+
+### New-project block planner — pooled and layered grouping
+
+- Build one project-wide eligible-frame pool across all task folders before partitioning. Do not independently split each 250–300-frame folder into a 200-frame block plus a small tail; preserve task/folder/image provenance in every manifest entry.
+- Target 450–500 primary frames per block (configurable within this range), subject to spatial, view-direction and height-layer compatibility. The target is not a reason to mix incompatible camera poses or vertical levels.
+- Partition by E/N spatial zones with 20–30% overlap; group compatible Azimuth/Yaw viewing directions using explicit deterministic angular tolerances and conservative handling of missing/noisy pose metadata.
+- Add height-layer grouping using H. A vertical separation threshold of approximately 3 m is the initial design value, configurable and validated against actual pose quality. Upper bridge-deck and lower canal-floor/wall passes must not be merged into one ordinary block merely because their E/N footprints overlap.
+- Treat sloped/stepped transition passes as candidate connectors between height layers. Create explicit overlap-bridge blocks from suitable boundary/transition frames where needed; record references and primary ownership in manifests. Every eligible source frame must have exactly one primary owner; bridge references must not silently duplicate primary ownership.
+- Validate continuity across spatial, angular and height boundaries; report unassigned frames and ambiguous transitions instead of silently forcing them into a block.
+
+### Existing-project protection and acceptance gate
+
+- Existing manifests and active/completed projects, including `HCE600_Stitch_Current`, must never be automatically re-sliced by preflight, inspection, resume or project opening.
+- Preflight remains read-only. Existing block IDs, manifests, databases, completed outputs and scene artifacts remain authoritative and untouched.
+- The owner has reported a successful build 2667 read-only preflight, but this alone is not final acceptance of the live HCE600 workflow/DTM. Do not modify HCE600 planner, runner, queue, database, manifests or artifacts until the owner explicitly confirms completion/acceptance of the live build 2667 validation. Traffic work remains independent.
+
+### Resume Guard status in the block list
+
+- Display each block's actual authoritative Resume Guard status next to its path and frame count, e.g. `[ГОТОВ] ImageTask\\Задача12\\block_0002 — 57 кадров` and `[ОЖИДАЕТ] ImageTask\\Задача6\\block_0001 — 200 кадров`.
+- Status must come from the same Resume Guard evaluation used to decide skip/process eligibility, not from partial file presence. Show ready/georeferenced, waiting, running, failed and review-required states when available. Refresh after processing without mutating artifacts.
+
+### Direct HCE600 DXF ground-point import for 3D viewer and DTM
+
+- Extend the 3D viewer's **«Загрузить пикеты...»** file filter to `*.dxf;*.csv;*.txt;*.tsv`; add DXF to `Hce600GroundPointDiscovery` automatic discovery.
+- Parse DXF `POINT` entities and `INSERT` block references. Resolve actual world 3D coordinates, including INSERT/block base point, insertion transform, scale, rotation and elevation as applicable; do not mistake block-local coordinates for final drawing coordinates.
+- Coordinate contract is strict: DXF `X = E` (Easting), `Y = N` (Northing), `Z = H` (height). Do not apply any additional pole-height subtraction or other vertical correction. Preserve raw source coordinates and source provenance.
+- Extract `PointId` from INSERT `ATTRIB` values using configured/recognized tag candidates; if absent, associate the nearest eligible `TEXT`/`MTEXT` label within a configurable spatial attachment radius. Make tie/ambiguity cases explicit rather than assigning an arbitrary label.
+- Support UTF-8 and Windows-1251 DXF text decoding, including legacy code-page declarations where present; invalid/ambiguous decoding must be reported.
+- Support layer inclusion/exclusion filters for POINT, INSERT and label entities so construction lines, contours and service geometry do not become ground points. Keep layer selection visible/configurable and provide a preview/count before applying points.
+- Validate duplicate PointId handling, duplicate coordinates, malformed entities, missing Z, block attributes, transformed INSERT coordinates, nearest-label radius/ties, both encodings and layer filtering with synthetic regression DXFs.
+- The same parsed point model must feed the 3D overlay and DTM ground/check workflows without coordinate reinterpretation. Preserve point identity and source layer/entity provenance.
+
+### Implementation sequence
+
+1. Keep the active HCE600 live project frozen until explicit build 2667 acceptance; do not touch `HCE600_Stitch_Current` or user data.
+2. In parallel, continue Traffic work and restore green CI first (run #2718 failed in a YOLOX inverse-letterbox golden assertion; build and HCE600 regression passed).
+3. After HCE600 acceptance, inspect the current planner/manifest/Resume Guard and ground-point loader/discovery implementations before making code changes. Implement pooled spatial-angular-height slicing and DXF parsing in isolated, reviewable changes with regression fixtures.
+4. Only publish a ZIP after the complete Windows CI, HCE600 regression and Traffic regression are green and the package artifact is confirmed available.
