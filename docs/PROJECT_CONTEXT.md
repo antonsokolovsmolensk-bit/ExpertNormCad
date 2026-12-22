@@ -8602,3 +8602,12 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 
 - Новый pooled planner для новых проектов всё ещё не реализован: текущий основной `Hce600BlockStitchEngine` режет изображения внутри каждой ImageTask. Нельзя объявлять HCE600-планировщик готовым до интеграции общего пула E/N + Azimuth/Yaw + H-layer, 450–500 кадров, overlap bridge blocks и регрессий manifest/resume.
 - Нужна проверка статусов на реальном проекте и визуальная приёмка владельцем; CI подтверждает только кодовые тесты.
+
+
+## Pooled HCE600 planner foundation (22.12.2026)
+
+- Added a deterministic planner core using task-relative namespaced frame keys, strict BaseId + CoordinateShiftId partitioning, spatial cells, yaw sectors and ~3 m height layers.
+- Ordinary primary blocks are balanced to the 450–500 target range when partition size permits; context overlaps are stored separately and do not duplicate primary ownership. Adjacent height layers can receive context-only bridge blocks.
+- Added a separate schema-v2 manifest at `_PROCESS_QUEUE/pooled-queue-state.v2.json`; creation refuses an existing legacy `queue-state.json` and an existing pooled manifest.
+- Added HCE600 regression coverage for duplicate basenames, unique primary ownership, block upper bound and legacy manifest protection.
+- **Not yet end-to-end integrated:** this planner foundation is not yet connected to `Hce600BlockStitchEngine` image materialization, COLMAP virtual-name mapping, merged E/N/H sidecars, sparse merge, georeferencing, or pooled resume. Do not package/release until those integrations and regressions pass.

@@ -62,6 +62,7 @@ try
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
+    TestHce600PooledPlanner(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -71,6 +72,32 @@ finally
     try { Directory.Delete(root, true); } catch { }
 }
 
+
+
+static void TestHce600PooledPlanner(string root)
+{
+    string dir=Path.Combine(root,"pooled-fixtures");Directory.CreateDirectory(dir);
+    var frames=new List<Hce600PooledBlockPlanner.Frame>();
+    for(int i=0;i<980;i++)
+    {
+        string task=i<490?"Задача07":"Задача08";
+        string full=Path.Combine(dir,task+"_"+i.ToString("D4",CultureInfo.InvariantCulture)+".jpg");
+        File.WriteAllBytes(full,new byte[]{1,2,3});
+        frames.Add(new Hce600PooledBlockPlanner.Frame(task,"0001.jpg",full,"BASE-A","SHIFT-A",1000+(i%490)*.05,2000+(i%490)*.03,10,5));
+    }
+    var plan=Hce600PooledBlockPlanner.Build(frames);
+    Require(plan.PrimaryOwners.Count==980,"Every located source frame must have exactly one primary owner.");
+    Require(plan.PrimaryOwners.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==980,"Namespaced keys must distinguish duplicate basenames.");
+    Require(plan.Blocks.Where(b=>!b.IsBridge).All(b=>b.Primary.Count<=500),"Pooled block must not exceed 500 primary frames.");
+    Require(plan.Blocks.Where(b=>!b.IsBridge).SelectMany(b=>b.Primary).GroupBy(x=>x,StringComparer.OrdinalIgnoreCase).All(g=>g.Count()==1),"Primary ownership must be unique.");
+    Require(Hce600PooledBlockPlanner.FrameKey(frames[0])!=Hce600PooledBlockPlanner.FrameKey(frames[490]),"Same basename from different tasks must have distinct keys.");
+    string output=Path.Combine(root,"pooled-manifest-guard");Directory.CreateDirectory(Path.Combine(output,"_PROCESS_QUEUE"));
+    string legacy=Hce600ResumeQueueStore.GetDefaultPath(output);File.WriteAllText(legacy,"{}");
+    bool blocked=false;try{Hce600PooledManifestStore.ValidateNewPlanAllowed(legacy,Hce600PooledManifestStore.GetPath(output));}catch(InvalidOperationException){blocked=true;}
+    Require(blocked,"Existing legacy queue-state.json must block pooled replanning.");
+    File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan);
+    Require(File.Exists(Hce600PooledManifestStore.GetPath(output)),"New pooled project must persist separate v2 manifest.");
+}
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
 {
