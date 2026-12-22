@@ -883,7 +883,7 @@ namespace ExpertNormCAD.Core
                         report.Add($"  GLOBAL DENSE SKIPPED: объединены {sparseMerge.MergedBlockCount}/{expectedSparseFingerprints.Count} sparse-блоков; не объединено {sparseMerge.UnmergedBlockCount}. Частичная модель не передаётся в глобальную плотную реконструкцию.");
                     }
                     else if (sparseMerge.MergedBlockCount > 1)
-                        await BuildGlobalDenseTaskAsync(colmap, openMvsBin, task, taskOut, resultsRoot, token, report, progress);
+                        await BuildGlobalDenseTaskAsync(colmap, openMvsBin, task, taskOut, resultsRoot, token, report, progress, denseResolutionLevel);
                 }
                 report.Add("");
             }
@@ -1345,7 +1345,7 @@ namespace ExpertNormCAD.Core
 
         private static async Task BuildGlobalDenseTaskAsync(string colmap, string openMvsBin,
             TaskImages task, string taskOutput, string resultsRoot, CancellationToken token,
-            List<string> report, IProgress<string>? progress)
+            List<string> report, IProgress<string>? progress, int denseResolutionLevel)
         {
             string runSuffix = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N")[..8];
             string mergedSparse = Path.Combine(taskOutput, "merged_sparse");
