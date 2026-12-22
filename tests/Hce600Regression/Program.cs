@@ -93,6 +93,14 @@ static void TestHce600PooledPlanner(string root)
     Require(plan.Blocks.Where(b=>!b.IsBridge&&!b.Key.EndsWith("block_0001",StringComparison.Ordinal)&&b.Primary.Count+b.Context.Count>=450).All(b=>b.Context.Count/(double)(b.Primary.Count+b.Context.Count)>=.20&&b.Context.Count/(double)(b.Primary.Count+b.Context.Count)<=.30),"Full pooled windows must keep context overlap between 20 and 30 percent.");
     Require(plan.Blocks.Where(b=>!b.IsBridge).SelectMany(b=>b.Primary).GroupBy(x=>x,StringComparer.OrdinalIgnoreCase).All(g=>g.Count()==1),"Primary ownership must be unique.");
     Require(Hce600PooledBlockPlanner.FrameKey(frames[0])!=Hce600PooledBlockPlanner.FrameKey(frames[490]),"Same basename from different tasks must have distinct keys.");
+    var calibrationSplit = Hce600PooledBlockPlanner.Build(new[]
+    {
+        frames[0] with { CalibrationFingerprint = "CAMERA-A" },
+        frames[490] with { CalibrationFingerprint = "CAMERA-B" }
+    });
+    Require(calibrationSplit.Blocks.Count == 2 &&
+        calibrationSplit.Blocks.Select(x => x.CoordinateContext).Distinct(StringComparer.Ordinal).Count() == 2,
+        "Pooled planning must not mix frames with incompatible camera calibration fingerprints.");
     string output=Path.Combine(root,"pooled-manifest-guard");Directory.CreateDirectory(Path.Combine(output,"_PROCESS_QUEUE"));
     string legacy=Hce600ResumeQueueStore.GetDefaultPath(output);File.WriteAllText(legacy,"{}");
     bool blocked=false;try{Hce600PooledManifestStore.ValidateNewPlanAllowed(legacy,Hce600PooledManifestStore.GetPath(output));}catch(InvalidOperationException){blocked=true;}
@@ -1881,6 +1889,24 @@ static void TestHce600CameraCalibration(string root)
     Require(basic.IsUsable && basic.ColmapCameraModel == "OPENCV" &&
             basic.ToColmapParameters().Split(',').Length == 8,
         "Basic OPENCV calibration must remain compatible.");
+
+    string fingerprintA = Hce600CameraCalibration.GetCompatibilityFingerprint(path, "task-A");
+    string fingerprintSame = Hce600CameraCalibration.GetCompatibilityFingerprint(path, "task-B");
+    Require(fingerprintA == fingerprintSame,
+        "Identical verified camera calibration must be compatible across ImageTask directories.");
+    File.WriteAllText(path,
+        "width=640\\nheight=480\\nfx=501\\nfy=500\\ncx=320\\ncy=240\\nk1=0.01\\nk2=0.02\\np1=0\\np2=0\\n",
+        new System.Text.UTF8Encoding(false));
+    string fingerprintChanged = Hce600CameraCalibration.GetCompatibilityFingerprint(path, "task-A");
+    Require(fingerprintA != fingerprintChanged,
+        "A changed camera intrinsic must create a different pooled calibration context.");
+    string missingFingerprintA = Hce600CameraCalibration.GetCompatibilityFingerprint(Path.Combine(root, "missing-camera-A.txt"), "task-A");
+    string missingFingerprintB = Hce600CameraCalibration.GetCompatibilityFingerprint(Path.Combine(root, "missing-camera-B.txt"), "task-B");
+    Require(missingFingerprintA != missingFingerprintB,
+        "Missing camera calibration must isolate tasks instead of assuming compatibility.");
+    File.WriteAllText(path,
+        "width=640\\nheight=480\\nfx=500\\nfy=500\\ncx=320\\ncy=240\\nk1=0.01\\nk2=0.02\\np1=0\\np2=0\\n",
+        new System.Text.UTF8Encoding(false));
 
     string databasePath = Path.Combine(root, "camera-calibration-match.db");
     byte[] parameterBlob;
