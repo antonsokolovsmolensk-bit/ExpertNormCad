@@ -41,11 +41,12 @@ namespace ExpertNormCAD.Core
         public static async Task<string> RunAsync(string sourceRoot, string outputRoot, int blockSize,
             int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress = null,
             Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false,
-            bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null)
+            bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null,
+            int denseResolutionLevel = 0)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
-                    token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions).ConfigureAwait(false);
+                    token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -496,7 +497,7 @@ namespace ExpertNormCAD.Core
                             openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
                             GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
                             message => progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token,
-                            $"pipeline=HCE600-Resume; task={task.Name}; block={blockNo:D4}"), token);
+                            $"pipeline=HCE600-Resume; task={task.Name}; block={blockNo:D4}", denseResolutionLevel), token);
                     }
                     else
                     {
@@ -662,7 +663,7 @@ namespace ExpertNormCAD.Core
                                                     openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
                                                     GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
                                                     message => progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — {message}"), token,
-                                                    $"pipeline=HCE600; task={task.Name}; block={blockNo:D4}"), token);
+                                                    $"pipeline=HCE600; task={task.Name}; block={blockNo:D4}", denseResolutionLevel), token);
                         
                     }
                     if (resumeInventory.SparseModelDirectory is string reusableSparse &&
@@ -1370,7 +1371,7 @@ namespace ExpertNormCAD.Core
                 var dense = GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(openMvsBin,
                     denseWorkspace, openMvsOutput, GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
                     message => progress?.Report($"OpenMVS / {task.Name}: {message}"),
-                    token, "HCE600-global-" + task.Name);
+                    token, "HCE600-global-" + task.Name, denseResolutionLevel);
                 if (!dense.Success || !File.Exists(dense.DensePlyPath))
                     throw new InvalidDataException("Глобальная плотная реконструкция OpenMVS не дала PLY: " + dense.Message);
 
