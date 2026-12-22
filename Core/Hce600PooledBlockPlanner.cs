@@ -20,8 +20,12 @@ public static class Hce600PooledBlockPlanner
     public static string FrameKey(Frame f)
     {
         if(string.IsNullOrWhiteSpace(f.TaskName)||string.IsNullOrWhiteSpace(f.RelativePath)) throw new InvalidDataException("TaskName и RelativePath обязательны.");
-        var rel=f.RelativePath.Replace('\\','/').TrimStart('/');
-        if(Path.IsPathRooted(rel)||rel.Split('/').Any(x=>x=="..")) throw new InvalidDataException("Frame path escapes ImageTask.");
+        var rel=f.RelativePath.Replace('\\','/');
+        if (rel.StartsWith("/", StringComparison.Ordinal) ||
+            Path.IsPathRooted(rel) ||
+            (rel.Length >= 2 && char.IsLetter(rel[0]) && rel[1] == ':') ||
+            rel.Split('/').Any(x => x is "" or "." or ".."))
+            throw new InvalidDataException("Frame path escapes ImageTask or is not a normalized relative path.");
         return f.TaskName.Trim().Replace('\\','/')+"/"+rel;
     }
 
