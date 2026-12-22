@@ -352,7 +352,7 @@ try
         new TrafficGatePassage("CAR-001", "GATE_02", "FORWARD", 15, "PassengerCar"),
         new TrafficGatePassage("CAR-001", "GATE_03", "REVERSE", 16, "PassengerCar"),
         new TrafficGatePassage("CAR-002", "GATE_04", "REVERSE", 20, "Bus"),
-        new TrafficGatePassage("CAR-002", "GATE_05", "FORWARD", 27, "Bus"),
+        new TrafficGatePassage("CAR-002", "GATE_05", "REVERSE", 27, "Bus"),
         new TrafficGatePassage("CAR-003", "GATE_01", "REVERSE", 30, "Motorcycle")
     };
     var movements = TrafficGateMovementBuilder.Build(movementPassages, movementGates);
