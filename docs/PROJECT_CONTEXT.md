@@ -8611,3 +8611,14 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Added a separate schema-v2 manifest at `_PROCESS_QUEUE/pooled-queue-state.v2.json`; creation refuses an existing legacy `queue-state.json` and an existing pooled manifest.
 - Added HCE600 regression coverage for duplicate basenames, unique primary ownership, block upper bound and legacy manifest protection.
 - **Not yet end-to-end integrated:** this planner foundation is not yet connected to `Hce600BlockStitchEngine` image materialization, COLMAP virtual-name mapping, merged E/N/H sidecars, sparse merge, georeferencing, or pooled resume. Do not package/release until those integrations and regressions pass.
+
+## Pooled HCE600 namespace integration — 2026-12-22
+
+- Added `Core/Hce600PooledFrameNamespace.cs` as the deterministic bridge between source ImageTask paths, unique COLMAP staging image names, and pooled `TaskName/RelativePath` frame keys.
+- Staged basenames include a stable SHA-256-derived frame prefix, so duplicate original basenames across tasks (and within nested paths) cannot collide in COLMAP or in the existing basename-indexed georeference reader.
+- The namespace map can materialize staged images, enumerate the exact staged paths, persist a source-to-staging manifest, and resolve each task's own `posFile_NE.txt` rows. Basename fallback is allowed only when unique in both the task's source frame set and its coordinate file.
+- A pooled local-coordinate sidecar is emitted with staged unique image basenames and unchanged source E/N/H/Yaw values. The existing georeference solver can therefore consume pooled camera controls without relaxing its duplicate-basename guard.
+- Regression coverage now includes two ImageTask directories containing the same `same.jpg` basename but different E/N/H values, unique staging paths, exact reverse mapping, and COLMAP `images.txt` to E/N/H matching.
+- CI #2760 passed on commit `b159667d0b39d9a657c531036bd3f4a2ce48d344` for the first namespace bridge layer. The expanded sidecar/georeference regression is in the current integration branch and must pass a new CI run before it is treated as validated.
+- **Not yet enabled in production execution:** `Hce600BlockStitchEngine.RunAsync` still uses the established per-ImageTask scheduler. Pooled planning, namespace staging, calibration compatibility partitioning, pooled manifest resume, and pooled block execution are not yet wired into that engine. Existing `queue-state.json` projects remain protected from automatic replanning. Do not select pooled mode for production until the end-to-end executor and its resume/georeference regressions pass.
+
