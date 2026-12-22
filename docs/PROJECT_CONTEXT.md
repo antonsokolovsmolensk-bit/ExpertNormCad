@@ -8164,3 +8164,6 @@ CI/package request [package] — final DTM QA separation: full structural raster
 
 
 CI/package request [package] — final independent DTM validation report includes per-PointID measured H, interpolated DTM H, signed residual, reported accuracy and used/excluded/no-coverage status; regression asserts the per-point audit trail.
+
+
+CI/package request [package] — final SOR runtime guard: 3×3×3 neighbourhood and 2-million voxel cap to bound memory and runtime on dense scene clouds; docs synchronized.
