@@ -42,11 +42,13 @@ namespace ExpertNormCAD.Core
             int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress = null,
             Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false,
             bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null,
-            int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false)
+            int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false,
+            IReadOnlyCollection<string>? selectedPooledBlockKeys = null)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
-                    token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel).ConfigureAwait(false);
+                    token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel,
+                    selectedPooledBlockKeys).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
