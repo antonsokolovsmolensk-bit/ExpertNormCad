@@ -97,10 +97,9 @@ public static class Hce600PooledBlockPlanner
             {
                 if (segments[i].Count >= 80 || segments.Count == 1) { i++; continue; }
                 int target = i > 0 ? i - 1 : i + 1;
-                if (target < 0 || target >= segments.Count ||
-                    segments[target].Count + segments[i].Count > 550)
+                if (target < 0 || target >= segments.Count)
                 {
-                    warnings.Add($"Short transition segment ({segments[i].Count} frames) could not be folded within the 550-frame block cap.");
+                    warnings.Add($"Short transition segment ({segments[i].Count} frames) has no adjacent trajectory to absorb it.");
                     i++;
                     continue;
                 }
