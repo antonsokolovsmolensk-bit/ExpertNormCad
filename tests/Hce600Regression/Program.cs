@@ -65,6 +65,7 @@ try
     TestHce600PooledPlanner(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledFrameIntake(root);
+    TestHce600PooledExecutionLegacyGuard(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -94,6 +95,18 @@ static void TestHce600PooledPlanner(string root)
     Require(plan.Blocks.Where(b=>!b.IsBridge&&!b.Key.EndsWith("block_0001",StringComparison.Ordinal)&&b.Primary.Count+b.Context.Count>=450).All(b=>b.Context.Count/(double)(b.Primary.Count+b.Context.Count)>=.20&&b.Context.Count/(double)(b.Primary.Count+b.Context.Count)<=.30),"Full pooled windows must keep context overlap between 20 and 30 percent.");
     Require(plan.Blocks.Where(b=>!b.IsBridge).SelectMany(b=>b.Primary).GroupBy(x=>x,StringComparer.OrdinalIgnoreCase).All(g=>g.Count()==1),"Primary ownership must be unique.");
     Require(Hce600PooledBlockPlanner.FrameKey(frames[0])!=Hce600PooledBlockPlanner.FrameKey(frames[490]),"Same basename from different tasks must have distinct keys.");
+    bool rootedRejected = false;
+    try { Hce600PooledBlockPlanner.FrameKey(frames[0] with { RelativePath = "/outside/frame.jpg" }); }
+    catch (InvalidDataException) { rootedRejected = true; }
+    Require(rootedRejected, "Pooled frame identity must reject rooted paths instead of trimming their root.");
+    bool driveRootedRejected = false;
+    try { Hce600PooledBlockPlanner.FrameKey(frames[0] with { RelativePath = "C:/outside/frame.jpg" }); }
+    catch (InvalidDataException) { driveRootedRejected = true; }
+    Require(driveRootedRejected, "Pooled frame identity must reject Windows drive-rooted paths on every host OS.");
+    bool traversalRejected = false;
+    try { Hce600PooledBlockPlanner.FrameKey(frames[0] with { RelativePath = "frames/../../outside.jpg" }); }
+    catch (InvalidDataException) { traversalRejected = true; }
+    Require(traversalRejected, "Pooled frame identity must reject parent-directory traversal.");
     var calibrationSplit = Hce600PooledBlockPlanner.Build(new[]
     {
         frames[0] with { CalibrationFingerprint = "CAMERA-A" },
@@ -106,12 +119,21 @@ static void TestHce600PooledPlanner(string root)
     string legacy=Hce600ResumeQueueStore.GetDefaultPath(output);File.WriteAllText(legacy,"{}");
     bool blocked=false;try{Hce600PooledManifestStore.ValidateNewPlanAllowed(legacy,Hce600PooledManifestStore.GetPath(output));}catch(InvalidOperationException){blocked=true;}
     Require(blocked,"Existing legacy queue-state.json must block pooled replanning.");
-    File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan);
+    File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan,frames);
     Require(File.Exists(Hce600PooledManifestStore.GetPath(output)),"New pooled project must persist separate v2 manifest.");
     var snapshot = Hce600PooledManifestStore.Load(output);
     Require(snapshot.Blocks.Count == plan.Blocks.Count &&
         snapshot.States.Values.All(x => x.Status == "PENDING" && x.Fingerprint.Length == 64),
         "Pooled manifest must persist every block with a deterministic fingerprint and initial state.");
+    var frameMap = frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase);
+    Require(snapshot.States[plan.Blocks[0].Key].Fingerprint ==
+        Hce600PooledManifestStore.ComputeBlockFingerprint(plan.Blocks[0], frameMap),
+        "Pooled manifest fingerprint must include exact source image bytes and local coordinate context.");
+    string changedFrameKey = plan.Blocks[0].Primary.First();
+    File.WriteAllBytes(frameMap[changedFrameKey].FullPath, File.ReadAllBytes(frameMap[changedFrameKey].FullPath).Concat(new byte[] { 9 }).ToArray());
+    Require(snapshot.States[plan.Blocks[0].Key].Fingerprint !=
+        Hce600PooledManifestStore.ComputeBlockFingerprint(plan.Blocks[0], frameMap),
+        "A changed source image must invalidate the pooled block resume fingerprint.");
     string firstPooledKey = plan.Blocks[0].Key;
     var updated = Hce600PooledManifestStore.UpdateBlockState(output, firstPooledKey, "RUNNING");
     Require(updated.States[firstPooledKey].Status == "RUNNING",
@@ -230,6 +252,28 @@ static void TestHce600PooledFrameIntake(string root)
     Require(split.Plan.Blocks.Count == 2 &&
         split.Plan.Blocks.Select(x => x.CoordinateContext).Distinct(StringComparer.Ordinal).Count() == 2,
         "A camera calibration mismatch must split pooled coordinate contexts before block planning.");
+}
+
+static void TestHce600PooledExecutionLegacyGuard(string root)
+{
+    string source = Path.Combine(root, "pooled-legacy-source");
+    string output = Path.Combine(root, "pooled-legacy-output");
+    Directory.CreateDirectory(source);
+    Directory.CreateDirectory(Path.GetDirectoryName(Hce600ResumeQueueStore.GetDefaultPath(output))!);
+    File.WriteAllText(Hce600ResumeQueueStore.GetDefaultPath(output), "{ legacy: true }");
+
+    bool blocked = false;
+    try
+    {
+        Hce600BlockStitchEngine.RunPooledAsync(source, output, matcherOverlap: 10,
+            maxFeatures: 4000, threads: 2, CancellationToken.None).GetAwaiter().GetResult();
+    }
+    catch (InvalidOperationException ex)
+    {
+        blocked = ex.Message.Contains("legacy queue-state.json", StringComparison.OrdinalIgnoreCase);
+    }
+    Require(blocked,
+        "The integrated pooled executor must stop before discovery/runtime startup when a legacy queue-state.json exists.");
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)

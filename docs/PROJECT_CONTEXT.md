@@ -8629,4 +8629,11 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - `Hce600PooledManifestStore` now validates manifest schema, exactly-once primary ownership, block/state keys, and supports atomic per-block status updates with deterministic block fingerprints.
 - Regressions cover compatible vs incompatible camera calibration, strict intake, legacy queue protection, and atomic pooled resume-state updates.
 - The production `Hce600BlockStitchEngine.RunAsync` still remains on per-ImageTask execution. The pooled intake/namespace/manifest services are foundations; pooled COLMAP/OpenMVS execution and end-to-end resume wiring are not yet enabled.
-- Latest source integration commit: `50b3a9c88d5cc170fd4be9c9a49196fbb7654ce4`; the expanded intake/calibration/manifest tests are pending the next full Windows CI result.
+
+## Pooled executor integration checkpoint — 2026-12-22
+
+- Added `Hce600BlockStitchEngine.RunPooledAsync` and an explicit `pooledMode` dispatch option. The default `RunAsync` path remains per-ImageTask; pooled mode is opt-in and does not silently alter existing projects.
+- The pooled path runs per-task photo filtering, strict pooled intake, calibration/context partitioning, 450–500-frame planning, separate v2 manifest, collision-free flat staging names ordered spatially for COLMAP sequential matching, COLMAP feature/matcher/mapper/undistortion, OpenMVS CPU dense reconstruction, exact namespaced E/N/H georeferencing, per-block DSM/DTM candidates, and mosaics.
+- A legacy `queue-state.json` is a hard stop. Pooled resume validates the saved block definitions and SHA-256 fingerprints of source images plus local controls. QA-valid completed blocks are reused; an existing incomplete workspace is marked `NEEDS_REVIEW` and is never overwritten.
+- **Not release-ready yet:** the pooled executor has not passed CI on the current branch, partial COLMAP/OpenMVS stage-level resume is deliberately not automatic, and no UI toggle has been connected. The standard per-ImageTask mode remains the production-safe default until those items and real-object QA are complete.
+

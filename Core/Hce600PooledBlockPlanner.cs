@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,8 +20,12 @@ public static class Hce600PooledBlockPlanner
     public static string FrameKey(Frame f)
     {
         if(string.IsNullOrWhiteSpace(f.TaskName)||string.IsNullOrWhiteSpace(f.RelativePath)) throw new InvalidDataException("TaskName и RelativePath обязательны.");
-        var rel=f.RelativePath.Replace('\\','/').TrimStart('/');
-        if(Path.IsPathRooted(rel)||rel.Split('/').Any(x=>x=="..")) throw new InvalidDataException("Frame path escapes ImageTask.");
+        var rel=f.RelativePath.Replace('\\','/');
+        if (rel.StartsWith("/", StringComparison.Ordinal) ||
+            Path.IsPathRooted(rel) ||
+            (rel.Length >= 2 && char.IsLetter(rel[0]) && rel[1] == ':') ||
+            rel.Split('/').Any(x => x is "" or "." or ".."))
+            throw new InvalidDataException("Frame path escapes ImageTask or is not a normalized relative path.");
         return f.TaskName.Trim().Replace('\\','/')+"/"+rel;
     }
 
@@ -126,14 +131,21 @@ public static class Hce600PooledManifestStore
         if(File.Exists(pooledPath)) throw new InvalidOperationException("Pooled manifest exists; use pooled resume.");
     }
 
-    public static void SaveNew(string root,Hce600PooledBlockPlanner.Plan plan)
+    public static void SaveNew(string root,Hce600PooledBlockPlanner.Plan plan) =>
+        SaveNew(root,plan,null);
+
+    public static void SaveNew(string root,Hce600PooledBlockPlanner.Plan plan,
+        IEnumerable<Hce600PooledBlockPlanner.Frame>? frames)
     {
         ArgumentNullException.ThrowIfNull(plan);
         string legacy=Hce600ResumeQueueStore.GetDefaultPath(root),path=GetPath(root);
         ValidateNewPlanAllowed(legacy,path);
+        var frameMap=(frames??Array.Empty<Hce600PooledBlockPlanner.Frame>())
+            .ToDictionary(Hce600PooledBlockPlanner.FrameKey,StringComparer.OrdinalIgnoreCase);
         var states=plan.Blocks.ToDictionary(x=>x.Key,
-            x=>new BlockState("PENDING",ComputeBlockFingerprint(x),"",DateTime.UtcNow),
-            StringComparer.Ordinal);
+            x=>new BlockState("PENDING",
+                frameMap.Count==0?ComputeBlockFingerprint(x):ComputeBlockFingerprint(x,frameMap),
+                "",DateTime.UtcNow),StringComparer.Ordinal);
         var manifest=new ManifestFile(Hce600PooledBlockPlanner.ManifestSchemaVersion,
             "HCE600_POOLED_V2",DateTime.UtcNow,plan.Blocks,plan.PrimaryOwners,states);
         WriteAtomic(path,manifest);
@@ -191,6 +203,30 @@ public static class Hce600PooledManifestStore
             block.CellN.ToString(CultureInfo.InvariantCulture),
             string.Join("|",block.Primary),string.Join("|",block.Context)});
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+    }
+
+    public static string ComputeBlockFingerprint(Hce600PooledBlockPlanner.Block block,
+        IReadOnlyDictionary<string,Hce600PooledBlockPlanner.Frame> frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        var lines=new List<string>{ComputeBlockFingerprint(block)};
+        foreach(string key in block.Primary.Concat(block.Context).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x=>x,StringComparer.OrdinalIgnoreCase))
+        {
+            if(!frames.TryGetValue(key,out var frame))
+                throw new InvalidDataException("Pooled fingerprint frame is missing: "+key);
+            var info=new FileInfo(frame.FullPath);
+            if(!info.Exists) throw new FileNotFoundException("Pooled fingerprint source image is missing.",frame.FullPath);
+            using var stream=File.OpenRead(frame.FullPath);
+            string imageHash=Convert.ToHexString(SHA256.HashData(stream));
+            lines.Add(string.Join("|",key,imageHash,info.Length.ToString(CultureInfo.InvariantCulture),
+                frame.BaseId,frame.CoordinateShiftId,frame.CalibrationFingerprint,
+                frame.E?.ToString("R",CultureInfo.InvariantCulture)??"",
+                frame.N?.ToString("R",CultureInfo.InvariantCulture)??"",
+                frame.H?.ToString("R",CultureInfo.InvariantCulture)??"",
+                frame.Yaw?.ToString("R",CultureInfo.InvariantCulture)??""));
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",lines))));
     }
 
     private static void WriteAtomic(string path,ManifestFile manifest)

@@ -1,0 +1,374 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using ExpertNormCAD.Engines;
+
+namespace ExpertNormCAD.Core;
+
+public static partial class Hce600BlockStitchEngine
+{
+    /// <summary>
+    /// Explicit pooled execution path. The legacy RunAsync path remains unchanged unless
+    /// pooledMode is selected; an existing legacy queue-state.json is an unconditional stop.
+    /// </summary>
+    public static async Task<string> RunPooledAsync(
+        string sourceRoot,
+        string outputRoot,
+        int matcherOverlap,
+        int maxFeatures,
+        int threads,
+        CancellationToken token,
+        IProgress<string>? progress = null,
+        Func<bool>? stopAfterCurrentBlock = null,
+        bool resumeOnly = false,
+        Hce600PooledBlockPlanner.Options? pooledOptions = null)
+    {
+        if (!Directory.Exists(sourceRoot))
+            throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
+        if (matcherOverlap < 1 || matcherOverlap > 30 || maxFeatures < 500 ||
+            maxFeatures > 50000 || threads < 1 || threads > 64)
+            throw new ArgumentOutOfRangeException(nameof(matcherOverlap));
+
+        string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.Equals(source, output, StringComparison.OrdinalIgnoreCase) ||
+            output.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Каталог результатов не может находиться внутри исходного дерева HCE600.");
+
+        string legacyManifest = Hce600ResumeQueueStore.GetDefaultPath(outputRoot);
+        string pooledManifest = Hce600PooledManifestStore.GetPath(outputRoot);
+        if (File.Exists(legacyManifest))
+            throw new InvalidOperationException("Обнаружен legacy queue-state.json. Pooled-режим запрещён для старой очереди; используйте per-ImageTask режим без перенарезки.");
+        if (resumeOnly && !File.Exists(pooledManifest))
+            throw new FileNotFoundException("Pooled resume запрошен, но pooled-queue-state.v2.json отсутствует.", pooledManifest);
+
+        string colmap = ResolveColmap();
+        if (string.IsNullOrWhiteSpace(colmap))
+            throw new FileNotFoundException("COLMAP не найден. Укажите путь в Настройках или Tools/COLMAP.");
+        string openMvsBin = ResolveOpenMvsBin();
+        if (string.IsNullOrWhiteSpace(openMvsBin))
+            throw new FileNotFoundException("OpenMVS runtime не найден. Укажите каталог bin в Настройках или Tools/OpenMVS.");
+
+        using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
+        using var resourceMonitor = ComputerPerformanceMonitor.Start("HCE600 — pooled block processing",
+            snapshot => progress?.Report("[РЕСУРСЫ] " + snapshot));
+        Directory.CreateDirectory(outputRoot);
+        string resultsRoot = Path.Combine(outputRoot, "01_РЕЗУЛЬТАТЫ", "POOLED");
+        Directory.CreateDirectory(resultsRoot);
+
+        var tasks = DiscoverTasks(source);
+        if (tasks.Count == 0)
+            throw new InvalidDataException("Не найдены ImageTask с фотографиями и служебными файлами.");
+
+        var identity = LandStarModelCaptureIntakeEngine.Inspect(source, token);
+        var identityByDirectory = identity.Tasks
+            .GroupBy(t => Path.GetFullPath(Path.Combine(source, t.RelativeDirectory)), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        tasks = tasks.Select(task =>
+        {
+            string directory = Path.GetFullPath(task.Directory);
+            return identityByDirectory.TryGetValue(directory, out var item)
+                ? task with { BaseId = item.BaseId, CoordinateShiftId = item.CoordinateShiftId }
+                : task;
+        }).ToList();
+
+        var taskDirectories = tasks.ToDictionary(x => x.Name, x => Path.GetFullPath(x.Directory),
+            StringComparer.OrdinalIgnoreCase);
+        var taskInputs = new List<Hce600PooledFrameIntake.TaskInput>();
+        var report = new List<string>
+        {
+            "HCE600 — POOLED BLOCK PROCESSING",
+            "Mode: explicit pooled execution; legacy per-ImageTask queue is not modified.",
+            "Target block size: " + (pooledOptions ?? new Hce600PooledBlockPlanner.Options()).TargetBlockSize,
+            "Source: " + source,
+            "Output: " + output,
+            "COLMAP: " + colmap,
+            "OpenMVS: " + openMvsBin,
+            ""
+        };
+
+        foreach (var task in tasks)
+        {
+            token.ThrowIfCancellationRequested();
+            string filterRoot = Path.Combine(outputRoot, "_POOLED_INTAKE", SafeName(task.Name));
+            Directory.CreateDirectory(filterRoot);
+            var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
+                Path.Combine(filterRoot, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
+                message => progress?.Report("Pooled photo filter " + task.Name + ": " + message));
+            if (filter.SelectedImages.Count < 3)
+                throw new InvalidDataException("ImageTask " + task.Name + " содержит менее трёх кадров после отбора.");
+            taskInputs.Add(new Hce600PooledFrameIntake.TaskInput(task.Name, task.Directory,
+                filter.SelectedImages, task.BaseId, task.CoordinateShiftId));
+            report.Add($"ImageTask {task.Name}: input={filter.InputCount}; selected={filter.SelectedImages.Count}; BaseId={task.BaseId}; CoordinateShiftId={task.CoordinateShiftId}.");
+        }
+
+        var intake = Hce600PooledFrameIntake.Build(taskInputs, pooledOptions);
+        var frameMap = intake.Frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey,
+            StringComparer.OrdinalIgnoreCase);
+        Hce600PooledManifestStore.Snapshot manifest;
+        if (resumeOnly)
+        {
+            manifest = Hce600PooledManifestStore.Load(outputRoot);
+            if (manifest.Blocks.Count != intake.Plan.Blocks.Count)
+                throw new InvalidDataException("Pooled resume остановлен: состав блоков отличается от сохранённого манифеста.");
+            foreach (var block in intake.Plan.Blocks)
+            {
+                var saved = manifest.Blocks.SingleOrDefault(x => x.Key == block.Key);
+                if (saved is null ||
+                    !saved.Primary.SequenceEqual(block.Primary, StringComparer.OrdinalIgnoreCase) ||
+                    !saved.Context.SequenceEqual(block.Context, StringComparer.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Pooled resume остановлен: определение блока изменилось: " + block.Key);
+                string fingerprint = Hce600PooledManifestStore.ComputeBlockFingerprint(block, frameMap);
+                if (!manifest.States.TryGetValue(block.Key, out var state) ||
+                    !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
+                    throw new InvalidDataException("Pooled resume остановлен: исходные фото или E/N/H/Yaw изменились для блока " + block.Key);
+            }
+        }
+        else
+        {
+            Hce600PooledManifestStore.ValidateNewPlanAllowed(legacyManifest, pooledManifest);
+            Hce600PooledManifestStore.SaveNew(outputRoot, intake.Plan, intake.Frames);
+            manifest = Hce600PooledManifestStore.Load(outputRoot);
+        }
+
+        report.Add("");
+        report.Add($"Pooled intake: frames={intake.Frames.Count}; ordinary blocks={intake.Plan.Blocks.Count(x => !x.IsBridge)}; bridge blocks={intake.Plan.Blocks.Count(x => x.IsBridge)}.");
+        report.Add("Pooled namespace map: exact TaskName/RelativePath identity; staging names are unique and collision-free.");
+        report.Add("Local controls: direct E/N/H/Yaw from each ImageTask posFile_NE.txt; no coordinate conversion or pole-height correction.");
+        foreach (string warning in intake.Warnings) report.Add("WARNING: " + warning);
+
+        var dsmRasters = new List<string>();
+        var dtmRasters = new List<string>();
+        var dtmEstimateRasters = new List<string>();
+        int blockNumber = 0, completed = 0, skipped = 0, failed = 0;
+        void AddBlockSurfaceProducts(string sourcePly, int number)
+        {
+            string? dsm = BuildBlockDsm(sourcePly, resultsRoot, number, true, "POOLED", report, progress);
+            if (!string.IsNullOrWhiteSpace(dsm)) dsmRasters.Add(dsm);
+            string? dtm = BuildBlockDtmCandidate(sourcePly, resultsRoot, number, "POOLED", report, progress);
+            if (!string.IsNullOrWhiteSpace(dtm))
+            {
+                dtmRasters.Add(dtm);
+                string estimate = GetDtmEstimatePath(dtm);
+                if (File.Exists(estimate)) dtmEstimateRasters.Add(estimate);
+            }
+        }
+        foreach (var blockPlan in intake.Plan.Blocks)
+        {
+            token.ThrowIfCancellationRequested();
+            blockNumber++;
+            string[] keys = blockPlan.Primary.Concat(blockPlan.Context)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (keys.Length < 6)
+            {
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
+                    "SKIPPED_INSUFFICIENT_CONTROLS", "Block has fewer than six source frames; SfM/georeference was not started.");
+                skipped++;
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: skipped, only {keys.Length} frames.");
+                continue;
+            }
+
+            var blockFrames = keys.Select(key => frameMap[key])
+                .OrderBy(x => x.E).ThenBy(x => x.N).ThenBy(x => x.H)
+                .ThenBy(x => x.Yaw).ThenBy(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var blockControls = keys.Where(intake.LocalControls.Controls.ContainsKey)
+                .ToDictionary(key => key, key => intake.LocalControls.Controls[key],
+                    StringComparer.OrdinalIgnoreCase);
+            var blockNamespace = Hce600PooledFrameNamespace.Create(blockFrames);
+            string blockId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(blockPlan.Key)))[..16];
+            string workspace = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
+            string imageDir = Path.Combine(workspace, "images");
+            string database = Path.Combine(workspace, "database.db");
+            string sparse = Path.Combine(workspace, "sparse");
+            string txt = Path.Combine(workspace, "sparse_txt");
+            string denseWorkspace = Path.Combine(workspace, "colmap_dense");
+            string openMvsOutput = Path.Combine(workspace, "openmvs");
+            string georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+            string[] sourceImages = blockFrames.Select(x => x.FullPath).ToArray();
+
+            var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockPlan.Key, sourceImages);
+            if (inspection.IsReady)
+            {
+                string restoredPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
+                File.Copy(inspection.PointCloudPath, restoredPly, overwrite: true);
+                AddBlockSurfaceProducts(restoredPly, blockNumber);
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
+                completed++;
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: READY; validated georeferenced block reused.");
+                continue;
+            }
+            if (Directory.Exists(workspace))
+            {
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "NEEDS_REVIEW", inspection.Reason);
+                failed++;
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing workspace will not be overwritten. {inspection.Reason}");
+                continue;
+            }
+
+            Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "RUNNING");
+            try
+            {
+                Directory.CreateDirectory(workspace);
+                Directory.CreateDirectory(imageDir);
+                Directory.CreateDirectory(sparse);
+                Directory.CreateDirectory(txt);
+                blockNamespace.Materialize(imageDir);
+                blockNamespace.WriteLocalNeSidecar(imageDir, blockControls);
+
+                var firstBinding = blockNamespace.Bindings.First();
+                string cameraPath = Path.Combine(taskDirectories[firstBinding.TaskName], "camera.txt");
+                var calibration = Hce600CameraCalibration.Read(cameraPath);
+                var featureArgs = new List<string>
+                {
+                    "feature_extractor", "--database_path", database, "--image_path", imageDir,
+                    "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
+                    "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                    "--FeatureExtraction.max_image_size", "2400",
+                    "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
+                };
+                if (calibration.IsUsable)
+                {
+                    featureArgs.Add("--ImageReader.camera_model");
+                    featureArgs.Add(calibration.ColmapCameraModel);
+                    featureArgs.Add("--ImageReader.camera_params");
+                    featureArgs.Add(calibration.ToColmapParameters());
+                }
+
+                progress?.Report($"POOLED {blockNumber}/{intake.Plan.Blocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
+                await Run(colmap, featureArgs, workspace, token, "POOLED", blockNumber, "pooled_feature_extractor", progress);
+                await Run(colmap, new[]
+                {
+                    "sequential_matcher", "--database_path", database,
+                    "--SequentialMatching.overlap", matcherOverlap.ToString(CultureInfo.InvariantCulture),
+                    "--FeatureMatching.use_gpu", "0",
+                    "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
+                }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
+
+                var mapperArgs = BuildMappingArguments(database, imageDir, sparse, threads, false);
+                await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper", progress);
+                string? model = Directory.Exists(sparse)
+                    ? Directory.GetDirectories(sparse)
+                        .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
+                            File.Exists(Path.Combine(d, "cameras.bin")) &&
+                            File.Exists(Path.Combine(d, "points3D.bin")))
+                        .OrderByDescending(d => new FileInfo(Path.Combine(d, "images.bin")).Length)
+                        .FirstOrDefault()
+                    : null;
+                if (model is null)
+                    throw new InvalidOperationException("COLMAP mapper не сформировал sparse-модель pooled-блока.");
+
+                await Run(colmap, new[]
+                {
+                    "model_converter", "--input_path", model,
+                    "--output_path", txt, "--output_type", "TXT"
+                }, workspace, token, "POOLED", blockNumber, "pooled_model_converter", progress);
+                string imagesTxt = Path.Combine(txt, "images.txt");
+                if (!File.Exists(imagesTxt))
+                    throw new InvalidDataException("COLMAP model_converter не создал images.txt.");
+
+                await Run(colmap, new[]
+                {
+                    "image_undistorter", "--image_path", imageDir,
+                    "--input_path", model, "--output_path", denseWorkspace,
+                    "--output_type", "COLMAP", "--max_image_size", "2400"
+                }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter", progress);
+                if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace) == 0)
+                    throw new InvalidDataException("COLMAP image_undistorter не создал undistorted images.");
+
+                var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                    openMvsBin, denseWorkspace, openMvsOutput,
+                    GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                    message => progress?.Report($"POOLED {blockNumber}: {message}"), token,
+                    $"pipeline=HCE600-Pooled; block={blockPlan.Key}"), token);
+                if (!dense.Success)
+                    throw new InvalidOperationException("OpenMVS pooled dense reconstruction failed: " + dense.Message);
+
+                var georeference = blockNamespace.TryGeoreferenceBlock(imagesTxt, imageDir,
+                    blockControls, dense.DensePlyPath, georeferencedPly,
+                    Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"));
+                if (!georeference.Success)
+                    throw new InvalidOperationException("Pooled E/N/H georeference failed: " + georeference.Message);
+
+                Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
+                    sourceImages.Length, georeference, sourceImages);
+                string resultPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
+                File.Copy(georeferencedPly, resultPly, overwrite: true);
+                AddBlockSurfaceProducts(resultPly, blockNumber);
+
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
+                completed++;
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: COMPLETE; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
+            }
+            catch (OperationCanceledException)
+            {
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "INTERRUPTED",
+                    "Cancelled by user; existing workspace and artifacts were preserved.");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "FAILED", ex.ToString());
+                failed++;
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: FAILED; artifacts preserved. {ex.Message}");
+                SessionBlackBoxLogger.LogError("HCE600 / pooled block",
+                    "Ошибка изолирована в pooled-блоке; существующие артефакты сохранены.", ex,
+                    new Dictionary<string, string> { ["BlockKey"] = blockPlan.Key, ["Workspace"] = workspace });
+            }
+
+            if (stopAfterCurrentBlock?.Invoke() == true)
+            {
+                report.Add("POOLED QUEUE STOPPED after the current block; rerun in pooled resume mode to continue.");
+                break;
+            }
+        }
+
+        if (dsmRasters.Count > 0)
+        {
+            try
+            {
+                var mosaic = Hce600SurfaceProductEngine.MergeDsmRasters(dsmRasters,
+                    Path.Combine(resultsRoot, "POOLED_DSM_ENH_local.asc"),
+                    message => progress?.Report("Pooled DSM mosaic: " + message));
+                report.Add("POOLED DSM MOSAIC: " + mosaic.Message + " File: " + mosaic.RasterPath);
+            }
+            catch (Exception ex) { report.Add("POOLED DSM MOSAIC WARNING: " + ex.Message); }
+        }
+        if (dtmRasters.Count > 0)
+        {
+            try
+            {
+                var candidate = Hce600SurfaceProductEngine.MergeDtmCandidateRasters(dtmRasters,
+                    Path.Combine(resultsRoot, "POOLED_DTM_GROUND_CANDIDATE_ENH_local.asc"),
+                    message => progress?.Report("Pooled DTM merge: " + message));
+                report.Add("POOLED DTM CANDIDATE: " + candidate.Message + " File: " + candidate.RasterPath);
+            }
+            catch (Exception ex) { report.Add("POOLED DTM MERGE WARNING: " + ex.Message); }
+        }
+        if (dtmEstimateRasters.Count > 0)
+        {
+            try
+            {
+                var estimate = Hce600SurfaceProductEngine.MergeDtmEstimateRasters(dtmEstimateRasters,
+                    Path.Combine(resultsRoot, "POOLED_DTM_GROUND_SURFACE_ESTIMATE_ENH_local.asc"),
+                    message => progress?.Report("Pooled DTM estimate merge: " + message));
+                report.Add("POOLED DTM ESTIMATE: " + estimate.Message + " File: " + estimate.RasterPath);
+            }
+            catch (Exception ex) { report.Add("POOLED DTM ESTIMATE WARNING: " + ex.Message); }
+        }
+
+        report.Add("");
+        report.Add($"Pooled blocks: completed={completed}; skipped={skipped}; failed/needs-review={failed}; planned={intake.Plan.Blocks.Count}.");
+        report.Add("Legacy queue-state.json was not created or modified by pooled execution.");
+        string reportPath = Path.Combine(outputRoot, "HCE600_POOLED_BLOCK_STITCH_REPORT.txt");
+        await File.WriteAllLinesAsync(reportPath, report, token);
+        progress?.Report($"Pooled processing finished: {completed} completed, {skipped} skipped, {failed} failed/needs-review.");
+        return string.Join(Environment.NewLine, report) + Environment.NewLine + "Report: " + reportPath;
+    }
+}
