@@ -603,3 +603,6 @@ SHA-256 ZIP:
 
 
 - Windows CI run `51101560957` остановился на smoke gate OpenMVS до compile/test. Первичная проверка `--help` не извлекла строку `--resolution-level`; это может быть проблемой способа вызова/захвата справки, а не отсутствием CLI option. Gate исправлен на `-h` + fallback `--help` с выводом текста. Повторный CI ожидается.
+
+
+- Run `51101734733`: OpenMVS help capture returned empty stdout/stderr, so the gate could not decide whether the option exists. This was an inconclusive probe, not a confirmed unsupported option. Workflow now captures output through redirected files and retries `--help`; another run is required before compatibility is confirmed.
