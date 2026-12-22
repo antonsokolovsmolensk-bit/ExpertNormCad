@@ -198,7 +198,8 @@ public static partial class Hce600BlockStitchEngine
             {
                 string restoredPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
                 File.Copy(inspection.PointCloudPath, restoredPly, overwrite: true);
-                AddBlockSurfaceProducts(restoredPly, blockNumber);
+                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                    AddBlockSurfaceProducts(restoredPly, blockNumber);
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
                 completed++;
                 report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: READY; validated georeferenced block reused.");
@@ -300,11 +301,12 @@ public static partial class Hce600BlockStitchEngine
                     sourceImages.Length, georeference, sourceImages);
                 string resultPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
                 File.Copy(georeferencedPly, resultPly, overwrite: true);
-                AddBlockSurfaceProducts(resultPly, blockNumber);
+                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                    AddBlockSurfaceProducts(resultPly, blockNumber);
 
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
                 completed++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: COMPLETE; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: COMPLETE; kind={(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
             }
             catch (OperationCanceledException)
             {

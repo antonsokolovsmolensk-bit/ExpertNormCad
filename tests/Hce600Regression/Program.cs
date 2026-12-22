@@ -139,6 +139,27 @@ static void TestHce600PooledPlanner(string root)
     var updated = Hce600PooledManifestStore.UpdateBlockState(output, firstPooledKey, "RUNNING");
     Require(updated.States[firstPooledKey].Status == "RUNNING",
         "Pooled block resume state must update atomically without changing the block definition.");
+    string bridgeDir = Path.Combine(root, "pooled-bridge-fixtures");
+    Directory.CreateDirectory(bridgeDir);
+    var bridgeFrames = new List<Hce600PooledBlockPlanner.Frame>();
+    for (int layer = 0; layer < 2; layer++)
+    for (int i = 0; i < 8; i++)
+    {
+        string task = "BridgeTask" + layer.ToString(CultureInfo.InvariantCulture);
+        string full = Path.Combine(bridgeDir, task + "_" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg");
+        File.WriteAllBytes(full, new byte[] { 1, 2, 3 });
+        bridgeFrames.Add(new Hce600PooledBlockPlanner.Frame(task, "frames/" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg",
+            full, "BASE-BRIDGE", "SHIFT-BRIDGE", 1000 + i * 0.2, 2000 + i * 0.2,
+            layer == 0 ? 2.9 : 3.1, 5));
+    }
+    var bridgePlan = Hce600PooledBlockPlanner.Build(bridgeFrames);
+    var bridgeBlocks = bridgePlan.Blocks.Where(b => b.IsBridge).ToArray();
+    Require(bridgeBlocks.Length > 0 && bridgeBlocks.All(b => b.Primary.Count == 0 && b.Context.Count >= 2),
+        "Adjacent H layers must produce context-only bridge/tie blocks without primary ownership.");
+    Require(bridgeBlocks.All(b => !Hce600PooledBlockPlanner.ContributesSurfaceProducts(b)) &&
+        bridgePlan.Blocks.Where(b => !b.IsBridge).All(Hce600PooledBlockPlanner.ContributesSurfaceProducts),
+        "Bridge/tie blocks must never contribute duplicate DSM/DTM surfaces.");
+
 }
 
 static void TestHce600PooledFrameNamespace(string root)

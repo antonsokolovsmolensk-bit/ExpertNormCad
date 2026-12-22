@@ -1201,7 +1201,10 @@ namespace ExpertNormCAD
             string parent = Directory.GetParent(fullRoot)?.FullName ??
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string sourceName = new DirectoryInfo(fullRoot).Name;
-            string output = Path.Combine(parent, sourceName + "_ExpertNormCAD_Results", "HCE600_Stitch_Current");
+            bool pooledMode = ChkUsePooledHce600.IsChecked == true;
+            string output = Path.Combine(parent, sourceName + "_ExpertNormCAD_Results",
+                pooledMode ? "HCE600_Stitch_Pooled" : "HCE600_Stitch_Current");
+            bool resumePooled = pooledMode && File.Exists(Hce600PooledManifestStore.GetPath(output));
 
             _isAnalyzing = true;
             _hce600StopAfterCurrentBlock = false;
@@ -1233,9 +1236,12 @@ namespace ExpertNormCAD
                 int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
                 // Parsing, filtering, georeferencing and raster generation are synchronous
                 // CPU/I/O stages; keep the whole queue off the UI thread so other tabs remain usable.
+                var pooledOptions = pooledMode ? new Hce600PooledBlockPlanner.Options(
+                    TargetBlockSize: 475, OverlapFraction: 0.25, HeightLayerMeters: 3.0) : null;
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(fullRoot, output,
                     blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
-                    () => _hce600StopAfterCurrentBlock), CancellationToken.None);
+                    () => _hce600StopAfterCurrentBlock, resumeOnly: resumePooled,
+                    pooledMode: pooledMode, pooledOptions: pooledOptions), CancellationToken.None);
                 TxtInventory.Text = report;
                 AppendGroundPointDiscovery(fullRoot);
                 bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);

@@ -30,6 +30,10 @@
                     <TextBlock x:Name="TxtSelectedFolder" Text="Папка не выбрана" Foreground="#CBD5E1"
                                VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
                 </DockPanel>
+                <CheckBox x:Name="ChkUsePooledHce600" IsChecked="False" Margin="0,8,0,0"
+                          Content="Использовать общий pooled-планировщик (450–500 кадров, ярусы H ≈ 3 м)"
+                          Foreground="#FDE68A" FontWeight="SemiBold"
+                          ToolTip="Создаёт отдельную очередь HCE600_Stitch_Pooled; legacy queue-state.json не изменяется. При повторном запуске сверяет pooled-манифест и продолжает только безопасно подтверждённые блоки."/>
                 <TextBlock x:Name="TxtScanStatus" Text="Порядок работы: 1) автоматическая проверка папки; 2) первая поверхность DSM; 3) остальные блоки и 3D-продукты в фоне. Отдельно выбирать ImageTask, движки и параметры не нужно."
                            Foreground="#CBD5E1" Margin="0,10,0,0" TextWrapping="Wrap"/>
                 <TextBlock Text="Щадящий режим: низкий приоритет фоновых процессов, ограничение CPU-потоков, контроль свободной оперативной памяти. Исходные фото не изменяются."
