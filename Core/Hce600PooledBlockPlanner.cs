@@ -58,9 +58,9 @@ public static class Hce600PooledBlockPlanner
                 {
                     int windowCount=Math.Min(o.TargetBlockSize,ordered.Count-windowStart);
                     int primaryStart=blockIndex==0?windowStart:windowStart+Math.Min(overlap,windowCount);
-                    int primaryEnd=blockIndex==0?Math.Min(windowStart+step,ordered.Count):windowStart+windowCount;
+                    int primaryEnd=windowStart+windowCount;
                     var context=blockIndex==0
-                        ? ordered.Skip(primaryEnd).Take(Math.Max(0,windowStart+windowCount-primaryEnd)).Select(x=>x.K).ToArray()
+                        ? Array.Empty<string>()
                         : ordered.Skip(windowStart).Take(Math.Min(overlap,windowCount)).Select(x=>x.K).ToArray();
                     var primary=ordered.Skip(primaryStart).Take(Math.Max(0,primaryEnd-primaryStart)).ToList();
                     string key=$"POOL/{Hash(cg.Key)}/L{pg.Key.L}/Y{pg.Key.Y}/E{pg.Key.E}/N{pg.Key.N}/block_{blockIndex+1:D4}";
