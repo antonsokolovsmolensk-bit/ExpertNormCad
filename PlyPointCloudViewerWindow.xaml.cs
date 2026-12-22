@@ -117,6 +117,27 @@ public partial class PlyPointCloudViewerWindow : Window
         }
     }
 
+    private void OpenDtmWorkflow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cloud == null)
+        {
+            MessageBox.Show(this, "Сначала откройте геопривязанное облако PLY.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (_groundPoints.Count < 3)
+        {
+            MessageBox.Show(this, "Сначала загрузите таблицу с минимум тремя Ground-пикетами, прошедшими строгий фильтр точности.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (ChkConfirmPointCoordinates.IsChecked != true)
+        {
+            MessageBox.Show(this, "Перед построением DTM подтвердите совместимость E/N/H, CRS и вертикального датума пикетов и PLY.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        var window = new Hce600DtmWorkflowWindow(_cloud.FilePath, _groundPoints, _checkPoints) { Owner = this };
+        window.ShowDialog();
+    }
+
     private void PointAccuracy_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (CmbPointAccuracy?.SelectedIndex >= 0)
