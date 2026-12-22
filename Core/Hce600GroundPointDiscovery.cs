@@ -290,6 +290,7 @@ public sealed class DiscoveryResult
     public bool CanContinueWithoutGroundPoints { get; set; } = true;
     public GroundPointQualityProfile QualityProfile { get; set; } = new();
     public List<Hce600GroundControlPoint> GroundPoints { get; } = new();
+    public List<Hce600GroundControlPoint> CheckPoints { get; } = new();
     public List<DiscoveredPointFile> Files { get; } = new();
     public List<string> Warnings { get; } = new();
 }
