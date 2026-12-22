@@ -87,7 +87,7 @@ public static class TrafficVideoStreamProcessor
                     }
 
                     frameIndex++;
-                    Interlocked.Exchange(ref result.DecodedFrameCount, frameIndex);
+                    result.DecodedFrameCount = frameIndex;
                 }
             }
             catch (OperationCanceledException) when (linked.IsCancellationRequested)
