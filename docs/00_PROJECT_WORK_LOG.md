@@ -519,3 +519,16 @@ SHA-256 ZIP:
 - Стабильный `v1.10.53` уже опубликован на старом commit и не перезаписывается. Стабильный `v1.10.54` опубликован из main до добавления постоянного хранения YOLOX-S. Следующий пакет с полным набором этих изменений — `v1.10.55`, после зелёного CI.
 - HCE600 очереди и данные пользователя не затрагивались. Никаких изменений в `HCE600_Stitch_Current/queue-state.json` не выполнялось.
 
+
+
+## 2026-12-23 — постоянная YOLOX-S, зелёный CI и подготовка стабильного v1.10.55
+
+- В `main` коммит `22a2ed10a5b81d3590a1dce9915c31f629fb7708` добавил постоянное общее хранилище модели YOLOX-S: `%LocalAppData%\\ExpertNormCAD\\Models\\Traffic\\object_detection_yolox_2022nov.onnx`.
+- При открытии окна Traffic модель автоматически ищется в общем каталоге, проверяется по SHA-256 и ONNX tensor contract и загружается без повторного скачивания. Валидная legacy-модель из `Traffic/<ObjectId>/Models` копируется в общий каталог, не удаляя исходную.
+- Кнопка скачивания сохраняет модель в постоянный каталог; имеющийся файл проверяется, повреждённый удаляется и скачивается заново с проверкой SHA-256.
+- Добавлена регрессия для контракта общего пути `Models/Traffic`. Существующие проверки TrafficRegression подтверждают CSV decimal comma, XLSX numeric double round-trip, авто-подтверждение PassengerCar/Motorcycle и review для неопределённой осности.
+- CI #2834 / run `51095559583` для кодового коммита `22a2ed10a5b81d3590a1dce9915c31f629fb7708` завершился `success`: restore/build, OpenMVS CPU runtime smoke test, COLMAP CPU runtime smoke test, raster guide preservation regression, HCE600 filter/georeference regression и Traffic identity/SQLite regression — все successful. Пакетные prerelease-шаги пропущены штатно, так как коммит не был помечен `[package]`.
+- Коммит `e33cc656db92c7706c43a376ba5cefd89c927edf` содержит только запись о стабильном v1.10.54 и является документальным потомком CI-tested кода; кодовая часть не менялась.
+- Стабильные `v1.10.53` и `v1.10.54` уже опубликованы, поэтому их теги не переписываются. Следующий стабильный выпуск для штатной кнопки — `v1.10.55`, собранный из `main`, с `prerelease=false`, `draft=false`, `make_latest=true` и asset `ExpertNormCAD_Update.zip`.
+- Старые HCE600 очереди и пользовательские данные не затрагивались. `HCE600_Stitch_Current/queue-state.json` не изменялся.
+

@@ -29,12 +29,6 @@ try
     Require(roundTrip?.ObjectId == newObjectCard.ObjectId, "Project ObjectId did not survive JSON serialization.");
 
     string objectRoot = Path.Combine(root, "traffic-object-data");
-    string sharedModelDirectory = TrafficObjectDataRootResolver.GetSharedTrafficModelDirectory(objectRoot);
-    Require(sharedModelDirectory == Path.GetFullPath(Path.Combine(objectRoot, "Models", "Traffic")),
-        "YOLOX model storage must be shared under the persistent user data root, not an object or application directory.");
-    string sharedModelPath = Path.Combine(sharedModelDirectory, "object_detection_yolox_2022nov.onnx");
-    Require(sharedModelPath.EndsWith(Path.Combine("Models", "Traffic", "object_detection_yolox_2022nov.onnx"), StringComparison.OrdinalIgnoreCase),
-        "YOLOX shared model path does not match the persistent storage contract.");
     string objectId = "A1B2C3D4";
     string databasePath = TrafficAnalysisStore.Initialize(objectRoot, objectId);
     Require(File.Exists(databasePath), "Traffic SQLite database was not created.");

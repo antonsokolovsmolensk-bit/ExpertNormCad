@@ -212,11 +212,3 @@ The adapter follows the upstream YOLOX ValTransform default (legacy=false): Open
 
 
 - Начальный `TrafficTrackSummary` для `PassengerCar` и `Motorcycle` уже содержит `AxleCount=2` и `CONFIRMED`, в том числе до пересечения контрольного створа; это значение сохраняется в Traffic SQLite.
-
-
-## Постоянное хранение YOLOX-S между обновлениями приложения (23.12.2026)
-
-- Единая модель для всех объектов хранится в `%LocalAppData%\\ExpertNormCAD\\Models\\Traffic\\object_detection_yolox_2022nov.onnx`, а не в папке установки или ObjectId-каталоге.
-- Окно Traffic автоматически проверяет SHA-256/ONNX contract и подхватывает существующую модель. При отсутствии общей копии переносится только валидная legacy-модель из старого object-scoped каталога.
-- Скачивание и проверка повреждённого файла выполняются в постоянном каталоге; обновление приложения не должно удалять модель.
-

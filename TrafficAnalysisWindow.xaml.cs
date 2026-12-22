@@ -28,7 +28,6 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private const string ModelSha256 = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063";
     private const string ModelUrl = "https://huggingface.co/opencv/opencv_zoo/resolve/main/models/object_detection_yolox/object_detection_yolox_2022nov.onnx";
     private const string ModelVersion = "OpenCV Zoo YOLOX-S 2022nov";
-    private const string ModelFileName = "object_detection_yolox_2022nov.onnx";
     private static readonly string[] CocoClasses = (
         "person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush")
         .Split(',');
@@ -66,38 +65,6 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             categoryColumn.ItemsSource = Enum.GetNames<TrafficVehicleCategory>();
         string db = TrafficObjectDataRootResolver.InitializeTrafficDatabase(objectId);
         TxtTrafficStatus.Text = "Изолированная база объекта: " + db;
-        Loaded += TrafficAnalysisWindow_Loaded;
-    }
-
-    private async void TrafficAnalysisWindow_Loaded(object sender, RoutedEventArgs e)
-    {
-        Loaded -= TrafficAnalysisWindow_Loaded;
-        string sharedModelPath = TrafficObjectDataRootResolver.GetSharedTrafficModelPath();
-        string legacyModelPath = Path.Combine(TrafficObjectDataRootResolver.GetLocalDataRoot(),
-            "Traffic", _objectId, "Models", ModelFileName);
-        try
-        {
-            if (!File.Exists(sharedModelPath) && File.Exists(legacyModelPath))
-            {
-                VerifySha256(legacyModelPath);
-                Directory.CreateDirectory(Path.GetDirectoryName(sharedModelPath)!);
-                File.Copy(legacyModelPath, sharedModelPath, overwrite: false);
-            }
-
-            if (!File.Exists(sharedModelPath))
-            {
-                TxtTrafficStatus.Text = "YOLOX-S ещё не загружена. Нажмите «Скачать YOLOX-S» один раз — модель сохранится для всех объектов и обновлений.";
-                return;
-            }
-
-            VerifySha256(sharedModelPath);
-            await LoadModelAsync(sharedModelPath);
-            TxtTrafficStatus.Text = "YOLOX-S автоматически загружена из постоянного хранилища пользователя.";
-        }
-        catch (Exception ex)
-        {
-            TxtTrafficStatus.Text = "Не удалось автоматически загрузить сохранённую YOLOX-S: " + ex.Message;
-        }
     }
 
     private async void DownloadModel_Click(object sender, RoutedEventArgs e)
@@ -107,14 +74,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         BtnDownloadModel.IsEnabled = false;
         try
         {
-            string modelDirectory = TrafficObjectDataRootResolver.GetSharedTrafficModelDirectory();
+            string modelDirectory = Path.Combine(TrafficObjectDataRootResolver.GetLocalDataRoot(), "Traffic", _objectId, "Models");
             Directory.CreateDirectory(modelDirectory);
-            string destination = Path.Combine(modelDirectory, ModelFileName);
-            if (File.Exists(destination))
-            {
-                try { VerifySha256(destination); }
-                catch { File.Delete(destination); }
-            }
+            string destination = Path.Combine(modelDirectory, "object_detection_yolox_2022nov.onnx");
             if (!File.Exists(destination))
             {
                 string temporary = destination + ".download";

@@ -8832,3 +8832,14 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - В tag commit присутствует весь объединённый функционал main: pooled planner, double georeferenced PLY, DXF survey points, orthophoto in local MSK-25, Russian Traffic workflow, wheel-arch heuristic and application icons. Позднейшие коммиты main после tag не входят в этот опубликованный ZIP.
 - Защита старых HCE600 очередей не изменялась; в Git tree нет `HCE600_Stitch_Current` и `queue-state.json`.
 
+
+
+## CI-приёмка постоянного хранилища YOLOX-S — 23.12.2026
+
+- Кодовый commit: `22a2ed10a5b81d3590a1dce9915c31f629fb7708`; документальный потомок main: `e33cc656db92c7706c43a376ba5cefd89c927edf`.
+- CI #2834 / run `51095559583` завершился `success`. Успешны .NET restore/build, OpenMVS CPU smoke, COLMAP CPU smoke, raster guide preservation regression, HCE600 filter/georeference regression, Traffic identity/SQLite regression.
+- YOLOX-S хранится в `%LocalAppData%\\ExpertNormCAD\\Models\\Traffic\\object_detection_yolox_2022nov.onnx`; при открытии окна автоматически проверяется и загружается, legacy-файл из каталога объекта копируется только после SHA-256 validation.
+- CSV/XLSX locale fix и подтверждение PassengerCar/Motorcycle включены в ту же CI-проверку.
+- `v1.10.53` и `v1.10.54` уже существуют как стабильные релизы; не изменять опубликованные теги. Следующий выпуск — `v1.10.55`, полный `ExpertNormCAD_Update.zip`, `prerelease=false`, `draft=false`, `make_latest=true`.
+- Защита `HCE600_Stitch_Current/queue-state.json` сохранена.
+

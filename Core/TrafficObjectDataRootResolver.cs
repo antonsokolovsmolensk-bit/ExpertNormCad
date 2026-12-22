@@ -19,20 +19,6 @@ public static class TrafficObjectDataRootResolver
         return Path.GetFullPath(Path.Combine(local, "ExpertNormCAD"));
     }
 
-    /// <summary>Shared per-user YOLOX model storage, outside the replaceable application directory.</summary>
-    public static string GetSharedTrafficModelDirectory() =>
-        GetSharedTrafficModelDirectory(GetLocalDataRoot());
-
-    public static string GetSharedTrafficModelDirectory(string expertNormCadDataRoot)
-    {
-        if (string.IsNullOrWhiteSpace(expertNormCadDataRoot))
-            throw new ArgumentException("A non-empty ExpertNormCAD data root is required.", nameof(expertNormCadDataRoot));
-        return Path.GetFullPath(Path.Combine(expertNormCadDataRoot, "Models", "Traffic"));
-    }
-
-    public static string GetSharedTrafficModelPath() =>
-        Path.Combine(GetSharedTrafficModelDirectory(), "object_detection_yolox_2022nov.onnx");
-
     public static string GetObjectWorkspaceRoot(string objectId)
     {
         ValidateObjectId(objectId);
