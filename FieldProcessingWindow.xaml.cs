@@ -1344,7 +1344,8 @@ namespace ExpertNormCAD
                     blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
                     () => _hce600StopAfterCurrentBlock, resumeOnly: resumePooled,
                     pooledMode: pooledMode, pooledOptions: pooledOptions,
-                    denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel), CancellationToken.None);
+                    denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
+                    useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching), CancellationToken.None);
                 TxtInventory.Text = report;
                 AppendGroundPointDiscovery(fullRoot);
                 bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);
