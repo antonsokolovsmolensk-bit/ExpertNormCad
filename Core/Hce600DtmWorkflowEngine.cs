@@ -219,7 +219,10 @@ public static class Hce600DtmWorkflowEngine
                 residuals.Add(residual);
                 checkDetails.Add(new { pointId = check.Id, easting = check.Easting, northing = check.Northing,
                     measuredH = check.GroundElevation, dtmH, verticalResidualMeters = residual,
-                    reportedHrmsMeters = check.HrmsMeters, reportedVrmsMeters = check.VrmsMeters, status = "USED_FOR_INDEPENDENT_VALIDATION" });
+                    reportedHrmsMeters = check.QualityMetricsAvailable ? check.HrmsMeters : (double?)null,
+                    reportedVrmsMeters = check.QualityMetricsAvailable ? check.VrmsMeters : (double?)null,
+                    reportedQualityMetricsAvailable = check.QualityMetricsAvailable,
+                    status = "USED_FOR_INDEPENDENT_VALIDATION" });
             }
             double bias = residuals.Count > 0 ? residuals.Average() : double.NaN;
             double vrms = residuals.Count > 0 ? Math.Sqrt(residuals.Average(v => v * v)) : double.NaN;
@@ -304,11 +307,12 @@ public static class Hce600DtmWorkflowEngine
         {
             if (string.IsNullOrWhiteSpace(p.Id) || !double.IsFinite(p.Easting) ||
                 !double.IsFinite(p.Northing) || !double.IsFinite(p.GroundElevation) ||
-                !double.IsFinite(p.HrmsMeters) || !double.IsFinite(p.VrmsMeters) ||
-                p.HrmsMeters < 0 || p.VrmsMeters < 0 || p.PoleHeightCorrectionApplied ||
+                (p.QualityMetricsAvailable && (!double.IsFinite(p.HrmsMeters) || !double.IsFinite(p.VrmsMeters) ||
+                    p.HrmsMeters < 0 || p.VrmsMeters < 0)) || p.PoleHeightCorrectionApplied ||
                 !p.HeightIsGroundElevation)
                 throw new InvalidDataException($"Пикет {p.Id}: некорректные E/N/H/точность или обнаружена повторная поправка на высоту вехи.");
-            if (requireGround && (!(p.HrmsMeters < 0.08) || !(p.VrmsMeters < 0.10)))
+            if (requireGround && p.QualityMetricsAvailable &&
+                (!(p.HrmsMeters < 0.08) || !(p.VrmsMeters < 0.10)))
                 throw new InvalidDataException($"Ground-пикет {p.Id} не проходит строгие HRMS < 8 см и VRMS < 10 см.");
         }
     }
