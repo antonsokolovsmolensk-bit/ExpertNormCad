@@ -610,3 +610,6 @@ SHA-256 ZIP:
 
 - Исправлен первоначальный default: OpenMVS 2.4.0 без явного параметра использует Level 1, поэтому настройка и UI теперь стартуют с Level 1 для сохранения legacy поведения. Level 0 выбирается вручную и требует оценки RAM/качества.
 - Help-based runtime CI gate удалён после трёх неинформативных запусков: Windows binary не отдаёт help текст через stdout/stderr. Опция подтверждается upstream документацией/issue tracker, а regression проверяет сформированные CLI аргументы. Реальный smoke на контрольной сцене остаётся обязательным до приёмки.
+
+
+- Run `51102354287`: OpenMVS/COLMAP runtime smoke tests passed; compile found CS0103 in global dense helper because the new resolution-level value was not threaded into that helper. Fixed by extending helper signature and call site; rerun required.
