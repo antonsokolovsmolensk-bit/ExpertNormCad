@@ -8622,3 +8622,11 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - CI #2760 passed on commit `b159667d0b39d9a657c531036bd3f4a2ce48d344` for the first namespace bridge layer. The expanded sidecar/georeference regression is in the current integration branch and must pass a new CI run before it is treated as validated.
 - **Not yet enabled in production execution:** `Hce600BlockStitchEngine.RunAsync` still uses the established per-ImageTask scheduler. Pooled planning, namespace staging, calibration compatibility partitioning, pooled manifest resume, and pooled block execution are not yet wired into that engine. Existing `queue-state.json` projects remain protected from automatic replanning. Do not select pooled mode for production until the end-to-end executor and its resume/georeference regressions pass.
 
+## Pooled HCE600 intake, calibration and resume foundation — 2026-12-22
+
+- `Hce600PooledFrameIntake` builds pooled frames from discovered ImageTask inventories, requiring explicit BaseId and CoordinateShiftId and finite local E/N/H/Yaw for every included frame. It reads each task's own `posFile_NE.txt`; missing controls abort pooled planning instead of silently dropping frames.
+- Pooled coordinate contexts now include a stable camera-calibration fingerprint. Verified identical `camera.txt` parameters may share a pool; different intrinsics split the pool; missing/invalid calibration is isolated by task identity rather than assumed compatible.
+- `Hce600PooledManifestStore` now validates manifest schema, exactly-once primary ownership, block/state keys, and supports atomic per-block status updates with deterministic block fingerprints.
+- Regressions cover compatible vs incompatible camera calibration, strict intake, legacy queue protection, and atomic pooled resume-state updates.
+- The production `Hce600BlockStitchEngine.RunAsync` still remains on per-ImageTask execution. The pooled intake/namespace/manifest services are foundations; pooled COLMAP/OpenMVS execution and end-to-end resume wiring are not yet enabled.
+

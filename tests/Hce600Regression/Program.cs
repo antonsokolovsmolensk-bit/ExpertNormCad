@@ -64,6 +64,7 @@ try
     TestHce600ResumeQueueStore(root);
     TestHce600PooledPlanner(root);
     TestHce600PooledFrameNamespace(root);
+    TestHce600PooledFrameIntake(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -93,12 +94,28 @@ static void TestHce600PooledPlanner(string root)
     Require(plan.Blocks.Where(b=>!b.IsBridge&&!b.Key.EndsWith("block_0001",StringComparison.Ordinal)&&b.Primary.Count+b.Context.Count>=450).All(b=>b.Context.Count/(double)(b.Primary.Count+b.Context.Count)>=.20&&b.Context.Count/(double)(b.Primary.Count+b.Context.Count)<=.30),"Full pooled windows must keep context overlap between 20 and 30 percent.");
     Require(plan.Blocks.Where(b=>!b.IsBridge).SelectMany(b=>b.Primary).GroupBy(x=>x,StringComparer.OrdinalIgnoreCase).All(g=>g.Count()==1),"Primary ownership must be unique.");
     Require(Hce600PooledBlockPlanner.FrameKey(frames[0])!=Hce600PooledBlockPlanner.FrameKey(frames[490]),"Same basename from different tasks must have distinct keys.");
+    var calibrationSplit = Hce600PooledBlockPlanner.Build(new[]
+    {
+        frames[0] with { CalibrationFingerprint = "CAMERA-A" },
+        frames[490] with { CalibrationFingerprint = "CAMERA-B" }
+    });
+    Require(calibrationSplit.Blocks.Count == 2 &&
+        calibrationSplit.Blocks.Select(x => x.CoordinateContext).Distinct(StringComparer.Ordinal).Count() == 2,
+        "Pooled planning must not mix frames with incompatible camera calibration fingerprints.");
     string output=Path.Combine(root,"pooled-manifest-guard");Directory.CreateDirectory(Path.Combine(output,"_PROCESS_QUEUE"));
     string legacy=Hce600ResumeQueueStore.GetDefaultPath(output);File.WriteAllText(legacy,"{}");
     bool blocked=false;try{Hce600PooledManifestStore.ValidateNewPlanAllowed(legacy,Hce600PooledManifestStore.GetPath(output));}catch(InvalidOperationException){blocked=true;}
     Require(blocked,"Existing legacy queue-state.json must block pooled replanning.");
     File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan);
     Require(File.Exists(Hce600PooledManifestStore.GetPath(output)),"New pooled project must persist separate v2 manifest.");
+    var snapshot = Hce600PooledManifestStore.Load(output);
+    Require(snapshot.Blocks.Count == plan.Blocks.Count &&
+        snapshot.States.Values.All(x => x.Status == "PENDING" && x.Fingerprint.Length == 64),
+        "Pooled manifest must persist every block with a deterministic fingerprint and initial state.");
+    string firstPooledKey = plan.Blocks[0].Key;
+    var updated = Hce600PooledManifestStore.UpdateBlockState(output, firstPooledKey, "RUNNING");
+    Require(updated.States[firstPooledKey].Status == "RUNNING",
+        "Pooled block resume state must update atomically without changing the block definition.");
 }
 
 static void TestHce600PooledFrameNamespace(string root)
@@ -174,6 +191,45 @@ static void TestHce600PooledFrameNamespace(string root)
     Require(!georefMatch.Success && georefMatch.MatchedCameraControls == 2 &&
         georefMatch.Message.Contains("минимум 6", StringComparison.OrdinalIgnoreCase),
         "COLMAP images.txt must resolve duplicate source basenames through exact staged names and task-specific E/N/H.");
+}
+
+static void TestHce600PooledFrameIntake(string root)
+{
+    string taskA = Path.Combine(root, "pooled-intake-a");
+    string taskB = Path.Combine(root, "pooled-intake-b");
+    Directory.CreateDirectory(taskA);
+    Directory.CreateDirectory(taskB);
+    string imageA = Path.Combine(taskA, "a.jpg");
+    string imageB = Path.Combine(taskB, "b.jpg");
+    File.WriteAllBytes(imageA, new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(imageB, new byte[] { 4, 5, 6 });
+    File.WriteAllText(Path.Combine(taskA, "posFile_NE.txt"),
+        "ImgName,Northing,Easting,Elevation,Yaw\na.jpg,200,100,10,5\n");
+    File.WriteAllText(Path.Combine(taskB, "posFile_NE.txt"),
+        "ImgName,Northing,Easting,Elevation,Yaw\nb.jpg,201,101,10.2,5.2\n");
+    const string calibration = "width=640\nheight=480\nfx=500\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n";
+    File.WriteAllText(Path.Combine(taskA, "camera.txt"), calibration);
+    File.WriteAllText(Path.Combine(taskB, "camera.txt"), calibration);
+
+    var tasks = new[]
+    {
+        new Hce600PooledFrameIntake.TaskInput("TaskA", taskA, new[] { imageA }, "BASE", "SHIFT"),
+        new Hce600PooledFrameIntake.TaskInput("TaskB", taskB, new[] { imageB }, "BASE", "SHIFT")
+    };
+    var pooled = Hce600PooledFrameIntake.Build(tasks);
+    Require(pooled.Frames.Count == 2 && pooled.LocalControls.Matched == 2,
+        "Pooled intake must resolve each task's local E/N/H/Yaw before planning.");
+    Require(pooled.Plan.Blocks.Count == 1 &&
+        pooled.Plan.Blocks[0].Primary.Count == 2 &&
+        pooled.Plan.Blocks[0].CoordinateContext.Contains("BASE|SHIFT", StringComparison.Ordinal),
+        "Compatible ImageTask coordinate contexts and identical camera calibration may share a pooled block.");
+
+    File.WriteAllText(Path.Combine(taskB, "camera.txt"),
+        calibration.Replace("fx=500", "fx=501", StringComparison.Ordinal));
+    var split = Hce600PooledFrameIntake.Build(tasks);
+    Require(split.Plan.Blocks.Count == 2 &&
+        split.Plan.Blocks.Select(x => x.CoordinateContext).Distinct(StringComparer.Ordinal).Count() == 2,
+        "A camera calibration mismatch must split pooled coordinate contexts before block planning.");
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
@@ -689,10 +745,10 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         candidatePairsFile = "pairs.txt",
         verifiedEdgesFile = edgesPath, componentsFile = componentsPath
     }));
-    File.WriteAllText(Path.Combine(graph, "pairs.txt"), "legacy candidate pairs\\n");
-    File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\\n");
-    File.WriteAllText(componentsPath, "Task,Component\\n");
-    File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\\n");
+    File.WriteAllText(Path.Combine(graph, "pairs.txt"), "legacy candidate pairs\n");
+    File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\n");
+    File.WriteAllText(componentsPath, "Task,Component\n");
+    File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\n");
     long beforeLength = new FileInfo(commonDb).Length;
     DateTime beforeWriteUtc = File.GetLastWriteTimeUtc(commonDb);
     var inspectionProgress = new List<string>();
@@ -776,7 +832,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(outputDirectory);
         string ply = Path.Combine(outputDirectory, "scene_dense.ply");
-        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\ncomment synthetic regression fixture padded beyond readiness threshold\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n");
+        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\ncomment synthetic regression fixture padded beyond readiness threshold\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\n");
         return new ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.Result(
             true, "fake CPU dense pass", Path.Combine(outputDirectory, "scene.mvs"), ply,
             1, false, Path.Combine(outputDirectory, "logs"), "test adapter");
@@ -810,7 +866,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         "Selected-block workspace must contain only the selected block's copied images.");
     string protectedPly = Path.Combine(incompleteWorkspace, "openmvs", "scene_dense.ply");
     Directory.CreateDirectory(Path.GetDirectoryName(protectedPly)!);
-    File.WriteAllText(protectedPly, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n" + new string(' ', 160));
+    File.WriteAllText(protectedPly, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\n" + new string(' ', 160));
     bool completedWorkspaceProtected = false;
     try
     {
@@ -1881,6 +1937,24 @@ static void TestHce600CameraCalibration(string root)
     Require(basic.IsUsable && basic.ColmapCameraModel == "OPENCV" &&
             basic.ToColmapParameters().Split(',').Length == 8,
         "Basic OPENCV calibration must remain compatible.");
+
+    string fingerprintA = Hce600CameraCalibration.GetCompatibilityFingerprint(path, "task-A");
+    string fingerprintSame = Hce600CameraCalibration.GetCompatibilityFingerprint(path, "task-B");
+    Require(fingerprintA == fingerprintSame,
+        "Identical verified camera calibration must be compatible across ImageTask directories.");
+    File.WriteAllText(path,
+        "width=640\nheight=480\nfx=501\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n",
+        new System.Text.UTF8Encoding(false));
+    string fingerprintChanged = Hce600CameraCalibration.GetCompatibilityFingerprint(path, "task-A");
+    Require(fingerprintA != fingerprintChanged,
+        "A changed camera intrinsic must create a different pooled calibration context.");
+    string missingFingerprintA = Hce600CameraCalibration.GetCompatibilityFingerprint(Path.Combine(root, "missing-camera-A.txt"), "task-A");
+    string missingFingerprintB = Hce600CameraCalibration.GetCompatibilityFingerprint(Path.Combine(root, "missing-camera-B.txt"), "task-B");
+    Require(missingFingerprintA != missingFingerprintB,
+        "Missing camera calibration must isolate tasks instead of assuming compatibility.");
+    File.WriteAllText(path,
+        "width=640\nheight=480\nfx=500\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n",
+        new System.Text.UTF8Encoding(false));
 
     string databasePath = Path.Combine(root, "camera-calibration-match.db");
     byte[] parameterBlob;

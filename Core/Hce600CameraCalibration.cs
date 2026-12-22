@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace ExpertNormCAD.Core;
 
@@ -19,6 +21,32 @@ public sealed record Hce600CameraCalibration(
 {
     public const string AlgorithmVersion = "hce600-camera-intrinsics-full-opencv-v2";
     public string ColmapCameraModel => UseFullOpenCv ? "FULL_OPENCV" : "OPENCV";
+
+    /// <summary>
+    /// Stable compatibility identity for pooled camera grouping. Valid calibrations
+    /// share a fingerprint only when every COLMAP camera parameter matches. Invalid
+    /// or missing calibration is isolated by task identity rather than guessed compatible.
+    /// </summary>
+    public static string GetCompatibilityFingerprint(string cameraPath, string isolationKey)
+    {
+        Hce600CameraCalibration calibration = Read(cameraPath);
+        string payload;
+        if (calibration.IsUsable)
+        {
+            payload = string.Join("|", AlgorithmVersion, calibration.ColmapCameraModel,
+                calibration.Width.ToString(CultureInfo.InvariantCulture),
+                calibration.Height.ToString(CultureInfo.InvariantCulture),
+                calibration.ToColmapParameters());
+        }
+        else
+        {
+            string sourceHash = File.Exists(cameraPath)
+                ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cameraPath)))
+                : "MISSING";
+            payload = "UNVERIFIED|" + (isolationKey ?? string.Empty) + "|" + sourceHash;
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+    }
 
     public string ToColmapParameters()
     {

@@ -11,7 +11,7 @@ namespace ExpertNormCAD.Core;
 public static class Hce600PooledBlockPlanner
 {
     public const int ManifestSchemaVersion = 2;
-    public sealed record Frame(string TaskName,string RelativePath,string FullPath,string BaseId,string CoordinateShiftId,double? E,double? N,double? H,double? Yaw);
+    public sealed record Frame(string TaskName,string RelativePath,string FullPath,string BaseId,string CoordinateShiftId,double? E,double? N,double? H,double? Yaw,string CalibrationFingerprint="");
     public sealed record Options(int TargetBlockSize=475,double OverlapFraction=.25,double HeightLayerMeters=3,double SpatialCellMeters=60,double YawSectorDegrees=45,double BridgeRadiusMeters=35,double BridgeYawToleranceDegrees=65);
     public sealed record Block(string Key,string CoordinateContext,int HeightLayer,int YawSector,int CellE,int CellN,IReadOnlyList<string> Primary,IReadOnlyList<string> Context,bool IsBridge);
     public sealed record Plan(IReadOnlyList<Block> Blocks,IReadOnlyDictionary<string,string> PrimaryOwners,IReadOnlyList<string> Warnings);
@@ -33,7 +33,7 @@ public static class Hce600PooledBlockPlanner
         if(all.Select(x=>x.K).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=all.Count) throw new InvalidDataException("Duplicate namespaced frame key.");
         if(all.Any(x=>!File.Exists(x.F.FullPath))) throw new FileNotFoundException("Pooled frame is missing.");
         var blocks=new List<Block>(); var owners=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase); var warnings=new List<string>();
-        var contexts=all.GroupBy(x=>(x.F.BaseId??"").Trim()+"|"+(x.F.CoordinateShiftId??"").Trim()).OrderBy(x=>x.Key,StringComparer.Ordinal);
+        var contexts=all.GroupBy(x=>(x.F.BaseId??"").Trim()+"|"+(x.F.CoordinateShiftId??"").Trim()+"|CAL:"+((x.F.CalibrationFingerprint??"").Trim())).OrderBy(x=>x.Key,StringComparer.Ordinal);
         foreach(var cg in contexts)
         {
             var located=cg.Where(x=>Valid(x.F)).ToList();
@@ -101,18 +101,103 @@ public static class Hce600PooledBlockPlanner
 
 public static class Hce600PooledManifestStore
 {
-    private sealed record Manifest(int SchemaVersion,string Planner,DateTime CreatedUtc,IReadOnlyList<Hce600PooledBlockPlanner.Block> Blocks,IReadOnlyDictionary<string,string> PrimaryOwners);
+    public sealed record BlockState(string Status, string Fingerprint, string Error, DateTime UpdatedUtc);
+    public sealed record Snapshot(
+        int SchemaVersion,
+        string Planner,
+        DateTime CreatedUtc,
+        IReadOnlyList<Hce600PooledBlockPlanner.Block> Blocks,
+        IReadOnlyDictionary<string, string> PrimaryOwners,
+        IReadOnlyDictionary<string, BlockState> States);
+
+    private sealed record ManifestFile(
+        int SchemaVersion,
+        string Planner,
+        DateTime CreatedUtc,
+        IReadOnlyList<Hce600PooledBlockPlanner.Block> Blocks,
+        IReadOnlyDictionary<string, string> PrimaryOwners,
+        IReadOnlyDictionary<string, BlockState> States);
+
     public static string GetPath(string root)=>Path.Combine(root,"_PROCESS_QUEUE","pooled-queue-state.v2.json");
+
     public static void ValidateNewPlanAllowed(string legacyPath,string pooledPath)
     {
         if(File.Exists(legacyPath)) throw new InvalidOperationException("Legacy queue-state.json exists; pooled replanning is prohibited.");
         if(File.Exists(pooledPath)) throw new InvalidOperationException("Pooled manifest exists; use pooled resume.");
     }
+
     public static void SaveNew(string root,Hce600PooledBlockPlanner.Plan plan)
     {
-        string legacy=Hce600ResumeQueueStore.GetDefaultPath(root),path=GetPath(root);ValidateNewPlanAllowed(legacy,path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);string tmp=path+".tmp";
-        File.WriteAllText(tmp,JsonSerializer.Serialize(new Manifest(Hce600PooledBlockPlanner.ManifestSchemaVersion,"HCE600_POOLED_V2",DateTime.UtcNow,plan.Blocks,plan.PrimaryOwners),new JsonSerializerOptions{WriteIndented=true}));
-        File.Move(tmp,path);
+        ArgumentNullException.ThrowIfNull(plan);
+        string legacy=Hce600ResumeQueueStore.GetDefaultPath(root),path=GetPath(root);
+        ValidateNewPlanAllowed(legacy,path);
+        var states=plan.Blocks.ToDictionary(x=>x.Key,
+            x=>new BlockState("PENDING",ComputeBlockFingerprint(x),"",DateTime.UtcNow),
+            StringComparer.Ordinal);
+        var manifest=new ManifestFile(Hce600PooledBlockPlanner.ManifestSchemaVersion,
+            "HCE600_POOLED_V2",DateTime.UtcNow,plan.Blocks,plan.PrimaryOwners,states);
+        WriteAtomic(path,manifest);
+    }
+
+    public static Snapshot Load(string root)
+    {
+        string path=GetPath(root);
+        if(!File.Exists(path)) throw new FileNotFoundException("Pooled queue manifest not found.",path);
+        ManifestFile? manifest=JsonSerializer.Deserialize<ManifestFile>(File.ReadAllText(path));
+        if(manifest is null || manifest.SchemaVersion!=Hce600PooledBlockPlanner.ManifestSchemaVersion ||
+            !string.Equals(manifest.Planner,"HCE600_POOLED_V2",StringComparison.Ordinal))
+            throw new InvalidDataException("Unsupported or corrupt pooled queue manifest.");
+        var blockKeys=manifest.Blocks.Select(x=>x.Key).ToHashSet(StringComparer.Ordinal);
+        if(blockKeys.Count!=manifest.Blocks.Count ||
+            manifest.States.Count!=manifest.Blocks.Count ||
+            manifest.States.Keys.Any(x=>!blockKeys.Contains(x)))
+            throw new InvalidDataException("Pooled manifest block/state keys are incomplete or duplicated.");
+        foreach(var owner in manifest.PrimaryOwners)
+        {
+            if(!blockKeys.Contains(owner.Value) ||
+                !manifest.Blocks.Any(b=>string.Equals(b.Key,owner.Value,StringComparison.Ordinal) &&
+                    b.Primary.Contains(owner.Key,StringComparer.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Pooled primary-owner index does not match block membership: "+owner.Key);
+        }
+        var actualPrimary=manifest.Blocks.SelectMany(b=>b.Primary).ToList();
+        if(actualPrimary.Count!=manifest.PrimaryOwners.Count ||
+            actualPrimary.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=actualPrimary.Count)
+            throw new InvalidDataException("Pooled manifest primary ownership is not exactly-once.");
+        return new Snapshot(manifest.SchemaVersion,manifest.Planner,manifest.CreatedUtc,
+            manifest.Blocks,manifest.PrimaryOwners,manifest.States);
+    }
+
+    public static Snapshot UpdateBlockState(string root,string blockKey,string status,string error="")
+    {
+        if(string.IsNullOrWhiteSpace(blockKey)||string.IsNullOrWhiteSpace(status))
+            throw new ArgumentException("Pooled block key and status are required.");
+        Snapshot snapshot=Load(root);
+        if(!snapshot.States.ContainsKey(blockKey))
+            throw new KeyNotFoundException("Pooled block key is not present in the manifest: "+blockKey);
+        var states=snapshot.States.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);
+        states[blockKey]=new BlockState(status,snapshot.States[blockKey].Fingerprint,error??string.Empty,DateTime.UtcNow);
+        var manifest=new ManifestFile(snapshot.SchemaVersion,snapshot.Planner,snapshot.CreatedUtc,
+            snapshot.Blocks,snapshot.PrimaryOwners,states);
+        WriteAtomic(GetPath(root),manifest);
+        return Load(root);
+    }
+
+    public static string ComputeBlockFingerprint(Hce600PooledBlockPlanner.Block block)
+    {
+        string payload=string.Join("\n",new[]{block.Key,block.CoordinateContext,
+            block.HeightLayer.ToString(CultureInfo.InvariantCulture),
+            block.YawSector.ToString(CultureInfo.InvariantCulture),
+            block.CellE.ToString(CultureInfo.InvariantCulture),
+            block.CellN.ToString(CultureInfo.InvariantCulture),
+            string.Join("|",block.Primary),string.Join("|",block.Context)});
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+    }
+
+    private static void WriteAtomic(string path,ManifestFile manifest)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string tmp=path+".tmp";
+        File.WriteAllText(tmp,JsonSerializer.Serialize(manifest,new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
+        File.Move(tmp,path,overwrite:true);
     }
 }
