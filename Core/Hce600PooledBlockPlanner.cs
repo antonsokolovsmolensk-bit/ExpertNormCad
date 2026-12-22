@@ -38,26 +38,30 @@ public static class Hce600PooledBlockPlanner
         {
             var located=cg.Where(x=>Valid(x.F)).ToList();
             int missing=cg.Count()-located.Count;
-            if(missing>0) warnings.Add($"Context {cg.Key}: {missing} frames lack finite E/N/H/Yaw and were not spatially scheduled.");
+            if(missing>0) throw new InvalidDataException($"Context {cg.Key}: {missing} frames lack finite E/N/H/Yaw; pooled planning aborted to avoid silently dropping source frames.");
             var partitions=located.GroupBy(x=>(L:(int)Math.Floor(x.F.H!.Value/o.HeightLayerMeters),Y:(int)Math.Floor(Norm(x.F.Yaw!.Value)/o.YawSectorDegrees),E:(int)Math.Floor(x.F.E!.Value/o.SpatialCellMeters),N:(int)Math.Floor(x.F.N!.Value/o.SpatialCellMeters)))
                 .OrderBy(g=>g.Key.L).ThenBy(g=>g.Key.Y).ThenBy(g=>g.Key.E).ThenBy(g=>g.Key.N).ToList();
             foreach(var pg in partitions)
             {
                 var ordered=pg.OrderBy(x=>x.F.E).ThenBy(x=>x.F.N).ThenBy(x=>x.K,StringComparer.Ordinal).ToList();
-                int count=(int)Math.Ceiling(ordered.Count/(double)o.TargetBlockSize);
-                int baseSize=ordered.Count/count,extra=ordered.Count%count,offset=0;
-                for(int b=0;b<count;b++)
+                int overlap=(int)Math.Round(o.TargetBlockSize*o.OverlapFraction);
+                int step=o.TargetBlockSize-overlap;
+                for(int windowStart=0,blockIndex=0;windowStart<ordered.Count;windowStart+=step,blockIndex++)
                 {
-                    int take=baseSize+(b<extra?1:0);
-                    var primary=ordered.Skip(offset).Take(take).ToList();
-                    string key=$"POOL/{Hash(cg.Key)}/L{pg.Key.L}/Y{pg.Key.Y}/E{pg.Key.E}/N{pg.Key.N}/block_{b+1:D4}";
-                    int overlap=(int)Math.Round(o.TargetBlockSize*o.OverlapFraction);
-                    var context=new List<string>();
-                    if(offset>0) context.AddRange(ordered.Skip(Math.Max(0,offset-overlap)).Take(Math.Min(overlap,offset)).Select(x=>x.K));
-                    if(offset+take<ordered.Count) context.AddRange(ordered.Skip(offset+take).Take(Math.Min(overlap,ordered.Count-offset-take)).Select(x=>x.K));
-                    blocks.Add(new Block(key,cg.Key,pg.Key.L,pg.Key.Y,pg.Key.E,pg.Key.N,primary.Select(x=>x.K).ToArray(),context.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),false));
+                    int windowCount=Math.Min(o.TargetBlockSize,ordered.Count-windowStart);
+                    int contextCount=blockIndex==0?Math.Min(overlap,Math.Max(0,windowCount-step)):Math.Min(overlap,windowCount);
+                    int primaryStart=blockIndex==0?windowStart:windowStart+contextCount;
+                    int primaryEnd=windowStart+windowCount;
+                    var context=blockIndex==0
+                        ? ordered.Skip(primaryEnd-contextCount).Take(contextCount).Select(x=>x.K).ToArray()
+                        : ordered.Skip(windowStart).Take(contextCount).Select(x=>x.K).ToArray();
+                    var primary=ordered.Skip(primaryStart).Take(Math.Max(0,primaryEnd-primaryStart)).ToList();
+                    string key=$"POOL/{Hash(cg.Key)}/L{pg.Key.L}/Y{pg.Key.Y}/E{pg.Key.E}/N{pg.Key.N}/block_{blockIndex+1:D4}";
+                    if(primary.Count+context.Length>o.TargetBlockSize)
+                        throw new InvalidDataException("Pooled block including context exceeds configured hard limit.");
+                    blocks.Add(new Block(key,cg.Key,pg.Key.L,pg.Key.Y,pg.Key.E,pg.Key.N,primary.Select(x=>x.K).ToArray(),context,false));
                     foreach(var x in primary) if(!owners.TryAdd(x.K,key)) throw new InvalidDataException("Frame has multiple primary owners: "+x.K);
-                    offset+=take;
+                    if(windowStart+windowCount>=ordered.Count) break;
                 }
             }
         }
@@ -77,7 +81,7 @@ public static class Hce600PooledBlockPlanner
             }
             if(bridge.Count>0) blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{Hash(lower.Key + "|" + upper.Key)}",lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,Array.Empty<string>(),bridge.ToArray(),true));
         }
-        if(owners.Count!=locatedTotal(all)) warnings.Add($"Primary owner missing for {locatedTotal(all)-owners.Count} spatially unlocated frames.");
+        if(owners.Count!=all.Count) throw new InvalidDataException($"Primary ownership incomplete: {all.Count-owners.Count} source frames have no owner.");
         return new Plan(blocks,owners,warnings);
     }
     private static bool Valid(Frame f)=>f.E.HasValue&&f.N.HasValue&&f.H.HasValue&&f.Yaw.HasValue&&double.IsFinite(f.E.Value)&&double.IsFinite(f.N.Value)&&double.IsFinite(f.H.Value)&&double.IsFinite(f.Yaw.Value);

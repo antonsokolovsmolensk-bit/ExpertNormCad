@@ -83,12 +83,13 @@ static void TestHce600PooledPlanner(string root)
         string task=i<490?"Задача07":"Задача08";
         string full=Path.Combine(dir,task+"_"+i.ToString("D4",CultureInfo.InvariantCulture)+".jpg");
         File.WriteAllBytes(full,new byte[]{1,2,3});
-        frames.Add(new Hce600PooledBlockPlanner.Frame(task,"0001.jpg",full,"BASE-A","SHIFT-A",1000+(i%490)*.05,2000+(i%490)*.03,10,5));
+        frames.Add(new Hce600PooledBlockPlanner.Frame(task,"frames/"+(i%490).ToString("D4",CultureInfo.InvariantCulture)+"/0001.jpg",full,"BASE-A","SHIFT-A",1000+(i%490)*.05,2000+(i%490)*.03,10,5));
     }
     var plan=Hce600PooledBlockPlanner.Build(frames);
     Require(plan.PrimaryOwners.Count==980,"Every located source frame must have exactly one primary owner.");
     Require(plan.PrimaryOwners.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==980,"Namespaced keys must distinguish duplicate basenames.");
-    Require(plan.Blocks.Where(b=>!b.IsBridge).All(b=>b.Primary.Count<=500),"Pooled block must not exceed 500 primary frames.");
+    Require(plan.Blocks.Where(b=>!b.IsBridge).All(b=>b.Primary.Count+b.Context.Count<=500),"Pooled block including context must not exceed 500 total frames.");
+    Require(plan.Blocks.Where(b=>!b.IsBridge&&b.Primary.Count+b.Context.Count>=450).All(b=>b.Context.Count/(double)(b.Primary.Count+b.Context.Count)>=.20&&b.Context.Count/(double)(b.Primary.Count+b.Context.Count)<=.30),"Full pooled windows must keep context overlap between 20 and 30 percent.");
     Require(plan.Blocks.Where(b=>!b.IsBridge).SelectMany(b=>b.Primary).GroupBy(x=>x,StringComparer.OrdinalIgnoreCase).All(g=>g.Count()==1),"Primary ownership must be unique.");
     Require(Hce600PooledBlockPlanner.FrameKey(frames[0])!=Hce600PooledBlockPlanner.FrameKey(frames[490]),"Same basename from different tasks must have distinct keys.");
     string output=Path.Combine(root,"pooled-manifest-guard");Directory.CreateDirectory(Path.Combine(output,"_PROCESS_QUEUE"));
