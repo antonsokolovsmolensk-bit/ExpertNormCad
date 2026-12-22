@@ -7,6 +7,7 @@ on:
       - main
       - integration/full-control-build-2026-12
       - pooled/namespaced-georeference
+      - feature/hce600-cpu-amd-speedup
   workflow_dispatch:
 
 permissions:
@@ -75,6 +76,12 @@ jobs:
           foreach ($tool in $toolPaths) {
             $probe = Start-Process -FilePath $tool.FullName -ArgumentList "--help" -WorkingDirectory $tool.DirectoryName -PassThru -Wait -NoNewWindow
             if ($probe.ExitCode -notin @(0, 1)) { throw "$($tool.Name) failed to initialize. ExitCode=$($probe.ExitCode)" }
+          }
+          # The HCE600 UI offers only Level 0 (full) and Level 1 (half-resolution).
+          # Verify the exact pinned OpenMVS CPU binary supports the argument before shipping it.
+          $densifyHelp = (& $densify.FullName --help 2>&1 | Out-String)
+          if ($densifyHelp -notmatch "--resolution-level") {
+            throw "Pinned OpenMVS 2.4.0 DensifyPointCloud does not expose --resolution-level; do not ship the Level 1 UI."
           }
           "OPENMVS_BIN_DIR=$($interface.DirectoryName)" >> $env:GITHUB_ENV
           "OPENMVS_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
