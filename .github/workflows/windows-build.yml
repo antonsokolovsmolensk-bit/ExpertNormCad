@@ -343,15 +343,15 @@ jobs:
           tag_name: control-${{ github.run_id }}
           name: ExpertNormCAD контрольная сборка — ${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
+          prerelease: false
+          make_latest: true
           generate_release_notes: true
           body: |
             Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
             Состав: только ExpertNormCAD и необходимые runtime-компоненты приложения. COLMAP и OpenMVS не включены: приложение использует уже установленные внешние инструменты, указанные в Настройках. ScanMergeCAD, LicenseIssuer и Paddle не включены.
             Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
-            Это prerelease для приёмочной проверки, не стабильный релиз.
+            Постоянный стабильный GitHub Release контрольной сборки с полным ZIP и SHA256.
           files: |
             ExpertNormCAD-Standard-win-x64.zip
             ExpertNormCAD-win-x64-*.zip
