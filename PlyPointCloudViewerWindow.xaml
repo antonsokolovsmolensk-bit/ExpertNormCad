@@ -16,8 +16,19 @@
             <Button Content="Вписать всё" Click="FitView_Click" Padding="12,6" Margin="0,0,8,0"/>
             <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0"/>
             <Button Content="Изометрия" Click="IsoView_Click" Padding="12,6"/>
+            <Button Content="Загрузить пикеты…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0"/>
+            <ComboBox x:Name="CmbPointAccuracy" Width="92" SelectedIndex="1" SelectionChanged="PointAccuracy_SelectionChanged"
+                      VerticalAlignment="Center" Margin="0,0,6,0">
+                <ComboBoxItem Content="HRMS"/><ComboBoxItem Content="VRMS"/>
+            </ComboBox>
+            <CheckBox x:Name="ChkShowGroundPoints" Content="Ground" IsChecked="True" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
+                      VerticalAlignment="Center" Margin="4,0"/>
+            <CheckBox x:Name="ChkShowCheckPoints" Content="Check" IsChecked="True" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
+                      VerticalAlignment="Center" Margin="4,0"/>
+            <CheckBox x:Name="ChkConfirmPointCoordinates" Content="E/N/H совпадают с PLY" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
+                      VerticalAlignment="Center" Margin="8,0,4,0"/>
             <TextBlock x:Name="TxtViewerStatus" DockPanel.Dock="Right" Text="Откройте PLY-файл" Foreground="#93C5FD"
-                       VerticalAlignment="Center" Margin="16,0,0,0"/>
+                       VerticalAlignment="Center" Margin="12,0,0,0"/>
         </DockPanel>
         <Border Grid.Row="1" BorderBrush="#334155" BorderThickness="1" Background="#050A12" CornerRadius="5">
             <skia:SKElement x:Name="CloudCanvas" PaintSurface="CloudCanvas_PaintSurface"
