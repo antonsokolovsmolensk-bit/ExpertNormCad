@@ -36,9 +36,17 @@ namespace ExpertNormCAD
             _projectUpdated = projectUpdated;
             int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
             CmbHce600DenseResolution.SelectedIndex = savedResolution;
+            ChkHce600SpatialSequenceMatching.IsChecked = AppSettingsManager.Current.Hce600UseSpatialSequenceMatching;
             RefreshSpatialProducts();
         }
 
+
+        private void ChkHce600SpatialSequenceMatching_Changed(object sender, RoutedEventArgs e)
+        {
+            if (ChkHce600SpatialSequenceMatching == null) return;
+            AppSettingsManager.Current.Hce600UseSpatialSequenceMatching = ChkHce600SpatialSequenceMatching.IsChecked == true;
+            AppSettingsManager.Save();
+        }
 
         private void CmbHce600DenseResolution_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
