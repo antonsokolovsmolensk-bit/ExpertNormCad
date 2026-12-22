@@ -84,6 +84,15 @@ public sealed class Hce600PooledFrameNamespace
     public bool TryResolveColmapName(string colmapImageName, out Binding binding) =>
         _byColmapName.TryGetValue(Normalize(colmapImageName), out binding!);
 
+    public IReadOnlyList<string> GetStagedImagePaths(string stagingImageRoot)
+    {
+        string root = Path.GetFullPath(stagingImageRoot);
+        return _byFrameKey.Values.OrderBy(x => x.ColmapImageName, StringComparer.Ordinal)
+            .Select(binding => Path.GetFullPath(Path.Combine(root,
+                binding.ColmapImageName.Replace('/', Path.DirectorySeparatorChar))))
+            .ToArray();
+    }
+
     public bool TryResolveFrameKey(string frameKey, out Binding binding) =>
         _byFrameKey.TryGetValue(frameKey, out binding!);
 
