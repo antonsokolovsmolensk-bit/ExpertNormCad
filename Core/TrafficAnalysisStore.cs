@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,6 +12,11 @@ namespace ExpertNormCAD.Core;
 /// Traffic-only SQLite store. Its path is rooted below the selected object's data directory;
 /// this class never discovers, opens, or migrates HCE600 databases.
 /// </summary>
+public sealed record TrafficManualReviewRecord(string TrackerLocalId,
+    TrafficVehicleCategory Category, int? AxleCount, bool Confirmed);
+
+public sealed record TrafficManualReviewResult(int UpdatedTracks, int UpdatedCrossings, int IntervalRows);
+
 public static class TrafficAnalysisStore
 {
     private const int CurrentSchemaVersion = 1;
@@ -162,6 +169,118 @@ public static class TrafficAnalysisStore
         return databasePath;
     }
 
+    /// <summary>
+    /// Persists human corrections and rebuilds interval totals in one SQLite transaction.
+    /// A track is CONFIRMED only when the reviewer explicitly confirms it and supplies axle count.
+    /// </summary>
+    public static TrafficManualReviewResult SaveManualReview(string databasePath, string analysisId,
+        IReadOnlyCollection<TrafficManualReviewRecord> reviews, double durationSeconds, int intervalSeconds = 900)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath))
+            throw new FileNotFoundException("TrafficAnalysis.sqlite was not found.", databasePath);
+        if (string.IsNullOrWhiteSpace(analysisId))
+            throw new ArgumentException("AnalysisId is required.", nameof(analysisId));
+        if (reviews == null || reviews.Count == 0)
+            throw new ArgumentException("At least one manual review record is required.", nameof(reviews));
+        if (!double.IsFinite(durationSeconds) || durationSeconds < 0)
+            throw new ArgumentOutOfRangeException(nameof(durationSeconds));
+        if (intervalSeconds < 1 || intervalSeconds > 86400)
+            throw new ArgumentOutOfRangeException(nameof(intervalSeconds));
+
+        var rows = reviews.GroupBy(x => x.TrackerLocalId, StringComparer.Ordinal)
+            .Select(g => g.Last()).ToArray();
+        foreach (var row in rows)
+        {
+            if (string.IsNullOrWhiteSpace(row.TrackerLocalId))
+                throw new InvalidDataException("Manual review contains an empty TrackId.");
+            if (!Enum.IsDefined(row.Category))
+                throw new InvalidDataException("Manual review contains an unknown traffic category.");
+            if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 12)
+                throw new InvalidDataException($"Axle count for TrackId {row.TrackerLocalId} must be between 2 and 12.");
+        }
+
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadWrite,
+            ForeignKeys = true,
+            Pooling = false
+        };
+        using var connection = new SqliteConnection(builder.ToString());
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+        int updatedTracks = 0, updatedCrossings = 0;
+        foreach (var row in rows)
+        {
+            string category = row.Category.ToString().ToUpperInvariant();
+            string reviewStatus = row.Confirmed && row.AxleCount.HasValue ? "CONFIRMED" : "NEEDS_REVIEW";
+            string trackId = analysisId + "_" + row.TrackerLocalId;
+            updatedTracks += Execute(connection, transaction, """
+                UPDATE traffic_tracks
+                SET vehicle_category=$category, axle_count=$axles, axle_review_status=$review
+                WHERE analysis_id=$analysis AND tracker_local_id=$local;
+                """, ("$category", category),
+                ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
+                ("$review", reviewStatus), ("$analysis", analysisId), ("$local", row.TrackerLocalId));
+            updatedCrossings += Execute(connection, transaction, """
+                UPDATE traffic_crossings
+                SET vehicle_category=$category, axle_count=$axles
+                WHERE analysis_id=$analysis AND track_id=$track;
+                """, ("$category", category),
+                ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
+                ("$analysis", analysisId), ("$track", trackId));
+        }
+        if (updatedTracks != rows.Length || updatedCrossings < rows.Length)
+            throw new InvalidDataException("Manual review did not match every selected track and at least one crossing per track.");
+
+        Execute(connection, transaction, "DELETE FROM traffic_interval_totals WHERE analysis_id=$analysis;",
+            ("$analysis", analysisId));
+        var aggregates = new Dictionary<(int Start, string Direction, string Category), (int Count, double Equivalent)>();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT crossing_seconds,direction,vehicle_category,equivalent_factor
+                FROM traffic_crossings
+                WHERE analysis_id=$analysis AND is_counted=1;
+                """;
+            command.Parameters.AddWithValue("$analysis", analysisId);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                double seconds = reader.GetDouble(0);
+                string direction = reader.GetString(1);
+                string category = reader.GetString(2);
+                double factor = reader.GetDouble(3);
+                int start = (int)(Math.Floor(seconds / intervalSeconds) * intervalSeconds);
+                var key = (start, direction, category);
+                aggregates.TryGetValue(key, out var current);
+                aggregates[key] = (current.Count + 1, current.Equivalent + factor);
+            }
+        }
+
+        int intervalRows = 0;
+        foreach (var pair in aggregates)
+        {
+            int exposure = Math.Max(1, (int)Math.Ceiling(Math.Max(0,
+                Math.Min(intervalSeconds, durationSeconds > pair.Key.Start
+                    ? durationSeconds - pair.Key.Start : intervalSeconds))));
+            Execute(connection, transaction, """
+                INSERT INTO traffic_interval_totals
+                (analysis_id,interval_start_seconds,interval_duration_seconds,direction,vehicle_category,
+                 axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
+                VALUES ($analysis,$start,$duration,$direction,$category,NULL,$count,$equivalent,$vph,$eph);
+                """, ("$analysis", analysisId), ("$start", pair.Key.Start), ("$duration", exposure),
+                ("$direction", pair.Key.Direction), ("$category", pair.Key.Category),
+                ("$count", pair.Value.Count), ("$equivalent", pair.Value.Equivalent),
+                ("$vph", pair.Value.Count * 3600.0 / exposure),
+                ("$eph", pair.Value.Equivalent * 3600.0 / exposure));
+            intervalRows++;
+        }
+        transaction.Commit();
+        return new TrafficManualReviewResult(updatedTracks, updatedCrossings, intervalRows);
+    }
+
     private static void ApplyInitialSchema(SqliteConnection connection)
     {
         string checksum = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(InitialSchemaSql)));
@@ -193,6 +312,17 @@ public static class TrafficAnalysisStore
         command.CommandText = "PRAGMA user_version;";
         object? value = command.ExecuteScalar();
         return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static int Execute(SqliteConnection connection, SqliteTransaction? transaction,
+        string sql, params (string Name, object Value)[] parameters)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var parameter in parameters)
+            command.Parameters.AddWithValue(parameter.Name, parameter.Value ?? DBNull.Value);
+        return command.ExecuteNonQuery();
     }
 
     private static void Execute(SqliteConnection connection, SqliteTransaction? transaction, string sql)

@@ -56,6 +56,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (string.IsNullOrWhiteSpace(objectId))
             throw new ArgumentException("Для анализа трафика требуется стабильный ObjectId объекта.", nameof(objectId));
         _objectId = objectId;
+        if (GridTrafficCrossings.Columns[2] is DataGridComboBoxColumn categoryColumn)
+            categoryColumn.ItemsSource = Enum.GetNames<TrafficVehicleCategory>();
         string db = TrafficObjectDataRootResolver.InitializeTrafficDatabase(objectId);
         TxtTrafficStatus.Text = "Изолированная база объекта: " + db;
     }
@@ -398,69 +400,30 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     {
         try
         {
-            GridTrafficCrossings.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Cell, true);
-            GridTrafficCrossings.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Row, true);
+            GridTrafficCrossings.CommitEdit(DataGridEditingUnit.Cell, true);
+            GridTrafficCrossings.CommitEdit(DataGridEditingUnit.Row, true);
             if (string.IsNullOrWhiteSpace(_analysisId) || string.IsNullOrWhiteSpace(_databasePath))
                 throw new InvalidOperationException("Сначала завершите анализ, чтобы создать запись в базе данных.");
-            foreach (var row in _crossings)
+
+            var reviews = new List<TrafficManualReviewRecord>();
+            foreach (var row in _crossings.GroupBy(x => x.TrackId, StringComparer.Ordinal).Select(g => g.Last()))
             {
                 if (!Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category) ||
                     !Enum.IsDefined(category))
-                    throw new InvalidDataException($"Неизвестная категория «{row.Category}» у TrackId {row.TrackId}. Допустимы: {string.Join(", ", Enum.GetNames<TrafficVehicleCategory>())}.");
+                    throw new InvalidDataException($"Неизвестная категория «{row.Category}» у TrackId {row.TrackId}.");
                 if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 12)
                     throw new InvalidDataException($"Число осей у TrackId {row.TrackId} должно быть от 2 до 12.");
+                row.Category = category.ToString();
+                reviews.Add(new TrafficManualReviewRecord(row.TrackId, category, row.AxleCount, row.ManualReviewed));
+            }
+
+            var saved = TrafficAnalysisStore.SaveManualReview(_databasePath, _analysisId,
+                reviews, _videoDuration, intervalSeconds: 900);
+            foreach (var row in _crossings)
                 row.ReviewStatus = row.ManualReviewed && row.AxleCount.HasValue ? "CONFIRMED" : "NEEDS_REVIEW";
-            }
-
-            var builder = new SqliteConnectionStringBuilder { DataSource = _databasePath, ForeignKeys = true, Pooling = false };
-            using var connection = new SqliteConnection(builder.ToString());
-            connection.Open();
-            using var transaction = connection.BeginTransaction();
-            foreach (var row in _crossings.GroupBy(x => x.TrackId).Select(g => g.Last()))
-            {
-                string dbTrackId = _analysisId + "_" + row.TrackId;
-                Execute(connection, transaction, """
-                    UPDATE traffic_tracks
-                    SET vehicle_category=$category, axle_count=$axles, axle_review_status=$review
-                    WHERE analysis_id=$analysis AND tracker_local_id=$local;
-                    """, ("$category", row.Category.ToUpperInvariant()),
-                    ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
-                    ("$review", row.ReviewStatus), ("$analysis", _analysisId), ("$local", row.TrackId));
-                Execute(connection, transaction, """
-                    UPDATE traffic_crossings
-                    SET vehicle_category=$category, axle_count=$axles
-                    WHERE analysis_id=$analysis AND track_id=$track;
-                    """, ("$category", row.Category.ToUpperInvariant()),
-                    ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
-                    ("$analysis", _analysisId), ("$track", dbTrackId));
-            }
-
-            Execute(connection, transaction, "DELETE FROM traffic_interval_totals WHERE analysis_id=$analysis;",
-                ("$analysis", _analysisId));
-            const int intervalSeconds = 900;
-            foreach (var group in _crossings.GroupBy(x => new
-            {
-                Start = (int)(Math.Floor(x.TimestampSeconds / intervalSeconds) * intervalSeconds),
-                x.Direction, x.Category
-            }))
-            {
-                int count = group.Count();
-                double exposure = Math.Max(1, Math.Min(intervalSeconds, _videoDuration - group.Key.Start));
-                Execute(connection, transaction, """
-                    INSERT INTO traffic_interval_totals
-                    (analysis_id,interval_start_seconds,interval_duration_seconds,direction,vehicle_category,
-                     axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
-                    VALUES ($analysis,$start,$duration,$direction,$category,NULL,$count,$equivalent,$vph,$eph);
-                    """, ("$analysis", _analysisId), ("$start", group.Key.Start),
-                    ("$duration", (int)Math.Ceiling(exposure)), ("$direction", group.Key.Direction),
-                    ("$category", group.Key.Category.ToUpperInvariant()), ("$count", count),
-                    ("$equivalent", count), ("$vph", count * 3600.0 / exposure),
-                    ("$eph", count * 3600.0 / exposure));
-            }
-            transaction.Commit();
             GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
             GridTrafficCrossings.Items.Refresh();
-            TxtTrafficStatus.Text = "Ручная проверка сохранена в TrafficAnalysis.sqlite. Неотмеченные или без числа осей записи остаются NEEDS_REVIEW.";
+            TxtTrafficStatus.Text = $"Ручная проверка сохранена: tracks={saved.UpdatedTracks}, crossings={saved.UpdatedCrossings}, интервальных строк={saved.IntervalRows}. База: TrafficAnalysis.sqlite.";
         }
         catch (Exception ex)
         {

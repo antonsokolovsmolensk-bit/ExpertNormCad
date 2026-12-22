@@ -37,7 +37,7 @@
 
         <DockPanel Grid.Row="2" Margin="0,10,0,6" LastChildFill="True">
             <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,5">
-                <TextBlock Text="Ручная проверка: исправьте категорию (имя класса), укажите число осей 2–12 и отметьте подтверждение."
+                <TextBlock Text="Ручная проверка: выберите категорию, укажите число осей 2–12 и отметьте подтверждение."
                            Foreground="#CBD5E1" VerticalAlignment="Center"/>
                 <Button Content="Сохранить проверку" Click="SaveManualReview_Click"
                         Padding="10,4" Margin="10,0,0,0"/>
@@ -49,7 +49,7 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="TrackId" Binding="{Binding TrackId}" IsReadOnly="True" Width="*"/>
                     <DataGridTextColumn Header="Детектор" Binding="{Binding DetectorLabel}" IsReadOnly="True" Width="*"/>
-                    <DataGridTextColumn Header="Категория (enum)" Binding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.5*"/>
+                    <DataGridComboBoxColumn Header="Категория" SelectedItemBinding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.5*"/>
                     <DataGridTextColumn Header="Осей" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="65"/>
                     <DataGridCheckBoxColumn Header="Проверено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
                     <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatus}" IsReadOnly="True" Width="120"/>

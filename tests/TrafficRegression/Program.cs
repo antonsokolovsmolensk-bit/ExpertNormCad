@@ -60,6 +60,99 @@ try
             "Traffic migration audit row is missing or duplicated.");
     }
 
+    const string reviewAnalysis = "REVIEW_ANALYSIS";
+    const string reviewVideo = "REVIEW_VIDEO";
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, ForeignKeys = true
+    }.ToString()))
+    {
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+        void Seed(string sql)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+        Seed($"""
+            INSERT INTO traffic_analyses
+            (analysis_id,object_id,status,model_name,model_version,configuration_json,source_duration_seconds,
+             observed_vehicle_count,created_utc,completed_utc,is_published)
+            VALUES ('{reviewAnalysis}','{objectId}','COMPLETED','YOLOX-S','test','{{}}',1800,1,
+                    '2026-12-22T00:00:00Z','2026-12-22T00:00:01Z',0);
+            """);
+        Seed($"""
+            INSERT INTO traffic_videos
+            (video_id,analysis_id,source_path,source_file_name,sha256,duration_seconds,frame_rate,width,height)
+            VALUES ('{reviewVideo}','{reviewAnalysis}','test.avi','test.avi','hash',1800,10,64,48);
+            """);
+        Seed($"""
+            INSERT INTO traffic_tracks
+            (track_id,analysis_id,video_id,tracker_local_id,vehicle_category,axle_count,axle_review_status,
+             first_seen_seconds,last_seen_seconds,confidence)
+            VALUES ('{reviewAnalysis}_T-01','{reviewAnalysis}','{reviewVideo}','T-01','OTHER',NULL,'NEEDS_REVIEW',1,20,0.8);
+            """);
+        Seed($"""
+            INSERT INTO traffic_crossings
+            (crossing_id,analysis_id,video_id,track_id,gate_id,direction,crossing_seconds,
+             vehicle_category,axle_count,equivalent_factor,is_counted)
+            VALUES ('CROSSING-01','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-01',
+                    'GATE_01','FORWARD',10,'OTHER',NULL,1.0,1);
+            """);
+        transaction.Commit();
+    }
+
+    var confirmedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
+        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.TwoAxleHeavyTruck, 4, true) },
+        durationSeconds: 1800);
+    Require(confirmedReview.UpdatedTracks == 1 && confirmedReview.UpdatedCrossings == 1 &&
+            confirmedReview.IntervalRows == 1,
+        "Manual traffic review did not update track, crossing and interval totals.");
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+    }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT t.vehicle_category,t.axle_count,t.axle_review_status,
+                   c.vehicle_category,c.axle_count,i.vehicle_count,i.equivalent_count
+            FROM traffic_tracks t
+            JOIN traffic_crossings c ON c.track_id=t.track_id
+            JOIN traffic_interval_totals i ON i.analysis_id=t.analysis_id
+            WHERE t.analysis_id=$analysis;
+            """;
+        command.Parameters.AddWithValue("$analysis", reviewAnalysis);
+        using var reader = command.ExecuteReader();
+        Require(reader.Read() &&
+                reader.GetString(0) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(1) == 4 &&
+                reader.GetString(2) == "CONFIRMED" &&
+                reader.GetString(3) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(4) == 4 &&
+                reader.GetInt32(5) == 1 && Math.Abs(reader.GetDouble(6) - 1.0) < 1e-9,
+            "Manual traffic corrections were not persisted consistently into tracks, crossings and interval totals.");
+    }
+    var unresolvedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
+        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false) },
+        durationSeconds: 1800);
+    Require(unresolvedReview.UpdatedTracks == 1 && unresolvedReview.UpdatedCrossings == 1,
+        "Unresolved manual review did not persist.");
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+    }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT axle_count,axle_review_status FROM traffic_tracks WHERE analysis_id=$analysis;";
+        command.Parameters.AddWithValue("$analysis", reviewAnalysis);
+        using var reader = command.ExecuteReader();
+        Require(reader.Read() && reader.IsDBNull(0) && reader.GetString(1) == "NEEDS_REVIEW",
+            "A record without explicit axle count and confirmation must remain NEEDS_REVIEW.");
+    }
+
     string repeatedPath = TrafficAnalysisStore.Initialize(objectRoot, objectId);
     Require(string.Equals(databasePath, repeatedPath, StringComparison.OrdinalIgnoreCase),
         "Traffic database path changed between initialization calls.");
