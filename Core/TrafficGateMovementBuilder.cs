@@ -42,6 +42,7 @@ public static class TrafficGateMovementBuilder
         var result = new List<TrafficGateMovement>();
         foreach (var trackGroup in passages
             .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.TrackId) &&
+                        !string.IsNullOrWhiteSpace(p.GateId) &&
                         double.IsFinite(p.TimestampSeconds) && p.TimestampSeconds >= 0 &&
                         gateMap.ContainsKey(p.GateId))
             .GroupBy(p => p.TrackId, StringComparer.Ordinal))
