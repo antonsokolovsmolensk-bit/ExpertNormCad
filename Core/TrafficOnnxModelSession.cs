@@ -46,7 +46,7 @@ public sealed class TrafficOnnxModelSession : IDisposable
     }
 
     public IDisposableReadOnlyCollection<DisposableNamedOnnxValue> Run(
-        IEnumerable<NamedOnnxValue> inputs,
+        IReadOnlyCollection<NamedOnnxValue> inputs,
         IReadOnlyCollection<string>? outputNames = null)
     {
         ThrowIfDisposed();
