@@ -41,21 +41,29 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public static partial class GroundMediaEngine
     {
-        private static readonly string[] VideoExtensions = { ".mp4", ".360", ".insp", ".lrv" };
-        private static readonly string[] PhotoExtensions = { ".jpg", ".jpeg", ".png", ".webp" };
+        private static readonly string[] VideoExtensions = { ".mp4", ".360", ".lrv" };
+        private static readonly string[] PhotoExtensions = { ".jpg", ".jpeg", ".insp", ".png", ".webp" };
 
         public static List<GroundSession> Sessions { get; } = new List<GroundSession>();
 
         /// <summary>Признаки наземной съёмки в пути: GoPro, Insta360, панорамы, обходы.</summary>
         public static bool LooksLikeGroundMedia(FieldMediaItem item)
         {
-            string low = (item.FilePath ?? string.Empty).ToLowerInvariant();
-            if (low.Contains("gopro") || low.Contains("insta") || low.Contains("360") ||
-                low.Contains("gsbu") || low.Contains("hero") || low.Contains("обход") ||
-                low.Contains("колод") || low.Contains("колоде"))
+            if (string.Equals(item.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (string.Equals(item.MediaType, "Insta360", StringComparison.OrdinalIgnoreCase))
                 return true;
 
-            if (string.Equals(item.MediaType, "БПЛА", StringComparison.OrdinalIgnoreCase)) return false;
+            string low = (item.FilePath ?? string.Empty).ToLowerInvariant();
+            string fileName = Path.GetFileName(low);
+            if (low.Contains("gopro") || low.Contains("insta") || low.Contains("360") ||
+                low.Contains("gsbu") || low.Contains("hero") || low.Contains("обход") ||
+                low.Contains("колод") || low.Contains("колоде") ||
+                low.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
+                fileName.StartsWith("gopr", StringComparison.OrdinalIgnoreCase) ||
+                fileName.StartsWith("gp01", StringComparison.OrdinalIgnoreCase))
+                return true;
 
             string ext = Path.GetExtension(low);
             return VideoExtensions.Contains(ext) || low.Contains("100gopro") || low.Contains("gopro_2026");
@@ -65,11 +73,14 @@ namespace ExpertNormCAD.Engines
         public static int BuildSessions()
         {
             Sessions.Clear();
-            var byFolder = new Dictionary<string, GroundSession>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Кадры, уже попавшие в окно открытого проекта
-            var frames = FieldMediaEngine.LoadedMedia
+            // COLMAP должен получать только папки, оставленные пользователем включёнными
+            // в фильтре «Фото и GoPro» текущего проекта. Глобальный DatabaseSessions —
+            // это каталог всех известных выездов, а не список выбранных исходников.
+            var frames = FieldMediaEngine.AllLoadedMedia
                 .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
+                .Where(m => File.Exists(m.FilePath))
+                .Where(m => FieldMediaEngine.IsMediaFolderEnabled(m.FilePath))
                 .Where(LooksLikeGroundMedia)
                 .ToList();
 
@@ -83,7 +94,7 @@ namespace ExpertNormCAD.Engines
 
                 var session = new GroundSession
                 {
-                    Folder = group.Key,                 // полный путь, а не имя папки
+                    Folder = group.Key,
                     Frames = ordered,
                     Day = GetShotTime(ordered[0]).Date,
                     FirstShot = GetShotTime(ordered.First()),
@@ -98,48 +109,72 @@ namespace ExpertNormCAD.Engines
                     else session.WideCount++;
                 }
 
-                byFolder[group.Key] = session;
+                Sessions.Add(session);
             }
 
-            // 2. Все проиндексированные выезды из единой базы
-            foreach (var db in FieldMediaEngine.DatabaseSessions)
-            {
-                string dir = (db.FolderPath ?? string.Empty).TrimEnd('\\', '/');
-                if (string.IsNullOrWhiteSpace(dir) || byFolder.ContainsKey(dir)) continue;
-                if (db.DronePhotosCount > 0 && db.GroundPhotosCount == 0 && db.VideoFiles.Count == 0) continue;
-                if (db.GroundPhotosCount < 3 && db.VideoFiles.Count == 0) continue;
-
-                string low = dir.ToLowerInvariant();
-                bool isGroundDir = db.GroundPhotosCount > 0 || db.VideoFiles.Count > 0 ||
-                                   low.Contains("gopro") || low.Contains("гопро") || low.Contains("гоупро") ||
-                                   low.Contains("insta") || low.Contains("360") || low.Contains("колод");
-                if (!isGroundDir) continue;
-                if (low.Contains("музыка") || low.Contains("tanki") || low.Contains("thumbnail") ||
-                    low.Contains("accountpictures") || low.Contains("msscan") || low.Contains("downloads"))
-                    continue;
-
-                byFolder[dir] = new GroundSession
-                {
-                    Folder = dir,
-                    Day = db.SurveyTime.Date,
-                    FirstShot = db.SurveyTime,
-                    LastShot = db.SurveyTime,
-                    PanoramaCount = db.GroundPhotosCount,
-                    VideoCount = db.VideoFiles.Count
-                };
-            }
-
-            Sessions.AddRange(byFolder.Values.OrderByDescending(s => s.Day));
+            Sessions.Sort((a, b) => b.Day.CompareTo(a.Day));
 
             try
             {
                 SessionBlackBoxLogger.Log("GoPro",
-                    $"Выездов собрано: {Sessions.Count} (из окна проекта {byFolder.Count - FieldMediaEngine.DatabaseSessions.Count}, " +
-                    $"из базы {FieldMediaEngine.DatabaseSessions.Count})");
+                    $"Выезды для COLMAP: {Sessions.Count}; только активные папки текущего проекта; " +
+                    $"кадров в выбранных папках: {Sessions.Sum(s => s.Count)}; " +
+                    $"глобальные записи базы не добавлялись.");
             }
             catch { }
 
             return Sessions.Count;
+        }
+
+        /// <summary>
+        /// Подхватывает GPX/CSV из папки выбранного наземного выезда до чтения координат кадров.
+        /// Треки заменяются по SourceFilePath, исходные файлы не изменяются.
+        /// </summary>
+        public static int LoadExternalGpsTracksFromFolder(string folder, bool recursive = true)
+        {
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                return 0;
+
+            int loaded = 0;
+            try
+            {
+                var files = Directory.EnumerateFiles(folder, "*.*",
+                    recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
+                    .Where(f => f.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase) ||
+                                f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                foreach (string path in files)
+                {
+                    try
+                    {
+                        var track = path.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase)
+                            ? ParseGpxTrack(path)
+                            : ParseCsvTrack(path);
+                        if (track == null || track.Samples.Count < 2)
+                        {
+                            SessionBlackBoxLogger.Log("GoPro", $"GPS-трек {Path.GetFileName(path)} не прочитан или содержит меньше двух точек.");
+                            continue;
+                        }
+
+                        Tracks.RemoveAll(t => string.Equals(t.SourceFilePath, track.SourceFilePath, StringComparison.OrdinalIgnoreCase));
+                        Tracks.Add(track);
+                        loaded++;
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", $"Ошибка чтения GPS-трека {Path.GetFileName(path)}: {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.Log("GoPro", $"Не удалось просканировать GPS-треки в {folder}: {ex.Message}");
+            }
+
+            if (loaded > 0)
+                SessionBlackBoxLogger.Log("GoPro", $"Из папки выезда загружено GPS-треков GPX/CSV: {loaded}.");
+            return loaded;
         }
 
         /// <summary>Панорама — по расширению или по соотношению сторон 2:1 (equirect).</summary>
@@ -156,7 +191,10 @@ namespace ExpertNormCAD.Engines
                 using var codec = SKCodec.Create(item.FilePath);
                 if (codec == null) return false;
                 int w = codec.Info.Width, h = codec.Info.Height;
-                return h > 0 && (double)w / h >= 1.85;
+                double ratio = h > 0 ? (double)w / h : 0.0;
+                // 16:9 широкоугольное фото (1.78) не должно автоматически становиться сферой.
+                // Для JPEG используем узкий допуск 2:1; .insp/.360 распознаются по расширению выше.
+                return ratio >= 1.95 && ratio <= 2.05;
             }
             catch
             {
@@ -226,9 +264,13 @@ namespace ExpertNormCAD.Engines
         /// </summary>
         public static (bool Ok, string Message) RunReconstruction(GroundSession session, int maxFrames = 150, Action<string>? onProgress = null)
         {
-            string exePath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string configuredPath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string exePath = ResolveGroundColmapExecutable(configuredPath);
             if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
-                return (false, "Не указан путь к COLMAP.bat в Настройках.");
+                return (false, "Не найден COLMAP. Укажите путь к установленному COLMAP.bat или colmap.exe в Настройках.");
+
+            // Keep the legacy sparse-only GoPro action serialized with the full GoPro and UAV pipelines.
+            using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
 
             var wide = session.Frames
                 .Where(m => PhotoExtensions.Contains(Path.GetExtension(m.FilePath).ToLowerInvariant()))
@@ -253,6 +295,10 @@ namespace ExpertNormCAD.Engines
                 Directory.CreateDirectory(txtDir);
 
                 onProgress?.Invoke($"Подготовка {wide.Count} кадров наземной съёмки...");
+                // COLMAP получает новые последовательные имена g_0001.jpg и т.п.
+                // Номер такого файла не связан с номером исходного GOPR/GP/IMG-файла.
+                // Сохраняем точное соответствие, чтобы геопривязка не подбирала чужой кадр по цифрам имени.
+                var imageToSource = new Dictionary<string, FieldMediaItem>(StringComparer.OrdinalIgnoreCase);
                 int idx = 1;
                 foreach (var item in wide)
                 {
@@ -265,10 +311,15 @@ namespace ExpertNormCAD.Engines
 
                     using var img = SKImage.FromBitmap(resized);
                     using var data = img.Encode(SKEncodedImageFormat.Jpeg, 92);
-                    using var fs = File.Create(Path.Combine(imgDir, $"g_{idx:D4}.jpg"));
-                    data.SaveTo(fs);
+                    string outputName = $"g_{idx:D4}.jpg";
+                    using (var fs = File.Create(Path.Combine(imgDir, outputName)))
+                        data.SaveTo(fs);
+                    imageToSource[outputName] = item;
                     idx++;
                 }
+
+                if (imageToSource.Count < 3)
+                    return (false, $"После декодирования пригодно только {imageToSource.Count} кадров; для фотограмметрии нужно минимум 3.");
 
                 onProgress?.Invoke("COLMAP [1/3]: поиск признаков (рыбий глаз OPENCV_FISHEYE)...");
                 var r1 = RunColmap(exePath, $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\"" +
@@ -293,7 +344,7 @@ namespace ExpertNormCAD.Engines
                 RunColmap(exePath, $"model_converter --input_path \"{modelDir}\" --output_path \"{txtDir}\" --output_type TXT");
 
                 LastOutputFolder = workDir;
-                var (tieOk, tieMsg, registered, points) = TieSessionToDrawing(session, txtDir);
+                var (tieOk, tieMsg, registered, points) = TieSessionToDrawing(session, txtDir, imageToSource);
                 LastRegisteredImages = registered;
                 LastSparsePoints = points;
                 LastTieReport = tieMsg;
@@ -311,7 +362,8 @@ namespace ExpertNormCAD.Engines
         /// Привязка наземной модели к чертежу: сначала по GPS камер (если он есть у кадров),
         /// затем уточнение по опорным точкам съёмки (люки, углы, бордюры) медианой остатков.
         /// </summary>
-        private static (bool Ok, string Message, int Registered, int Points) TieSessionToDrawing(GroundSession session, string txtDir)
+        private static (bool Ok, string Message, int Registered, int Points) TieSessionToDrawing(
+            GroundSession session, string txtDir, IReadOnlyDictionary<string, FieldMediaItem> imageToSource)
         {
             string imgsFile = Path.Combine(txtDir, "images.txt");
             string ptsFile = Path.Combine(txtDir, "points3D.txt");
@@ -326,10 +378,9 @@ namespace ExpertNormCAD.Engines
             var gps = new Dictionary<string, (double E, double N)>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, cx, cy, cz) in cams)
             {
-                int num = ParseFrameNumber(name);
-                var item = session.Frames.FirstOrDefault(f => ParseFrameNumber(Path.GetFileName(f.FilePath)) == num);
-                if (item == null) continue;
-                if (Math.Abs(item.MskX) > 1.0 && Math.Abs(item.MskY) > 1.0)
+                string imageName = Path.GetFileName(name);
+                if (!imageToSource.TryGetValue(imageName, out var item)) continue;
+                if (Math.Abs(item.MskX) > 1000 && Math.Abs(item.MskY) > 1000)
                     gps[name] = (item.MskX, item.MskY);
             }
 
@@ -496,33 +547,85 @@ namespace ExpertNormCAD.Engines
             return string.IsNullOrWhiteSpace(name) ? "ground" : name;
         }
 
+        private static string ResolveGroundColmapExecutable(string? configuredPath)
+        {
+            if (string.IsNullOrWhiteSpace(configuredPath))
+                return string.Empty;
+
+            string fullPath;
+            try { fullPath = Path.GetFullPath(configuredPath.Trim().Trim('"')); }
+            catch { return string.Empty; }
+            if (!File.Exists(fullPath))
+                return string.Empty;
+
+            string extension = Path.GetExtension(fullPath);
+            if (extension.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+            {
+                string directory = Path.GetDirectoryName(fullPath) ?? string.Empty;
+                string? nativeCli = new[]
+                {
+                    Path.Combine(directory, "bin", "colmap.exe"),
+                    Path.Combine(directory, "colmap.exe")
+                }.FirstOrDefault(File.Exists);
+                return nativeCli ?? fullPath;
+            }
+
+            return fullPath;
+        }
+
         private static (bool Ok, string Log) RunColmap(string exePath, string args)
         {
             try
             {
+                bool isCommandScript =
+                    Path.GetExtension(exePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetExtension(exePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
                 var psi = new System.Diagnostics.ProcessStartInfo
                 {
-                    FileName = exePath,
-                    Arguments = args,
+                    FileName = isCommandScript
+                        ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe")
+                        : exePath,
+                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true
                 };
+                if (isCommandScript)
+                {
+                    psi.ArgumentList.Add("/d");
+                    psi.ArgumentList.Add("/s");
+                    psi.ArgumentList.Add("/c");
+                    psi.ArgumentList.Add($"\"{exePath}\" {args}");
+                }
+                else
+                {
+                    psi.Arguments = args;
+                }
 
                 using var proc = System.Diagnostics.Process.Start(psi);
                 if (proc == null) return (false, "Не удалось запустить COLMAP.");
+                GroundColmapProcessSupervisor.Register(proc);
+                ComputerPerformanceMonitor.RegisterHeavyChild(proc);
+                try
+                {
+                    var log = new System.Text.StringBuilder();
+                    proc.OutputDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
+                    proc.ErrorDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.WaitForExit();
 
-                var log = new System.Text.StringBuilder();
-                proc.OutputDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
-                proc.ErrorDataReceived += (_, e) => { if (e.Data != null) log.AppendLine(e.Data); };
-                proc.BeginOutputReadLine();
-                proc.BeginErrorReadLine();
-                proc.WaitForExit();
-
-                string tail = log.ToString();
-                if (tail.Length > 500) tail = tail.Substring(tail.Length - 500);
-                return (proc.ExitCode == 0, tail);
+                    string tail = log.ToString();
+                    if (tail.Length > 500) tail = tail.Substring(tail.Length - 500);
+                    return (proc.ExitCode == 0, tail);
+                }
+                finally
+                {
+                    ComputerPerformanceMonitor.UnregisterHeavyChild(proc);
+                    GroundColmapProcessSupervisor.Unregister(proc);
+                }
             }
             catch (Exception ex)
             {

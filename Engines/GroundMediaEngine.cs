@@ -61,6 +61,7 @@ namespace ExpertNormCAD.Engines
         public string FileName { get; set; } = string.Empty;
         public string CameraModel { get; set; } = "Insta360 / 360°";
         public bool IsEquirectangular360 { get; set; }
+        public bool HasCoordinates { get; set; } = true;
 
         /// <summary>Сверхширокая полоса маршрута (не сфера): прокрутка слева направо, без зацикливания.</summary>
         public bool IsLinearStripPanorama { get; set; }
@@ -177,13 +178,16 @@ namespace ExpertNormCAD.Engines
         public static GroundMediaImportSummary ImportFilesAndFolders(
             IEnumerable<string> paths,
             UnifiedProjectModel project,
-            IProgress<(int Done, int Total, string Current)>? progress = null)
+            IProgress<(int Done, int Total, string Current)>? progress = null,
+            bool respectCancellation = false,
+            bool onlyIndexedGpsVideos = false)
         {
             var summary = new GroundMediaImportSummary();
             var allFiles = new List<string>();
 
             foreach (var p in paths)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 if (File.Exists(p))
                 {
                     allFiles.Add(p);
@@ -192,14 +196,51 @@ namespace ExpertNormCAD.Engines
                 {
                     try
                     {
-                        allFiles.AddRange(Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories)
-                            .Where(IsSupportedGroundFile));
+                        foreach (var file in Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories))
+                        {
+                            if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
+                            if (IsSupportedGroundFile(file)) allFiles.Add(file);
+                        }
                     }
                     catch { }
                 }
             }
 
             allFiles = allFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (allFiles.Count == 0) return summary;
+
+            // Автоподхват уже располагает результатами GPS-индекса. Повторно разбирать
+            // десятки видео без подтверждённой GPMF-телеметрии не нужно: это занимало
+            // минуты и резко раздувало память. Ручной импорт папки по-прежнему проверяет все видео.
+            if (onlyIndexedGpsVideos)
+            {
+                // Для автоматического подхвата разрешены только конкретные файлы,
+                // чьи GPS-координаты уже прошли пространственный фильтр объекта (100 м).
+                // Нельзя импортировать все фотографии из папки лишь потому, что один
+                // ролик/кадр этой папки оказался рядом: в одной папке могут быть разные выезды.
+                var indexedGpsMedia = FieldMediaEngine.LoadedMedia
+                    .Where(item => item.HasCoordinates && double.IsFinite(item.MskX) && double.IsFinite(item.MskY))
+                    .Select(item => item.FilePath)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                int skippedUnmatchedMedia = allFiles.Count(file =>
+                {
+                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    return ext is ".mp4" or ".360" or ".insv" or ".jpg" or ".jpeg" or ".insp"
+                        ? !indexedGpsMedia.Contains(file)
+                        : false;
+                });
+                allFiles = allFiles.Where(file =>
+                {
+                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    // GPX/CSV оставляем как вспомогательные треки только в уже выбранных папках.
+                    return ext is ".gpx" or ".csv" ||
+                           (ext is ".mp4" or ".360" or ".insv" or ".jpg" or ".jpeg" or ".insp") &&
+                           indexedGpsMedia.Contains(file);
+                }).ToList();
+                if (skippedUnmatchedMedia > 0)
+                    SessionBlackBoxLogger.Log("GoPro",
+                        $"Автоподхват: отсечено файлов вне пространственного списка GPS-материалов объекта (100 м): {skippedUnmatchedMedia}; оставлено подтверждённых файлов: {indexedGpsMedia.Count}.");
+            }
             if (allFiles.Count == 0) return summary;
 
             // 1. Сначала разбираем внешние GPX/CSV треки — они нужны для геопривязки панорам без встроенного GPS
@@ -210,6 +251,7 @@ namespace ExpertNormCAD.Engines
 
             foreach (var tf in gpxCsvFiles)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 var trk = tf.EndsWith(".gpx", StringComparison.OrdinalIgnoreCase)
                     ? ParseGpxTrack(tf)
                     : ParseCsvTrack(tf);
@@ -223,61 +265,85 @@ namespace ExpertNormCAD.Engines
                 }
             }
 
-            // 2. Разбираем видео GoPro / Insta360 (.mp4, .360) и фото/панорамы (.jpg, .jpeg, .insp)
+            // 2. Сначала разбираем все видео текущего импорта. Их GPMF-треки нужны
+            // для интерполяции координат обычных фото, у которых нет собственного GPS EXIF.
             var mediaFiles = allFiles.Except(gpxCsvFiles, StringComparer.OrdinalIgnoreCase).ToList();
-            int done = 0;
-
-            foreach (var file in mediaFiles)
+            var sessionTracks = new List<GroundTrackRecord>(externalTracks);
+            var videoFiles = mediaFiles.Where(file =>
             {
-                done++;
-                if (done % 5 == 0 || done == mediaFiles.Count)
-                    progress?.Report((done, mediaFiles.Count, Path.GetFileName(file)));
-
                 string ext = Path.GetExtension(file).ToLowerInvariant();
-                if (ext is ".mp4" or ".360" or ".insv")
-                {
-                    var track = ExtractGpmfTrackFromMp4(file);
-                    if (track != null && track.Samples.Count >= 2)
-                    {
-                        AddOrReplaceTrack(track);
-                        summary.TracksAdded++;
-                        summary.TrackPointsTotal += track.Samples.Count;
+                return ext is ".mp4" or ".360" or ".insv";
+            }).ToList();
+            var photoFiles = mediaFiles.Where(file =>
+            {
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                return ext is ".jpg" or ".jpeg" or ".insp";
+            }).ToList();
 
-                        // Создаём опорные точки обзора вдоль видео каждые ~25 м для быстрого перехода по маршруту
-                        double nextKeyDist = 0;
-                        foreach (var s in track.Samples)
-                        {
-                            if (s.CumulativeDistM < nextKeyDist) continue;
-                            nextKeyDist += 25.0;
-                            AddOrReplacePanorama(new GroundPanoramaFrame
-                            {
-                                FilePath = file,
-                                FileName = $"{Path.GetFileName(file)} @ {TimeSpan.FromSeconds(s.VideoOffsetSec):mm\\:ss}",
-                                CameraModel = ext == ".360" ? "GoPro MAX / 360° Видео" : "GoPro Hero (GPMF Видео)",
-                                IsEquirectangular360 = false,
-                                CapturedAtUtc = s.TimestampUtc,
-                                Lat = s.Lat,
-                                Lon = s.Lon,
-                                AltitudeM = s.AltitudeM,
-                                MskE = s.MskE,
-                                MskN = s.MskN,
-                                PoseHeadingDeg = s.HeadingDeg,
-                                LinkedVideoPath = file,
-                                LinkedVideoSec = s.VideoOffsetSec
-                            });
-                        }
-                    }
-                }
-                else if (ext is ".jpg" or ".jpeg" or ".insp")
+            int done = 0;
+            foreach (var file in videoFiles)
+            {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
+                done++;
+                if (done % 5 == 0 || done == videoFiles.Count)
+                    progress?.Report((done, videoFiles.Count + photoFiles.Count, Path.GetFileName(file)));
+
+                var track = ExtractGpmfTrackFromMp4(file);
+                if (track == null || track.Samples.Count < 2)
                 {
-                    var frame = ReadPanoramaOrPhotoMetadata(file, externalTracks);
-                    if (frame != null)
-                    {
-                        AddOrReplacePanorama(frame);
-                        if (frame.IsEquirectangular360) summary.PanoramasAdded++;
-                        else summary.RegularPhotosAdded++;
-                    }
+                    SessionBlackBoxLogger.Log("GoPro", $"GPS-трек не извлечён из {Path.GetFileName(file)}. Для Insta360 INSv при отсутствии встроенной совместимой телеметрии загрузите парный GPX/CSV.");
+                    continue;
                 }
+
+                AddOrReplaceTrack(track);
+                sessionTracks.Add(track);
+                summary.TracksAdded++;
+                summary.TrackPointsTotal += track.Samples.Count;
+
+                // Создаём опорные точки обзора вдоль видео каждые ~25 м для быстрого перехода по маршруту
+                double nextKeyDist = 0;
+                foreach (var sample in track.Samples)
+                {
+                    if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
+                    // Автоматически используем только участок GPS-трека в пределах 100 м от объекта.
+                    // Иначе один близкий кадр/ролик мог импортировать весь маршрут длиной в километры.
+                    if (onlyIndexedGpsVideos &&
+                        !FieldMediaEngine.IsCoordinateInsideProjectWindow(sample.MskE, sample.MskN, project, 100.0))
+                        continue;
+                    if (sample.CumulativeDistM < nextKeyDist) continue;
+                    nextKeyDist += 25.0;
+                    AddOrReplacePanorama(new GroundPanoramaFrame
+                    {
+                        FilePath = file,
+                        FileName = $"{Path.GetFileName(file)} @ {TimeSpan.FromSeconds(sample.VideoOffsetSec):mm\\:ss}",
+                        CameraModel = Path.GetExtension(file).Equals(".360", StringComparison.OrdinalIgnoreCase)
+                            ? "GoPro MAX / 360° Видео" : "GoPro Hero (GPMF Видео)",
+                        IsEquirectangular360 = false,
+                        CapturedAtUtc = sample.TimestampUtc,
+                        Lat = sample.Lat,
+                        Lon = sample.Lon,
+                        AltitudeM = sample.AltitudeM,
+                        MskE = sample.MskE,
+                        MskN = sample.MskN,
+                        PoseHeadingDeg = sample.HeadingDeg,
+                        LinkedVideoPath = file,
+                        LinkedVideoSec = sample.VideoOffsetSec
+                    });
+                }
+            }
+
+            foreach (var file in photoFiles)
+            {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
+                done++;
+                if (done % 5 == 0 || done == videoFiles.Count + photoFiles.Count)
+                    progress?.Report((done, videoFiles.Count + photoFiles.Count, Path.GetFileName(file)));
+
+                var frame = ReadPanoramaOrPhotoMetadata(file, sessionTracks);
+                if (frame == null) continue;
+                AddOrReplacePanorama(frame);
+                if (frame.IsEquirectangular360) summary.PanoramasAdded++;
+                else summary.RegularPhotosAdded++;
             }
 
             // 3. Пересчёт координат МСК-25 с учётом системного сдвига GPS и привязка к пикетажу трассы
@@ -286,10 +352,10 @@ namespace ExpertNormCAD.Engines
             // 4. Синхронизируем с FieldMediaEngine.LoadedMedia, чтобы существующие 2D/3D-инструменты тоже видели кадры
             foreach (var p in Panoramas)
             {
+                if (respectCancellation && FieldMediaEngine.CancelScanRequested) break;
                 if (!string.IsNullOrEmpty(p.LinkedVideoPath)) continue;
-                if (FieldMediaEngine.LoadedMedia.Any(m => m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-                FieldMediaEngine.LoadedMedia.Add(new FieldMediaItem
+
+                var item = new FieldMediaItem
                 {
                     FilePath = p.FilePath,
                     FileName = p.FileName,
@@ -297,15 +363,40 @@ namespace ExpertNormCAD.Engines
                     SurveyTitle = Path.GetFileName(Path.GetDirectoryName(p.FilePath) ?? string.Empty),
                     Lat = p.Lat,
                     Lon = p.Lon,
+                    HasCoordinates = p.HasCoordinates,
                     MskX = p.MskE,
                     MskY = p.MskN,
                     AltitudeM = p.AltitudeM,
                     HeadingDeg = p.PoseHeadingDeg,
                     CapturedAt = p.CapturedAtUtc.ToLocalTime()
-                });
+                };
+
+                var located = FieldMediaEngine.LoadedMedia.FirstOrDefault(m =>
+                    m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase));
+                if (p.HasCoordinates)
+                {
+                    if (located != null) continue;
+                    // Если GPS появился после сопоставления с GPX/видеотреком,
+                    // переносим кадр из списка no-GPS в геопривязанный список.
+                    FieldMediaEngine.LoadedUnlocatedMedia.RemoveAll(m =>
+                        m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase));
+                    FieldMediaEngine.LoadedMedia.Add(item);
+                }
+                else
+                {
+                    if (located != null) continue;
+                    if (!FieldMediaEngine.LoadedUnlocatedMedia.Any(m =>
+                        m.FilePath.Equals(p.FilePath, StringComparison.OrdinalIgnoreCase)))
+                        FieldMediaEngine.LoadedUnlocatedMedia.Add(item);
+                }
             }
 
             CleanJitterFromTracks();
+
+            // Persist provenance for media already imported by this explicit/import-reuse path.
+            // This consumes in-memory indexes only: no new disk scan, device access or file copy.
+            SpatialSceneSyncEngine.SyncLoadedMedia(project, FieldMediaEngine.AllLoadedMedia, Panoramas, Tracks);
+
             return summary;
 }
 
@@ -402,6 +493,14 @@ namespace ExpertNormCAD.Engines
 
             foreach (var p in Panoramas)
             {
+                if (!p.HasCoordinates)
+                {
+                    p.MskE = 0;
+                    p.MskN = 0;
+                    p.StationText = "Нет GPS/трека; требуется ручная привязка";
+                    continue;
+                }
+
                 if (Math.Abs(p.Lat) > 0.1 && Math.Abs(p.Lon) > 0.1)
                 {
                     var (cadX, cadY) = GeoAndRasterEngine.Wgs84ToMsk25(p.Lat, p.Lon);
@@ -565,7 +664,9 @@ namespace ExpertNormCAD.Engines
                 {
                     SourceFilePath = mp4Path,
                     SourceFileName = Path.GetFileName(mp4Path),
-                    DeviceKind = mp4Path.EndsWith(".360", StringComparison.OrdinalIgnoreCase) ? "GoPro MAX (GPMF)" : "GoPro GPMF",
+                    DeviceKind = mp4Path.EndsWith(".insv", StringComparison.OrdinalIgnoreCase)
+                        ? "Insta360 INSv (GPS telemetry)"
+                        : mp4Path.EndsWith(".360", StringComparison.OrdinalIgnoreCase) ? "GoPro MAX (GPMF)" : "GoPro GPMF",
                     DurationSec = durationSec,
                     Samples = samples
                 };
@@ -1056,10 +1157,10 @@ namespace ExpertNormCAD.Engines
 
                 // XMP (GPano / Insta360 / DJI)
                 string fName = Path.GetFileName(imagePath);
-                bool isEquirect = headLatin.Contains("equirectangular", StringComparison.OrdinalIgnoreCase) ||
-                                  imagePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase) ||
-                                  fName.StartsWith("GS__", StringComparison.OrdinalIgnoreCase) ||
-                fName.Contains("360", StringComparison.OrdinalIgnoreCase);
+                // Только явный GPano/XMP подтверждает сферическую проекцию.
+                // .insp — исходная dual-fisheye-развёртка, а имя "360" само по себе не подтверждает сферу.
+                bool isInspSource = imagePath.EndsWith(".insp", StringComparison.OrdinalIgnoreCase);
+                bool isEquirect = headLatin.Contains("equirectangular", StringComparison.OrdinalIgnoreCase);
 
                 var mHead = Regex.Match(headLatin, @"GPano:PoseHeadingDegrees\s*[=>""]+\s*([+-]?\d+(?:\.\d+)?)", RegexOptions.IgnoreCase);
                 if (mHead.Success && double.TryParse(mHead.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out double xHead))
@@ -1088,9 +1189,10 @@ namespace ExpertNormCAD.Engines
                         int.TryParse(mNameDt.Groups[5].Value, out int mm) &&
                         int.TryParse(mNameDt.Groups[6].Value, out int ss))
                     {
-                        // Локальное время Владивостока UTC+10, если нет смещения в EXIF
+                        // Локальное время съёмки Владивостока UTC+10. Не используем часовой пояс ПК:
+                        // portable-сборка может запускаться на компьютере в другом регионе.
                         var localDt = new DateTime(y, mo, d, hh, mm, ss, DateTimeKind.Unspecified);
-                        capturedUtc = TimeZoneInfo.ConvertTimeToUtc(localDt, TimeZoneInfo.Local);
+                        capturedUtc = DateTime.SpecifyKind(localDt.AddHours(-10), DateTimeKind.Utc);
                     }
 
                     if (TryInterpolatePositionFromTracks(capturedUtc, externalTracks, out var interp))
@@ -1103,33 +1205,33 @@ namespace ExpertNormCAD.Engines
                 }
 
                 // Проверка пропорций 2:1 по заголовку JPEG/CODEC, если XMP обрезан
-                if (!isEquirect)
+                if (!isEquirect && !isInspSource)
                 {
                     fs.Seek(0, SeekOrigin.Begin);
                     using var codec = SKCodec.Create(fs);
                     if (codec != null && codec.Info.Width >= 2000 && codec.Info.Height >= 1000)
                     {
                         double ratio = (double)codec.Info.Width / codec.Info.Height;
-                        if (Math.Abs(ratio - 2.0) < 0.04) isEquirect = true;
+                        if (ratio >= 1.96 && ratio <= 2.04) isEquirect = true;
                     }
                 }
 
-                if (Math.Abs(lat) < 0.1 || Math.Abs(lon) < 0.1)
-                    return null;
-
-                var msk = GeoAndRasterEngine.Wgs84ToMsk25(lat, lon);
+                bool hasCoordinates = Math.Abs(lat) >= 0.1 && Math.Abs(lon) >= 0.1;
+                var msk = hasCoordinates ? GeoAndRasterEngine.Wgs84ToMsk25(lat, lon) : (CadX: 0.0, CadY: 0.0);
                 return new GroundPanoramaFrame
                 {
                     FilePath = imagePath,
                     FileName = Path.GetFileName(imagePath),
                     CameraModel = string.IsNullOrWhiteSpace(cameraModel) ? (isEquirect ? "Панорама 360°" : "GoPro / Наземное фото") : cameraModel,
                     IsEquirectangular360 = isEquirect,
+                    HasCoordinates = hasCoordinates,
                     CapturedAtUtc = capturedUtc,
                     Lat = lat,
                     Lon = lon,
                     AltitudeM = alt,
                     MskE = msk.CadX,
                     MskN = msk.CadY,
+                    StationText = hasCoordinates ? "ПК не привязан" : "Нет GPS/трека; требуется ручная привязка",
                     PoseHeadingDeg = heading,
                     PosePitchDeg = pitch,
                     PoseRollDeg = roll
@@ -1147,52 +1249,81 @@ namespace ExpertNormCAD.Engines
             out (double Lat, double Lon, double Alt, double Heading) result)
         {
             result = (0, 0, 0, 0);
-            GpsTrackSample? bestBefore = null;
-            GpsTrackSample? bestAfter = null;
 
-            foreach (var trk in tracks)
+            // Never interpolate between different files/sessions: their time ranges can overlap
+            // while their routes are geographically unrelated.
+            const double maxBracketSeconds = 30.0;
+            const double maxNearestSeconds = 5.0;
+            double bestTimeDistance = double.MaxValue;
+            (double Lat, double Lon, double Alt, double Heading) best = default;
+            bool found = false;
+
+            foreach (var track in tracks)
             {
-                for (int i = 0; i < trk.Samples.Count; i++)
+                if (track?.Samples == null || track.Samples.Count == 0) continue;
+                GpsTrackSample? before = null;
+                GpsTrackSample? after = null;
+
+                foreach (var sample in track.Samples)
                 {
-                    var s = trk.Samples[i];
-                    if (s.TimestampUtc <= targetUtc)
+                    if (sample == null ||
+                        !double.IsFinite(sample.Lat) || !double.IsFinite(sample.Lon) ||
+                        Math.Abs(sample.Lat) < 0.1 || Math.Abs(sample.Lon) < 0.1)
+                        continue;
+
+                    if (sample.TimestampUtc <= targetUtc)
                     {
-                        if (bestBefore == null || s.TimestampUtc > bestBefore.TimestampUtc)
-                            bestBefore = s;
+                        if (before == null || sample.TimestampUtc > before.TimestampUtc)
+                            before = sample;
                     }
-                    else
+                    else if (after == null || sample.TimestampUtc < after.TimestampUtc)
                     {
-                        if (bestAfter == null || s.TimestampUtc < bestAfter.TimestampUtc)
-                            bestAfter = s;
+                        after = sample;
                     }
+                }
+
+                if (before != null && after != null)
+                {
+                    double span = (after.TimestampUtc - before.TimestampUtc).TotalSeconds;
+                    if (span > 0 && span <= maxBracketSeconds)
+                    {
+                        double t = Math.Clamp((targetUtc - before.TimestampUtc).TotalSeconds / span, 0.0, 1.0);
+                        double distance = Math.Min(
+                            Math.Abs((targetUtc - before.TimestampUtc).TotalSeconds),
+                            Math.Abs((after.TimestampUtc - targetUtc).TotalSeconds));
+                        if (distance < bestTimeDistance)
+                        {
+                            bestTimeDistance = distance;
+                            best = (
+                                before.Lat + (after.Lat - before.Lat) * t,
+                                before.Lon + (after.Lon - before.Lon) * t,
+                                before.AltitudeM + (after.AltitudeM - before.AltitudeM) * t,
+                                before.HeadingDeg
+                            );
+                            found = true;
+                        }
+                        continue;
+                    }
+                }
+
+                // If a track does not bracket the frame closely enough, allow only a very
+                // nearby sample from that same track; do not carry a stale GPS position forward.
+                var nearest = before == null ? after : after == null ? before :
+                    Math.Abs((before.TimestampUtc - targetUtc).TotalSeconds) <=
+                    Math.Abs((after.TimestampUtc - targetUtc).TotalSeconds) ? before : after;
+                if (nearest == null) continue;
+                double nearestDistance = Math.Abs((nearest.TimestampUtc - targetUtc).TotalSeconds);
+                if (nearestDistance <= maxNearestSeconds && nearestDistance < bestTimeDistance)
+                {
+                    bestTimeDistance = nearestDistance;
+                    best = (nearest.Lat, nearest.Lon, nearest.AltitudeM, nearest.HeadingDeg);
+                    found = true;
                 }
             }
 
-            if (bestBefore == null && bestAfter == null) return false;
-
-            if (bestBefore != null && bestAfter != null)
-            {
-                double span = (bestAfter.TimestampUtc - bestBefore.TimestampUtc).TotalSeconds;
-                if (span > 0 && span <= 120.0)
-                {
-                    double t = (targetUtc - bestBefore.TimestampUtc).TotalSeconds / span;
-                    result = (
-                        bestBefore.Lat + (bestAfter.Lat - bestBefore.Lat) * t,
-                        bestBefore.Lon + (bestAfter.Lon - bestBefore.Lon) * t,
-                        bestBefore.AltitudeM + (bestAfter.AltitudeM - bestBefore.AltitudeM) * t,
-                        bestBefore.HeadingDeg
-                    );
-                    return true;
-                }
-            }
-
-            var nearest = bestBefore ?? bestAfter!;
-            if (Math.Abs((nearest.TimestampUtc - targetUtc).TotalSeconds) <= 60.0)
-            {
-                result = (nearest.Lat, nearest.Lon, nearest.AltitudeM, nearest.HeadingDeg);
-                return true;
-            }
-            return false;
+            if (!found) return false;
+            result = best;
+            return true;
         }
 
         public static GroundTrackRecord? ParseGpxTrack(string gpxPath)
@@ -1481,9 +1612,12 @@ namespace ExpertNormCAD.Engines
             GroundPanoramaFrame? best = null;
             double bestDist = maxRadiusPx;
 
-            foreach (var p in Panoramas)
+            // The background indexer may append panorama frames while the UI performs hit-testing.
+            // Iterate a snapshot so a concurrent List<T> update cannot throw Collection was modified.
+            var panoramaSnapshot = Panoramas.ToArray();
+            foreach (var p in panoramaSnapshot)
             {
-                if (!FieldMediaEngine.IsMediaFolderEnabled(p.FilePath)) continue;
+                if (!p.HasCoordinates || !FieldMediaEngine.IsMediaFolderEnabled(p.FilePath)) continue;
                 double wx = p.MskE + shiftE;
                 double wy = p.MskN + shiftN;
                 double wz = is3D ? (sampleGroundZ(wx, wy) - baseElevationZ + 1.8) : 0.0;
@@ -2999,7 +3133,7 @@ namespace ExpertNormCAD.Engines
             double lat = 0, lon = 0, alt = 0;
             try
             {
-                var meta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(sourcePath, Array.Empty<GroundTrackRecord>());
+                var meta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(sourcePath, GroundMediaEngine.Tracks);
                 if (meta != null) { lat = meta.Lat; lon = meta.Lon; alt = meta.AltitudeM; }
             }
             catch { }

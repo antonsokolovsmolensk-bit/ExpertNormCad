@@ -53,6 +53,10 @@ namespace ExpertNormCAD.Engines
             File.WriteAllText(Path.Combine(work, "manifest.json"),
                 JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
+            // Include the last user-triggered equipment scan/import state without probing devices.
+            File.WriteAllText(Path.Combine(work, "equipment-integration.json"),
+                PrinCeDeviceImportEngine.CreateDiagnosticsSnapshotJson(), new UTF8Encoding(false));
+
             // Only list runtime files. Do not copy binaries, settings, credentials or user documents.
             var runtimeFiles = Directory.EnumerateFiles(AppDomain.CurrentDomain.BaseDirectory, "*", SearchOption.TopDirectoryOnly)
                 .Select(p => new FileInfo(p))

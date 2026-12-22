@@ -1,0 +1,404 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
+using Microsoft.Data.Sqlite;
+using OpenCvSharp;
+using System.Threading;
+using System.Threading.Tasks;
+
+static void Require(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException(message);
+}
+
+string root = Path.Combine(Path.GetTempPath(), "TrafficRegression_" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(root);
+try
+{
+    var newObjectCard = new CompanyObjectCard();
+    Require(newObjectCard.ObjectId.Length == 32, "New object cards must use a full 128-bit GUID ObjectId.");
+    var legacyObjectCard = new CompanyObjectCard { ObjectId = "A1B2C3D4" };
+    Require(legacyObjectCard.ObjectId == "A1B2C3D4", "Legacy short ObjectId values must remain unchanged.");
+
+    var projectIdentity = new UnifiedProjectModel { ObjectId = newObjectCard.ObjectId };
+    var roundTrip = JsonSerializer.Deserialize<UnifiedProjectModel>(JsonSerializer.Serialize(projectIdentity));
+    Require(roundTrip?.ObjectId == newObjectCard.ObjectId, "Project ObjectId did not survive JSON serialization.");
+
+    string objectRoot = Path.Combine(root, "traffic-object-data");
+    string objectId = "A1B2C3D4";
+    string databasePath = TrafficAnalysisStore.Initialize(objectRoot, objectId);
+    Require(File.Exists(databasePath), "Traffic SQLite database was not created.");
+    Require(databasePath.EndsWith(Path.Combine("Traffic", objectId, "TrafficAnalysis.sqlite"), StringComparison.OrdinalIgnoreCase),
+        "Traffic database path is not isolated under the object-specific Traffic directory.");
+
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath,
+        Mode = SqliteOpenMode.ReadWrite,
+        Pooling = false,
+        ForeignKeys = true
+    }.ToString()))
+    {
+        connection.Open();
+        using var version = connection.CreateCommand();
+        version.CommandText = "PRAGMA user_version;";
+        Require(Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "Traffic schema version was not set to 1.");
+
+        using var tables = connection.CreateCommand();
+        tables.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN " +
+            "('traffic_analyses','traffic_videos','traffic_tracks','traffic_crossings','traffic_interval_totals','traffic_schema_migrations');";
+        Require(Convert.ToInt32(tables.ExecuteScalar(), CultureInfo.InvariantCulture) == 6,
+            "Traffic schema is missing required tables.");
+
+        using var migrations = connection.CreateCommand();
+        migrations.CommandText = "SELECT COUNT(*) FROM traffic_schema_migrations WHERE version=1 AND migration_name='InitialTrafficSchema';";
+        Require(Convert.ToInt32(migrations.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "Traffic migration audit row is missing or duplicated.");
+    }
+
+    const string reviewAnalysis = "REVIEW_ANALYSIS";
+    const string reviewVideo = "REVIEW_VIDEO";
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, ForeignKeys = true
+    }.ToString()))
+    {
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+        void Seed(string sql)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+        Seed($"""
+            INSERT INTO traffic_analyses
+            (analysis_id,object_id,status,model_name,model_version,configuration_json,source_duration_seconds,
+             observed_vehicle_count,created_utc,completed_utc,is_published)
+            VALUES ('{reviewAnalysis}','{objectId}','COMPLETED','YOLOX-S','test','null',1800,1,
+                    '2026-12-22T00:00:00Z','2026-12-22T00:00:01Z',0);
+            """);
+        Seed($"""
+            INSERT INTO traffic_videos
+            (video_id,analysis_id,source_path,source_file_name,sha256,duration_seconds,frame_rate,width,height)
+            VALUES ('{reviewVideo}','{reviewAnalysis}','test.avi','test.avi','hash',1800,10,64,48);
+            """);
+        Seed($"""
+            INSERT INTO traffic_tracks
+            (track_id,analysis_id,video_id,tracker_local_id,vehicle_category,axle_count,axle_review_status,
+             first_seen_seconds,last_seen_seconds,confidence)
+            VALUES ('{reviewAnalysis}_T-01','{reviewAnalysis}','{reviewVideo}','T-01','OTHER',NULL,'NEEDS_REVIEW',1,20,0.8);
+            """);
+        Seed($"""
+            INSERT INTO traffic_crossings
+            (crossing_id,analysis_id,video_id,track_id,gate_id,direction,crossing_seconds,
+             vehicle_category,axle_count,equivalent_factor,is_counted)
+            VALUES ('CROSSING-01','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-01',
+                    'GATE_01','FORWARD',10,'OTHER',NULL,1.0,1);
+            """);
+        transaction.Commit();
+    }
+
+    var confirmedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
+        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.TwoAxleHeavyTruck, 4, true) },
+        durationSeconds: 1800);
+    Require(confirmedReview.UpdatedTracks == 1 && confirmedReview.UpdatedCrossings == 1 &&
+            confirmedReview.IntervalRows == 1,
+        "Manual traffic review did not update track, crossing and interval totals.");
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+    }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT t.vehicle_category,t.axle_count,t.axle_review_status,
+                   c.vehicle_category,c.axle_count,i.vehicle_count,i.equivalent_count
+            FROM traffic_tracks t
+            JOIN traffic_crossings c ON c.track_id=t.track_id
+            JOIN traffic_interval_totals i ON i.analysis_id=t.analysis_id
+            WHERE t.analysis_id=$analysis;
+            """;
+        command.Parameters.AddWithValue("$analysis", reviewAnalysis);
+        using var reader = command.ExecuteReader();
+        Require(reader.Read() &&
+                reader.GetString(0) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(1) == 4 &&
+                reader.GetString(2) == "CONFIRMED" &&
+                reader.GetString(3) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(4) == 4 &&
+                reader.GetInt32(5) == 1 && Math.Abs(reader.GetDouble(6) - 1.0) < 1e-9,
+            "Manual traffic corrections were not persisted consistently into tracks, crossings and interval totals.");
+    }
+    var unresolvedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
+        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false) },
+        durationSeconds: 1800);
+    Require(unresolvedReview.UpdatedTracks == 1 && unresolvedReview.UpdatedCrossings == 1,
+        "Unresolved manual review did not persist.");
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+    }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT axle_count,axle_review_status FROM traffic_tracks WHERE analysis_id=$analysis;";
+        command.Parameters.AddWithValue("$analysis", reviewAnalysis);
+        using var reader = command.ExecuteReader();
+        Require(reader.Read() && reader.IsDBNull(0) && reader.GetString(1) == "NEEDS_REVIEW",
+            "A record without explicit axle count and confirmation must remain NEEDS_REVIEW.");
+    }
+
+    string repeatedPath = TrafficAnalysisStore.Initialize(objectRoot, objectId);
+    Require(string.Equals(databasePath, repeatedPath, StringComparison.OrdinalIgnoreCase),
+        "Traffic database path changed between initialization calls.");
+
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath,
+        Mode = SqliteOpenMode.ReadOnly,
+        Pooling = false
+    }.ToString()))
+    {
+        connection.Open();
+        using var migrations = connection.CreateCommand();
+        migrations.CommandText = "SELECT COUNT(*) FROM traffic_schema_migrations;";
+        Require(Convert.ToInt32(migrations.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "Traffic initialization is not idempotent.");
+    }
+
+    string secondObjectPath = TrafficAnalysisStore.GetDatabasePath(objectRoot, "SECOND01");
+    Require(!string.Equals(databasePath, secondObjectPath, StringComparison.OrdinalIgnoreCase),
+        "Different objects resolve to the same Traffic database.");
+
+    bool rejectedTraversal = false;
+    try { TrafficAnalysisStore.GetDatabasePath(objectRoot, "../HCE600_Stitch_Current"); }
+    catch (ArgumentException) { rejectedTraversal = true; }
+    Require(rejectedTraversal, "Traffic database path accepted an unsafe ObjectId.");
+
+    // Exercise the bounded streaming decoder with a synthetic local video.
+    string sampleVideo = Path.Combine(root, "traffic-stream-test.avi");
+    using (var writer = new VideoWriter())
+    {
+        Require(writer.Open(sampleVideo, FourCC.MJPG, 10.0, new Size(64, 48)),
+            "OpenCV could not create the synthetic Traffic decoder test video.");
+        for (int i = 0; i < 12; i++)
+        {
+            using var image = new Mat(48, 64, MatType.CV_8UC3, new Scalar(i * 10, 30, 60));
+            writer.Write(image);
+        }
+    }
+
+    long previousFrame = -1;
+    var streamResult = await TrafficVideoStreamProcessor.ProcessAsync(
+        sampleVideo,
+        async (frame, token) =>
+        {
+            Require(frame.FrameIndex == previousFrame + 1, "Traffic decoder emitted frames out of source order.");
+            Require(frame.Width == 64 && frame.Height == 48, "Traffic decoder returned unexpected frame dimensions.");
+            previousFrame = frame.FrameIndex;
+            await Task.Delay(2, token);
+        },
+        bufferCapacity: 2);
+    Require(streamResult.ProcessedFrameCount == 12 && streamResult.DecodedFrameCount == 12,
+        "Traffic decoder did not deliver all frames from the synthetic video.");
+    Require(streamResult.BufferCapacity == 2, "Traffic decoder did not retain the requested bounded buffer size.");
+
+    using (var cancel = new CancellationTokenSource())
+    {
+        bool cancellationObserved = false;
+        try
+        {
+            await TrafficVideoStreamProcessor.ProcessAsync(
+                sampleVideo,
+                (frame, token) =>
+                {
+                    if (frame.FrameIndex >= 1) cancel.Cancel();
+                    return ValueTask.CompletedTask;
+                },
+                bufferCapacity: 1,
+                cancellationToken: cancel.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            cancellationObserved = true;
+        }
+        Require(cancellationObserved, "Traffic decoder did not propagate cancellation.");
+    }
+
+    // The local Traffic storage root is per-user and independent from the shared field-media/server path.
+    string localRoot = TrafficObjectDataRootResolver.GetLocalDataRoot();
+    string expectedLocalRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD");
+    Require(string.Equals(Path.GetFullPath(localRoot), Path.GetFullPath(expectedLocalRoot), StringComparison.OrdinalIgnoreCase),
+        "Traffic local root must be rooted in LocalApplicationData, not FieldMediaRootFolder or ServerFolderPath.");
+    string objectWorkspace = TrafficObjectDataRootResolver.GetObjectWorkspaceRoot(objectId);
+    Require(objectWorkspace.Contains(Path.Combine("Objects", objectId), StringComparison.OrdinalIgnoreCase),
+        "Per-object workspace root is not isolated by ObjectId.");
+
+    // Verify NCHW tensor creation used by the CPU ONNX adapter.
+    var tensor = TrafficOnnxModelSession.CreateNchwTensor(new float[] { 1, 2, 3, 4, 5, 6 }, 1, 2, 3);
+    Require(tensor.Dimensions.SequenceEqual(new[] { 1, 1, 2, 3 }) && tensor.Buffer.Span[5] == 6,
+        "Traffic ONNX NCHW tensor shape or data order is incorrect.");
+
+    // Two-stage ByteTrack association keeps a stable TrackId through high- and low-score detections.
+    var tracker = new TrafficByteTrack(
+        highThreshold: 0.50, lowThreshold: 0.10, newTrackThreshold: 0.60,
+        matchIouThreshold: 0.20, maxLostFrames: 5);
+    var tracked1 = tracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(5, 0, 15, 20), 0.95, 2, "car")
+    });
+    Require(tracked1.Count == 1, "ByteTrack did not create a track for a high-confidence detection.");
+    string stableTrackId = tracked1[0].TrackId;
+    var tracked2 = tracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(6, 0, 16, 20), 0.92, 2, "car")
+    });
+    Require(tracked2.Count == 1 && tracked2[0].TrackId == stableTrackId,
+        "ByteTrack did not preserve TrackId across adjacent frames.");
+    var tracked3 = tracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(7, 0, 17, 20), 0.22, 2, "car")
+    });
+    Require(tracked3.Count == 1 && tracked3[0].TrackId == stableTrackId,
+        "ByteTrack low-confidence second-stage association failed.");
+
+    // Kalman prediction must preserve identities when two vehicles approach,
+    // partially overlap, disappear for one frame, and emerge in reversed x-order.
+    var occlusionTracker = new TrafficByteTrack(
+        highThreshold: 0.50, lowThreshold: 0.10, newTrackThreshold: 0.60,
+        matchIouThreshold: 0.08, maxLostFrames: 4);
+    var overlap1 = occlusionTracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(11, 10, 29, 30), 0.96, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(51, 10, 69, 30), 0.95, 2, "car")
+    });
+    Require(overlap1.Count == 2, "Kalman overlap fixture did not create two tracks.");
+    string leftToRightId = overlap1[0].TrackId;
+    string rightToLeftId = overlap1[1].TrackId;
+
+    var overlap2 = occlusionTracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(17, 10, 35, 30), 0.94, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(45, 10, 63, 30), 0.93, 2, "car")
+    });
+    Require(overlap2.Count == 2 && overlap2[0].TrackId == leftToRightId &&
+        overlap2[1].TrackId == rightToLeftId, "Kalman tracker swapped identities during approach.");
+
+    var overlap3 = occlusionTracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(23, 10, 41, 30), 0.91, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(39, 10, 57, 30), 0.92, 2, "car")
+    });
+    Require(overlap3.Count == 2 && overlap3[0].TrackId == leftToRightId &&
+        overlap3[1].TrackId == rightToLeftId, "Kalman tracker swapped identities during partial overlap.");
+
+    Require(occlusionTracker.Update(Array.Empty<TrafficDetection>()).Count == 0,
+        "Occluded tracks must not be reported as visible detections.");
+    var overlapRecovered = occlusionTracker.Update(new[]
+    {
+        // Detection order is now reversed: the right-moving vehicle is second.
+        new TrafficDetection(new TrafficBoundingBox(27, 10, 45, 30), 0.90, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(35, 10, 53, 30), 0.91, 2, "car")
+    });
+    Require(overlapRecovered.Count == 2, "Kalman tracker failed to recover both tracks after one occluded frame.");
+    var recoveredLeftToRight = overlapRecovered.Single(t => t.TrackId == leftToRightId);
+    var recoveredRightToLeft = overlapRecovered.Single(t => t.TrackId == rightToLeftId);
+    Require(recoveredLeftToRight.Box.CenterX > recoveredRightToLeft.Box.CenterX,
+        "Kalman prediction failed to preserve vehicle identities after the overlap and reversed detection order.");
+
+    // A finite gate crossing is counted once for a track; a parked/jittering track is not counted.
+    var gateCounter = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 2);
+    var gate = new TrafficGate(15, 0, 15, 30);
+    var gateTrackA = new TrafficTrackedObject("GATE-TRACK-1", new TrafficBoundingBox(5, 0, 10, 10), 0.9, 2, "car", 1);
+    var gateTrackB = new TrafficTrackedObject("GATE-TRACK-1", new TrafficBoundingBox(10, 0, 15, 10), 0.9, 2, "car", 2);
+    var gateTrackC = new TrafficTrackedObject("GATE-TRACK-1", new TrafficBoundingBox(15, 0, 20, 10), 0.9, 2, "car", 3);
+    Require(gateCounter.Observe("GATE-1", gate, gateTrackA, 0) is null, "Gate counted a vehicle before crossing.");
+    Require(gateCounter.Observe("GATE-1", gate, gateTrackB, 1) is null, "Gate counted a vehicle before the line segment was crossed.");
+    var crossing = gateCounter.Observe("GATE-1", gate, gateTrackC, 2);
+    Require(crossing is not null && crossing.TrackId == "GATE-TRACK-1",
+        "Gate did not emit a crossing event after a valid segment intersection.");
+    Require(Math.Abs(crossing!.TimestampSeconds - 1.5) < 1e-6 &&
+        Math.Abs(crossing.ImageX - 15) < 1e-6,
+        "Gate crossing time and image coordinate were not interpolated at the line intersection.");
+    Require(gateCounter.Observe("GATE-1", gate, gateTrackC with { Box = new TrafficBoundingBox(20, 0, 25, 10) }, 3) is null,
+        "Gate counted the same TrackId more than once.");
+
+
+    // YOLOX-S golden fixtures: BGR NCHW letterbox, padding, decoded output, NMS and inverse mapping.
+    var yoloContract = new TrafficYoloXModelContract(100, 100, "images", "output",
+        new[] { "car", "truck" }, DecodeInInference: true, Strides: Array.Empty<int>(),
+        ConfidenceThreshold: 0.25, NmsThreshold: 0.45);
+    var yolo = new TrafficYoloXOnnxAdapter(yoloContract);
+    byte[] solidBgr = Enumerable.Repeat(new byte[] { 10, 20, 30 }, 8).SelectMany(x => x).ToArray();
+    var preprocessed = yolo.PreprocessBgr(solidBgr, 4, 2);
+    Require(preprocessed.Transform.Scale == 25 && preprocessed.Transform.PadLeft == 0 &&
+        preprocessed.Transform.PadTop == 0, "YOLOX letterbox transform golden value changed.");
+    int plane = 100 * 100;
+    Require(Math.Abs(preprocessed.Nchw[25 * 100 + 50] - 10f) < 1e-6 &&
+        Math.Abs(preprocessed.Nchw[2 * plane + 25 * 100 + 50] - 30f) < 1e-6,
+        "YOLOX preprocessing must preserve official BGR NCHW channel order and 0-255 scale.");
+    Require(Math.Abs(preprocessed.Nchw[2 * plane + 99 * 100 + 99] - 114f) < 1e-6,
+        "YOLOX letterbox padding must use pixel value 114.");
+
+    float[] yoloOutput =
+    {
+        50, 50, 20, 20, .90f, .80f, .10f,
+        51, 50, 20, 20, .85f, .70f, .05f,
+        50, 50, 20, 20, .70f, .05f, .95f
+    };
+    var decodeTransform = new TrafficLetterboxTransform(100, 50, 100, 100, 1, 0, 0);
+    var yoloDetections = yolo.Decode(yoloOutput, 3, decodeTransform);
+    Require(yoloDetections.Count == 2, "YOLOX class-aware NMS did not suppress the duplicate car box.");
+    Require(yoloDetections[0].Label == "car" && Math.Abs(yoloDetections[0].Confidence - .72) < 1e-5,
+        "YOLOX objectness × class confidence golden value changed.");
+    var mappedBox = yoloDetections[0].Box;
+    Require(Math.Abs(mappedBox.Left - 40) < 1e-6 &&
+        Math.Abs(mappedBox.Top - 40) < 1e-6 &&
+        Math.Abs(mappedBox.Right - 60) < 1e-6 &&
+        Math.Abs(mappedBox.Bottom - 50) < 1e-6,
+        $"YOLOX inverse letterbox coordinate mapping golden value changed. Actual=({mappedBox.Left:R},{mappedBox.Top:R},{mappedBox.Right:R},{mappedBox.Bottom:R}); label={yoloDetections[0].Label}; confidence={yoloDetections[0].Confidence:R}; count={yoloDetections.Count}.");
+
+
+    // Raw YOLOX head decoding: one stride-8 cell, exp(width/height) and grid offset.
+    var rawContract = new TrafficYoloXModelContract(16, 16, "images", "output",
+        new[] { "car" }, DecodeInInference: false, Strides: new[] { 8 },
+        ConfidenceThreshold: 0.25, NmsThreshold: 0.45);
+    var rawAdapter = new TrafficYoloXOnnxAdapter(rawContract);
+    float[] rawOutput = new float[4 * 6];
+    rawOutput[0] = 1; rawOutput[1] = 1; rawOutput[2] = (float)Math.Log(2);
+    rawOutput[3] = (float)Math.Log(2); rawOutput[4] = .9f; rawOutput[5] = .9f;
+    var rawDetections = rawAdapter.Decode(rawOutput, 4,
+        new TrafficLetterboxTransform(16, 16, 16, 16, 1, 0, 0));
+    Require(rawDetections.Count == 1 && Math.Abs(rawDetections[0].Box.CenterX - 8) < 1e-5 &&
+        Math.Abs(rawDetections[0].Box.Width - 16) < 1e-4,
+        "YOLOX raw grid/stride decoding golden value changed.");
+
+    var uncertainAxles = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.ThreeOrFourAxleTruck, .95,
+        new TrafficAxleEvidence(4, .92, WheelsOccluded: true, VehicleFullyVisible: true));
+    Require(uncertainAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && uncertainAxles.AxleCount is null &&
+        uncertainAxles.ReviewReason == "WHEELS_OCCLUDED",
+        "Occluded wheels must produce NEEDS_REVIEW and must not persist a guessed axle count.");
+    var lowConfidenceAxles = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.PassengerCar, .42,
+        new TrafficAxleEvidence(2, .99, WheelsOccluded: false, VehicleFullyVisible: true));
+    Require(lowConfidenceAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && lowConfidenceAxles.AxleCount is null,
+        "Low category confidence must produce NEEDS_REVIEW.");
+    var confirmedAxles = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.FivePlusAxleRoadTrain, .97,
+        new TrafficAxleEvidence(6, .96, WheelsOccluded: false, VehicleFullyVisible: true));
+    Require(confirmedAxles.AxleStatus == TrafficAxleReviewStatus.Confirmed && confirmedAxles.AxleCount == 6,
+        "High-confidence visible axle evidence must be confirmed.");
+
+    Console.WriteLine("Traffic object identity and isolated SQLite, ONNX, ByteTrack and gate regression: PASS");
+}
+finally
+{
+    try { Directory.Delete(root, true); } catch { }
+}

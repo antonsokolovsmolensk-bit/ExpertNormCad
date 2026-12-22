@@ -36,7 +36,7 @@ namespace ExpertNormCAD.Engines
             var includedFiles = new HashSet<string>(project.SourceFiles.Where(sf => sf.IsIncluded)
                 .Select(sf => sf.FilePath ?? sf.FileName ?? string.Empty).Where(v => !string.IsNullOrWhiteSpace(v)), StringComparer.OrdinalIgnoreCase);
             var includedNames = new HashSet<string>(includedFiles.Select(Path.GetFileName).Where(v => !string.IsNullOrWhiteSpace(v))!, StringComparer.OrdinalIgnoreCase);
-            bool SourceIncluded(string? source) => includedFiles.Count == 0 || string.IsNullOrWhiteSpace(source) ||
+            bool SourceIncluded(string? source) => string.IsNullOrWhiteSpace(source) ||
                 includedFiles.Contains(source) || includedNames.Contains(Path.GetFileName(source));
             int invalidGeometrySkipped = project.CadEntities.Count(e => e.IsVisible && e.Points.Count > 0 && e.Points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y)));
             var entities = project.CadEntities.Where(e => e.IsVisible && e.Points.Count > 0 && e.Points.All(p => double.IsFinite(p.X) && double.IsFinite(p.Y)) &&

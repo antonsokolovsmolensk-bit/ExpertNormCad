@@ -1,33 +1,18 @@
-name: Windows build and artifacts
+name: Unified Windows control build
+# Keep the integration branch continuously build-checked before packaging.
 
 on:
   push:
     branches:
-      - feature/robust-satellite-vectorization
-      - feature/private-diagnostics-upload
-      - feature/second-pass-satellite-vectorization
-      - feature/cmm-integrated-dtm-dsm
-    tags:
-      - 'v*'
-  pull_request:
-    branches:
-      - main
-      - feature/robust-satellite-vectorization
-      - feature/private-diagnostics-upload
-      - feature/cmm-integrated-dtm-dsm
+      - integration/full-control-build-2026-12
+      - pooled/namespaced-georeference
   workflow_dispatch:
-    inputs:
-      release_version:
-        description: "Версия релиза без префикса v (например, 1.10.13)"
-        required: true
-        default: "1.10.13"
-        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: windows-build-${{ github.ref }}
+  group: unified-windows-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -37,76 +22,339 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify removed in-app journal stays removed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Test-Path "Engines/ProjectRevisionLogEngine.cs") { throw "Removed ProjectRevisionLogEngine has returned." }
+          if (Test-Path "docs/PROJECT_WORKLOG.md") { throw "Do not create a duplicate worklog; docs/PROJECT_CONTEXT.md is the main project document." }
+          if (-not (Test-Path "docs/PROJECT_CONTEXT.md")) { throw "Main project document docs/PROJECT_CONTEXT.md is missing." }
+          $sourceFiles = Get-ChildItem -Path . -Recurse -File -Include "*.cs","*.xaml" | Where-Object { $_.FullName -notmatch "[\\/](bin|obj|\.git)[\\/]" }
+          $forbidden = $sourceFiles | Select-String -Pattern "ProjectRevisionLogEngine|BtnRevisionLog|project\.RevisionLog|ProjectRevisionEntry|EnsureGeometryFlightJournal|RecordGeometryFlightJournal"
+          if ($forbidden) { $forbidden | ForEach-Object { Write-Host $_.Path ":" $_.LineNumber ":" $_.Line }; throw "In-app revision journal references found in source." }
+
       - name: Set build version
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_TYPE -eq "tag") { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
-          elseif ("${{ github.event_name }}" -eq "workflow_dispatch") { $version = "${{ inputs.release_version }}" }
-          else { $version = "1.10.${{ github.run_number }}" }
+          else { $version = "1.10.15" }
+          $buildNumber = $env:GITHUB_RUN_NUMBER
           "BUILD_VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD_NUMBER=$buildNumber" >> $env:GITHUB_ENV
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      - name: Build administrator license issuer
-        run: dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release
-
-      - name: Publish administrator license issuer
+      - name: Download and smoke-test OpenMVS CPU-only runtime
         shell: pwsh
         run: |
-          dotnet publish tools/LicenseIssuer/LicenseIssuer.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-license-issuer
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item "tools/LicenseIssuer/README.md" "publish-license-issuer/README.txt"
-          Copy-Item "tools/LicenseIssuer/01-create-admin-key.bat" "publish-license-issuer/01-create-admin-key.bat"
-          Copy-Item "tools/LicenseIssuer/02-issue-license.bat" "publish-license-issuer/02-issue-license.bat"
-          Compress-Archive -Path "publish-license-issuer/*" -DestinationPath "LicenseIssuer-win-x64.zip" -CompressionLevel Optimal
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "OpenMVS_Windows_x64.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "OpenMVS_CPU"
+          $uri = "https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip"
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          $expectedSha256 = "0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167"
+          $actualSha256 = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) { throw "OpenMVS CPU archive SHA256 mismatch: $actualSha256" }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $interface = Get-ChildItem -Path $extract -Recurse -Filter "InterfaceCOLMAP.exe" | Select-Object -First 1
+          $densify = Get-ChildItem -Path $extract -Recurse -Filter "DensifyPointCloud.exe" | Select-Object -First 1
+          $reconstruct = Get-ChildItem -Path $extract -Recurse -Filter "ReconstructMesh.exe" | Select-Object -First 1
+          $refine = Get-ChildItem -Path $extract -Recurse -Filter "RefineMesh.exe" | Select-Object -First 1
+          $texture = Get-ChildItem -Path $extract -Recurse -Filter "TextureMesh.exe" | Select-Object -First 1
+          if ($null -eq $interface -or $null -eq $densify -or $null -eq $reconstruct -or $null -eq $refine -or $null -eq $texture) {
+            throw "OpenMVS CPU archive does not contain the full InterfaceCOLMAP/DensifyPointCloud/ReconstructMesh/RefineMesh/TextureMesh toolchain."
+          }
+          $toolPaths = @($interface,$densify,$reconstruct,$refine,$texture)
+          if (($toolPaths | Where-Object { $_.DirectoryName -ne $interface.DirectoryName }).Count -gt 0) {
+            throw "OpenMVS CLI binaries are not in the same bin directory."
+          }
+          foreach ($tool in $toolPaths) {
+            $probe = Start-Process -FilePath $tool.FullName -ArgumentList "--help" -WorkingDirectory $tool.DirectoryName -PassThru -Wait -NoNewWindow
+            if ($probe.ExitCode -notin @(0, 1)) { throw "$($tool.Name) failed to initialize. ExitCode=$($probe.ExitCode)" }
+          }
+          "OPENMVS_BIN_DIR=$($interface.DirectoryName)" >> $env:GITHUB_ENV
+          "OPENMVS_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
+          "OPENMVS_SHA256=$actualSha256" >> $env:GITHUB_ENV
+          Write-Host "OpenMVS CPU-only runtime v2.4.0 passed dense, mesh, refine and texture CLI startup smoke tests."
 
-      - name: Upload administrator utility
-        uses: actions/upload-artifact@v4
-        with:
-          name: ExpertNormCAD-LicenseIssuer-win-x64
-          path: LicenseIssuer-win-x64.zip
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Restore standard edition
-        run: dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
-
-      - name: Build standard edition
-        shell: pwsh
-        run: dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
-
-      - name: Publish standard edition
+      - name: Download and smoke-test COLMAP 4.1.1 CPU-only runtime
         shell: pwsh
         run: |
-          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$env:BUILD_VERSION"
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "colmap-x64-windows-nocuda-4.1.1.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "COLMAP_4.1.1_CPU"
+          $uri = "https://github.com/colmap/colmap/releases/download/4.1.1/colmap-x64-windows-nocuda.zip"
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          $expectedSha256 = "faf1247d2ec90933aa8bd003709790abf0211cdc132cceec4c831718f2e0895a"
+          $actualSha256 = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) { throw "COLMAP 4.1.1 archive SHA256 mismatch: $actualSha256" }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $wrapper = Get-ChildItem -Path $extract -Recurse -Filter "COLMAP.bat" | Select-Object -First 1
+          $cli = Get-ChildItem -Path $extract -Recurse -Filter "colmap.exe" | Select-Object -First 1
+          if ($null -eq $wrapper -or $null -eq $cli) { throw "COLMAP 4.1.1 archive does not contain COLMAP.bat and colmap.exe." }
+          $probe = Start-Process -FilePath $env:ComSpec -ArgumentList @("/d", "/c", "`"$($wrapper.FullName)`" -h") -PassThru -Wait -NoNewWindow
+          if ($probe.ExitCode -notin @(0, 1)) { throw "COLMAP 4.1.1 CLI failed to initialize. ExitCode=$($probe.ExitCode)" }
+          "COLMAP_RUNTIME_ROOT=$extract" >> $env:GITHUB_ENV
+          "COLMAP_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
+          "COLMAP_SHA256=$actualSha256" >> $env:GITHUB_ENV
+          Write-Host "COLMAP 4.1.1 CPU-only runtime passed CLI startup smoke test."
+
+          # Verify that this exact bundled binary accepts native 360-degree EQUIRECTANGULAR images.
+          $sphereRoot = Join-Path $env:RUNNER_TEMP "colmap-spherical-smoke"
+          $sphereImages = Join-Path $sphereRoot "images"
+          New-Item -ItemType Directory -Force -Path $sphereImages | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object System.Drawing.Bitmap(256,128)
+          try {
+            for ($y = 0; $y -lt 128; $y++) {
+              for ($x = 0; $x -lt 256; $x++) {
+                $v = (($x * 17 + $y * 31 + (($x - $y) * ($x - $y))) % 256)
+                $bitmap.SetPixel($x,$y,[System.Drawing.Color]::FromArgb($v,($v * 3) % 256,($v * 7) % 256))
+              }
+            }
+            $bitmap.Save((Join-Path $sphereImages "pano_test.jpg"),[System.Drawing.Imaging.ImageFormat]::Jpeg)
+          } finally { $bitmap.Dispose() }
+          $sphereDb = Join-Path $sphereRoot "database.db"
+          $env:PATH = "$($cli.DirectoryName);$env:PATH"
+          $sphereArgs = @(
+            "feature_extractor",
+            "--database_path", $sphereDb,
+            "--image_path", $sphereImages,
+            "--ImageReader.camera_model", "EQUIRECTANGULAR",
+            "--ImageReader.single_camera", "1",
+            "--FeatureExtraction.use_gpu", "0",
+            "--FeatureExtraction.num_threads", "1"
+          )
+          $sphereProbe = Start-Process -FilePath $cli.FullName -ArgumentList $sphereArgs -WorkingDirectory $cli.DirectoryName -PassThru -Wait -NoNewWindow
+          if ($sphereProbe.ExitCode -ne 0 -or -not (Test-Path $sphereDb)) {
+            throw "COLMAP 4.1.1 native EQUIRECTANGULAR feature extraction smoke test failed. ExitCode=$($sphereProbe.ExitCode)"
+          }
+          Write-Host "COLMAP 4.1.1 native EQUIRECTANGULAR camera model passed feature-extraction smoke test."
+
+          # Assert the exact bundled 4.1.1 CLI exposes custom-pair matching and
+          # per-folder camera isolation before the production graph pipeline relies on it.
+          $matchesHelp = (& $wrapper.FullName matches_importer -h 2>&1 | Out-String)
+          if ($matchesHelp -notmatch "--match_list_path" -or
+              $matchesHelp -notmatch "--match_type" -or
+              $matchesHelp -notmatch "FeatureMatching.use_gpu" -or
+              $matchesHelp -notmatch "TwoViewGeometry.max_error" -or
+              $matchesHelp -notmatch "TwoViewGeometry.min_num_inliers" -or
+              $matchesHelp -notmatch "TwoViewGeometry.min_inlier_ratio" -or
+              $matchesHelp -notmatch "TwoViewGeometry.confidence" -or
+              $matchesHelp -notmatch "TwoViewGeometry.max_num_trials") {
+            throw "COLMAP 4.1.1 matches_importer does not expose required custom-pair matching options."
+          }
+          $featureHelp = (& $wrapper.FullName feature_extractor -h 2>&1 | Out-String)
+          if ($featureHelp -notmatch "ImageReader.single_camera_per_folder" -or
+              $featureHelp -notmatch "image_list_path" -or
+              $featureHelp -notmatch "SiftExtraction.estimate_affine_shape" -or
+              $featureHelp -notmatch "SiftExtraction.domain_size_pooling") {
+            throw "COLMAP 4.1.1 feature_extractor lacks required image-list, per-folder camera, or Media affine-SIFT options."
+          }
+          $mergeHelp = (& $wrapper.FullName database_merger -h 2>&1 | Out-String)
+          if ($mergeHelp -notmatch "database_path1" -or
+              $mergeHelp -notmatch "database_path2" -or
+              $mergeHelp -notmatch "merged_database_path") {
+            throw "COLMAP 4.1.1 database_merger does not expose the expected database merge options."
+          }
+          Write-Host "COLMAP 4.1.1 custom pairs, per-folder camera, database merger, per-pair RANSAC, and Media affine-SIFT CLI options passed."
+
+          # Exercise the exact staging-database -> common database -> custom-pair matcher
+          # sequence used by the ImageTask graph. This is a CLI/runtime smoke fixture,
+          # not a claim that the production 26-task imagery has been reconstructed.
+          $pairRoot = Join-Path $env:RUNNER_TEMP "colmap-inter-task-smoke"
+          $pairImages = Join-Path $pairRoot "images"
+          $task1 = Join-Path $pairImages "task_01"
+          $task2 = Join-Path $pairImages "task_02"
+          New-Item -ItemType Directory -Force -Path $task1,$task2 | Out-Null
+          Copy-Item (Join-Path $sphereImages "pano_test.jpg") (Join-Path $task1 "pano_test.jpg")
+          Copy-Item (Join-Path $sphereImages "pano_test.jpg") (Join-Path $task2 "pano_test.jpg")
+          $list1 = Join-Path $pairRoot "task_01.txt"
+          $list2 = Join-Path $pairRoot "task_02.txt"
+          Set-Content -Path $list1 -Value "task_01/pano_test.jpg" -NoNewline
+          Set-Content -Path $list2 -Value "task_02/pano_test.jpg" -NoNewline
+          $db1 = Join-Path $pairRoot "task_01.db"
+          $db2 = Join-Path $pairRoot "task_02.db"
+          $commonDb = Join-Path $pairRoot "database.db"
+          $pairList = Join-Path $pairRoot "pairs.txt"
+          & $cli.FullName feature_extractor --database_path $db1 --image_path $pairImages --image_list_path $list1 --ImageReader.single_camera_per_folder 1 --FeatureExtraction.use_gpu 0 --FeatureExtraction.num_threads 1
+          if ($LASTEXITCODE -ne 0) { throw "COLMAP 4.1.1 task_01 feature extraction smoke failed." }
+          & $cli.FullName feature_extractor --database_path $db2 --image_path $pairImages --image_list_path $list2 --ImageReader.single_camera_per_folder 1 --FeatureExtraction.use_gpu 0 --FeatureExtraction.num_threads 1
+          if ($LASTEXITCODE -ne 0) { throw "COLMAP 4.1.1 task_02 feature extraction smoke failed." }
+          & $cli.FullName database_merger --database_path1 $db1 --database_path2 $db2 --merged_database_path $commonDb
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $commonDb)) { throw "COLMAP 4.1.1 database_merger runtime smoke failed." }
+          Set-Content -Path $pairList -Value "task_01/pano_test.jpg task_02/pano_test.jpg" -NoNewline
+          & $cli.FullName matches_importer --database_path $commonDb --match_list_path $pairList --match_type pairs --FeatureMatching.use_gpu 0 --FeatureMatching.num_threads 1
+          if ($LASTEXITCODE -ne 0) { throw "COLMAP 4.1.1 matches_importer custom-pair matching smoke failed." }
+          Write-Host "COLMAP 4.1.1 task-prefixed feature DB merge and custom-pair matching runtime smoke passed."
+
+      - name: Restore and build ExpertNormCAD
+        shell: pwsh
+        run: |
+          dotnet restore ExpertNormCAD.csproj -p:EnablePaddleOcr=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found in standard package." }
+          dotnet build ExpertNormCAD.csproj --configuration Release --no-restore -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run raster guide preservation regression
+        shell: pwsh
+        run: |
+          dotnet run --project tests/PreservationRegression/PreservationRegression.csproj --configuration Release -p:EnablePaddleOcr=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run HCE600 filter and georeference regression
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Hce600Regression/Hce600Regression.csproj --configuration Release -p:EnablePaddleOcr=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run isolated traffic identity and SQLite regression
+        shell: pwsh
+        run: |
+          dotnet run --project tests/TrafficRegression/TrafficRegression.csproj --configuration Release -p:EnablePaddleOcr=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish ExpertNormCAD
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')))
+        shell: pwsh
+        run: |
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$env:BUILD_VERSION -p:AssemblyVersion="$($env:BUILD_VERSION).0" -p:FileVersion="$($env:BUILD_VERSION).0" -p:InformationalVersion="$($env:BUILD_VERSION)+build.$($env:BUILD_NUMBER)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "publish-standard/ExpertNormCAD.exe")) { throw "ExpertNormCAD.exe was not found." }
           Get-ChildItem "publish-standard" -Recurse -Filter "*.pdb" | Remove-Item -Force
           Copy-Item "docs/PROJECT_CONTEXT.md" "publish-standard/PROJECT_CONTEXT.txt"
-          Compress-Archive -Path "publish-standard/*" -DestinationPath "ExpertNormCAD-Standard-win-x64.zip" -CompressionLevel Optimal
+          Copy-Item "packaging/Run-ExpertNormCAD.bat" "publish-standard/Запустить ExpertNormCAD.bat"
+          Copy-Item "packaging/START_HERE_RU.txt" "publish-standard/НАЧАТЬ_ЗДЕСЬ.txt"
+          # Include the reviewed program overview video in the same distributable ZIP.
+          # Never generate or substitute a placeholder when the real-screen recording is absent.
+          $overviewVideo = "Media/ExpertNormCAD_Overview.mp4"
+          if (Test-Path $overviewVideo) {
+            New-Item -ItemType Directory -Force -Path "publish-standard/Media" | Out-Null
+            Copy-Item $overviewVideo "publish-standard/Media/ExpertNormCAD_Overview.mp4" -Force
+            Write-Host "Included program overview video in the ExpertNormCAD package."
+          }
+          else {
+            Write-Warning "Overview video is not yet present. The package will not contain a placeholder video."
+          }
+          # COLMAP/OpenMVS are smoke-tested from RUNNER_TEMP above, but are external
+          # optional tools and must never be copied into the ExpertNormCAD distribution.
+          Write-Host "External COLMAP/OpenMVS runtimes remain outside publish-standard."
 
-      # Bootstrap build is needed once on the owner's PC to create the key pair in the integrated Settings UI.
-      # It is an Actions artifact only; no public release is created until the matching public PEM is embedded.
-      - name: Upload bootstrap package for first license setup
-        if: hashFiles('Core/license-public-key.pem') == ''
+      - name: Assemble ExpertNormCAD-only package
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')))
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $package = "ExpertNormCAD-win-x64"
+          if (Test-Path $package) { Remove-Item $package -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item "publish-standard/*" $package -Recurse -Force
+          @"
+          ExpertNormCAD control build $env:BUILD_VERSION (build $env:BUILD_NUMBER)
+          Commit: $env:GITHUB_SHA
+
+          Package contents:
+          - ExpertNormCAD.exe and all main application modules
+          - COLMAP and OpenMVS are external optional tools and are NOT bundled.
+          - Configure paths to already-installed COLMAP and OpenMVS in Settings for full photogrammetry.
+          - PROJECT_CONTEXT.txt (main project document)
+          - Russian launch instructions
+
+          OCR:
+          This build uses the Windows OCR backend. PaddleOCR is disabled and is not included.
+          Separate ScanMergeCAD and LicenseIssuer applications are not part of this package.
+          "@ | Set-Content "$package/CONTROL_BUILD_README.txt" -Encoding UTF8
+          $zip = "ExpertNormCAD-win-x64-$env:BUILD_VERSION-build$env:BUILD_NUMBER.zip"
+          Compress-Archive -Path "$package/*" -DestinationPath $zip -CompressionLevel Optimal
+          $verifyDir = Join-Path $env:RUNNER_TEMP "verify-expertnormcad-only"
+          if (Test-Path $verifyDir) { Remove-Item $verifyDir -Recurse -Force }
+          Expand-Archive -Path $zip -DestinationPath $verifyDir -Force
+          $requiredFiles = @(
+            "ExpertNormCAD.exe",
+            "PROJECT_CONTEXT.txt",
+            "CONTROL_BUILD_README.txt",
+            "Запустить ExpertNormCAD.bat",
+            "НАЧАТЬ_ЗДЕСЬ.txt"
+          )
+          foreach ($relativePath in $requiredFiles) {
+            if (-not (Test-Path (Join-Path $verifyDir $relativePath))) {
+              throw "ExpertNormCAD-only ZIP is missing required file: $relativePath"
+            }
+          }
+          $bundledEngines = Get-ChildItem -LiteralPath $verifyDir -Recurse -Force | Where-Object {
+            $_.FullName -match '[\\/](COLMAP|OpenMVS)([\\/]|$)' -or
+            $_.Name -in @('colmap.exe','InterfaceCOLMAP.exe','DensifyPointCloud.exe')
+          }
+          if ($bundledEngines) { throw "External photogrammetry engines must not be bundled: $($bundledEngines.FullName -join ', ')" }
+          $forbidden = Get-ChildItem -LiteralPath $verifyDir -Recurse -Force | Where-Object {
+            $_.FullName -match 'ScanMergeCAD|LicenseIssuer|Paddle'
+          }
+          if ($forbidden) { throw "Forbidden product found in ExpertNormCAD-only package: $($forbidden.FullName -join ', ')" }
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content "$zip.sha256" "$sha  $zip" -Encoding ASCII
+          "FULL_PACKAGE_ZIP=$zip" >> $env:GITHUB_ENV
+          Write-Host "ExpertNormCAD-only package: $zip"
+          Write-Host "SHA256: $sha"
+          Write-Host "Verified: no COLMAP/OpenMVS binaries or directories are present in the distributable."
+
+      - name: Upload the single full control build
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package]')))
         uses: actions/upload-artifact@v4
         with:
-          name: ExpertNormCAD-LicenseBootstrap-win-x64
+          name: ExpertNormCAD-win-x64-${{ github.run_number }}
           path: |
-            ExpertNormCAD-Standard-win-x64.zip
+            ${{ env.FULL_PACKAGE_ZIP }}
+            ${{ env.FULL_PACKAGE_ZIP }}.sha256
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
+      - name: Prepare updater-compatible control release
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package]'))) && github.ref == 'refs/heads/integration/full-control-build-2026-12' && !contains(github.event.head_commit.message, '[artifact-only]')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $alias = "ExpertNormCAD-Standard-win-x64.zip"
+          Copy-Item -LiteralPath $env:FULL_PACKAGE_ZIP -Destination $alias -Force
+          $sha = (Get-FileHash -LiteralPath $alias -Algorithm SHA256).Hash.ToLowerInvariant()
+          $publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+          $metadata = [ordered]@{
+            Tag = "control-$env:GITHUB_RUN_ID"
+            Name = "ExpertNormCAD control build $env:BUILD_VERSION build $env:BUILD_NUMBER"
+            Version = $env:BUILD_VERSION
+            BuildNumber = $env:BUILD_NUMBER
+            RunId = $env:GITHUB_RUN_ID
+            Commit = $env:GITHUB_SHA
+            Branch = $env:GITHUB_REF_NAME
+            PublishedAtUtc = $publishedAt
+            PackageFileName = $alias
+            FullPackageFileName = $env:FULL_PACKAGE_ZIP
+            Sha256 = $sha
+            PackageContents = @("ExpertNormCAD; external COLMAP/OpenMVS are not bundled")
+          }
+          $metadata | ConvertTo-Json -Depth 5 | Set-Content -Path "control-build.json" -Encoding utf8
+          Write-Host "Prepared updater alias $alias with SHA256 $sha"
 
-      - name: Upload downloadable packages
-        if: hashFiles('Core/license-public-key.pem') != ''
-        uses: actions/upload-artifact@v4
+      - name: Publish updater-visible control prerelease
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package]'))) && github.ref == 'refs/heads/integration/full-control-build-2026-12' && !contains(github.event.head_commit.message, '[artifact-only]')
+        uses: softprops/action-gh-release@v2
         with:
-          name: ExpertNormCAD-win-x64
-          path: |
-            ExpertNormCAD-Standard-win-x64.zip
-          if-no-files-found: error
-          retention-days: 14
+          tag_name: control-${{ github.run_id }}
+          name: ExpertNormCAD контрольная сборка — ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          body: |
+            Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
+            Состав: только ExpertNormCAD и необходимые runtime-компоненты приложения. COLMAP и OpenMVS не включены: приложение использует уже установленные внешние инструменты, указанные в Настройках. ScanMergeCAD, LicenseIssuer и Paddle не включены.
+            Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
+            Это prerelease для приёмочной проверки, не стабильный релиз.
+          files: |
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-win-x64-*.zip
+            ExpertNormCAD-win-x64-*.zip.sha256
+            control-build.json
+          fail_on_unmatched_files: true

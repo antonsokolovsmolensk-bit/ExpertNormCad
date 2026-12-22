@@ -10,6 +10,8 @@ namespace ExpertNormCAD.Core
     {
         public string Language { get; set; } = "RU";
         public string PhotogrammetryExePath { get; set; } = @"C:\Tools\COLMAP\COLMAP.bat";
+        /// <summary>Необязательный путь к папке bin OpenMVS; пусто = автоматический поиск.</summary>
+        public string OpenMvsBinDirectory { get; set; } = string.Empty;
         public string AdminTabletsRootFolder { get; set; } = string.Empty;
         public string FieldMediaRootFolder { get; set; } = string.Empty;
         public string ServerProjectsFolder { get; set; } = string.Empty;
@@ -27,6 +29,8 @@ namespace ExpertNormCAD.Core
         /// <summary>Размер навигационного индикатора в процентах от стандартного.</summary>
         public double OrbitNavigationScale { get; set; } = 1.0;
         public string CustomSatelliteUrlTemplate { get; set; } = string.Empty;
+        /// <summary>XYZ-шаблон тайлов Planetary Computer из TileJSON.</summary>
+        public string PlanetaryComputerTileUrlTemplate { get; set; } = string.Empty;
         public string UpdatesFolder { get; set; } = string.Empty;
         public string SatelliteApiKey { get; set; } = string.Empty;
         public string CompanyName { get; set; } = "ООО «Проектно-изыскательская компания»";
@@ -77,7 +81,7 @@ namespace ExpertNormCAD.Core
 
         public static void SaveProjectToFile(string filePath, UnifiedProjectModel project)
         {
-            var opts = new JsonSerializerOptions { WriteIndented = false, IncludeFields = true };
+            var opts = new JsonSerializerOptions { WriteIndented = false, IncludeFields = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
             File.WriteAllText(filePath, JsonSerializer.Serialize(project, opts));
             if (!Current.RecentProjects.Contains(filePath))
             {
@@ -94,7 +98,8 @@ namespace ExpertNormCAD.Core
             {
                 PropertyNameCaseInsensitive = true,
                 IncludeFields = true,
-                PreferredObjectCreationHandling = System.Text.Json.Serialization.JsonObjectCreationHandling.Populate
+                PreferredObjectCreationHandling = System.Text.Json.Serialization.JsonObjectCreationHandling.Populate,
+                NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
             };
             return JsonSerializer.Deserialize<UnifiedProjectModel>(File.ReadAllText(filePath), opts);
         }

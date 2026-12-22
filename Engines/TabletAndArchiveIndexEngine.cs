@@ -117,143 +117,80 @@ namespace ExpertNormCAD.Engines
             catch { }
         }
 
-        /// <summary>Распаковка в кэш только тех планшетов из архивов, что попадают в окно объекта (МСК-25).</summary>
-        public static List<string> ExtractMatchingArchivedTablets(double minE, double maxE, double minN, double maxN, int maxExtract = 120)
-        {
-            if (ArchiveEntries.Count == 0) LoadArchiveIndex();
-
-            string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ExtractedTablets");
-            Directory.CreateDirectory(cacheDir);
-
-            string? sevenZip = new[]
-            {
-                @"C:\Program Files\7-Zip\7z.exe",
-                @"C:\Program Files (x86)\7-Zip\7z.exe"
-            }.FirstOrDefault(File.Exists);
-
-            var readyDxfs = new List<string>();
-
-            foreach (var item in ArchiveEntries.Where(e => e.Kind == "Tablet" &&
-                        e.EntryName.EndsWith(".dxf", StringComparison.OrdinalIgnoreCase)))
-            {
-                if (!File.Exists(item.ArchivePath)) continue;
-
-                string safeName = $"{Math.Abs(item.ArchivePath.GetHashCode()):X8}_{Path.GetFileName(item.EntryName)}";
-                string outPath = Path.Combine(cacheDir, safeName);
-
-                if (!File.Exists(outPath))
-                {
-                    try
-                    {
-                        if (item.ArchivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                        {
-                            using var za = ZipFile.OpenRead(item.ArchivePath);
-                            var entry = za.GetEntry(item.EntryPath);
-                            entry?.ExtractToFile(outPath, true);
-                        }
-                        else if (sevenZip != null)
-                        {
-                            string tmpDir = Path.Combine(cacheDir, "_tmp_" + Guid.NewGuid().ToString("N")[..6]);
-                            Directory.CreateDirectory(tmpDir);
-
-                            var psi = new ProcessStartInfo(sevenZip, $"e -y -o\"{tmpDir}\" \"{item.ArchivePath}\" \"{item.EntryPath}\"")
-                            {
-                                UseShellExecute = false,
-                                CreateNoWindow = true
-                            };
-
-                            Process.Start(psi)?.WaitForExit(10000);
-
-                            var extracted = Directory.GetFiles(tmpDir, "*.*", SearchOption.AllDirectories).FirstOrDefault();
-                            if (extracted != null) File.Move(extracted, outPath, true);
-
-                            try { Directory.Delete(tmpDir, true); } catch { }
-                        }
-                    }
-                    catch { }
-                }
-
-                if (File.Exists(outPath))
-                {
-                    readyDxfs.Add(outPath);
-                    if (readyDxfs.Count >= maxExtract) break;
-                }
-            }
-
-            try
-            {
-                SessionBlackBoxLogger.Log("Планшеты",
-                    $"Архивных записей в индексе: {ArchiveEntries.Count}, извлечено DXF в кэш: {readyDxfs.Count}, окно проекта E=[{minE:F0}..{maxE:F0}], N=[{minN:F0}..{maxN:F0}]");
-            }
-            catch { }
-
-            return readyDxfs;
-        }
-
-        /// <summary>Подгрузка всех недостающих дежурных планшетов по району объекта — с дисков и из архивов.</summary>
-        public static int LoadAllMatchingTabletsIncludingArchives(UnifiedProjectModel project, double marginMeters = 300.0)
-        {
-            if (ArchiveEntries.Count == 0) LoadArchiveIndex();
-
-            var pts = project.ProjectBoundaryPolygon.Count >= 3
-                ? project.ProjectBoundaryPolygon.ToList()
-                : project.CadEntities.SelectMany(e => e.Points)
-                      .Where(p => Math.Abs(p.X) > 1000 && Math.Abs(p.Y) > 1000).ToList();
-
-            if (pts.Count == 0) return 0;
-
-            var normPts = pts.Select(p => NormalizeMsk25Point(p.X, p.Y)).ToList();
-            double minE = normPts.Min(p => p.E) - marginMeters, maxE = normPts.Max(p => p.E) + marginMeters;
-            double minN = normPts.Min(p => p.N) - marginMeters, maxN = normPts.Max(p => p.N) + marginMeters;
-
-            var alreadyLoaded = new HashSet<string>(
-                project.SourceFiles.Select(f => f.FileName), StringComparer.OrdinalIgnoreCase);
-
-            // ВСЕ проиндексированные DXF из базы сессий + извлечённые из архивов
-            var candidates = FieldMediaEngine.DatabaseSessions
-                .SelectMany(s => s.DxfFiles ?? new List<string>())
-                .Where(File.Exists)
-                .Concat(ExtractMatchingArchivedTablets(minE, maxE, minN, maxN, maxExtract: 150))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var toImport = new List<string>();
-
-            foreach (var dxf in candidates)
-            {
-                string fname = Path.GetFileName(dxf);
-                if (alreadyLoaded.Contains(fname)) continue;
-
-                if (TryReadDxfBoundsQuick(dxf, out double bMinE, out double bMinN, out double bMaxE, out double bMaxN))
-                {
-                    bool intersects = !(bMaxE < minE || bMinE > maxE || bMaxN < minN || bMinN > maxN);
-                    if (intersects)
-                    {
-                        toImport.Add(dxf);
-                        alreadyLoaded.Add(fname);
-                        if (toImport.Count >= 100) break;
-                    }
-                }
-            }
-
-            try
-            {
-                SessionBlackBoxLogger.Log("Планшеты",
-                    $"Кандидатов DXF в индексе: {candidates.Count}, совпало по окну района E=[{minE:F0}..{maxE:F0}], N=[{minN:F0}..{maxN:F0}]: {toImport.Count}");
-            }
-            catch { }
-
-            if (toImport.Count > 0)
-                Parsers.UniversalFileImporter.ImportFiles(toImport, project, null);
-
-            return toImport.Count;
-        }
+        // Архивный импорт планшетов через этот индекс удалён: он не имел надёжного
+        // единого CRS-aware контракта и конкурировал с AdminTabletsEngine.
+        // Подключение административных планшетов выполняется только через каталог v3.
 
         public static bool ShowTabletGridOverlay { get; set; } = false;
         private static List<TabletSheetPassport>? _cachedBankForDraw;
 
         /// <summary>Сброс кэша банка планшетов (после переиндексации).</summary>
         public static void InvalidateTabletBankCache() => _cachedBankForDraw = null;
+
+        /// <summary>
+        /// Обновляет карту наличия планшетов из основного CRS-aware каталога v3.
+        /// Вызывается после индексации/обновления каталога, не из PaintSurface.
+        /// Геометрия планшетов остаётся только в overlay-банке и не импортируется в проект.
+        /// </summary>
+        public static void RefreshUnifiedTabletBankFromAdminCatalog()
+        {
+            var catalog = AdminTabletsEngine.CurrentCatalog;
+            if (catalog == null) return;
+
+            var bank = catalog.Entries
+                .Where(e => e.IsMskVladivostok &&
+                            !string.IsNullOrWhiteSpace(e.FilePath) &&
+                            double.IsFinite(e.MinX_Msk25) && double.IsFinite(e.MinY_Msk25) &&
+                            double.IsFinite(e.MaxX_Msk25) && double.IsFinite(e.MaxY_Msk25) &&
+                            e.MaxX_Msk25 > e.MinX_Msk25 && e.MaxY_Msk25 > e.MinY_Msk25)
+                .Select(e =>
+                {
+                    string fileName = string.IsNullOrWhiteSpace(e.FileName)
+                        ? Path.GetFileName(e.FilePath)
+                        : e.FileName;
+                    string code = Path.GetFileNameWithoutExtension(fileName);
+                    double span = Math.Max(e.MaxX_Msk25 - e.MinX_Msk25, e.MaxY_Msk25 - e.MinY_Msk25);
+                    string scale = span <= 320.0 ? "1:500" : (span <= 1200.0 ? "1:2000" : "Обзорный");
+                    DateTime updated = File.Exists(e.FilePath)
+                        ? File.GetLastWriteTimeUtc(e.FilePath)
+                        : catalog.IndexedAtUtc;
+                    return new TabletSheetPassport
+                    {
+                        SheetCode = code,
+                        FileName = fileName,
+                        SourcePath = e.FilePath,
+                        ScaleText = scale,
+                        MinE = e.MinX_Msk25,
+                        MinN = e.MinY_Msk25,
+                        MaxE = e.MaxX_Msk25,
+                        MaxN = e.MaxY_Msk25,
+                        UpdatedUtc = updated
+                    };
+                })
+                .Where(s => !string.IsNullOrWhiteSpace(s.SheetCode))
+                .GroupBy(s => s.SheetCode, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderByDescending(s => s.UpdatedUtc).First())
+                .OrderBy(s => s.SheetCode, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            _cachedBankForDraw = bank;
+            try
+            {
+                string outJson = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "unified_tablet_bank_msk25.json");
+                File.WriteAllText(outJson, JsonSerializer.Serialize(bank, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex)
+            {
+                try { SessionBlackBoxLogger.Log("Сетка планшетов", "Не удалось сохранить банк разграфки: " + ex.Message); } catch { }
+            }
+
+            try
+            {
+                SessionBlackBoxLogger.Log("Сетка планшетов",
+                    $"Банк разграфки обновлён из каталога планшетов v{catalog.CoordinateTransformVersion}: листов {bank.Count}.");
+            }
+            catch { }
+        }
 
         /// <summary>Разграфка планшетов МСК-25: рамки и номера листов прямо на карте.</summary>
         public static void DrawTabletGridOverlay(
@@ -273,9 +210,9 @@ namespace ExpertNormCAD.Engines
                 }
                 catch { }
 
-                // Если файла банка нет — собираем прямо из единой базы сессий
-                if ((_cachedBankForDraw == null || _cachedBankForDraw.Count == 0) && FieldMediaEngine.DatabaseSessions.Count > 0)
-                    _cachedBankForDraw = AutoBuildUnifiedTabletBank(FieldMediaEngine.DatabaseSessions);
+                // Не запускаем глобальный разбор сотен/тысяч DXF из PaintSurface.
+                // Каталог строится только отдельной индексирующей командой; отрисовка
+                // никогда не должна инициировать долгую файловую операцию.
             }
 
             if (_cachedBankForDraw == null || _cachedBankForDraw.Count == 0) return;
@@ -308,6 +245,7 @@ namespace ExpertNormCAD.Engines
             using var textPaint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.WhiteSmoke, IsAntialias = true };
             using var badgeBg = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(15, 23, 42, 210), Style = SkiaSharp.SKPaintStyle.Fill };
 
+            var viewport = canvas.LocalClipBounds;
             foreach (var sheet in _cachedBankForDraw)
             {
                 if (sheet.MaxE <= sheet.MinE || sheet.MaxN <= sheet.MinN) continue;
@@ -320,24 +258,32 @@ namespace ExpertNormCAD.Engines
                 float top = Math.Min(pTL.SY, pBR.SY);
                 float bottom = Math.Max(pTL.SY, pBR.SY);
 
-                if (right - left < 18 || bottom - top < 18) continue;
+                // Рисуем только листы, чьи рамки пересекают видимую область карты.
+                if (right < viewport.Left || left > viewport.Right ||
+                    bottom < viewport.Top || top > viewport.Bottom) continue;
 
                 bool isLoaded = loadedNames.Contains(sheet.SheetCode);
                 var rect = new SkiaSharp.SKRect(left, top, right, bottom);
 
-                if (isLoaded) canvas.DrawRect(rect, fillPaint);
-                canvas.DrawRect(rect, isLoaded ? loadedStroke : bankStroke);
-
-                if (right - left >= 55)
+                // Рамка может стать меньше 18 px при обзорном масштабе — это не повод
+                // скрывать сам лист и его номенклатуру.
+                if (right - left >= 1.5f && bottom - top >= 1.5f)
                 {
-                    string label = $"{sheet.SheetCode} ({sheet.ScaleText})";
-                    float tw = font.MeasureText(label);
-                    float cx = (left + right) * 0.5f;
-                    float cy = (top + bottom) * 0.5f;
-
-                    canvas.DrawRoundRect(new SkiaSharp.SKRect(cx - tw * 0.5f - 5f, cy - 9f, cx + tw * 0.5f + 5f, cy + 7f), 3f, 3f, badgeBg);
-                    canvas.DrawText(label, cx, cy + 3f, SkiaSharp.SKTextAlign.Center, font, textPaint);
+                    if (isLoaded) canvas.DrawRect(rect, fillPaint);
+                    canvas.DrawRect(rect, isLoaded ? loadedStroke : bankStroke);
                 }
+
+                // Подпись выводится независимо от экранного размера рамки. Если центр
+                // ячейки за пределами экрана, якорь сдвигается к ближайшему видимому краю.
+                string label = right - left >= 55f
+                    ? $"{sheet.SheetCode} ({sheet.ScaleText})"
+                    : sheet.SheetCode;
+                float tw = font.MeasureText(label);
+                float cx = Math.Max(viewport.Left + 2f, Math.Min((left + right) * 0.5f, viewport.Right - 2f));
+                float cy = Math.Max(viewport.Top + 2f, Math.Min((top + bottom) * 0.5f, viewport.Bottom - 2f));
+
+                canvas.DrawRoundRect(new SkiaSharp.SKRect(cx - tw * 0.5f - 4f, cy - 9f, cx + tw * 0.5f + 4f, cy + 5f), 3f, 3f, badgeBg);
+                canvas.DrawText(label, cx, cy + 2f, SkiaSharp.SKTextAlign.Center, font, textPaint);
             }
         }
 
@@ -361,35 +307,62 @@ namespace ExpertNormCAD.Engines
 
             var bank = new Dictionary<string, TabletSheetPassport>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Анализ всех DXF из найденных папок съёмок и планшетов
-            var diskDxfs = sessions
-                .SelectMany(s => s.DxfFiles ?? new List<string>())
+            // 1. Анализируем все форматы планшетов из явного индекса сессий: DWG/DXF/MIF/TAB.
+            // Для геометрии используем общий CAD/MapInfo reader, а не упрощённый DXF-парсер
+            // с лимитом первых 200 координат. Источник этого каталога — административные планшеты
+            // МСК Владивосток; все четыре угла рамки обязательно переводятся в целевую МСК-25.
+            var tabletFiles = sessions
+                .SelectMany(s => (s.TabletFiles ?? new List<string>())
+                    .Concat(s.DxfFiles ?? new List<string>()))
                 .Where(File.Exists)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".dwg" or ".dxf" or ".mif" or ".tab")
                 .Distinct(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var dxf in diskDxfs)
+            foreach (var file in tabletFiles)
             {
-                string key = Path.GetFileNameWithoutExtension(dxf);
-                var fi = new FileInfo(dxf);
-
+                string key = Path.GetFileNameWithoutExtension(file);
+                var fi = new FileInfo(file);
                 if (bank.TryGetValue(key, out var existing) && existing.UpdatedUtc >= fi.LastWriteTimeUtc)
                     continue;
 
-                if (TryReadDxfBoundsQuick(dxf, out double minE, out double minN, out double maxE, out double maxN))
+                (double MinX, double MinY, double MaxX, double MaxY)? raw;
+                try
                 {
-                    double span = Math.Max(maxE - minE, maxN - minN);
-                    string scale = span <= 320 ? "1:500" : (span <= 1200 ? "1:2000" : "Обзорный");
-
-                    bank[key] = new TabletSheetPassport
-                    {
-                        SheetCode = key,
-                        FileName = fi.Name,
-                        SourcePath = dxf,
-                        ScaleText = scale,
-                        MinE = minE, MinN = minN, MaxE = maxE, MaxN = maxN,
-                        UpdatedUtc = fi.LastWriteTimeUtc
-                    };
+                    raw = AdminTabletsEngine.ExtractQuickBoundingBox(file);
                 }
+                catch (Exception ex)
+                {
+                    SessionBlackBoxLogger.Log("Индекс планшетов",
+                        $"Файл пропущен, остальные продолжают индексироваться: {file} | {ex.GetType().Name}: {ex.Message}");
+                    continue;
+                }
+                if (!raw.HasValue) continue;
+
+                var (minX, minY, maxX, maxY) = raw.Value;
+                var corners = new[]
+                {
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(minX, minY),
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(minX, maxY),
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(maxX, minY),
+                    GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(maxX, maxY)
+                };
+                double minE = corners.Min(p => p.CadX);
+                double minN = corners.Min(p => p.CadY);
+                double maxE = corners.Max(p => p.CadX);
+                double maxN = corners.Max(p => p.CadY);
+                if (!(maxE > minE && maxN > minN)) continue;
+
+                double span = Math.Max(maxE - minE, maxN - minN);
+                string scale = span <= 320 ? "1:500" : (span <= 1200 ? "1:2000" : "Обзорный");
+                bank[key] = new TabletSheetPassport
+                {
+                    SheetCode = key,
+                    FileName = fi.Name,
+                    SourcePath = file,
+                    ScaleText = scale,
+                    MinE = minE, MinN = minN, MaxE = maxE, MaxN = maxN,
+                    UpdatedUtc = fi.LastWriteTimeUtc
+                };
             }
 
             // 2. Записи из проиндексированных архивов (.zip / .7z / .rar)
@@ -446,10 +419,15 @@ namespace ExpertNormCAD.Engines
             return (x, y);
         }
 
-        private static bool TryReadDxfBoundsQuick(string dxfPath, out double minE, out double minN, out double maxE, out double maxN)
+        private static bool TryReadDxfBoundsQuick(
+            string dxfPath,
+            out double minE, out double minN, out double maxE, out double maxN,
+            out double rawMinE, out double rawMinN, out double rawMaxE, out double rawMaxN)
         {
             minE = double.MaxValue; minN = double.MaxValue;
             maxE = double.MinValue; maxN = double.MinValue;
+            rawMinE = double.MaxValue; rawMinN = double.MaxValue;
+            rawMaxE = double.MinValue; rawMaxN = double.MinValue;
             int found = 0;
 
             try
@@ -473,8 +451,21 @@ namespace ExpertNormCAD.Engines
                                 System.Globalization.CultureInfo.InvariantCulture, out double y) &&
                             Math.Abs(lastX.Value) > 1000 && Math.Abs(y) > 1000)
                         {
-                            var (ne, nn) = NormalizeMsk25Point(lastX.Value, y);
+                            var rawPoint = NormalizeMsk25Point(lastX.Value, y);
+                            if (!double.IsFinite(rawPoint.E) || !double.IsFinite(rawPoint.N)) continue;
 
+                            // Сохраняем исходную интерпретацию на случай, если файл уже в МСК-25.
+                            if (rawPoint.E < rawMinE) rawMinE = rawPoint.E;
+                            if (rawPoint.E > rawMaxE) rawMaxE = rawPoint.E;
+                            if (rawPoint.N < rawMinN) rawMinN = rawPoint.N;
+                            if (rawPoint.N > rawMaxN) rawMaxN = rawPoint.N;
+
+                            // И параллельно считаем точную интерпретацию исходной МСК Владивосток.
+                            var converted = GeoAndRasterEngine.MskVladivostokToMsk25ForGeodesy(
+                                rawPoint.E, rawPoint.N);
+                            double ne = converted.CadX;
+                            double nn = converted.CadY;
+                            if (!double.IsFinite(ne) || !double.IsFinite(nn)) continue;
                             if (ne < minE) minE = ne;
                             if (ne > maxE) maxE = ne;
                             if (nn < minN) minN = nn;

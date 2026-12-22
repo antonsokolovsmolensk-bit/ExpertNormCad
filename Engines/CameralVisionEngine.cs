@@ -90,6 +90,7 @@ namespace ExpertNormCAD.Engines
             new() { Code = "ЗЕЛ_ДЕРЕВЬЯ", Title = "Зелень: деревья", Category = CameralBlockCategory.ReliefAndSituation, LayerName = "Спутник_Зелень_Деревья", NetworkType = "Растительность / деревья", IsClosedPolygon = true, PreviewColor = new SKColor(22, 101, 52) },
             new() { Code = "ЗЕЛ_КУСТАРНИК", Title = "Зелень: кустарник", Category = CameralBlockCategory.ReliefAndSituation, LayerName = "Спутник_Зелень_Кустарник", NetworkType = "Растительность / кустарник", IsClosedPolygon = true, PreviewColor = new SKColor(132, 204, 22) },
             new() { Code = "ЗЕЛ_НЕОПР", Title = "Зелень: неопределённая", Category = CameralBlockCategory.ReliefAndSituation, LayerName = "Спутник_Зелень_Неопределённая", NetworkType = "Растительность / неопределённая", IsClosedPolygon = true, PreviewColor = new SKColor(163, 230, 53) },
+            new() { Code = "ЗЕЛ_ПРОВЕРКА", Title = "Зелень: малые объекты для проверки", Category = CameralBlockCategory.ReliefAndSituation, LayerName = "Спутник_Зелень_ПроверкаМелких", NetworkType = "Растительность / малые объекты — проверить", IsClosedPolygon = true, PreviewColor = new SKColor(245, 158, 11) },
         };
         public static CameralCodePreset ResolvePresetByCode(string rawCode)
         {

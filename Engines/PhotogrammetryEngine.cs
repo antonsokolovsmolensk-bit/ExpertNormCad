@@ -303,6 +303,17 @@ namespace ExpertNormCAD.Engines
             DxfControlPoints.Clear();
             foreach (var ent in project.CadEntities)
             {
+                // Результаты машинного зрения/спутниковой векторизации не являются
+                // геодезическими опорными точками. Их нельзя классифицировать как люки,
+                // даже если растровый контур случайно имеет квадратный bbox 0.4–1.25 м.
+                string materialTag = ent.Material ?? string.Empty;
+                string blockTag = ent.BlockName ?? string.Empty;
+                string semanticsTag = ent.FieldSemantics ?? string.Empty;
+                if (materialTag.StartsWith("RASTER_", StringComparison.OrdinalIgnoreCase) ||
+                    blockTag.StartsWith("RASTER_", StringComparison.OrdinalIgnoreCase) ||
+                    semanticsTag.StartsWith("RASTER", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 // Одиночная точка из DXF (POINT): люк, колодец, угол, бордюр.
                 // Раньше такие объекты отбрасывались на входе, хотя вся полевая съёмка — это точки.
                 if (ent.Points.Count == 1)
@@ -327,7 +338,14 @@ namespace ExpertNormCAD.Engines
                 }
 
                 if (ent.Points.Count < 3) continue;
-                string layerLow = ent.LayerName.ToLowerInvariant();
+                string layerLow = (ent.LayerName ?? string.Empty).ToLowerInvariant();
+                string networkLow = (ent.NetworkType ?? string.Empty).ToLowerInvariant();
+                bool isWellFeature =
+                    layerLow.Contains("люк") || layerLow.Contains("колод") ||
+                    layerLow.Contains("коллек") || layerLow.Contains("смотров") ||
+                    layerLow.Contains("камер") || layerLow.Contains("ливн") ||
+                    networkLow.Contains("люк") || networkLow.Contains("колод") ||
+                    networkLow.Contains("ливнев") || networkLow.Contains("канализац");
                 bool isClosed = Hypot(ent.Points.First().X - ent.Points.Last().X, ent.Points.First().Y - ent.Points.Last().Y) < 0.15;
 
                 double minX = ent.Points.Min(p => p.X), maxX = ent.Points.Max(p => p.X);
@@ -335,7 +353,7 @@ namespace ExpertNormCAD.Engines
                 double w = maxX - minX, h = maxY - minY;
                 double z = ent.PointZ.Count > 0 ? ent.PointZ.Average() : 0.0;
 
-                if (isClosed && w >= 0.40 && w <= 1.25 && h >= 0.40 && h <= 1.25 && Math.Abs(w - h) < 0.30)
+                if (isWellFeature && isClosed && w >= 0.40 && w <= 1.25 && h >= 0.40 && h <= 1.25 && Math.Abs(w - h) < 0.30)
                 {
                     DxfControlPoints.Add(new DxfControlPoint { Kind = "Люк", E = (minX + maxX) * 0.5, N = (minY + maxY) * 0.5, Z = z });
                     continue;
@@ -455,6 +473,8 @@ namespace ExpertNormCAD.Engines
             string baseWorkDir,
             ProgressCallback? onProgress = null)
         {
+            using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
+            using var performanceMonitor = ComputerPerformanceMonitor.Start("Фотограмметрия / блоки");
             _cancelRequested = false;
             LoadedMeshTriangles.Clear();
             string polyDir = Path.Combine(baseWorkDir, $"ortho_seam_{DateTime.Now:HHmmss}");
@@ -533,9 +553,10 @@ namespace ExpertNormCAD.Engines
             string workDir,
             ProgressCallback? onProgress = null)
         {
-            string exePath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string configuredColmapPath = AppSettingsManager.Current.PhotogrammetryExePath;
+            string exePath = ResolveColmapExecutable(configuredColmapPath);
             if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
-                return (false, "Не указан путь к COLMAP.bat в Настройках.");
+                return (false, "Не найден COLMAP. Укажите путь к установленному COLMAP.bat или colmap.exe в Настройках.");
 
             var existing = frames.Where(m => File.Exists(m.FilePath))
                 .OrderBy(m => ReadExifCaptureTime(m.FilePath))
@@ -1181,20 +1202,68 @@ namespace ExpertNormCAD.Engines
             return HighResTerrainTexture != null;
         }
 
+        private static string ResolveColmapExecutable(string? configuredPath)
+        {
+            if (string.IsNullOrWhiteSpace(configuredPath))
+                return string.Empty;
+
+            string fullPath;
+            try { fullPath = Path.GetFullPath(configuredPath.Trim().Trim('"')); }
+            catch { return string.Empty; }
+
+            if (!File.Exists(fullPath))
+                return string.Empty;
+
+            string extension = Path.GetExtension(fullPath);
+            if (extension.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+            {
+                string directory = Path.GetDirectoryName(fullPath) ?? string.Empty;
+                string[] adjacentExecutables =
+                {
+                    Path.Combine(directory, "bin", "colmap.exe"),
+                    Path.Combine(directory, "colmap.exe")
+                };
+                string? executable = adjacentExecutables.FirstOrDefault(File.Exists);
+                // Prefer the native CLI beside its DLLs; retain the wrapper as a fallback.
+                return executable ?? fullPath;
+            }
+
+            return fullPath;
+        }
+
         private static (bool Ok, string Log) RunProcessSync(string exePath, string args)
         {
             if (_cancelRequested) return (false, "Остановлено.");
-            var psi = new ProcessStartInfo(exePath, args)
+            bool isCommandScript =
+                Path.GetExtension(exePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                Path.GetExtension(exePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
+            var psi = new ProcessStartInfo
             {
+                FileName = isCommandScript
+                    ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe")
+                    : exePath,
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            if (isCommandScript)
+            {
+                psi.ArgumentList.Add("/d");
+                psi.ArgumentList.Add("/s");
+                psi.ArgumentList.Add("/c");
+                psi.ArgumentList.Add($"\"{exePath}\" {args}");
+            }
+            else
+            {
+                psi.Arguments = args;
+            }
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
             _activeProcess = proc;
+            ComputerPerformanceMonitor.RegisterHeavyChild(proc);
 
             var logLines = new ArrayList();
             proc.OutputDataReceived += (_, e) =>
@@ -1211,6 +1280,7 @@ namespace ExpertNormCAD.Engines
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
             proc.WaitForExit();
+            ComputerPerformanceMonitor.UnregisterHeavyChild(proc);
             _activeProcess = null;
 
             string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));

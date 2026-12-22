@@ -26,9 +26,10 @@ namespace ExpertNormCAD.Engines
             if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
                 return (false, string.Empty, "Папка выезда GoPro / Insta360 не найдена.");
 
-            onProgress?.Invoke("Поиск панорам 360° в папке выезда и фильтрация по одному дню...");
+            int gpsTracksLoaded = LoadExternalGpsTracksFromFolder(folder);
+            onProgress?.Invoke($"Поиск панорам 360° (GPX/CSV загружено: {gpsTracksLoaded}) и фильтрация по одному дню...");
 
-            var candidates = Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly)
+            var sourcePaths = Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly)
                 .Where(f =>
                 {
                     string ext = Path.GetExtension(f).ToLowerInvariant();
@@ -39,21 +40,38 @@ namespace ExpertNormCAD.Engines
                         return false;
                     try { return new FileInfo(f).Length > 250_000; } catch { return false; }
                 })
-                .Select(f =>
-                {
-                    var meta = ReadPanoramaOrPhotoMetadata(f, Tracks) ?? new GroundPanoramaFrame
-                    {
-                        FilePath = f,
-                        FileName = Path.GetFileName(f),
-                        CapturedAtUtc = PhotogrammetryEngine.ReadExifCaptureTime(f).ToUniversalTime()
-                    };
-                    return meta;
-                })
-                .Where(m => m.IsEquirectangular360 ||
-                            m.FileName.Contains("360", StringComparison.OrdinalIgnoreCase) ||
-                            m.FileName.StartsWith("GS", StringComparison.OrdinalIgnoreCase) ||
-                            m.FileName.StartsWith("IMG_", StringComparison.OrdinalIgnoreCase))
                 .ToList();
+
+            var candidates = new List<GroundPanoramaFrame>();
+            foreach (string sourcePath in sourcePaths)
+            {
+                string imagePath = sourcePath;
+                if (Path.GetExtension(sourcePath).Equals(".insp", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ConvertedInsta360", Path.GetFileName(folder));
+                        imagePath = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(sourcePath, cacheDir, true);
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", $"Не удалось преобразовать Insta360 .insp {Path.GetFileName(sourcePath)}: {ex.Message}");
+                        continue;
+                    }
+                }
+
+                var meta = ReadPanoramaOrPhotoMetadata(imagePath, Tracks) ?? new GroundPanoramaFrame
+                {
+                    FilePath = imagePath,
+                    FileName = Path.GetFileName(imagePath),
+                    CapturedAtUtc = PhotogrammetryEngine.ReadExifCaptureTime(imagePath).ToUniversalTime()
+                };
+                if (meta.IsEquirectangular360 ||
+                    meta.FileName.Contains("360", StringComparison.OrdinalIgnoreCase) ||
+                    meta.FileName.StartsWith("GS", StringComparison.OrdinalIgnoreCase) ||
+                    meta.FileName.StartsWith("IMG_", StringComparison.OrdinalIgnoreCase))
+                    candidates.Add(meta);
+            }
 
             if (candidates.Count < 2)
                 return (false, string.Empty, "В выбранном выезде найдено меньше 2 панорам GoPro / Insta360.");

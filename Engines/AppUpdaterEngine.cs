@@ -34,7 +34,7 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public sealed record UpdateProgress(string Stage, long BytesReceived, long? TotalBytes);
 
-    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ReleasePageUrl);
+    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ReleasePageUrl, int BuildNumber);
 
     public static class AppUpdaterEngine
     {
@@ -66,6 +66,36 @@ namespace ExpertNormCAD.Engines
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
             return v ?? new Version(1, 0, 0, 0);
+        }
+
+        // Control builds use the independent CI run number in InformationalVersion:
+        // 1.10.15+build.2482. Stable release version comparison remains unchanged.
+        public static int GetCurrentBuildNumber()
+        {
+            string informationalVersion = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
+            const string marker = "+build.";
+            int markerIndex = informationalVersion.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (markerIndex < 0) return 0;
+            string suffix = informationalVersion.Substring(markerIndex + marker.Length);
+            int digitCount = 0;
+            while (digitCount < suffix.Length && char.IsDigit(suffix[digitCount])) digitCount++;
+            return digitCount > 0 && int.TryParse(suffix.Substring(0, digitCount), out int buildNumber)
+                ? buildNumber
+                : 0;
+        }
+
+        private static int ParseTrailingBuildNumber(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return 0;
+            int end = value.Length - 1;
+            while (end >= 0 && !char.IsDigit(value[end])) end--;
+            if (end < 0) return 0;
+            int start = end;
+            while (start >= 0 && char.IsDigit(value[start])) start--;
+            return int.TryParse(value.Substring(start + 1, end - start), out int buildNumber)
+                ? buildNumber
+                : 0;
         }
 
         public static string ResolveUpdatesFolder()
@@ -249,7 +279,8 @@ namespace ExpertNormCAD.Engines
                     string date = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
                     string notes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
                     string page = release.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty;
-                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page), $"Найдена контрольная сборка {tag}.");
+                    int buildNumber = ParseTrailingBuildNumber(name);
+                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page, buildNumber), $"Найдена контрольная сборка {tag} (build {buildNumber}).");
                 }
                 return (null, "Опубликованных контрольных сборок пока нет. Они появятся после успешной сборки ветки разработки.");
             }
@@ -410,7 +441,17 @@ namespace ExpertNormCAD.Engines
             }
 
             string batPath = Path.Combine(Path.GetTempPath(), $"apply_enc_update_{Guid.NewGuid():N}.bat");
-            string backupDir = Path.Combine(Path.GetTempPath(), $"ExpertNormCAD_Backup_{Guid.NewGuid():N}");
+            string rollbackRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            Directory.CreateDirectory(rollbackRoot);
+            string backupId = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8];
+            string backupDir = Path.Combine(rollbackRoot, backupId);
+            File.WriteAllText(Path.Combine(rollbackRoot, backupId + ".json"), JsonSerializer.Serialize(new RollbackPointInfo
+            {
+                Id = backupId,
+                Version = GetCurrentAppVersion().ToString(3),
+                CreatedUtc = DateTimeOffset.UtcNow,
+                ApplicationDirectory = appDir
+            }, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
             string logPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Update.log");
             int pid = Environment.ProcessId;
 
@@ -425,7 +466,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("  timeout /t 1 /nobreak > nul");
             sb.AppendLine("  goto waitloop");
             sb.AppendLine(")");
-            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /MIR /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /MIR /R:1 /W:1 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto backupfailed");
             sb.AppendLine($"robocopy \"{stagingDir}\" \"{appDir}\" /E /R:5 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto copyfailed");
@@ -445,6 +486,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine(":backupfailed");
             sb.AppendLine("echo Backup failed. Application files were not changed. >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
+            sb.AppendLine($"del /F /Q \"{Path.Combine(rollbackRoot, backupId + ".json")}\"");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
@@ -452,7 +494,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("exit /b 1");
             sb.AppendLine(":copyfailed");
             sb.AppendLine("echo Update failed. Restoring previous application files... >> %LOG%");
-            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
@@ -469,6 +511,127 @@ namespace ExpertNormCAD.Engines
 
             Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
             return (true, "Пакет проверен. Программа закроется, обновит файлы и запустится снова.");
+        }
+
+        public sealed class RollbackPointInfo
+        {
+            public string Id { get; set; } = string.Empty;
+            public string Version { get; set; } = string.Empty;
+            public DateTimeOffset CreatedUtc { get; set; }
+            public string ApplicationDirectory { get; set; } = string.Empty;
+            public string BackupDirectory { get; set; } = string.Empty;
+            public bool IsLegacyTempBackup { get; set; }
+        }
+
+        public static IReadOnlyList<RollbackPointInfo> GetRollbackPoints()
+        {
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            var points = new List<RollbackPointInfo>();
+            if (Directory.Exists(root))
+            {
+                foreach (string metadataPath in Directory.GetFiles(root, "*.json"))
+                {
+                    try
+                    {
+                        var point = JsonSerializer.Deserialize<RollbackPointInfo>(File.ReadAllText(metadataPath));
+                        if (point == null || string.IsNullOrWhiteSpace(point.Id)) continue;
+                        string backup = Path.Combine(root, point.Id);
+                        if (!File.Exists(Path.Combine(backup, "ExpertNormCAD.exe"))) continue;
+                        point.BackupDirectory = backup;
+                        if (string.Equals(Path.GetFullPath(point.ApplicationDirectory).TrimEnd('\\', '/'), appDir, StringComparison.OrdinalIgnoreCase))
+                            points.Add(point);
+                    }
+                    catch { }
+                }
+            }
+
+            // Совместимость с предыдущим установщиком: он уже сохранял копию в TEMP,
+            // но не создавал метаданные для пользовательского отката.
+            string tempRoot = Path.GetFullPath(Path.GetTempPath());
+            string legacyLogPath = Path.Combine(tempRoot, "ExpertNormCAD_Update.log");
+            string legacyLog = File.Exists(legacyLogPath) ? File.ReadAllText(legacyLogPath) : string.Empty;
+            foreach (string legacyDir in Directory.GetDirectories(tempRoot, "ExpertNormCAD_Backup_*"))
+            {
+                string legacyExe = Path.Combine(legacyDir, "ExpertNormCAD.exe");
+                if (!File.Exists(legacyExe) || !legacyLog.Contains(legacyDir, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    var info = FileVersionInfo.GetVersionInfo(legacyExe);
+                    string version = !string.IsNullOrWhiteSpace(info.ProductVersion) ? info.ProductVersion : info.FileVersion ?? "Предыдущая сборка";
+                    points.Add(new RollbackPointInfo
+                    {
+                        Id = "legacy-" + Path.GetFileName(legacyDir),
+                        Version = version,
+                        CreatedUtc = Directory.GetCreationTimeUtc(legacyDir),
+                        ApplicationDirectory = appDir,
+                        BackupDirectory = legacyDir,
+                        IsLegacyTempBackup = true
+                    });
+                }
+                catch { }
+            }
+            return points.OrderByDescending(x => x.CreatedUtc).ToArray();
+        }
+
+        public static Task<(bool Ok, string Message)> RollbackAndRestartAsync(RollbackPointInfo point)
+        {
+            if (point == null) return Task.FromResult((false, "Не выбрана резервная копия."));
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            string backupDir = Path.GetFullPath(point.BackupDirectory);
+            if (point.IsLegacyTempBackup)
+            {
+                string tempRoot = Path.GetFullPath(Path.GetTempPath()) + Path.DirectorySeparatorChar;
+                if (!backupDir.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) ||
+                    !Path.GetFileName(backupDir).StartsWith("ExpertNormCAD_Backup_", StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult((false, "Старая резервная копия находится вне разрешённой временной папки."));
+            }
+            else
+            {
+                string expectedRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+                if (!backupDir.StartsWith(expectedRoot, StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(Path.Combine(root, point.Id + ".json")))
+                    return Task.FromResult((false, "Резервная копия отсутствует или повреждена."));
+            }
+            if (!File.Exists(Path.Combine(backupDir, "ExpertNormCAD.exe")))
+                return Task.FromResult((false, "В резервной копии отсутствует ExpertNormCAD.exe."));
+            if (!string.Equals(Path.GetFullPath(point.ApplicationDirectory).TrimEnd('\\', '/'), appDir, StringComparison.OrdinalIgnoreCase))
+                return Task.FromResult((false, "Эта резервная копия создана для другой папки установки ExpertNormCAD."));
+            string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? Path.Combine(appDir, "ExpertNormCAD.exe");
+            string beforeDir = Path.Combine(root, "before-rollback-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+            string scriptPath = Path.Combine(Path.GetTempPath(), "rollback_enc_" + Guid.NewGuid().ToString("N") + ".bat");
+            string logPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Rollback.log");
+            var sb = new StringBuilder();
+            sb.AppendLine("@echo off");
+            sb.AppendLine("chcp 65001 > nul");
+            sb.AppendLine($"set \"LOG={logPath}\"");
+            sb.AppendLine("echo ExpertNormCAD rollback started > %LOG%");
+            sb.AppendLine(":waitloop");
+            sb.AppendLine($"tasklist /FI \"PID eq {Environment.ProcessId}\" 2>NUL | find /I /N \"{Environment.ProcessId}\">NUL");
+            sb.AppendLine("if \"%ERRORLEVEL%\"==\"0\" (");
+            sb.AppendLine("  timeout /t 1 /nobreak > nul");
+            sb.AppendLine("  goto waitloop");
+            sb.AppendLine(")");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{beforeDir}\" /MIR /R:2 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
+            sb.AppendLine($"if not exist \"{exePath}\" goto rollbackfailed");
+            sb.AppendLine("echo Rollback completed >> %LOG%");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            sb.AppendLine("exit /b 0");
+            sb.AppendLine(":rollbackfailed");
+            sb.AppendLine("echo Rollback failed. Previous files are preserved in the backup directory. >> %LOG%");
+            sb.AppendLine($"robocopy \"{beforeDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(false));
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"") { CreateNoWindow = true, UseShellExecute = false });
+            Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
+            return Task.FromResult((true, $"Откат к версии {point.Version} подготовлен. Программа закроется, восстановит файлы и запустится снова."));
         }
     }
 }

@@ -9,7 +9,7 @@ namespace ExpertNormCAD.Engines
 {
     public sealed class CompanyObjectCard
     {
-        public string ObjectId { get; set; } = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        public string ObjectId { get; set; } = Guid.NewGuid().ToString("N").ToUpperInvariant();
         public string Code { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public string District { get; set; } = "г. Владивосток";

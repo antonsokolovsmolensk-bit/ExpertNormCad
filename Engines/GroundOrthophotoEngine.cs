@@ -1,5 +1,6 @@
 ﻿using ExpertNormCAD.Core;
 using OpenCvSharp;
+using Microsoft.Data.Sqlite;
 using SkiaSharp;
 using System;
 using System.Collections;
@@ -9,22 +10,34 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
+using System.Threading;
 
 namespace ExpertNormCAD.Engines
 {
     /// <summary>
     /// Автономный движок ортофотопланов наземной съёмки GoPro / Insta360:
     /// 1) фильтр строго одного дня выезда;
-    /// 2) нарезка сферических панорам 360° (2:1) на 4 перекрывающихся плоских ракурса (PINHOLE);
-    /// 3) наземный прогон COLMAP (spatial_matcher 35 м) и ортопроекция в МСК-25 по траектории камер.
+    /// 2) нарезка сферических панорам 360° на четыре перспективных сенсора одной COLMAP camera rig;
+    /// 3) rig-aware sequential matching, GNSS priors и ортопроекция в МСК-25.
     /// Надирный конвейер БПЛА (PhotogrammetryEngine) не затрагивается.
     /// </summary>
     public static partial class GroundOrthophotoEngine
     {
+        public enum GoProReconstructionMode
+        {
+            PerspectiveRig,
+            SphericalNative,
+            CompareSequential
+        }
+
         public static List<OrthophotoLayer> BakedGoProOrthophotos { get; } = new();
+        public static List<(double E, double N)> LastSphericalSparseMapPoints { get; } = new();
         public static List<(double E, double N, double Z, uint ColorBgra)> LastDense3DPoints { get; } = new();
         private static volatile bool _cancelRequested;
         private static Process? _activeProcess;
+        // OpenMVS runs outside the COLMAP process; cancellation must reach its process tree too.
+        private static CancellationTokenSource _denseCancellation = new();
 
         private sealed class GroundCamMeta
         {
@@ -47,27 +60,64 @@ namespace ExpertNormCAD.Engines
             public double CenterE, CenterN, Pad;
         }
 
+        public static void StopForApplicationExit()
+        {
+            _cancelRequested = true;
+            try { _denseCancellation.Cancel(); } catch { }
+            GroundColmapProcessSupervisor.StopAll(rejectFutureProcesses: true);
+        }
+
         public static void CancelReconstruction()
         {
             _cancelRequested = true;
+            try { _denseCancellation.Cancel(); } catch { }
             try
             {
                 if (_activeProcess != null && !_activeProcess.HasExited)
                     _activeProcess.Kill(entireProcessTree: true);
             }
             catch { }
+            GroundColmapProcessSupervisor.StopAll();
         }
 
         public static (bool Success, OrthophotoLayer? Ortho, string Message) BuildGoProOrthoFromSession(
             string sessionFolder,
             UnifiedProjectModel project,
-            ProgressCallback? onProgress = null)
+            ProgressCallback? onProgress = null,
+            IReadOnlyList<string>? additionalSourceFolders = null,
+            IReadOnlyList<(double E, double N)>? selectionPolygon = null,
+            bool explicitFolderSelection = false,
+            GoProReconstructionMode reconstructionMode = GoProReconstructionMode.PerspectiveRig)
         {
+            using var operationLease = GroundColmapProcessSupervisor.BeginOperation();
+            LastSphericalSparseMapPoints.Clear();
+            try { _denseCancellation.Cancel(); _denseCancellation.Dispose(); } catch { }
+            _denseCancellation = new CancellationTokenSource();
             _cancelRequested = false;
-            if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder))
-                return (false, null, "Папка выезда GoPro / Insta360 не найдена.");
+            var sourceRoots = new[] { sessionFolder }
+                .Concat(additionalSourceFolders ?? Array.Empty<string>())
+                .Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p))
+                .Select(p => Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (sourceRoots.Length == 0)
+                return (false, null, "Не найдены папки исходной съёмки GoPro / Insta360.");
 
-            onProgress?.Invoke("Сбор панорам 360° (учёт расставленных по треку координат)...");
+            using var performanceMonitor = ComputerPerformanceMonitor.Start("COLMAP / GoPro / Insta360");
+            SessionBlackBoxLogger.Log("GoPro",
+                selectionPolygon != null && selectionPolygon.Count >= 3
+                    ? "Режим источника: активные папки + географическое лассо."
+                    : explicitFolderSelection ? "Режим источника: явно выбранная папка."
+                    : "Режим источника: активные папки проекта.",
+                new Dictionary<string, string>
+                {
+                    ["Папок_источников"] = sourceRoots.Length.ToString(CultureInfo.InvariantCulture),
+                    ["Вершин_лассо"] = (selectionPolygon?.Count ?? 0).ToString(CultureInfo.InvariantCulture),
+                    ["Папки"] = string.Join("; ", sourceRoots.Select(Path.GetFileName))
+                });
+
+            int gpsTracksLoaded = sourceRoots.Sum(folder => GroundMediaEngine.LoadExternalGpsTracksFromFolder(folder));
+            onProgress?.Invoke($"Сбор панорам 360° из {sourceRoots.Length} папок (GPX/CSV загружено: {gpsTracksLoaded}; учёт координат)...");
 
             var (shiftE, shiftN) = FieldMediaEngine.GpsOffsetMsk25;
 
@@ -81,9 +131,14 @@ namespace ExpertNormCAD.Engines
                 .GroupBy(p => p.FilePath, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-            var candidatePaths = Directory.EnumerateFiles(sessionFolder, "*.*", SearchOption.AllDirectories)
+            var candidatePaths = sourceRoots
+                .SelectMany(folder => Directory.EnumerateFiles(folder, "*.*", SearchOption.AllDirectories))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(f =>
                 {
+                    // В режиме явно выбранной папки пользователь сам разрешил именно это дерево.
+                    // В режиме лассо остаются только папки, включённые в первом окне.
+                    if (!explicitFolderSelection && !FieldMediaEngine.IsMediaFolderEnabled(f)) return false;
                     string ext = Path.GetExtension(f).ToLowerInvariant();
                     if (ext is not (".jpg" or ".jpeg" or ".insp")) return false;
                     string low = Path.GetFileName(f).ToLowerInvariant();
@@ -93,10 +148,37 @@ namespace ExpertNormCAD.Engines
                 })
                 .ToList();
 
+            // .insp — это исходник Insta360 (dual-fisheye), а не готовая equirectangular-сфера.
+            // Конвертируем в отдельный кэш, исходные файлы не трогаем.
+            var preparedPaths = new List<string>();
+            foreach (var sourcePath in candidatePaths)
+            {
+                if (Path.GetExtension(sourcePath).Equals(".insp", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ConvertedInsta360", Path.GetFileName(Path.GetDirectoryName(sourcePath) ?? sessionFolder));
+                        string converted = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(sourcePath, cacheDir, true);
+                        preparedPaths.Add(converted);
+                        SessionBlackBoxLogger.Log("GoPro", $"Insta360 .insp преобразован в equirectangular JPG: {Path.GetFileName(converted)}");
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", $"Ошибка преобразования Insta360 {Path.GetFileName(sourcePath)}: {ex.Message}");
+                    }
+                }
+                else
+                {
+                    preparedPaths.Add(sourcePath);
+                }
+            }
+            candidatePaths = preparedPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
             var allFiles = new List<GroundPanoramaFrame>();
             foreach (var f in candidatePaths)
             {
                 if (panoLookup.TryGetValue(f, out var existingPano) &&
+                    existingPano.IsEquirectangular360 &&
                     Math.Abs(existingPano.MskE) > 1000 && Math.Abs(existingPano.MskN) > 1000)
                 {
                     allFiles.Add(new GroundPanoramaFrame
@@ -104,6 +186,7 @@ namespace ExpertNormCAD.Engines
                         FilePath = f,
                         FileName = Path.GetFileName(f),
                         CapturedAtUtc = existingPano.CapturedAtUtc,
+                        AltitudeM = existingPano.AltitudeM,
                         MskE = existingPano.MskE - shiftE,
                         MskN = existingPano.MskN - shiftN,
                         PoseHeadingDeg = existingPano.PoseHeadingDeg,
@@ -113,6 +196,7 @@ namespace ExpertNormCAD.Engines
                 }
 
                 if (loadedLookup.TryGetValue(f, out var loadedItem) &&
+                    GroundMediaEngine.IsPanoramaFile(loadedItem) &&
                     Math.Abs(loadedItem.MskX + shiftE) > 1000 && Math.Abs(loadedItem.MskY + shiftN) > 1000)
                 {
                     allFiles.Add(new GroundPanoramaFrame
@@ -120,6 +204,7 @@ namespace ExpertNormCAD.Engines
                         FilePath = f,
                         FileName = Path.GetFileName(f),
                         CapturedAtUtc = loadedItem.CapturedAt,
+                        AltitudeM = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(f, GroundMediaEngine.Tracks)?.AltitudeM ?? 0.0,
                         MskE = loadedItem.MskX,
                         MskN = loadedItem.MskY,
                         PoseHeadingDeg = loadedItem.HeadingDeg,
@@ -133,8 +218,23 @@ namespace ExpertNormCAD.Engines
                     allFiles.Add(meta);
             }
 
+            var recognizedFrames = allFiles.ToList();
+            int beforePolygonCount = allFiles.Count;
+            if (selectionPolygon != null && selectionPolygon.Count >= 3)
+            {
+                allFiles = allFiles.Where(frame =>
+                    IsInsideGroundSelectionPolygon(frame.MskE + shiftE, frame.MskN + shiftN, selectionPolygon)).ToList();
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Географическое лассо: до отбора {beforePolygonCount}, внутри области {allFiles.Count}, исключено {beforePolygonCount - allFiles.Count}.");
+            }
+
+            var insideLassoFrames = allFiles.ToList();
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Отбор кадров: файлов-кандидатов {candidatePaths.Count}, панорам с координатами МСК-25 {allFiles.Count}, " +
+                $"GPX/CSV-треков загружено {gpsTracksLoaded}; папок-источников {sourceRoots.Length}.");
             if (allFiles.Count < 2)
-                return (false, null, "В выбранной папке меньше 2 панорам 360° с координатами МСК-25. Если GPS в камере залип, сначала разнесите серию кнопкой «🧭 Трек + авторазнос фото».");
+                return (false, null,
+                    $"Для геопривязанного орто-плана найдено только {allFiles.Count} панорам с координатами из {candidatePaths.Count} файлов-кандидатов. Загружено GPS-треков GPX/CSV: {gpsTracksLoaded}. Проверьте совпадение времени кадров и трека; если координат нет, сначала добавьте GPX/CSV или используйте режим плоской сшивки панорам без геопривязки.");
 
             var dayGroup = allFiles
                 .GroupBy(f => f.CapturedAtUtc > DateTime.MinValue ? f.CapturedAtUtc.ToLocalTime().Date : DateTime.Today)
@@ -157,7 +257,55 @@ namespace ExpertNormCAD.Engines
                     route.Add(f);
             }
             if (route.Count < 2)
-                return (false, null, "Точки съёмки находятся в одной координате (< 2,2 м). Сначала разложите их по маршруту кнопкой «🧭 Трек + авторазнос фото».");
+                return (false, null, "После выбора области/папки осталось меньше двух разнесённых по координатам панорам.");
+
+            // Probe GoPro MAX's own JPEG APP6 GPMF block before creating virtual views.
+            // We report raw orientation/calibration availability first; quaternion conventions
+            // are not applied to camera poses until validated against actual device samples.
+            var gpmfJpegSummaries = route
+                .Select(frame => (Frame: frame, Summary: GoProJpegGpmfParser.Read(frame.FilePath)))
+                .ToList();
+            int app6Photos = gpmfJpegSummaries.Count(x => x.Summary.HasApp6);
+            int orientationFlagPhotos = gpmfJpegSummaries.Count(x => x.Summary.OrientationDataPresent);
+            int coriRecords = gpmfJpegSummaries.Sum(x => x.Summary.CameraOrientationRecords);
+            int ioriRecords = gpmfJpegSummaries.Sum(x => x.Summary.ImageOrientationRecords);
+            int gravRecords = gpmfJpegSummaries.Sum(x => x.Summary.GravityRecords);
+            int gyroRecords = gpmfJpegSummaries.Sum(x => x.Summary.GyroRecords);
+            int accelRecords = gpmfJpegSummaries.Sum(x => x.Summary.AccelerometerRecords);
+            int calibratedPhotos = gpmfJpegSummaries.Count(x => x.Summary.HasMaxCalibration);
+            string gpmfTags = string.Join(", ",
+                gpmfJpegSummaries.SelectMany(x => x.Summary.Tags)
+                    .GroupBy(t => t, StringComparer.Ordinal)
+                    .OrderByDescending(g => g.Count())
+                    .Take(32)
+                    .Select(g => $"{g.Key}:{g.Count()}"));
+            SessionBlackBoxLogger.Log("GoPro",
+                $"GoPro MAX JPEG APP6 GPMF: APP6={app6Photos}/{route.Count}; ORDP={orientationFlagPhotos}; " +
+                $"CORI={coriRecords}; IORI={ioriRecords}; GRAV={gravRecords}; GYRO={gyroRecords}; ACCL={accelRecords}; " +
+                $"MAX calibration tags={calibratedPhotos}; tags={gpmfTags}.");
+            var gpmfPreview = gpmfJpegSummaries.FirstOrDefault(x =>
+                !string.IsNullOrWhiteSpace(x.Summary.OrientationPreview));
+            if (gpmfPreview.Frame != null)
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Пример встроенной телеметрии {gpmfPreview.Frame.FileName}: {gpmfPreview.Summary.OrientationPreview}");
+
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Финальный набор COLMAP: {route.Count} исходных панорам; виртуальных секторов будет до {route.Count * 4}.",
+                new Dictionary<string, string>
+                {
+                    ["Папки_источников"] = string.Join("; ", sourceRoots.Select(Path.GetFileName)),
+                    ["Исходных_панорам"] = route.Count.ToString(CultureInfo.InvariantCulture),
+                    ["Секторов_COLMAP_план"] = (route.Count * 4).ToString(CultureInfo.InvariantCulture),
+                    ["Режим_отбора"] = selectionPolygon != null && selectionPolygon.Count >= 3 ? "LASSo" : explicitFolderSelection ? "FOLDER" : "ACTIVE_FOLDERS"
+                });
+            foreach (var frame in route)
+                SessionBlackBoxLogger.Log("GoPro",
+                    "Входная панорама COLMAP: " + frame.FileName,
+                    new Dictionary<string, string>
+                    {
+                        ["Папка"] = Path.GetFileName(Path.GetDirectoryName(frame.FilePath) ?? string.Empty),
+                        ["Время_съёмки"] = frame.CapturedAtUtc.ToString("O", CultureInfo.InvariantCulture)
+                    });
 
             // Сглаженный азимут движения по вектору трека
             var headings = new double[route.Count];
@@ -172,16 +320,171 @@ namespace ExpertNormCAD.Engines
                     : route[i].PoseHeadingDeg;
             }
 
+            // Сохраняем состояние всех backend до старта COLMAP: даже если sparse-этап упадёт,
+            // диагностика покажет, был ли вообще доступен OpenMVS CPU runtime.
+            string colmapExe = ResolveColmapRuntimePath(AppSettingsManager.Current.PhotogrammetryExePath);
+            var denseBackendPreflight = GroundDenseBackendDiscovery.Detect();
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Предпроверка backend: COLMAP={(File.Exists(colmapExe) ? "найден" : "не найден")}; " +
+                $"путь COLMAP={colmapExe}; CUDA={(denseBackendPreflight.NvidiaCudaDeviceDetected ? denseBackendPreflight.NvidiaDeviceName : "не обнаружена")}; " +
+                $"OpenMVS={(string.IsNullOrWhiteSpace(denseBackendPreflight.OpenMvsBinDirectory) ? "не найден" : denseBackendPreflight.OpenMvsBinDirectory)}; " +
+                denseBackendPreflight.Diagnostic);
+
+            // Основной путь: отдельная наземная фотограмметрия COLMAP.
+            // Четыре перспективных сектора каждой 360° панорамы дают перекрывающиеся pinhole-кадры.
+            if (!string.IsNullOrWhiteSpace(colmapExe) && File.Exists(colmapExe))
+            {
+                string colmapRoot = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    "ExpertNormCAD_GoPro_COLMAP",
+                    $"session_{targetDay:yyyyMMdd}_{DateTime.Now:HHmmss}");
+                Directory.CreateDirectory(colmapRoot);
+
+                // The native spherical experiment gets its own database, images and sparse model.
+                // It runs first in comparison mode, then the existing perspective-rig workflow runs
+                // unchanged. The two reconstructions are never merged or allowed to overwrite each other.
+                string sphericalComparisonStatus = string.Empty;
+                if (reconstructionMode is GoProReconstructionMode.SphericalNative or GoProReconstructionMode.CompareSequential)
+                {
+                    onProgress?.Invoke("COLMAP 4.1.1: подготовка отдельной нативной сферической реконструкции 360°...");
+                    var sphericalResult = RunGroundColmapSphericalNative(
+                        colmapExe, colmapRoot, route, shiftE, shiftN, targetDay, onProgress);
+                    sphericalComparisonStatus = sphericalResult.Message;
+                    if (sphericalResult.Success)
+                        SessionBlackBoxLogger.Log("GoPro", "Нативная сферическая реконструкция завершена: " + sphericalResult.Message);
+                    else
+                        SessionBlackBoxLogger.LogWarning("GoPro", "Нативная сферическая реконструкция не завершена: " + sphericalResult.Message);
+
+                    if (reconstructionMode == GoProReconstructionMode.SphericalNative)
+                        return (sphericalResult.Success, null,
+                            sphericalResult.Message +
+                            "\\n\\nЭто экспериментальный отдельный результат: сферическая sparse-модель сохранена отдельно. " +
+                            "Текущий 2D-рендер и OpenMVS dense пока не подключены к сферической проекции.");
+                }
+
+                string colmapImages = Path.Combine(colmapRoot, "images");
+                string colmapSparse = Path.Combine(colmapRoot, "sparse");
+                string colmapTxt = Path.Combine(colmapRoot, "sparse_txt");
+                string colmapDb = Path.Combine(colmapRoot, "database.db");
+                Directory.CreateDirectory(colmapImages);
+                Directory.CreateDirectory(colmapSparse);
+                Directory.CreateDirectory(colmapTxt);
+                WritePhotoSelectionManifest(colmapRoot, sourceRoots, candidatePaths, recognizedFrames,
+                    insideLassoFrames, dayOrdered, route, targetDay, gpsTracksLoaded,
+                    selectionPolygon, shiftE, shiftN);
+    
+                var colmapCameraPriors = new Hashtable();
+                int colmapImageIndex = 0;
+                string colmapPreparationFailure = string.Empty;
+                const int sectorWidth = 1280;
+                const int sectorHeight = 960;
+                const double sectorHorizontalFovDeg = 100.0;
+                const double sectorPitchDeg = -15.0;
+                const double assumedCameraHeightM = 2.15;
+
+                for (int i = 0; i < route.Count; i++)
+                {
+                    if (_cancelRequested) return (false, null, "Реконструкция GoPro отменена.");
+                    var frame = route[i];
+                    onProgress?.Invoke($"Подготовка COLMAP-кадров {i + 1}/{route.Count}: {frame.FileName}");
+                    using var panorama = Cv2.ImRead(frame.FilePath, ImreadModes.Color);
+                    if (panorama.Empty())
+                    {
+                        colmapPreparationFailure = $"Не удалось декодировать исходную панораму: {frame.FileName}";
+                        break;
+                    }
+
+                    // Four perspective views are stored in separate sensor folders.
+                    // COLMAP rig_configurator groups identical frame filenames across these folders.
+                    for (int cameraIndex = 0; cameraIndex < 4; cameraIndex++)
+                    {
+                        double sectorOffset = -90.0 * cameraIndex;
+                        string cameraFolder = cameraIndex.ToString(CultureInfo.InvariantCulture);
+                        string relativeImageName = $"{cameraFolder}/p_{i + 1:D4}.jpg";
+                        string cameraDirectory = Path.Combine(colmapImages, cameraFolder);
+                        Directory.CreateDirectory(cameraDirectory);
+
+                        using var view = SliceEquirectToPinhole(
+                            panorama, headings[i], sectorPitchDeg, sectorOffset,
+                            sectorHorizontalFovDeg, sectorWidth, sectorHeight);
+                        string imagePath = Path.Combine(cameraDirectory, $"p_{i + 1:D4}.jpg");
+                        if (!Cv2.ImWrite(imagePath, view))
+                        {
+                            colmapPreparationFailure = $"Не удалось сохранить подготовленный кадр COLMAP: {relativeImageName}";
+                            break;
+                        }
+
+                        double cameraYaw = ((headings[i] + sectorOffset) % 360.0 + 360.0) % 360.0;
+                        colmapCameraPriors[relativeImageName] = new GroundCamMeta
+                        {
+                            FileName = relativeImageName,
+                            MskE = frame.MskE + shiftE,
+                            MskN = frame.MskN + shiftN,
+                            Alt = assumedCameraHeightM,
+                            YawDeg = cameraYaw,
+                            IsPanoSlice = true
+                        };
+                        colmapImageIndex++;
+                    }
+
+                    if (!string.IsNullOrEmpty(colmapPreparationFailure))
+                        break;
+                }
+
+                if (colmapImageIndex < 8 && string.IsNullOrEmpty(colmapPreparationFailure))
+                    colmapPreparationFailure = $"Для COLMAP подготовлено слишком мало перспективных кадров: {colmapImageIndex}.";
+
+                if (!string.IsNullOrEmpty(colmapPreparationFailure))
+                {
+                    SessionBlackBoxLogger.Log("GoPro", "Подготовка кадров COLMAP не завершена; включён резервный маршрутный фотоплан. Причина: " + colmapPreparationFailure);
+                    onProgress?.Invoke("Подготовка COLMAP не завершена. Восстанавливается резервный маршрутный фотоплан по GPS...");
+                }
+                else
+                {
+                    var colmapResult = RunGroundColmapAndBakeOrtho(
+                        colmapExe, colmapRoot, colmapImages, colmapSparse, colmapTxt,
+                        colmapDb, colmapCameraPriors, targetDay, route.Count, project, onProgress);
+                    if (!colmapResult.Success)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP не построил модель; включён резервный маршрутный фотоплан. Причина: " + colmapResult.Message);
+                        onProgress?.Invoke("COLMAP не завершил реконструкцию. Восстанавливается резервный маршрутный фотоплан по GPS и визуальной коррекции...");
+                    }
+                    else
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP завершил 2D-этап; полнота 3D оценивается отдельно: " + colmapResult.Message);
+                        string comparisonSuffix = reconstructionMode == GoProReconstructionMode.CompareSequential
+                            ? "\\n\\nВторой независимый прогон (нативная сфера): " + sphericalComparisonStatus
+                            : string.Empty;
+                        return (true, colmapResult.Ortho,
+                            colmapResult.Message + comparisonSuffix + "\\n\\nПлотное облако: " + LastDenseCloudPath);
+                    }
+                }
+            }
+            else
+            {
+                string reason = "COLMAP.bat не настроен или файл недоступен; будет построен резервный маршрутный фотоплан без 3D-реконструкции.";
+                SessionBlackBoxLogger.Log("GoPro", reason);
+                onProgress?.Invoke(reason);
+            }
+
+            // Резервный маршрутный фотоплан: сохраняет прежний результат по GPS/визуальной коррекции,
+            // если COLMAP недоступен или не смог собрать связную модель. Это 2D-предпросмотр, не dense 3D.
             const double cameraMountOffsetRad = 0.0;
             const double halfAcrossM = 9.5;  // ширина полосы 19 м (дорога + тротуары + колодцы)
             const double halfAlongM = 5.5;   // продольный захват 11 м для плотного перекрытия
             const double camHeightM = 2.15;
-            const double targetPxM = 0.05;   // 5 см/пиксель
+            double targetPxM = 0.05;   // целевые 5 см/пиксель, автоматически грубее при длинном маршруте
 
             double minE = route.Min(r => r.MskE + shiftE) - halfAcrossM - 2.0;
             double maxE = route.Max(r => r.MskE + shiftE) + halfAcrossM + 2.0;
             double minN = route.Min(r => r.MskN + shiftN) - halfAcrossM - 2.0;
             double maxN = route.Max(r => r.MskN + shiftN) + halfAcrossM + 2.0;
+
+            const long maxAccumPixels = 16_000_000; // 4 float-буфера: ограничиваем расход RAM примерно 256 МБ
+            double rasterArea = Math.Max(1.0, (maxE - minE) * (maxN - minN));
+            double requestedPixels = rasterArea / (targetPxM * targetPxM);
+            if (requestedPixels > maxAccumPixels)
+                targetPxM = Math.Sqrt(rasterArea / maxAccumPixels);
 
             int outW = Math.Clamp((int)Math.Ceiling((maxE - minE) / targetPxM), 512, 12288);
             int outH = Math.Clamp((int)Math.Ceiling((maxN - minN) / targetPxM), 512, 12288);
@@ -352,6 +655,16 @@ namespace ExpertNormCAD.Engines
                 prevPatchGray?.Dispose();
             }
 
+            if (_cancelRequested)
+                return (false, null, "Построение резервного фотоплана отменено; частичный результат не опубликован.");
+
+            int coveredPixels = accW.Count(w => w > 1e-6f);
+            if (coveredPixels < 1000)
+            {
+                SessionBlackBoxLogger.Log("GoPro", $"Резервный фотоплан пуст: покрытых пикселей {coveredPixels}, кадров маршрута {route.Count}.");
+                return (false, null, $"Резервный фотоплан не сформирован: покрыто только {coveredPixels} пикселей. Проверьте GPS/привязку и исходные панорамы.");
+            }
+
             var orthoBmp = new SKBitmap(outW, outH, SKColorType.Bgra8888, SKAlphaType.Premul);
             orthoBmp.Erase(SKColors.Transparent);
 
@@ -430,19 +743,21 @@ namespace ExpertNormCAD.Engines
             var layer = GeoAndRasterEngine.LoadOrthophotoWithWorldFile(pngPath);
             if (layer != null)
             {
-                layer.Name = $"[GoPro-Земля {targetDay:dd.MM.yyyy}]";
+                layer.Name = $"[GoPro-ПРЕДВАРИТЕЛЬНЫЙ GPS {targetDay:dd.MM.yyyy}]";
                 BakedGoProOrthophotos.Add(layer);
                 project.Orthophotos.RemoveAll(o => o.Name.StartsWith("[GoPro-", StringComparison.Ordinal));
                 project.Orthophotos.Add(layer);
             }
 
             string summary =
-                $"✅ Единый бесшовный фотоплан земли GoPro построен и наложен на МСК-25!\n\n" +
+                $"⚠️ ПРЕДВАРИТЕЛЬНЫЙ GPS-ФОТОПЛАН GoPro создан, но COLMAP не завершил фотограмметрию.\n\n" +
+                $"Это резервная 2D-сборка по координатам кадров, НЕ полноценная фотограмметрическая ортофотосъёмка и НЕ плотная 3D-модель. " +
+                $"Возможны дубли движущихся машин, оператора и геометрические смещения. Не использовать как итоговую измерительную подложку.\n\n" +
                 $"• Дата выезда: {targetDay:dd.MM.yyyy} (использовано {route.Count} из {dayOrdered.Count} панорам с шагом ≥ 2,2 м)\n" +
-                $"• Протяжённость проезда: {totalRouteLenM:F1} м | Ширина полосы: {corridorWidthM:F1} м\n" +
-                $"• Площадь фотопокрытия: {areaM2:F0} м² | Разрешение: {cmPerPx:F1} см/пикс ({outW}×{outH} px)\n" +
-                $"• Файл привязки МСК-25: {Path.GetFileName(pngPath)} + .pgw\n" +
-                $"• Папка сохранения: {permDir}";
+                $"• Протяжённость маршрута: {totalRouteLenM:F1} м | Ширина полосы: {corridorWidthM:F1} м\n" +
+                $"• Площадь покрытия: {areaM2:F0} м² | Расчётный размер пикселя: {cmPerPx:F1} см ({outW}×{outH} px)\n" +
+                $"• Файл: {Path.GetFileName(pngPath)} + .pgw\n" +
+                $"• Папка: {permDir}";
 
             return (layer != null, layer, summary);
         }
@@ -452,7 +767,8 @@ namespace ExpertNormCAD.Engines
         /// с заданным азимутом, наклоном вниз к дороге и углом обзора.
         /// </summary>
         private static unsafe Mat SliceEquirectToPinhole(
-            Mat equirectBgr, double yawDeg, double pitchDeg, double fovDeg, int outW, int outH)
+            Mat equirectBgr, double yawDeg, double pitchDeg, double rigYawOffsetDeg,
+            double fovDeg, int outW, int outH)
         {
             var dst = new Mat(outH, outW, MatType.CV_8UC3, Scalar.All(0));
             int srcW = equirectBgr.Width;
@@ -465,26 +781,34 @@ namespace ExpertNormCAD.Engines
 
             double yaw = yawDeg * Math.PI / 180.0;
             double pitch = pitchDeg * Math.PI / 180.0;
-            double tanHalfFov = Math.Tan(fovDeg * 0.5 * Math.PI / 180.0);
-            double aspect = (double)outW / outH;
+            double rigYaw = rigYawOffsetDeg * Math.PI / 180.0;
+            // Sector yaw is applied in the virtual sensor frame before the common pitch.
+            // This makes each sector's relative rotation a pure rig yaw, matching COLMAP's
+            // documented GoPro cubemap rig configuration.
+            double tanHalfHorizontalFov = Math.Tan(fovDeg * 0.5 * Math.PI / 180.0);
+            double tanHalfVerticalFov = tanHalfHorizontalFov * outH / outW;
 
             double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
             double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
+            double cosRigYaw = Math.Cos(rigYaw), sinRigYaw = Math.Sin(rigYaw);
             const double invTwoPi = 1.0 / (2.0 * Math.PI);
             const double invPi = 1.0 / Math.PI;
 
             System.Threading.Tasks.Parallel.For(0, outH, y =>
             {
-                double ny = (1.0 - 2.0 * (y + 0.5) / outH) * tanHalfFov;
+                double ny = (1.0 - 2.0 * (y + 0.5) / outH) * tanHalfVerticalFov;
                 byte* dRow = dPtr + y * dstStep;
 
                 for (int x = 0; x < outW; x++)
                 {
-                    double nx = (2.0 * (x + 0.5) / outW - 1.0) * tanHalfFov * aspect;
+                    double nx = (2.0 * (x + 0.5) / outW - 1.0) * tanHalfHorizontalFov;
 
-                    double vx = nx;
-                    double vy = ny * cosPitch + sinPitch;
-                    double vz = -ny * sinPitch + cosPitch;
+                    // Local sensor yaw (R_y), then common pitch (R_x), then route heading (R_y).
+                    double localX = nx * cosRigYaw + sinRigYaw;
+                    double localZ = -nx * sinRigYaw + cosRigYaw;
+                    double vx = localX;
+                    double vy = ny * cosPitch + localZ * sinPitch;
+                    double vz = -ny * sinPitch + localZ * cosPitch;
 
                     double wx = vx * cosYaw + vz * sinYaw;
                     double wy = vy;
@@ -508,6 +832,296 @@ namespace ExpertNormCAD.Engines
             return dst;
         }
 
+        private static void WritePhotoSelectionManifest(
+            string sessionPath,
+            string[] sourceRoots,
+            List<string> candidatePaths,
+            List<GroundPanoramaFrame> recognizedFrames,
+            List<GroundPanoramaFrame> insideLassoFrames,
+            List<GroundPanoramaFrame> dayOrdered,
+            List<GroundPanoramaFrame> route,
+            DateTime targetDay,
+            int gpsTracksLoaded,
+            IReadOnlyList<(double E, double N)>? selectionPolygon,
+            double shiftE,
+            double shiftN)
+        {
+            try
+            {
+                Directory.CreateDirectory(sessionPath);
+
+                var recognized = new HashSet<string>(recognizedFrames.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+                var inside = new HashSet<string>(insideLassoFrames.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+                var inDay = new HashSet<string>(dayOrdered.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+                var inRoute = new HashSet<string>(route.Select(f => f.FilePath),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var candidates = candidatePaths.Select(path =>
+                {
+                    string status = !recognized.Contains(path) ? "not_recognized_as_georeferenced_360_panorama"
+                        : !inside.Contains(path) ? "outside_selection_polygon"
+                        : !inDay.Contains(path) ? "different_capture_day"
+                        : !inRoute.Contains(path) ? "decimated_by_2_2m_spacing"
+                        : "selected_for_colmap";
+                    long size = 0;
+                    try { size = new FileInfo(path).Length; } catch { }
+                    var frame = recognizedFrames.FirstOrDefault(f =>
+                        string.Equals(f.FilePath, path, StringComparison.OrdinalIgnoreCase));
+                    return new
+                    {
+                        file_name = Path.GetFileName(path),
+                        folder = Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty),
+                        extension = Path.GetExtension(path),
+                        size_bytes = size,
+                        status,
+                        capture_time_utc = frame?.CapturedAtUtc.ToString("O", CultureInfo.InvariantCulture),
+                        msk25_e = frame == null ? (double?)null : frame.MskE + shiftE,
+                        msk25_n = frame == null ? (double?)null : frame.MskN + shiftN
+                    };
+                }).ToArray();
+
+                var manifest = new
+                {
+                    created_utc = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                    source_folders = sourceRoots.Select(Path.GetFileName).ToArray(),
+                    capture_day_local = targetDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    gps_tracks_loaded = gpsTracksLoaded,
+                    selection_mode = selectionPolygon != null && selectionPolygon.Count >= 3 ? "geographic_lasso" : "folder_or_active_sources",
+                    selection_polygon_vertex_count = selectionPolygon?.Count ?? 0,
+                    candidate_count = candidatePaths.Count,
+                    georeferenced_panorama_count = recognizedFrames.Count,
+                    inside_lasso_count = insideLassoFrames.Count,
+                    day_group_count = dayOrdered.Count,
+                    selected_route_count = route.Count,
+                    planned_colmap_sector_count = route.Count * 4,
+                    candidates
+                };
+                File.WriteAllText(Path.Combine(sessionPath, "photo-selection-manifest.json"),
+                    JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }),
+                    new UTF8Encoding(false));
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Сохранён полный состав отбора кадров: {Path.Combine(sessionPath, "photo-selection-manifest.json")}; кандидатов={candidatePaths.Count}; в COLMAP={route.Count}.");
+            }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.LogWarning("GoPro",
+                    "Не удалось сохранить манифест отбора фотографий: " + ex.Message);
+            }
+        }
+
+        private static bool IsInsideGroundSelectionPolygon(
+            double x, double y, IReadOnlyList<(double E, double N)> polygon)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                var a = polygon[i];
+                var b = polygon[j];
+                if (((a.N > y) != (b.N > y)) &&
+                    (x < (b.E - a.E) * (y - a.N) / ((b.N - a.N) == 0 ? 1e-20 : (b.N - a.N)) + a.E))
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        private static int sectorWidthForCalibration() => 1280;
+
+        /// <summary>
+        /// Experimental native equirectangular SfM path introduced in COLMAP 4.1.
+        /// Keeps the original 2:1 panoramas intact and creates an isolated database/model.
+        /// The current orthophoto renderer and OpenMVS path are pinhole-specific, so this
+        /// stage deliberately stops after a validated, optionally GNSS-aligned sparse model.
+        /// </summary>
+        private static (bool Success, string Message) RunGroundColmapSphericalNative(
+            string exePath, string parentWorkDir, IReadOnlyList<GroundPanoramaFrame> route,
+            double shiftE, double shiftN, DateTime targetDay, ProgressCallback? onProgress)
+        {
+            try
+            {
+                if (route == null || route.Count < 3)
+                    return (false, "Для сферической реконструкции требуется не менее трёх панорам.");
+
+                string workDir = Path.Combine(parentWorkDir, "spherical_native");
+                string imageDir = Path.Combine(workDir, "images");
+                string sparseDir = Path.Combine(workDir, "sparse");
+                string txtDir = Path.Combine(workDir, "sparse_txt");
+                string dbPath = Path.Combine(workDir, "database.db");
+                Directory.CreateDirectory(imageDir);
+                Directory.CreateDirectory(sparseDir);
+                Directory.CreateDirectory(txtDir);
+
+                var priors = new Hashtable();
+                var copiedNames = new List<string>();
+                for (int i = 0; i < route.Count; i++)
+                {
+                    if (_cancelRequested) return (false, "Нативная сферическая реконструкция отменена при подготовке кадров.");
+                    var frame = route[i];
+                    if (!File.Exists(frame.FilePath)) continue;
+                    string extension = Path.GetExtension(frame.FilePath);
+                    if (string.IsNullOrWhiteSpace(extension)) extension = ".jpg";
+                    string imageName = $"pano_{i + 1:D5}{extension.ToLowerInvariant()}";
+                    string destination = Path.Combine(imageDir, imageName);
+                    File.Copy(frame.FilePath, destination, overwrite: false);
+                    copiedNames.Add(imageName);
+                    priors[imageName] = new GroundCamMeta
+                    {
+                        FileName = imageName,
+                        MskE = frame.MskE + shiftE,
+                        MskN = frame.MskN + shiftN,
+                        // Use the source image/track altitude. A fixed camera-height constant is not a geodetic camera position.
+                        Alt = frame.AltitudeM,
+                        YawDeg = frame.PoseHeadingDeg,
+                        IsPanoSlice = false
+                    };
+                }
+
+                if (copiedNames.Count < 3)
+                    return (false, $"В сферический набор скопировано только {copiedNames.Count} исходных панорам.");
+
+                File.WriteAllLines(Path.Combine(workDir, "spherical_manifest.txt"), copiedNames, Encoding.UTF8);
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"COLMAP native EQUIRECTANGULAR: исходных панорам {copiedNames.Count}; файлы не нарезались и не перекодировались.");
+
+                int threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
+                onProgress?.Invoke($"Сферическая COLMAP 4.1: извлечение признаков из {copiedNames.Count} исходных панорам (CPU, {threads} потока)...");
+                var feature = RunColmapWithCompatibleCpuFlag(
+                    exePath, "feature_extractor",
+                    $"--database_path \"{dbPath}\" --image_path \"{imageDir}\" " +
+                    "--ImageReader.camera_model EQUIRECTANGULAR --ImageReader.single_camera 1",
+                    "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", threads);
+                if (!feature.Ok)
+                    return (false, "COLMAP не принял/не выполнил EQUIRECTANGULAR feature_extractor. " + feature.Log);
+
+                int priorCount = WriteGroundPriorsToColmapDb(dbPath, priors);
+                bool usePriors = priorCount >= 3;
+                onProgress?.Invoke("Сферическая COLMAP: последовательное сопоставление соседних панорам...");
+                var sequential = RunColmapWithCompatibleCpuFlag(
+                    exePath, "sequential_matcher",
+                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 8 --SequentialMatching.quadratic_overlap 1",
+                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", threads);
+                if (!sequential.Ok)
+                    return (false, "Ошибка spherical sequential_matcher: " + sequential.Log);
+
+                if (usePriors && !_cancelRequested)
+                {
+                    onProgress?.Invoke("Сферическая COLMAP: добавление соседних и повторных проходов по GNSS...");
+                    var spatial = RunColmapWithCompatibleCpuFlag(
+                        exePath, "spatial_matcher",
+                        $"--database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 80",
+                        "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", threads);
+                    if (!spatial.Ok)
+                        SessionBlackBoxLogger.LogWarning("GoPro", "Spherical spatial_matcher не завершился; остаются последовательные пары. " + spatial.Log);
+                }
+
+                if (_cancelRequested) return (false, "Нативная сферическая реконструкция отменена перед mapper.");
+                onProgress?.Invoke("Сферическая COLMAP: построение разреженной 3D-модели...");
+                var mapper = RunProcessSync(exePath,
+                    $"mapper --database_path \"{dbPath}\" --image_path \"{imageDir}\" --output_path \"{sparseDir}\" " +
+                    (usePriors ? "--Mapper.use_prior_position 1 " : string.Empty) +
+                    "--Mapper.init_min_num_inliers 20 --Mapper.abs_pose_min_num_inliers 10");
+                if (!mapper.Ok)
+                    return (false, "Ошибка spherical mapper: " + mapper.Log);
+
+                var modelDir = Directory.GetDirectories(sparseDir)
+                    .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin"))
+                        ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
+                    .FirstOrDefault();
+                if (modelDir == null || !File.Exists(Path.Combine(modelDir, "images.bin")))
+                    return (false, "COLMAP не создал сферическую sparse-модель.");
+
+                string refPath = Path.Combine(workDir, "ref_msk25.txt");
+                var refLines = new List<string>();
+                foreach (DictionaryEntry entry in priors)
+                {
+                    if (entry.Value is GroundCamMeta meta && double.IsFinite(meta.Alt) && meta.Alt > 0.1 && meta.Alt < 10000.0)
+                        refLines.Add($"{meta.FileName} {meta.MskE.ToString(CultureInfo.InvariantCulture)} {meta.MskN.ToString(CultureInfo.InvariantCulture)} {meta.Alt.ToString(CultureInfo.InvariantCulture)}");
+                }
+                File.WriteAllLines(refPath, refLines, Encoding.ASCII);
+
+                string alignedDir = Path.Combine(workDir, "sparse_aligned");
+                Directory.CreateDirectory(alignedDir);
+                bool aligned = false;
+                string alignmentLog = "Недостаточно достоверных высотных координат: для 3D-посадки нужно не менее трёх кадров с GPS altitude.";
+                if (refLines.Count >= 3)
+                {
+                    var align = RunProcessSync(exePath,
+                        $"model_aligner --input_path \"{modelDir}\" --output_path \"{alignedDir}\" " +
+                        $"--ref_images_path \"{refPath}\" --ref_is_gps 0 --alignment_type custom --alignment_max_error 4.0");
+                    aligned = align.Ok && File.Exists(Path.Combine(alignedDir, "images.bin"));
+                    alignmentLog = align.Log;
+                }
+                if (!aligned)
+                    SessionBlackBoxLogger.LogWarning("GoPro", "Spherical model_aligner: геопривязка не подтверждена. " + alignmentLog);
+                string finalModel = aligned ? alignedDir : modelDir;
+
+                string exportDir = Path.Combine(workDir, "sparse_txt");
+                var convert = RunProcessSync(exePath,
+                    $"model_converter --input_path \"{finalModel}\" --output_path \"{exportDir}\" --output_type TXT");
+                if (!convert.Ok || !File.Exists(Path.Combine(exportDir, "images.txt")) ||
+                    !File.Exists(Path.Combine(exportDir, "points3D.txt")))
+                    return (false, "Сферическая модель создана, но экспорт TXT не прошёл: " + convert.Log);
+
+                int registeredImages = 0;
+                foreach (string line in File.ReadLines(Path.Combine(exportDir, "images.txt")))
+                {
+                    string value = line.Trim();
+                    if (value.Length == 0 || value.StartsWith("#", StringComparison.Ordinal)) continue;
+                    string[] parts = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 10 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                        registeredImages++;
+                }
+                int sparsePoints = File.ReadLines(Path.Combine(exportDir, "points3D.txt"))
+                    .Count(line => !string.IsNullOrWhiteSpace(line) && !line.TrimStart().StartsWith("#", StringComparison.Ordinal));
+                int mapPointsLoaded = 0;
+                if (aligned)
+                {
+                    foreach (string pointLine in File.ReadLines(Path.Combine(exportDir, "points3D.txt")))
+                    {
+                        string value = pointLine.Trim();
+                        if (value.Length == 0 || value.StartsWith("#", StringComparison.Ordinal)) continue;
+                        string[] fields = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (fields.Length < 7 ||
+                            !double.TryParse(fields[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double east) ||
+                            !double.TryParse(fields[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double north) ||
+                            !double.TryParse(fields[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double height) ||
+                            !double.IsFinite(east) || !double.IsFinite(north) || !double.IsFinite(height)) continue;
+                        LastSphericalSparseMapPoints.Add((east, north));
+                    }
+                    mapPointsLoaded = LastSphericalSparseMapPoints.Count;
+                    if (mapPointsLoaded == 0)
+                        SessionBlackBoxLogger.LogWarning("GoPro", "Геопривязанная sparse-модель создана, но точки не удалось прочитать для 2D-слоя.");
+                }
+                string summary = $"COLMAP 4.1.1 EQUIRECTANGULAR: зарегистрировано {registeredImages}/{copiedNames.Count} панорам; sparse-точек {sparsePoints:N0}; " +
+                    $"GNSS priors {priorCount}/{copiedNames.Count}; геопривязка {(aligned ? "подтверждена model_aligner" : "не подтверждена")}; точек карты {mapPointsLoaded:N0}. " +
+                    $"Модель: {finalModel}";
+                SessionBlackBoxLogger.Log("GoPro", summary,
+                    new Dictionary<string, string>
+                    {
+                        ["Режим"] = "EQUIRECTANGULAR_NATIVE",
+                        ["Исходных_панорам"] = copiedNames.Count.ToString(CultureInfo.InvariantCulture),
+                        ["Зарегистрировано"] = registeredImages.ToString(CultureInfo.InvariantCulture),
+                        ["Sparse_точек"] = sparsePoints.ToString(CultureInfo.InvariantCulture),
+                        ["GNSS_priors"] = priorCount.ToString(CultureInfo.InvariantCulture),
+                        ["Геопривязка"] = aligned.ToString()
+                    });
+
+                bool qualityOk = registeredImages >= Math.Max(3, (int)Math.Ceiling(copiedNames.Count * 0.25)) && sparsePoints >= 50;
+                if (!qualityOk)
+                    return (false, summary + " Качество ниже минимального порога эксперимента (не менее 25% панорам и 50 3D-точек).");
+
+                return (true, summary + (aligned && mapPointsLoaded > 0
+                    ? ". Разреженные точки выведены в отдельный переключаемый 2D-слой карты. Это не плотная поверхность и не ортофотоплан."
+                    : ". Локальная sparse-модель сохранена, но в карту не выведена, потому что геопривязка не подтверждена. Плотная MVS и ортофотоплан для сферической проекции пока не реализованы."));
+            }
+            catch (Exception ex)
+            {
+                return (false, "Ошибка нативной сферической реконструкции: " + ex.Message);
+            }
+        }
+
         private static (bool Success, OrthophotoLayer? Ortho, string Message) RunGroundColmapAndBakeOrtho(
             string exePath, string workDir, string imgDir, string sparseDir, string txtDir, string dbPath,
             Hashtable mskCameras, DateTime targetDay, int panoCount,
@@ -515,26 +1129,108 @@ namespace ExpertNormCAD.Engines
         {
             try
             {
-                onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах...");
-                var r1 = RunProcessSync(exePath,
-                    $"feature_extractor --database_path \"{dbPath}\" --image_path \"{imgDir}\" --ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1");
+                int workerThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Ограничение параллелизма COLMAP: {workerThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
+                onProgress?.Invoke($"GoPro COLMAP [1/4]: поиск общих точек на {mskCameras.Count} секторах (потоков ЦП: {workerThreads})...");
+                // Интринсики соответствуют горизонтальному FOV нарезанных кадров.
+                double focalPx = sectorWidthForCalibration() / (2.0 * Math.Tan(100.0 * Math.PI / 360.0));
+                var versionResult = RunProcessSync(exePath, "version");
+                if (versionResult.Ok)
+                    SessionBlackBoxLogger.Log("GoPro", "Версия COLMAP: " + versionResult.Log.Trim());
+                else
+                    SessionBlackBoxLogger.LogWarning("GoPro", "COLMAP не сообщил версию через команду version; проверка rig_configurator определит доступность rig-поддержки.");
+
+                var featureArgs = $"--database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
+                    $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera_per_folder 1 " +
+                    $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480";
+                var r1 = RunColmapWithCompatibleCpuFlag(exePath, "feature_extractor", featureArgs,
+                    "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", workerThreads);
+                bool perFolderCameras = r1.Ok;
+                if (!r1.Ok && IsColmapUnknownOption(r1.Log, "--ImageReader.single_camera_per_folder"))
+                {
+                    // Older COLMAP builds do not know per-folder camera IDs. Recreate the fresh DB
+                    // with one shared camera and continue through the legacy non-rig route.
+                    foreach (string suffix in new[] { "", "-wal", "-shm" })
+                    {
+                        string staleDb = dbPath + suffix;
+                        if (File.Exists(staleDb)) File.Delete(staleDb);
+                    }
+                    var legacyArgs = $"--database_path \"{dbPath}\" --image_path \"{imgDir}\" " +
+                        $"--ImageReader.camera_model SIMPLE_PINHOLE --ImageReader.single_camera 1 " +
+                        $"--ImageReader.camera_params {focalPx.ToString(CultureInfo.InvariantCulture)},640,480";
+                    r1 = RunColmapWithCompatibleCpuFlag(exePath, "feature_extractor", legacyArgs,
+                        "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu", workerThreads);
+                    perFolderCameras = false;
+                }
                 if (!r1.Ok) return (false, null, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
 
-                WriteGroundPriorsToColmapDb(dbPath, mskCameras, exePath);
+                bool rigConfigured = false;
+                if (perFolderCameras)
+                {
+                    string rigConfigPath = Path.Combine(workDir, "gopro_rig_config.json");
+                    var rigConfig = new[]
+                    {
+                        new
+                        {
+                            cameras = new object[]
+                            {
+                                new { image_prefix = "0/", ref_sensor = true },
+                                new { image_prefix = "1/", cam_from_rig_rotation = new[] { 0.7071067811865475, 0.0, 0.7071067811865476, 0.0 }, cam_from_rig_translation = new[] { 0.0, 0.0, 0.0 } },
+                                new { image_prefix = "2/", cam_from_rig_rotation = new[] { 0.0, 0.0, 1.0, 0.0 }, cam_from_rig_translation = new[] { 0.0, 0.0, 0.0 } },
+                                new { image_prefix = "3/", cam_from_rig_rotation = new[] { -0.7071067811865475, 0.0, 0.7071067811865476, 0.0 }, cam_from_rig_translation = new[] { 0.0, 0.0, 0.0 } }
+                            }
+                        }
+                    };
+                    File.WriteAllText(rigConfigPath,
+                        JsonSerializer.Serialize(rigConfig, new JsonSerializerOptions { WriteIndented = true }),
+                        new UTF8Encoding(false));
+                    var rRig = RunProcessSync(exePath,
+                        $"rig_configurator --database_path \"{dbPath}\" --rig_config_path \"{rigConfigPath}\"");
+                    rigConfigured = rRig.Ok;
+                    if (rigConfigured)
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP: четыре виртуальных ракурса объединены в одну жёсткую camera rig; относительные повороты зафиксированы.");
+                    else
+                        SessionBlackBoxLogger.LogWarning("GoPro",
+                            "COLMAP rig_configurator не сработал; продолжение без rig-ограничений. " + rRig.Log);
+                }
+
+                int priorRowsWritten = WriteGroundPriorsToColmapDb(dbPath, mskCameras);
+                bool usePositionPriors = priorRowsWritten >= 3;
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
-                onProgress?.Invoke("GoPro COLMAP [2/4]: связка кадров вдоль трассы и по перекрытию...");
-                RunProcessSync(exePath,
-                    $"spatial_matcher --database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120");
-                var rSeq = RunProcessSync(exePath,
-                    $"sequential_matcher --database_path \"{dbPath}\" --SequentialMatching.overlap 18 --SequentialMatching.quadratic_overlap 1");
-                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP matcher:\n{rSeq.Log}");
+                onProgress?.Invoke("GoPro COLMAP [2/4]: сопоставление последовательностей одинаковых ракурсов вдоль маршрута...");
+                // The four views are configured as one rigid camera rig. Sequential matching
+                // follows the timestamped frames; spatial matching is only added after rig setup
+                // and explicitly skips pairs from the same frame.
+                var rSeq = RunColmapWithCompatibleCpuFlag(exePath, "sequential_matcher",
+                    $"--database_path \"{dbPath}\" --SequentialMatching.overlap 8 --SequentialMatching.quadratic_overlap 1",
+                    "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
+                if (!rSeq.Ok) return (false, null, $"Ошибка COLMAP sequential_matcher:\n{rSeq.Log}");
+
+                // With a calibrated rig, spatial matching is safe only when COLMAP excludes
+                // same-frame sensor pairs: those images have one optical centre and no baseline.
+                // This adds GPS-neighbour/return-pass loop matches without reintroducing degenerate pairs.
+                if (rigConfigured && usePositionPriors)
+                {
+                    var rSpatial = RunColmapWithCompatibleCpuFlag(exePath, "spatial_matcher",
+                        $"--database_path \"{dbPath}\" --SpatialMatching.max_distance 35 --SpatialMatching.max_num_neighbors 120 --FeatureMatching.skip_image_pairs_in_same_frame 1",
+                        "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu", workerThreads);
+                    if (rSpatial.Ok)
+                        SessionBlackBoxLogger.Log("GoPro", "COLMAP spatial matcher: добавлены соседние по GNSS кадры и повторные проходы; пары внутри одной camera rig frame пропущены.");
+                    else
+                        SessionBlackBoxLogger.LogWarning("GoPro",
+                            "COLMAP spatial matcher недоступен/не завершился; остаются результаты sequential matcher. " + rSpatial.Log);
+                }
 
                 if (_cancelRequested) return (false, null, "Остановлено.");
                 onProgress?.Invoke("GoPro COLMAP [3/4]: построение 3D-модели и посадка на трассу МСК-25...");
-                RunProcessSync(exePath,
+                var rMapper = RunProcessSync(exePath,
                     $"mapper --database_path \"{dbPath}\" --image_path \"{imgDir}\" --output_path \"{sparseDir}\" " +
+                    (usePositionPriors ? "--Mapper.use_prior_position 1 " : string.Empty) +
+                    (rigConfigured ? "--Mapper.ba_refine_sensor_from_rig 0 " : string.Empty) +
                     "--Mapper.init_min_num_inliers 30 --Mapper.abs_pose_min_num_inliers 15 --Mapper.ba_refine_focal_length 0");
+                if (!rMapper.Ok) return (false, null, $"Ошибка COLMAP mapper:\n{rMapper.Log}");
 
                 var modelSubDir = Directory.GetDirectories(sparseDir)
                     .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
@@ -547,8 +1243,12 @@ namespace ExpertNormCAD.Engines
                 var refLines = new List<string>();
                 foreach (DictionaryEntry de in mskCameras)
                 {
+                    string imageName = Convert.ToString(de.Key, CultureInfo.InvariantCulture) ?? string.Empty;
+                    // Every sensor in one frame shares the same GNSS centre. Use only
+                    // the reference sensor once per station for similarity alignment.
+                    if (!imageName.StartsWith("0/", StringComparison.Ordinal)) continue;
                     if (de.Value is GroundCamMeta m)
-                        refLines.Add($"{de.Key} {m.MskE.ToString(CultureInfo.InvariantCulture)} {m.MskN.ToString(CultureInfo.InvariantCulture)} {m.Alt.ToString(CultureInfo.InvariantCulture)}");
+                        refLines.Add($"{imageName} {m.MskE.ToString(CultureInfo.InvariantCulture)} {m.MskN.ToString(CultureInfo.InvariantCulture)} {m.Alt.ToString(CultureInfo.InvariantCulture)}");
                 }
                 File.WriteAllLines(refFile, refLines, Encoding.ASCII);
 
@@ -557,7 +1257,8 @@ namespace ExpertNormCAD.Engines
                 var rAlign = RunProcessSync(exePath,
                     $"model_aligner --input_path \"{modelSubDir}\" --output_path \"{alignedDir}\" " +
                     $"--ref_images_path \"{refFile}\" --ref_is_gps 0 --alignment_type custom --robust_alignment_max_error 4.0");
-                string finalSparse = rAlign.Ok && File.Exists(Path.Combine(alignedDir, "images.bin")) ? alignedDir : modelSubDir;
+                bool alignmentTrusted = rAlign.Ok && File.Exists(Path.Combine(alignedDir, "images.bin"));
+                string finalSparse = alignmentTrusted ? alignedDir : modelSubDir;
 
                 RunProcessSync(exePath, $"model_converter --input_path \"{finalSparse}\" --output_path \"{txtDir}\" --output_type TXT");
 
@@ -565,25 +1266,42 @@ namespace ExpertNormCAD.Engines
                 onProgress?.Invoke("Слой 1/2: построение 2D-ортоплана земли (МСК-25)...");
                 var ortho = RenderGroundOrthoInMsk25(imgDir, txtDir, mskCameras, targetDay, project);
 
-                // Слой 2: плотная 3D-реконструкция фасадов, опор и высотных объектов
+                // Слой 2: плотная MVS-реконструкция. Не выдаём локальную модель за МСК-25,
+                // если COLMAP model_aligner не подтвердил привязку к координатам камер.
+                string denseStatus;
+                bool denseSucceeded = false;
                 if (!_cancelRequested)
                 {
                     onProgress?.Invoke("Слой 2/2: плотная 3D-реконструкция фасадов и высотных объектов...");
                     string denseDir = Path.Combine(workDir, "dense");
-                    Directory.CreateDirectory(denseDir);
-                    RunProcessSync(exePath, $"image_undistorter --image_path \"{imgDir}\" --input_path \"{finalSparse}\" --output_path \"{denseDir}\" --output_type COLMAP --max_image_size 1024");
-                    RunProcessSync(exePath, $"patch_match_stereo --workspace_path \"{denseDir}\" --workspace_format COLMAP --PatchMatchStereo.geom_consistency 0");
-                    string fusedPly = Path.Combine(denseDir, "fused.ply");
-                    RunProcessSync(exePath, $"stereo_fusion --workspace_path \"{denseDir}\" --workspace_format COLMAP --input_type photometric --output_path \"{fusedPly}\"");
-
-                    LoadDensePlyToMsk25(fusedPly, txtDir, mskCameras);
+                    var denseResult = BuildDenseCloud(exePath, imgDir, finalSparse, denseDir,
+                        alignmentTrusted, message => onProgress?.Invoke(message));
+                    denseSucceeded = denseResult.Ok;
+                    denseStatus = denseResult.Message;
+                    if (!denseResult.Ok)
+                        denseStatus = "Плотное облако не прошло проверку: " + denseResult.Message;
+                }
+                else
+                {
+                    denseStatus = "Плотная реконструкция отменена.";
                 }
 
                 if (ortho == null)
                     return (false, null, "Не удалось сформировать 2D-ортоплан земли GoPro.");
 
+                string completionStatus = denseSucceeded
+                    ? "2D-слой сформирован; плотная реконструкция завершена."
+                    : "СФОРМИРОВАН ТОЛЬКО 2D-СЛОЙ. Плотная 3D-реконструкция НЕ завершена; полный фотограмметрический результат НЕ получен.";
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Итог COLMAP: denseSuccess={denseSucceeded}; denseVertices={LastDenseVertexCount}; " +
+                    $"displayPoints={LastDense3DPoints.Count}; alignmentTrusted={alignmentTrusted}; " +
+                    $"orthoLayerCreated={ortho != null}.");
+
                 return (true, ortho,
-                    $"Готово! Слой 1 (2D-земля) наложен на план МСК-25; Слой 2 (3D фасады/объекты: {LastDense3DPoints.Count:N0} точек) доступен в режиме 3D: ВКЛ.");
+                    $"{completionStatus}\n" +
+                    $"Слой 1 (2D-земля): слой сформирован, геометрическая полнота требует проверки качества.\n" +
+                    $"Слой 2 (плотное облако): {denseStatus}\n" +
+                    $"Точек в оперативном 3D-представлении: {LastDense3DPoints.Count:N0}.");
             }
             catch (Exception ex)
             {
@@ -591,77 +1309,286 @@ namespace ExpertNormCAD.Engines
             }
         }
 
-        private static void WriteGroundPriorsToColmapDb(string dbPath, Hashtable mskCameras, string colmapBatPath)
+        private static int WriteGroundPriorsToColmapDb(string dbPath, Hashtable mskCameras)
         {
+            int expected = mskCameras.Values.Cast<object>().Count(v => v is GroundCamMeta);
             try
             {
-                string pyScript = Path.Combine(Path.GetDirectoryName(dbPath)!, "write_ground_priors.py");
-                var sb = new StringBuilder();
-                sb.AppendLine("import sqlite3");
-                sb.AppendLine($"conn = sqlite3.connect(r'{dbPath}')");
-                sb.AppendLine("cur = conn.cursor()");
-                sb.AppendLine("cols = [r[1] for r in cur.execute('PRAGMA table_info(images)').fetchall()]");
-                sb.AppendLine("priors = {");
+                if (!File.Exists(dbPath))
+                    throw new FileNotFoundException("COLMAP database not found.", dbPath);
 
-                foreach (DictionaryEntry de in mskCameras)
+                // Update COLMAP's SQLite database in-process. No external Python runtime,
+                // launcher, PATH lookup, or generated script is required.
+                var connectionString = new SqliteConnectionStringBuilder
                 {
-                    if (de.Value is GroundCamMeta m)
-                        sb.AppendLine($"  '{de.Key}': ({m.MskE.ToString(CultureInfo.InvariantCulture)}, {m.MskN.ToString(CultureInfo.InvariantCulture)}, {m.Alt.ToString(CultureInfo.InvariantCulture)}),");
+                    DataSource = dbPath,
+                    Mode = SqliteOpenMode.ReadWrite,
+                    Pooling = false
+                }.ToString();
+
+                using var connection = new SqliteConnection(connectionString);
+                connection.Open();
+
+                var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var columnsCommand = connection.CreateCommand())
+                {
+                    columnsCommand.CommandText = "PRAGMA table_info(images);";
+                    using var reader = columnsCommand.ExecuteReader();
+                    while (reader.Read())
+                        columns.Add(reader.GetString(1));
                 }
 
-                sb.AppendLine("}");
-                sb.AppendLine("if 'prior_tx' in cols:");
-                sb.AppendLine("  for name, (x, y, z) in priors.items():");
-                sb.AppendLine("    cur.execute('UPDATE images SET prior_tx=?, prior_ty=?, prior_tz=? WHERE name=?', (x, y, z, name))");
-                sb.AppendLine("conn.commit()");
-                sb.AppendLine("conn.close()");
-                File.WriteAllText(pyScript, sb.ToString(), Encoding.UTF8);
+                if (!columns.Contains("prior_tx") || !columns.Contains("prior_ty") || !columns.Contains("prior_tz"))
+                {
+                    SessionBlackBoxLogger.LogWarning("GoPro",
+                        "В схеме COLMAP отсутствуют поля prior_tx/prior_ty/prior_tz; GPS priors не записаны.");
+                    return 0;
+                }
 
-                string colmapDir = Path.GetDirectoryName(colmapBatPath) ?? "";
-                string embeddedPy = Path.Combine(colmapDir, "python", "python.exe");
-                string pyExe = File.Exists(embeddedPy) ? embeddedPy : "python";
-                RunProcessSync(pyExe, $"\"{pyScript}\"");
+                using var transaction = connection.BeginTransaction();
+                using var update = connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = "UPDATE images SET prior_tx=$x, prior_ty=$y, prior_tz=$z WHERE name=$name;";
+                update.Parameters.Add("$x", SqliteType.Real);
+                update.Parameters.Add("$y", SqliteType.Real);
+                update.Parameters.Add("$z", SqliteType.Real);
+                update.Parameters.Add("$name", SqliteType.Text);
+
+                int updated = 0;
+                foreach (DictionaryEntry entry in mskCameras)
+                {
+                    if (entry.Value is not GroundCamMeta meta) continue;
+                    update.Parameters["$x"].Value = meta.MskE;
+                    update.Parameters["$y"].Value = meta.MskN;
+                    update.Parameters["$z"].Value = meta.Alt;
+                    update.Parameters["$name"].Value = Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty;
+                    updated += Math.Max(0, update.ExecuteNonQuery());
+                }
+
+                transaction.Commit();
+
+                if (updated < expected)
+                    SessionBlackBoxLogger.LogWarning("GoPro",
+                        $"GNSS priors записаны для {updated} из {expected} кадров COLMAP; часть имён не совпала с таблицей images.");
+
+                if (updated < 3)
+                {
+                    SessionBlackBoxLogger.LogWarning("GoPro",
+                        $"Недостаточно GNSS priors для привязки COLMAP: записано {updated}, требуется не менее 3. Mapper будет запущен без priors.");
+                    return updated;
+                }
+
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"GNSS priors записаны непосредственно в SQLite COLMAP: {updated}/{expected} изображений (МСК-25).");
+                return updated;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                SessionBlackBoxLogger.LogWarning("GoPro",
+                    "Не удалось записать GNSS priors непосредственно в SQLite COLMAP; Mapper продолжит без priors: " + ex.Message);
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// COLMAP 4.x renamed the CPU/GPU option groups from SiftExtraction/SiftMatching
+        /// to FeatureExtraction/FeatureMatching. Try the current names first and retry
+        /// legacy names only when the executable explicitly rejects the option.
+        /// </summary>
+        private static (bool Ok, string Log) RunColmapWithCompatibleCpuFlag(
+            string exePath, string command, string commonArgs, string currentFlag, string legacyFlag,
+            int threadLimit)
+        {
+            string currentThreads = command == "feature_extractor"
+                ? "--FeatureExtraction.num_threads" : "--FeatureMatching.num_threads";
+            string legacyThreads = command == "feature_extractor"
+                ? "--SiftExtraction.num_threads" : "--SiftMatching.num_threads";
+
+            // COLMAP 4.x and 3.x use different option-group names. Retry only when
+            // the CLI explicitly reports an unknown option; never hide real failures.
+            foreach (string threadFlag in new[] { currentThreads, legacyThreads })
+            {
+                foreach (string gpuFlag in new[] { currentFlag, legacyFlag })
+                {
+                    var attempt = RunProcessSync(exePath,
+                        $"{command} {commonArgs} {threadFlag} {threadLimit} {gpuFlag} 0");
+                    if (attempt.Ok) return attempt;
+
+                    bool unknownThread = IsColmapUnknownOption(attempt.Log, threadFlag);
+                    bool unknownGpu = IsColmapUnknownOption(attempt.Log, gpuFlag);
+                    if (unknownThread) break;
+                    if (unknownGpu) continue;
+                    return attempt;
+                }
+            }
+
+            // Final compatibility fallback for wrappers/builds that expose neither
+            // thread option group: retain the CPU-only switch and log the limitation.
+            SessionBlackBoxLogger.LogWarning("GoPro",
+                $"COLMAP не принял известные параметры ограничения потоков для команды {command}; запускается CPU-only совместимый режим без явного лимита потоков.");
+            var fallback = RunProcessSync(exePath, $"{command} {commonArgs} {currentFlag} 0");
+            if (fallback.Ok || !IsColmapUnknownOption(fallback.Log, currentFlag))
+                return fallback;
+            return RunProcessSync(exePath, $"{command} {commonArgs} {legacyFlag} 0");
+        }
+
+        private static bool IsColmapUnknownOption(string log, string option)
+        {
+            if (string.IsNullOrWhiteSpace(log)) return false;
+            bool unknown = log.Contains("unrecognised option", StringComparison.OrdinalIgnoreCase) ||
+                           log.Contains("unrecognized option", StringComparison.OrdinalIgnoreCase) ||
+                           log.Contains("unknown option", StringComparison.OrdinalIgnoreCase);
+            return unknown && log.Contains(option, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// If the saved setting points to a COLMAP batch wrapper, prefer the real CLI
+        /// beside it. Some wrappers append obsolete SiftExtraction.use_gpu flags that
+        /// cannot be overridden by arguments supplied by ExpertNormCAD.
+        /// </summary>
+        /// <summary>
+        /// Prefer an explicitly configured COLMAP path, then discover the bundled
+        /// Windows runtime shipped beside ExpertNormCAD. The release archive layout
+        /// may contain a top-level directory, so search only inside the dedicated
+        /// application COLMAP folder rather than scanning the whole computer.
+        /// </summary>
+        private static string ResolveColmapRuntimePath(string configuredPath)
+        {
+            if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
+                return configuredPath;
+
+            string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            string[] roots =
+            {
+                Path.Combine(appDirectory, "COLMAP"),
+                Path.Combine(appDirectory, "Tools", "COLMAP")
+            };
+
+            foreach (string root in roots)
+            {
+                if (!Directory.Exists(root)) continue;
+
+                string? wrapper = Directory.EnumerateFiles(root, "COLMAP.bat", SearchOption.AllDirectories)
+                    .OrderBy(path => path.Length)
+                    .FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(wrapper))
+                    return wrapper;
+
+                string? executable = Directory.EnumerateFiles(root, "colmap.exe", SearchOption.AllDirectories)
+                    .Concat(Directory.EnumerateFiles(root, "COLMAP.exe", SearchOption.AllDirectories))
+                    .OrderBy(path => path.Length)
+                    .FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(executable))
+                    return executable;
+            }
+
+            return configuredPath ?? string.Empty;
+        }
+
+        private static string ResolveColmapExecutable(string configuredPath)
+        {
+            string ext = Path.GetExtension(configuredPath);
+            if (!ext.Equals(".bat", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
+                return configuredPath;
+
+            string dir = Path.GetDirectoryName(configuredPath) ?? Environment.CurrentDirectory;
+            string parent = Directory.GetParent(dir)?.FullName ?? dir;
+            string[] candidates =
+            {
+                Path.Combine(dir, "colmap.exe"),
+                Path.Combine(dir, "COLMAP.exe"),
+                Path.Combine(dir, "bin", "colmap.exe"),
+                Path.Combine(dir, "bin", "COLMAP.exe"),
+                Path.Combine(parent, "colmap.exe"),
+                Path.Combine(parent, "bin", "colmap.exe")
+            };
+
+            return candidates.FirstOrDefault(File.Exists) ?? configuredPath;
         }
 
         private static (bool Ok, string Log) RunProcessSync(string exePath, string args)
         {
             if (_cancelRequested) return (false, "Остановлено.");
 
-            var psi = new ProcessStartInfo(exePath, args)
+            string actualExePath = ResolveColmapExecutable(exePath);
+            bool isBatch = Path.GetExtension(actualExePath).Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
+                           Path.GetExtension(actualExePath).Equals(".cmd", StringComparison.OrdinalIgnoreCase);
+            var psi = isBatch
+                ? new ProcessStartInfo
+                {
+                    FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
+                    Arguments = $"/d /s /c \"\"{actualExePath}\" {args}\"",
+                    WorkingDirectory = Path.GetDirectoryName(actualExePath) ?? Environment.CurrentDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                }
+                : new ProcessStartInfo(actualExePath, args)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(actualExePath) ?? Environment.CurrentDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+
+            if (!isBatch)
             {
-                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
+                string configuredDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+                string executableDir = Path.GetDirectoryName(actualExePath) ?? string.Empty;
+                string existingPath = psi.Environment["PATH"] ?? Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+                var prepend = new[] { executableDir, configuredDir }
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
+                psi.Environment["PATH"] = string.Join(Path.PathSeparator.ToString(), prepend) +
+                    (string.IsNullOrWhiteSpace(existingPath) ? string.Empty : Path.PathSeparator + existingPath);
+            }
 
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
             _activeProcess = proc;
-
-            var logLines = new ArrayList();
-            proc.OutputDataReceived += (_, e) =>
+            GroundColmapProcessSupervisor.Register(proc);
+            ComputerPerformanceMonitor.RegisterHeavyChild(proc);
+            var stopwatch = Stopwatch.StartNew();
+            string operation = args.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "unknown";
+            SessionBlackBoxLogger.Log("GoPro",
+                $"COLMAP процесс запущен: {Path.GetFileName(actualExePath)}; PID={proc.Id}; " +
+                $"операция={operation}; аргументы={args}; рабочая папка={psi.WorkingDirectory}.");
+            try
             {
-                if (!string.IsNullOrEmpty(e.Data))
-                    lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
-            };
-            proc.ErrorDataReceived += (_, e) =>
+                var logLines = new ArrayList();
+                proc.OutputDataReceived += (_, e) =>
+                {
+                    if (!string.IsNullOrEmpty(e.Data))
+                        lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
+                };
+                proc.ErrorDataReceived += (_, e) =>
+                {
+                    if (!string.IsNullOrEmpty(e.Data))
+                        lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
+                };
+
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
+                proc.WaitForExit();
+
+                stopwatch.Stop();
+                string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));
+                if (tail.Length > 450) tail = tail.Substring(tail.Length - 450);
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"COLMAP процесс завершён: {Path.GetFileName(actualExePath)}; PID={proc.Id}; " +
+                    $"ExitCode={proc.ExitCode}; время={stopwatch.Elapsed}; операция={operation}; " +
+                    $"аргументы={args}; вывод={(string.IsNullOrWhiteSpace(tail) ? "<stdout/stderr пусты>" : tail)}.");
+                return (proc.ExitCode == 0, tail);
+            }
+            finally
             {
-                if (!string.IsNullOrEmpty(e.Data))
-                    lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
-            };
-
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-            proc.WaitForExit();
-            _activeProcess = null;
-
-            string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));
-            if (tail.Length > 450) tail = tail.Substring(tail.Length - 450);
-            return (proc.ExitCode == 0, tail);
+                ComputerPerformanceMonitor.UnregisterHeavyChild(proc);
+                GroundColmapProcessSupervisor.Unregister(proc);
+                if (ReferenceEquals(_activeProcess, proc)) _activeProcess = null;
+            }
         }
 
 
@@ -745,45 +1672,67 @@ namespace ExpertNormCAD.Engines
             }
 
             var camList = new List<GroundColmapCam>();
-            var imgLines = File.ReadLines(imgsFile).Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")).ToArray();
-
-            for (int i = 0; i < imgLines.Length; i += 2)
+            // Preserve blank POINTS2D lines: images.txt is a strict two-line record format.
+            // Filtering blank lines shifts records and can silently drop every second camera.
+            var imgLines = File.ReadAllLines(imgsFile);
+            for (int i = 0; i < imgLines.Length;)
             {
-                var p = imgLines[i].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length >= 10 &&
-                    double.TryParse(p[1], NumberStyles.Any, CultureInfo.InvariantCulture, out double qw) &&
-                    double.TryParse(p[2], NumberStyles.Any, CultureInfo.InvariantCulture, out double qx) &&
-                    double.TryParse(p[3], NumberStyles.Any, CultureInfo.InvariantCulture, out double qy) &&
-                    double.TryParse(p[4], NumberStyles.Any, CultureInfo.InvariantCulture, out double qz) &&
-                    double.TryParse(p[5], NumberStyles.Any, CultureInfo.InvariantCulture, out double tx) &&
-                    double.TryParse(p[6], NumberStyles.Any, CultureInfo.InvariantCulture, out double ty) &&
-                    double.TryParse(p[7], NumberStyles.Any, CultureInfo.InvariantCulture, out double tz))
+                string header = imgLines[i++].Trim();
+                if (header.Length == 0 || header.StartsWith("#", StringComparison.Ordinal)) continue;
+                if (i < imgLines.Length) i++; // skip the POINTS2D line, even when it is empty
+
+                var p = header.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length < 10 ||
+                    !double.TryParse(p[1], NumberStyles.Any, CultureInfo.InvariantCulture, out double qw) ||
+                    !double.TryParse(p[2], NumberStyles.Any, CultureInfo.InvariantCulture, out double qx) ||
+                    !double.TryParse(p[3], NumberStyles.Any, CultureInfo.InvariantCulture, out double qy) ||
+                    !double.TryParse(p[4], NumberStyles.Any, CultureInfo.InvariantCulture, out double qz) ||
+                    !double.TryParse(p[5], NumberStyles.Any, CultureInfo.InvariantCulture, out double tx) ||
+                    !double.TryParse(p[6], NumberStyles.Any, CultureInfo.InvariantCulture, out double ty) ||
+                    !double.TryParse(p[7], NumberStyles.Any, CultureInfo.InvariantCulture, out double tz))
+                    continue;
+
+                // COLMAP now stores the camera-folder prefix in NAME (e.g. 0/p_0001.jpg).
+                // Keep it: it is part of the key in mskCameras and the relative image path.
+                string name = p[9].Replace('\\', '/');
+                GroundCamMeta? msk = mskCameras[name] as GroundCamMeta;
+                if (msk == null)
                 {
-                    string name = Path.GetFileName(p[9]);
-                    if (mskCameras[name] is not GroundCamMeta msk) continue;
-
-                    double r00 = 1 - 2 * (qy * qy + qz * qz), r01 = 2 * (qx * qy - qw * qz), r02 = 2 * (qx * qz + qw * qy);
-                    double r10 = 2 * (qx * qy + qw * qz), r11 = 1 - 2 * (qx * qx + qz * qz), r12 = 2 * (qy * qz - qw * qx);
-                    double r20 = 2 * (qx * qz - qw * qy), r21 = 2 * (qy * qz + qw * qx), r22 = 1 - 2 * (qx * qx + qy * qy);
-
-                    camList.Add(new GroundColmapCam
-                    {
-                        FileName = name,
-                        R00 = r00, R01 = r01, R02 = r02, Tx = tx,
-                        R10 = r10, R11 = r11, R12 = r12, Ty = ty,
-                        R20 = r20, R21 = r21, R22 = r22, Tz = tz,
-                        Cx = -(r00 * tx + r10 * ty + r20 * tz),
-                        Cy = -(r01 * tx + r11 * ty + r21 * tz),
-                        Cz = -(r02 * tx + r12 * ty + r22 * tz),
-                        MskE = msk.MskE,
-                        MskN = msk.MskN,
-                        Alt = msk.Alt
-                    });
+                    // Compatibility with old flat-sector sessions.
+                    string basename = Path.GetFileName(name);
+                    msk = mskCameras[basename] as GroundCamMeta;
+                    if (msk == null) continue;
+                    name = basename;
                 }
+
+                double r00 = 1 - 2 * (qy * qy + qz * qz), r01 = 2 * (qx * qy - qw * qz), r02 = 2 * (qx * qz + qw * qy);
+                double r10 = 2 * (qx * qy + qw * qz), r11 = 1 - 2 * (qx * qx + qz * qz), r12 = 2 * (qy * qz - qw * qx);
+                double r20 = 2 * (qx * qz - qw * qy), r21 = 2 * (qy * qz + qw * qx), r22 = 1 - 2 * (qx * qx + qy * qy);
+
+                camList.Add(new GroundColmapCam
+                {
+                    FileName = name,
+                    R00 = r00, R01 = r01, R02 = r02, Tx = tx,
+                    R10 = r10, R11 = r11, R12 = r12, Ty = ty,
+                    R20 = r20, R21 = r21, R22 = r22, Tz = tz,
+                    Cx = -(r00 * tx + r10 * ty + r20 * tz),
+                    Cy = -(r01 * tx + r11 * ty + r21 * tz),
+                    Cz = -(r02 * tx + r12 * ty + r22 * tz),
+                    MskE = msk.MskE,
+                    MskN = msk.MskN,
+                    Alt = msk.Alt
+                });
             }
 
             var cams = camList.ToArray();
-            if (cams.Length < 3) return null;
+            if (cams.Length < 3)
+            {
+                SessionBlackBoxLogger.LogWarning("GoPro",
+                    $"COLMAP images.txt: удалось связать только {cams.Length} камер с GNSS-метаданными из {mskCameras.Count}; проверьте имена изображений/rig folders.");
+                return null;
+            }
+            SessionBlackBoxLogger.Log("GoPro",
+                $"COLMAP model: найдено камер для ортопроекции {cams.Length}/{mskCameras.Count}; camera rig folder paths сохранены.");
 
             // Вертикальная ось — по минимальному разбросу координат центров камер (плоскость траектории)
             double varX = cams.Max(c => c.Cx) - cams.Min(c => c.Cx);

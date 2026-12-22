@@ -1,0 +1,409 @@
+using ExpertNormCAD.Core;
+using Microsoft.Win32;
+using System.Collections.Generic;
+using System.Linq;
+using SkiaSharp;
+using SkiaSharp.Views.Desktop;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+
+namespace ExpertNormCAD;
+
+public partial class PlyPointCloudViewerWindow : Window
+{
+    private PlyPointCloudReader.PointCloud? _cloud;
+    private readonly string? _initialPath;
+    private IReadOnlyList<Hce600GroundControlPoint> _groundPoints = Array.Empty<Hce600GroundControlPoint>();
+    private IReadOnlyList<Hce600GroundControlPoint> _checkPoints = Array.Empty<Hce600GroundControlPoint>();
+    private string _accuracyMetric = "VRMS";
+    private Point _lastMouse;
+    private bool _dragging;
+    private double _yaw = 38;
+    private double _pitch = 32;
+    private double _zoom = 1;
+    private double _panX;
+    private double _panY;
+
+    public PlyPointCloudViewerWindow(string? initialPath = null)
+    {
+        InitializeComponent();
+        _initialPath = initialPath;
+        Loaded += async (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(_initialPath))
+                await LoadPlyAsync(_initialPath);
+        };
+    }
+
+    private async void OpenPly_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Открыть облако точек PLY",
+            Filter = "PLY point cloud (*.ply)|*.ply|Все файлы (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) == true)
+            await LoadPlyAsync(dialog.FileName);
+    }
+
+    private async Task LoadPlyAsync(string path)
+    {
+        try
+        {
+            TxtViewerStatus.Text = "Чтение PLY…";
+            TxtCloudInfo.Text = "Загрузка выполняется в фоновом потоке. Исходный файл открыт только для чтения.";
+            var cloud = await Task.Run(() => PlyPointCloudReader.Load(path));
+            _cloud = cloud;
+            _yaw = 38;
+            _pitch = 32;
+            _zoom = 1;
+            _panX = _panY = 0;
+            Title = "3D-облако — " + Path.GetFileName(path);
+            TxtViewerStatus.Text = "Загружено";
+            string strideNote = cloud.DisplayStride > 1
+                ? $" Отображается {cloud.DisplayVertices.Count:N0} точек из {cloud.VertexCount:N0} (шаг {cloud.DisplayStride})."
+                : $" Отображаются все {cloud.VertexCount:N0} точек.";
+            TxtCloudInfo.Text =
+                $"Файл: {cloud.FilePath}{Environment.NewLine}" +
+                $"Вершин в PLY: {cloud.VertexCount:N0}; отображаемых: {cloud.DisplayVertices.Count:N0}; формат: {cloud.Format}; RGB: {(cloud.HasColor ? "есть" : "нет")}." +
+                $"{Environment.NewLine}X: {cloud.MinX.ToString("0.###", CultureInfo.InvariantCulture)} … {cloud.MaxX.ToString("0.###", CultureInfo.InvariantCulture)}; " +
+                $"Y: {cloud.MinY.ToString("0.###", CultureInfo.InvariantCulture)} … {cloud.MaxY.ToString("0.###", CultureInfo.InvariantCulture)}; " +
+                $"Z: {cloud.MinZ.ToString("0.###", CultureInfo.InvariantCulture)} … {cloud.MaxZ.ToString("0.###", CultureInfo.InvariantCulture)}." +
+                strideNote + Environment.NewLine +
+                "Координаты показаны как записаны в файле; CRS и вертикальный датум автоматически не предполагаются. ЛКМ — вращение; Shift + ЛКМ — панорамирование; колесо — масштаб.";
+            CloudCanvas.InvalidateVisual();
+        }
+        catch (Exception ex)
+        {
+            _cloud = null;
+            TxtViewerStatus.Text = "Не удалось открыть PLY";
+            TxtCloudInfo.Text = ex.GetType().Name + ": " + ex.Message;
+            CloudCanvas.InvalidateVisual();
+            MessageBox.Show(this, ex.Message, "Ошибка чтения PLY", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void LoadSurveyPoints_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Выберите таблицу наземных и контрольных пикетов HCE600",
+            Filter = "Пикеты HCE600 (*.dxf;*.csv;*.txt;*.tsv)|*.dxf;*.csv;*.txt;*.tsv|DXF (*.dxf)|*.dxf|Таблицы (*.csv;*.txt;*.tsv)|*.csv;*.txt;*.tsv|Все файлы (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var settings = new GroundPointDiscoverySettings();
+            if (Path.GetExtension(dialog.FileName).Equals(".dxf", StringComparison.OrdinalIgnoreCase))
+            {
+                var layerScan = Hce600DxfGroundPointReader.Read(dialog.FileName);
+                var layers = layerScan.Points.Select(p => p.Layer)
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+                if (layers.Length == 0)
+                    throw new InvalidDataException("В DXF не найдены POINT/INSERT на доступных для импорта слоях.");
+                var selectedLayers = ChooseDxfLayers(layers);
+                if (selectedLayers == null) return;
+                settings.DxfIncludedLayers = selectedLayers;
+            }
+            var discovered = Hce600GroundPointDiscovery.ScanFile(dialog.FileName, settings);
+            _groundPoints = discovered.GroundPoints.ToArray();
+            _checkPoints = discovered.CheckPoints.ToArray();
+            ChkConfirmPointCoordinates.IsChecked = false;
+            TxtViewerStatus.Text = $"Ground: {_groundPoints.Count}; Check: {_checkPoints.Count}";
+            TxtCloudInfo.Text =
+                $"Пикеты: {Path.GetFileName(dialog.FileName)}. Ground: {_groundPoints.Count}; независимые Check: {_checkPoints.Count}." + Environment.NewLine +
+                "Наложение отключено до подтверждения совместимости E/N/H с координатами PLY. CSV/TXT Ground-точки проходят строгий HRMS/VRMS фильтр; DXF-точки без явных HRMS/VRMS помечены как без подтверждённых метрик точности и не получают вымышленные значения. Check-точки сохранены отдельно." + Environment.NewLine +
+                "Высота H отображается без повторного вычитания высоты вехи. CRS и вертикальный датум автоматически не преобразуются.";
+            CloudCanvas.InvalidateVisual();
+        }
+        catch (Exception ex)
+        {
+            _groundPoints = Array.Empty<Hce600GroundControlPoint>();
+            _checkPoints = Array.Empty<Hce600GroundControlPoint>();
+            TxtViewerStatus.Text = "Ошибка чтения пикетов";
+            MessageBox.Show(this, ex.Message, "Пикеты HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private HashSet<string>? ChooseDxfLayers(IReadOnlyList<string> layers)
+    {
+        var panel = new System.Windows.Controls.DockPanel { Margin = new Thickness(12) };
+        var buttons = new System.Windows.Controls.StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        var result = new HashSet<string>(layers, StringComparer.OrdinalIgnoreCase);
+        var list = new System.Windows.Controls.StackPanel();
+        foreach (string layer in layers)
+        {
+            var check = new System.Windows.Controls.CheckBox
+            {
+                Content = layer,
+                IsChecked = true,
+                Margin = new Thickness(4, 3, 4, 3),
+                Tag = layer
+            };
+            check.Checked += (_, _) => result.Add(layer);
+            check.Unchecked += (_, _) => result.Remove(layer);
+            list.Children.Add(check);
+        }
+        var scroll = new System.Windows.Controls.ScrollViewer
+        {
+            Content = list,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Disabled
+        };
+        System.Windows.Controls.DockPanel.SetDock(buttons, System.Windows.Controls.Dock.Bottom);
+        panel.Children.Add(buttons);
+        panel.Children.Add(scroll);
+        var accept = new System.Windows.Controls.Button { Content = "Импортировать выбранные", MinWidth = 170, Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(6, 0, 0, 0), IsDefault = true };
+        var cancel = new System.Windows.Controls.Button { Content = "Отмена", MinWidth = 85, Padding = new Thickness(10, 5, 10, 5), IsCancel = true };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(accept);
+        var window = new Window
+        {
+            Title = "Слои DXF — включить в импорт пикетов",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 380,
+            Height = Math.Min(560, Math.Max(240, layers.Count * 30 + 110)),
+            MinWidth = 300,
+            MinHeight = 220,
+            Background = System.Windows.Media.Brushes.White,
+            Foreground = System.Windows.Media.Brushes.Black,
+            Content = panel
+        };
+        accept.Click += (_, _) =>
+        {
+            if (result.Count == 0)
+            {
+                MessageBox.Show(window, "Выберите хотя бы один слой.", "Импорт DXF", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            window.DialogResult = true;
+        };
+        return window.ShowDialog() == true ? result : null;
+    }
+
+    private void OpenDtmWorkflow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cloud == null)
+        {
+            MessageBox.Show(this, "Сначала откройте геопривязанное облако PLY.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (_groundPoints.Count < 3)
+        {
+            MessageBox.Show(this, "Сначала загрузите таблицу с минимум тремя Ground-пикетами, прошедшими строгий фильтр точности.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (ChkConfirmPointCoordinates.IsChecked != true)
+        {
+            MessageBox.Show(this, "Перед построением DTM подтвердите совместимость E/N/H, CRS и вертикального датума пикетов и PLY.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        var window = new Hce600DtmWorkflowWindow(_cloud.FilePath, _groundPoints, _checkPoints) { Owner = this };
+        window.ShowDialog();
+    }
+
+    private void PointAccuracy_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CmbPointAccuracy?.SelectedIndex >= 0)
+            _accuracyMetric = CmbPointAccuracy.SelectedIndex == 0 ? "HRMS" : "VRMS";
+        if (TxtPointLegend != null)
+            TxtPointLegend.Text = _accuracyMetric == "HRMS"
+                ? "HRMS: зелёный ≈ 0 см → красный ≥ 8 см; круг — Ground, квадрат — Check."
+                : "VRMS: зелёный ≈ 0 см → красный ≥ 10 см; круг — Ground, квадрат — Check.";
+        CloudCanvas?.InvalidateVisual();
+    }
+
+    private void PointLayerChanged(object sender, RoutedEventArgs e) => CloudCanvas?.InvalidateVisual();
+
+    private void FitView_Click(object sender, RoutedEventArgs e)
+    {
+        _zoom = 1;
+        _panX = _panY = 0;
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void TopView_Click(object sender, RoutedEventArgs e)
+    {
+        _yaw = 0;
+        _pitch = 0;
+        _zoom = 1;
+        _panX = _panY = 0;
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void IsoView_Click(object sender, RoutedEventArgs e)
+    {
+        _yaw = 38;
+        _pitch = 32;
+        _zoom = 1;
+        _panX = _panY = 0;
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void CloudCanvas_PaintSurface(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        SKCanvas canvas = e.Surface.Canvas;
+        int width = e.Info.Width, height = e.Info.Height;
+        canvas.Clear(new SKColor(5, 10, 18));
+        if (_cloud == null || width <= 0 || height <= 0)
+        {
+            using var emptyPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
+            using var emptyFont = new SKFont(SKTypeface.Default, 18);
+            canvas.DrawText("Откройте файл PLY, чтобы увидеть облако точек", 28, 42, SKTextAlign.Left, emptyFont, emptyPaint);
+            return;
+        }
+
+        double spanX = Math.Max(1e-9, _cloud.MaxX - _cloud.MinX);
+        double spanY = Math.Max(1e-9, _cloud.MaxY - _cloud.MinY);
+        double spanZ = Math.Max(1e-9, _cloud.MaxZ - _cloud.MinZ);
+        double span = Math.Max(spanX, Math.Max(spanY, spanZ));
+        double scale = Math.Min(width, height) * 0.82 / span * _zoom;
+        double cx = (_cloud.MinX + _cloud.MaxX) * 0.5;
+        double cy = (_cloud.MinY + _cloud.MaxY) * 0.5;
+        double cz = (_cloud.MinZ + _cloud.MaxZ) * 0.5;
+        double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
+        double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
+        double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
+
+        // 4-bit RGB buckets keep rendering to a bounded number of Skia draw calls.
+        var buckets = new List<SKPoint>?[4096];
+        foreach (var vertex in _cloud.DisplayVertices)
+        {
+            double dx = vertex.X - cx, dy = vertex.Y - cy, dz = vertex.Z - cz;
+            double rx = dx * cosYaw - dy * sinYaw;
+            double ry = dx * sinYaw + dy * cosYaw;
+            double screenY = ry * cosPitch - dz * sinPitch;
+            float sx = (float)(width * 0.5 + _panX + rx * scale);
+            float sy = (float)(height * 0.5 + _panY - screenY * scale);
+            if (sx < -2 || sy < -2 || sx > width + 2 || sy > height + 2) continue;
+            int key;
+            if (vertex.HasColor)
+                key = (vertex.R >> 4) << 8 | (vertex.G >> 4) << 4 | (vertex.B >> 4);
+            else
+                key = 0x6AD;
+            (buckets[key] ??= new List<SKPoint>()).Add(new SKPoint(sx, sy));
+        }
+
+        using var paint = new SKPaint { IsAntialias = false, StrokeWidth = 2.0f, StrokeCap = SKStrokeCap.Round };
+        for (int key = 0; key < buckets.Length; key++)
+        {
+            var points = buckets[key];
+            if (points == null || points.Count == 0) continue;
+            paint.Color = _cloud.HasColor
+                ? new SKColor((byte)(((key >> 8) & 15) * 17), (byte)(((key >> 4) & 15) * 17), (byte)((key & 15) * 17))
+                : new SKColor(90, 190, 220);
+            canvas.DrawPoints(SKPointMode.Points, points.ToArray(), paint);
+        }
+
+        // Survey coordinates are E/N/H and are only drawn after explicit CRS/datum alignment confirmation.
+        if (ChkConfirmPointCoordinates.IsChecked == true)
+        {
+            if (ChkShowGroundPoints.IsChecked == true)
+                DrawSurveyPoints(canvas, _groundPoints, false, width, height, cx, cy, cz, scale,
+                    cosYaw, sinYaw, cosPitch, sinPitch);
+            if (ChkShowCheckPoints.IsChecked == true)
+                DrawSurveyPoints(canvas, _checkPoints, true, width, height, cx, cy, cz, scale,
+                    cosYaw, sinYaw, cosPitch, sinPitch);
+        }
+
+        using var axisPaint = new SKPaint { IsAntialias = true, StrokeWidth = 2 };
+        using var axisFont = new SKFont(SKTypeface.Default, 12);
+        float ax = 28, ay = height - 34;
+        axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, SKTextAlign.Left, axisFont, axisPaint);
+        axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, SKTextAlign.Left, axisFont, axisPaint);
+        axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, SKTextAlign.Left, axisFont, axisPaint);
+    }
+
+    private void DrawSurveyPoints(SKCanvas canvas, IReadOnlyList<Hce600GroundControlPoint> points,
+        bool isCheck, int width, int height, double cx, double cy, double cz, double scale,
+        double cosYaw, double sinYaw, double cosPitch, double sinPitch)
+    {
+        using var markerPaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
+        using var outlinePaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.5f, Color = SKColors.White };
+        using var textFont = new SKFont(SKTypeface.Default, 12);
+        using var textOutline = new SKPaint { IsAntialias = true, Color = new SKColor(5, 10, 18), Style = SKPaintStyle.Stroke, StrokeWidth = 3.5f };
+        using var textPaint = new SKPaint { IsAntialias = true, Color = SKColors.White };
+        foreach (var point in points)
+        {
+            double dx = point.Easting - cx, dy = point.Northing - cy, dz = point.GroundElevation - cz;
+            double rx = dx * cosYaw - dy * sinYaw;
+            double ry = dx * sinYaw + dy * cosYaw;
+            double screenY = ry * cosPitch - dz * sinPitch;
+            float sx = (float)(width * 0.5 + _panX + rx * scale);
+            float sy = (float)(height * 0.5 + _panY - screenY * scale);
+            if (sx < 0 || sy < 0 || sx > width || sy > height) continue;
+            double accuracy = _accuracyMetric == "HRMS" ? point.HrmsMeters : point.VrmsMeters;
+            double limit = _accuracyMetric == "HRMS" ? 0.08 : 0.10;
+            float t = (float)Math.Clamp(accuracy / limit, 0, 1);
+            markerPaint.Color = new SKColor((byte)(40 + 210 * t), (byte)(210 - 155 * t), 70);
+            if (isCheck)
+            {
+                var rect = new SKRect(sx - 6, sy - 6, sx + 6, sy + 6);
+                canvas.DrawRect(rect, markerPaint);
+                canvas.DrawRect(rect, outlinePaint);
+            }
+            else
+            {
+                canvas.DrawCircle(sx, sy, 6, markerPaint);
+                canvas.DrawCircle(sx, sy, 6, outlinePaint);
+            }
+            string label = point.Id;
+            canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textOutline);
+            canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textPaint);
+        }
+    }
+
+    private void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        _dragging = true;
+        _lastMouse = e.GetPosition(CloudCanvas);
+        CloudCanvas.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void CloudCanvas_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragging || e.LeftButton != MouseButtonState.Pressed) return;
+        Point current = e.GetPosition(CloudCanvas);
+        double dx = current.X - _lastMouse.X, dy = current.Y - _lastMouse.Y;
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+        {
+            _panX += dx;
+            _panY += dy;
+        }
+        else
+        {
+            _yaw += dx * 0.45;
+            _pitch = Math.Clamp(_pitch + dy * 0.35, -89.5, 89.5);
+        }
+        _lastMouse = current;
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void CloudCanvas_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        _dragging = false;
+        CloudCanvas.ReleaseMouseCapture();
+    }
+
+    private void CloudCanvas_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.15 : 1 / 1.15), 0.02, 100);
+        CloudCanvas.InvalidateVisual();
+        e.Handled = true;
+    }
+}

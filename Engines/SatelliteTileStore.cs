@@ -25,36 +25,36 @@ namespace ExpertNormCAD.Engines
 
         public string RootDirectory => _root;
 
-        public string GetProviderDirectory(SatelliteProvider provider) =>
-            Path.Combine(_root, SafeSegment(provider.ToString()));
+        public string GetProviderDirectory(SatelliteProvider provider, string? cacheVariant = null) =>
+            Path.Combine(_root, SafeSegment(provider.ToString() + (string.IsNullOrWhiteSpace(cacheVariant) ? string.Empty : "_" + cacheVariant)));
 
-        public string GetZoomDirectory(SatelliteProvider provider, int zoom)
+        public string GetZoomDirectory(SatelliteProvider provider, int zoom, string? cacheVariant = null)
         {
             ValidateZoom(zoom);
-            return Path.Combine(GetProviderDirectory(provider), $"Z{zoom}");
+            return Path.Combine(GetProviderDirectory(provider, cacheVariant), $"Z{zoom}");
         }
 
-        public string GetTilePath(SatelliteProvider provider, int zoom, int x, int y)
+        public string GetTilePath(SatelliteProvider provider, int zoom, int x, int y, string? cacheVariant = null)
         {
             ValidateZoom(zoom);
             int limit = 1 << zoom;
             if (x < 0 || y < 0 || x >= limit || y >= limit)
                 throw new ArgumentOutOfRangeException(nameof(x), "Tile coordinates are outside the XYZ matrix.");
-            return Path.Combine(GetZoomDirectory(provider, zoom), x.ToString(), y.ToString() + ".png");
+            return Path.Combine(GetZoomDirectory(provider, zoom, cacheVariant), x.ToString(), y.ToString() + ".png");
         }
 
-        public string GetRegionDirectory(SatelliteProvider provider, int zoom) =>
-            Path.Combine(GetZoomDirectory(provider, zoom), "Regions");
+        public string GetRegionDirectory(SatelliteProvider provider, int zoom, string? cacheVariant = null) =>
+            Path.Combine(GetZoomDirectory(provider, zoom, cacheVariant), "Regions");
 
-        public string GetRegionManifestPath(SatelliteProvider provider, int zoom, int x0, int y0, int x1, int y1)
+        public string GetRegionManifestPath(SatelliteProvider provider, int zoom, int x0, int y0, int x1, int y1, string? cacheVariant = null)
         {
             if (x0 > x1 || y0 > y1) throw new ArgumentException("Invalid tile range.");
-            return Path.Combine(GetRegionDirectory(provider, zoom), $"{x0}_{y0}_{x1}_{y1}.json");
+            return Path.Combine(GetRegionDirectory(provider, zoom, cacheVariant), $"{x0}_{y0}_{x1}_{y1}.json");
         }
 
-        public bool IsValidTile(SatelliteProvider provider, int zoom, int x, int y)
+        public bool IsValidTile(SatelliteProvider provider, int zoom, int x, int y, string? cacheVariant = null)
         {
-            string path = GetTilePath(provider, zoom, x, y);
+            string path = GetTilePath(provider, zoom, x, y, cacheVariant);
             if (!File.Exists(path) || new FileInfo(path).Length < 32) return false;
             try
             {
@@ -67,14 +67,14 @@ namespace ExpertNormCAD.Engines
         }
 
         public async Task SaveTileAsync(SatelliteProvider provider, int zoom, int x, int y,
-            byte[] pngBytes, CancellationToken cancellationToken = default)
+            byte[] pngBytes, CancellationToken cancellationToken = default, string? cacheVariant = null)
         {
             if (pngBytes == null || pngBytes.Length < 32) throw new ArgumentException("Tile data is empty.", nameof(pngBytes));
             if (pngBytes[0] != 137 || pngBytes[1] != 80 || pngBytes[2] != 78 || pngBytes[3] != 71 ||
                 pngBytes[4] != 13 || pngBytes[5] != 10 || pngBytes[6] != 26 || pngBytes[7] != 10)
                 throw new InvalidDataException("Tile data is not a PNG image.");
 
-            string path = GetTilePath(provider, zoom, x, y);
+            string path = GetTilePath(provider, zoom, x, y, cacheVariant);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -89,9 +89,9 @@ namespace ExpertNormCAD.Engines
         }
 
         public async Task WriteRegionManifestAsync<T>(SatelliteProvider provider, int zoom,
-            int x0, int y0, int x1, int y1, T manifest, CancellationToken cancellationToken = default)
+            int x0, int y0, int x1, int y1, T manifest, CancellationToken cancellationToken = default, string? cacheVariant = null)
         {
-            string path = GetRegionManifestPath(provider, zoom, x0, y0, x1, y1);
+            string path = GetRegionManifestPath(provider, zoom, x0, y0, x1, y1, cacheVariant);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try

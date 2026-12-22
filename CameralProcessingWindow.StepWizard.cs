@@ -16,26 +16,11 @@ namespace ExpertNormCAD
 
         private void InitStepByStepWizard()
         {
-            if (BtnNewCameralMap?.Parent is Panel topPanel &&
-                !topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamWizardNext"))
-            {
-                _btnWizardNext = new Button
-                {
-                    Name = "BtnCamWizardNext",
-                    Content = "▶ Мастер: Этап 1 (Домики)",
-                    Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
-                    Foreground = Brushes.White,
-                    FontWeight = FontWeights.Bold,
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Пошаговая оцифровка: 1) Дороги по бордюрам + дуги примыкания → 2) Тротуары (≤2.2 м) + Дома/Павильоны/Заборы → 3) Сети → 4) Рельеф/Откосы"
-                };
-                _btnWizardNext.Click += BtnCamWizardNext_Click;
-
-                int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
-                topPanel.Children.Insert(Math.Max(0, idx), _btnWizardNext);
-            }
+            _btnWizardNext = BtnCamWizardNext;
+            if (_btnWizardNext != null)
+                _btnWizardNext.Content = "▶ Мастер: этап 1 — здания";
+            if (TxtWizardStageStatus != null)
+                TxtWizardStageStatus.Text = "Готов к этапу 1: здания";
         }
 
         private void BtnCamWizardNext_Click(object sender, RoutedEventArgs e)
@@ -73,6 +58,14 @@ namespace ExpertNormCAD
 
         private void RunWizardStage(int stage)
         {
+            string stageName = stage switch
+            {
+                1 => "Здания и сооружения",
+                2 => "Дороги, бордюры, тротуары и покрытия",
+                3 => "Ограждения и инженерные сети",
+                4 => "Рельеф, откосы и характерные линии",
+                _ => "Неизвестный этап"
+            };
             string stageTag = $"AUTO_STAGE_{stage}";
             PushCameralUndoState($"Мастер оцифровки: Этап {stage}");
 
@@ -121,47 +114,66 @@ namespace ExpertNormCAD
                 // ЭТАП 1 «ДОМИКИ»: реальная форма с растра (любые углы), вершины сажаются на пикеты зданий.
                 // Никакого принудительного выравнивания под 90°.
                 var buildingPts = classified
-                    .Where(x => !consumedIds.Contains(x.Pt.Number) && x.Info.NormalizedCode is "ДОМ" or "ГАРАЖ" or "ПАВИЛЬОН" or "ТП")
+                    .Where(x => !consumedIds.Contains(x.Pt.Number) &&
+                                (x.Info.NormalizedCode is "ДОМ" or "ГАРАЖ" or "ПАВИЛЬОН" or "ТП"))
                     .Select(x => x.Pt)
                     .ToList();
 
-                var building2D = buildingPts.Select(p => new Point2D(p.X, p.Y)).ToList();
-
+                // Растровый контур получает тип только по кодам полевых пикетов, к которым удалось его привязать.
                 var rawContours = _project.CadEntities
-                    .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) && e.Points.Count >= 3)
-                    .Select(e => e.Points.Select(p => new Point2D(p.X, p.Y)).ToList())
+                    .Where(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                                string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal) &&
+                                string.Equals(e.LayerName, UnderlayVisionGuideEngine.NonGreenLayerName, StringComparison.Ordinal) &&
+                                e.Points.Count >= 3)
                     .ToList();
+                var processedRasterContours = new HashSet<CadPolylineEntity>();
 
-                foreach (var raw in rawContours)
+                foreach (var rawEntity in rawContours)
                 {
-                    var (poly, allMeasured, snapped) = SmartGeometryEngine.SnapRasterContourToBuildingPickets(
-                        raw, building2D, corridorM: 2.5, snapRadiusM: 2.0);
+                    var raw = rawEntity.Points
+                        .Select(p => new Point2D(p.X, p.Y))
+                        .ToList();
 
-                    if (poly.Count < 3 || snapped < 2) continue;
+                    if (!FieldPointContourBindingEngine.TryBind(
+                            raw, buildingPts, _project, out var binding,
+                            corridorMeters: 2.5, snapRadiusMeters: 2.0))
+                        continue;
+
+                    if (binding.Type.NormalizedCode is not ("ДОМ" or "ГАРАЖ" or "ПАВИЛЬОН" or "ТП"))
+                        continue;
+                    if (binding.ElevationsZ.Count != binding.Coordinates.Count)
+                        continue;
 
                     var entHouse = new CadPolylineEntity
                     {
-                        LayerName = "Здания_Дома",
-                        NetworkType = "Здания и сооружения",
-                        Material = "ДОМ",
+                        LayerName = binding.Type.LayerName,
+                        NetworkType = binding.Type.NetworkType,
+                        Material = binding.Type.NormalizedCode,
                         BlockName = stageTag,
-                        FieldSemantics = allMeasured
-                            ? $"STAGE={stageTag}|RASTER->PICKETS|Measured({snapped})"
-                            : $"STAGE={stageTag}|RASTER->PICKETS|Inferred({snapped})",
+                        FieldSemantics = $"STAGE={stageTag}|RASTER->FIELD_POINTS|CODE={binding.Type.NormalizedCode}|FIELD={binding.Type.ExtractedSemantics}|SNAPPED={binding.SnappedVertices}|ANCHORS={binding.AnchorPoints.Count}",
                         WorkStatus = EngineeringWorkStatus.Existing,
+                        IsEngineeringNetwork = binding.Type.IsEngineeringNetwork,
                         IsUserEdited = true
                     };
 
-                    foreach (var p in poly)
+                    for (int i = 0; i < binding.Coordinates.Count; i++)
                     {
-                        double z = buildingPointsNearestZ(buildingPts, p);
-                        entHouse.Points.Add((p.X, p.Y));
-                        entHouse.PointZ.Add(z);
+                        var point = binding.Coordinates[i];
+                        entHouse.Points.Add((point.X, point.Y));
+                        entHouse.PointZ.Add(binding.ElevationsZ[i]);
+                        entHouse.PointZIsExplicit.Add(double.IsFinite(binding.ElevationsZ[i]));
                     }
 
                     _project.CadEntities.Add(entHouse);
+                    foreach (var anchor in binding.AnchorPoints)
+                        consumedIds.Add(anchor.Number);
+                    processedRasterContours.Add(rawEntity);
                     added++;
                 }
+
+                // Необработанные и неоднозначные контуры остаются на экране для проверки.
+                foreach (var processed in processedRasterContours)
+                    _project.CadEntities.Remove(processed);
 
                 // Дома, снятые пикетами напрямую (если растр не использовался) — обход по ходу контура
                 foreach (var grp in classified
@@ -205,14 +217,15 @@ namespace ExpertNormCAD
                     for (int i = 0; i < box.Coordinates.Count; i++)
                     {
                         entBox.Points.Add((box.Coordinates[i].X, box.Coordinates[i].Y));
-                        entBox.PointZ.Add(i < box.ElevationsZ.Count ? box.ElevationsZ[i] : 0.0);
+                        entBox.PointZ.Add(i < box.ElevationsZ.Count ? box.ElevationsZ[i] : double.NaN);
+                        entBox.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entBox);
                     added++;
                 }
 
-                _project.CadEntities.RemoveAll(e => string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal));
+                // Необработанные исходные растровые контуры и архив остаются в проекте для проверки.
 
                 if (_btnWizardNext != null) _btnWizardNext.Content = "▶ Этап 2: Дороги [F7]";
                 SetProminentTrackHint(
@@ -279,7 +292,8 @@ namespace ExpertNormCAD
                     for (int i = 0; i < sw.Coordinates.Count; i++)
                     {
                         entSw.Points.Add((sw.Coordinates[i].X, sw.Coordinates[i].Y));
-                        entSw.PointZ.Add(i < sw.ElevationsZ.Count ? sw.ElevationsZ[i] : 0.0);
+                        entSw.PointZ.Add(i < sw.ElevationsZ.Count ? sw.ElevationsZ[i] : double.NaN);
+                        entSw.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entSw);
@@ -323,7 +337,8 @@ namespace ExpertNormCAD
                     for (int i = 0; i < slabRes.Coordinates.Count; i++)
                     {
                         entSlab.Points.Add((slabRes.Coordinates[i].X, slabRes.Coordinates[i].Y));
-                        entSlab.PointZ.Add(i < slabRes.ElevationsZ.Count ? slabRes.ElevationsZ[i] : 0.0);
+                        entSlab.PointZ.Add(i < slabRes.ElevationsZ.Count ? slabRes.ElevationsZ[i] : double.NaN);
+                        entSlab.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entSlab);
@@ -363,7 +378,8 @@ namespace ExpertNormCAD
                     for (int i = 0; i < seg.Coordinates.Count; i++)
                     {
                         entFence.Points.Add((seg.Coordinates[i].X, seg.Coordinates[i].Y));
-                        entFence.PointZ.Add(i < seg.ElevationsZ.Count ? seg.ElevationsZ[i] : 0.0);
+                        entFence.PointZ.Add(i < seg.ElevationsZ.Count ? seg.ElevationsZ[i] : double.NaN);
+                        entFence.PointZIsExplicit.Add(false);
                     }
 
                     _project.CadEntities.Add(entFence);
@@ -431,12 +447,20 @@ namespace ExpertNormCAD
             _sceneCacheDirty = true;
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
+            if (TxtWizardStageStatus != null)
+                TxtWizardStageStatus.Text = $"Этап {stage}/4 «{stageName}» завершён. Добавлено объектов: {added}. Проверьте результат перед переходом дальше.";
         }
 
         private static double buildingPointsNearestZ(IReadOnlyList<FieldSurveyPoint> pts, Point2D p)
         {
-            if (pts.Count == 0) return 0.0;
-            return pts.OrderBy(r => (r.X - p.X) * (r.X - p.X) + (r.Y - p.Y) * (r.Y - p.Y)).First().Z;
+            if (pts.Count == 0) return double.NaN;
+            var nearest = pts.Where(r => double.IsFinite(r.Z))
+                .OrderBy(r => (r.X - p.X) * (r.X - p.X) + (r.Y - p.Y) * (r.Y - p.Y))
+                .FirstOrDefault();
+            if (nearest == null) return double.NaN;
+            double distanceSquared = (nearest.X - p.X) * (nearest.X - p.X) +
+                                     (nearest.Y - p.Y) * (nearest.Y - p.Y);
+            return distanceSquared <= 225.0 ? nearest.Z : double.NaN; // не дальше 15 м от подтверждённой точки
         }
 
         private void AddStageEntityFrom2D(
@@ -466,6 +490,7 @@ namespace ExpertNormCAD
             {
                 ent.Points.Add((p.X, p.Y));
                 ent.PointZ.Add(buildingPointsNearestZ(zRef, p));
+                ent.PointZIsExplicit.Add(false);
             }
 
             _project.CadEntities.Add(ent);
@@ -473,30 +498,20 @@ namespace ExpertNormCAD
 
         private void InitAutoCleanTool()
         {
-            if (BtnNewCameralMap?.Parent is Panel topPanel &&
-                !topPanel.Children.OfType<Button>().Any(b => b.Name == "BtnCamCleanAuto"))
-            {
-                var btnClean = new Button
-                {
-                    Name = "BtnCamCleanAuto",
-                    Content = "🧹 Очистить сборку",
-                    Background = new SolidColorBrush(Color.FromRgb(120, 53, 15)),
-                    Foreground = Brushes.White,
-                    FontWeight = FontWeights.SemiBold,
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11,
-                    Margin = new Thickness(0, 0, 4, 0),
-                    ToolTip = "Удалить всё, что нарисовала автосборка и мастер (AUTO_VISION и AUTO_STAGE_*)"
-                };
-                btnClean.Click += BtnCamCleanAuto_Click;
-
-                int idx = topPanel.Children.IndexOf(BtnNewCameralMap);
-                topPanel.Children.Insert(Math.Max(0, idx), btnClean);
-            }
+            // Кнопка объявлена в XAML и имеет постоянное место в панели рабочего процесса.
+            // Не создавать дубликат динамически.
         }
 
         private void BtnCamCleanAuto_Click(object sender, RoutedEventArgs e)
         {
+            var confirm = MessageBox.Show(
+                "Удалить производные результаты автоматической сборки (AUTO_VISION и AUTO_STAGE_*)?\n\n" +
+                "Исходные полевые точки, исходный архив растра, принятые RASTER_ACCEPTED-контуры, ручные USER_STITCHED-объекты и исходные CAD-объекты сохраняются.",
+                "Очистка автосборки",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
             PushCameralUndoState("Очистка автосборки");
 
             int removed = _project.CadEntities.RemoveAll(en =>
@@ -511,7 +526,9 @@ namespace ExpertNormCAD
             CameralCanvas?.InvalidateVisual();
             _onProjectUpdated?.Invoke();
 
-            SetProminentTrackHint($"🧹 Очищено объектов автосборки: {removed}. Ваши контуры (USER_STITCHED) сохранены.", false);
+            string status = $"🧹 Удалено производных объектов: {removed}. Исходные точки, архив растра, принятые контуры и ручные USER_STITCHED-объекты сохранены.";
+            if (TxtWizardStageStatus != null) TxtWizardStageStatus.Text = status;
+            SetProminentTrackHint(status, false);
         }
 
         private void AddStageEntity(string layer, string netType, string code, string stageTag, bool isNet, List<FieldSurveyPoint> pts)
@@ -527,7 +544,12 @@ namespace ExpertNormCAD
                 IsUserEdited = true
             };
 
-            foreach (var p in pts) { ent.Points.Add((p.X, p.Y)); ent.PointZ.Add(p.Z); }
+            foreach (var p in pts)
+            {
+                ent.Points.Add((p.X, p.Y));
+                ent.PointZ.Add(p.Z);
+                ent.PointZIsExplicit.Add(double.IsFinite(p.Z));
+            }
             _project.CadEntities.Add(ent);
         }
 
