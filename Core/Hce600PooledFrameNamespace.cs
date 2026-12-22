@@ -157,7 +157,6 @@ public sealed class Hce600PooledFrameNamespace
             var records = parsed.Records.Where(x => !string.IsNullOrWhiteSpace(x.ImageName)).ToList();
             var exact = records.GroupBy(x => Normalize(x.ImageName!), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-            var frameExact = frames.ToDictionary(x => x.RelativePath, StringComparer.OrdinalIgnoreCase);
             var frameBasenames = frames.GroupBy(x => Path.GetFileName(x.RelativePath), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             var recordBasenames = records.GroupBy(x => Path.GetFileName(Normalize(x.ImageName!)), StringComparer.OrdinalIgnoreCase)
