@@ -8390,3 +8390,33 @@ CI для этого этапа запускается после заверше
 - ObjectDataRoot всё ещё не определён: CompanyObjectCard содержит ServerFolderPath и LocalEncprojPath, но нет отдельного явного локального корня данных; ServerFolderPath задаётся как FieldMediaRootFolder и может быть общей/серверной папкой. Не использовать эти поля как корень Traffic DB без отдельного контракта и проверки существующих назначений.
 
 **Следующий шаг:** дождаться зелёного CI для исправленного TrafficRegression и потокового декодера; определить явный per-object local data root без переиспользования серверной папки; затем выполнить benchmark и выбрать проверенный ONNX checkpoint/экспорт. После этого подключить inference и ByteTrack. UI пункта 7, осность, сводка и CSV/XLSX/ПОС-АД остаются последующими этапами.
+
+
+### 7.13. Этап 4 — CI green, локальное хранилище, ONNX Runtime CPU, ByteTrack-style и gate crossing (22.12.2026)
+
+**CI:** run 2693 / id 50961648499, head `fd5892b9ab243b7b33671347c4f7d5d042f4ce03` — SUCCESS. Прошли Restore/build ExpertNormCAD, PreservationRegression, HCE600 regression и TrafficRegression. Publish/package steps были SKIPPED: сборка ветки не является выпуском установочного пакета. HCE600 regression tests не изменялись в рамках Traffic работ.
+
+**Локальный root (определён):**
+- Per-user root: `%LOCALAPPDATA%\ExpertNormCAD`.
+- Object workspace: `%LOCALAPPDATA%\ExpertNormCAD\Objects\<ObjectId>\`.
+- Traffic SQLite: `%LOCALAPPDATA%\ExpertNormCAD\Traffic\<ObjectId>\TrafficAnalysis.sqlite`.
+- Реализован `Core/TrafficObjectDataRootResolver.cs`.
+- Root намеренно не зависит от `ServerFolderPath`, `LocalEncprojPath`, `FieldMediaRootFolder` и HCE600 каталогов. ServerFolderPath остаётся источником серверных файлов; локальные derived data изолированы по ObjectId.
+- Активный UI перед инициализацией обязан проверить непустой ObjectId проекта. Legacy IDs не преобразуются по имени/коду объекта.
+
+**ONNX Runtime CPU:**
+- В `ExpertNormCAD.csproj` подключён `Microsoft.ML.OnnxRuntime` 1.32.0 (CPU package; GPU package не добавлялся).
+- `Core/TrafficOnnxModelSession.cs`: sequential execution, CPU EP по умолчанию, graph optimization, intra-op threads default capped at 4, metadata inputs/outputs и Run API; helper для NCHW tensor.
+- Реальный PP-YOLOE-s ONNX session/inference ещё не выполнен: требуется бинарный artifact, hash, input/output tensor contract и golden preprocessing/postprocessing tests.
+- Лицензионный аудит: официальный PaddleYOLO docs page содержит PP-YOLOE-s ONNX deployment artifact, но та же документация прямо указывает GPL-3.0 для PaddleYOLO; отдельные terms на checkpoint/ONNX и данные обучения не найдены. Не включать этот бинарник в поставку, пока не установлены происхождение, SHA-256 и применимые права/условия. Это не препятствует разработке generic ONNX Runtime wrapper.
+
+**Tracking и створ:**
+- `Core/TrafficByteTrack.cs`: high-score и low-score association в два этапа, глобальное Hungarian assignment по IoU, velocity-based box prediction, bounded lost-frame lifetime, stable TrackId внутри tracker instance. Это ByteTrack-style foundation, не считать production-complete ByteTrack до добавления Kalman state estimator и тестов окклюзий/ID switches.
+- `Core/TrafficGateCrossingDetector.cs`: конечный створ A→B в координатах кадра, нижний центр bbox, signed-distance hysteresis, finite segment intersection, forward/reverse, single count per TrackId/gate и фильтр дрожания через минимальную pixel speed. Pixel speed не является дорожной скоростью; движущаяся камера требует компенсации движения.
+- TrafficRegression расширен тестами локального root, NCHW tensor, сохранения TrackId с low-score detection и single gate crossing. Реальное ONNX inference не тестируется без согласованного model artifact.
+
+**Документация:** создан `docs/TRAFFIC_ANALYSIS_WORKFLOW.md` с путями, схемой конвейера, лицензией/модельным gate, semantics трекинга и створа, QA gates и списком незавершённых частей.
+
+**Не готово:** конкретный PP-YOLOE-s model adapter и реальное inference; Kalman completion/production ByteTrack validation; семь категорий и осность с NEEDS_REVIEW; transactional repository/aggregates; WPF пункт 7 и интерактивный редактор линии; общие метрики; CSV/XLSX/ПОС-АД; benchmark на 15–60 минутных реальных видео.
+
+**Следующий шаг:** проверить CI на последнем commit с ONNX package, tracker/gate и новыми тестами; затем добавить PP-YOLOE-s adapter только при однозначном legal clearance (либо выбрать модель с permissive model license), Kalman prediction и repository. После этого — UI пункт 7, классификаторы, сводка и экспорт. HCE600 остаётся полностью вне области изменений до окончания пользовательской приёмки build 2667.
