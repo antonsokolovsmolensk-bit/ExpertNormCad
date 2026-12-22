@@ -8857,3 +8857,13 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Текущий updater выбирает опубликованный стабильный релиз с наибольшей семантической версией и использует `ExpertNormCAD_Update.zip` как legacy/full-package asset; v1.10.55 является latest и имеет точное ожидаемое имя ZIP. Реальный клик на ПК владельца удалённо не выполнялся.
 - Тег v1.10.54 остаётся предыдущим стабильным выпуском и не изменяется. Защита старых HCE600 очередей не менялась; `HCE600_Stitch_Current/queue-state.json` отсутствует в Git tree и пользовательские каталоги не затрагивались.
 
+
+
+## Статус стабильного v1.10.55 и следующий выпуск v1.10.56 — 23.12.2026
+
+- Стабильный `v1.10.55` опубликован из commit `546c7f9f89673803da4ccad3cfb6fb3212204ec2`; в этом релизе есть CSV/XLSX locale fix и auto-confirm для PassengerCar/Motorcycle, но нет постоянного shared YOLOX-S storage.
+- Постоянное хранилище YOLOX-S включено в main commit `3f3e6fe7bc7b64a61826a2b3d138e8e52a07283a`: `%LocalAppData%\\ExpertNormCAD\\Models\\Traffic\\object_detection_yolox_2022nov.onnx`; auto-load и SHA-256 validation при открытии окна; legacy migration copy из старого object-scoped каталога.
+- CI #2837 / run `51096766902` на полном коде завершился `success`; все сборочные и regression steps успешны.
+- Следующий стабильный пакет с полным набором трёх исправлений — `v1.10.56`, `ExpertNormCAD_Update.zip`, `draft=false`, `prerelease=false`, `make_latest=true`.
+- Не изменять уже опубликованные stable tags `v1.10.53`–`v1.10.55`. Старые HCE600 очереди и `HCE600_Stitch_Current/queue-state.json` не затрагивались.
+
