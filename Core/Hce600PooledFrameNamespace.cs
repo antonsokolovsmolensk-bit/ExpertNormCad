@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace ExpertNormCAD.Core;
+
+/// <summary>
+/// Immutable bridge between source ImageTask paths, collision-free COLMAP image names,
+/// and the task-namespaced identity used by the pooled planner.
+/// </summary>
+public sealed class Hce600PooledFrameNamespace
+{
+    public sealed record Binding(
+        string FrameKey,
+        string TaskName,
+        string RelativePath,
+        string SourcePath,
+        string ColmapImageName);
+
+    public sealed record LocalControl(
+        string FrameKey,
+        double? Easting,
+        double? Northing,
+        double? Elevation,
+        double? Yaw,
+        int SourceLine);
+
+    public sealed record LocalControlResult(
+        IReadOnlyDictionary<string, LocalControl> Controls,
+        int Matched,
+        int Missing,
+        int Ambiguous,
+        IReadOnlyList<string> Warnings);
+
+    private readonly Dictionary<string, Binding> _byColmapName;
+    private readonly Dictionary<string, Binding> _byFrameKey;
+
+    private Hce600PooledFrameNamespace(IEnumerable<Binding> bindings)
+    {
+        _byColmapName = new Dictionary<string, Binding>(StringComparer.OrdinalIgnoreCase);
+        _byFrameKey = new Dictionary<string, Binding>(StringComparer.OrdinalIgnoreCase);
+        foreach (Binding binding in bindings)
+        {
+            if (!_byColmapName.TryAdd(Normalize(binding.ColmapImageName), binding))
+                throw new InvalidDataException("COLMAP image-name collision: " + binding.ColmapImageName);
+            if (!_byFrameKey.TryAdd(binding.FrameKey, binding))
+                throw new InvalidDataException("Duplicate pooled frame key: " + binding.FrameKey);
+        }
+    }
+
+    public IReadOnlyCollection<Binding> Bindings => _byFrameKey.Values;
+
+    public static Hce600PooledFrameNamespace Create(IEnumerable<Hce600PooledBlockPlanner.Frame> frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        var bindings = new List<Binding>();
+        foreach (var frame in frames)
+        {
+            string key = Hce600PooledBlockPlanner.FrameKey(frame);
+            string relative = Normalize(frame.RelativePath);
+            if (relative.Length == 0 || relative.Split('/').Any(x => x is "." or ".."))
+                throw new InvalidDataException("Unsafe relative image path: " + frame.RelativePath);
+            if (!File.Exists(frame.FullPath))
+                throw new FileNotFoundException("Pooled source image is missing.", frame.FullPath);
+
+            // A stable task hash prevents equal relative paths/basenames from different
+            // ImageTask directories from colliding inside COLMAP's single image_path.
+            string taskPrefix = "__hce600_tasks/" + Hash(frame.TaskName)[..16];
+            string colmapName = taskPrefix + "/" + relative;
+            bindings.Add(new Binding(key, frame.TaskName, relative,
+                Path.GetFullPath(frame.FullPath), colmapName));
+        }
+        return new Hce600PooledFrameNamespace(bindings);
+    }
+
+    public bool TryResolveColmapName(string colmapImageName, out Binding binding) =>
+        _byColmapName.TryGetValue(Normalize(colmapImageName), out binding!);
+
+    public bool TryResolveFrameKey(string frameKey, out Binding binding) =>
+        _byFrameKey.TryGetValue(frameKey, out binding!);
+
+    public void Materialize(string stagingImageRoot)
+    {
+        if (string.IsNullOrWhiteSpace(stagingImageRoot))
+            throw new ArgumentException("Staging image root is required.", nameof(stagingImageRoot));
+        string root = Path.GetFullPath(stagingImageRoot);
+        Directory.CreateDirectory(root);
+        foreach (Binding binding in _byFrameKey.Values)
+        {
+            string destination = Path.GetFullPath(Path.Combine(root,
+                binding.ColmapImageName.Replace('/', Path.DirectorySeparatorChar)));
+            string prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            if (!destination.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("COLMAP staging path escapes its root.");
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            if (File.Exists(destination))
+            {
+                if (new FileInfo(destination).Length != new FileInfo(binding.SourcePath).Length ||
+                    !File.ReadAllBytes(destination).AsSpan().SequenceEqual(File.ReadAllBytes(binding.SourcePath)))
+                    throw new IOException("Refusing to overwrite a different staged image: " + binding.ColmapImageName);
+            }
+            else File.Copy(binding.SourcePath, destination);
+        }
+    }
+
+    public void WriteManifest(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string temporary = path + ".tmp";
+        var payload = new
+        {
+            schema = "HCE600_POOLED_FRAME_NAMESPACE_V1",
+            generatedUtc = DateTime.UtcNow,
+            frames = _byFrameKey.Values.OrderBy(x => x.FrameKey, StringComparer.Ordinal)
+        };
+        File.WriteAllText(temporary, JsonSerializer.Serialize(payload,
+            new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    /// <summary>
+    /// Reads each task's own posFile_NE.txt and resolves rows to namespaced frames.
+    /// Basename fallback is permitted only when unique in both the task's frame set and
+    /// that task's coordinate file; duplicate basenames are never guessed.
+    /// </summary>
+    public LocalControlResult ReadLocalControls(
+        IReadOnlyDictionary<string, string> taskDirectories)
+    {
+        ArgumentNullException.ThrowIfNull(taskDirectories);
+        var controls = new Dictionary<string, LocalControl>(StringComparer.OrdinalIgnoreCase);
+        var warnings = new List<string>();
+        int missing = 0, ambiguous = 0;
+
+        foreach (var taskGroup in _byFrameKey.Values.GroupBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!taskDirectories.TryGetValue(taskGroup.Key, out string? taskDirectory) ||
+                string.IsNullOrWhiteSpace(taskDirectory))
+                throw new InvalidDataException("Task directory mapping is missing: " + taskGroup.Key);
+            string source = Path.Combine(taskDirectory, "posFile_NE.txt");
+            if (!File.Exists(source))
+            {
+                missing += taskGroup.Count();
+                warnings.Add(taskGroup.Key + ": posFile_NE.txt отсутствует.");
+                continue;
+            }
+
+            var parsed = FieldPosNeFileParser.Parse(File.ReadAllText(source));
+            warnings.AddRange(parsed.Warnings.Select(x => taskGroup.Key + ": " + x));
+            warnings.AddRange(parsed.Errors.Select(x => taskGroup.Key + ": " + x));
+            var frames = taskGroup.ToList();
+            var records = parsed.Records.Where(x => !string.IsNullOrWhiteSpace(x.ImageName)).ToList();
+            var exact = records.GroupBy(x => Normalize(x.ImageName!), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            var frameExact = frames.ToDictionary(x => x.RelativePath, StringComparer.OrdinalIgnoreCase);
+            var frameBasenames = frames.GroupBy(x => Path.GetFileName(x.RelativePath), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            var recordBasenames = records.GroupBy(x => Path.GetFileName(Normalize(x.ImageName!)), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (Binding frame in frames)
+            {
+                FieldPosNeFileRecord? row = null;
+                if (exact.TryGetValue(frame.RelativePath, out var exactRows))
+                {
+                    if (exactRows.Count == 1) row = exactRows[0];
+                    else { ambiguous++; continue; }
+                }
+                else
+                {
+                    string basename = Path.GetFileName(frame.RelativePath);
+                    if (frameBasenames[basename].Count != 1 ||
+                        !recordBasenames.TryGetValue(basename, out var candidates) || candidates.Count != 1)
+                    {
+                        if (recordBasenames.ContainsKey(basename)) ambiguous++;
+                        else missing++;
+                        continue;
+                    }
+                    row = candidates[0];
+                }
+
+                controls.Add(frame.FrameKey, new LocalControl(frame.FrameKey,
+                    row.Easting, row.Northing, row.Elevation, row.Yaw, row.SourceLineNumber));
+            }
+        }
+
+        return new LocalControlResult(controls, controls.Count, missing, ambiguous, warnings);
+    }
+
+    private static string Normalize(string value) => (value ?? string.Empty).Replace('\\', '/').TrimStart('/');
+    private static string Hash(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? string.Empty)));
+}
