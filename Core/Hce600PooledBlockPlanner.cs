@@ -98,16 +98,15 @@ public static class Hce600PooledBlockPlanner
                 var ordered=segments[segmentIndex];
                 int cellE=(int)Math.Floor(ordered.Average(x=>x.F.E!.Value)/o.SpatialCellMeters);
                 int cellN=(int)Math.Floor(ordered.Average(x=>x.F.N!.Value)/o.SpatialCellMeters);
-                int blockIndex=0;
-                for(int primaryStart=0;primaryStart<ordered.Count;primaryStart+=primaryStep,blockIndex++)
+                for(int windowStart=0,blockIndex=0;windowStart<ordered.Count;windowStart+=primaryStep,blockIndex++)
                 {
-                    int primaryCount=blockIndex==0
-                        ? Math.Min(o.TargetBlockSize,ordered.Count)
-                        : Math.Min(primaryStep,ordered.Count-primaryStart);
-                    int contextCount=blockIndex==0?0:Math.Min(overlap,primaryStart);
+                    int windowCount=Math.Min(o.TargetBlockSize,ordered.Count-windowStart);
+                    int contextCount=blockIndex==0?0:Math.Min(overlap,windowCount);
+                    int primaryStart=windowStart+contextCount;
+                    int primaryCount=windowCount-contextCount;
                     var primary=ordered.Skip(primaryStart).Take(primaryCount).ToList();
                     var context=blockIndex==0?Array.Empty<string>()
-                        : ordered.Skip(primaryStart-contextCount).Take(contextCount).Select(x=>x.K).ToArray();
+                        : ordered.Skip(windowStart).Take(contextCount).Select(x=>x.K).ToArray();
                     string key=$"POOL/{Hash(cg.Key)}/S{segmentIndex:D4}/block_{blockIndex+1:D4}";
                     if(primary.Count+context.Length>o.TargetBlockSize)
                         throw new InvalidDataException("Pooled block including context exceeds configured hard limit.");
@@ -115,7 +114,7 @@ public static class Hce600PooledBlockPlanner
                         primary.Select(x=>x.K).ToArray(),context,false));
                     foreach(var x in primary)
                         if(!owners.TryAdd(x.K,key)) throw new InvalidDataException("Frame has multiple primary owners: "+x.K);
-                    if(primaryStart+primaryCount>=ordered.Count) break;
+                    if(windowStart+windowCount>=ordered.Count) break;
                 }
             }
         }
