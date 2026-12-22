@@ -8149,3 +8149,6 @@ CI/package request [package] — HCE600 ground/check point PLY overlay, explicit
 - Independent Check validation uses bilinear interpolation from the final DTM and computes signed bias plus VRMS = sqrt(mean((DTM_H - Check_H)^2)). Default acceptance is strict VRMS < 0.10 m with at least five independent Check points contributing valid samples. Insufficient points, NoData coverage or excluded-zone points cannot produce a PASS. A PASS is a numeric check only and does not replace visual review of PMF classification, coverage and polygon placement.
 - Synthetic regression covers list-valued OpenMVS PLY vertices, voxel SOR, PMF, polygon masking, Ground-anchor use, independent Check exclusion from fitting, retention of a Check point whose reported VRMS is 15 cm, final VRMS gate, and rejection before coordinate compatibility is confirmed. No real HCE600 dataset is processed by CI.
 
+
+
+CI/package request [package] — HCE600 SOR voxel filtering, PMF ground classification, editable coordinate-text exclusion polygons, separate DTM outputs, independent Check-point VRMS validation and synthetic regression.
