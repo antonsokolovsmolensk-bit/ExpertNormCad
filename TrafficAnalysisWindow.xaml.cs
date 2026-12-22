@@ -353,7 +353,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
                             _crossings.Add(new TrafficCrossingRow(
                                 crossing.TrackId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
-                                crossing.VehicleLabel, category.ToString(), classification.AxleStatus.ToString().ToUpperInvariant(),
+                                crossing.VehicleLabel, category.ToString(),
+                                classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
                                 crossing.Confidence));
                         }
                     }
@@ -484,7 +485,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 return new TrafficIntervalRow(
                     $"{TimeSpan.FromSeconds(g.Key.Start):hh\\:mm}–{TimeSpan.FromSeconds(Math.Min(duration, g.Key.Start + intervalSeconds)):hh\\:mm}",
                     g.Key.Direction, g.Key.Category, count,
-                    count * 3600.0 / exposure, equivalent * 3600.0 / exposure, "NEEDS_REVIEW");
+                    count * 3600.0 / exposure, equivalent * 3600.0 / exposure,
+                    g.All(x => x.ReviewStatus == "CONFIRMED") ? "CONFIRMED" : "NEEDS_REVIEW");
             }).ToList();
     }
 

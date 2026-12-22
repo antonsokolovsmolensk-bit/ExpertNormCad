@@ -135,3 +135,20 @@ The isolated TrafficRegression project now includes a synthetic overlap/recovery
 ### Preprocessing contract correction
 
 The adapter follows the upstream YOLOX ValTransform default (legacy=false): OpenCV BGR channels are retained, the NCHW float tensor stays in the 0–255 range, and resized pixels are placed at the top-left with padding value 114 on the right/bottom. It does not apply RGB conversion or /255 normalization. Any custom export graph that embeds a different preprocessing contract must be described explicitly in its own manifest/export flags and must not silently reuse this adapter default. Golden tests assert BGR channel values, unnormalized pixel scale, top-left placement and inverse scale mapping.
+
+
+## 11. Принятая первая стадия: YOLOX-S и ручной NEEDS_REVIEW (22.12.2026)
+
+Владелец согласовал для первого выпуска базовое разделение стандартной COCO YOLOX-S и ручную допроверку спорных машин через `NEEDS_REVIEW`. Обученный семиклассовый классификатор и отдельный axle detector не являются обязательным условием первого этапа.
+
+Текущая реализация:
+- YOLOX-S COCO ONNX candidate скачивается по запросу, проверяется SHA-256 и ONNX tensor contract; manifest фиксирует OpenCV Zoo source, Apache-2.0 model artifact и отдельные условия COCO dataset.
+- В окне Traffic есть таблица пересечений. Пользователь может исправить enum-категорию, указать число осей 2–12, отметить ручную проверку и сохранить изменения.
+- Сохранение транзакционно обновляет tracks, crossings и interval totals в `TrafficAnalysis.sqlite`.
+- Если осность не указана или ручное подтверждение не установлено, статус остаётся `NEEDS_REVIEW`. Экспорт отражает сохранённые значения.
+- Статусы интервалов `CONFIRMED` только если все события интервала подтверждены; иначе `NEEDS_REVIEW`.
+
+Ограничения:
+- COCO labels car/bus/motorcycle/truck сами по себе не определяют все семь дорожных категорий и осность.
+- Реальная точность, FPS и устойчивость на длинных видео ещё не приняты; до официальных отчётов нужен объектный коэффициент приведённых единиц вместо нейтрального provisional 1.0.
+- CI #2742 подтвердил сборку и текущие regression projects, но не реальное видео и не публикацию ZIP.

@@ -8546,3 +8546,43 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 2. In parallel, continue Traffic work and restore green CI first (run #2718 failed in a YOLOX inverse-letterbox golden assertion; build and HCE600 regression passed).
 3. After HCE600 acceptance, inspect the current planner/manifest/Resume Guard and ground-point loader/discovery implementations before making code changes. Implement pooled spatial-angular-height slicing and DXF parsing in isolated, reviewable changes with regression fixtures.
 4. Only publish a ZIP after the complete Windows CI, HCE600 regression and Traffic regression are green and the package artifact is confirmed available.
+
+
+## Актуализация реализации — 22.12.2026, CI #2742
+
+**Рабочая ветка:** `integration/full-control-build-2026-12`  
+**Текущая проверенная голова:** `3ba9aebaf76afc26de374a76d53c59be359aa779`
+
+### DXF-пикеты и фильтр слоёв
+
+- В `PlyPointCloudViewerWindow` добавлен интерактивный выбор включаемых DXF-слоёв при загрузке пикетов. Список строится по слоям найденных POINT/INSERT; пользователь снимает галочки с ненужных слоёв.
+- `GroundPointDiscoverySettings.DxfIncludedLayers` передаётся в DXF reader; allow-list применяется вместе с уже существующими исключениями служебных/контурных слоёв.
+- Добавлена регрессия, подтверждающая, что выбранный слой GROUND исключает контрольные INSERT из слоя CONTROL.
+- Координатный контракт остаётся X=E, Y=N, Z=H; повторная поправка на высоту вехи не применяется. DXF без HRMS/VRMS не получает фиктивную оценку точности.
+
+### Защита старых HCE600-манифестов
+
+- `Hce600BlockStitchEngine.ValidateQueueManifestMode` блокирует обычный полный запуск, если уже существует `_PROCESS_QUEUE/queue-state.json`.
+- Для существующего манифеста требуется явный режим допрогона. Тест проверяет отказ полного запуска и неизменность сохранённых Block keys и списков кадров.
+- Это защитный барьер, а не реализация нового pooled planner. Текущая очередь по-прежнему формируется по ImageTask; пространственно-угловая-высотная нарезка 450–500 кадров, bridge blocks и authoritative Resume Guard UI остаются **ПЛАН / НЕ РЕАЛИЗОВАНО**.
+
+### Traffic — принятая первая стадия и ручная проверка
+
+- Первая стадия ограничена базовыми COCO-классами стандартной YOLOX-S; отдельный обученный 7-классовый и axle classifier не является release gate этой стадии.
+- В `TrafficAnalysisWindow` добавлена таблица пересечений с редактированием enum-категории, числа осей (2–12) и флажком ручного подтверждения.
+- Команда «Сохранить проверку» транзакционно обновляет `traffic_tracks`, `traffic_crossings` и интервальные агрегаты в объектной `TrafficAnalysis.sqlite`. Без введённой осности и явного подтверждения запись остаётся `NEEDS_REVIEW`.
+- Экспорт CSV/XLSX включает введённое число осей. Статус интервала подтверждён только если все его события имеют `CONFIRMED`.
+- Модель остаётся базовым детектором COCO: категории и осность, не выводимые надёжно из label, требуют ручной проверки. Реальная точность/FPS на длинном дорожном видео ещё не приняты.
+
+### Проверка кода
+
+- CI #2742, run `51019630041`, head `3ba9aebaf76afc26de374a76d53c59be359aa779`: WPF build, RasterGuide preservation regression, HCE600 filter/georeference regression и Traffic identity/SQLite regression — **SUCCESS**.
+- Publish/package/release шаги были SKIPPED по условиям workflow для push в integration branch. Это не единый пользовательский ZIP и не релиз.
+- Диагностическая загрузка `ExpertNormCAD-Diagnostics/uploads/20261222_091908_94997e1c`: OpenMVS InterfaceCOLMAP для выбранного блока `ImageTask\\Задача12/block_0001` завершился ExitCode=0; DensifyPointCloud завершился ExitCode=0 за 2,594,017 мс (около 43,2 мин), пиковый working set около 2.16 GB. В просмотренном Densify-логе не найдено строк error/fatal/warning. Это подтверждает завершение именно этого dense-stage процесса, но не итоговую геопривязку, DTM или готовность всей сцены. Архив ZIP прочитан по центральному каталогу; из-за отсутствия отдельного зеркала session-report.md/manifest.json в дереве репозитория содержимое архива не полностью извлечено в текущей среде.
+
+### Точка продолжения
+
+1. Реализовать новый planner для новых проектов: общий пул кадров из ImageTask с сохранением provenance, E/N + Azimuth/Yaw + H-layer (~3 м), блоки 450–500 кадров, overlap 20–30%, bridge blocks для переходов мост/канал и единичное primary ownership кадров.
+2. Для старых `queue-state.json` оставить строгую защиту; расширить регрессии на pooled manifest и resume-only.
+3. Подключить UI статусов блоков к тому же Resume Guard inventory, который реально решает skip/process; не использовать эвристику наличия файлов.
+4. Довести тесты ручного Traffic review и проверить полный пакет на всех шагах CI. ZIP выдавать только после интеграции pooled planner и зелёного полного CI с подтверждённым артефактом.
