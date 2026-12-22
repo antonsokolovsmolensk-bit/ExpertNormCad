@@ -14,7 +14,7 @@ using ExpertNormCAD.Engines;
 namespace ExpertNormCAD.Core
 {
     /// <summary>Read-only source intake and independent overlapping COLMAP blocks for CHCNAV/LandStar photos.</summary>
-    public static class Hce600BlockStitchEngine
+    public static partial class Hce600BlockStitchEngine
     {
         private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
             { ".jpg", ".jpeg", ".png", ".tif", ".tiff" };
@@ -40,8 +40,12 @@ namespace ExpertNormCAD.Core
 
         public static async Task<string> RunAsync(string sourceRoot, string outputRoot, int blockSize,
             int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress = null,
-            Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false)
+            Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false,
+            bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null)
         {
+            if (pooledMode)
+                return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
+                    token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
