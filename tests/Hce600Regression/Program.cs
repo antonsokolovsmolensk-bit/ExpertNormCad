@@ -65,6 +65,7 @@ try
     TestHce600PooledPlanner(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledFrameIntake(root);
+    TestHce600PooledExecutionLegacyGuard(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -251,6 +252,28 @@ static void TestHce600PooledFrameIntake(string root)
     Require(split.Plan.Blocks.Count == 2 &&
         split.Plan.Blocks.Select(x => x.CoordinateContext).Distinct(StringComparer.Ordinal).Count() == 2,
         "A camera calibration mismatch must split pooled coordinate contexts before block planning.");
+}
+
+static void TestHce600PooledExecutionLegacyGuard(string root)
+{
+    string source = Path.Combine(root, "pooled-legacy-source");
+    string output = Path.Combine(root, "pooled-legacy-output");
+    Directory.CreateDirectory(source);
+    Directory.CreateDirectory(Path.GetDirectoryName(Hce600ResumeQueueStore.GetDefaultPath(output))!);
+    File.WriteAllText(Hce600ResumeQueueStore.GetDefaultPath(output), "{ legacy: true }");
+
+    bool blocked = false;
+    try
+    {
+        Hce600BlockStitchEngine.RunPooledAsync(source, output, matcherOverlap: 10,
+            maxFeatures: 4000, threads: 2, CancellationToken.None).GetAwaiter().GetResult();
+    }
+    catch (InvalidOperationException ex)
+    {
+        blocked = ex.Message.Contains("legacy queue-state.json", StringComparison.OrdinalIgnoreCase);
+    }
+    Require(blocked,
+        "The integrated pooled executor must stop before discovery/runtime startup when a legacy queue-state.json exists.");
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
