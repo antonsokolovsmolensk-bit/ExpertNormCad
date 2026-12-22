@@ -258,8 +258,9 @@ jobs:
 
           Package contents:
           - ExpertNormCAD.exe and all main application modules
-          - COLMAP and OpenMVS are external optional tools and are NOT bundled.
-          - Configure paths to already-installed COLMAP and OpenMVS in Settings for full photogrammetry.
+          - ONNX Runtime is included as an application runtime dependency.
+          - COLMAP and OpenMVS are external tools and are NOT bundled or re-downloaded with app updates.
+          - Configure paths to already-installed COLMAP and OpenMVS in Settings for photogrammetry.
           - PROJECT_CONTEXT.txt (main project document)
           - Russian launch instructions
 
@@ -284,6 +285,8 @@ jobs:
               throw "ExpertNormCAD-only ZIP is missing required file: $relativePath"
             }
           }
+          $onnxRuntime = Get-ChildItem -LiteralPath $verifyDir -Recurse -File -Filter "onnxruntime.dll" | Select-Object -First 1
+          if ($null -eq $onnxRuntime) { throw "The compact application package is missing the ONNX Runtime native runtime (onnxruntime.dll)." }
           $bundledEngines = Get-ChildItem -LiteralPath $verifyDir -Recurse -Force | Where-Object {
             $_.FullName -match '[\\/](COLMAP|OpenMVS)([\\/]|$)' -or
             $_.Name -in @('colmap.exe','InterfaceCOLMAP.exe','DensifyPointCloud.exe')
@@ -343,15 +346,16 @@ jobs:
           tag_name: control-${{ github.run_id }}
           name: ExpertNormCAD контрольная сборка — ${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          prerelease: false
-          make_latest: true
+          prerelease: true
+          make_latest: false
           generate_release_notes: true
           body: |
             Контрольная сборка ExpertNormCAD (CI run ${{ github.run_number }}).
 
-            Состав: только ExpertNormCAD и необходимые runtime-компоненты приложения. COLMAP и OpenMVS не включены: приложение использует уже установленные внешние инструменты, указанные в Настройках. ScanMergeCAD, LicenseIssuer и Paddle не включены.
+            Состав: ExpertNormCAD и необходимые runtime-компоненты приложения, включая ONNX Runtime.
+            COLMAP и OpenMVS не упаковываются повторно: контрольная сборка использует уже установленные пользователем внешние инструменты, пути к которым задаются в Настройках. ScanMergeCAD, LicenseIssuer и Paddle не входят в пакет.
             Совместимый asset ExpertNormCAD-Standard-win-x64.zip предназначен для встроенного экрана «Контрольные сборки».
-            Постоянный стабильный GitHub Release контрольной сборки с полным ZIP и SHA256.
+            Это prerelease для приёмочной проверки, не стабильный релиз.
           files: |
             ExpertNormCAD-Standard-win-x64.zip
             ExpertNormCAD-win-x64-*.zip
