@@ -69,6 +69,11 @@ namespace ExpertNormCAD.Core
     public sealed class UnifiedProjectModel
     {
         public string ProjectName { get; set; } = "Новый проект";
+        /// <summary>
+        /// Stable link to CompanyObjectCard.ObjectId. Empty for legacy/unassigned projects;
+        /// never derive this key from ProjectName or object display name.
+        /// </summary>
+        public string ObjectId { get; set; } = string.Empty;
         /// <summary>Сдвиг спутниковой подложки, сохранённый в конкретном проекте (метры МСК-25).</summary>
         public double SatelliteCalibrationShiftE { get; set; }
         public double SatelliteCalibrationShiftN { get; set; }
