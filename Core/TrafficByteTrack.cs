@@ -95,24 +95,52 @@ public sealed class TrafficByteTrack
     {
         if (candidates.Count == 0 || detections.Count == 0) return;
 
-        var pairs = new List<(double Iou, TrackState Track, int DetectionIndex)>();
-        for (int ti = 0; ti < candidates.Count; ti++)
+        int trackCount = candidates.Count;
+        int detectionCount = detections.Count;
+        int size = trackCount + detectionCount;
+        if (size == 0) return;
+
+        // Dummy rows/columns allow unmatched tracks and detections. A valid IoU
+        // match is cheaper than leaving both sides unmatched; sub-threshold
+        // assignments are forbidden rather than greedily consuming a candidate.
+        const double forbidden = 1_000_000;
+        const double unmatchedPenalty = 0.5;
+        var ious = new double[trackCount, detectionCount];
+        var costs = new double[size, size];
+
+        for (int row = 0; row < size; row++)
         {
-            for (int di = 0; di < detections.Count; di++)
+            for (int col = 0; col < size; col++)
             {
-                double iou = candidates[ti].Predicted.IntersectionOverUnion(detections[di].Box);
-                if (iou >= _matchIouThreshold)
-                    pairs.Add((iou, candidates[ti], di));
+                if (row < trackCount && col < detectionCount)
+                {
+                    double iou = candidates[row].Predicted.IntersectionOverUnion(detections[col].Box);
+                    ious[row, col] = iou;
+                    costs[row, col] = iou >= _matchIouThreshold ? 1.0 - iou : forbidden;
+                }
+                else if (row < trackCount || col < detectionCount)
+                {
+                    costs[row, col] = unmatchedPenalty;
+                }
+                else
+                {
+                    costs[row, col] = 0;
+                }
             }
         }
 
-        foreach (var pair in pairs.OrderByDescending(p => p.Iou))
+        int[] assignment = HungarianMinimumCost(costs);
+        for (int row = 0; row < trackCount; row++)
         {
-            if (matchedTracks.Contains(pair.Track) || matchedDetectionIndices.Contains(pair.DetectionIndex))
+            int col = assignment[row];
+            if (col < 0 || col >= detectionCount || ious[row, col] < _matchIouThreshold)
                 continue;
 
-            var track = pair.Track;
-            var detection = detections[pair.DetectionIndex];
+            var track = candidates[row];
+            if (matchedTracks.Contains(track) || matchedDetectionIndices.Contains(col))
+                continue;
+
+            var detection = detections[col];
             double oldCx = track.Box.CenterX;
             double oldCy = track.Box.CenterY;
             double newCx = detection.Box.CenterX;
@@ -127,8 +155,78 @@ public sealed class TrafficByteTrack
             track.LostFrames = 0;
             track.Age++;
             matchedTracks.Add(track);
-            matchedDetectionIndices.Add(pair.DetectionIndex);
+            matchedDetectionIndices.Add(col);
         }
+    }
+
+    private static int[] HungarianMinimumCost(double[,] costs)
+    {
+        int n = costs.GetLength(0);
+        if (n != costs.GetLength(1))
+            throw new ArgumentException("Hungarian assignment requires a square cost matrix.", nameof(costs));
+
+        var u = new double[n + 1];
+        var v = new double[n + 1];
+        var p = new int[n + 1];
+        var way = new int[n + 1];
+
+        for (int i = 1; i <= n; i++)
+        {
+            p[0] = i;
+            int j0 = 0;
+            var minv = Enumerable.Repeat(double.PositiveInfinity, n + 1).ToArray();
+            var used = new bool[n + 1];
+            do
+            {
+                used[j0] = true;
+                int i0 = p[j0];
+                double delta = double.PositiveInfinity;
+                int j1 = 0;
+                for (int j = 1; j <= n; j++)
+                {
+                    if (used[j]) continue;
+                    double current = costs[i0 - 1, j - 1] - u[i0] - v[j];
+                    if (current < minv[j])
+                    {
+                        minv[j] = current;
+                        way[j] = j0;
+                    }
+                    if (minv[j] < delta)
+                    {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+
+                for (int j = 0; j <= n; j++)
+                {
+                    if (used[j])
+                    {
+                        u[p[j]] += delta;
+                        v[j] -= delta;
+                    }
+                    else
+                    {
+                        minv[j] -= delta;
+                    }
+                }
+                j0 = j1;
+            }
+            while (p[j0] != 0);
+
+            do
+            {
+                int j1 = way[j0];
+                p[j0] = p[j1];
+                j0 = j1;
+            }
+            while (j0 != 0);
+        }
+
+        var result = Enumerable.Repeat(-1, n).ToArray();
+        for (int j = 1; j <= n; j++)
+            if (p[j] > 0) result[p[j] - 1] = j - 1;
+        return result;
     }
 
     private sealed class TrackState
