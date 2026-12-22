@@ -78,3 +78,37 @@ The first release is intentionally conservative and uses an editable coordinate-
 - Постоянный Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-51076070094 (`draft=false`, `prerelease=false`). Полный `ExpertNormCAD-win-x64-1.10.15-build2817.zip` прикреплён (139,978,457 bytes), рядом опубликован `.sha256` sidecar.
 - Иконка `Assets/ExpertNormCAD.ico` применяется через `ApplicationIcon` и общий WPF Window style в `App.xaml`; `CameralProcessingWindow` дополнительно задаёт явный `Icon`. Иконка MainWindow уже задана явно. CI подтверждает компиляцию, но не визуальную проверку всех окон на конечном рабочем месте.
 - Сохранить исходные ограничения: верхний orthophoto — не bare-earth DTM; E/N/H в МСК-25 Зона 1 не перепроецируются; не вычитать повторно высоту вехи LandStar 8; старые stitch queues и `queue-state.json` не менять.
+
+
+## Pooled multi-ImageTask blocks: short transitions and georeference recovery (23.12.2026)
+
+### Observed failure
+
+The real «Багратиона» run contained 6,229 frames across 26 ImageTask folders. The planner emitted 18 ordinary blocks and 13 BRIDGE blocks; only 3 of 31 completed. A reported 8-frame BRIDGE failed COLMAP initial-pair selection. In 23 blocks, OpenMVS dense artifacts were preserved but the final E/N/H georeference reported only 2–3 usable camera controls. Three successful 475-frame blocks retained sub-metre horizontal RMS and approximately 2–3 cm vertical RMS.
+
+### Block sizing rules
+
+- A primary tail below 80 frames must not be sent to COLMAP as a separate reconstruction. Fold it into the preceding ordinary block, allowing a merged input up to 550 frames.
+- A height-transition segment below 80 frames is folded into an adjacent trajectory before ordinary window creation when it fits the 550-frame cap.
+- A BRIDGE candidate below 80 frames is not launched as a standalone SfM block. Its lower-level and upper-level frame references are added as context to the neighbouring ordinary blocks. Context membership never creates a second primary owner and never duplicates points into DSM/DTM.
+- Larger bridge sets remain context-only. They must not contribute surface products.
+- Primary ownership remains exactly once per source frame. The 550-frame allowance is a merge cap, not a new default target; normal block target and overlap settings remain unchanged.
+
+### E/N/H mapping and diagnostics
+
+- Pooled intake resolves each source image against its own ImageTask `posFile_NE.txt` and requires finite local E/N/H/Yaw before planning. The final georeference solver can only use COLMAP camera poses present in the selected sparse model; a count of 2–3 registered pose matches must not be described as if the other source sidecar rows were absent.
+- Before georeferencing, verify one finite local control per staged frame, one sidecar row per frame, and the existence of all staged image files. Stop with explicit counts if this contract is violated.
+- Failure diagnostics separate registered COLMAP pose count, image-name matches, sidecar-name matches, valid E/N/H pairs, invalid coordinate rows and ambiguous names.
+- Run COLMAP `image_registrator` against the mapper model and existing feature/match database before dense reconstruction to attempt registration of additional available frames. If it fails, log the fallback and retain the original sparse model.
+
+### Recovery of already-computed dense blocks
+
+When a pooled block workspace already contains `sparse_txt/images.txt` and `openmvs/scene_dense.ply`, the resume path can attempt georeference-only recovery. It may use COLMAP `image_registrator` and `model_converter` on the existing database/model, then applies the E/N/H transform to the preserved dense PLY. It does **not** rerun OpenMVS dense reconstruction. A new georeferenced PLY is first written to a temporary path; the dense source remains unchanged. If a previous unverified georeferenced PLY exists, it is retained as a timestamped backup before successful replacement. A QA manifest is written only after the transform passes existing RMS/inlier checks.
+
+### Regression and safety
+
+- 26-ImageTask / 6,229-frame fixture validates all source controls, unique primary ownership, no primary tail below 80, and no block above 550 frames.
+- An 8+8-frame vertical transition fixture verifies that a tiny bridge is merged rather than launched separately.
+- Existing pooled georeference tests cover repeated source basenames across tasks and collision-free staged names.
+- Windows CI must pass before this change is accepted. A real-object rerun or georeference-only recovery test on a copied workspace remains required for field acceptance.
+- Do not modify or replan `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, legacy `queue-state.json`, or existing manifests as part of this code change. Existing artifacts are read/reused only by the explicit pooled recovery path.
