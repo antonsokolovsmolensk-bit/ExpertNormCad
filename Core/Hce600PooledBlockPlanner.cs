@@ -46,15 +46,22 @@ public static class Hce600PooledBlockPlanner
                 var ordered=pg.OrderBy(x=>x.F.E).ThenBy(x=>x.F.N).ThenBy(x=>x.K,StringComparer.Ordinal).ToList();
                 int overlap=(int)Math.Round(o.TargetBlockSize*o.OverlapFraction);
                 int step=o.TargetBlockSize-overlap;
+                if(ordered.Count<=o.TargetBlockSize)
+                {
+                    string singleKey=$"POOL/{Hash(cg.Key)}/L{pg.Key.L}/Y{pg.Key.Y}/E{pg.Key.E}/N{pg.Key.N}/block_0001";
+                    var only=ordered.Select(x=>x.K).ToArray();
+                    blocks.Add(new Block(singleKey,cg.Key,pg.Key.L,pg.Key.Y,pg.Key.E,pg.Key.N,only,Array.Empty<string>(),false));
+                    foreach(var x in ordered) if(!owners.TryAdd(x.K,singleKey)) throw new InvalidDataException("Frame has multiple primary owners: "+x.K);
+                    continue;
+                }
                 for(int windowStart=0,blockIndex=0;windowStart<ordered.Count;windowStart+=step,blockIndex++)
                 {
                     int windowCount=Math.Min(o.TargetBlockSize,ordered.Count-windowStart);
-                    int contextCount=blockIndex==0?Math.Min(overlap,Math.Max(0,windowCount-step)):Math.Min(overlap,windowCount);
-                    int primaryStart=blockIndex==0?windowStart:windowStart+contextCount;
-                    int primaryEnd=windowStart+windowCount;
+                    int primaryStart=blockIndex==0?windowStart:windowStart+Math.Min(overlap,windowCount);
+                    int primaryEnd=blockIndex==0?Math.Min(windowStart+step,ordered.Count):windowStart+windowCount;
                     var context=blockIndex==0
-                        ? ordered.Skip(primaryEnd-contextCount).Take(contextCount).Select(x=>x.K).ToArray()
-                        : ordered.Skip(windowStart).Take(contextCount).Select(x=>x.K).ToArray();
+                        ? ordered.Skip(primaryEnd).Take(Math.Max(0,windowStart+windowCount-primaryEnd)).Select(x=>x.K).ToArray()
+                        : ordered.Skip(windowStart).Take(Math.Min(overlap,windowCount)).Select(x=>x.K).ToArray();
                     var primary=ordered.Skip(primaryStart).Take(Math.Max(0,primaryEnd-primaryStart)).ToList();
                     string key=$"POOL/{Hash(cg.Key)}/L{pg.Key.L}/Y{pg.Key.Y}/E{pg.Key.E}/N{pg.Key.N}/block_{blockIndex+1:D4}";
                     if(primary.Count+context.Length>o.TargetBlockSize)
