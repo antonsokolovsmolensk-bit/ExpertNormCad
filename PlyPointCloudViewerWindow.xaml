@@ -27,7 +27,7 @@
                       VerticalAlignment="Center" Margin="4,0"/>
             <CheckBox x:Name="ChkConfirmPointCoordinates" Content="E/N/H совпадают с PLY" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
                       VerticalAlignment="Center" Margin="8,0,4,0"/>
-            <TextBlock Text="Цвет: зелёный — меньше ошибка; красный — больше. Круг — Ground, квадрат — Check."
+            <TextBlock x:Name="TxtPointLegend" Text="VRMS: зелёный ≈ 0 см → красный ≥ 10 см; круг — Ground, квадрат — Check."
                        Foreground="#CBD5E1" VerticalAlignment="Center" Margin="8,0,0,0"/>
             <TextBlock x:Name="TxtViewerStatus" DockPanel.Dock="Right" Text="Откройте PLY-файл" Foreground="#93C5FD"
                        VerticalAlignment="Center" Margin="12,0,0,0"/>
