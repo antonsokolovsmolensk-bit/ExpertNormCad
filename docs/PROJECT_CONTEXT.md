@@ -8124,3 +8124,15 @@ Package trigger for the HCE600 read-only preflight performance correction and pr
 Интерпретация: проблема прежних запусков с 2/200 зарегистрированными кадрами на этом прогоне устранена на уровне размера sparse-модели; rig/frame pruning и профиль Mapper дали работоспособную реконструкцию на 85% кадров. Остаточные Cholesky warnings требуют наблюдения, но сами по себе не означают провал, поскольку модель успешно завершилась. Не запускать следующий блок без отдельного review результата dense PLY и геопривязки.
 
 CI #2622 (run ID `50924529503`) выявил compile error в `FieldProcessingWindow.xaml.cs`: конкретный тип `Progress<string>` не публикует `Report` как доступный член; исправлено явным типом интерфейса `IProgress<string>` (commit `e9981aeaefd4263eb32302c25a1b2e695981bfeb`). Следующий package-trigger commit повторно запускает полный CI.
+
+
+### HCE600 survey point overlay in the PLY viewer — 22.12.2026
+
+- 3D PLY viewer receives an explicit «Загрузить пикеты…» action for one selected CSV/TXT/TSV file; `Hce600GroundPointDiscovery.ScanFile` reads only that file, not every neighbouring sidecar.
+- Ground anchors and independent Check points are retained in separate collections. Ground anchors continue to pass strict configured HRMS and VRMS gates (default HRMS < 8 cm and VRMS < 10 cm). Check points are not filtered by their reported HRMS/VRMS, because selecting validation points by the same reported accuracy would bias the independent check; valid coordinates and accuracy metadata are preserved for display and later validation.
+- Viewer overlays PointID labels in a high-contrast style; Ground markers are circles and independent Check markers are squares. The selectable HRMS/VRMS metric controls a green-to-red accuracy tint and the legend explains marker types and direction of the scale.
+- Overlay is disabled until the operator explicitly confirms that point E/N/H uses the same coordinate axes, units, CRS and vertical datum as the loaded PLY. The viewer does not transform coordinates or infer CRS. Source E/N/H and H are passed through unchanged; pole height is not subtracted again.
+- Regression coverage verifies separate Ground/Check collections, strict filtering of Ground anchors, preservation of a Check point whose reported VRMS is 15 cm, exact source E/N/H values, no pole-height correction and single-file scanning.
+- This is a visualization/inspection layer only. It does not certify georeferencing, calculate independent residual VRMS against a DTM, or classify a final ground surface. The next separately staged DTM step remains: SOR outlier filtering, PMF ground classification, operator-defined polygon exclusion zones, and independent Check-point validation with a reported VRMS < 10 cm acceptance gate. Check points must remain excluded from DTM fitting. No DTM pass is guaranteed before the independent residuals are calculated.
+
+CI/package request — HCE600 ground/check point PLY overlay, explicit coordinate compatibility gate, separate unbiased check-point inventory, regression tests and updater-compatible ZIP.
