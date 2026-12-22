@@ -19,7 +19,7 @@ public sealed record TrafficManualReviewResult(int UpdatedTracks, int UpdatedCro
 
 public static class TrafficAnalysisStore
 {
-    private const int CurrentSchemaVersion = 1;
+    private const int CurrentSchemaVersion = 2;
 
     private const string InitialSchemaSql = """
         CREATE TABLE traffic_analyses (
@@ -164,7 +164,12 @@ public static class TrafficAnalysisStore
                 $"Traffic database schema {version} is newer than supported schema {CurrentSchemaVersion}.");
 
         if (version < 1)
+        {
             ApplyInitialSchema(connection);
+            version = 1;
+        }
+        if (version < 2)
+            ApplyGateIdMigration(connection);
 
         return databasePath;
     }
@@ -236,12 +241,12 @@ public static class TrafficAnalysisStore
 
         Execute(connection, transaction, "DELETE FROM traffic_interval_totals WHERE analysis_id=$analysis;",
             ("$analysis", analysisId));
-        var aggregates = new Dictionary<(int Start, string Direction, string Category, int? Axles), (int Count, double Equivalent)>();
+        var aggregates = new Dictionary<(int Start, string GateId, string Direction, string Category, int? Axles), (int Count, double Equivalent)>();
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
             command.CommandText = """
-                SELECT crossing_seconds,direction,vehicle_category,equivalent_factor,axle_count
+                SELECT crossing_seconds,gate_id,direction,vehicle_category,equivalent_factor,axle_count
                 FROM traffic_crossings
                 WHERE analysis_id=$analysis AND is_counted=1;
                 """;
@@ -250,12 +255,13 @@ public static class TrafficAnalysisStore
             while (reader.Read())
             {
                 double seconds = reader.GetDouble(0);
-                string direction = reader.GetString(1);
-                string category = reader.GetString(2);
-                double factor = reader.GetDouble(3);
-                int? axles = reader.IsDBNull(4) ? null : reader.GetInt32(4);
+                string gateId = reader.GetString(1);
+                string direction = reader.GetString(2);
+                string category = reader.GetString(3);
+                double factor = reader.GetDouble(4);
+                int? axles = reader.IsDBNull(5) ? null : reader.GetInt32(5);
                 int start = (int)(Math.Floor(seconds / intervalSeconds) * intervalSeconds);
-                var key = (start, direction, category, axles);
+                var key = (start, gateId, direction, category, axles);
                 aggregates.TryGetValue(key, out var current);
                 aggregates[key] = (current.Count + 1, current.Equivalent + factor);
             }
@@ -269,11 +275,11 @@ public static class TrafficAnalysisStore
                     ? durationSeconds - pair.Key.Start : intervalSeconds))));
             Execute(connection, transaction, """
                 INSERT INTO traffic_interval_totals
-                (analysis_id,interval_start_seconds,interval_duration_seconds,direction,vehicle_category,
+                (analysis_id,interval_start_seconds,interval_duration_seconds,gate_id,direction,vehicle_category,
                  axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
-                VALUES ($analysis,$start,$duration,$direction,$category,$axles,$count,$equivalent,$vph,$eph);
+                VALUES ($analysis,$start,$duration,$gate,$direction,$category,$axles,$count,$equivalent,$vph,$eph);
                 """, ("$analysis", analysisId), ("$start", pair.Key.Start), ("$duration", exposure),
-                ("$direction", pair.Key.Direction), ("$category", pair.Key.Category),
+                ("$gate", pair.Key.GateId), ("$direction", pair.Key.Direction), ("$category", pair.Key.Category),
                 ("$axles", pair.Key.Axles.HasValue ? (object)pair.Key.Axles.Value : DBNull.Value),
                 ("$count", pair.Value.Count), ("$equivalent", pair.Value.Equivalent),
                 ("$vph", pair.Value.Count * 3600.0 / exposure),
@@ -306,6 +312,53 @@ public static class TrafficAnalysisStore
         }
 
         Execute(connection, transaction, "PRAGMA user_version=1;");
+        transaction.Commit();
+    }
+
+    private static void ApplyGateIdMigration(SqliteConnection connection)
+    {
+        const string migrationSql = """
+            ALTER TABLE traffic_interval_totals RENAME TO traffic_interval_totals_v1;
+            CREATE TABLE traffic_interval_totals (
+                analysis_id TEXT NOT NULL,
+                interval_start_seconds INTEGER NOT NULL CHECK(interval_start_seconds >= 0),
+                interval_duration_seconds INTEGER NOT NULL CHECK(interval_duration_seconds > 0),
+                gate_id TEXT NOT NULL DEFAULT 'GATE_01',
+                direction TEXT NOT NULL CHECK(direction IN ('FORWARD', 'REVERSE', 'BOTH')),
+                vehicle_category TEXT NOT NULL,
+                axle_count INTEGER,
+                vehicle_count INTEGER NOT NULL DEFAULT 0 CHECK(vehicle_count >= 0),
+                equivalent_count REAL NOT NULL DEFAULT 0 CHECK(equivalent_count >= 0),
+                vehicles_per_hour REAL NOT NULL DEFAULT 0 CHECK(vehicles_per_hour >= 0),
+                equivalent_per_hour REAL NOT NULL DEFAULT 0 CHECK(equivalent_per_hour >= 0),
+                PRIMARY KEY(analysis_id, interval_start_seconds, interval_duration_seconds,
+                            gate_id, direction, vehicle_category, axle_count),
+                FOREIGN KEY(analysis_id) REFERENCES traffic_analyses(analysis_id) ON DELETE CASCADE
+            );
+            INSERT INTO traffic_interval_totals
+                (analysis_id,interval_start_seconds,interval_duration_seconds,gate_id,direction,
+                 vehicle_category,axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
+            SELECT analysis_id,interval_start_seconds,interval_duration_seconds,'GATE_01',direction,
+                   vehicle_category,axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour
+            FROM traffic_interval_totals_v1;
+            DROP TABLE traffic_interval_totals_v1;
+            """;
+        string checksum = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(migrationSql)));
+        using var transaction = connection.BeginTransaction();
+        Execute(connection, transaction, migrationSql);
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO traffic_schema_migrations
+                    (version,migration_name,applied_utc,checksum_sha256)
+                VALUES (2,'TrafficIntervalTotalsByGate',$utc,$checksum);
+                """;
+            command.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
+            command.Parameters.AddWithValue("$checksum", checksum);
+            command.ExecuteNonQuery();
+        }
+        Execute(connection, transaction, "PRAGMA user_version=2;");
         transaction.Commit();
     }
 
