@@ -241,6 +241,18 @@ public static partial class Hce600BlockStitchEngine
             string georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
             string[] sourceImages = blockFrames.Select(x => x.FullPath).ToArray();
 
+            string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
+            if (blockPlan.IsBridge && keys.Length < 80 &&
+                (!File.Exists(existingDenseArtifact) || new FileInfo(existingDenseArtifact).Length < 128))
+            {
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
+                    "SKIPPED_SMALL_LEGACY_BRIDGE",
+                    "Legacy saved BRIDGE contains fewer than 80 frames and has no reusable dense PLY. It is not relaunched as a standalone COLMAP/OpenMVS block.");
+                skipped++;
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: skipped small legacy BRIDGE ({keys.Length} frames); no dense artifact to recover.");
+                continue;
+            }
+
             var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockPlan.Key, sourceImages);
             if (inspection.IsReady)
             {
