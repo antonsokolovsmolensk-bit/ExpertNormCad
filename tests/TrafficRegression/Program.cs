@@ -137,7 +137,59 @@ try
         Require(cancellationObserved, "Traffic decoder did not propagate cancellation.");
     }
 
-    Console.WriteLine("Traffic object identity and isolated SQLite migration regression: PASS");
+    // The local Traffic storage root is per-user and independent from the shared field-media/server path.
+    string localRoot = TrafficObjectDataRootResolver.GetLocalDataRoot();
+    string expectedLocalRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD");
+    Require(string.Equals(Path.GetFullPath(localRoot), Path.GetFullPath(expectedLocalRoot), StringComparison.OrdinalIgnoreCase),
+        "Traffic local root must be rooted in LocalApplicationData, not FieldMediaRootFolder or ServerFolderPath.");
+    string objectWorkspace = TrafficObjectDataRootResolver.GetObjectWorkspaceRoot(objectId);
+    Require(objectWorkspace.Contains(Path.Combine("Objects", objectId), StringComparison.OrdinalIgnoreCase),
+        "Per-object workspace root is not isolated by ObjectId.");
+
+    // Verify NCHW tensor creation used by the CPU ONNX adapter.
+    var tensor = TrafficOnnxModelSession.CreateNchwTensor(new float[] { 1, 2, 3, 4, 5, 6 }, 1, 2, 3);
+    Require(tensor.Dimensions.SequenceEqual(new[] { 1, 1, 2, 3 }) && tensor.Buffer.Span[5] == 6,
+        "Traffic ONNX NCHW tensor shape or data order is incorrect.");
+
+    // Two-stage ByteTrack association keeps a stable TrackId through high- and low-score detections.
+    var tracker = new TrafficByteTrack(
+        highThreshold: 0.50, lowThreshold: 0.10, newTrackThreshold: 0.60,
+        matchIouThreshold: 0.20, maxLostFrames: 5);
+    var tracked1 = tracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(5, 0, 15, 20), 0.95, 2, "car")
+    });
+    Require(tracked1.Count == 1, "ByteTrack did not create a track for a high-confidence detection.");
+    string stableTrackId = tracked1[0].TrackId;
+    var tracked2 = tracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(6, 0, 16, 20), 0.92, 2, "car")
+    });
+    Require(tracked2.Count == 1 && tracked2[0].TrackId == stableTrackId,
+        "ByteTrack did not preserve TrackId across adjacent frames.");
+    var tracked3 = tracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(7, 0, 17, 20), 0.22, 2, "car")
+    });
+    Require(tracked3.Count == 1 && tracked3[0].TrackId == stableTrackId,
+        "ByteTrack low-confidence second-stage association failed.");
+
+    // A finite gate crossing is counted once for a track; a parked/jittering track is not counted.
+    var gateCounter = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 2);
+    var gate = new TrafficGate(15, 0, 15, 30);
+    var gateTrackA = new TrafficTrackedObject("GATE-TRACK-1", new TrafficBoundingBox(5, 0, 10, 10), 0.9, 2, "car", 1);
+    var gateTrackB = new TrafficTrackedObject("GATE-TRACK-1", new TrafficBoundingBox(10, 0, 15, 10), 0.9, 2, "car", 2);
+    var gateTrackC = new TrafficTrackedObject("GATE-TRACK-1", new TrafficBoundingBox(15, 0, 20, 10), 0.9, 2, "car", 3);
+    Require(gateCounter.Observe("GATE-1", gate, gateTrackA, 0) is null, "Gate counted a vehicle before crossing.");
+    Require(gateCounter.Observe("GATE-1", gate, gateTrackB, 1) is null, "Gate counted a vehicle before the line segment was crossed.");
+    var crossing = gateCounter.Observe("GATE-1", gate, gateTrackC, 2);
+    Require(crossing is not null && crossing.TrackId == "GATE-TRACK-1",
+        "Gate did not emit a crossing event after a valid segment intersection.");
+    Require(gateCounter.Observe("GATE-1", gate, gateTrackC with { Box = new TrafficBoundingBox(20, 0, 25, 10) }, 3) is null,
+        "Gate counted the same TrackId more than once.");
+
+    Console.WriteLine("Traffic object identity and isolated SQLite, ONNX, ByteTrack and gate regression: PASS");
 }
 finally
 {
