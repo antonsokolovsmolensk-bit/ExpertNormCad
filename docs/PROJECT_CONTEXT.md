@@ -8639,3 +8639,11 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Latest pooled executor source integration: `b5c25814ecc3ccae9f56341f11702884a2f2378f`; full Windows build and HCE600 regressions are pending on this revision.
 - Added a synthetic end-to-end georeference regression with 20 frames across two ImageTask directories that deliberately reuse the same ten basenames; it verifies successful COLMAP `images.txt` → namespaced staging → per-task E/N/H control matching and transformed PLY output.
 - New end-to-end pooled georeference regression is integrated at `e68ff4fb42cadccd660445155fbde3c7a587d41e`; awaiting the next HCE600 CI pass.
+
+
+## Pooled HCE600 executor — UI integration checkpoint (2026-12-22)
+- The field-processing window exposes an explicit opt-in checkbox for pooled processing; default remains the existing per-ImageTask pipeline.
+- Pooled jobs use a separate `HCE600_Stitch_Pooled` output root, never the legacy `HCE600_Stitch_Current` queue. Existing `queue-state.json` remains a hard stop inside pooled output as an additional guard.
+- UI defaults: target 475 frames, 25% context overlap, H layer 3.0 m. Pooled reruns detect the v2 manifest and request fingerprint-validated resume; incomplete existing workspaces remain NEEDS_REVIEW and are not overwritten.
+- Bridge/tie-only blocks between adjacent H layers are still reconstructed/georeferenced for continuity but are explicitly excluded from DSM/DTM surface contribution. Regression asserts the bridge classification and surface exclusion.
+- This is an integration checkpoint, not a production release: Windows CI and real-object georeference/DTM QA are still required. Standard per-ImageTask remains the default.
