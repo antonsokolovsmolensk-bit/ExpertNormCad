@@ -590,3 +590,13 @@ SHA-256 ZIP:
 - Аудит кода: HCE600 matching использует COLMAP sequential matcher с `FeatureMatching.use_gpu=0`; OpenMVS CPU PatchMatch имеет ограничение 1–2 threads; `BuildCpuDensifyArguments` пока не содержит resolution-level. COLMAP SIFT нельзя считать ускоренным через OpenCV UMat; OpenCL относится к отдельному preprocessing pipeline. Yaw/Pitch/Roll не включать в frustum расчёт до подтверждения camera/body convention и extrinsics.
 - Старые очереди `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled` и пользовательские `queue-state.json` не затрагивались. Следующий шаг — подтвердить CLI контракт OpenMVS 2.4.0/COLMAP 4.1.1 и добавить первый opt-in этап с regression tests.
 - Статус реализации: только аудит и ветка; ускорители ещё не реализованы, CI feature branch ещё не запускался.
+
+
+## 2026-12-23 — HCE600 AMD speedup: первый кодовый этап OpenMVS resolution-level
+
+- Добавлен UI selector в `FieldProcessingWindow`: Level 0 (default/full quality) и Level 1 (half-resolution), с ToolTip; выбор сохраняется в `app_settings.json` через `AppSettingsManager`.
+- Настройка передана через обычный и pooled `Hce600BlockStitchEngine` в OpenMVS CPU PatchMatch runner; аргументный builder проверяет диапазон 0..1 и формирует `--resolution-level`. Default Level 0 сохраняет старое качество.
+- Regression tests обновлены на Level 0 default, opt-in Level 1, invalid Level 2 rejection и отсутствие CUDA.
+- Windows CI workflow получил runtime gate: pinned OpenMVS 2.4.0 CPU binary должен выводить `--resolution-level` в `DensifyPointCloud --help`; при отсутствии параметра CI падает. Feature branch добавлена в Windows workflow branch filters (в main — только изменение CI trigger list).
+- Изменения пока **СДЕЛАНО В КОДЕ**, но не **СОБРАНО/ПРОВЕРЕНО**: требуется дождаться GitHub Windows CI. Скорость 3–4x не подтверждена реальным benchmark; соответствие масштабу 1:500 требует QA на контрольном объекте.
+- Пользовательские очереди и `queue-state.json` не затрагивались.
