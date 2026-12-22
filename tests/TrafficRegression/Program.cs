@@ -80,7 +80,7 @@ try
             INSERT INTO traffic_analyses
             (analysis_id,object_id,status,model_name,model_version,configuration_json,source_duration_seconds,
              observed_vehicle_count,created_utc,completed_utc,is_published)
-            VALUES ('{reviewAnalysis}','{objectId}','COMPLETED','YOLOX-S','test','{{}}',1800,1,
+            VALUES ('{reviewAnalysis}','{objectId}','COMPLETED','YOLOX-S','test','null',1800,1,
                     '2026-12-22T00:00:00Z','2026-12-22T00:00:01Z',0);
             """);
         Seed($"""
