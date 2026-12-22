@@ -8656,3 +8656,14 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Added hover descriptions to all traffic-analysis actions: video/model selection, gate drawing/clearing, analysis, cancellation, manual review, and CSV/XLSX/ПОС-АД exports.
 - Added/filled hover descriptions across the cameral window's map, editing, photo/GoPro, satellite vectorization, block queue, export, and traffic-launch controls. Existing descriptions are preserved.
 - These are UI discoverability changes only; processing algorithms, defaults, source data, queue state, and export calculations are unchanged.
+
+
+## Обнаружение актуальных релизов и контрольных сборок — 22.12.2026
+
+- Исправлена логика выбора обновления: приложение больше не полагается на первый элемент GitHub API, порядок которого может меняться после редактирования релизов.
+- Стабильный канал просматривает опубликованные релизы (исключая draft и `control-*`), выбирает максимальную семантическую версию среди релизов с проверенным HTTPS ZIP asset. Сохраняется совместимость со старым именем `ExpertNormCAD_Update.zip`; предпочтителен стандартный лёгкий пакет `ExpertNormCAD-Standard-win-x64.zip`.
+- Тестовый канал просматривает все опубликованные prerelease `control-*`, принимает только релизы с безопасным asset `ExpertNormCAD-Standard-win-x64.zip` и выбирает максимальный номер build из названия релиза. Релиз без ZIP, без корректного номера или с недоверенным URL не может затмить более старую пригодную сборку.
+- Запрос GitHub Releases расширен до 100 записей. Стабильный и тестовый каналы по-прежнему независимы: контрольные сборки не подмешиваются в стабильные обновления, стартовое уведомление тестового канала не запускает установку.
+- Причина исправления подтверждена фактическим списком релизов: API возвращал контрольный build 2667 раньше опубликованного build 2757; прежний `GetLatestControlBuildAsync` немедленно возвращал первый ZIP и не проверял остальные релизы.
+- Для CI #2776 (run `51037070896`, commit `d16527d`) сборка и регрессионные проверки успешны, но шаги Publish/Package/Release были skipped; новый релиз должен появиться после отдельного запуска `workflow_dispatch` на актуальной вершине ветки.
+- Границы проверки: изменение относится к выбору опубликованного релиза и не затрагивает проекты, фотографии, базы HCE600, очереди, DTM или данные трафика.
