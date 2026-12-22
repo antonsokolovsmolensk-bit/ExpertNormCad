@@ -8894,3 +8894,14 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 **Порядок реализации и критерии приёмки:** сначала собрать базовые CPU-бенчмарки и профиль узких мест; затем внедрять Spatial + Frustum Matching с проверкой связности; отдельно прототипировать UMat/OpenCL с надёжным CPU fallback; после этого добавить resolution-level в UI и manifest. Для каждого этапа — регрессионные тесты, воспроизводимые замеры времени/памяти, контроль качества геопривязки E/N/H и проверка на реальных больших проектах. Все новые режимы должны быть opt-in до подтверждения точности и стабильности.
 
 Ограничения совместимости: не менять локальную систему координат МСК-25 Зона 1 и соглашение E/N/H; не выполнять неявное преобразование в WGS-84, перестановку осей или vertical datum transformation. Не затрагивать существующие пользовательские проекты, старые очереди `HCE600_Stitch_Current` и `HCE600_Stitch_Current/queue-state.json`.
+
+
+## Публикация стабильного v1.10.56 — 23.12.2026
+
+- Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/v1.10.56
+- Tag target: `7a9d0b9af0854fbb1561081f8df0bd65eabe17f1`; `draft=false`, `prerelease=false`; GitHub `/releases/latest` указывает на `v1.10.56`.
+- Workflow `51098110589` — `success`. Полный `ExpertNormCAD_Update.zip` опубликован (139,402,841 bytes), вместе с delta ZIP/JSON, file inventory и version.json.
+- CI #2837 / run `51096766902` для полного кодового коммита с YOLOX-S persistent storage завершился `success`. Последующий release commit менял только документацию и default release version, не исходники.
+- Полный набор трёх исправлений: persistent YOLOX-S в `%LocalAppData%\\ExpertNormCAD\\Models\\Traffic`, CSV/XLSX locale-safe coefficients, auto-confirm PassengerCar/Motorcycle.
+- `v1.10.55` не переписывался; он предшествует включению persistent model storage. Для штатного обновления использовать latest stable `v1.10.56`.
+
