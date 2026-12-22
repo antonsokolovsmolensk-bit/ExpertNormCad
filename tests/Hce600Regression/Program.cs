@@ -69,6 +69,7 @@ try
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600PooledFrameIntake(root);
     TestHce600Pooled26TaskIntake(root);
+    TestHce600PooledResumeInspection(root);
     TestHce600PooledExecutionLegacyGuard(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
@@ -424,6 +425,47 @@ static void TestHce600Pooled26TaskIntake(string root)
         "No pooled main block may retain a primary tail below 80 frames or exceed the 550-frame expanded cap.");
     Require(intake.Plan.Blocks.All(b => !b.IsBridge || b.Context.Count >= 80),
         "No small BRIDGE block may be created for a 26-ImageTask object.");
+}
+
+static void TestHce600PooledResumeInspection(string root)
+{
+    string output = Path.Combine(root, "pooled-readonly-inspection");
+    string source = Path.Combine(root, "pooled-readonly-source");
+    Directory.CreateDirectory(source);
+    var frames = new List<Hce600PooledBlockPlanner.Frame>();
+    for (int i = 0; i < 12; i++)
+    {
+        string path = Path.Combine(source, "frame_" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg");
+        File.WriteAllBytes(path, new byte[] { (byte)i, 7, 9 });
+        frames.Add(new Hce600PooledBlockPlanner.Frame("InspectTask", "frames/frame_" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg",
+            path, "BASE-INSPECT", "SHIFT-INSPECT", 4700000 + i * .1, 400000 + i * .1, 100, 5));
+    }
+    var plan = Hce600PooledBlockPlanner.Build(frames);
+    Hce600PooledManifestStore.SaveNew(output, plan, frames);
+    string key = plan.Blocks.Single().Key;
+    string blockId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16];
+    string workspace = Path.Combine(output, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
+    Directory.CreateDirectory(Path.Combine(workspace, "openmvs"));
+    Directory.CreateDirectory(Path.Combine(workspace, "sparse", "0"));
+    File.WriteAllText(Path.Combine(workspace, "database.db"), "SQLite placeholder");
+    File.WriteAllBytes(Path.Combine(workspace, "sparse", "0", "images.bin"), new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(Path.Combine(workspace, "sparse", "0", "cameras.bin"), new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(Path.Combine(workspace, "sparse", "0", "points3D.bin"), new byte[] { 1, 2, 3 });
+    File.WriteAllText(Path.Combine(workspace, "openmvs", "scene.mvs"), "OpenMVS scene placeholder");
+    File.WriteAllBytes(Path.Combine(workspace, "openmvs", "scene_dense.ply"), new byte[256]);
+
+    string manifestPath = Hce600PooledManifestStore.GetPath(output);
+    string before = File.ReadAllText(manifestPath);
+    var inspection = Hce600PooledResumeInspection.Inspect(output);
+    string after = File.ReadAllText(manifestPath);
+    Require(inspection.Queue.Blocks.Count == 1 && inspection.ColmapReady == 1 &&
+        inspection.OpenMvsReady == 1 && inspection.DenseReady == 1 && inspection.GeoreferenceReady == 0,
+        "Pooled read-only inspection must report COLMAP, OpenMVS scene and dense PLY stage readiness independently.");
+    Require(inspection.Queue.Blocks[0].Key == key &&
+        inspection.Queue.Blocks[0].ResumeGuardReason.Contains("DENSE ГОТОВ", StringComparison.Ordinal),
+        "Pooled inspection must expose block identity and a georeference-only recovery status.");
+    Require(string.Equals(before, after, StringComparison.Ordinal),
+        "Pooled read-only inspection must not mutate pooled-queue-state.v2.json.");
 }
 
 static void TestHce600PooledExecutionLegacyGuard(string root)
