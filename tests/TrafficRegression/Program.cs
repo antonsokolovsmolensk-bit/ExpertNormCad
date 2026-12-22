@@ -5,6 +5,9 @@ using System.Text.Json;
 using ExpertNormCAD.Core;
 using ExpertNormCAD.Engines;
 using Microsoft.Data.Sqlite;
+using OpenCvSharp;
+using System.Threading;
+using System.Threading.Tasks;
 
 static void Require(bool condition, string message)
 {
@@ -83,6 +86,56 @@ try
     try { TrafficAnalysisStore.GetDatabasePath(objectRoot, "../HCE600_Stitch_Current"); }
     catch (ArgumentException) { rejectedTraversal = true; }
     Require(rejectedTraversal, "Traffic database path accepted an unsafe ObjectId.");
+
+    // Exercise the bounded streaming decoder with a synthetic local video.
+    string sampleVideo = Path.Combine(root, "traffic-stream-test.avi");
+    using (var writer = new VideoWriter())
+    {
+        Require(writer.Open(sampleVideo, FourCC.MJPG, 10.0, new Size(64, 48)),
+            "OpenCV could not create the synthetic Traffic decoder test video.");
+        for (int i = 0; i < 12; i++)
+        {
+            using var image = new Mat(48, 64, MatType.CV_8UC3, new Scalar(i * 10, 30, 60));
+            writer.Write(image);
+        }
+    }
+
+    long previousFrame = -1;
+    var streamResult = await TrafficVideoStreamProcessor.ProcessAsync(
+        sampleVideo,
+        async (frame, token) =>
+        {
+            Require(frame.FrameIndex == previousFrame + 1, "Traffic decoder emitted frames out of source order.");
+            Require(frame.Width == 64 && frame.Height == 48, "Traffic decoder returned unexpected frame dimensions.");
+            previousFrame = frame.FrameIndex;
+            await Task.Delay(2, token);
+        },
+        bufferCapacity: 2);
+    Require(streamResult.ProcessedFrameCount == 12 && streamResult.DecodedFrameCount == 12,
+        "Traffic decoder did not deliver all frames from the synthetic video.");
+    Require(streamResult.BufferCapacity == 2, "Traffic decoder did not retain the requested bounded buffer size.");
+
+    using (var cancel = new CancellationTokenSource())
+    {
+        bool cancellationObserved = false;
+        try
+        {
+            await TrafficVideoStreamProcessor.ProcessAsync(
+                sampleVideo,
+                (frame, token) =>
+                {
+                    if (frame.FrameIndex >= 1) cancel.Cancel();
+                    return ValueTask.CompletedTask;
+                },
+                bufferCapacity: 1,
+                cancellationToken: cancel.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            cancellationObserved = true;
+        }
+        Require(cancellationObserved, "Traffic decoder did not propagate cancellation.");
+    }
 
     Console.WriteLine("Traffic object identity and isolated SQLite migration regression: PASS");
 }
