@@ -22,6 +22,7 @@ Default acceptance requires at least five independent Check points with valid bi
 
 - User-selected final HCE600_DTM.asc (ESRI ASCII Grid).
 - Separate *_GROUND_CANDIDATE.asc and *_GROUND_SURFACE_ESTIMATE.asc intermediates.
-- HCE600_DTM.asc.json and HCE600_DTM.asc.qa.json with source PLY hash, SOR/PMF settings, polygon coordinates, counts, independent VRMS/bias and structural raster QA.
+- HCE600_DTM.asc.json and HCE600_DTM.asc.qa.json with source PLY hash, SOR/PMF settings, polygon coordinates, counts and independent VRMS/bias.
+- HCE600_DTM.asc.raster-structural.qa.json with the complete independent structural raster audit; it is kept separate from the independent vertical-accuracy report.
 
 The first release is intentionally conservative and uses an editable coordinate-text polygon editor. A graphical polygon digitizer and richer classification review can be added later without changing the source-data safety contract.
