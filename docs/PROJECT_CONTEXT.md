@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 24
+Версия документа: 25
 Последнее обновление: 23.12.2026
 Рабочая ветка: `main`
 
@@ -8795,3 +8795,13 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - `TrafficTrackSummary.AxleCount` сразу инициализируется значением 2 для `PassengerCar` и `Motorcycle`, а не ожидает пересечения контрольного створа. Это согласует track summary/SQLite с classifier и статусом `CONFIRMED` даже для track, который ещё не пересёк gate.
 - В workflow-dispatch для стабильной публикации default release version обновлён на `1.10.54`; автоматический выпуск также запускается из commit message `release:1.10.54`.
 - CI #2830 / run `51093072029` на main commit `b564306d2c9f249a447e1e87fa3d50c5c875be81` завершился `success`: Windows build, raster preservation, HCE600 filter/georeference и Traffic identity/SQLite regression — все successful.
+
+
+## Приёмка Traffic hotfix перед стабильным v1.10.54 — 23.12.2026
+
+- Main HEAD `bc8b9e27f55527e8e19269d4167cfa89482c9aad` прошёл CI #2831 / run `51093828528` со статусом `success`.
+- Успешны OpenMVS CPU runtime smoke test, COLMAP 4.1.1 CPU runtime smoke test, Restore/Build ExpertNormCAD, raster guide preservation regression, HCE600 filter/georeference regression и Traffic identity/SQLite regression. Пакетные контрольные prerelease-шаги пропущены штатно, так как коммит не был `[package]`.
+- CSV/ПОС-АД использует `;` и `ru-RU` decimal comma; XLSX коэффициенты 2.5/3.5 записываются numeric double с форматом `0.###`, а TrafficRegression проверяет round-trip сохранённой книги.
+- PassengerCar/Motorcycle сразу получают 2 оси и `CONFIRMED`; статус `NEEDS_REVIEW` ограничен грузовыми категориями и автобусами при неуверенной категории/осности. Track summary также инициализирует два axle count до пересечения створа.
+- Стабильный `v1.10.53` остаётся историческим выпуском без этих исправлений. Следующий стабильный пакет `v1.10.54` выпускается из `main`, `draft=false`, `prerelease=false`, `make_latest=true`, asset `ExpertNormCAD_Update.zip`.
+- Release-trigger commit создаётся только после зелёного CI на кодовом HEAD; после публикации необходимо проверить tag target, release flags, полный asset set, SHA-256 и version.json.
