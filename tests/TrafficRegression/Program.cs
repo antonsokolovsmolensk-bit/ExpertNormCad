@@ -264,11 +264,12 @@ try
     Require(yoloDetections.Count == 2, "YOLOX class-aware NMS did not suppress the duplicate car box.");
     Require(yoloDetections[0].Label == "car" && Math.Abs(yoloDetections[0].Confidence - .72) < 1e-5,
         "YOLOX objectness × class confidence golden value changed.");
-    Require(Math.Abs(yoloDetections[0].Box.Left - 40) < 1e-6 &&
-        Math.Abs(yoloDetections[0].Box.Top - 40) < 1e-6 &&
-        Math.Abs(yoloDetections[0].Box.Right - 60) < 1e-6 &&
-        Math.Abs(yoloDetections[0].Box.Bottom - 50) < 1e-6,
-        "YOLOX inverse letterbox coordinate mapping golden value changed.");
+    var mappedBox = yoloDetections[0].Box;
+    Require(Math.Abs(mappedBox.Left - 40) < 1e-6 &&
+        Math.Abs(mappedBox.Top - 40) < 1e-6 &&
+        Math.Abs(mappedBox.Right - 60) < 1e-6 &&
+        Math.Abs(mappedBox.Bottom - 50) < 1e-6,
+        $"YOLOX inverse letterbox coordinate mapping golden value changed. Actual=({mappedBox.Left:R},{mappedBox.Top:R},{mappedBox.Right:R},{mappedBox.Bottom:R}); label={yoloDetections[0].Label}; confidence={yoloDetections[0].Confidence:R}; count={yoloDetections.Count}.");
 
 
     // Raw YOLOX head decoding: one stride-8 cell, exp(width/height) and grid offset.
