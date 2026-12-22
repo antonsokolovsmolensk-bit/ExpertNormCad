@@ -91,6 +91,31 @@ static void TestHce600PooledPlanner(string root)
         frames.Add(new Hce600PooledBlockPlanner.Frame(task,"frames/"+(i%490).ToString("D4",CultureInfo.InvariantCulture)+"/0001.jpg",full,"BASE-A","SHIFT-A",1000+(i%490)*.05,2000+(i%490)*.03,10,5));
     }
     var plan=Hce600PooledBlockPlanner.Build(frames);
+    // Smooth turns and a gradual stair-step descent must remain one trajectory.
+    var trajectoryFrames=new List<Hce600PooledBlockPlanner.Frame>();
+    for(int i=0;i<500;i++)
+    {
+        string full=Path.Combine(dir,"trajectory_"+i.ToString("D4",CultureInfo.InvariantCulture)+".jpg");
+        File.WriteAllBytes(full,new byte[]{(byte)(i%251)});
+        trajectoryFrames.Add(new Hce600PooledBlockPlanner.Frame("Trajectory","frames/"+i.ToString("D4",CultureInfo.InvariantCulture)+".jpg",
+            full,"BASE-T","SHIFT-T",3000+i*.10,4000+i*.05,10+i*.02,(i*.55)%360));
+    }
+    // A second pass at the same plan position, more than 3 m higher, is a distinct level.
+    for(int i=0;i<40;i++)
+    {
+        string full=Path.Combine(dir,"trajectory_upper_"+i.ToString("D4",CultureInfo.InvariantCulture)+".jpg");
+        File.WriteAllBytes(full,new byte[]{(byte)(i%251)});
+        trajectoryFrames.Add(new Hce600PooledBlockPlanner.Frame("Trajectory","upper/"+i.ToString("D4",CultureInfo.InvariantCulture)+".jpg",
+            full,"BASE-T","SHIFT-T",3000+i*.10,4000+i*.05,25+i*.01,(i*.55)%360));
+    }
+    var trajectoryPlan=Hce600PooledBlockPlanner.Build(trajectoryFrames);
+    var trajectoryBlocks=trajectoryPlan.Blocks.Where(b=>!b.IsBridge).ToArray();
+    Require(trajectoryPlan.PrimaryOwners.Count==540 && trajectoryBlocks.Length==2 &&
+            trajectoryBlocks.Any(b=>b.Primary.Count==500) && trajectoryBlocks.Any(b=>b.Primary.Count==40),
+        "Pooled planning must preserve smooth yaw/stair-step trajectories, merge a <150-frame tail within the 500-frame cap, and split only a vertically separated E/N overlap.");
+    Require(trajectoryPlan.Blocks.Any(b=>b.IsBridge && b.Primary.Count==0 && b.Context.Count>0),
+        "Overlapping vertical levels may be connected only by a context-only bridge block.");
+
     Require(plan.PrimaryOwners.Count==980,"Every located source frame must have exactly one primary owner.");
     Require(plan.PrimaryOwners.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==980,"Namespaced keys must distinguish duplicate basenames.");
     Require(plan.Blocks.Where(b=>!b.IsBridge).All(b=>b.Primary.Count+b.Context.Count<=500),"Pooled block including context must not exceed 500 total frames.");
