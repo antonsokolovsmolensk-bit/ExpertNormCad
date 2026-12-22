@@ -48,6 +48,7 @@ public static class Hce600GroundPointDiscovery
                 try
                 {
                     var dxf = Hce600DxfGroundPointReader.Read(path,
+                        includedLayers: settings.DxfIncludedLayers,
                         excludedLayers: settings.DxfExcludedLayers,
                         nearbyTextRadius: settings.DxfNearbyTextRadius);
                     int acceptedGround = 0, acceptedCheck = 0;
@@ -311,6 +312,8 @@ public sealed class GroundPointDiscoverySettings
     public double MaximumVrmsMetersExclusive { get; set; } = 0.10;
     public double DxfNearbyTextRadius { get; set; } = 0.25;
     public HashSet<string> DxfExcludedLayers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Optional DXF allow-list selected by the user; null/empty keeps all non-service layers.</summary>
+    public HashSet<string>? DxfIncludedLayers { get; set; }
 
     public void Validate()
     {
