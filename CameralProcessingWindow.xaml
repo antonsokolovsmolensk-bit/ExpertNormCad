@@ -234,7 +234,7 @@
                             <Button x:Name="BtnConvert360Tool" Content="🌐 Insta360 → GoPro" Click="BtnConvert360Tool_Click" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2" ToolTip="Преобразовать материалы Insta360 в формат GoPro."/>
                             <Button x:Name="BtnGroundReconstruct" Content="▶ Считать GoPro" Click="BtnGroundReconstruct_Click" Background="#0E7490" Foreground="White" Padding="9,4" Margin="0,0,5,2" ToolTip="Запустить реконструкцию по наземной съёмке GoPro."/>
                             <Button x:Name="BtnMediaMoveDropdown" Content="🧭 Треки и перенос ▾" Click="BtnMediaMoveDropdown_Click" Background="#6D28D9" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,6,2" ToolTip="Выполнить действие «🧭 Треки и перенос ▾» в камеральном модуле.">
-                                <Button.ContextMenu ToolTip="Выполнить действие «» в камеральном модуле.">
+                                <Button.ContextMenu>
                                     <ContextMenu x:Name="CtxMediaMoveMenu">
                                         <MenuItem Header="🧲 Двигать одну точку съёмки" Click="BtnCamMovePoint_Click" ToolTip="Выполнить команду камеральной обработки: 🧲 Двигать одну точку съёмки."/>
                                         <MenuItem Header="🧲 Сдвинуть весь трек выезда" Click="BtnCamMoveBatch_Click" ToolTip="Выполнить команду камеральной обработки: 🧲 Сдвинуть весь трек выезда."/>
