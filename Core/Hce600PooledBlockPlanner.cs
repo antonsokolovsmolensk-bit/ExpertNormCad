@@ -90,6 +90,33 @@ public static class Hce600PooledBlockPlanner
             }
             if(segment.Count>0) segments.Add(segment);
 
+            // A short height-transition segment is not a standalone reconstruction.
+            // Fold it into an adjacent trajectory before windowing so that it becomes
+            // primary input of a robust neighbouring block, rather than a tiny BRIDGE.
+            for (int i = 0; i < segments.Count;)
+            {
+                if (segments[i].Count >= 80 || segments.Count == 1) { i++; continue; }
+                int target = i > 0 ? i - 1 : i + 1;
+                if (target < 0 || target >= segments.Count ||
+                    segments[target].Count + segments[i].Count > 550)
+                {
+                    warnings.Add($"Short transition segment ({segments[i].Count} frames) could not be folded within the 550-frame block cap.");
+                    i++;
+                    continue;
+                }
+                if (target < i)
+                {
+                    segments[target].AddRange(segments[i]);
+                    segments.RemoveAt(i);
+                    i = Math.Max(0, target);
+                }
+                else
+                {
+                    segments[target].InsertRange(0, segments[i]);
+                    segments.RemoveAt(i);
+                }
+            }
+
             int overlap=(int)Math.Round(o.TargetBlockSize*o.OverlapFraction);
             int primaryStep=o.TargetBlockSize-overlap;
             for(int segmentIndex=0;segmentIndex<segments.Count;segmentIndex++)
