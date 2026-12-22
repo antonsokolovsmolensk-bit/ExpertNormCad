@@ -91,7 +91,7 @@ public partial class PlyPointCloudViewerWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "Выберите таблицу наземных и контрольных пикетов HCE600",
-            Filter = "Таблицы пикетов (*.csv;*.txt;*.tsv)|*.csv;*.txt;*.tsv|Все файлы (*.*)|*.*",
+            Filter = "Пикеты HCE600 (*.dxf;*.csv;*.txt;*.tsv)|*.dxf;*.csv;*.txt;*.tsv|DXF (*.dxf)|*.dxf|Таблицы (*.csv;*.txt;*.tsv)|*.csv;*.txt;*.tsv|Все файлы (*.*)|*.*",
             CheckFileExists = true
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -104,7 +104,7 @@ public partial class PlyPointCloudViewerWindow : Window
             TxtViewerStatus.Text = $"Ground: {_groundPoints.Count}; Check: {_checkPoints.Count}";
             TxtCloudInfo.Text =
                 $"Пикеты: {Path.GetFileName(dialog.FileName)}. Ground: {_groundPoints.Count}; независимые Check: {_checkPoints.Count}." + Environment.NewLine +
-                "Наложение отключено до подтверждения совместимости E/N/H с координатами PLY. Ground-точки проходят строгий HRMS/VRMS фильтр; Check-точки сохранены отдельно без отбраковки по заявленной точности, чтобы не смещать независимую проверку." + Environment.NewLine +
+                "Наложение отключено до подтверждения совместимости E/N/H с координатами PLY. CSV/TXT Ground-точки проходят строгий HRMS/VRMS фильтр; DXF-точки без явных HRMS/VRMS помечены как без подтверждённых метрик точности и не получают вымышленные значения. Check-точки сохранены отдельно." + Environment.NewLine +
                 "Высота H отображается без повторного вычитания высоты вехи. CRS и вертикальный датум автоматически не преобразуются.";
             CloudCanvas.InvalidateVisual();
         }
