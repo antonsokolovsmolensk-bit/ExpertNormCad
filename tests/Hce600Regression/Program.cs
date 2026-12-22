@@ -117,7 +117,7 @@ static void TestHce600PooledPlanner(string root)
         Hce600PooledManifestStore.ComputeBlockFingerprint(plan.Blocks[0], frameMap),
         "Pooled manifest fingerprint must include exact source image bytes and local coordinate context.");
     string changedFrameKey = plan.Blocks[0].Primary.First();
-    File.AppendAllBytes(frameMap[changedFrameKey].FullPath, new byte[] { 9 });
+    File.WriteAllBytes(frameMap[changedFrameKey].FullPath, File.ReadAllBytes(frameMap[changedFrameKey].FullPath).Concat(new byte[] { 9 }).ToArray());
     Require(snapshot.States[plan.Blocks[0].Key].Fingerprint !=
         Hce600PooledManifestStore.ComputeBlockFingerprint(plan.Blocks[0], frameMap),
         "A changed source image must invalidate the pooled block resume fingerprint.");
