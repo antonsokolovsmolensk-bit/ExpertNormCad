@@ -69,20 +69,23 @@ public sealed class TrafficGateCrossingDetector
         double dx = x - previous.X;
         double dy = y - previous.Y;
         double speed = elapsed > 0 ? Math.Sqrt(dx * dx + dy * dy) / elapsed : 0;
-        bool intersects = gate.SegmentIntersects(previous.X, previous.Y, x, y);
+        bool intersects = gate.TryGetSegmentIntersectionParameter(previous.X, previous.Y, x, y, out double fraction);
         _states[key] = new TrackGateState(x, y, timestampSeconds, side);
 
         if (!intersects || elapsed <= 0 || speed < _minimumSpeedPixelsPerSecond || _counted.Contains(key))
             return null;
 
         _counted.Add(key);
+        double crossingX = previous.X + (x - previous.X) * fraction;
+        double crossingY = previous.Y + (y - previous.Y) * fraction;
+        double crossingTime = previous.TimestampSeconds + elapsed * fraction;
         return new TrafficGateCrossingEvent(
             gateId,
             track.TrackId,
             previous.Side < side ? TrafficCrossingDirection.Forward : TrafficCrossingDirection.Reverse,
-            timestampSeconds,
-            x,
-            y,
+            crossingTime,
+            crossingX,
+            crossingY,
             speed,
             track.ClassId,
             track.Label,
@@ -112,8 +115,13 @@ public readonly record struct TrafficGate(double X1, double Y1, double X2, doubl
         return (dx * (y - Y1) - dy * (x - X1)) / Math.Sqrt(dx * dx + dy * dy);
     }
 
-    public bool SegmentIntersects(double ax, double ay, double bx, double by)
+    public bool SegmentIntersects(double ax, double ay, double bx, double by) =>
+        TryGetSegmentIntersectionParameter(ax, ay, bx, by, out _);
+
+    public bool TryGetSegmentIntersectionParameter(
+        double ax, double ay, double bx, double by, out double trajectoryFraction)
     {
+        trajectoryFraction = 0;
         double rx = bx - ax, ry = by - ay;
         double sx = X2 - X1, sy = Y2 - Y1;
         double denominator = Cross(rx, ry, sx, sy);
@@ -121,7 +129,9 @@ public readonly record struct TrafficGate(double X1, double Y1, double X2, doubl
         double qpx = X1 - ax, qpy = Y1 - ay;
         double t = Cross(qpx, qpy, sx, sy) / denominator;
         double u = Cross(qpx, qpy, rx, ry) / denominator;
-        return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+        bool intersects = t >= 0 && t <= 1 && u >= 0 && u <= 1;
+        if (intersects) trajectoryFraction = t;
+        return intersects;
     }
 
     private static double Cross(double ax, double ay, double bx, double by) => ax * by - ay * bx;
