@@ -2413,7 +2413,7 @@ static void TestHce600Orthophoto(string root)
         "Top-down textured mesh orthophoto was not generated.");
     Require(File.ReadAllText(result.MetadataPath).Contains("Local E/N only"),
         "Orthophoto metadata must preserve the unassigned local coordinate reference.");
-    Require(File.Exists(result.TabPath) && File.ReadAllText(result.TabPath).Contains("CoordSys NonEarth Units \"m\""),
+    Require(File.Exists(result.TabPath) && File.ReadAllText(result.TabPath).Contains("CoordSys NonEarth Units \"m\"") && File.ReadAllText(result.TabPath).Contains("MSK-25 Zone 1"),
         "Textured-mesh orthophoto must also create a MapInfo TAB with NonEarth metre coordinates.");
 }
 
@@ -2451,7 +2451,7 @@ static void TestHce600PointCloudOrthophotoAndTab(string root)
             Math.Abs(double.Parse(world[5], CultureInfo.InvariantCulture) - 0.05) < 1e-9,
         "TFW must preserve the source E/N grid and pixel-centre convention.");
     string tab = File.ReadAllText(result.TabPath);
-    Require(tab.Contains("CoordSys NonEarth Units \"m\"") &&
+    Require(tab.Contains("CoordSys NonEarth Units \"m\"") && tab.Contains("MSK-25 Zone 1") &&
             tab.Contains("Label \"Top Left\"") && tab.Contains("Label \"Bottom Right\"") &&
             tab.Contains("pointcloud-orthophoto.tif"),
         "MapInfo TAB must reference the TIFF and contain four corner tie points in NonEarth metres.");
