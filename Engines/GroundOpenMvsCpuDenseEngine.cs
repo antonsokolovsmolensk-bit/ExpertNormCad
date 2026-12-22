@@ -43,7 +43,8 @@ namespace ExpertNormCAD.Engines
             DenseAlgorithm algorithm = DenseAlgorithm.CpuPatchMatch,
             Action<string>? onProgress = null,
             CancellationToken cancellationToken = default,
-            string diagnosticContext = "standalone")
+            string diagnosticContext = "standalone",
+            int resolutionLevel = 0)
         {
             string scenePath = Path.Combine(outputDirectory, "scene.mvs");
             string denseMvsPath = Path.Combine(outputDirectory, "scene_dense.mvs");
@@ -120,7 +121,7 @@ namespace ExpertNormCAD.Engines
                 int cpuThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
                 SessionBlackBoxLogger.Log("GoPro",
                     $"OpenMVS CPU: ограничение плотной реконструкции до {cpuThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
-                var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm);
+                var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm, resolutionLevel);
 
                 var densify = RunStage(
                     densifyExe,
@@ -172,16 +173,21 @@ namespace ExpertNormCAD.Engines
         /// CPU builds (including the project's v2.4.0 runtime) reject that option.
         /// </summary>
         public static IReadOnlyList<string> BuildCpuDensifyArguments(
-            string scenePath, int cpuThreads, DenseAlgorithm algorithm = DenseAlgorithm.CpuPatchMatch)
+            string scenePath, int cpuThreads, DenseAlgorithm algorithm = DenseAlgorithm.CpuPatchMatch,
+            int resolutionLevel = 0)
         {
             if (string.IsNullOrWhiteSpace(scenePath))
                 throw new ArgumentException("Scene path must be non-empty.", nameof(scenePath));
             if (cpuThreads < 1 || cpuThreads > 2)
                 throw new ArgumentOutOfRangeException(nameof(cpuThreads), "HCE600 CPU densification is limited to 1-2 threads.");
+            if (resolutionLevel is < 0 or > 1)
+                throw new ArgumentOutOfRangeException(nameof(resolutionLevel), "HCE600 supports only the verified UI choices Level 0 and Level 1.");
             var args = new List<string>
             {
                 scenePath, "--max-threads",
-                cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "--resolution-level",
+                resolutionLevel.ToString(System.Globalization.CultureInfo.InvariantCulture)
             };
             if (algorithm == DenseAlgorithm.CpuSemiGlobalMatching)
             {
