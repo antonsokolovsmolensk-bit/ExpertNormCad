@@ -16,7 +16,7 @@ The operator must confirm that the point table and PLY use the same horizontal C
 
 ## Acceptance
 
-Default acceptance requires at least five independent Check points with valid bilinear samples and strict VRMS < 0.10 m. The report uses VRMS = sqrt(mean((DTM_H - Check_H)^2)); signed mean residual is reported separately. Fewer points, excluded zones and NoData coverage cannot produce a PASS. A PASS does not replace visual review and does not prove that the classification is physically correct.
+Default acceptance requires at least five independent Check points with valid bilinear samples and strict VRMS < 0.10 m. The report uses VRMS = sqrt(mean((DTM_H - Check_H)^2)); signed mean residual is reported separately. A per-PointID table records measured H, interpolated DTM H, signed residual, reported HRMS/VRMS, and whether the point was used, excluded by a polygon or outside DTM coverage. Fewer points, excluded zones and NoData coverage cannot produce a PASS. A PASS does not replace visual review and does not prove that the classification is physically correct.
 
 ## Outputs
 
