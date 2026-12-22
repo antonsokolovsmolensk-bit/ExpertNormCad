@@ -1,4 +1,5 @@
 using System;
+using ClosedXML.Excel;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -385,11 +386,23 @@ try
     Require(uncertainAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && uncertainAxles.AxleCount is null &&
         uncertainAxles.ReviewReason == "WHEELS_OCCLUDED",
         "Occluded wheels must produce NEEDS_REVIEW and must not persist a guessed axle count.");
-    var lowConfidenceAxles = TrafficVehicleClassifier.Classify(
+    var lowConfidencePassenger = TrafficVehicleClassifier.Classify(
         TrafficVehicleCategory.PassengerCar, .42,
         new TrafficAxleEvidence(2, .99, WheelsOccluded: false, VehicleFullyVisible: true));
-    Require(lowConfidenceAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && lowConfidenceAxles.AxleCount == 2,
-        "Low category confidence must produce NEEDS_REVIEW.");
+    var lowConfidenceMotorcycle = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.Motorcycle, .20,
+        new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
+    Require(lowConfidencePassenger.AxleStatus == TrafficAxleReviewStatus.Confirmed &&
+            lowConfidencePassenger.AxleCount == 2 && lowConfidencePassenger.ReviewReason.Length == 0 &&
+            lowConfidenceMotorcycle.AxleStatus == TrafficAxleReviewStatus.Confirmed &&
+            lowConfidenceMotorcycle.AxleCount == 2 && lowConfidenceMotorcycle.ReviewReason.Length == 0,
+        "Passenger cars and motorcycles must always be automatically confirmed with two axles.");
+
+    var uncertainBus = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.Bus, .95,
+        new TrafficAxleEvidence(2, .30, WheelsOccluded: true, VehicleFullyVisible: true));
+    Require(uncertainBus.AxleStatus == TrafficAxleReviewStatus.NeedsReview && uncertainBus.AxleCount is null,
+        "A bus with uncertain axle evidence must remain NEEDS_REVIEW.");
     var confirmedAxles = TrafficVehicleClassifier.Classify(
         TrafficVehicleCategory.FivePlusAxleRoadTrain, .97,
         new TrafficAxleEvidence(6, .96, WheelsOccluded: false, VehicleFullyVisible: true));
@@ -436,6 +449,29 @@ try
         Require(wheelEstimate.CandidateArcs >= 2 && wheelEstimate.EstimatedAxleCount >= 2 &&
                 wheelEstimate.Confidence >= 0.75 && !wheelEstimate.WheelsOccluded,
             "Synthetic lower-bbox wheel arches were not detected with sufficient confidence.");
+    }
+
+    Require(TrafficExportFormatting.FormatCsvNumber(2.5) == "2,5" &&
+            TrafficExportFormatting.FormatCsvNumber(3.5) == "3,5",
+        "Russian CSV decimal formatting must use comma decimals for 2.5 and 3.5.");
+
+    using (var workbookStream = new MemoryStream())
+    {
+        using (var workbook = new XLWorkbook())
+        {
+            var sheet = workbook.Worksheets.Add("Коэффициенты");
+            TrafficExportFormatting.SetXlsxNumber(sheet.Cell(1, 1), 2.5);
+            TrafficExportFormatting.SetXlsxNumber(sheet.Cell(1, 2), 3.5);
+            workbook.SaveAs(workbookStream);
+        }
+        workbookStream.Position = 0;
+        using var reopened = new XLWorkbook(workbookStream);
+        var coefficients = reopened.Worksheet("Коэффициенты");
+        Require(coefficients.Cell(1, 1).DataType == XLDataType.Number &&
+                coefficients.Cell(1, 2).DataType == XLDataType.Number &&
+                Math.Abs(coefficients.Cell(1, 1).GetDouble() - 2.5) < 1e-9 &&
+                Math.Abs(coefficients.Cell(1, 2).GetDouble() - 3.5) < 1e-9,
+            "XLSX coefficients must round-trip as numeric double cells, not date/text cells.");
     }
 
     Console.WriteLine("Traffic axle defaults, wheel-arch heuristic, coefficients, SGSI and core pipeline regression: PASS");

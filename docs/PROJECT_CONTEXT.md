@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 22
+Версия документа: 23
 Последнее обновление: 23.12.2026
 Рабочая ветка: `main`
 
@@ -8770,3 +8770,12 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - В `.github/workflows/publish-update.yml` включён стабильный выпуск с `main` по commit message `release:X.Y.Z`; workflow явно задаёт `prerelease: false`, `make_latest: true`, создаёт тег `vX.Y.Z` и прикладывает полный `ExpertNormCAD_Update.zip`, `version.json`, delta и file inventory. Версия `v1.10.53` выбрана как следующая после стабильной `v1.10.52`. Следующий commit с сообщением `release:1.10.53` запустит stable publishing workflow; до завершения и проверки этого workflow релиз не считать опубликованным.
 - Совместимость с установленным updater v1.10.52 проверена по тегу `v1.10.52`: он обращается к GitHub Releases/latest и ожидает `ExpertNormCAD_Update.zip`; значит, стабильный релиз v1.10.53 с этим asset и `make_latest=true` предназначен для штатной синей кнопки. Новая версия AppUpdaterEngine также поддерживает этот legacy full-package asset.
 - Проверена последняя доступная диагностика HCE600: приватный репозиторий `ExpertNormCAD-Diagnostics`, upload `uploads/20261222_091908_94997e1c`, media manifest создан `2026-12-21T23:19:16Z`. Прочитаны mirrored `densify-point-cloud.log` (270850 bytes, SHA-256 `a8133b819b0e89ee415bd624c694b1859356c8cce427144ffafe8b8b3b768317`, ExitCode=0, DurationMs=2594017, peak working set ≈2159.2 MB) и `interface-colmap.log` (1984 bytes, SHA-256 `e989906a80a1acc647155bf13641e835d87957f50163395a8a0efd75e785fc0a`, ExitCode=0, DurationMs=1430). ZIP пакета не извлекался: GitHub text connector не отдаёт бинарные ZIP; это не трактовалось как отсутствие диагностики. Ранее документированные ограничения Mapper/SfM и требование реальной приёмки на объекте остаются действующими.
+
+
+## Исправления экспорта таблицы трафика перед стабильным обновлением — 23.12.2026
+
+- В CSV/ПОС-АД числовые показатели и Кпр форматируются по `ru-RU`: десятичная запятая (например, `2,5`, `3,5`), разделитель столбцов остаётся `; `. Это предотвращает распознавание значений с точкой как календарных дат русским Excel/WPS Office.
+- В XLSX значения типа `double`/float/decimal записываются через явный numeric writer ClosedXML с числовым форматом `0.###`; они не передаются как текст и не должны интерпретироваться как даты. Добавлена round-trip регрессия после сохранения и повторного открытия XLSX.
+- Для `PassengerCar` и `Motorcycle` осность всегда равна двум, а статус автоматически `CONFIRMED`, независимо от видимости колёс и уверенности axle detector. Статус `NEEDS_REVIEW` ограничен грузовыми категориями/автобусами при низкой уверенности категории или ненадёжных данных об осности. UI default status согласован с classifier.
+- Traffic regression дополнена проверками CSV `2,5`/`3,5`, numeric XLSX double round-trip, passenger/motorcycle automatic confirmation и uncertain bus review.
+- Важное release bookkeeping: стабильный `v1.10.53` был опубликован из commit `43893cfc83d3be93c0f5363faf8aedc7c3c8529a` до включения этих двух исправлений. Не заявлять, что v1.10.53 содержит эти исправления. Для выпуска исправленного пакета использовать следующую версию `v1.10.54` из `main`, после зелёного CI и проверки всех assets. Старый релиз не переопределять задним числом.

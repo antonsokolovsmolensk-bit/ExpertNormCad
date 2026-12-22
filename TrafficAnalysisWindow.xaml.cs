@@ -706,7 +706,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     x.EquivalentPerHour, x.AxleDisplay, x.AverageDailyVehicles, x.AverageDailyEquivalent, x.EquivalentFactor,
                     x.NormativeAxleLoadKn, x.ReviewStatusDisplay };
                 for (int col = 0; col < values.Length; col++)
-                    summary.Cell(i + 2, col + 1).Value = XLCellValue.FromObject(values[col]);
+                    TrafficExportFormatting.SetXlsxValue(summary.Cell(i + 2, col + 1), values[col]);
             }
             summary.Columns().AdjustToContents();
 
@@ -726,7 +726,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 object[] values = { x.Direction, x.CategoryDisplay, x.VehiclesPerHour, x.EquivalentPerHour,
                     x.AverageDailyVehicles, x.AverageDailyEquivalent };
                 for (int col = 0; col < values.Length; col++)
-                    sgsi.Cell(i + 6, col + 1).Value = XLCellValue.FromObject(values[col]);
+                    TrafficExportFormatting.SetXlsxValue(sgsi.Cell(i + 6, col + 1), values[col]);
             }
             sgsi.Columns().AdjustToContents();
 
@@ -746,7 +746,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     TrafficReportingRules.GetEquivalentFactor(category), axleLoad,
                     TrafficReportingRules.GetReviewDisplayName(x.ReviewStatus) };
                 for (int col = 0; col < values.Length; col++)
-                    events.Cell(i + 2, col + 1).Value = XLCellValue.FromObject(values[col]);
+                    TrafficExportFormatting.SetXlsxValue(events.Cell(i + 2, col + 1), values[col]);
             }
             events.Columns().AdjustToContents();
             workbook.SaveAs(dialog.FileName);
@@ -760,7 +760,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     }
 
     private static string Q(string value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
-    private static string N(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string N(double value) => TrafficExportFormatting.FormatCsvNumber(value);
 
     private void CancelAnalysis_Click(object sender, RoutedEventArgs e) => _cancellation?.Cancel();
 
@@ -777,7 +777,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public string Label { get; } = label;
         public TrafficVehicleCategory Category { get; set; } = TrafficVehicleClassifier.MapCategory(label);
         public int? AxleCount { get; set; }
-        public string AxleStatus { get; set; } = "NEEDS_REVIEW";
+        public string AxleStatus { get; set; } = TrafficVehicleClassifier.MapCategory(label) is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle ? "CONFIRMED" : "NEEDS_REVIEW";
         public double FirstSeen { get; } = firstSeen;
         public double LastSeen { get; set; } = lastSeen;
         public double Confidence { get; set; } = confidence;
