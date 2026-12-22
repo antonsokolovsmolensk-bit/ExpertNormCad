@@ -89,3 +89,4 @@
 - [ ] PassengerCar/Motorcycle всегда имеют 2 оси и `CONFIRMED`; uncertain trucks/buses сохраняют `NEEDS_REVIEW`.
 - [ ] TrafficRegression проходит проверки locale formatting, XLSX numeric round-trip и статусов.
 - [ ] Поскольку `v1.10.53` уже опубликован без этих исправлений, выпускать исправленный пакет как следующий стабильный `v1.10.54` из `main`; не перезаписывать содержимое уже опубликованного тега.
+- [ ] До пересечения створа track summary для легкового автомобиля/мотоцикла уже содержит `AxleCount=2` и `CONFIRMED`, а запись Traffic SQLite не остаётся с null axle count.

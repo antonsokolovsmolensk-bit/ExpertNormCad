@@ -776,7 +776,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public string TrackId { get; } = trackId;
         public string Label { get; } = label;
         public TrafficVehicleCategory Category { get; set; } = TrafficVehicleClassifier.MapCategory(label);
-        public int? AxleCount { get; set; }
+        public int? AxleCount { get; set; } = TrafficVehicleClassifier.MapCategory(label) is
+            TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle ? 2 : null;
         public string AxleStatus { get; set; } = TrafficVehicleClassifier.MapCategory(label) is
             TrafficVehicleCategory.LightTruckOrMinibus or TrafficVehicleCategory.Bus or
             TrafficVehicleCategory.TwoAxleHeavyTruck or TrafficVehicleCategory.ThreeOrFourAxleTruck or

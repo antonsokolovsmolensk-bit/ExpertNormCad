@@ -8,7 +8,7 @@ on:
       release_version:
         description: "Версия релиза без префикса v"
         required: true
-        default: "1.10.53"
+        default: "1.10.54"
         type: string
 permissions:
   contents: write

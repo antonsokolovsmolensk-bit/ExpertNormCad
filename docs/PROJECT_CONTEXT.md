@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 23
+Версия документа: 24
 Последнее обновление: 23.12.2026
 Рабочая ветка: `main`
 
@@ -8788,3 +8788,10 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Дополнительная сверка интеграционной реализации: `TrafficExportFormatting.SetXlsxValue` явно обрабатывает double, float, decimal, int и long; тест сохраняет XLSX в MemoryStream, открывает заново и проверяет числовой тип и значения 2.5/3.5. Классификатор ограничивает `NEEDS_REVIEW` категориями, которым требуется анализ осности; PassengerCar/Motorcycle подтверждаются без зависимости от confidence.
 
 - Итоговая сверка актуальной integration HEAD `77e118936b00cb29a81224df18e9308117790ca7` (коммит `test: exercise XLSX numeric writer and align track review defaults`) завершена: её исходники `TrafficAnalysisWindow.xaml.cs`, `Core/TrafficExportFormatting.cs`, `Core/TrafficVehicleClassifier.cs` и round-trip `TrafficRegression` уже присутствуют в main; документация main содержит расширенную запись этого исправления. Ветка integration включена в историю main merge-коммитом.
+
+
+## Инициализация двух осей в Traffic track summary — 23.12.2026
+
+- `TrafficTrackSummary.AxleCount` сразу инициализируется значением 2 для `PassengerCar` и `Motorcycle`, а не ожидает пересечения контрольного створа. Это согласует track summary/SQLite с classifier и статусом `CONFIRMED` даже для track, который ещё не пересёк gate.
+- В workflow-dispatch для стабильной публикации default release version обновлён на `1.10.54`; автоматический выпуск также запускается из commit message `release:1.10.54`.
+- CI #2830 / run `51093072029` на main commit `b564306d2c9f249a447e1e87fa3d50c5c875be81` завершился `success`: Windows build, raster preservation, HCE600 filter/georeference и Traffic identity/SQLite regression — все successful.
