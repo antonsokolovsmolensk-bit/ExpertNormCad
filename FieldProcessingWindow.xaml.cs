@@ -699,6 +699,7 @@ namespace ExpertNormCAD
                 _resumeInspection = null;
                 _resumeQueue = null;
                 _resumeOutputRoot = null;
+                _resumeIsPooled = false;
                 LstResumeBlocks.ItemsSource = null;
                 TxtResumeStatus.Text = "Проверка остановлена: " + ex.Message;
                 BtnRunSelectedResumeBlocks.IsEnabled = false;
@@ -988,6 +989,22 @@ namespace ExpertNormCAD
             IReadOnlyList<Hce600SelectedBlockRunner.BatchItemResult>? results = null)
         {
             if (_resumeQueue == null || string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
+            if (_resumeIsPooled)
+            {
+                try
+                {
+                    var pooled = Hce600PooledResumeInspection.Inspect(_resumeOutputRoot);
+                    _resumeQueue = pooled.Queue;
+                    LstResumeBlocks.ItemsSource = null;
+                    LstResumeBlocks.ItemsSource = pooled.Queue.Blocks;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    TxtResumeStatus.Text = "Не удалось обновить pooled inventory: " + ex.Message;
+                    return;
+                }
+            }
             var resultByKey = results?.GroupBy(x => x.BlockKey, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
             foreach (var block in _resumeQueue.Blocks)
