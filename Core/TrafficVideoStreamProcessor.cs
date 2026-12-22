@@ -76,6 +76,7 @@ public static class TrafficVideoStreamProcessor
                         decoded.Width,
                         decoded.Height);
 
+                    result.DecodedFrameCount = frameIndex + 1;
                     try
                     {
                         channel.Writer.WriteAsync(ownedFrame, linked.Token).AsTask().GetAwaiter().GetResult();
@@ -87,7 +88,6 @@ public static class TrafficVideoStreamProcessor
                     }
 
                     frameIndex++;
-                    result.DecodedFrameCount = frameIndex;
                 }
             }
             catch (OperationCanceledException) when (linked.IsCancellationRequested)
