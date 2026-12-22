@@ -207,7 +207,7 @@ public static class Hce600OrthophotoEngine
                 xMinimum = minX, yMaximum = maxY,
                 coveredPixels,
                 projection = "Top-down textured mesh rasterization; highest Z triangle wins per pixel.",
-                coordinateReference = "Source local E/N values are copied unchanged; MapInfo TAB declares NonEarth metres. No EPSG/CRS transformation or vertical datum is assigned.",
+                coordinateReference = "Local E/N only: МСК-25, Зона 1. Source E/N/H values are copied unchanged; MapInfo TAB declares CoordSys NonEarth Units \"m\". No WGS-84 conversion, EPSG/CRS reprojection, axis swap or vertical-datum transformation is performed.",
                 limitations = "Only visible top-facing mesh coverage is represented; vertical facades are not a plan-view orthophoto. Mesh texture quality and gaps are inherited."
             }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
@@ -337,7 +337,7 @@ public static class Hce600OrthophotoEngine
             width, height, pixelSizeCoordinateUnits = pixelSize, requestedPixelSizeCoordinateUnits,
             xMinimum = minX, yMaximum = maxY, coveredPixels, filledSinglePixelGaps = filledCount,
             projection = "Top-down RGB point rasterization; highest Z point wins per pixel.",
-            coordinateReference = "Source local E/N values are copied unchanged; MapInfo TAB declares NonEarth metres. No EPSG/CRS transformation or vertical datum is assigned.",
+            coordinateReference = "Local E/N only: МСК-25, Зона 1. Source E/N/H values are copied unchanged; MapInfo TAB declares CoordSys NonEarth Units \"m\". No WGS-84 conversion, EPSG/CRS reprojection, axis swap or vertical-datum transformation is performed.",
             limitations = "Point-cloud orthoprojection, not mesh texture reconstruction. Only isolated one-pixel gaps with at least five valid neighbours are filled."
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         progress?.Invoke($"Ортофото готово: {width}×{height}; заполнено мелких пустот {filledCount:N0}.");
