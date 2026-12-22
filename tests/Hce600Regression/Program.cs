@@ -1789,8 +1789,8 @@ static void TestGroundOpenMvsCpuArguments()
 {
     var args = Hce600SelectedBlockRunner.BuildSelectedBlockDensifyArguments(
         @"C:\\work\\scene.mvs", 2);
-    Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2", "--resolution-level", "0" }),
-        "CPU OpenMVS arguments must preserve full-resolution Level 0 by default and retain the two-thread limit.");
+    Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2", "--resolution-level", "1" }),
+        "CPU OpenMVS arguments must preserve the pinned OpenMVS default Level 1 for backward compatibility and retain the two-thread limit.");
     var half = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
         @"C:\\work\\scene.mvs", 2, ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, 1);
     Require(half.Contains("--resolution-level") && half[Array.IndexOf(half.ToArray(), "--resolution-level") + 1] == "1",
