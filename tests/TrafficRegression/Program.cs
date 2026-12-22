@@ -250,7 +250,7 @@ try
     Require(Math.Abs(preprocessed.Nchw[25 * 100 + 50] - 10f) < 1e-6 &&
         Math.Abs(preprocessed.Nchw[2 * plane + 25 * 100 + 50] - 30f) < 1e-6,
         "YOLOX preprocessing must preserve official BGR NCHW channel order and 0-255 scale.");
-    Require(Math.Abs(preprocessed.Nchw[plane * 99 + 99] - 114f) < 1e-6,
+    Require(Math.Abs(preprocessed.Nchw[2 * plane + 99 * 100 + 99] - 114f) < 1e-6,
         "YOLOX letterbox padding must use pixel value 114.");
 
     float[] yoloOutput =
