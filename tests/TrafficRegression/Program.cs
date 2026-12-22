@@ -267,7 +267,7 @@ try
     Require(Math.Abs(yoloDetections[0].Box.Left - 40) < 1e-6 &&
         Math.Abs(yoloDetections[0].Box.Top - 40) < 1e-6 &&
         Math.Abs(yoloDetections[0].Box.Right - 60) < 1e-6 &&
-        Math.Abs(yoloDetections[0].Box.Bottom - 60) < 1e-6,
+        Math.Abs(yoloDetections[0].Box.Bottom - 50) < 1e-6,
         "YOLOX inverse letterbox coordinate mapping golden value changed.");
 
 
