@@ -429,7 +429,7 @@ public static class Hce600ColmapGeoreference
         // to float64 in both the PLY header and binary payload; retaining float32 here
         // quantizes coordinates at decimetre scale even though the transform is double.
         header = System.Text.RegularExpressions.Regex.Replace(header,
-            @"(?m)^(property\\s+)\\S+(\\s+[xyz])\\s*$", "$1double$2",
+            @"(?m)^(property\s+)\S+(\s+[xyz])\s*$", "$1double$2",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         headerBytes = Encoding.ASCII.GetBytes(header);
         string format = header.Split('\n').FirstOrDefault(x => x.StartsWith("format ", StringComparison.Ordinal)) ?? "";
