@@ -64,6 +64,7 @@ try
     TestHce600ResumeQueueStore(root);
     TestHce600PooledPlanner(root);
     TestHce600PooledFrameNamespace(root);
+    TestHce600PooledFrameIntake(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -182,6 +183,45 @@ static void TestHce600PooledFrameNamespace(string root)
     Require(!georefMatch.Success && georefMatch.MatchedCameraControls == 2 &&
         georefMatch.Message.Contains("минимум 6", StringComparison.OrdinalIgnoreCase),
         "COLMAP images.txt must resolve duplicate source basenames through exact staged names and task-specific E/N/H.");
+}
+
+static void TestHce600PooledFrameIntake(string root)
+{
+    string taskA = Path.Combine(root, "pooled-intake-a");
+    string taskB = Path.Combine(root, "pooled-intake-b");
+    Directory.CreateDirectory(taskA);
+    Directory.CreateDirectory(taskB);
+    string imageA = Path.Combine(taskA, "a.jpg");
+    string imageB = Path.Combine(taskB, "b.jpg");
+    File.WriteAllBytes(imageA, new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(imageB, new byte[] { 4, 5, 6 });
+    File.WriteAllText(Path.Combine(taskA, "posFile_NE.txt"),
+        "ImgName,Northing,Easting,Elevation,Yaw\na.jpg,200,100,10,5\n");
+    File.WriteAllText(Path.Combine(taskB, "posFile_NE.txt"),
+        "ImgName,Northing,Easting,Elevation,Yaw\nb.jpg,201,101,10.2,5.2\n");
+    const string calibration = "width=640\nheight=480\nfx=500\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n";
+    File.WriteAllText(Path.Combine(taskA, "camera.txt"), calibration);
+    File.WriteAllText(Path.Combine(taskB, "camera.txt"), calibration);
+
+    var tasks = new[]
+    {
+        new Hce600PooledFrameIntake.TaskInput("TaskA", taskA, new[] { imageA }, "BASE", "SHIFT"),
+        new Hce600PooledFrameIntake.TaskInput("TaskB", taskB, new[] { imageB }, "BASE", "SHIFT")
+    };
+    var pooled = Hce600PooledFrameIntake.Build(tasks);
+    Require(pooled.Frames.Count == 2 && pooled.LocalControls.Matched == 2,
+        "Pooled intake must resolve each task's local E/N/H/Yaw before planning.");
+    Require(pooled.Plan.Blocks.Count == 1 &&
+        pooled.Plan.Blocks[0].Primary.Count == 2 &&
+        pooled.Plan.Blocks[0].CoordinateContext.Contains("BASE|SHIFT", StringComparison.Ordinal),
+        "Compatible ImageTask coordinate contexts and identical camera calibration may share a pooled block.");
+
+    File.WriteAllText(Path.Combine(taskB, "camera.txt"),
+        calibration.Replace("fx=500", "fx=501", StringComparison.Ordinal));
+    var split = Hce600PooledFrameIntake.Build(tasks);
+    Require(split.Plan.Blocks.Count == 2 &&
+        split.Plan.Blocks.Select(x => x.CoordinateContext).Distinct(StringComparer.Ordinal).Count() == 2,
+        "A camera calibration mismatch must split pooled coordinate contexts before block planning.");
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
