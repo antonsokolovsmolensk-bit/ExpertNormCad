@@ -45,9 +45,8 @@
             <TextBox x:Name="TxtExclusionPolygons" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True"
                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                      FontFamily="Consolas" FontSize="13" TextWrapping="NoWrap"
-                     Background="#050A12" Foreground="#E5E7EB" BorderBrush="#475569"
-                     Text="# Зона исключения 1&#x0a;140000.00;357000.00&#x0a;140001.00;357000.00&#x0a;140001.00;357001.00&#x0a;140000.00;357001.00"/>
-            <TextBlock Grid.Row="2" Text="Полигоны маскируют ячейки DTM внутри границ. Оставьте поле пустым, если зон исключения нет."
+                     Background="#050A12" Foreground="#E5E7EB" BorderBrush="#475569"/>
+            <TextBlock Grid.Row="2" Text="Пример блока: # Опоры / 140000.00;357000.00 / 140001.00;357000.00 / 140001.00;357001.00 / 140000.00;357001.00. Полигоны маскируют ячейки DTM внутри границ. Пустое поле означает отсутствие зон."
                        Foreground="#94A3B8" Margin="0,8,0,0" TextWrapping="Wrap"/>
         </Grid>
         <Border Grid.Row="3" Background="#17243A" BorderBrush="#334155" BorderThickness="1"
