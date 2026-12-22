@@ -9797,6 +9797,36 @@ private async Task LaunchScanMergeCADAsync()
             {
                 RefreshAllViews();
                 TxtStatus.Text = "Изменения из окна «Камеральная обработка» применены в основной проект.";
+            }, async () =>
+            {
+                SyncProjectSettings();
+                string targetPath = _currentProjectFilePath ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(targetPath))
+                {
+                    var saveDialog = new SaveFileDialog
+                    {
+                        Title = "Сохранить Legacy-проект с новым ObjectId",
+                        Filter = "Проект ExpertNormCAD (*.encproj)|*.encproj",
+                        FileName = $"{_project.ProjectName}.encproj"
+                    };
+                    if (saveDialog.ShowDialog(this) != true) return false;
+                    targetPath = saveDialog.FileName;
+                }
+                try
+                {
+                    string fullPath = Path.GetFullPath(targetPath);
+                    await Task.Run(() => AppSettingsManager.SaveProjectToFile(fullPath, _project));
+                    _currentProjectFilePath = fullPath;
+                    RefreshRecentProjectsCombo();
+                    TxtStatus.Text = "Legacy-проект сохранён вместе с новым ObjectId.";
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Не удалось сохранить ObjectId в проекте: " + ex.Message,
+                        "Сохранение Legacy-проекта", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return false;
+                }
             })
             {
                 Owner = this
