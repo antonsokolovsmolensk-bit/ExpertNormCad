@@ -71,7 +71,10 @@ public sealed class Hce600PooledFrameNamespace
             // A stable task hash prevents equal relative paths/basenames from different
             // ImageTask directories from colliding inside COLMAP's single image_path.
             string taskPrefix = "__hce600_tasks/" + Hash(frame.TaskName)[..16];
-            string colmapName = taskPrefix + "/" + relative;
+            string relativeDirectory = Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? string.Empty;
+            string uniqueFileName = Hash(key)[..12] + "_" + Path.GetFileName(relative);
+            string colmapName = taskPrefix + "/" +
+                (relativeDirectory.Length == 0 ? string.Empty : relativeDirectory + "/") + uniqueFileName;
             bindings.Add(new Binding(key, frame.TaskName, relative,
                 Path.GetFullPath(frame.FullPath), colmapName));
         }
@@ -107,6 +110,40 @@ public sealed class Hce600PooledFrameNamespace
             }
             else File.Copy(binding.SourcePath, destination);
         }
+    }
+
+    /// <summary>
+    /// Writes a staging-root posFile_NE.txt keyed by collision-free staged basenames.
+    /// This lets the existing georeference solver consume pooled controls without ever
+    /// matching duplicate source basenames across ImageTask directories.
+    /// </summary>
+    public int WriteLocalNeSidecar(
+        string stagingImageRoot,
+        IReadOnlyDictionary<string, LocalControl> localControls)
+    {
+        ArgumentNullException.ThrowIfNull(localControls);
+        string root = Path.GetFullPath(stagingImageRoot);
+        Directory.CreateDirectory(root);
+        var csv = new StringBuilder();
+        csv.AppendLine("ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw");
+        int rows = 0;
+        foreach (Binding binding in _byFrameKey.Values.OrderBy(x => x.ColmapImageName, StringComparer.Ordinal))
+        {
+            if (!localControls.TryGetValue(binding.FrameKey, out LocalControl? control))
+                continue;
+            csv.AppendLine(string.Join(",", new[]
+            {
+                Csv(Path.GetFileName(binding.ColmapImageName)),
+                Number(control.Northing), Number(control.Easting), Number(control.Elevation),
+                string.Empty, string.Empty, Number(control.Yaw)
+            }));
+            rows++;
+        }
+        string destination = Path.Combine(root, "posFile_NE.txt");
+        string temporary = destination + ".tmp";
+        File.WriteAllText(temporary, csv.ToString(), new UTF8Encoding(false));
+        File.Move(temporary, destination, overwrite: true);
+        return rows;
     }
 
     public void WriteManifest(string path)
@@ -192,6 +229,9 @@ public sealed class Hce600PooledFrameNamespace
     }
 
     private static string Normalize(string value) => (value ?? string.Empty).Replace('\\', '/').TrimStart('/');
+    private static string Number(double? value) => value.HasValue
+        ? value.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty;
+    private static string Csv(string value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
     private static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value ?? string.Empty)));
 }
