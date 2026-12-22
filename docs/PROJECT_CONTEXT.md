@@ -8786,3 +8786,5 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 
 
 - Дополнительная сверка интеграционной реализации: `TrafficExportFormatting.SetXlsxValue` явно обрабатывает double, float, decimal, int и long; тест сохраняет XLSX в MemoryStream, открывает заново и проверяет числовой тип и значения 2.5/3.5. Классификатор ограничивает `NEEDS_REVIEW` категориями, которым требуется анализ осности; PassengerCar/Motorcycle подтверждаются без зависимости от confidence.
+
+- Итоговая сверка актуальной integration HEAD `77e118936b00cb29a81224df18e9308117790ca7` (коммит `test: exercise XLSX numeric writer and align track review defaults`) завершена: её исходники `TrafficAnalysisWindow.xaml.cs`, `Core/TrafficExportFormatting.cs`, `Core/TrafficVehicleClassifier.cs` и round-trip `TrafficRegression` уже присутствуют в main; документация main содержит расширенную запись этого исправления. Ветка integration включена в историю main merge-коммитом.
