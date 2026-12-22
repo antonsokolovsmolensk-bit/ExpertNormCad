@@ -1,7 +1,7 @@
 # Traffic Analysis — архитектура и рабочий процесс
 
 Дата актуализации: 22.12.2026  
-Статус: foundation + потоковый CPU decode + базовые ONNX/track/gate primitives. Полный PP-YOLOE inference adapter, осность, WPF UI и отчёты ещё в разработке.
+Статус: foundation + потоковый CPU decode + YOLOX-S preprocessing/postprocessing adapter + conservative 7-category/axle review layer. Реальный ONNX model binary/inference, persistence CRUD, WPF UI и отчёты ещё не завершены.
 
 ## 1. Границы модуля
 
@@ -36,22 +36,23 @@ Resolver: `Core/TrafficObjectDataRootResolver.cs`. Он проверяет Objec
 2. **Preprocess** — модельно-зависимый resize/letterbox, цветовой порядок, нормализация и scale metadata. Должен быть зафиксирован вместе с моделью, не угадываться по одному имени файла.
 3. **ONNX Runtime CPU** — `TrafficOnnxModelSession`, пакет `Microsoft.ML.OnnxRuntime`; CPU EP по умолчанию, sequential execution, intra-op threads ограничены 1–16 (по умолчанию до 4), без CUDA/GPU.
 4. **Postprocess** — модельно-зависимое декодирование выходов и NMS в координаты исходного кадра. До подтверждения входов/выходов и golden tests модель не активировать в пользовательском UI.
-5. **Tracking** — `TrafficByteTrack`: два этапа association (high-score затем low-score), глобальное IoU assignment, velocity-based box prediction, track lifetime. Текущая реализация — ByteTrack-style foundation; Kalman state estimator и benchmark/occlusion acceptance ещё не завершены, поэтому не считать её production-complete ByteTrack.
+5. **Tracking** — `TrafficByteTrack`: два этапа association (high-score затем low-score), глобальное IoU assignment, Kalman bbox prediction/update, track lifetime. Это ByteTrack-style implementation, не заявляется canonical ByteTrack parity.
 6. **Gate crossing** — `TrafficGateCrossingDetector`: пользовательский створ задан двумя точками в координатах кадра; нижняя центральная точка bbox; signed-distance hysteresis, пересечение конечных отрезков, направление FORWARD/REVERSE и не более одного crossing на TrackId/gate. Минимальная скорость в пикселях/сек — настраиваемый фильтр дрожания; время и координата пересечения интерполируются по траектории между соседними кадрами; калибровка в м/с без геометрии камеры не подразумевается.
-7. **Vehicle classification** — следующий отдельный слой: 7 целевых категорий, отдельная осевая оценка, статусы CONFIRMED / NEEDS_REVIEW. Невидимые/перекрытые колёса не угадывать; NEEDS_REVIEW обязателен при недостаточной видимости/уверенности.
+7. **Vehicle classification** — `TrafficVehicleClassifier`: 7 категорий, независимые confidence для категории и осности, статусы Confirmed / NeedsReview. При перекрытии колёс, частично видимом ТС, низкой уверенности или недопустимой оценке axle count возвращает null axle count и NEEDS_REVIEW; detector label `truck` сам по себе не доказывает число осей.
 8. **Persistence/aggregation** — транзакционная запись analyses/videos/tracks/crossings и интервальных итогов в TrafficAnalysis.sqlite. Сводка в общие метрики публикуется только после явного завершения анализа и проверок качества.
 9. **UI/reporting** — вкладка 7, интерактивный видео-кадр/створ, очередь длинных роликов, progress/cancel, таблица авт./ч и привед. ед./ч, CSV/XLSX/ПОС-АД.
 
-## 4. PP-YOLOE-s: модель и лицензия
+## 4. YOLOX-S: модель и лицензия
 
-В официальной документации опубликована ссылка на готовый PP-YOLOE-s ONNX (640 px, COCO, w/o NMS). Документация указывает, что ONNX экспорт рассчитан на batch=1 и фиксированный input shape; preprocessing/output contract нужно воспроизвести точно.
+YOLOX-S выбран как основной detector architecture candidate. Репозиторий исходной архитектуры и экспортный код имеют Apache-2.0; это не означает автоматического разрешения на распространение чужих pretrained weights. Для коммерческой поставки используется только собственная модель, обученная на датасете с отдельно проверенными правами, либо веса с самостоятельным документированным разрешением.
 
-Важное ограничение по лицензии: официальная документация PaddleYOLO прямо указывает GPL-3.0 для PaddleYOLO. В той же документации опубликован PP-YOLOE-s ONNX artifact. Лицензия на сам checkpoint/ONNX и права на обучающие данные не разъяснены отдельно в карточке артефакта. Поэтому:
-- ONNX Runtime CPU dependency подключена;
-- готовый ONNX артефакт найден;
-- конкретный бинарный файл ещё не закреплён в поставке, пока не проверены его SHA-256, происхождение, model card/terms и применимость GPL-3.0 к распространению вместе с ExpertNormCAD;
-- не скачивать и не встраивать модель в ZIP молча;
-- требуется legal/compliance decision либо модель/веса с однозначной permissive license.
+ONNX manifest обязан фиксировать:
+- architecture = YOLOX-S, model version и SHA-256 бинарного ONNX;
+- provenance и лицензию обучающего датасета;
+- export flags, включая decode_in_inference;
+- input/output tensor names, NCHW shape, class names, strides, confidence/NMS thresholds и NMS mode.
+
+Core/TrafficYoloXOnnxAdapter.cs реализует BGR8 → RGB NCHW float preprocessing, letterbox 114/255, модельный контракт, decoded/raw grid-stride decoding, objectness × class score, class-aware/agnostic NMS и обратное преобразование координат. TrafficYoloXModelManifest проверяет SHA-256 файла и имена/форму входного тензора до активации модели. Пока собственного ONNX binary нет, SHA-256 и training provenance остаются незаполненными, а фактический inference не заявляется.
 
 ## 5. ByteTrack и counting semantics
 
@@ -91,11 +92,10 @@ Resolver: `Core/TrafficObjectDataRootResolver.cs`. Он проверяет Objec
 
 ## 8. Не реализовано / не подтверждено
 
-- Production PP-YOLOE-s model adapter and actual model inference.
-- Model binary hash, weight/data license clearance.
-- Kalman filter and production ByteTrack validation.
-- Seven-class vehicle classifier and axle classifier.
-- Occlusion review workflow.
+- Actual YOLOX-S ONNX model binary, its real SHA-256 and weight/data license clearance.
+- Actual ONNX Runtime CPU inference smoke test and real video accuracy/FPS acceptance.
+- Training-backed seven-category classifier and image-based axle detector; current conservative layer consumes classifier evidence but does not itself infer wheel/axle count.
+- Human review UI for NEEDS_REVIEW events.
 - Traffic SQLite repository/transactional CRUD and interval aggregation.
 - WPF tab 7 and interactive gate editor.
 - Object common-metrics publication.
@@ -118,7 +118,16 @@ The isolated TrafficRegression project now includes a synthetic overlap/recovery
 
 ### Updated implementation status
 
-- Kalman bbox prediction/update: implemented; awaiting the CI run for the new commit.
-- Synthetic overlap/recovery test: implemented; awaiting CI.
+- Kalman bbox prediction/update: implemented and passed CI #2712.
+- Synthetic overlap/recovery test: implemented and passed CI #2712.
 - Production acceptance on real traffic footage, long occlusions, camera motion, variable frame rate and crowded scenes: pending.
 - Canonical ByteTrack parity and tuning against reference benchmark: not claimed.
+
+## 10. YOLOX-S adapter and conservative vehicle classification (22.12.2026)
+
+- Added TrafficYoloXOnnxAdapter: fixed-shape letterbox preprocessing (114 fill), BGR8-to-RGB NCHW float conversion, decoded-output path and raw grid/stride decoding path.
+- Added objectness × best-class confidence, configurable class-aware or class-agnostic NMS, clipping and inverse letterbox mapping to source-frame coordinates.
+- Added TrafficYoloXModelManifest: requires architecture/version, SHA-256, dataset provenance/license and export flags; verifies the model file hash and ONNX tensor names/input shape. No third-party pretrained weights are bundled.
+- Added TrafficVehicleClassifier: seven-category taxonomy and conservative axle evidence decision. Occluded wheels, partial vehicle visibility, low confidence and invalid axle estimates yield NEEDS_REVIEW with null axle count.
+- TrafficRegression golden fixtures cover channel order, letterbox padding/scale, decoded output confidence, NMS, inverse coordinate mapping, raw grid/stride decode and axle review decisions.
+- The adapter and evidence classification layer are deterministic code/test foundations. They do not constitute a trained seven-class classifier or axle detector. Actual ONNX inference remains pending until a legally cleared own-export model file and manifest are available.

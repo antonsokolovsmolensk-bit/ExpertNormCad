@@ -8448,3 +8448,21 @@ CI для этого этапа запускается после заверше
 **CI:** run #2708 / id 50963247811 на parent commit 751420b01216da117e6b281212672be5542bf9d3 завершился SUCCESS. Build, PreservationRegression, HCE600 regression и TrafficRegression прошли. Publish/package steps были SKIPPED по событию push в ветку. Новый Kalman commit и новый overlap fixture входят уже в следующий CI run; зелёным #2708 их считать нельзя.
 
 **Следующие этапы:** получить CI результат Kalman fixture; затем добавить model-specific preprocessing/output adapter для выбранной Apache-2.0 архитектуры и собственных весов с manifest/SHA-256, golden inference fixtures и CPU smoke test. После детектора — 7 категорий и осевой классификатор с обязательным NEEDS_REVIEW при перекрытых/неразличимых колёсах. Далее transactional Traffic repository/interval aggregates и отдельная вкладка 7 в CameralProcessingWindow с интерактивным створом и экспортами. HCE600 пользовательская очередь, БД и артефакты не затрагивались.
+
+
+## Traffic module update — YOLOX-S adapter and classification foundation (2026-12-22)
+
+CI #2712 (run 50964874008) completed successfully. Build, raster preservation regression, HCE600 filter/georeference regression and isolated TrafficRegression all passed. Publish/package steps were skipped by workflow conditions on the branch push; this was not a new user-facing build publication.
+
+The Traffic module now contains:
+- Core/TrafficYoloXOnnxAdapter.cs: explicit YOLOX-S contract, BGR8-to-RGB NCHW preprocessing, letterbox fill 114/255, decoded and raw grid/stride output decoding, objectness × class score, configurable class-aware/agnostic NMS and inverse letterbox mapping.
+- TrafficYoloXModelManifest: architecture/version, ONNX SHA-256, dataset provenance/license and export flags are required; file hash and ONNX input/output tensor names/input shape are checked before model activation.
+- Core/TrafficVehicleClassifier.cs: seven traffic categories and conservative axle evidence classification. Wheel occlusion, partial visibility, low confidence and invalid axle evidence produce NEEDS_REVIEW and null axle count. A generic detector label truck is not assumed to mean a two-axle vehicle.
+- tests/TrafficRegression: golden fixtures for BGR/RGB channel order, letterbox geometry/padding, decoded YOLOX confidence, NMS, inverse coordinate transform, raw grid/stride decoding and axle review decisions.
+
+Limitations are explicit:
+- No own-trained YOLOX-S ONNX binary is yet available; therefore no real model SHA-256, provenance manifest instance or actual ONNX Runtime inference smoke test is claimed.
+- The seven-category and axle layer currently applies a deterministic policy to classifier/evidence inputs. It is not a trained seven-category visual classifier or wheel/axle detector; training and image evidence extraction remain pending.
+- Traffic repository CRUD/interval aggregation, UI tab 7, object metrics publication and CSV/XLSX/ПОС-АД exports remain pending.
+
+HCE600 remains frozen for the user's live build 2667 acceptance. No HCE600 code, databases, queues, manifests, local artifacts or user's project folders were intentionally changed. Larger 450–500-frame block slicing remains a separate task gated on the user's explicit acceptance feedback.

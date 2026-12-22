@@ -236,6 +236,72 @@ try
     Require(gateCounter.Observe("GATE-1", gate, gateTrackC with { Box = new TrafficBoundingBox(20, 0, 25, 10) }, 3) is null,
         "Gate counted the same TrackId more than once.");
 
+
+    // YOLOX-S golden fixtures: BGR->RGB letterbox, padding, decoded output, NMS and inverse mapping.
+    var yoloContract = new TrafficYoloXModelContract(100, 100, "images", "output",
+        new[] { "car", "truck" }, DecodeInInference: true, Strides: Array.Empty<int>(),
+        ConfidenceThreshold: 0.25, NmsThreshold: 0.45);
+    var yolo = new TrafficYoloXOnnxAdapter(yoloContract);
+    byte[] solidBgr = Enumerable.Repeat(new byte[] { 10, 20, 30 }, 8).SelectMany(x => x).ToArray();
+    var preprocessed = yolo.PreprocessBgr(solidBgr, 4, 2);
+    Require(preprocessed.Transform.Scale == 25 && preprocessed.Transform.PadLeft == 0 &&
+        preprocessed.Transform.PadTop == 25, "YOLOX letterbox transform golden value changed.");
+    int plane = 100 * 100;
+    Require(Math.Abs(preprocessed.Nchw[25 * 100 + 50] - 30f / 255f) < 1e-6 &&
+        Math.Abs(preprocessed.Nchw[2 * plane + 25 * 100 + 50] - 10f / 255f) < 1e-6,
+        "YOLOX preprocessing must convert BGR input to RGB NCHW.");
+    Require(Math.Abs(preprocessed.Nchw[0] - 114f / 255f) < 1e-6,
+        "YOLOX letterbox padding must use 114/255.");
+
+    float[] yoloOutput =
+    {
+        50, 50, 20, 20, .90f, .80f, .10f,
+        51, 50, 20, 20, .85f, .90f, .05f,
+        50, 50, 20, 20, .70f, .05f, .95f
+    };
+    var decodeTransform = new TrafficLetterboxTransform(100, 50, 100, 100, 1, 0, 25);
+    var yoloDetections = yolo.Decode(yoloOutput, 3, decodeTransform);
+    Require(yoloDetections.Count == 2, "YOLOX class-aware NMS did not suppress the duplicate car box.");
+    Require(yoloDetections[0].Label == "car" && Math.Abs(yoloDetections[0].Confidence - .765) < 1e-5,
+        "YOLOX objectness × class confidence golden value changed.");
+    Require(Math.Abs(yoloDetections[0].Box.Left - 40) < 1e-6 &&
+        Math.Abs(yoloDetections[0].Box.Top - 15) < 1e-6 &&
+        Math.Abs(yoloDetections[0].Box.Right - 60) < 1e-6 &&
+        Math.Abs(yoloDetections[0].Box.Bottom - 35) < 1e-6,
+        "YOLOX inverse letterbox coordinate mapping golden value changed.");
+
+
+    // Raw YOLOX head decoding: one stride-8 cell, exp(width/height) and grid offset.
+    var rawContract = new TrafficYoloXModelContract(16, 16, "images", "output",
+        new[] { "car" }, DecodeInInference: false, Strides: new[] { 8 },
+        ConfidenceThreshold: 0.25, NmsThreshold: 0.45);
+    var rawAdapter = new TrafficYoloXOnnxAdapter(rawContract);
+    float[] rawOutput = new float[4 * 6];
+    rawOutput[0] = 1; rawOutput[1] = 1; rawOutput[2] = (float)Math.Log(2);
+    rawOutput[3] = (float)Math.Log(2); rawOutput[4] = .9f; rawOutput[5] = .9f;
+    var rawDetections = rawAdapter.Decode(rawOutput, 4,
+        new TrafficLetterboxTransform(16, 16, 16, 16, 1, 0, 0));
+    Require(rawDetections.Count == 1 && Math.Abs(rawDetections[0].Box.CenterX - 8) < 1e-5 &&
+        Math.Abs(rawDetections[0].Box.Width - 16) < 1e-4,
+        "YOLOX raw grid/stride decoding golden value changed.");
+
+    var uncertainAxles = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.ThreeOrFourAxleTruck, .95,
+        new TrafficAxleEvidence(4, .92, WheelsOccluded: true, VehicleFullyVisible: true));
+    Require(uncertainAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && uncertainAxles.AxleCount is null &&
+        uncertainAxles.ReviewReason == "WHEELS_OCCLUDED",
+        "Occluded wheels must produce NEEDS_REVIEW and must not persist a guessed axle count.");
+    var lowConfidenceAxles = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.PassengerCar, .42,
+        new TrafficAxleEvidence(2, .99, WheelsOccluded: false, VehicleFullyVisible: true));
+    Require(lowConfidenceAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && lowConfidenceAxles.AxleCount is null,
+        "Low category confidence must produce NEEDS_REVIEW.");
+    var confirmedAxles = TrafficVehicleClassifier.Classify(
+        TrafficVehicleCategory.FivePlusAxleRoadTrain, .97,
+        new TrafficAxleEvidence(6, .96, WheelsOccluded: false, VehicleFullyVisible: true));
+    Require(confirmedAxles.AxleStatus == TrafficAxleReviewStatus.Confirmed && confirmedAxles.AxleCount == 6,
+        "High-confidence visible axle evidence must be confirmed.");
+
     Console.WriteLine("Traffic object identity and isolated SQLite, ONNX, ByteTrack and gate regression: PASS");
 }
 finally
