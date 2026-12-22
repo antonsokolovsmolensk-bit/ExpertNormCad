@@ -2807,7 +2807,7 @@ static void TestHce600SpatialSequenceMatcher(string root)
     string dir = Path.Combine(root, "spatial-sequence-fixture");
     Directory.CreateDirectory(dir);
     var images = new List<string>();
-    var csv = new StringBuilder("ImgName,Northing,Easting,Elevation\\n");
+    var csv = new StringBuilder("ImgName,Northing,Easting,Elevation\n");
     for (int i = 0; i < 18; i++)
     {
         string name = "frame_" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
@@ -2816,7 +2816,7 @@ static void TestHce600SpatialSequenceMatcher(string root)
         images.Add(path);
         double east = i == 17 ? 10 : i * 100;
         double height = i == 1 ? 10 : 0;
-        csv.AppendLine($"{name},{0.ToString(CultureInfo.InvariantCulture)},{east.ToString(CultureInfo.InvariantCulture)},{height.ToString(CultureInfo.InvariantCulture)}");
+        csv.AppendLine($"{name},0,{east.ToString(CultureInfo.InvariantCulture)},{height.ToString(CultureInfo.InvariantCulture)}");
     }
     File.WriteAllText(Path.Combine(dir, "posFile_NE.txt"), csv.ToString(), new UTF8Encoding(false));
     string list = Path.Combine(dir, "match_list.txt");
