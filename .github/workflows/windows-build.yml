@@ -7,6 +7,7 @@ on:
       - main
       - integration/full-control-build-2026-12
       - pooled/namespaced-georeference
+      - feature/hce600-cpu-amd-speedup
   workflow_dispatch:
 
 permissions:
