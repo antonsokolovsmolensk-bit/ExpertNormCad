@@ -97,7 +97,21 @@ public partial class PlyPointCloudViewerWindow : Window
         if (dialog.ShowDialog(this) != true) return;
         try
         {
-            var discovered = Hce600GroundPointDiscovery.ScanFile(dialog.FileName);
+            var settings = new GroundPointDiscoverySettings();
+            if (Path.GetExtension(dialog.FileName).Equals(".dxf", StringComparison.OrdinalIgnoreCase))
+            {
+                var layerScan = Hce600DxfGroundPointReader.Read(dialog.FileName);
+                var layers = layerScan.Points.Select(p => p.Layer)
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+                if (layers.Length == 0)
+                    throw new InvalidDataException("В DXF не найдены POINT/INSERT на доступных для импорта слоях.");
+                var selectedLayers = ChooseDxfLayers(layers);
+                if (selectedLayers == null) return;
+                settings.DxfIncludedLayers = selectedLayers;
+            }
+            var discovered = Hce600GroundPointDiscovery.ScanFile(dialog.FileName, settings);
             _groundPoints = discovered.GroundPoints.ToArray();
             _checkPoints = discovered.CheckPoints.ToArray();
             ChkConfirmPointCoordinates.IsChecked = false;
@@ -115,6 +129,68 @@ public partial class PlyPointCloudViewerWindow : Window
             TxtViewerStatus.Text = "Ошибка чтения пикетов";
             MessageBox.Show(this, ex.Message, "Пикеты HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private HashSet<string>? ChooseDxfLayers(IReadOnlyList<string> layers)
+    {
+        var panel = new System.Windows.Controls.DockPanel { Margin = new Thickness(12) };
+        var buttons = new System.Windows.Controls.StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        var result = new HashSet<string>(layers, StringComparer.OrdinalIgnoreCase);
+        var list = new System.Windows.Controls.StackPanel();
+        foreach (string layer in layers)
+        {
+            var check = new System.Windows.Controls.CheckBox
+            {
+                Content = layer,
+                IsChecked = true,
+                Margin = new Thickness(4, 3, 4, 3),
+                Tag = layer
+            };
+            check.Checked += (_, _) => result.Add(layer);
+            check.Unchecked += (_, _) => result.Remove(layer);
+            list.Children.Add(check);
+        }
+        var scroll = new System.Windows.Controls.ScrollViewer
+        {
+            Content = list,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Disabled
+        };
+        System.Windows.Controls.DockPanel.SetDock(buttons, System.Windows.Controls.Dock.Bottom);
+        panel.Children.Add(buttons);
+        panel.Children.Add(scroll);
+        var accept = new System.Windows.Controls.Button { Content = "Импортировать выбранные", MinWidth = 170, Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(6, 0, 0, 0), IsDefault = true };
+        var cancel = new System.Windows.Controls.Button { Content = "Отмена", MinWidth = 85, Padding = new Thickness(10, 5, 10, 5), IsCancel = true };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(accept);
+        var window = new Window
+        {
+            Title = "Слои DXF — включить в импорт пикетов",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 380,
+            Height = Math.Min(560, Math.Max(240, layers.Count * 30 + 110)),
+            MinWidth = 300,
+            MinHeight = 220,
+            Background = System.Windows.Media.Brushes.White,
+            Foreground = System.Windows.Media.Brushes.Black,
+            Content = panel
+        };
+        accept.Click += (_, _) =>
+        {
+            if (result.Count == 0)
+            {
+                MessageBox.Show(window, "Выберите хотя бы один слой.", "Импорт DXF", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            window.DialogResult = true;
+        };
+        return window.ShowDialog() == true ? result : null;
     }
 
     private void OpenDtmWorkflow_Click(object sender, RoutedEventArgs e)
