@@ -128,6 +128,7 @@
                             <ComboBoxItem Content="4. Контроль и выборка"/>
                             <ComboBoxItem Content="5. Фото и GoPro"/>
                             <ComboBoxItem Content="6. Спутник 2D"/>
+                            <ComboBoxItem Content="7. Трафик"/>
                         </ComboBox>
                     </StackPanel>
                 </DockPanel>
@@ -332,6 +333,19 @@
                             </WrapPanel>
                             <TextBlock x:Name="TxtCamSatelliteGuide" Text="Порядок: задайте границу объекта → скачайте Z21 → выполните первый проход. После каждого шага читайте подсказку ниже."
                                        Foreground="#BAE6FD" TextWrapping="Wrap" FontSize="11.5" Margin="2,2,2,0"/>
+                        </StackPanel>
+                    </TabItem>
+                    <TabItem Header="7. Трафик">
+                        <StackPanel Margin="4,5,4,5">
+                            <TextBlock Text="Независимый CPU-модуль анализа интенсивности движения. Собственная база TrafficAnalysis.sqlite по ObjectId; не использует HCE600/COLMAP/OpenMVS."
+                                       Foreground="#BAE6FD" TextWrapping="Wrap" Margin="2,0,2,6"/>
+                            <WrapPanel>
+                                <Button Content="🚦 Открыть анализ трафика" Click="BtnOpenTrafficAnalysis_Click"
+                                        Background="#047857" Foreground="White" FontWeight="Bold"
+                                        Padding="12,6" Margin="0,0,8,0"/>
+                                <TextBlock Text="Видео · YOLOX-S ONNX · TrackId · створ · авт./ч · прив. ед./ч · CSV/XLSX/ПОС-АД"
+                                           Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                            </WrapPanel>
                         </StackPanel>
                     </TabItem>
                 </TabControl>

@@ -317,6 +317,20 @@ namespace ExpertNormCAD
             Loaded += (_, _) => FitToScreen();
         }
 
+        private void BtnOpenTrafficAnalysis_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_project.ObjectId))
+            {
+                MessageBox.Show(this,
+                    "Для изолированного Traffic-хранилища требуется привязка проекта к объекту с устойчивым ObjectId. Legacy-проект без ObjectId не привязывается автоматически.",
+                    "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var window = new TrafficAnalysisWindow(_project.ObjectId) { Owner = this };
+            window.Show();
+        }
+
         private void LstCodePresets_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (LstCodePresets.SelectedItem is CameralCodePreset preset)
