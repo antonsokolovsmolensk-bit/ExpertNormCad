@@ -365,7 +365,7 @@ public static class Hce600OrthophotoEngine
         double right = left + (width - 1) * pixelSize;
         double bottom = top - (height - 1) * pixelSize;
         string imageName = Path.GetFileName(tifPath).Replace("\"", "");
-        string tab = "!table\n!version 300\n!charset WindowsLatin1\n\nDefinition Table\n" +
+        string tab = "!table\n!version 300\n!charset WindowsLatin1\n! Coordinate reference: MSK-25 Zone 1; local E/N values copied unchanged.\n\nDefinition Table\n" +
             "  File \"" + imageName + "\"\n  Type \"RASTER\"\n" +
             $"  (1, 1) ({left.ToString("R", CultureInfo.InvariantCulture)}, {top.ToString("R", CultureInfo.InvariantCulture)}) Label \"Top Left\",\n" +
             $"  ({width}, 1) ({right.ToString("R", CultureInfo.InvariantCulture)}, {top.ToString("R", CultureInfo.InvariantCulture)}) Label \"Top Right\",\n" +
