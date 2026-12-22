@@ -42,7 +42,7 @@ namespace ExpertNormCAD.Core
             int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress = null,
             Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false,
             bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null,
-            int denseResolutionLevel = 0)
+            int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
@@ -229,7 +229,7 @@ namespace ExpertNormCAD.Core
                     if (queuedImages.Count < 3) break;
                     queuedBlockNo++;
                     string queuedFingerprint = ComputeBlockFingerprint(queuedTask.Directory, queuedImages,
-                        blockSize, overlap, matcherOverlap, maxFeatures, threads);
+                        blockSize, overlap, matcherOverlap, maxFeatures, threads, useSpatialSequenceMatching);
                     string queuedKey = queuedTask.Name + "/" + $"block_{queuedBlockNo:D4}";
                     var existing = durableQueue.Blocks.FirstOrDefault(x => string.Equals(x.Key, queuedKey, StringComparison.Ordinal));
                     string previousFingerprint = existing?.Fingerprint ?? string.Empty;
@@ -549,6 +549,32 @@ namespace ExpertNormCAD.Core
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
                     int effectiveMatcherOverlap = matcherOverlap;
                                             Hce600MatcherDiagnostics.Result? matcherQa = null;
+                                            bool customPairsUsed = false;
+                                            if (useSpatialSequenceMatching)
+                                            {
+                                                string matchList = Path.Combine(block, "match_list.txt");
+                                                var pairList = Hce600SpatialSequenceMatcher.WriteMatchList(task.Directory, images, matchList);
+                                                if (pairList.Success)
+                                                {
+                                                    try
+                                                    {
+                                                        progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — Spatial + Sequence matching ({pairList.TotalPairs} пар)");
+                                                        await Run(colmap, new[] { "matches_importer", "--database_path", db,
+                                                            "--match_list_path", matchList, "--match_type", "pairs",
+                                                            "--FeatureMatching.use_gpu", "0",
+                                                            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) },
+                                                            block, token, task.Name, blockNo, "spatial_sequence_matches_importer", progress);
+                                                        customPairsUsed = true;
+                                                        report.Add($"  {pairList.Message} Match list: {matchList}");
+                                                    }
+                                                    catch (Exception ex) when (ex is not OperationCanceledException)
+                                                    {
+                                                        report.Add("  Spatial + Sequence matching failed; safe fallback to sequential_matcher: " + ex.Message);
+                                                    }
+                                                }
+                                                else report.Add("  Spatial + Sequence fallback: " + pairList.Message);
+                                            }
+                                            if (!customPairsUsed)
                                             while (true)
                                             {
                                                 string matcherStage = "sequential_matcher_overlap" + effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture);
@@ -1913,11 +1939,11 @@ namespace ExpertNormCAD.Core
             int ImageCount, string DensePlyPath, DateTime CompletedUtc);
 
         private static string ComputeBlockFingerprint(
-            string taskDirectory, IReadOnlyList<string> images, int blockSize, int overlap, int matcherOverlap, int maxFeatures, int threads)
+            string taskDirectory, IReadOnlyList<string> images, int blockSize, int overlap, int matcherOverlap, int maxFeatures, int threads, bool useSpatialSequenceMatching = false)
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\n"));
-            Append($"checkpoint-v4|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600CameraCalibration.AlgorithmVersion}|{Hce600ColmapPosePriors.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{matcherOverlap}|{maxFeatures}|{threads}|{images.Count}");
+            Append($"checkpoint-v5|{Hce600PhotoPreFilter.AlgorithmVersion}|{Hce600CameraCalibration.AlgorithmVersion}|{Hce600ColmapPosePriors.AlgorithmVersion}|{Hce600ColmapGeoreference.AlgorithmVersion}|{blockSize}|{overlap}|{matcherOverlap}|{maxFeatures}|{threads}|spatialSequence={useSpatialSequenceMatching}|{images.Count}");
             foreach (string sidecarName in new[] { "camera.txt", "posFile.txt", "posFile_NE.txt", "task_info.txt", "task_info.json" })
             {
                 string sidecar = Path.Combine(taskDirectory, sidecarName);
