@@ -8944,3 +8944,9 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 ### CI observation — 23.12.2026
 
 - Первый запуск feature Windows CI `51101560957` остановился на OpenMVS runtime gate до сборки приложения: PowerShell `--help` capture не обнаружил строку `--resolution-level`. Это пока **не доказательство отсутствия опции**: help capture был изменён на `-h` с fallback `--help` и явным выводом текста; ожидается повторный запуск. До прохождения gate нельзя считать OpenMVS runtime совместимость подтверждённой.
+
+
+### Повторная диагностика OpenMVS CLI smoke — 23.12.2026
+
+- Run `51101734733` снова остановился на этапе OpenMVS runtime gate до сборки. Логи показывают, что PowerShell pipeline `& exe -h 2>&1` получил пустой stdout/stderr; это не подтверждает ни наличие, ни отсутствие параметра.
+- Smoke gate переведён на прямое перенаправление stdout/stderr в файлы через `Start-Process -RedirectStandardOutput/-RedirectStandardError`, с повтором для `--help`. Следующий Windows CI должен дать реальный текст справки и подтвердить CLI контракт.
