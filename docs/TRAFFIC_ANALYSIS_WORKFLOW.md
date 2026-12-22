@@ -152,3 +152,11 @@ The adapter follows the upstream YOLOX ValTransform default (legacy=false): Open
 - COCO labels car/bus/motorcycle/truck сами по себе не определяют все семь дорожных категорий и осность.
 - Реальная точность, FPS и устойчивость на длинных видео ещё не приняты; до официальных отчётов нужен объектный коэффициент приведённых единиц вместо нейтрального provisional 1.0.
 - CI #2742 подтвердил сборку и текущие regression projects, но не реальное видео и не публикацию ZIP.
+
+
+
+## UI concurrency and legacy project identity (22.12.2026)
+
+- The YOLOX-S download control is disabled before the asynchronous `.onnx.download` transfer starts. A re-entrancy guard ignores repeated clicks, and `finally` always restores the button after success or failure. The temporary file is not treated as a verified model until SHA-256 and ONNX tensor contract validation succeed.
+- Legacy `.encproj` files may have an empty `ObjectId`. The required UX is a confirmation dialog from the «Открыть анализ трафика» entry point that lets the operator select/create the correct registry object, assign its stable ObjectId and save the project in one action. Never derive ObjectId from project name, and never initialize a Traffic database under an empty or guessed ID.
+- Current implementation status: YOLOX-S download busy-state is implemented. The legacy one-click ObjectId assignment dialog is still pending; do not describe the legacy flow as implemented until its registry persistence and regression coverage are complete.
