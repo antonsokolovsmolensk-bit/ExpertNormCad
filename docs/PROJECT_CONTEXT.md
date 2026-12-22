@@ -8469,3 +8469,37 @@ HCE600 remains frozen for the user's live build 2667 acceptance. No HCE600 code,
 
 
 YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with upstream YOLOX ValTransform default (legacy=false): OpenCV BGR channel order is preserved, tensor values remain float32 in 0–255 (no /255 normalization), resized pixels are top-left aligned, and padding value 114 is placed on the right/bottom. The first implementation's RGB/0–1 centered-letterbox assumption was corrected before CI acceptance. TrafficRegression golden fixtures now assert the official default. A custom export that embeds another preprocessing contract must declare it explicitly and use a matching adapter contract.
+
+
+## New-project block slicing and block-status visibility (2026-12-22)
+
+**Status: REQUIREMENT RECORDED / NOT IMPLEMENTED.** This is a separate HCE600 improvement, strictly gated by completion and explicit owner acceptance of the live build 2667 checks. It must not be mixed into the Traffic module or its storage, UI, inference, or tests.
+
+### Spatial-angular grouping for new captures only
+
+- For newly created projects/capture sets, raise the target block size from the current 200-frame baseline to a configurable target in the 450–500 frame range. The intended result is to keep forward and reverse passes of the same road section together and reduce small 40–50-frame tail blocks.
+- Partition by spatial zones using E/N positions, with a target overlap of 20–30% across the project's tasks, and group frames with compatible camera viewing direction (Azimuth/Yaw). The implementation must define deterministic tolerances and handle missing/noisy pose metadata conservatively rather than silently mixing incompatible views.
+- Frames left unmatched at spatial/angular boundaries should be assigned to explicit overlap-bridge blocks containing suitable boundary frames from adjacent blocks. Bridge membership must be recorded in the manifest and must not cause duplicate counting or ambiguous ownership of source frames.
+- Preserve source-frame provenance and deterministic ordering. Validate that all eligible frames are accounted for exactly once as primary members, while bridge references are explicit overlap references rather than destructive reassignment.
+
+### Existing-project protection
+
+- **Never automatically re-slice a project that already has generated/accepted block manifests**, including the current `HCE600_Stitch_Current`, during preflight, inspection, resume, or ordinary project opening.
+- Existing manifests, block IDs, completed block outputs, databases, and scene artifacts remain authoritative and unchanged. The new algorithm applies only when creating a new block plan for a new capture set, unless the owner later explicitly requests a separately designed migration.
+- Preflight remains read-only. It may report the detected slicing-plan version and whether a project is eligible for new-plan creation, but must not rewrite manifests or move frames.
+- Add regression coverage proving that a project with existing manifests is not re-sliced and that completed/georeferenced block outputs remain addressable.
+
+### Block-list status
+
+- In the block list, display the actual Resume Guard state adjacent to each block name and frame count, e.g. `[ГОТОВ] ImageTask\\Задача12\\block_0002 — 57 кадров` and `[ОЖИДАЕТ] ImageTask\\Задача6\\block_0001 — 200 кадров`.
+- Status must be derived from the same authoritative Resume Guard/preflight evaluation used to decide whether a block can be skipped or needs processing. Do not infer READY from a folder name or the mere presence of partial files.
+- Distinguish at least ready/accepted (including successful georeference as required by the existing completion contract), waiting/not processed, in progress, failed, and needs-review states where available. Refresh the displayed status after a run without mutating block artifacts.
+
+### Implementation sequence and gate
+
+1. Do not start implementation while the owner is still copying the new large object and validating checkpoints/DTM on build 2667.
+2. After explicit owner acceptance, inspect current block planner, manifest schema/versioning, Resume Guard status source, and regression fixtures before changing code.
+3. Implement a versioned planner for new projects only, then add deterministic spatial/angular grouping, overlap bridges, migration-protection tests, and UI status binding.
+4. Keep this work independent from Traffic. Do not alter the frozen build 2667 user's local project or any active HCE600 queue, database, manifest, or artifact.
+5. The owner asked to be notified when ready to implement; readiness means the Traffic work can proceed independently and the HCE600 acceptance gate has been respected, not that this slicing feature is already implemented.
+
