@@ -13,14 +13,14 @@
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <WrapPanel>
-                <Button Content="1. Выбрать видео" Click="SelectVideo_Click" Padding="12,7" Margin="0,0,8,0"/>
-                <Button Content="Скачать YOLOX-S COCO (Apache-2.0)" Click="DownloadModel_Click" Padding="12,7" Margin="0,0,8,0"/>
-                <Button Content="Выбрать ONNX…" Click="SelectModel_Click" Padding="12,7" Margin="0,0,8,0"/>
-                <Button Content="Рисовать створ" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0"/>
-                <Button Content="Очистить створ" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0"/>
+                <Button Content="1. Выбрать видео" Click="SelectVideo_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать исходное видео для анализа транспортного потока."/>
+                <Button Content="Скачать YOLOX-S COCO (Apache-2.0)" Click="DownloadModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Загрузить официальную модель YOLOX-S COCO (Apache-2.0) для локального CPU-распознавания."/>
+                <Button Content="Выбрать ONNX…" Click="SelectModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать локальный детектор в формате ONNX."/>
+                <Button Content="Рисовать створ" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Задать линию створа двумя щелчками по кадру; пересечения транспорта будут учитываться по ней."/>
+                <Button Content="Очистить створ" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Удалить линию створа и задать её заново."/>
                 <Button x:Name="BtnRunAnalysis" Content="▶ Запустить анализ" Click="RunAnalysis_Click"
-                        Background="#047857" Foreground="White" FontWeight="Bold" Padding="14,7" Margin="0,0,8,0"/>
-                <Button Content="Отмена" Click="CancelAnalysis_Click" Padding="12,7"/>
+                        Background="#047857" Foreground="White" FontWeight="Bold" Padding="14,7" Margin="0,0,8,0" ToolTip="Запустить обнаружение и сопровождение транспорта, подсчёт пересечений створа и интенсивности."/>
+                <Button Content="Отмена" Click="CancelAnalysis_Click" Padding="12,7" ToolTip="Выполнить действие «Отмена» в камеральном модуле."/>
             </WrapPanel>
             <TextBlock x:Name="TxtVideoInfo" Text="Видео не выбрано" Foreground="#CBD5E1" Margin="2,8,2,2"/>
             <TextBlock x:Name="TxtModelInfo" Text="YOLOX-S не загружена" Foreground="#FBBF24" Margin="2,2,2,2"/>
@@ -40,7 +40,7 @@
                 <TextBlock Text="Ручная проверка: выберите категорию, укажите число осей 2–12 и отметьте подтверждение."
                            Foreground="#CBD5E1" VerticalAlignment="Center"/>
                 <Button Content="Сохранить проверку" Click="SaveManualReview_Click"
-                        Padding="10,4" Margin="10,0,0,0"/>
+                        Padding="10,4" Margin="10,0,0,0" ToolTip="Сохранить ручную категорию, число осей и отметку проверки выбранного ТС."/>
             </StackPanel>
             <DataGrid x:Name="GridTrafficCrossings" AutoGenerateColumns="False" IsReadOnly="False"
                       CanUserAddRows="False" Background="#0F172A" Foreground="#F8FAFC"
@@ -77,9 +77,9 @@
             <TextBlock x:Name="TxtTrafficStatus" Text="Выберите видео, загрузите модель и задайте створ двумя щелчками по кадру."
                        Foreground="#BAE6FD" TextWrapping="Wrap" VerticalAlignment="Center"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button Content="Экспорт CSV" Click="ExportCsv_Click" Padding="10,6" Margin="8,0,4,0"/>
-                <Button Content="Экспорт XLSX" Click="ExportXlsx_Click" Padding="10,6" Margin="4,0,0,0"/>
-                <Button Content="ПОС-АД CSV" Click="ExportPosAd_Click" Padding="10,6" Margin="4,0,0,0"/>
+                <Button Content="Экспорт CSV" Click="ExportCsv_Click" Padding="10,6" Margin="8,0,4,0" ToolTip="Сохранить интенсивность и классификацию в CSV."/>
+                <Button Content="Экспорт XLSX" Click="ExportXlsx_Click" Padding="10,6" Margin="4,0,0,0" ToolTip="Сохранить результаты анализа трафика в книге Excel XLSX."/>
+                <Button Content="ПОС-АД CSV" Click="ExportPosAd_Click" Padding="10,6" Margin="4,0,0,0" ToolTip="Экспортировать результаты в CSV для дальнейшей обработки в ПОС-АД."/>
             </StackPanel>
         </DockPanel>
     </Grid>

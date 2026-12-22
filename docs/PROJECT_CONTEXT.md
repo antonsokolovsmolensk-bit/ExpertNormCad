@@ -8647,3 +8647,12 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - UI defaults: target 475 frames, 25% context overlap, H layer 3.0 m. Pooled reruns detect the v2 manifest and request fingerprint-validated resume; incomplete existing workspaces remain NEEDS_REVIEW and are not overwritten.
 - Bridge/tie-only blocks between adjacent H layers are still reconstructed/georeferenced for continuity but are explicitly excluded from DSM/DTM surface contribution. Regression asserts the bridge classification and surface exclusion.
 - This is an integration checkpoint, not a production release: Windows CI and real-object georeference/DTM QA are still required. Standard per-ImageTask remains the default.
+
+
+## UI ToolTip coverage (2026-12-22)
+- Added Russian hover descriptions to HCE600 field-processing controls, including folder selection, per-ImageTask/pooled switch, safe resume inspection and execution, dense-cloud georeferencing, unified-scene assembly, stop-after-current-block, and field utilities.
+- Added hover descriptions to the PLY viewer: open/view presets, DXF/CSV/TXT/TSV survey-point import, Ground/Check visibility, and E/N/H confirmation.
+- Added hover descriptions to HCE600 DTM workflow, including CRS/datum confirmation and DTM/VRMS calculation.
+- Added hover descriptions to all traffic-analysis actions: video/model selection, gate drawing/clearing, analysis, cancellation, manual review, and CSV/XLSX/ПОС-АД exports.
+- Added/filled hover descriptions across the cameral window's map, editing, photo/GoPro, satellite vectorization, block queue, export, and traffic-launch controls. Existing descriptions are preserved.
+- These are UI discoverability changes only; processing algorithms, defaults, source data, queue state, and export calculations are unchanged.

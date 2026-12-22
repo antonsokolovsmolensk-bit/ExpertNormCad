@@ -80,7 +80,7 @@
         <DataTemplate x:Key="HotPaletteItemTemplate">
             <Button Content="{Binding DisplayLabel}" Tag="{Binding}" Margin="0,0,5,0" Padding="8,3"
                     Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569"
-                    Click="BtnHotObjItem_Click"/>
+                    Click="BtnHotObjItem_Click" ToolTip="Открыть выбранный объект камеральной карты и показать действия."/>
         </DataTemplate>
     </Window.Resources>
 
@@ -112,7 +112,7 @@
                                 Background="#1E293B" Foreground="#38BDF8" BorderBrush="#38BDF8"
                                 ToolTip="Сохранить карту в AutoCAD (DWG / DXF) или MapInfo (MIF/MID) со слоями ГОСТ"
                                 Click="BtnExportGostDirect_Click"/>
-                    <Button x:Name="BtnApplyToMain" Content="💾 Передать в окно 1" Click="BtnApplyToMain_Click" Background="#D97706" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2"/>
+                    <Button x:Name="BtnApplyToMain" Content="💾 Передать в окно 1" Click="BtnApplyToMain_Click" Background="#D97706" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2" ToolTip="Передать подтверждённые камеральные результаты в главное окно проекта."/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="Направление:" Foreground="#CBD5E1" FontSize="11"
@@ -161,22 +161,22 @@
                             <Button x:Name="BtnToolPolyline" Content="╱ Полилиния (new)" Click="BtnToolPolyline_Click" Background="#334155" ToolTip="Включает рисование ломаной из нескольких вершин; ПКМ завершает" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnToolStraightLine" Content="／ Отрезок (2 точки)" Click="BtnToolStraightLine_Click" Background="#334155" ToolTip="Создать один прямой CAD-отрезок: начало и конец двумя кликами; привязка к узлам" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
                             <Button x:Name="BtnToolPolygon" Content="⬠ Полигон (+fill)" Click="BtnToolPolygon_Click" Background="#334155" ToolTip="Включает рисование замкнутого контура; до явного нажатия точки только выбираются" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolRect90" Content="▭ Дом 90°" Click="BtnToolRect90_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolPoint" Content="📍 Точечный знак" Click="BtnToolPoint_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolSnap" Content="🧲 Стыковать разрыв (JOIN)" Click="BtnToolSnap_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolReverse" Content="⇄ Разворот бровки" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolRecode" Content="🏷 Перекодировать" Click="BtnToolRecode_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnToolDelete" Content="🗑 Удалить" Click="BtnToolDelete_Click" Background="#7F1D1D" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnToolRect90" Content="▭ Дом 90°" Click="BtnToolRect90_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Построить прямоугольный контур здания с ортогональными углами."/>
+                            <Button x:Name="BtnToolPoint" Content="📍 Точечный знак" Click="BtnToolPoint_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Разместить точечный условный знак выбранного кода ГОСТ."/>
+                            <Button x:Name="BtnToolSnap" Content="🧲 Стыковать разрыв (JOIN)" Click="BtnToolSnap_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Соединить выбранные концы геометрии и закрыть разрыв."/>
+                            <Button x:Name="BtnToolReverse" Content="⇄ Разворот бровки" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Изменить направление линии бровки/бергштриха."/>
+                            <Button x:Name="BtnToolRecode" Content="🏷 Перекодировать" Click="BtnToolRecode_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Изменить код выбранного объекта."/>
+                            <Button x:Name="BtnToolDelete" Content="🗑 Удалить" Click="BtnToolDelete_Click" Background="#7F1D1D" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Удалить выбранный объект после проверки выделения."/>
                         </WrapPanel>
                     </TabItem>
 
                     <TabItem Header="2. Точки и Метрика">
                         <WrapPanel Margin="2,4,2,2">
-                            <Button x:Name="BtnPtsDelRadius" Content="⭕ .del (удалить в радиусе)" Click="BtnPtsDelRadius_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnPtsDotRadius" Content="🎯 .dot (согласовать в радиусе)" Click="BtnPtsDotRadius_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnPtsCommonJoin" Content="➕ Общая точка (+join)" Click="BtnPtsCommonJoin_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnPtsDeformSegment" Content="📐 Двигать участок (-mov)" Click="BtnPtsDeformSegment_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnPtsCleanLoops" Content="🧹 Удалить петли и дубли" Click="BtnPtsCleanLoops_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button x:Name="BtnPtsDelRadius" Content="⭕ .del (удалить в радиусе)" Click="BtnPtsDelRadius_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Удалить выбранный объект после проверки выделения."/>
+                            <Button x:Name="BtnPtsDotRadius" Content="🎯 .dot (согласовать в радиусе)" Click="BtnPtsDotRadius_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Согласовать точки в заданном радиусе по правилам .dot."/>
+                            <Button x:Name="BtnPtsCommonJoin" Content="➕ Общая точка (+join)" Click="BtnPtsCommonJoin_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Соединить выбранные концы геометрии и закрыть разрыв."/>
+                            <Button x:Name="BtnPtsDeformSegment" Content="📐 Двигать участок (-mov)" Click="BtnPtsDeformSegment_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Переместить выбранный участок геометрии с сохранением связности."/>
+                            <Button x:Name="BtnPtsCleanLoops" Content="🧹 Удалить петли и дубли" Click="BtnPtsCleanLoops_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Удалить выбранный объект после проверки выделения."/>
                         </WrapPanel>
                     </TabItem>
 
@@ -185,73 +185,73 @@
                             <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
                                 <MenuItem Header="🗂 Город, дороги и сети ▾" Background="#1E3A5F" Foreground="White" FontWeight="SemiBold" Padding="9,4"
                                           ToolTip="Быстрый переход к группам условных знаков камеральной карты">
-                                    <MenuItem Header="🏙 Город и кварталы" Foreground="#111827" Padding="10,5">
-                                        <MenuItem Header="Внутренняя структура населённого пункта" Tag="4. Населённые пункты|Внутренняя структура НП" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Части кварталов" Tag="4. Населённые пункты|Части кварталов" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Улицы и проезды" Tag="4. Населённые пункты|Улицы и проезды" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Покрытия, тротуары и переходы" Tag="4. Населённые пункты|Покрытия, тротуары, переходы" Click="OpenLegendGroup_Click"/>
+                                    <MenuItem Header="🏙 Город и кварталы" Foreground="#111827" Padding="10,5" ToolTip="Выполнить команду камеральной обработки: 🏙 Город и кварталы.">
+                                        <MenuItem Header="Внутренняя структура населённого пункта" Tag="4. Населённые пункты|Внутренняя структура НП" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Внутренняя структура населённого пункта."/>
+                                        <MenuItem Header="Части кварталов" Tag="4. Населённые пункты|Части кварталов" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Части кварталов."/>
+                                        <MenuItem Header="Улицы и проезды" Tag="4. Населённые пункты|Улицы и проезды" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Улицы и проезды."/>
+                                        <MenuItem Header="Покрытия, тротуары и переходы" Tag="4. Населённые пункты|Покрытия, тротуары, переходы" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Покрытия, тротуары и переходы."/>
                                     </MenuItem>
-                                    <MenuItem Header="🛣 Дорожная сеть" Foreground="#111827" Padding="10,5">
-                                        <MenuItem Header="Автомобильные дороги с покрытием" Tag="6. Дорожная сеть|Автомобильные дороги с покрытием" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Грунтовые и полевые дороги" Tag="6. Дорожная сеть|Грунтовые и полевые дороги" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Мосты и путепроводы" Tag="6. Дорожная сеть|Мосты и путепроводы" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Дорожные устройства и ограждения" Tag="6. Дорожная сеть|Дорожные ограждения и устройства" Click="OpenLegendGroup_Click"/>
+                                    <MenuItem Header="🛣 Дорожная сеть" Foreground="#111827" Padding="10,5" ToolTip="Выполнить команду камеральной обработки: 🛣 Дорожная сеть.">
+                                        <MenuItem Header="Автомобильные дороги с покрытием" Tag="6. Дорожная сеть|Автомобильные дороги с покрытием" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Автомобильные дороги с покрытием."/>
+                                        <MenuItem Header="Грунтовые и полевые дороги" Tag="6. Дорожная сеть|Грунтовые и полевые дороги" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Грунтовые и полевые дороги."/>
+                                        <MenuItem Header="Мосты и путепроводы" Tag="6. Дорожная сеть|Мосты и путепроводы" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Мосты и путепроводы."/>
+                                        <MenuItem Header="Дорожные устройства и ограждения" Tag="6. Дорожная сеть|Дорожные ограждения и устройства" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Дорожные устройства и ограждения."/>
                                     </MenuItem>
-                                    <MenuItem Header="🔧 Инженерные сети" Foreground="#111827" Padding="10,5">
-                                        <MenuItem Header="Подземные трубопроводы" Tag="5. Промышленность и соцобъекты|Подземные трубопроводы" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Кабели и воздушные сети" Tag="5. Промышленность и соцобъекты|Кабели и воздушные сети" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Сооружения на сетях" Tag="5. Промышленность и соцобъекты|Сооружения на сетях" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Электроснабжение и связь" Tag="5. Промышленность и соцобъекты|Электроснабжение и связь" Click="OpenLegendGroup_Click"/>
-                                        <MenuItem Header="Водоснабжение" Tag="5. Промышленность и соцобъекты|Водоснабжение" Click="OpenLegendGroup_Click"/>
+                                    <MenuItem Header="🔧 Инженерные сети" Foreground="#111827" Padding="10,5" ToolTip="Выполнить команду камеральной обработки: 🔧 Инженерные сети.">
+                                        <MenuItem Header="Подземные трубопроводы" Tag="5. Промышленность и соцобъекты|Подземные трубопроводы" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Подземные трубопроводы."/>
+                                        <MenuItem Header="Кабели и воздушные сети" Tag="5. Промышленность и соцобъекты|Кабели и воздушные сети" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Кабели и воздушные сети."/>
+                                        <MenuItem Header="Сооружения на сетях" Tag="5. Промышленность и соцобъекты|Сооружения на сетях" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Сооружения на сетях."/>
+                                        <MenuItem Header="Электроснабжение и связь" Tag="5. Промышленность и соцобъекты|Электроснабжение и связь" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Электроснабжение и связь."/>
+                                        <MenuItem Header="Водоснабжение" Tag="5. Промышленность и соцобъекты|Водоснабжение" Click="OpenLegendGroup_Click" ToolTip="Открыть раздел условных знаков: Водоснабжение."/>
                                     </MenuItem>
                                 </MenuItem>
                             </Menu>
-                            <Button x:Name="BtnCreatePoles" Content="⚡ Опоры ЛЭП (по углам и шагу)" Click="BtnCreatePoles_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnCreateCulverts" Content="🌉 Трубы/мосты на пересечении" Click="BtnCreateCulverts_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button x:Name="BtnContourSign" Content="↕ Разворот бергштриха" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,8,0"/>
-                            <CheckBox x:Name="ChkShowPoints" Content="Пикеты и коды" IsChecked="True" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <Button x:Name="BtnCreatePoles" Content="⚡ Опоры ЛЭП (по углам и шагу)" Click="BtnCreatePoles_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Разместить опоры ЛЭП по углам и заданному шагу."/>
+                            <Button x:Name="BtnCreateCulverts" Content="🌉 Трубы/мосты на пересечении" Click="BtnCreateCulverts_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Создать трубы/мосты в местах пересечения геометрий."/>
+                            <Button x:Name="BtnContourSign" Content="↕ Разворот бергштриха" Click="BtnToolReverse_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,8,0" ToolTip="Изменить направление линии бровки/бергштриха."/>
+                            <CheckBox x:Name="ChkShowPoints" Content="Пикеты и коды" IsChecked="True" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Показать или скрыть полевые пикеты и коды."/>
                             <CheckBox x:Name="ChkShowDxfControlPoints" Content="Опорные точки DXF" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Показать/скрыть оранжевые контрольные точки, автоматически извлечённые из DXF. Сами точки остаются доступны фотограмметрии даже когда маркеры скрыты."/>
                         </WrapPanel>
                     </TabItem>
 
                     <TabItem Header="4. Контроль и Выборка">
                         <WrapPanel Margin="2,4,2,2">
-                            <Button Content="🔍 Парный контроль (узлы / разрывы)" Click="BtnRunPairAudit_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button Content="✖ Снять подсветку" Click="BtnClearAuditMarkers_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button Content="⚙ Настройки (F8)" Click="BtnEditorSettingsF8_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
-                            <Button Content="🗺 Экспорт MIF/MID (ГОСТ)" Click="BtnExportMifMid_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,4,0"/>
+                            <Button Content="🔍 Парный контроль (узлы / разрывы)" Click="BtnRunPairAudit_Click" Background="#1D4ED8" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Проверить пары узлов и разрывы геометрии."/>
+                            <Button Content="✖ Снять подсветку" Click="BtnClearAuditMarkers_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Очистить диагностическую подсветку без изменения геометрии."/>
+                            <Button Content="⚙ Настройки (F8)" Click="BtnEditorSettingsF8_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Открыть настройки редактора и привязок."/>
+                            <Button Content="🗺 Экспорт MIF/MID (ГОСТ)" Click="BtnExportMifMid_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,4,0" ToolTip="Выполнить действие «🗺 Экспорт MIF/MID (ГОСТ)» в камеральном модуле."/>
                         </WrapPanel>
                     </TabItem>
 
                     <TabItem Header="5. Фото и GoPro">
                         <WrapPanel Orientation="Horizontal" Margin="2,4,2,2">
-                            <Button x:Name="BtnStitchVision" Content="✨ Сшить точки + Зрение" Click="BtnStitchVision_Click" Background="#059669" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnAutoField" Content="🚀 Автообработка поля" Click="BtnAutoField_Click" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnGroundSessions" Content="🎥 Выезды GoPro" Click="BtnGroundSessions_Click" Background="#0F766E" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnGoProOrtho" Content="🗺 Орто-план (МСК-25)" Click="BtnGoProOrtho_Click" Background="#065F46" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
+                            <Button x:Name="BtnStitchVision" Content="✨ Сшить точки + Зрение" Click="BtnStitchVision_Click" Background="#059669" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2" ToolTip="Сшить полевые точки и результаты компьютерного зрения в камеральную геометрию."/>
+                            <Button x:Name="BtnAutoField" Content="🚀 Автообработка поля" Click="BtnAutoField_Click" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="9,4" Margin="0,0,5,2" ToolTip="Запустить автоматическую обработку полевых материалов."/>
+                            <Button x:Name="BtnGroundSessions" Content="🎥 Выезды GoPro" Click="BtnGroundSessions_Click" Background="#0F766E" Foreground="White" Padding="9,4" Margin="0,0,5,2" ToolTip="Открыть наземные выезды GoPro и фотоматериалы."/>
+                            <Button x:Name="BtnGoProOrtho" Content="🗺 Орто-план (МСК-25)" Click="BtnGoProOrtho_Click" Background="#065F46" Foreground="White" Padding="9,4" Margin="0,0,5,2" ToolTip="Построить орто-план наземной съёмки в МСК-25."/>
                             <Button x:Name="BtnGoProOrthoColmap" Content="📐 COLMAP + плотная модель" Click="BtnGoProOrthoColmap_Click" IsEnabled="True" ToolTip="Запустить наземный конвейер GoPro/Insta360: COLMAP, плотная реконструкция (CUDA или OpenMVS CPU) и орто-проекция в МСК-25. При недоступности/ошибке COLMAP предусмотрен резервный маршрутный фотоплан по GPS." Background="#0E7490" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnStitchPanoramas" Content="🧵 Панорамы / Сжатие" Click="BtnStitchPanoramas_Click" Background="#B45309" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnConvert360Tool" Content="🌐 Insta360 → GoPro" Click="BtnConvert360Tool_Click" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnGroundReconstruct" Content="▶ Считать GoPro" Click="BtnGroundReconstruct_Click" Background="#0E7490" Foreground="White" Padding="9,4" Margin="0,0,5,2"/>
-                            <Button x:Name="BtnMediaMoveDropdown" Content="🧭 Треки и перенос ▾" Click="BtnMediaMoveDropdown_Click" Background="#6D28D9" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,6,2">
-                                <Button.ContextMenu>
+                            <Button x:Name="BtnStitchPanoramas" Content="🧵 Панорамы / Сжатие" Click="BtnStitchPanoramas_Click" Background="#B45309" Foreground="White" Padding="9,4" Margin="0,0,5,2" ToolTip="Открыть сборку панорам и сжатие фотоматериалов."/>
+                            <Button x:Name="BtnConvert360Tool" Content="🌐 Insta360 → GoPro" Click="BtnConvert360Tool_Click" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,5,2" ToolTip="Преобразовать материалы Insta360 в формат GoPro."/>
+                            <Button x:Name="BtnGroundReconstruct" Content="▶ Считать GoPro" Click="BtnGroundReconstruct_Click" Background="#0E7490" Foreground="White" Padding="9,4" Margin="0,0,5,2" ToolTip="Запустить реконструкцию по наземной съёмке GoPro."/>
+                            <Button x:Name="BtnMediaMoveDropdown" Content="🧭 Треки и перенос ▾" Click="BtnMediaMoveDropdown_Click" Background="#6D28D9" Foreground="White" FontWeight="SemiBold" Padding="9,4" Margin="0,0,6,2" ToolTip="Выполнить действие «🧭 Треки и перенос ▾» в камеральном модуле.">
+                                <Button.ContextMenu ToolTip="Выполнить действие «» в камеральном модуле.">
                                     <ContextMenu x:Name="CtxMediaMoveMenu">
-                                        <MenuItem Header="🧲 Двигать одну точку съёмки" Click="BtnCamMovePoint_Click"/>
-                                        <MenuItem Header="🧲 Сдвинуть весь трек выезда" Click="BtnCamMoveBatch_Click"/>
+                                        <MenuItem Header="🧲 Двигать одну точку съёмки" Click="BtnCamMovePoint_Click" ToolTip="Выполнить команду камеральной обработки: 🧲 Двигать одну точку съёмки."/>
+                                        <MenuItem Header="🧲 Сдвинуть весь трек выезда" Click="BtnCamMoveBatch_Click" ToolTip="Выполнить команду камеральной обработки: 🧲 Сдвинуть весь трек выезда."/>
                                         <Separator/>
-                                        <MenuItem Header="🧭 Нарисовать трек + авторазнос фото" Click="BtnDrawTrackAndVerify_Click"/>
-                                        <MenuItem Header="📍 Перенос группы снимков по 2 точкам" Click="BtnCamGroupMoveToPoint_Click"/>
+                                        <MenuItem Header="🧭 Нарисовать трек + авторазнос фото" Click="BtnDrawTrackAndVerify_Click" ToolTip="Выполнить команду камеральной обработки: 🧭 Нарисовать трек + авторазнос фото."/>
+                                        <MenuItem Header="📍 Перенос группы снимков по 2 точкам" Click="BtnCamGroupMoveToPoint_Click" ToolTip="Выполнить команду камеральной обработки: 📍 Перенос группы снимков по 2 точкам."/>
                                         <Separator/>
-                                        <MenuItem Header="🧹 Убрать треки с карты" Click="BtnCamClearTracks_Click"/>
+                                        <MenuItem Header="🧹 Убрать треки с карты" Click="BtnCamClearTracks_Click" ToolTip="Выполнить команду камеральной обработки: 🧹 Убрать треки с карты."/>
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>
-                            <CheckBox x:Name="ChkShowPhotoMesh" Content="Фото 360°/БПЛА" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                            <CheckBox x:Name="ChkShowPhotoMesh" Content="Фото 360°/БПЛА" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,0,2" ToolTip="Показать или скрыть фотоматериалы 360° и БПЛА."/>
                             <CheckBox x:Name="ChkShowSphericalSparse" Content="Sparse-точки GoPro 360°" IsChecked="False" Checked="CanvasOption_Changed" Unchecked="CanvasOption_Changed" Foreground="#67E8F9" VerticalAlignment="Center" Margin="8,0,0,2" ToolTip="Показывать/скрывать разреженные 3D-точки нативной сферической реконструкции. Слой появляется только после подтверждённой геопривязки; это не плотное облако и не ортофотоплан."/>
                             <!-- Скрытые кнопки: на них ссылаются методы вставки новых кнопок и панель -->
-                            <Button x:Name="BtnCamMovePoint" Content="🧲 Двигать точку" Click="BtnCamMovePoint_Click" Visibility="Collapsed"/>
-                            <Button x:Name="BtnCamMoveBatch" Content="🧲 Весь трек" Click="BtnCamMoveBatch_Click" Visibility="Collapsed"/>
-                            <Button x:Name="BtnCamClearTracks" Content="🧹 Убрать треки" Click="BtnCamClearTracks_Click" Visibility="Collapsed"/>
+                            <Button x:Name="BtnCamMovePoint" Content="🧲 Двигать точку" Click="BtnCamMovePoint_Click" Visibility="Collapsed" ToolTip="Выполнить действие «🧲 Двигать точку» в камеральном модуле."/>
+                            <Button x:Name="BtnCamMoveBatch" Content="🧲 Весь трек" Click="BtnCamMoveBatch_Click" Visibility="Collapsed" ToolTip="Выполнить действие «🧲 Весь трек» в камеральном модуле."/>
+                            <Button x:Name="BtnCamClearTracks" Content="🧹 Убрать треки" Click="BtnCamClearTracks_Click" Visibility="Collapsed" ToolTip="Выполнить действие «🧹 Убрать треки» в камеральном модуле."/>
                         </WrapPanel>
                     </TabItem>
                     <TabItem Header="6. Спутник 2D">
@@ -280,56 +280,56 @@
                                     <ComboBoxItem Content="Z23" Tag="23"/>
                                 </ComboBox>
                                 <Button x:Name="BtnCamSetSatelliteBoundary" Content="▭ Обвести область" Click="BtnCamSetSatelliteBoundary_Click" Background="#475569" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Нажмите, затем укажите на карте два противоположных угла прямоугольной области; после этого можно скачивать тайлы."/>
-                                <Button x:Name="BtnCamDownloadSatellite" Content="⬇ Скачать область" Click="BtnCamDownloadSatellite_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button x:Name="BtnCamDownloadSatellite" Content="⬇ Скачать область" Click="BtnCamDownloadSatellite_Click" Background="#0369A1" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Скачать спутниковые тайлы внутри заданной прямоугольной области."/>
                                 <Button x:Name="BtnCamProbeSatelliteZoom" Content="🔬 Проверить Z21–23" Click="BtnCamProbeSatelliteZoom_Click"
                                         Background="#0F766E" Foreground="White" Padding="8,4" Margin="0,0,5,0"
                                         ToolTip="Проверяет на нескольких точках, дают ли Z22/Z23 реальную детализацию относительно родительских тайлов. Весь участок не скачивается; кэш и геометрия проекта не меняются."/>
-                                <Button Content="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
-                                <Button Content="↶ Отменить этап" Click="BtnCamUndoSatellite_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,5,0"/>
+                                <Button Content="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click" Background="#047857" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Открыть пошаговые инструкции процесса."/>
+                                <Button Content="↶ Отменить этап" Click="BtnCamUndoSatellite_Click" Background="#334155" Foreground="White" Padding="8,4" Margin="0,0,5,0" ToolTip="Отменить последний этап."/>
                             </WrapPanel>
                             <!-- Все четыре этапа собраны в одном упорядоченном меню. -->
                             <WrapPanel Margin="0,0,0,3" VerticalAlignment="Center">
                                 <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
-                                    <MenuItem Header="▶ ЭТАПЫ ВЕКТОРИЗАЦИИ ▾" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="10,5">
+                                    <MenuItem Header="▶ ЭТАПЫ ВЕКТОРИЗАЦИИ ▾" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="10,5" ToolTip="Выполнить команду камеральной обработки: ▶ ЭТАПЫ ВЕКТОРИЗАЦИИ ▾.">
                                         <MenuItem Header="Ⅰ Первый проход — цветовые контуры" Click="BtnCamFirstPass_Click" ToolTip="Формирует исходные цветовые контуры спутникового растра."/>
                                         <MenuItem x:Name="BtnCamSecondPass" Header="Ⅱ Второй проход — уточнение контуров" Click="BtnCamSecondPass_Click" ToolTip="Строит второй набор контуров с учётом исключений и маски зелени."/>
                                         <Separator/>
                                         <MenuItem x:Name="BtnCamReviewQueue" Header="Ⅲ Третий проход — очередь проверки" Click="BtnCamReviewQueue_Click" ToolTip="Открывает очередь контуров второго прохода для проверки."/>
                                         <MenuItem Header="Ⅳ Четвёртый проход — найти зелень" Click="BtnCamStage4_Click" ToolTip="Автоматически выделяет кандидатов растительности."/>
                                         <Separator/>
-                                        <MenuItem Header="Ⅴ Обучение моделей по полевым точкам">
+                                        <MenuItem Header="Ⅴ Обучение моделей по полевым точкам" ToolTip="Выполнить команду камеральной обработки: Ⅴ Обучение моделей по полевым точкам.">
                                             <MenuItem Header="Модель A — средний цвет Lab" Click="BtnCamTrainPixelModelA_Click" ToolTip="Обучает профиль класса по среднему цвету пикселей под полевыми точками."/>
                                             <MenuItem Header="Модель B — цвет и разброс Lab" Click="BtnCamTrainPixelModelB_Click" ToolTip="Учитывает средний цвет и внутриклассовый разброс."/>
                                             <MenuItem Header="Модель C — ближайшие образцы (k-NN)" Click="BtnCamTrainPixelModelC_Click" ToolTip="Классифицирует по ближайшим обучающим пикселям."/>
                                         </MenuItem>
                                         <Separator/>
-                                        <MenuItem Header="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click"/>
+                                        <MenuItem Header="❔ Пошаговый помощник" Click="BtnCamOpenSatelliteWizard_Click" ToolTip="Выполнить команду камеральной обработки: ❔ Пошаговый помощник."/>
                                     </MenuItem>
                                 </Menu>
                                 <Menu Background="Transparent" VerticalAlignment="Center" Margin="0,0,6,0">
-                                    <MenuItem Header="⚙ Проверка и подтверждение ▾" Background="#334155" Foreground="White" Padding="9,5">
-                                        <MenuItem x:Name="BtnCamSelectSimilarNoise" Header="◎ Выбрать похожие контуры" Click="BtnCamSelectSimilarNoise_Click"/>
-                                        <MenuItem Header="− Пометить выбранные как шум" Click="BtnCamExcludeNoise_Click"/>
-                                        <MenuItem Header="↶ Вернуть пометки шума" Click="BtnCamRestoreNoise_Click"/>
+                                    <MenuItem Header="⚙ Проверка и подтверждение ▾" Background="#334155" Foreground="White" Padding="9,5" ToolTip="Выполнить команду камеральной обработки: ⚙ Проверка и подтверждение ▾.">
+                                        <MenuItem x:Name="BtnCamSelectSimilarNoise" Header="◎ Выбрать похожие контуры" Click="BtnCamSelectSimilarNoise_Click" ToolTip="Выбрать похожие контуры для групповой проверки."/>
+                                        <MenuItem Header="− Пометить выбранные как шум" Click="BtnCamExcludeNoise_Click" ToolTip="Выполнить команду камеральной обработки: − Пометить выбранные как шум."/>
+                                        <MenuItem Header="↶ Вернуть пометки шума" Click="BtnCamRestoreNoise_Click" ToolTip="Выполнить команду камеральной обработки: ↶ Вернуть пометки шума."/>
                                         <Separator/>
-                                        <MenuItem Header="✏ Дорисовать 2D-контур" Click="BtnCamManualContour_Click"/>
-                                        <MenuItem x:Name="BtnCamConfirmStage2" Header="✓ Подтвердить проверенные 2D" Click="BtnCamConfirmStage2_Click"/>
-                                        <MenuItem x:Name="BtnCamConfirmVegetation" Header="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click"/>
+                                        <MenuItem Header="✏ Дорисовать 2D-контур" Click="BtnCamManualContour_Click" ToolTip="Выполнить команду камеральной обработки: ✏ Дорисовать 2D-контур."/>
+                                        <MenuItem x:Name="BtnCamConfirmStage2" Header="✓ Подтвердить проверенные 2D" Click="BtnCamConfirmStage2_Click" ToolTip="Подтвердить проверенные контуры как принятые 2D-результаты."/>
+                                        <MenuItem x:Name="BtnCamConfirmVegetation" Header="✓ Подтвердить зелень" Click="BtnCamConfirmVegetation_Click" ToolTip="Подтвердить проверенные объекты растительности."/>
                                         <Separator/>
-                                        <MenuItem Header="⌖ Выделить геометрию" Click="BtnSelectGeometry_Click"/>
-                                        <MenuItem Header="✂ Очистить и замкнуть выбранное" Click="BtnBuildSelectedGeometry_Click"/>
-                                        <MenuItem x:Name="BtnBuildVegetationBoundaries" Header="🌿 Сформировать зелень" Click="BtnBuildVegetationBoundaries_Click"/>
+                                        <MenuItem Header="⌖ Выделить геометрию" Click="BtnSelectGeometry_Click" ToolTip="Выполнить команду камеральной обработки: ⌖ Выделить геометрию."/>
+                                        <MenuItem Header="✂ Очистить и замкнуть выбранное" Click="BtnBuildSelectedGeometry_Click" ToolTip="Выполнить команду камеральной обработки: ✂ Очистить и замкнуть выбранное."/>
+                                        <MenuItem x:Name="BtnBuildVegetationBoundaries" Header="🌿 Сформировать зелень" Click="BtnBuildVegetationBoundaries_Click" ToolTip="Сформировать границы растительности из подтверждённых кандидатов."/>
                                         <Separator/>
-                                        <MenuItem Header="↶ Отменить этап" Click="BtnCamUndoSatellite_Click"/>
+                                        <MenuItem Header="↶ Отменить этап" Click="BtnCamUndoSatellite_Click" ToolTip="Выполнить команду камеральной обработки: ↶ Отменить этап."/>
                                     </MenuItem>
                                 </Menu>
                             </WrapPanel>
                             <WrapPanel Margin="2,1,0,3" VerticalAlignment="Center">
                                 <TextBlock Text="Показывать слои:" Foreground="#CBD5E1" FontSize="11" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                                <CheckBox x:Name="ChkCamShowStage1" Content="I проход" IsChecked="False" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
-                                <CheckBox x:Name="ChkCamShowStage2" Content="II проход" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
-                                <CheckBox x:Name="ChkCamShowStage3" Content="III ручные" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
-                                <CheckBox x:Name="ChkCamShowStage4" Content="IV зелень" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0"/>
+                                <CheckBox x:Name="ChkCamShowStage1" Content="I проход" IsChecked="False" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0" ToolTip="Показать или скрыть слой этапа векторизации: I проход."/>
+                                <CheckBox x:Name="ChkCamShowStage2" Content="II проход" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0" ToolTip="Показать или скрыть слой этапа векторизации: II проход."/>
+                                <CheckBox x:Name="ChkCamShowStage3" Content="III ручные" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0" ToolTip="Показать или скрыть слой этапа векторизации: III ручные."/>
+                                <CheckBox x:Name="ChkCamShowStage4" Content="IV зелень" IsChecked="True" Checked="CamSatelliteStageVisibility_Changed" Unchecked="CamSatelliteStageVisibility_Changed" Foreground="#E2E8F0" FontSize="11" Margin="0,0,8,0" ToolTip="Показать или скрыть слой этапа векторизации: IV зелень."/>
                             </WrapPanel>
                             <TextBlock x:Name="TxtCamSatelliteGuide" Text="Порядок: задайте границу объекта → скачайте Z21 → выполните первый проход. После каждого шага читайте подсказку ниже."
                                        Foreground="#BAE6FD" TextWrapping="Wrap" FontSize="11.5" Margin="2,2,2,0"/>
@@ -342,7 +342,7 @@
                             <WrapPanel>
                                 <Button Content="🚦 Открыть анализ трафика" Click="BtnOpenTrafficAnalysis_Click"
                                         Background="#047857" Foreground="White" FontWeight="Bold"
-                                        Padding="12,6" Margin="0,0,8,0"/>
+                                        Padding="12,6" Margin="0,0,8,0" ToolTip="Выполнить действие «🚦 Открыть анализ трафика» в камеральном модуле."/>
                                 <TextBlock Text="Видео · YOLOX-S ONNX · TrackId · створ · авт./ч · прив. ед./ч · CSV/XLSX/ПОС-АД"
                                            Foreground="#CBD5E1" VerticalAlignment="Center"/>
                             </WrapPanel>
@@ -370,7 +370,7 @@
                             <DataTemplate>
                                 <Button Content="{Binding Title}" Tag="{Binding TabId}" Margin="0,0,4,0" Height="24"
                                         Padding="10,0" FontSize="11.5" Background="#172033" Foreground="#38BDF8"
-                                        BorderBrush="#334155" Click="SwitchCustomTab_Click"/>
+                                        BorderBrush="#334155" Click="SwitchCustomTab_Click" ToolTip="Переключить камеральную карту на выбранную пользовательскую вкладку."/>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -419,11 +419,11 @@
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Top" Visibility="Collapsed">
                         <WrapPanel>
-                            <RadioButton Content="1:500" Tag="Scale500" GroupName="CamScale" IsChecked="True" Checked="ScaleTab_Changed"/>
-                            <RadioButton Content="1:1000" Tag="Scale1000" GroupName="CamScale" Checked="ScaleTab_Changed"/>
-                            <RadioButton Content="1:2000" Tag="Scale2000" GroupName="CamScale" Checked="ScaleTab_Changed"/>
-                            <RadioButton Content="1:50000" Tag="Scale50000" GroupName="CamScale" Checked="ScaleTab_Changed"/>
-                            <RadioButton Content="Общий" Tag="Common" GroupName="CamScale" Checked="ScaleTab_Changed"/>
+                            <RadioButton Content="1:500" Tag="Scale500" GroupName="CamScale" IsChecked="True" Checked="ScaleTab_Changed" ToolTip="Переключить масштаб карты: 1:500."/>
+                            <RadioButton Content="1:1000" Tag="Scale1000" GroupName="CamScale" Checked="ScaleTab_Changed" ToolTip="Переключить масштаб карты: 1:1000."/>
+                            <RadioButton Content="1:2000" Tag="Scale2000" GroupName="CamScale" Checked="ScaleTab_Changed" ToolTip="Переключить масштаб карты: 1:2000."/>
+                            <RadioButton Content="1:50000" Tag="Scale50000" GroupName="CamScale" Checked="ScaleTab_Changed" ToolTip="Переключить масштаб карты: 1:50000."/>
+                            <RadioButton Content="Общий" Tag="Common" GroupName="CamScale" Checked="ScaleTab_Changed" ToolTip="Переключить масштаб карты: Общий."/>
                         </WrapPanel>
                         <TextBox x:Name="TxtObjSearch" TextChanged="TxtObjSearch_TextChanged"/>
                         <TreeView x:Name="TreeObjClassifier" SelectedItemChanged="TreeObjClassifier_SelectedItemChanged"/>
@@ -433,9 +433,9 @@
                     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                         <TextBlock Text="БЛОКИ ФОТОГРАММЕТРИИ (ДЕНЬ / НОЧЬ)" FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24" Margin="0,0,0,4"/>
                         <WrapPanel>
-                            <Button x:Name="BtnRunOneBlock" Content="▶ 1 блок" Click="BtnRunOneBlock_Click" Background="#2563EB" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
-                            <Button x:Name="BtnRunNightQueue" Content="🌙 В ночь" Click="BtnRunNightQueue_Click" Background="#4F46E5" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
-                            <Button x:Name="BtnStopBlocks" Content="⏹ Стоп" Click="BtnStopBlocks_Click" Background="#991B1B" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3"/>
+                            <Button x:Name="BtnRunOneBlock" Content="▶ 1 блок" Click="BtnRunOneBlock_Click" Background="#2563EB" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3" ToolTip="Обработать один выбранный фотоблок для проверки результата."/>
+                            <Button x:Name="BtnRunNightQueue" Content="🌙 В ночь" Click="BtnRunNightQueue_Click" Background="#4F46E5" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3" ToolTip="Выполнить отмеченные блоки ночной очереди, пропуская готовые."/>
+                            <Button x:Name="BtnStopBlocks" Content="⏹ Стоп" Click="BtnStopBlocks_Click" Background="#991B1B" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,3" ToolTip="Остановить обработку после текущего блока."/>
                             <ComboBox x:Name="CmbPhotoSourceFilter" Width="135" Margin="0,0,4,3"
                                       Background="#F8FAFC" Foreground="#0F172A"
                                       ItemContainerStyle="{StaticResource ReadableLightComboBoxItemStyle}"
@@ -444,8 +444,8 @@
                                 <ComboBoxItem Content="Только БПЛА" Tag="DRONE"/>
                                 <ComboBoxItem Content="Только GoPro" Tag="GOPRO"/>
                             </ComboBox>
-                            <Button x:Name="BtnSnapPhotoToDxf" Content="🎯 По DXF" Click="BtnSnapPhotoToDxf_Click" Background="#059669" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,0"/>
-                                <Button x:Name="BtnResetGpsShift" Content="↺ Сброс" Click="BtnResetGpsShift_Click" Background="#78350F" Foreground="White" FontSize="11" Padding="6,3"/>
+                            <Button x:Name="BtnSnapPhotoToDxf" Content="🎯 По DXF" Click="BtnSnapPhotoToDxf_Click" Background="#059669" Foreground="White" FontSize="11" Padding="6,3" Margin="0,0,4,0" ToolTip="Привязать выбранные фотосъёмочные точки к геометрии DXF."/>
+                                <Button x:Name="BtnResetGpsShift" Content="↺ Сброс" Click="BtnResetGpsShift_Click" Background="#78350F" Foreground="White" FontSize="11" Padding="6,3" ToolTip="Сбросить GPS-смещение фотосъёмки к исходным координатам."/>
                         </WrapPanel>
                     </StackPanel>
 
@@ -453,7 +453,7 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal" Margin="1">
-                                    <CheckBox IsChecked="{Binding IsQueuedForNight}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding IsQueuedForNight}" Margin="0,0,6,0" VerticalAlignment="Center" ToolTip="Включить или отключить параметр «»."/>
                                     <StackPanel>
                                         <TextBlock Text="{Binding Title}" FontSize="11" Foreground="White"/>
                                         <TextBlock Text="{Binding StatusText}" FontSize="10" Foreground="#34D399"/>
@@ -579,7 +579,7 @@
                         <ComboBoxItem Tag="Common" Content="Общий"/>
                     </ComboBox>
                     <Button x:Name="BtnLegendBack" Content="◀ Разделы" Height="24" Padding="8,0" Margin="4,0,0,0"
-                            Background="#1E293B" Foreground="#38BDF8" BorderBrush="#334155" Click="BtnLegendBack_Click"/>
+                            Background="#1E293B" Foreground="#38BDF8" BorderBrush="#334155" Click="BtnLegendBack_Click" ToolTip="Вернуться к списку разделов условных знаков."/>
                     <TextBox x:Name="TxtLegendSearch" Width="130" Height="24" Margin="4,0,0,0" Padding="6,2"
                              Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155"
                              ToolTip="Поиск по коду или названию знака" TextChanged="TxtLegendSearch_TextChanged"/>
@@ -611,13 +611,13 @@
 
                     <WrapPanel Margin="0,5,0,0">
                         <TextBlock Text="Радиус, м:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <Button Content="&lt;" Width="22" Click="BtnRadiusDown_Click" Background="#1E293B" Foreground="White"/>
+                        <Button Content="&lt;" Width="22" Click="BtnRadiusDown_Click" Background="#1E293B" Foreground="White" ToolTip="Выполнить действие «&lt;» в камеральном модуле."/>
                         <TextBlock x:Name="TxtCursorRadius" Text="3.5" Foreground="#38BDF8" FontWeight="Bold" VerticalAlignment="Center" Margin="4,0,6,0"/>
-                        <Button Content="&gt;" Width="22" Click="BtnRadiusUp_Click" Background="#1E293B" Foreground="White"/>
+                        <Button Content="&gt;" Width="22" Click="BtnRadiusUp_Click" Background="#1E293B" Foreground="White" ToolTip="Выполнить действие «&gt;» в камеральном модуле."/>
 
                         <TextBlock Text="Семантика:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="14,0,4,0"/>
                         <TextBox x:Name="TxtEntityAttribute" Width="210" Height="22" Background="#1E2430" Foreground="White" BorderBrush="#334155"/>
-                        <Button Content="Применить" Margin="4,0,0,0" Padding="8,2" Click="BtnApplyAttribute_Click" Background="#15803D" Foreground="White"/>
+                        <Button Content="Применить" Margin="4,0,0,0" Padding="8,2" Click="BtnApplyAttribute_Click" Background="#15803D" Foreground="White" ToolTip="Применить введённое значение к выбранному объекту."/>
                     </WrapPanel>
                 </StackPanel>
 

@@ -54,7 +54,7 @@
             <StackPanel>
                 <CheckBox x:Name="ChkConfirmDtmCoordinates"
                           Content="Подтверждаю: E/N/H пикетов и геопривязанного PLY в одной CRS, единицах и вертикальном датуме."
-                          Foreground="#FDE68A" FontWeight="SemiBold"/>
+                          Foreground="#FDE68A" FontWeight="SemiBold" ToolTip="Подтвердить единую CRS, единицы и вертикальный датум для E/N/H и PLY; без подтверждения DTM не рассчитывается."/>
                 <TextBlock Text="Ground-пикеты используются как наземные якоря. Независимые Check-пикеты не участвуют в SOR, PMF или построении растра — только в итоговой проверке. H не корректируется на высоту вехи повторно."
                            Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,8,0,0"/>
             </StackPanel>
@@ -65,7 +65,7 @@
             <Button x:Name="BtnBuildDtm" Content="ПОСТРОИТЬ DTM И ПРОВЕРИТЬ VRMS"
                     Click="BuildDtm_Click" Padding="16,9" Margin="12,0,0,0"
                     Background="#0F766E" Foreground="White" FontWeight="Bold"
-                    BorderThickness="0" DockPanel.Dock="Right"/>
+                    BorderThickness="0" DockPanel.Dock="Right" ToolTip="Выполнить SOR/PMF, построить DTM и проверить независимые Check-пикеты по VRMS."/>
         </DockPanel>
     </Grid>
 </Window>

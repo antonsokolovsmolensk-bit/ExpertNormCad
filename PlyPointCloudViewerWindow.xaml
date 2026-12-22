@@ -12,22 +12,22 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel Grid.Row="0" Margin="0,0,0,8">
-            <Button Content="Открыть PLY…" Click="OpenPly_Click" Padding="12,6" Margin="0,0,8,0"/>
-            <Button Content="Вписать всё" Click="FitView_Click" Padding="12,6" Margin="0,0,8,0"/>
-            <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0"/>
-            <Button Content="Изометрия" Click="IsoView_Click" Padding="12,6"/>
-            <Button Content="Загрузить пикеты…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0"/>
-            <Button Content="SOR / PMF → DTM…" Click="OpenDtmWorkflow_Click" Padding="12,6" Margin="4,0,6,0"/>
+            <Button Content="Открыть PLY…" Click="OpenPly_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Открыть файл облака точек PLY."/>
+            <Button Content="Вписать всё" Click="FitView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Подобрать масштаб, чтобы всё облако целиком помещалось в окне."/>
+            <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Переключить камеру на вид сверху."/>
+            <Button Content="Изометрия" Click="IsoView_Click" Padding="12,6" ToolTip="Переключить камеру на изометрический 3D-вид."/>
+            <Button Content="Загрузить пикеты…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0" ToolTip="Импортировать Ground/Check-пикеты из DXF, CSV, TXT или TSV; DXF поддерживает POINT/INSERT и координаты E/N/H."/>
+            <Button Content="SOR / PMF → DTM…" Click="OpenDtmWorkflow_Click" Padding="12,6" Margin="4,0,6,0" ToolTip="Открыть параметры фильтрации облака, построения очищенного DTM и проверки VRMS."/>
             <ComboBox x:Name="CmbPointAccuracy" Width="92" SelectedIndex="1" SelectionChanged="PointAccuracy_SelectionChanged"
                       VerticalAlignment="Center" Margin="0,0,6,0">
                 <ComboBoxItem Content="HRMS"/><ComboBoxItem Content="VRMS"/>
             </ComboBox>
             <CheckBox x:Name="ChkShowGroundPoints" Content="Ground" IsChecked="True" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
-                      VerticalAlignment="Center" Margin="4,0"/>
+                      VerticalAlignment="Center" Margin="4,0" ToolTip="Показать или скрыть слой наземных Ground-пикетов."/>
             <CheckBox x:Name="ChkShowCheckPoints" Content="Check" IsChecked="True" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
-                      VerticalAlignment="Center" Margin="4,0"/>
+                      VerticalAlignment="Center" Margin="4,0" ToolTip="Показать или скрыть независимые контрольные Check-пикеты."/>
             <CheckBox x:Name="ChkConfirmPointCoordinates" Content="E/N/H совпадают с PLY" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
-                      VerticalAlignment="Center" Margin="8,0,4,0"/>
+                      VerticalAlignment="Center" Margin="8,0,4,0" ToolTip="Подтвердить совпадение координат пикетов с системой координат облака PLY."/>
             <TextBlock x:Name="TxtPointLegend" Text="VRMS: зелёный ≈ 0 см → красный ≥ 10 см; круг — Ground, квадрат — Check."
                        Foreground="#CBD5E1" VerticalAlignment="Center" Margin="8,0,0,0"/>
             <TextBlock x:Name="TxtViewerStatus" DockPanel.Dock="Right" Text="Откройте PLY-файл" Foreground="#93C5FD"
