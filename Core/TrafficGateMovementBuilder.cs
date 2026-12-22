@@ -48,15 +48,21 @@ public static class TrafficGateMovementBuilder
             .GroupBy(p => p.TrackId, StringComparer.Ordinal))
         {
             var ordered = trackGroup.OrderBy(p => p.TimestampSeconds).ToArray();
-            var entry = ordered.FirstOrDefault(p =>
-                string.Equals(p.Direction, gateMap[p.GateId].EntryDirection, StringComparison.OrdinalIgnoreCase));
-            if (entry is null) continue;
-
-            var exit = ordered.FirstOrDefault(p =>
-                p.TimestampSeconds > entry.TimestampSeconds &&
-                !string.Equals(p.GateId, entry.GateId, StringComparison.Ordinal) &&
-                !string.Equals(p.Direction, gateMap[p.GateId].EntryDirection, StringComparison.OrdinalIgnoreCase));
-            if (exit is null) continue;
+            TrafficGatePassage? entry = null;
+            TrafficGatePassage? exit = null;
+            foreach (var candidateEntry in ordered.Where(p =>
+                string.Equals(p.Direction, gateMap[p.GateId].EntryDirection, StringComparison.OrdinalIgnoreCase)))
+            {
+                var candidateExit = ordered.FirstOrDefault(p =>
+                    p.TimestampSeconds > candidateEntry.TimestampSeconds &&
+                    !string.Equals(p.GateId, candidateEntry.GateId, StringComparison.Ordinal) &&
+                    !string.Equals(p.Direction, gateMap[p.GateId].EntryDirection, StringComparison.OrdinalIgnoreCase));
+                if (candidateExit is null) continue;
+                entry = candidateEntry;
+                exit = candidateExit;
+                break;
+            }
+            if (entry is null || exit is null) continue;
 
             var from = gateMap[entry.GateId];
             var to = gateMap[exit.GateId];
