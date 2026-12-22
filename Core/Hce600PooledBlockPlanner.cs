@@ -97,6 +97,7 @@ public static class Hce600PooledBlockPlanner
                 var ordered=segments[segmentIndex];
                 int cellE=(int)Math.Floor(ordered.Average(x=>x.F.E!.Value)/o.SpatialCellMeters);
                 int cellN=(int)Math.Floor(ordered.Average(x=>x.F.N!.Value)/o.SpatialCellMeters);
+                int segmentBlockStart=blocks.Count;
                 for(int windowStart=0,blockIndex=0;windowStart<ordered.Count;windowStart+=primaryStep,blockIndex++)
                 {
                     int windowCount=Math.Min(o.TargetBlockSize,ordered.Count-windowStart);
@@ -114,6 +115,20 @@ public static class Hce600PooledBlockPlanner
                     foreach(var x in primary)
                         if(!owners.TryAdd(x.K,key)) throw new InvalidDataException("Frame has multiple primary owners: "+x.K);
                     if(windowStart+windowCount>=ordered.Count) break;
+                }
+
+                // Fold a tiny trailing primary remainder into the immediately preceding
+                // trajectory block when the combined input (including its context) stays <=500.
+                while(blocks.Count>segmentBlockStart+1)
+                {
+                    Block tail=blocks[^1], previous=blocks[^2];
+                    int tailSize=tail.Primary.Count+tail.Context.Count;
+                    int mergedSize=previous.Primary.Count+previous.Context.Count+tail.Primary.Count;
+                    if(tailSize>=150||mergedSize>500) break;
+                    var merged=previous with { Primary=previous.Primary.Concat(tail.Primary).ToArray() };
+                    blocks[^2]=merged;
+                    foreach(string key in tail.Primary) owners[key]=previous.Key;
+                    blocks.RemoveAt(blocks.Count-1);
                 }
             }
         }
