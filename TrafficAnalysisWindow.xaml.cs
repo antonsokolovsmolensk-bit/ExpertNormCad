@@ -384,20 +384,42 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private void RedrawGate()
     {
         PreviewOverlay.Children.Clear();
-        if (_activeGate?.Gate is not { } gate) return;
-        var a = MapVideoToOverlay(gate.X1, gate.Y1);
-        var b = MapVideoToOverlay(gate.X2, gate.Y2);
-        PreviewOverlay.Children.Add(new System.Windows.Shapes.Line
+        foreach (var definition in _gates.Where(g => g.Gate.HasValue))
         {
-            X1 = a.X, Y1 = a.Y, X2 = b.X, Y2 = b.Y,
-            Stroke = Brushes.OrangeRed, StrokeThickness = 3
-        });
-        PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.LimeGreen });
-        Canvas.SetLeft(PreviewOverlay.Children[^1], a.X - 5);
-        Canvas.SetTop(PreviewOverlay.Children[^1], a.Y - 5);
-        PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.Gold });
-        Canvas.SetLeft(PreviewOverlay.Children[^1], b.X - 5);
-        Canvas.SetTop(PreviewOverlay.Children[^1], b.Y - 5);
+            var gate = definition.Gate!.Value;
+            bool selected = ReferenceEquals(definition, _activeGate);
+            var a = MapVideoToOverlay(gate.X1, gate.Y1);
+            var b = MapVideoToOverlay(gate.X2, gate.Y2);
+            PreviewOverlay.Children.Add(new System.Windows.Shapes.Line
+            {
+                X1 = a.X, Y1 = a.Y, X2 = b.X, Y2 = b.Y,
+                Stroke = selected ? Brushes.OrangeRed : Brushes.DeepSkyBlue,
+                StrokeThickness = selected ? 3 : 2
+            });
+            var label = new TextBlock
+            {
+                Text = definition.Name,
+                Foreground = selected ? Brushes.OrangeRed : Brushes.LightSkyBlue,
+                Background = new SolidColorBrush(Color.FromArgb(180, 15, 23, 42)),
+                FontWeight = FontWeights.Bold,
+                Padding = new Thickness(3, 1, 3, 1)
+            };
+            PreviewOverlay.Children.Add(label);
+            Canvas.SetLeft(label, (a.X + b.X) / 2 + 5);
+            Canvas.SetTop(label, (a.Y + b.Y) / 2 + 5);
+            PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 9, Height = 9, Fill = Brushes.LimeGreen
+            });
+            Canvas.SetLeft(PreviewOverlay.Children[^1], a.X - 4.5);
+            Canvas.SetTop(PreviewOverlay.Children[^1], a.Y - 4.5);
+            PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 9, Height = 9, Fill = Brushes.Gold
+            });
+            Canvas.SetLeft(PreviewOverlay.Children[^1], b.X - 4.5);
+            Canvas.SetTop(PreviewOverlay.Children[^1], b.Y - 4.5);
+        }
     }
 
     private async void RunAnalysis_Click(object sender, RoutedEventArgs e)
