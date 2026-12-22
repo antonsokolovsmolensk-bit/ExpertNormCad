@@ -9028,3 +9028,31 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - `PreparePolygonFrames()` содержит нужную основу: EXIF capture time, дедупликацию, календарную группировку и сортировку кадров по времени, затем пространственную выборку. В новый профиль переносить эти механизмы, но заменить автоматический выбор «самого многочисленного/последнего дня» на явный выбор пользователем сессии/эпохи.
 - `GetMediaInFragmentOrAll()` уже поддерживает пространственный отбор кадров через `FragmentLassoPolygon` в координатах МСК-25. Использовать эту существующую механику для варианта «Лассо» и сохранить выбор папки как первый вариант.
 - `ExtractDxfControlPoints()` сейчас эвристически извлекает отдельные типы объектов DXF (включая некоторые люки/углы); это не полноценная система GCP. Для геодезической посадки потребуется отдельный адаптер DXF с выбором слоёв/объектов, уникальными ID, разделением GCP и независимых check points, явным сопоставлением с облаком и отчётом остаточных невязок.
+
+
+## 23.12.2026 — Pooled «Багратиона»: устранение маленьких BRIDGE/хвостов и восстановление геопривязки
+
+**Входные данные реального прогона, предоставленные владельцем:** 6 229 кадров / 26 ImageTask; 18 ordinary + 13 BRIDGE = 31 блок; 3 COMPLETE, 28 FAILED. Успешные ordinary blocks по 475 кадров имели RMS EN 0,595–0,746 м и RMS H 0,021–0,028 м. Малый BRIDGE получил 8 кадров и упал на COLMAP initial pair; в 23 блоках dense artifacts сохранились, но геопривязка сообщала 2–3 matched controls.
+
+### Planner fixes
+
+- Раньше короткий tail определялся по `Primary + Context` с порогом 150, а объединение было ограничено 500 кадрами. Теперь порог относится к числу primary кадров: tail <80 сливается с предыдущим основным блоком; расширенный предел — 550 кадров.
+- Height-transition segment <80 объединяется со смежной траекторией до windowing, если сумма не превышает 550.
+- BRIDGE с набором <80 кадров не запускается отдельной SfM реконструкцией. Его нижние и верхние кадры добавляются как context к соседним основным блокам. Primary ownership остаётся exactly-once; bridge context не добавляет точки в DSM/DTM.
+- Большие мостовые наборы сохраняют роль context-only. Основные блоки по-прежнему строятся с 450–500 целевыми кадрами и 20–30% перекрытием; 550 — верхний предел только для слияния короткого остатка/перехода.
+
+### Georeference and recovery
+
+- Intake уже требует finite E/N/H/Yaw для каждого исходного кадра в его ImageTask. Число camera controls в финальной привязке — число поз камер, зарегистрированных в COLMAP sparse model и успешно сопоставленных с локальными координатами; оно не равно числу исходных staging frames. Старое сообщение не различало эти величины.
+- Перед solver теперь проверяются: control mapping для каждого кадра блока, finite E/N/H, точное число строк staging `posFile_NE.txt` и наличие всех staged image files. При неполноте выполняется явная ошибка до изменения dense cloud.
+- Диагностика сообщает отдельные числа: registered COLMAP camera poses, image-name matches, posFile_NE name matches, valid E/N/H pairs, invalid rows и ambiguous names.
+- После mapper добавлен COLMAP `image_registrator` для регистрации дополнительных кадров по уже рассчитанным features/matches; при неудаче остаётся исходная sparse model с предупреждением.
+- Existing-workspace recovery: если есть сохранённые `sparse_txt/images.txt` и `openmvs/scene_dense.ply`, pooled pipeline повторно выполняет только доступную COLMAP registration/экспорт и E/N/H transform. OpenMVS dense stage не перезапускается. Исходный dense PLY сохраняется; прежний неподтверждённый georeferenced PLY архивируется перед заменой.
+
+### Regression
+
+- Новый multi-task fixture: 26 ImageTask / 6 229 кадров; проверяет 6 229/6 229 local controls, exactly-once ownership, отсутствие primary tails <80 и максимальный размер блока 550.
+- Малый 8+8-frame vertical bridge fixture теперь требует слияния перехода в один основной блок и отсутствия BRIDGE reconstruction.
+- Pooled georeference regression сохраняет проверку collision-free COLMAP names и E/N/H из разных ImageTask.
+- Код ожидает Windows CI. До зелёного прогона нельзя объявлять исправление подтверждённым на сборке или на реальном «Багратиона».
+- `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled` и их `queue-state.json` не изменялись; recovery-код работает только при явном запуске pooled pipeline и использует сохранённые artifacts в block workspace.
