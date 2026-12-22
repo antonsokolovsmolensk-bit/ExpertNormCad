@@ -47,6 +47,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private bool _drawGate;
     private System.Windows.Point? _gateFirst;
     private CancellationTokenSource? _cancellation;
+    private string? _analysisId;
+    private string? _databasePath;
 
     public TrafficAnalysisWindow(string objectId)
     {
@@ -300,6 +302,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _crossings.Clear();
         _tracks.Clear();
         GridTrafficIntervals.ItemsSource = null;
+        GridTrafficCrossings.ItemsSource = null;
+        _analysisId = null;
+        _databasePath = null;
         _cancellation = new CancellationTokenSource();
         try
         {
@@ -368,6 +373,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             var intervals = BuildIntervals(duration);
             GridTrafficIntervals.ItemsSource = intervals;
             string dbPath = SaveAnalysisToDatabase(duration);
+            GridTrafficCrossings.ItemsSource = _crossings;
             TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; TrackId { _tracks.Count:N0}; пересечений {_crossings.Count:N0}; БД: {dbPath}. Все осевые классы без отдельного axle-detector помечены NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
@@ -384,6 +390,80 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             _cancellation?.Dispose();
             _cancellation = null;
             BtnRunAnalysis.IsEnabled = true;
+        }
+    }
+
+    private void SaveManualReview_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            GridTrafficCrossings.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Cell, true);
+            GridTrafficCrossings.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Row, true);
+            if (string.IsNullOrWhiteSpace(_analysisId) || string.IsNullOrWhiteSpace(_databasePath))
+                throw new InvalidOperationException("Сначала завершите анализ, чтобы создать запись в базе данных.");
+            foreach (var row in _crossings)
+            {
+                if (!Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category) ||
+                    !Enum.IsDefined(category))
+                    throw new InvalidDataException($"Неизвестная категория «{row.Category}» у TrackId {row.TrackId}. Допустимы: {string.Join(", ", Enum.GetNames<TrafficVehicleCategory>())}.");
+                if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 12)
+                    throw new InvalidDataException($"Число осей у TrackId {row.TrackId} должно быть от 2 до 12.");
+                row.ReviewStatus = row.ManualReviewed && row.AxleCount.HasValue ? "CONFIRMED" : "NEEDS_REVIEW";
+            }
+
+            var builder = new SqliteConnectionStringBuilder { DataSource = _databasePath, ForeignKeys = true, Pooling = false };
+            using var connection = new SqliteConnection(builder.ToString());
+            connection.Open();
+            using var transaction = connection.BeginTransaction();
+            foreach (var row in _crossings.GroupBy(x => x.TrackId).Select(g => g.Last()))
+            {
+                string dbTrackId = _analysisId + "_" + row.TrackId;
+                Execute(connection, transaction, """
+                    UPDATE traffic_tracks
+                    SET vehicle_category=$category, axle_count=$axles, axle_review_status=$review
+                    WHERE analysis_id=$analysis AND tracker_local_id=$local;
+                    """, ("$category", row.Category.ToUpperInvariant()),
+                    ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
+                    ("$review", row.ReviewStatus), ("$analysis", _analysisId), ("$local", row.TrackId));
+                Execute(connection, transaction, """
+                    UPDATE traffic_crossings
+                    SET vehicle_category=$category, axle_count=$axles
+                    WHERE analysis_id=$analysis AND track_id=$track;
+                    """, ("$category", row.Category.ToUpperInvariant()),
+                    ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
+                    ("$analysis", _analysisId), ("$track", dbTrackId));
+            }
+
+            Execute(connection, transaction, "DELETE FROM traffic_interval_totals WHERE analysis_id=$analysis;",
+                ("$analysis", _analysisId));
+            const int intervalSeconds = 900;
+            foreach (var group in _crossings.GroupBy(x => new
+            {
+                Start = (int)(Math.Floor(x.TimestampSeconds / intervalSeconds) * intervalSeconds),
+                x.Direction, x.Category
+            }))
+            {
+                int count = group.Count();
+                double exposure = Math.Max(1, Math.Min(intervalSeconds, _videoDuration - group.Key.Start));
+                Execute(connection, transaction, """
+                    INSERT INTO traffic_interval_totals
+                    (analysis_id,interval_start_seconds,interval_duration_seconds,direction,vehicle_category,
+                     axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
+                    VALUES ($analysis,$start,$duration,$direction,$category,NULL,$count,$equivalent,$vph,$eph);
+                    """, ("$analysis", _analysisId), ("$start", group.Key.Start),
+                    ("$duration", (int)Math.Ceiling(exposure)), ("$direction", group.Key.Direction),
+                    ("$category", group.Key.Category.ToUpperInvariant()), ("$count", count),
+                    ("$equivalent", count), ("$vph", count * 3600.0 / exposure),
+                    ("$eph", count * 3600.0 / exposure));
+            }
+            transaction.Commit();
+            GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
+            GridTrafficCrossings.Items.Refresh();
+            TxtTrafficStatus.Text = "Ручная проверка сохранена в TrafficAnalysis.sqlite. Неотмеченные или без числа осей записи остаются NEEDS_REVIEW.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Ручная проверка трафика", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -412,6 +492,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     {
         string dbPath = TrafficObjectDataRootResolver.InitializeTrafficDatabase(_objectId);
         string analysisId = Guid.NewGuid().ToString("N").ToUpperInvariant();
+        _analysisId = analysisId;
+        _databasePath = dbPath;
         string videoId = Guid.NewGuid().ToString("N").ToUpperInvariant();
         string videoHash;
         using (var stream = File.OpenRead(_videoPath!))
@@ -526,7 +608,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         csv.AppendLine("TrackId;Время_с;Направление;Транспорт_COCO;Категория_7;Осность;Статус");
         foreach (var x in _crossings)
             csv.AppendLine(string.Join(";", Q(x.TrackId), N(x.TimestampSeconds), Q(x.Direction),
-                Q(x.DetectorLabel), Q(x.Category), "", Q(x.ReviewStatus)));
+                Q(x.DetectorLabel), Q(x.Category), x.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "", Q(x.ReviewStatus)));
         await File.WriteAllTextAsync(dialog.FileName, csv.ToString(), new UTF8Encoding(true));
         TxtTrafficStatus.Text = title + " экспортирован: " + dialog.FileName;
     }
@@ -547,7 +629,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             sheet.Cell(i + 2, 3).Value = x.Direction;
             sheet.Cell(i + 2, 4).Value = x.DetectorLabel;
             sheet.Cell(i + 2, 5).Value = x.Category;
-            sheet.Cell(i + 2, 6).Value = "Не определено";
+            sheet.Cell(i + 2, 6).Value = x.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "Не определено";
             sheet.Cell(i + 2, 7).Value = x.ReviewStatus;
         }
         sheet.Columns().AdjustToContents();
@@ -580,8 +662,24 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public double Confidence { get; set; } = confidence;
     }
 
-    private sealed record TrafficCrossingRow(string TrackId, double TimestampSeconds, string Direction,
-        string DetectorLabel, string Category, string ReviewStatus, double Confidence);
+    private sealed class TrafficCrossingRow
+    {
+        public TrafficCrossingRow(string trackId, double timestampSeconds, string direction,
+            string detectorLabel, string category, string reviewStatus, double confidence)
+        {
+            TrackId = trackId; TimestampSeconds = timestampSeconds; Direction = direction;
+            DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus; Confidence = confidence;
+        }
+        public string TrackId { get; }
+        public double TimestampSeconds { get; }
+        public string Direction { get; }
+        public string DetectorLabel { get; }
+        public string Category { get; set; }
+        public int? AxleCount { get; set; }
+        public bool ManualReviewed { get; set; }
+        public string ReviewStatus { get; set; }
+        public double Confidence { get; }
+    }
 
     private sealed record TrafficIntervalRow(string Interval, string Direction, string Category, int Count,
         double VehiclesPerHour, double EquivalentPerHour, string ReviewStatus);

@@ -8,6 +8,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="3*"/>
             <RowDefinition Height="2*"/>
+            <RowDefinition Height="2*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
@@ -34,7 +35,30 @@
             </Grid>
         </Border>
 
-        <DataGrid x:Name="GridTrafficIntervals" Grid.Row="2" Margin="0,10,0,8"
+        <DockPanel Grid.Row="2" Margin="0,10,0,6" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,5">
+                <TextBlock Text="Ручная проверка: исправьте категорию (имя класса), укажите число осей 2–12 и отметьте подтверждение."
+                           Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                <Button Content="Сохранить проверку" Click="SaveManualReview_Click"
+                        Padding="10,4" Margin="10,0,0,0"/>
+            </StackPanel>
+            <DataGrid x:Name="GridTrafficCrossings" AutoGenerateColumns="False" IsReadOnly="False"
+                      CanUserAddRows="False" Background="#0F172A" Foreground="#F8FAFC"
+                      RowBackground="#172033" AlternatingRowBackground="#1E293B"
+                      HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="TrackId" Binding="{Binding TrackId}" IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="Детектор" Binding="{Binding DetectorLabel}" IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="Категория (enum)" Binding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.5*"/>
+                    <DataGridTextColumn Header="Осей" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="65"/>
+                    <DataGridCheckBoxColumn Header="Проверено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+                    <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatus}" IsReadOnly="True" Width="120"/>
+                    <DataGridTextColumn Header="Время, с" Binding="{Binding TimestampSeconds, StringFormat=N2}" IsReadOnly="True" Width="85"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
+
+        <DataGrid x:Name="GridTrafficIntervals" Grid.Row="3" Margin="0,4,0,8"
                   AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
                   Background="#0F172A" Foreground="#F8FAFC" RowBackground="#172033"
                   AlternatingRowBackground="#1E293B" HeadersVisibility="Column">
@@ -49,7 +73,7 @@
             </DataGrid.Columns>
         </DataGrid>
 
-        <DockPanel Grid.Row="3">
+        <DockPanel Grid.Row="4">
             <TextBlock x:Name="TxtTrafficStatus" Text="Выберите видео, загрузите модель и задайте створ двумя щелчками по кадру."
                        Foreground="#BAE6FD" TextWrapping="Wrap" VerticalAlignment="Center"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
