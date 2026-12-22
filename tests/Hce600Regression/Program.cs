@@ -1006,10 +1006,10 @@ static void TestHce600GroundPointDiscovery(string root)
             Math.Abs(transformedInsert.GroundElevation - 81) < 1e-8,
         "DXF INSERT must apply block base point, non-uniform scale, rotation and insertion translation to POINT geometry.");
 
-    var tighter = Hce600GroundPointDiscovery.Scan(task,
+    var tighter = Hce600GroundPointDiscovery.ScanFile(Path.Combine(task, "survey_points.csv"),
         new GroundPointDiscoverySettings { MaximumHrmsMeters = 0.04 });
-    Require(tighter.GroundPoints.Count == 0,
-        "The configurable HRMS threshold must be applied strictly.");
+    Require(tighter.GroundPoints.Count == 0 && tighter.CheckPoints.Count == 2,
+        "The configurable HRMS threshold must be applied strictly to structured ground anchors while independent checks remain available.");
 
     string unknownUnits = Path.Combine(root, "ground-point-unknown-units");
     Directory.CreateDirectory(unknownUnits);
