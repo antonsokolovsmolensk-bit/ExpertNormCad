@@ -59,6 +59,7 @@ public sealed class Hce600PooledFrameNamespace
     {
         ArgumentNullException.ThrowIfNull(frames);
         var bindings = new List<Binding>();
+        int sequenceIndex = 0;
         foreach (var frame in frames)
         {
             string key = Hce600PooledBlockPlanner.FrameKey(frame);
@@ -70,13 +71,12 @@ public sealed class Hce600PooledFrameNamespace
 
             // A stable task hash prevents equal relative paths/basenames from different
             // ImageTask directories from colliding inside COLMAP's single image_path.
-            string taskPrefix = "__hce600_tasks/" + Hash(frame.TaskName)[..16];
-            string relativeDirectory = Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? string.Empty;
-            string uniqueFileName = Hash(key)[..12] + "_" + Path.GetFileName(relative);
-            string colmapName = taskPrefix + "/" +
-                (relativeDirectory.Length == 0 ? string.Empty : relativeDirectory + "/") + uniqueFileName;
+            string uniqueFileName = sequenceIndex.ToString("D6", CultureInfo.InvariantCulture) +
+                "_" + Hash(key)[..12] + "_" + Path.GetFileName(relative);
+            string colmapName = "__hce600_pooled/" + uniqueFileName;
             bindings.Add(new Binding(key, frame.TaskName, relative,
                 Path.GetFullPath(frame.FullPath), colmapName));
+            sequenceIndex++;
         }
         return new Hce600PooledFrameNamespace(bindings);
     }
