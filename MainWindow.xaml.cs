@@ -3818,6 +3818,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             // Keep the object's stable registry identity with the project file.
             // Legacy .encproj files remain unbound until an operator selects an object.
             _project.ObjectId = loaded.ObjectId ?? string.Empty;
+            if (ProjectAndSyncEngine.ObjectsRegistry.Count == 0)
+                ProjectAndSyncEngine.LoadObjectsRegistry();
             ProjectAndSyncEngine.ActiveObject = string.IsNullOrWhiteSpace(_project.ObjectId)
                 ? null
                 : ProjectAndSyncEngine.ObjectsRegistry.FirstOrDefault(x =>
