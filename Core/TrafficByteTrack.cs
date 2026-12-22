@@ -47,7 +47,7 @@ public sealed class TrafficByteTrack
         ArgumentNullException.ThrowIfNull(detections);
         foreach (var track in _tracks)
         {
-            track.Predicted = track.Box.Offset(track.VelocityX, track.VelocityY);
+            track.Predicted = track.Filter.Predict();
             track.LostFrames++;
         }
 
@@ -73,6 +73,7 @@ public sealed class TrafficByteTrack
                 Id = (++_nextId).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Box = detection.Box,
                 Predicted = detection.Box,
+                Filter = new TrafficKalmanBoxFilter(detection.Box),
                 Confidence = detection.Confidence,
                 ClassId = detection.ClassId,
                 Label = detection.Label,
@@ -141,14 +142,8 @@ public sealed class TrafficByteTrack
                 continue;
 
             var detection = detections[col];
-            double oldCx = track.Box.CenterX;
-            double oldCy = track.Box.CenterY;
-            double newCx = detection.Box.CenterX;
-            double newCy = detection.Box.CenterY;
-            track.VelocityX = track.VelocityX * 0.65 + (newCx - oldCx) * 0.35;
-            track.VelocityY = track.VelocityY * 0.65 + (newCy - oldCy) * 0.35;
-            track.Box = detection.Box;
-            track.Predicted = detection.Box;
+            track.Box = track.Filter.Update(detection.Box);
+            track.Predicted = track.Box;
             track.Confidence = detection.Confidence;
             track.ClassId = detection.ClassId;
             track.Label = detection.Label;
@@ -234,13 +229,179 @@ public sealed class TrafficByteTrack
         public string Id { get; set; } = string.Empty;
         public TrafficBoundingBox Box { get; set; }
         public TrafficBoundingBox Predicted { get; set; }
-        public double VelocityX { get; set; }
-        public double VelocityY { get; set; }
+        public TrafficKalmanBoxFilter Filter { get; set; } = null!;
         public double Confidence { get; set; }
         public int ClassId { get; set; }
         public string Label { get; set; } = string.Empty;
         public int LostFrames { get; set; }
         public int Age { get; set; }
+    }
+}
+
+/// <summary>
+/// Constant-velocity Kalman filter for [centerX, centerY, width, height,
+/// velocityX, velocityY, velocityWidth, velocityHeight]. Measurements are
+/// the four box components. Prediction remains in image pixels/frame.
+/// </summary>
+internal sealed class TrafficKalmanBoxFilter
+{
+    private const int StateSize = 8;
+    private const int MeasurementSize = 4;
+    private readonly double[] _state = new double[StateSize];
+    private double[,] _covariance = new double[StateSize, StateSize];
+
+    public TrafficKalmanBoxFilter(TrafficBoundingBox initial)
+    {
+        _state[0] = initial.CenterX;
+        _state[1] = initial.CenterY;
+        _state[2] = initial.Width;
+        _state[3] = initial.Height;
+        double[] initialVariance = { 10, 10, 10, 10, 100, 100, 25, 25 };
+        for (int i = 0; i < StateSize; i++) _covariance[i, i] = initialVariance[i];
+    }
+
+    public TrafficBoundingBox Predict()
+    {
+        for (int i = 0; i < MeasurementSize; i++) _state[i] += _state[i + MeasurementSize];
+
+        var f = Identity(StateSize);
+        for (int i = 0; i < MeasurementSize; i++) f[i, i + MeasurementSize] = 1;
+        _covariance = Add(Multiply(Multiply(f, _covariance), Transpose(f)), ProcessNoise());
+
+        return ToBox();
+    }
+
+    public TrafficBoundingBox Update(TrafficBoundingBox measurement)
+    {
+        double[] z = { measurement.CenterX, measurement.CenterY, measurement.Width, measurement.Height };
+        var s = new double[MeasurementSize, MeasurementSize];
+        for (int r = 0; r < MeasurementSize; r++)
+            for (int c = 0; c < MeasurementSize; c++)
+                s[r, c] = _covariance[r, c] + (r == c ? MeasurementNoise(r) : 0);
+
+        var inverseS = Invert4(s);
+        var k = new double[StateSize, MeasurementSize];
+        for (int r = 0; r < StateSize; r++)
+            for (int c = 0; c < MeasurementSize; c++)
+                for (int n = 0; n < MeasurementSize; n++)
+                    k[r, c] += _covariance[r, n] * inverseS[n, c];
+
+        var residual = new double[MeasurementSize];
+        for (int i = 0; i < MeasurementSize; i++) residual[i] = z[i] - _state[i];
+        for (int r = 0; r < StateSize; r++)
+            for (int c = 0; c < MeasurementSize; c++)
+                _state[r] += k[r, c] * residual[c];
+
+        // P = (I - K H) P; H selects the first four state components.
+        var updated = (double[,])_covariance.Clone();
+        for (int r = 0; r < StateSize; r++)
+            for (int c = 0; c < StateSize; c++)
+            {
+                double correction = 0;
+                for (int n = 0; n < MeasurementSize; n++) correction += k[r, n] * _covariance[n, c];
+                updated[r, c] -= correction;
+            }
+        _covariance = Symmetrize(updated);
+        return ToBox();
+    }
+
+    private TrafficBoundingBox ToBox()
+    {
+        double width = Math.Max(1, _state[2]);
+        double height = Math.Max(1, _state[3]);
+        return new TrafficBoundingBox(
+            _state[0] - width * 0.5,
+            _state[1] - height * 0.5,
+            _state[0] + width * 0.5,
+            _state[1] + height * 0.5);
+    }
+
+    private static double MeasurementNoise(int component) => component < 2 ? 4.0 : 9.0;
+
+    private static double[,] ProcessNoise()
+    {
+        var q = new double[StateSize, StateSize];
+        for (int i = 0; i < MeasurementSize; i++) q[i, i] = i < 2 ? 1.0 : 0.5;
+        for (int i = MeasurementSize; i < StateSize; i++) q[i, i] = i < 6 ? 0.25 : 0.1;
+        return q;
+    }
+
+    private static double[,] Identity(int size)
+    {
+        var result = new double[size, size];
+        for (int i = 0; i < size; i++) result[i, i] = 1;
+        return result;
+    }
+
+    private static double[,] Transpose(double[,] matrix)
+    {
+        var result = new double[matrix.GetLength(1), matrix.GetLength(0)];
+        for (int r = 0; r < matrix.GetLength(0); r++)
+            for (int c = 0; c < matrix.GetLength(1); c++) result[c, r] = matrix[r, c];
+        return result;
+    }
+
+    private static double[,] Multiply(double[,] a, double[,] b)
+    {
+        var result = new double[a.GetLength(0), b.GetLength(1)];
+        for (int r = 0; r < a.GetLength(0); r++)
+            for (int c = 0; c < b.GetLength(1); c++)
+                for (int n = 0; n < a.GetLength(1); n++) result[r, c] += a[r, n] * b[n, c];
+        return result;
+    }
+
+    private static double[,] Add(double[,] a, double[,] b)
+    {
+        var result = new double[a.GetLength(0), a.GetLength(1)];
+        for (int r = 0; r < a.GetLength(0); r++)
+            for (int c = 0; c < a.GetLength(1); c++) result[r, c] = a[r, c] + b[r, c];
+        return result;
+    }
+
+    private static double[,] Symmetrize(double[,] matrix)
+    {
+        for (int r = 0; r < matrix.GetLength(0); r++)
+            for (int c = r + 1; c < matrix.GetLength(1); c++)
+                matrix[r, c] = matrix[c, r] = (matrix[r, c] + matrix[c, r]) * 0.5;
+        return matrix;
+    }
+
+    private static double[,] Invert4(double[,] source)
+    {
+        const int n = MeasurementSize;
+        var a = new double[n, n * 2];
+        for (int r = 0; r < n; r++)
+        {
+            for (int c = 0; c < n; c++) a[r, c] = source[r, c];
+            a[r, n + r] = 1;
+        }
+
+        for (int pivot = 0; pivot < n; pivot++)
+        {
+            int best = pivot;
+            for (int r = pivot + 1; r < n; r++)
+                if (Math.Abs(a[r, pivot]) > Math.Abs(a[best, pivot])) best = r;
+            if (Math.Abs(a[best, pivot]) < 1e-12)
+                throw new InvalidOperationException("Traffic Kalman innovation covariance is singular.");
+
+            if (best != pivot)
+                for (int c = 0; c < n * 2; c++)
+                    (a[pivot, c], a[best, c]) = (a[best, c], a[pivot, c]);
+
+            double divisor = a[pivot, pivot];
+            for (int c = 0; c < n * 2; c++) a[pivot, c] /= divisor;
+            for (int r = 0; r < n; r++)
+            {
+                if (r == pivot) continue;
+                double factor = a[r, pivot];
+                for (int c = 0; c < n * 2; c++) a[r, c] -= factor * a[pivot, c];
+            }
+        }
+
+        var inverse = new double[n, n];
+        for (int r = 0; r < n; r++)
+            for (int c = 0; c < n; c++) inverse[r, c] = a[r, n + c];
+        return inverse;
     }
 }
 
