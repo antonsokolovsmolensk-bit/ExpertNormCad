@@ -121,6 +121,10 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         if (CmbPointAccuracy?.SelectedIndex >= 0)
             _accuracyMetric = CmbPointAccuracy.SelectedIndex == 0 ? "HRMS" : "VRMS";
+        if (TxtPointLegend != null)
+            TxtPointLegend.Text = _accuracyMetric == "HRMS"
+                ? "HRMS: зелёный ≈ 0 см → красный ≥ 8 см; круг — Ground, квадрат — Check."
+                : "VRMS: зелёный ≈ 0 см → красный ≥ 10 см; круг — Ground, квадрат — Check.";
         CloudCanvas?.InvalidateVisual();
     }
 
