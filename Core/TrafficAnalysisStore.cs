@@ -224,10 +224,11 @@ public static class TrafficAnalysisStore
                 ("$review", reviewStatus), ("$analysis", analysisId), ("$local", row.TrackerLocalId));
             updatedCrossings += Execute(connection, transaction, """
                 UPDATE traffic_crossings
-                SET vehicle_category=$category, axle_count=$axles
+                SET vehicle_category=$category, axle_count=$axles, equivalent_factor=$factor
                 WHERE analysis_id=$analysis AND track_id=$track;
                 """, ("$category", category),
                 ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
+                ("$factor", TrafficReportingRules.GetEquivalentFactor(row.Category)),
                 ("$analysis", analysisId), ("$track", trackId));
         }
         if (updatedTracks != rows.Length || updatedCrossings < rows.Length)
@@ -235,12 +236,12 @@ public static class TrafficAnalysisStore
 
         Execute(connection, transaction, "DELETE FROM traffic_interval_totals WHERE analysis_id=$analysis;",
             ("$analysis", analysisId));
-        var aggregates = new Dictionary<(int Start, string Direction, string Category), (int Count, double Equivalent)>();
+        var aggregates = new Dictionary<(int Start, string Direction, string Category, int? Axles), (int Count, double Equivalent)>();
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
             command.CommandText = """
-                SELECT crossing_seconds,direction,vehicle_category,equivalent_factor
+                SELECT crossing_seconds,direction,vehicle_category,equivalent_factor,axle_count
                 FROM traffic_crossings
                 WHERE analysis_id=$analysis AND is_counted=1;
                 """;
@@ -252,8 +253,9 @@ public static class TrafficAnalysisStore
                 string direction = reader.GetString(1);
                 string category = reader.GetString(2);
                 double factor = reader.GetDouble(3);
+                int? axles = reader.IsDBNull(4) ? null : reader.GetInt32(4);
                 int start = (int)(Math.Floor(seconds / intervalSeconds) * intervalSeconds);
-                var key = (start, direction, category);
+                var key = (start, direction, category, axles);
                 aggregates.TryGetValue(key, out var current);
                 aggregates[key] = (current.Count + 1, current.Equivalent + factor);
             }
@@ -269,9 +271,10 @@ public static class TrafficAnalysisStore
                 INSERT INTO traffic_interval_totals
                 (analysis_id,interval_start_seconds,interval_duration_seconds,direction,vehicle_category,
                  axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
-                VALUES ($analysis,$start,$duration,$direction,$category,NULL,$count,$equivalent,$vph,$eph);
+                VALUES ($analysis,$start,$duration,$direction,$category,$axles,$count,$equivalent,$vph,$eph);
                 """, ("$analysis", analysisId), ("$start", pair.Key.Start), ("$duration", exposure),
                 ("$direction", pair.Key.Direction), ("$category", pair.Key.Category),
+                ("$axles", pair.Key.Axles.HasValue ? (object)pair.Key.Axles.Value : DBNull.Value),
                 ("$count", pair.Value.Count), ("$equivalent", pair.Value.Equivalent),
                 ("$vph", pair.Value.Count * 3600.0 / exposure),
                 ("$eph", pair.Value.Equivalent * 3600.0 / exposure));

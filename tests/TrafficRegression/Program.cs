@@ -131,7 +131,7 @@ try
                 reader.GetString(0) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(1) == 4 &&
                 reader.GetString(2) == "CONFIRMED" &&
                 reader.GetString(3) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(4) == 4 &&
-                reader.GetInt32(5) == 1 && Math.Abs(reader.GetDouble(6) - 1.0) < 1e-9,
+                reader.GetInt32(5) == 1 && Math.Abs(reader.GetDouble(6) - 2.0) < 1e-9,
             "Manual traffic corrections were not persisted consistently into tracks, crossings and interval totals.");
     }
     var unresolvedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
@@ -388,7 +388,7 @@ try
     var lowConfidenceAxles = TrafficVehicleClassifier.Classify(
         TrafficVehicleCategory.PassengerCar, .42,
         new TrafficAxleEvidence(2, .99, WheelsOccluded: false, VehicleFullyVisible: true));
-    Require(lowConfidenceAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && lowConfidenceAxles.AxleCount is null,
+    Require(lowConfidenceAxles.AxleStatus == TrafficAxleReviewStatus.NeedsReview && lowConfidenceAxles.AxleCount == 2,
         "Low category confidence must produce NEEDS_REVIEW.");
     var confirmedAxles = TrafficVehicleClassifier.Classify(
         TrafficVehicleCategory.FivePlusAxleRoadTrain, .97,
@@ -396,7 +396,47 @@ try
     Require(confirmedAxles.AxleStatus == TrafficAxleReviewStatus.Confirmed && confirmedAxles.AxleCount == 6,
         "High-confidence visible axle evidence must be confirmed.");
 
-    Console.WriteLine("Traffic object identity and isolated SQLite, ONNX, ByteTrack and gate regression: PASS");
+
+    Require(Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.PassengerCar) - 1.0) < 1e-9 &&
+            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.LightTruckOrMinibus) - 1.5) < 1e-9 &&
+            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.TwoAxleHeavyTruck) - 2.0) < 1e-9 &&
+            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.ThreeOrFourAxleTruck) - 2.5) < 1e-9 &&
+            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.FivePlusAxleRoadTrain) - 3.5) < 1e-9 &&
+            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Bus) - 2.5) < 1e-9 &&
+            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Motorcycle) - 0.5) < 1e-9,
+        "Traffic equivalent factors do not match the project profile.");
+    Require(Math.Abs(TrafficReportingRules.ToAverageDailyTraffic(900, 0.09) - 10000) < 1e-9,
+        "Peak-hour to average-daily conversion must divide by the peak-hour share.");
+    Require(TrafficVehicleClassifier.MapCategory("motorcycle") == TrafficVehicleCategory.Motorcycle &&
+            TrafficVehicleClassifier.MapCategory("truck") == TrafficVehicleCategory.TwoAxleHeavyTruck,
+        "COCO motorcycle/truck labels were not mapped to traffic categories.");
+    var passengerDefault = TrafficVehicleClassifier.Classify(TrafficVehicleCategory.PassengerCar, .95,
+        new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
+    var motorcycleDefault = TrafficVehicleClassifier.Classify(TrafficVehicleCategory.Motorcycle, .95,
+        new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
+    Require(passengerDefault.AxleCount == 2 && motorcycleDefault.AxleCount == 2 &&
+            passengerDefault.AxleStatus == TrafficAxleReviewStatus.Confirmed &&
+            motorcycleDefault.AxleStatus == TrafficAxleReviewStatus.Confirmed,
+        "Passenger cars and motorcycles must default to two axles.");
+    Require(TrafficVehicleClassifier.MapTruckCategory(3) == TrafficVehicleCategory.ThreeOrFourAxleTruck &&
+            TrafficVehicleClassifier.MapTruckCategory(5) == TrafficVehicleCategory.FivePlusAxleRoadTrain,
+        "Truck axle count did not select the expected preliminary category.");
+
+
+    using (var wheelFrame = new Mat(180, 500, MatType.CV_8UC3, new Scalar(190, 190, 190)))
+    {
+        foreach (int wheelX in new[] { 100, 220, 340 })
+        {
+            Cv2.Circle(wheelFrame, new OpenCvSharp.Point(wheelX, 130), 25, new Scalar(15, 15, 15), -1);
+            Cv2.Circle(wheelFrame, new OpenCvSharp.Point(wheelX, 130), 25, new Scalar(235, 235, 235), 2);
+        }
+        var wheelEstimate = TrafficWheelArchDetector.Detect(wheelFrame, new TrafficBoundingBox(30, 10, 470, 160));
+        Require(wheelEstimate.CandidateArcs >= 2 && wheelEstimate.EstimatedAxleCount >= 2 &&
+                wheelEstimate.Confidence >= 0.75 && !wheelEstimate.WheelsOccluded,
+            "Synthetic lower-bbox wheel arches were not detected with sufficient confidence.");
+    }
+
+    Console.WriteLine("Traffic axle defaults, wheel-arch heuristic, coefficients, SGSI and core pipeline regression: PASS");
 }
 finally
 {

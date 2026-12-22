@@ -24,8 +24,22 @@
             </WrapPanel>
             <TextBlock x:Name="TxtVideoInfo" Text="Видео не выбрано" Foreground="#CBD5E1" Margin="2,8,2,2"/>
             <TextBlock x:Name="TxtModelInfo" Text="YOLOX-S не загружена" Foreground="#FBBF24" Margin="2,2,2,2"/>
-            <TextBlock Text="COCO-модель распознаёт car / motorcycle / bus / truck. Разделение на 7 дорожных категорий и осность без отдельного обученного классификатора не угадываются: такие случаи помечаются NEEDS_REVIEW."
+            <TextBlock Text="Легковым автомобилям и мотоциклам задаются 2 оси по умолчанию. Для грузовиков и автобусов осность предварительно оценивается по колёсным аркам; перекрытия и низкая уверенность требуют ручной проверки."
                        Foreground="#94A3B8" TextWrapping="Wrap" Margin="2,2,2,0"/>
+            <Expander Header="Паспорт пункта учёта и нормативные параметры" IsExpanded="False" Margin="2,6,2,2"
+                      Foreground="#E2E8F0" ToolTip="Заполните сведения о створе и съёмке: они попадут в паспорт Excel.">
+                <WrapPanel Margin="4">
+                    <StackPanel Margin="3"><TextBlock Text="Объект"/><TextBox x:Name="TxtSiteName" Width="190" IsReadOnly="True"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Пикетаж / адрес"/><TextBox x:Name="TxtLocation" Width="190" ToolTip="Пикетаж дороги или адрес пункта учёта."/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Дата съёмки"/><DatePicker x:Name="DateShoot" Width="130"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Начало (чч:мм)"/><TextBox x:Name="TxtStartTime" Width="75" Text="00:00"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Окончание (чч:мм)"/><TextBox x:Name="TxtEndTime" Width="75" Text="00:00"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Погода"/><TextBox x:Name="TxtWeather" Width="120" Text="Не указана"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Число полос"/><TextBox x:Name="TxtLanes" Width="55" Text="2"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Доля часа пик Qч/Qсут"/><TextBox x:Name="TxtPeakShare" Width="65" Text="0,09" ToolTip="СГСИ = часовая интенсивность / доля часа пик; по умолчанию 0,09."/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Нагрузка на ось, кН"/><TextBox x:Name="TxtAxleLoad" Width="65" Text="115" ToolTip="115 кН для капитальной дорожной одежды; 100 кН для облегчённой/переходной."/></StackPanel>
+                </WrapPanel>
+            </Expander>
         </StackPanel>
 
         <Border Grid.Row="1" BorderBrush="#475569" BorderThickness="1" CornerRadius="4" Background="#020617" Padding="4">
@@ -47,12 +61,12 @@
                       RowBackground="#172033" AlternatingRowBackground="#1E293B"
                       HeadersVisibility="Column">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="TrackId" Binding="{Binding TrackId}" IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="Идентификатор ТС" Binding="{Binding TrackId}" IsReadOnly="True" Width="*"/>
                     <DataGridTextColumn Header="Детектор" Binding="{Binding DetectorLabel}" IsReadOnly="True" Width="*"/>
                     <DataGridComboBoxColumn Header="Категория" SelectedItemBinding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.5*"/>
-                    <DataGridTextColumn Header="Осей" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="65"/>
+                    <DataGridTextColumn Header="Осность" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
                     <DataGridCheckBoxColumn Header="Проверено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
-                    <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatus}" IsReadOnly="True" Width="120"/>
+                    <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatusDisplay}" IsReadOnly="True" Width="130"/>
                     <DataGridTextColumn Header="Время, с" Binding="{Binding TimestampSeconds, StringFormat=N2}" IsReadOnly="True" Width="85"/>
                 </DataGrid.Columns>
             </DataGrid>
@@ -63,13 +77,15 @@
                   Background="#0F172A" Foreground="#F8FAFC" RowBackground="#172033"
                   AlternatingRowBackground="#1E293B" HeadersVisibility="Column">
             <DataGrid.Columns>
+                <DataGridTextColumn Header="Створ" Binding="{Binding GateId}" Width="75"/>
                 <DataGridTextColumn Header="Интервал" Binding="{Binding Interval}" Width="*"/>
-                <DataGridTextColumn Header="Направление" Binding="{Binding Direction}" Width="*"/>
-                <DataGridTextColumn Header="Категория" Binding="{Binding Category}" Width="*"/>
-                <DataGridTextColumn Header="ТС" Binding="{Binding Count}" Width="70"/>
-                <DataGridTextColumn Header="авт./ч" Binding="{Binding VehiclesPerHour, StringFormat=N1}" Width="90"/>
-                <DataGridTextColumn Header="прив. ед./ч" Binding="{Binding EquivalentPerHour, StringFormat=N1}" Width="110"/>
-                <DataGridTextColumn Header="Классификация" Binding="{Binding ReviewStatus}" Width="130"/>
+                <DataGridTextColumn Header="Направление" Binding="{Binding DirectionDisplay}" Width="*"/>
+                <DataGridTextColumn Header="Категория ТС" Binding="{Binding CategoryDisplay}" Width="2*"/>
+                <DataGridTextColumn Header="Количество, ед." Binding="{Binding Count}" Width="95"/>
+                <DataGridTextColumn Header="Осность" Binding="{Binding AxleDisplay}" Width="95"/>
+                <DataGridTextColumn Header="Интенсивность, авт./ч" Binding="{Binding VehiclesPerHour, StringFormat=N1}" Width="125"/>
+                <DataGridTextColumn Header="Приведённая интенсивность, прив. ед./ч" Binding="{Binding EquivalentPerHour, StringFormat=N1}" Width="190"/>
+                <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatusDisplay}" Width="130"/>
             </DataGrid.Columns>
         </DataGrid>
 

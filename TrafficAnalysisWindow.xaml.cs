@@ -50,10 +50,14 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private string? _analysisId;
     private string? _databasePath;
     private bool _isDownloadingModel;
+    private readonly string _projectName;
 
-    public TrafficAnalysisWindow(string objectId)
+    public TrafficAnalysisWindow(string objectId, string projectName = "")
     {
         InitializeComponent();
+        _projectName = string.IsNullOrWhiteSpace(projectName) ? "Не указано" : projectName.Trim();
+        TxtSiteName.Text = _projectName;
+        DateShoot.SelectedDate = DateTime.Today;
         if (string.IsNullOrWhiteSpace(objectId))
             throw new ArgumentException("Для анализа трафика требуется стабильный ObjectId объекта.", nameof(objectId));
         _objectId = objectId;
@@ -182,6 +186,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             if (!double.IsFinite(_videoFps) || _videoFps <= 0 || _videoWidth <= 0 || _videoHeight <= 0)
                 throw new InvalidDataException("Видео не содержит корректных FPS или размеров кадра.");
             _videoDuration = double.IsFinite(frameCount) && frameCount > 0 ? frameCount / _videoFps : 0;
+            if (_videoDuration > 0)
+                TxtEndTime.Text = TimeSpan.FromSeconds(_videoDuration).ToString(@"hh\:mm");
             using var frame = new Mat();
             if (!capture.Read(frame) || frame.Empty()) throw new InvalidDataException("Не удалось прочитать первый кадр видео.");
             ShowFrame(frame);
@@ -360,13 +366,37 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                         if (crossing != null)
                         {
                             var category = TrafficVehicleClassifier.MapCategory(crossing.VehicleLabel);
-                            var classification = TrafficVehicleClassifier.Classify(category, crossing.Confidence,
-                                new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
-                            _crossings.Add(new TrafficCrossingRow(
-                                crossing.TrackId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
+                            TrafficAxleEvidence evidence;
+                            if (crossing.VehicleLabel is "truck" or "bus")
+                            {
+                                var wheels = TrafficWheelArchDetector.Detect(bgr, item.Box);
+                                bool overlapped = tracked.Any(other => other.TrackId != item.TrackId &&
+                                    item.Box.IntersectionOverUnion(other.Box) > 0.08);
+                                evidence = new TrafficAxleEvidence(wheels.EstimatedAxleCount, wheels.Confidence,
+                                    wheels.WheelsOccluded || overlapped, VehicleFullyVisible: !overlapped &&
+                                    item.Box.Left >= 0 && item.Box.Top >= 0 && item.Box.Right <= bgr.Width && item.Box.Bottom <= bgr.Height);
+                                if (crossing.VehicleLabel == "truck")
+                                    category = TrafficVehicleClassifier.MapTruckCategory(wheels.EstimatedAxleCount > 0
+                                        ? wheels.EstimatedAxleCount : null);
+                            }
+                            else
+                                evidence = new TrafficAxleEvidence(2, 0.95, WheelsOccluded: false, VehicleFullyVisible: true);
+
+                            var classification = TrafficVehicleClassifier.Classify(category, crossing.Confidence, evidence);
+                            if (_tracks.TryGetValue(crossing.TrackId, out var trackSummary))
+                            {
+                                trackSummary.Category = category;
+                                trackSummary.AxleCount = classification.AxleCount;
+                                trackSummary.AxleStatus = classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview
+                                    ? "NEEDS_REVIEW" : "CONFIRMED";
+                            }
+                            var crossingRow = new TrafficCrossingRow(
+                                crossing.TrackId, crossing.GateId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
                                 crossing.VehicleLabel, category.ToString(),
                                 classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
-                                crossing.Confidence));
+                                crossing.Confidence, classification.AxleCount);
+                            crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
+                            _crossings.Add(crossingRow);
                         }
                     }
                     if (frame.FrameIndex % 100 == 0)
@@ -386,7 +416,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             GridTrafficIntervals.ItemsSource = intervals;
             string dbPath = SaveAnalysisToDatabase(duration);
             GridTrafficCrossings.ItemsSource = _crossings;
-            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; TrackId { _tracks.Count:N0}; пересечений {_crossings.Count:N0}; БД: {dbPath}. Все осевые классы без отдельного axle-detector помечены NEEDS_REVIEW.";
+            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; TrackId { _tracks.Count:N0}; пересечений {_crossings.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
         {
@@ -440,25 +470,50 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         }
     }
 
+    private double PeakHourShare => ParsePositive(TxtPeakShare.Text, "Доля часа пик", 0.001, 1.0);
+    private double NormativeAxleLoadKn => TrafficReportingRules.ValidateNormativeAxleLoad(
+        ParsePositive(TxtAxleLoad.Text, "Нагрузка на ось", 1.0, 200.0));
+
+    private static double ParsePositive(string value, string label, double min, double max)
+    {
+        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.GetCultureInfo("ru-RU"), out double parsed) &&
+            !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
+            throw new InvalidDataException(label + ": введите число.");
+        if (!double.IsFinite(parsed) || parsed < min || parsed > max)
+            throw new InvalidDataException(label + $": значение должно быть от {min} до {max}.");
+        return parsed;
+    }
+
     private List<TrafficIntervalRow> BuildIntervals(double duration)
     {
         const int intervalSeconds = 900;
+        double peakShare = PeakHourShare;
+        double axleLoad = NormativeAxleLoadKn;
         return _crossings.GroupBy(x => new
             {
                 Start = (int)(Math.Floor(x.TimestampSeconds / intervalSeconds) * intervalSeconds),
-                x.Direction, x.Category
+                x.GateId, x.Direction, x.Category, x.AxleCount
             })
             .OrderBy(g => g.Key.Start).ThenBy(g => g.Key.Direction).ThenBy(g => g.Key.Category)
             .Select(g =>
             {
                 double exposure = Math.Max(1, Math.Min(intervalSeconds, duration - g.Key.Start));
                 int count = g.Count();
-                double equivalent = count; // neutral 1.0 until a project-specific coefficient profile is entered
+                double equivalent = g.Sum(x => TrafficReportingRules.GetEquivalentFactor(
+                    Enum.Parse<TrafficVehicleCategory>(x.Category, true)));
+                double vehiclesPerHour = count * 3600.0 / exposure;
+                double equivalentPerHour = equivalent * 3600.0 / exposure;
                 return new TrafficIntervalRow(
+                    g.Key.GateId,
                     $"{TimeSpan.FromSeconds(g.Key.Start):hh\\:mm}–{TimeSpan.FromSeconds(Math.Min(duration, g.Key.Start + intervalSeconds)):hh\\:mm}",
-                    g.Key.Direction, g.Key.Category, count,
-                    count * 3600.0 / exposure, equivalent * 3600.0 / exposure,
-                    g.All(x => x.ReviewStatus == "CONFIRMED") ? "CONFIRMED" : "NEEDS_REVIEW");
+                    TrafficReportingRules.GetDirectionDisplayName(g.Key.Direction),
+                    TrafficReportingRules.GetCategoryDisplayName(Enum.Parse<TrafficVehicleCategory>(g.Key.Category, true)),
+                    g.Key.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "Не определено",
+                    count, vehiclesPerHour, equivalentPerHour,
+                    TrafficReportingRules.ToAverageDailyTraffic(vehiclesPerHour, peakShare),
+                    TrafficReportingRules.ToAverageDailyTraffic(equivalentPerHour, peakShare),
+                    equivalent / count, axleLoad,
+                    g.All(x => x.ReviewStatus == "CONFIRMED") ? "Подтверждено" : "Требует проверки");
             }).ToList();
     }
 
@@ -476,10 +531,13 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         {
             gate = _gate,
             intervalSeconds = 900,
-            equivalentFactor = "1.0 provisional; configure before official reporting",
+            equivalentFactorProfile = "project-configured vehicle coefficients; see TrafficReportingRules",
             modelSha256 = ModelSha256,
             modelLicense = "Apache-2.0",
-            axleClassifier = "NOT_CONFIGURED; NEEDS_REVIEW"
+            axleClassifier = "wheel-arch heuristic; NEEDS_REVIEW when low confidence or occluded",
+            equivalentFactors = "Passenger=1.0; LightTruck<=3.5t=1.5; TwoAxleHeavy=2.0; Heavy3Axle=2.5; RoadTrain=3.5; Bus=2.5; Motorcycle=0.5",
+            peakHourShare = PeakHourShare,
+            normativeAxleLoadKn = NormativeAxleLoadKn
         });
 
         var builder = new SqliteConnectionStringBuilder { DataSource = dbPath, ForeignKeys = true, Pooling = false };
@@ -510,14 +568,16 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         {
             string id = analysisId + "_" + track.TrackId;
             databaseTrackIds[track.TrackId] = id;
-            string category = TrafficVehicleClassifier.MapCategory(track.Label).ToString().ToUpperInvariant();
+            string category = track.Category.ToString().ToUpperInvariant();
             Execute(connection, transaction, """
                 INSERT INTO traffic_tracks
                 (track_id,analysis_id,video_id,tracker_local_id,vehicle_category,axle_count,axle_review_status,
                  first_seen_seconds,last_seen_seconds,confidence)
-                VALUES ($track,$analysis,$video,$local,$category,NULL,'NEEDS_REVIEW',$first,$last,$confidence);
+                VALUES ($track,$analysis,$video,$local,$category,$axles,$review,$first,$last,$confidence);
                 """, ("$track", id), ("$analysis", analysisId), ("$video", videoId),
-                ("$local", track.TrackId), ("$category", category), ("$first", track.FirstSeen),
+                ("$local", track.TrackId), ("$category", category),
+                ("$axles", track.AxleCount.HasValue ? (object)track.AxleCount.Value : DBNull.Value),
+                ("$review", track.AxleStatus), ("$first", track.FirstSeen),
                 ("$last", track.LastSeen), ("$confidence", track.Confidence));
         }
         foreach (var crossing in _crossings)
@@ -527,18 +587,20 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 INSERT INTO traffic_crossings
                 (crossing_id,analysis_id,video_id,track_id,gate_id,direction,crossing_seconds,
                  vehicle_category,axle_count,equivalent_factor,is_counted)
-                VALUES ($crossing,$analysis,$video,$track,'GATE_01',$direction,$seconds,$category,NULL,1.0,1);
+                VALUES ($crossing,$analysis,$video,$track,$gate,$direction,$seconds,$category,$axles,$factor,1);
                 """, ("$crossing", Guid.NewGuid().ToString("N").ToUpperInvariant()),
                 ("$analysis", analysisId), ("$video", videoId), ("$track", trackId),
-                ("$direction", crossing.Direction), ("$seconds", crossing.TimestampSeconds),
-                ("$category", crossing.Category.ToUpperInvariant()));
+                ("$gate", crossing.GateId), ("$direction", crossing.Direction), ("$seconds", crossing.TimestampSeconds),
+                ("$category", crossing.Category.ToUpperInvariant()),
+                ("$axles", crossing.AxleCount.HasValue ? (object)crossing.AxleCount.Value : DBNull.Value),
+                ("$factor", TrafficReportingRules.GetEquivalentFactor(Enum.Parse<TrafficVehicleCategory>(crossing.Category, true))));
         }
 
         const int intervalSeconds = 900;
         foreach (var group in _crossings.GroupBy(x => new
         {
             Start = (int)(Math.Floor(x.TimestampSeconds / intervalSeconds) * intervalSeconds),
-            x.Direction, x.Category
+            x.GateId, x.Direction, x.Category, x.AxleCount
         }))
         {
             int count = group.Count();
@@ -547,11 +609,15 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 INSERT INTO traffic_interval_totals
                 (analysis_id,interval_start_seconds,interval_duration_seconds,direction,vehicle_category,
                  axle_count,vehicle_count,equivalent_count,vehicles_per_hour,equivalent_per_hour)
-                VALUES ($analysis,$start,$duration,$direction,$category,NULL,$count,$equivalent,$vph,$eph);
+                VALUES ($analysis,$start,$duration,$direction,$category,$axles,$count,$equivalent,$vph,$eph);
                 """, ("$analysis", analysisId), ("$start", group.Key.Start), ("$duration", (int)Math.Ceiling(exposure)),
                 ("$direction", group.Key.Direction), ("$category", group.Key.Category.ToUpperInvariant()),
-                ("$count", count), ("$equivalent", count), ("$vph", count * 3600.0 / exposure),
-                ("$eph", count * 3600.0 / exposure));
+                ("$axles", group.Key.AxleCount.HasValue ? (object)group.Key.AxleCount.Value : DBNull.Value),
+                ("$count", count), ("$equivalent", group.Sum(x => TrafficReportingRules.GetEquivalentFactor(
+                    Enum.Parse<TrafficVehicleCategory>(x.Category, true)))),
+                ("$vph", count * 3600.0 / exposure),
+                ("$eph", group.Sum(x => TrafficReportingRules.GetEquivalentFactor(
+                    Enum.Parse<TrafficVehicleCategory>(x.Category, true))) * 3600.0 / exposure));
         }
         transaction.Commit();
         return dbPath;
@@ -579,40 +645,118 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         var dialog = new SaveFileDialog { Title = "Экспорт " + title, Filter = "CSV (*.csv)|*.csv", DefaultExt = extension };
         if (dialog.ShowDialog(this) != true) return;
         var csv = new StringBuilder();
-        csv.AppendLine("TrackId;Время_с;Направление;Транспорт_COCO;Категория_7;Осность;Статус");
-        foreach (var x in _crossings)
-            csv.AppendLine(string.Join(";", Q(x.TrackId), N(x.TimestampSeconds), Q(x.Direction),
-                Q(x.DetectorLabel), Q(x.Category), x.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "", Q(x.ReviewStatus)));
+        csv.AppendLine("Створ;Интервал;Направление;Категория ТС;Количество, ед.;Интенсивность, авт./ч;Приведённая интенсивность, прив. ед./ч;Осность;СГСИ, авт./сут;СГСИ, прив. ед./сут;Кпр;Нормативная нагрузка на ось, кН;Статус");
+        foreach (var x in BuildIntervals(_videoDuration))
+            csv.AppendLine(string.Join(";", Q(x.GateId), Q(x.Interval), Q(x.Direction), Q(x.CategoryDisplay),
+                x.Count.ToString(CultureInfo.InvariantCulture), N(x.VehiclesPerHour), N(x.EquivalentPerHour),
+                Q(x.AxleDisplay), N(x.AverageDailyVehicles), N(x.AverageDailyEquivalent), N(x.EquivalentFactor),
+                N(x.NormativeAxleLoadKn), Q(x.ReviewStatusDisplay)));
         await File.WriteAllTextAsync(dialog.FileName, csv.ToString(), new UTF8Encoding(true));
         TxtTrafficStatus.Text = title + " экспортирован: " + dialog.FileName;
     }
 
     private async void ExportXlsx_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog { Title = "Экспорт XLSX", Filter = "Excel (*.xlsx)|*.xlsx", DefaultExt = ".xlsx" };
-        if (dialog.ShowDialog(this) != true) return;
-        using var workbook = new XLWorkbook();
-        var sheet = workbook.Worksheets.Add("Пересечения");
-        string[] headers = { "TrackId", "Время, с", "Направление", "COCO label", "Категория", "Осность", "Статус" };
-        for (int i = 0; i < headers.Length; i++) sheet.Cell(1, i + 1).Value = headers[i];
-        for (int i = 0; i < _crossings.Count; i++)
+        try
         {
-            var x = _crossings[i];
-            sheet.Cell(i + 2, 1).Value = x.TrackId;
-            sheet.Cell(i + 2, 2).Value = x.TimestampSeconds;
-            sheet.Cell(i + 2, 3).Value = x.Direction;
-            sheet.Cell(i + 2, 4).Value = x.DetectorLabel;
-            sheet.Cell(i + 2, 5).Value = x.Category;
-            sheet.Cell(i + 2, 6).Value = x.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "Не определено";
-            sheet.Cell(i + 2, 7).Value = x.ReviewStatus;
+            var dialog = new SaveFileDialog { Title = "Экспорт XLSX", Filter = "Excel (*.xlsx)|*.xlsx", DefaultExt = ".xlsx" };
+            if (dialog.ShowDialog(this) != true) return;
+            double peakShare = PeakHourShare;
+            double axleLoad = NormativeAxleLoadKn;
+            using var workbook = new XLWorkbook();
+
+            var passport = workbook.Worksheets.Add("Паспорт");
+            string[,] passportRows =
+            {
+                { "Паспорт пункта учёта транспортного потока", "" },
+                { "Наименование объекта", TxtSiteName.Text },
+                { "Пикетаж / адрес", TxtLocation.Text },
+                { "Дата съёмки", DateShoot.SelectedDate?.ToString("dd.MM.yyyy", CultureInfo.GetCultureInfo("ru-RU")) ?? "Не указана" },
+                { "День недели", DateShoot.SelectedDate?.ToString("dddd", CultureInfo.GetCultureInfo("ru-RU")) ?? "Не указан" },
+                { "Время начала", TxtStartTime.Text },
+                { "Время окончания", TxtEndTime.Text },
+                { "Погодные условия", TxtWeather.Text },
+                { "Число полос", TxtLanes.Text },
+                { "Исходное видео", _videoPath is null ? "" : Path.GetFileName(_videoPath) },
+                { "Разрешение видео", _videoWidth + "×" + _videoHeight },
+                { "Продолжительность, мин", (_videoDuration / 60.0).ToString("0.##", CultureInfo.GetCultureInfo("ru-RU")) },
+                { "Доля часа пик Qч/Qсут", peakShare.ToString("0.###", CultureInfo.GetCultureInfo("ru-RU")) },
+                { "Нормативная нагрузка на ось, кН", axleLoad.ToString("0.##", CultureInfo.GetCultureInfo("ru-RU")) },
+                { "Нормативная база", "ГОСТ Р 59628-2021; СП 34.13330.2021; ОДМ 218.2.020-2012" },
+                { "Примечание", "Кпр применены по профилю коэффициентов проекта; осность по эвристике колёсных арок требует проверки при низкой уверенности/перекрытии." }
+            };
+            for (int r = 0; r < passportRows.GetLength(0); r++)
+            {
+                passport.Cell(r + 1, 1).Value = passportRows[r, 0];
+                passport.Cell(r + 1, 2).Value = passportRows[r, 1];
+            }
+            passport.Range(1, 1, 1, 2).Merge().Style.Font.Bold = true;
+            passport.Columns().AdjustToContents();
+
+            var summary = workbook.Worksheets.Add("Интенсивность");
+            var intervalRows = BuildIntervals(_videoDuration);
+            string[] headers = { "Створ", "Интервал", "Направление", "Категория ТС", "Количество, ед.", "Интенсивность, авт./ч",
+                "Приведённая интенсивность, прив. ед./ч", "Осность", "СГСИ, авт./сут", "СГСИ, прив. ед./сут",
+                "Кпр", "Нормативная нагрузка на ось, кН", "Статус" };
+            for (int col = 0; col < headers.Length; col++) summary.Cell(1, col + 1).Value = headers[col];
+            for (int i = 0; i < intervalRows.Count; i++)
+            {
+                var x = intervalRows[i];
+                object[] values = { x.GateId, x.Interval, x.Direction, x.CategoryDisplay, x.Count, x.VehiclesPerHour,
+                    x.EquivalentPerHour, x.AxleDisplay, x.AverageDailyVehicles, x.AverageDailyEquivalent, x.EquivalentFactor,
+                    x.NormativeAxleLoadKn, x.ReviewStatusDisplay };
+                for (int col = 0; col < values.Length; col++)
+                    summary.Cell(i + 2, col + 1).Value = XLCellValue.FromObject(values[col]);
+            }
+            summary.Columns().AdjustToContents();
+
+            var sgsi = workbook.Worksheets.Add("СГСИ");
+            sgsi.Cell(1, 1).Value = "Пересчёт часовой интенсивности в среднегодовую суточную";
+            sgsi.Range(1, 1, 1, 3).Merge().Style.Font.Bold = true;
+            sgsi.Cell(2, 1).Value = "Доля часа пик Qч/Qсут";
+            sgsi.Cell(2, 2).Value = peakShare;
+            sgsi.Cell(3, 1).Value = "Формула";
+            sgsi.Cell(3, 2).Value = "СГСИ = интенсивность часа пик / доля часа пик";
+            string[] sgsiHeaders = { "Направление", "Категория ТС", "Интенсивность, авт./ч",
+                "Приведённая интенсивность, прив. ед./ч", "СГСИ, авт./сут", "СГСИ, прив. ед./сут" };
+            for (int col = 0; col < sgsiHeaders.Length; col++) sgsi.Cell(5, col + 1).Value = sgsiHeaders[col];
+            for (int i = 0; i < intervalRows.Count; i++)
+            {
+                var x = intervalRows[i];
+                object[] values = { x.Direction, x.CategoryDisplay, x.VehiclesPerHour, x.EquivalentPerHour,
+                    x.AverageDailyVehicles, x.AverageDailyEquivalent };
+                for (int col = 0; col < values.Length; col++)
+                    sgsi.Cell(i + 6, col + 1).Value = XLCellValue.FromObject(values[col]);
+            }
+            sgsi.Columns().AdjustToContents();
+
+            var events = workbook.Worksheets.Add("События");
+            string[] eventHeaders = { "Створ", "Идентификатор ТС", "Время от начала видео, с", "Интервал", "Направление",
+                "Категория ТС", "Осность", "Кпр", "Нормативная нагрузка на ось, кН", "Статус" };
+            for (int col = 0; col < eventHeaders.Length; col++) events.Cell(1, col + 1).Value = eventHeaders[col];
+            for (int i = 0; i < _crossings.Count; i++)
+            {
+                var x = _crossings[i];
+                var category = Enum.Parse<TrafficVehicleCategory>(x.Category, true);
+                object[] values = { x.GateId, x.TrackId, x.TimestampSeconds,
+                    $"{TimeSpan.FromSeconds(Math.Floor(x.TimestampSeconds / 900) * 900):hh\\:mm}",
+                    TrafficReportingRules.GetDirectionDisplayName(x.Direction),
+                    TrafficReportingRules.GetCategoryDisplayName(category),
+                    x.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "Не определено",
+                    TrafficReportingRules.GetEquivalentFactor(category), axleLoad,
+                    TrafficReportingRules.GetReviewDisplayName(x.ReviewStatus) };
+                for (int col = 0; col < values.Length; col++)
+                    events.Cell(i + 2, col + 1).Value = XLCellValue.FromObject(values[col]);
+            }
+            events.Columns().AdjustToContents();
+            workbook.SaveAs(dialog.FileName);
+            TxtTrafficStatus.Text = "XLSX экспортирован: " + dialog.FileName;
+            await Task.CompletedTask;
         }
-        sheet.Columns().AdjustToContents();
-        var summary = workbook.Worksheets.Add("Интенсивность");
-        summary.Cell(1, 1).InsertTable(BuildIntervals(_videoDuration));
-        summary.Columns().AdjustToContents();
-        workbook.SaveAs(dialog.FileName);
-        TxtTrafficStatus.Text = "XLSX экспортирован: " + dialog.FileName;
-        await Task.CompletedTask;
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Экспорт XLSX", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private static string Q(string value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
@@ -631,6 +775,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     {
         public string TrackId { get; } = trackId;
         public string Label { get; } = label;
+        public TrafficVehicleCategory Category { get; set; } = TrafficVehicleClassifier.MapCategory(label);
+        public int? AxleCount { get; set; }
+        public string AxleStatus { get; set; } = "NEEDS_REVIEW";
         public double FirstSeen { get; } = firstSeen;
         public double LastSeen { get; set; } = lastSeen;
         public double Confidence { get; set; } = confidence;
@@ -638,23 +785,30 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private sealed class TrafficCrossingRow
     {
-        public TrafficCrossingRow(string trackId, double timestampSeconds, string direction,
-            string detectorLabel, string category, string reviewStatus, double confidence)
+        public TrafficCrossingRow(string trackId, string gateId, double timestampSeconds, string direction,
+            string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount)
         {
-            TrackId = trackId; TimestampSeconds = timestampSeconds; Direction = direction;
-            DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus; Confidence = confidence;
+            TrackId = trackId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
+            DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus;
+            Confidence = confidence; AxleCount = axleCount;
         }
         public string TrackId { get; }
+        public string GateId { get; }
         public double TimestampSeconds { get; }
         public string Direction { get; }
+        public string DirectionDisplay => TrafficReportingRules.GetDirectionDisplayName(Direction);
         public string DetectorLabel { get; }
         public string Category { get; set; }
         public int? AxleCount { get; set; }
         public bool ManualReviewed { get; set; }
         public string ReviewStatus { get; set; }
+        public string ReviewStatusDisplay => TrafficReportingRules.GetReviewDisplayName(ReviewStatus);
+        public string CategoryDisplay => Enum.TryParse<TrafficVehicleCategory>(Category, true, out var parsed)
+            ? TrafficReportingRules.GetCategoryDisplayName(parsed) : Category;
         public double Confidence { get; }
     }
 
-    private sealed record TrafficIntervalRow(string Interval, string Direction, string Category, int Count,
-        double VehiclesPerHour, double EquivalentPerHour, string ReviewStatus);
+    private sealed record TrafficIntervalRow(string GateId, string Interval, string Direction, string CategoryDisplay, string AxleDisplay, int Count,
+        double VehiclesPerHour, double EquivalentPerHour, double AverageDailyVehicles,
+        double AverageDailyEquivalent, double EquivalentFactor, double NormativeAxleLoadKn, string ReviewStatusDisplay);
 }

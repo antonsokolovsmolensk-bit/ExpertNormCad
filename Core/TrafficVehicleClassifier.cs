@@ -10,7 +10,8 @@ public enum TrafficVehicleCategory
     TwoAxleHeavyTruck,
     ThreeOrFourAxleTruck,
     FivePlusAxleRoadTrain,
-    Other
+    Other,
+    Motorcycle
 }
 
 public enum TrafficAxleReviewStatus { Confirmed, NeedsReview }
@@ -34,17 +35,24 @@ public static class TrafficVehicleClassifier
 {
     public static TrafficVehicleCategory MapCategory(string detectorLabel, int? refinedClassId = null)
     {
-        if (refinedClassId is >= 0 and <= 6) return (TrafficVehicleCategory)refinedClassId.Value;
+        if (refinedClassId is >= 0 and <= 7) return (TrafficVehicleCategory)refinedClassId.Value;
         return detectorLabel?.Trim().ToLowerInvariant() switch
         {
             "car" or "passenger_car" => TrafficVehicleCategory.PassengerCar,
             "bus" => TrafficVehicleCategory.Bus,
-            "truck" or "lorry" => TrafficVehicleCategory.Other,
-            "motorcycle" or "motorbike" => TrafficVehicleCategory.Other,
+            "truck" or "lorry" => TrafficVehicleCategory.TwoAxleHeavyTruck,
+            "motorcycle" or "motorbike" => TrafficVehicleCategory.Motorcycle,
             "van" or "minibus" or "light_truck" => TrafficVehicleCategory.LightTruckOrMinibus,
             _ => TrafficVehicleCategory.Other
         };
     }
+
+    public static TrafficVehicleCategory MapTruckCategory(int? axleCount) => axleCount switch
+    {
+        >= 5 => TrafficVehicleCategory.FivePlusAxleRoadTrain,
+        >= 3 => TrafficVehicleCategory.ThreeOrFourAxleTruck,
+        _ => TrafficVehicleCategory.TwoAxleHeavyTruck
+    };
 
     public static TrafficVehicleClassification Classify(
         TrafficVehicleCategory category, double categoryConfidence, TrafficAxleEvidence axle,
@@ -55,15 +63,16 @@ public static class TrafficVehicleClassifier
             minimumAxleConfidence < 0 || minimumAxleConfidence > 1)
             throw new ArgumentOutOfRangeException(nameof(categoryConfidence));
 
-        bool review = axle.WheelsOccluded || !axle.VehicleFullyVisible ||
-            axle.Confidence < minimumAxleConfidence || categoryConfidence < minimumCategoryConfidence ||
-            axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12;
-        string reason = axle.WheelsOccluded ? "WHEELS_OCCLUDED" :
+        bool defaultTwoAxles = category is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle;
+        bool review = categoryConfidence < minimumCategoryConfidence ||
+            (!defaultTwoAxles && (axle.WheelsOccluded || !axle.VehicleFullyVisible ||
+             axle.Confidence < minimumAxleConfidence || axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12));
+        string reason = categoryConfidence < minimumCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
+            axle.WheelsOccluded ? "WHEELS_OCCLUDED" :
             !axle.VehicleFullyVisible ? "VEHICLE_PARTIALLY_VISIBLE" :
             axle.Confidence < minimumAxleConfidence ? "LOW_AXLE_CONFIDENCE" :
-            categoryConfidence < minimumCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
             axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12 ? "AXLE_COUNT_OUT_OF_RANGE" : string.Empty;
-        int? axleCount = review ? null : axle.EstimatedAxleCount;
+        int? axleCount = defaultTwoAxles ? 2 : review ? null : axle.EstimatedAxleCount;
         return new TrafficVehicleClassification(category, axleCount,
             review ? TrafficAxleReviewStatus.NeedsReview : TrafficAxleReviewStatus.Confirmed,
             categoryConfidence, axle.Confidence, reason);

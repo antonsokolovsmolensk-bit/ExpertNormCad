@@ -362,7 +362,7 @@ namespace ExpertNormCAD
                 _onProjectUpdated?.Invoke();
             }
 
-            var window = new TrafficAnalysisWindow(_project.ObjectId) { Owner = this };
+            var window = new TrafficAnalysisWindow(_project.ObjectId, _project.ProjectName) { Owner = this };
             window.Show();
         }
 
