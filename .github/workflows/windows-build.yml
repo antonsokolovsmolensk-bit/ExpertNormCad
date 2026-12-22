@@ -79,9 +79,13 @@ jobs:
           }
           # The HCE600 UI offers only Level 0 (full) and Level 1 (half-resolution).
           # Verify the exact pinned OpenMVS CPU binary supports the argument before shipping it.
-          $densifyHelp = (& $densify.FullName -h 2>&1 | Out-String)
+          $helpOut = Join-Path $env:RUNNER_TEMP "densify-help.stdout.txt"
+          $helpErr = Join-Path $env:RUNNER_TEMP "densify-help.stderr.txt"
+          $helpProbe = Start-Process -FilePath $densify.FullName -ArgumentList "-h" -WorkingDirectory $densify.DirectoryName -PassThru -Wait -NoNewWindow -RedirectStandardOutput $helpOut -RedirectStandardError $helpErr
+          $densifyHelp = (Get-Content $helpOut -Raw -ErrorAction SilentlyContinue) + [Environment]::NewLine + (Get-Content $helpErr -Raw -ErrorAction SilentlyContinue)
           if ([string]::IsNullOrWhiteSpace($densifyHelp)) {
-            $densifyHelp = (& $densify.FullName --help 2>&1 | Out-String)
+            $helpProbe = Start-Process -FilePath $densify.FullName -ArgumentList "--help" -WorkingDirectory $densify.DirectoryName -PassThru -Wait -NoNewWindow -RedirectStandardOutput $helpOut -RedirectStandardError $helpErr
+            $densifyHelp = (Get-Content $helpOut -Raw -ErrorAction SilentlyContinue) + [Environment]::NewLine + (Get-Content $helpErr -Raw -ErrorAction SilentlyContinue)
           }
           Write-Host "DensifyPointCloud help output:"
           Write-Host $densifyHelp
