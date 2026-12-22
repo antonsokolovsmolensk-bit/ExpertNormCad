@@ -34,6 +34,15 @@
                           Content="Использовать общий pooled-планировщик (450–500 кадров, ярусы H ≈ 3 м)"
                           Foreground="#FDE68A" FontWeight="SemiBold"
                           ToolTip="Создаёт отдельную очередь HCE600_Stitch_Pooled; legacy queue-state.json не изменяется. При повторном запуске сверяет pooled-манифест и продолжает только безопасно подтверждённые блоки."/>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="Плотное облако OpenMVS:" VerticalAlignment="Center" Foreground="#CBD5E1" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="CmbHce600DenseResolution" Width="310" SelectedIndex="0"
+                              SelectionChanged="CmbHce600DenseResolution_SelectionChanged"
+                              ToolTip="Level 0 сохраняет полное качество. Level 1 уменьшает разрешение плотной реконструкции вдвое и предназначен для ускоренного предварительного результата; проверьте масштаб и детализацию перед выпуском измерений.">
+                        <ComboBoxItem Content="Полное качество (Level 0)" Tag="0"/>
+                        <ComboBoxItem Content="Ускоренный режим 1:500 (Level 1 — 1/2 разрешения)" Tag="1"/>
+                    </ComboBox>
+                </StackPanel>
                 <TextBlock x:Name="TxtScanStatus" Text="Порядок работы: 1) автоматическая проверка папки; 2) первая поверхность DSM; 3) остальные блоки и 3D-продукты в фоне. Отдельно выбирать ImageTask, движки и параметры не нужно."
                            Foreground="#CBD5E1" Margin="0,10,0,0" TextWrapping="Wrap"/>
                 <TextBlock Text="Щадящий режим: низкий приоритет фоновых процессов, ограничение CPU-потоков, контроль свободной оперативной памяти. Исходные фото не изменяются."
