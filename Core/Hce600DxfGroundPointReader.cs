@@ -42,7 +42,8 @@ public static class Hce600DxfGroundPointReader
         var entities = ReadEntities(pairs);
         var labels = entities.Where(e => e.Type is "TEXT" or "MTEXT")
             .Select(e => TryLabel(e, out var label) ? label : null)
-            .Where(x => x != null).Cast<Label>().ToArray();
+            .Where(x => x != null).Cast<Label>()
+            .Where(x => LayerAllowed(x.Layer, includedLayers, excludedLayers)).ToArray();
         var output = new List<DxfPoint>();
         var warnings = new List<string>();
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
