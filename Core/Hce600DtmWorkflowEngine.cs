@@ -199,14 +199,27 @@ public static class Hce600DtmWorkflowEngine
 
             progress?.Invoke("DTM: независимая проверка по Check-пикетам (без подмешивания в модель)...");
             var residuals = new List<double>();
+            var checkDetails = new List<object>();
             int outside = 0;
             foreach (var check in independentCheckPoints)
             {
                 if (exclusionPolygons.Any(poly => InsidePolygon(check.Easting, check.Northing, poly.Vertices)))
-                { outside++; continue; }
+                {
+                    outside++;
+                    checkDetails.Add(new { pointId = check.Id, status = "EXCLUDED_BY_POLYGON" });
+                    continue;
+                }
                 if (!TrySampleBilinear(raster, check.Easting, check.Northing, out double dtmH))
-                { outside++; continue; }
-                residuals.Add(dtmH - check.GroundElevation);
+                {
+                    outside++;
+                    checkDetails.Add(new { pointId = check.Id, status = "NO_DTM_COVERAGE" });
+                    continue;
+                }
+                double residual = dtmH - check.GroundElevation;
+                residuals.Add(residual);
+                checkDetails.Add(new { pointId = check.Id, easting = check.Easting, northing = check.Northing,
+                    measuredH = check.GroundElevation, dtmH, verticalResidualMeters = residual,
+                    reportedHrmsMeters = check.HrmsMeters, reportedVrmsMeters = check.VrmsMeters, status = "USED_FOR_INDEPENDENT_VALIDATION" });
             }
             double bias = residuals.Count > 0 ? residuals.Average() : double.NaN;
             double vrms = residuals.Count > 0 ? Math.Sqrt(residuals.Average(v => v * v)) : double.NaN;
@@ -228,6 +241,7 @@ public static class Hce600DtmWorkflowEngine
                 sourceIndependentCheckPoints = independentCheckPoints.Count,
                 checkPointsUsed = residuals.Count,
                 checkPointsOutsideCoverageOrExcluded = outside,
+                checkPointResiduals = checkDetails,
                 checkPointVerticalResidualDefinition = "DTM interpolated H minus independent measured H; VRMS = sqrt(mean(residual^2)); signed bias is reported separately.",
                 independentCheckVrmsMeters = vrms,
                 independentCheckBiasMeters = bias,
