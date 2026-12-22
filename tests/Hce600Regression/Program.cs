@@ -68,6 +68,7 @@ try
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600PooledFrameIntake(root);
+    TestHce600Pooled26TaskIntake(root);
     TestHce600PooledExecutionLegacyGuard(root);
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
@@ -181,11 +182,12 @@ static void TestHce600PooledPlanner(string root)
     }
     var bridgePlan = Hce600PooledBlockPlanner.Build(bridgeFrames);
     var bridgeBlocks = bridgePlan.Blocks.Where(b => b.IsBridge).ToArray();
-    Require(bridgeBlocks.Length > 0 && bridgeBlocks.All(b => b.Primary.Count == 0 && b.Context.Count >= 2),
-        "Adjacent H layers must produce context-only bridge/tie blocks without primary ownership.");
-    Require(bridgeBlocks.All(b => !Hce600PooledBlockPlanner.ContributesSurfaceProducts(b)) &&
-        bridgePlan.Blocks.Where(b => !b.IsBridge).All(Hce600PooledBlockPlanner.ContributesSurfaceProducts),
-        "Bridge/tie blocks must never contribute duplicate DSM/DTM surfaces.");
+    Require(bridgeBlocks.Length == 0 && bridgePlan.Blocks.Count == 1 &&
+        bridgePlan.Blocks[0].Primary.Count == 16 &&
+        bridgePlan.Blocks[0].PrimaryOwnersSafeCount(bridgePlan) == 16,
+        "A tiny vertical transition must merge into its adjacent main block rather than create a small BRIDGE reconstruction.");
+    Require(bridgePlan.Blocks.All(Hce600PooledBlockPlanner.ContributesSurfaceProducts),
+        "Merged transition frames must have one primary owner and contribute to only their main block surface.");
 
 }
 
@@ -361,6 +363,51 @@ static void TestHce600PooledFrameIntake(string root)
     Require(split.Plan.Blocks.Count == 2 &&
         split.Plan.Blocks.Select(x => x.CoordinateContext).Distinct(StringComparer.Ordinal).Count() == 2,
         "A camera calibration mismatch must split pooled coordinate contexts before block planning.");
+}
+
+static void TestHce600Pooled26TaskIntake(string root)
+{
+    string fixture = Path.Combine(root, "pooled-26-task-6229");
+    Directory.CreateDirectory(fixture);
+    const string calibration = "width=640\nheight=480\nfx=500\nfy=500\ncx=320\ncy=240\nk1=0\nk2=0\np1=0\np2=0\n";
+    var tasks = new List<Hce600PooledFrameIntake.TaskInput>();
+    int global = 0;
+    for (int taskIndex = 0; taskIndex < 26; taskIndex++)
+    {
+        string name = "ImageTask_" + (taskIndex + 1).ToString("D2", CultureInfo.InvariantCulture);
+        string directory = Path.Combine(fixture, name);
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "camera.txt"), calibration);
+        int count = taskIndex == 25 ? 229 : 240;
+        var images = new List<string>(count);
+        var sidecar = new StringBuilder("ImgName,Northing,Easting,Elevation,Yaw\n");
+        for (int i = 0; i < count; i++, global++)
+        {
+            string fileName = "frame_" + i.ToString("D4", CultureInfo.InvariantCulture) + ".jpg";
+            string path = Path.Combine(directory, fileName);
+            File.WriteAllBytes(path, new byte[] { (byte)(global % 251), 2, 3 });
+            images.Add(path);
+            sidecar.Append(fileName).Append(',')
+                .Append((4700000.0 + global * 0.02).ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                .Append((400000.0 + global * 0.03).ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                .Append("100,5\n");
+        }
+        File.WriteAllText(Path.Combine(directory, "posFile_NE.txt"), sidecar.ToString());
+        tasks.Add(new Hce600PooledFrameIntake.TaskInput(name, directory, images, "BAGRATION_BASE", "MSK25_ZONE1"));
+    }
+
+    var intake = Hce600PooledFrameIntake.Build(tasks);
+    Require(global == 6229 && intake.Frames.Count == 6229 &&
+        intake.LocalControls.Matched == 6229 && intake.LocalControls.Controls.Count == 6229,
+        "A 26-ImageTask pooled intake must resolve all 6,229 source frames to their own finite E/N/H/Yaw controls.");
+    Require(intake.Plan.PrimaryOwners.Count == 6229 &&
+        intake.Plan.PrimaryOwners.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 6229,
+        "A 26-ImageTask plan must assign every source frame exactly one primary owner.");
+    Require(intake.Plan.Blocks.All(b => b.Primary.Count >= 80 &&
+        b.Primary.Count + b.Context.Count <= 550),
+        "No pooled main block may retain a primary tail below 80 frames or exceed the 550-frame expanded cap.");
+    Require(intake.Plan.Blocks.All(b => !b.IsBridge || b.Context.Count >= 80),
+        "No small BRIDGE block may be created for a 26-ImageTask object.");
 }
 
 static void TestHce600PooledExecutionLegacyGuard(string root)
