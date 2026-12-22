@@ -967,6 +967,30 @@ static void TestHce600GroundPointDiscovery(string root)
             file.Note.Contains("CRS", StringComparison.OrdinalIgnoreCase),
         "Structured coordinates must retain an explicit CRS/datum verification gate.");
 
+    string dxfPath = Path.Combine(task, "survey_points.dxf");
+    File.WriteAllText(dxfPath, string.Join("\\n", new[]
+    {
+        "0","SECTION","2","ENTITIES",
+        "0","POINT","8","GROUND","10","140010.25","20","357010.50","30","82.125",
+        "0","TEXT","8","GROUND","10","140010.35","20","357010.50","30","0","1","DXF-G-01",
+        "0","INSERT","8","CONTROL","2","SURVEY_POINT","10","140020.25","20","357020.50","30","83.125",
+        "0","ATTRIB","8","CONTROL","2","POINTID","1","DXF-C-01",
+        "0","ATTRIB","8","CONTROL","2","CLASS","1","CHECK",
+        "0","SEQEND",
+        "0","POINT","8","CONTOURS","10","140030","20","357030","30","84",
+        "0","ENDSEC","0","EOF",""
+    }), new UTF8Encoding(false));
+    var dxf = Hce600GroundPointDiscovery.ScanFile(dxfPath);
+    Require(dxf.GroundPoints.Count == 1 && dxf.CheckPoints.Count == 1 &&
+            dxf.GroundPoints[0].Id == "DXF-G-01" && dxf.CheckPoints[0].Id == "DXF-C-01",
+        "DXF POINT/TEXT and INSERT/ATTRIB must resolve ground/check PointId values and filter contour layers.");
+    Require(Math.Abs(dxf.GroundPoints[0].Easting - 140010.25) < 1e-9 &&
+            Math.Abs(dxf.GroundPoints[0].Northing - 357010.50) < 1e-9 &&
+            Math.Abs(dxf.GroundPoints[0].GroundElevation - 82.125) < 1e-9 &&
+            !dxf.GroundPoints[0].QualityMetricsAvailable &&
+            !dxf.GroundPoints[0].PoleHeightCorrectionApplied,
+        "DXF coordinates must preserve X=E, Y=N, Z=H without inventing accuracy or applying pole-height correction.");
+
     var tighter = Hce600GroundPointDiscovery.Scan(task,
         new GroundPointDiscoverySettings { MaximumHrmsMeters = 0.04 });
     Require(tighter.GroundPoints.Count == 0,
