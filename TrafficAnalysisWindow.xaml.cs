@@ -777,7 +777,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public string Label { get; } = label;
         public TrafficVehicleCategory Category { get; set; } = TrafficVehicleClassifier.MapCategory(label);
         public int? AxleCount { get; set; }
-        public string AxleStatus { get; set; } = TrafficVehicleClassifier.MapCategory(label) is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle ? "CONFIRMED" : "NEEDS_REVIEW";
+        public string AxleStatus { get; set; } = TrafficVehicleClassifier.MapCategory(label) is
+            TrafficVehicleCategory.LightTruckOrMinibus or TrafficVehicleCategory.Bus or
+            TrafficVehicleCategory.TwoAxleHeavyTruck or TrafficVehicleCategory.ThreeOrFourAxleTruck or
+            TrafficVehicleCategory.FivePlusAxleRoadTrain ? "NEEDS_REVIEW" : "CONFIRMED";
         public double FirstSeen { get; } = firstSeen;
         public double LastSeen { get; set; } = lastSeen;
         public double Confidence { get; set; } = confidence;

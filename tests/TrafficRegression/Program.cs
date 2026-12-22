@@ -460,8 +460,8 @@ try
         using (var workbook = new XLWorkbook())
         {
             var sheet = workbook.Worksheets.Add("Коэффициенты");
-            TrafficExportFormatting.SetXlsxNumber(sheet.Cell(1, 1), 2.5);
-            TrafficExportFormatting.SetXlsxNumber(sheet.Cell(1, 2), 3.5);
+            TrafficExportFormatting.SetXlsxValue(sheet.Cell(1, 1), (object)2.5);
+            TrafficExportFormatting.SetXlsxValue(sheet.Cell(1, 2), (object)3.5);
             workbook.SaveAs(workbookStream);
         }
         workbookStream.Position = 0;
