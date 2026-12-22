@@ -116,14 +116,21 @@ try
             VALUES ('CROSSING-01','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-01',
                     'GATE_01','FORWARD',10,'OTHER',NULL,1.0,1);
             """);
+        Seed($"""
+            INSERT INTO traffic_crossings
+            (crossing_id,analysis_id,video_id,track_id,gate_id,direction,crossing_seconds,
+             vehicle_category,axle_count,equivalent_factor,is_counted)
+            VALUES ('CROSSING-02','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-01',
+                    'GATE_02','REVERSE',12,'OTHER',NULL,1.0,1);
+            """);
         transaction.Commit();
     }
 
     var confirmedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
         new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.TwoAxleHeavyTruck, 4, true) },
         durationSeconds: 1800);
-    Require(confirmedReview.UpdatedTracks == 1 && confirmedReview.UpdatedCrossings == 1 &&
-            confirmedReview.IntervalRows == 1,
+    Require(confirmedReview.UpdatedTracks == 1 && confirmedReview.UpdatedCrossings == 2 &&
+            confirmedReview.IntervalRows == 2,
         "Manual traffic review did not update track, crossing and interval totals.");
     using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
     {
@@ -152,7 +159,7 @@ try
     var unresolvedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
         new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false) },
         durationSeconds: 1800);
-    Require(unresolvedReview.UpdatedTracks == 1 && unresolvedReview.UpdatedCrossings == 1,
+    Require(unresolvedReview.UpdatedTracks == 1 && unresolvedReview.UpdatedCrossings == 2,
         "Unresolved manual review did not persist.");
     using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
     {
