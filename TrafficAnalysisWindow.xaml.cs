@@ -49,6 +49,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private CancellationTokenSource? _cancellation;
     private string? _analysisId;
     private string? _databasePath;
+    private bool _isDownloadingModel;
 
     public TrafficAnalysisWindow(string objectId)
     {
@@ -64,6 +65,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private async void DownloadModel_Click(object sender, RoutedEventArgs e)
     {
+        if (_isDownloadingModel) return;
+        _isDownloadingModel = true;
+        BtnDownloadModel.IsEnabled = false;
         try
         {
             string modelDirectory = Path.Combine(TrafficObjectDataRootResolver.GetLocalDataRoot(), "Traffic", _objectId, "Models");
@@ -88,6 +92,11 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         {
             TxtTrafficStatus.Text = "Ошибка загрузки/проверки модели: " + ex.Message;
             MessageBox.Show(this, ex.Message, "YOLOX-S", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _isDownloadingModel = false;
+            BtnDownloadModel.IsEnabled = true;
         }
     }
 
