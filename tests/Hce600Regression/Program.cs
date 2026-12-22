@@ -1000,6 +1000,15 @@ static void TestHce600GroundPointDiscovery(string root)
             !dxf.GroundPoints[0].QualityMetricsAvailable &&
             !dxf.GroundPoints[0].PoleHeightCorrectionApplied,
         "DXF coordinates must preserve X=E, Y=N, Z=H without inventing accuracy or applying pole-height correction.");
+    var onlyGroundLayer = Hce600GroundPointDiscovery.ScanFile(dxfPath,
+        new GroundPointDiscoverySettings
+        {
+            DxfIncludedLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "GROUND" }
+        });
+    Require(onlyGroundLayer.GroundPoints.Count == 2 && onlyGroundLayer.CheckPoints.Count == 0 &&
+            onlyGroundLayer.GroundPoints.All(p => p.Classification.StartsWith("GROUND|", StringComparison.OrdinalIgnoreCase)),
+        "DXF include-layer allow-list must exclude all points and check points from unselected layers.");
+
     var transformedInsert = dxf.GroundPoints.Single(p => p.Id == "DXF-T-01");
     Require(Math.Abs(transformedInsert.Easting - 140040) < 1e-8 &&
             Math.Abs(transformedInsert.Northing - 357042) < 1e-8 &&
