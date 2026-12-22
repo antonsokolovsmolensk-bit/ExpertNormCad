@@ -84,7 +84,10 @@ public static class Hce600DtmWorkflowEngine
         Directory.CreateDirectory(directory);
         string stem = Path.GetFileNameWithoutExtension(output);
         string candidatePath = Path.Combine(directory, stem + "_GROUND_CANDIDATE.asc");
-        string estimateName = Path.GetFileName(candidatePath).Replace("DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase);
+        string candidateFileName = Path.GetFileName(candidatePath);
+        string estimateName = candidateFileName.Contains("DTM_GROUND_CANDIDATE", StringComparison.OrdinalIgnoreCase)
+            ? candidateFileName.Replace("DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase)
+            : Path.GetFileNameWithoutExtension(candidatePath) + "_SURFACE_ESTIMATE" + Path.GetExtension(candidatePath);
         string estimatePath = Path.Combine(directory, estimateName);
         if (File.Exists(candidatePath) || File.Exists(estimatePath) ||
             File.Exists(candidatePath + ".json") || File.Exists(estimatePath + ".json") ||
