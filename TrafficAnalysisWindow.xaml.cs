@@ -284,7 +284,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.LimeGreen });
         Canvas.SetLeft(PreviewOverlay.Children[^1], a.X - 5);
         Canvas.SetTop(PreviewOverlay.Children[^1], a.Y - 5);
-        PreviewOverlay.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = Brushes.Gold });
+        PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.Gold });
         Canvas.SetLeft(PreviewOverlay.Children[^1], b.X - 5);
         Canvas.SetTop(PreviewOverlay.Children[^1], b.Y - 5);
     }
