@@ -8923,3 +8923,19 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Неприкосновенность данных: не открывать для записи, не перемещать, не переименовывать и не очищать `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled` или любой `queue-state.json`. Все тесты — на временных синтетических каталогах. Не менять МСК-25 E/N/H и не переписывать исходные снимки/sidecar.
 
 Порядок реализации: (1) проверить OpenMVS CLI help/version и добавить opt-in resolution level через HCE600 UI + persisted settings + аргументный regression; (2) реализовать pair-list import только после подтверждения COLMAP 4.1.1 `matches_importer` contract и проверить связность/fallback; (3) отдельный OpenCV preprocessing prototype на UMat/OpenCL с runtime self-test и CPU fallback; (4) полный Windows CI на feature branch и отчёт с замерами. Целевые ускорения 1.5–2x для пар и 2–3x для dense остаются KPI, не обещанием.
+
+
+## HCE600 AMD/CPU speedup — implementation step 1 (OpenMVS resolution level) — 23.12.2026
+
+Статус: **СДЕЛАНО В КОДЕ; CI И CLI RUNTIME-ПРОВЕРКА ОЖИДАЮТСЯ.** Работа ведётся только в `feature/hce600-cpu-amd-speedup`; стабильный релиз и приложение `main` не меняют алгоритм по умолчанию.
+
+- В `FieldProcessingWindow` добавлен выбор плотности OpenMVS: `Полное качество (Level 0)` и `Ускоренный режим 1:500 (Level 1 — 1/2 разрешения)`. У обоих вариантов есть ToolTip с пояснением качества; Level 0 выбран по умолчанию.
+- Выбор хранится в `AppSettingsManager.Current.Hce600DenseResolutionLevel` и сохраняется в пользовательских настройках. Старые настройки без нового поля десериализуются в default Level 0.
+- Выбор проходит через `Hce600BlockStitchEngine.RunAsync` в обычный, pooled и global OpenMVS dense paths и передаётся как `--resolution-level 0|1`. CPU PatchMatch и ограничение 1–2 потоков остаются без изменений; CUDA не включается.
+- `GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments` отклоняет уровни вне 0/1 до запуска внешнего процесса. Regression test проверяет Level 0 по умолчанию, opt-in Level 1, отклонение Level 2 и отсутствие CUDA.
+- Windows workflow проверяет наличие `--resolution-level` в справке именно закреплённого OpenMVS 2.4.0 CPU binary. Это обязательный runtime gate: если параметр отсутствует, CI должен остановиться, а Level 1 не считается совместимым с этим runtime.
+- Целевое ускорение в 3–4 раза не подтверждено бенчмарком и не обещается; Level 1 означает половинный уровень разрешения в соответствии с CLI, итоговую точность и пригодность для масштаба 1:500 необходимо проверить на контрольном объекте.
+- Для запуска Windows CI ветка `feature/hce600-cpu-amd-speedup` добавлена в branch filters `.github/workflows/windows-build.yml`; на main изменён только список CI-триггеров, не прикладной код и не релиз.
+- Безопасность: старые `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json`, исходные фото и E/N/H координаты не читались для записи и не изменялись. Тесты работают на синтетических временных каталогах.
+
+Следующий шаг: получить зелёный Windows CI и подтвердить CLI smoke gate. После этого проектировать Frustum pair candidate generator на фактической ориентации камер; OpenCL UMat делать отдельным preprocessing prototype, не приписывая его COLMAP SIFT.
