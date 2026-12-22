@@ -194,3 +194,10 @@ The adapter follows the upstream YOLOX ValTransform default (legacy=false): Open
 - YOLOX-S download guard блокирует повторное нажатие во время записи `.onnx.download`; модель считается проверенной только после SHA-256 и проверки ONNX tensor contract. Legacy `.encproj` без ObjectId проходит подтверждение, создание отдельной карточки с GUID и сохранение; при ошибке выполняется rollback.
 - CI #2812 — зелёные Windows/HCE600/Traffic regression tests. CI #2813 отменён до выполнения регрессий и упаковки. Ни один из этих статусов не подтверждает точность Traffic на реальном видео или постоянный Release с ZIP.
 - Следующий единый CI должен подтвердить полный regression suite и создать ZIP + SHA-256; постоянный Release принимается только после проверки фактического asset и его метаданных. Реальное видео, sustained FPS/memory, multi-gate UI и production acceptance остаются открытыми.
+
+
+## Release verification — 23.12.2026
+
+- CI #2817 / run `51076070094` на commit `4913cd4947eeb7bc5170be98b8b8f21c93105ee0` завершился успешно, включая isolated Traffic identity/SQLite regression и Windows build.
+- Постоянный GitHub Release контрольной вехи опубликован: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-51076070094 (`draft=false`, `prerelease=false`). Вложен полный ZIP `ExpertNormCAD-win-x64-1.10.15-build2817.zip` (139,978,457 bytes) и SHA-256 sidecar.
+- Регрессионный успех не равен real-world acceptance: ручная проверка wheel-arch эвристики на исходном 29-минутном видео 2560×1440, FPS/memory benchmark и multi-gate UI остаются открытыми. COCO truck не выводит массу/грузоподъёмность до 3,5 т; проектный профиль Кпр не следует представлять как универсальную нормативную таблицу.

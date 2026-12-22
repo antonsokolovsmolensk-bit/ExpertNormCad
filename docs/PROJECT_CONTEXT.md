@@ -8727,3 +8727,15 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - В репозитории на момент проверки есть прежние контрольные prerelease, но они не являются постоянным Release этой вехи. Постоянный Release с ZIP и SHA-256 должен считаться готовым только после проверки нового объекта Releases: `draft=false`, `prerelease=false`, совпадающий commit/tag и фактически прикреплённые ZIP + checksum.
 - Этот документальный коммит объединяет три профильных обновления и помечен `[package]`, чтобы запустить один полный CI с регрессиями, сборкой, ZIP, SHA-256 и публикацией. Его результат и Release фиксируются только после завершения run.
 - Защищённые HCE600 рабочие каталоги, старый `queue-state.json` и пользовательские данные большого объекта не используются для регрессий или упаковки.
+
+
+## Итог контрольной сборки и постоянный Release — 23.12.2026
+
+- CI #2817, run `51076070094`, commit `4913cd4947eeb7bc5170be98b8b8f21c93105ee0`, завершился `success`. Windows build, raster preservation regression, HCE600 filter/georeference regression, Traffic identity/SQLite regression, публикация приложения, сборка ExpertNormCAD-only ZIP, проверка/подготовка пакета и загрузка artifact завершились успешно.
+- Создан и опубликован постоянный GitHub Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-51076070094 . API подтверждает `draft=false`, `prerelease=false`, target commit совпадает с CI #2817.
+- Release assets: `ExpertNormCAD-win-x64-1.10.15-build2817.zip` (139,978,457 bytes), совместимый alias `ExpertNormCAD-Standard-win-x64.zip` (139,978,457 bytes), sidecar `ExpertNormCAD-win-x64-1.10.15-build2817.zip.sha256` и `control-build.json`. ZIP прикреплён непосредственно к GitHub Release; Actions artifact `ExpertNormCAD-win-x64-2817` (139,246,838 bytes) также доступен отдельно.
+- Фирменная иконка: `Assets/ExpertNormCAD.ico` задана как `ApplicationIcon`; глобальный implicit `Window` style в `App.xaml` задаёт `Window.Icon` для стандартных окон WPF; `CameralProcessingWindow.xaml` имеет явный Icon, `MainWindow` также задаёт собственный Icon. Windows CI собрал XAML; ручная проверка внешнего вида каждого окна на пользовательском ПК не заявляется.
+- Эта публикация закрывает задачу постоянного хранения контрольной вехи HCE600 3D + ортофотоплан в локальной МСК-25 Зона 1 + DXF-пикеты + русскоязычный Traffic отчёт. CI подтверждает regression fixtures и сборку, но не реальную точность Hough axle heuristic на 29-минутном видео, sustained FPS/memory, multi-gate UI или полную производственную приёмку.
+- Ограничения Traffic сохраняются: truck/bus wheel-arch detection — эвристика; классификация truck не определяет автоматически массу до 3,5 т; Кпр — профиль владельца, а не универсальная таблица нормативов; текущий UI поддерживает один створ.
+- Защищённые каталоги HCE600 и `HCE600_Stitch_Current/queue-state.json` не использовались для CI или упаковки и остаются неприкосновенными.
+- Точка продолжения: постоянный Release опубликован и ZIP доступен; дальнейшие изменения — отдельными задачами с отдельными регрессиями и проверкой на реальных данных.

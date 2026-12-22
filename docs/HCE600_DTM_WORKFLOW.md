@@ -70,3 +70,11 @@ The first release is intentionally conservative and uses an editable coordinate-
 - CI #2812 подтвердил Windows build и HCE600 regression. CI #2813 отменён до регрессий/упаковки; не считать его проверкой. Полный stable package должен пройти следующий единый прогон с ZIP/SHA256 и постоянным Release.
 - Фирменный ICO задан как ApplicationIcon, для WPF Window применяется общий стиль в App.xaml; CameralProcessingWindow также имеет явный Icon. CI проверяет сборку XAML, но не заявляет ручной визуальный осмотр каждого окна.
 - Защита данных: `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, старый `queue-state.json`, manifests, Resume Guard и работающий расчёт большого объекта остаются вне тестового/публикационного контура.
+
+
+## Release verification — 23.12.2026
+
+- CI #2817 / run `51076070094` на commit `4913cd4947eeb7bc5170be98b8b8f21c93105ee0` завершился успешно: Windows build, HCE600 filter/georeference regression и пакетирование ExpertNormCAD-only прошли.
+- Постоянный Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-51076070094 (`draft=false`, `prerelease=false`). Полный `ExpertNormCAD-win-x64-1.10.15-build2817.zip` прикреплён (139,978,457 bytes), рядом опубликован `.sha256` sidecar.
+- Иконка `Assets/ExpertNormCAD.ico` применяется через `ApplicationIcon` и общий WPF Window style в `App.xaml`; `CameralProcessingWindow` дополнительно задаёт явный `Icon`. Иконка MainWindow уже задана явно. CI подтверждает компиляцию, но не визуальную проверку всех окон на конечном рабочем месте.
+- Сохранить исходные ограничения: верхний orthophoto — не bare-earth DTM; E/N/H в МСК-25 Зона 1 не перепроецируются; не вычитать повторно высоту вехи LandStar 8; старые stitch queues и `queue-state.json` не менять.
