@@ -175,6 +175,50 @@ try
     Require(tracked3.Count == 1 && tracked3[0].TrackId == stableTrackId,
         "ByteTrack low-confidence second-stage association failed.");
 
+    // Kalman prediction must preserve identities when two vehicles approach,
+    // partially overlap, disappear for one frame, and emerge in reversed x-order.
+    var occlusionTracker = new TrafficByteTrack(
+        highThreshold: 0.50, lowThreshold: 0.10, newTrackThreshold: 0.60,
+        matchIouThreshold: 0.08, maxLostFrames: 4);
+    var overlap1 = occlusionTracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(11, 10, 29, 30), 0.96, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(51, 10, 69, 30), 0.95, 2, "car")
+    });
+    Require(overlap1.Count == 2, "Kalman overlap fixture did not create two tracks.");
+    string leftToRightId = overlap1[0].TrackId;
+    string rightToLeftId = overlap1[1].TrackId;
+
+    var overlap2 = occlusionTracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(17, 10, 35, 30), 0.94, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(45, 10, 63, 30), 0.93, 2, "car")
+    });
+    Require(overlap2.Count == 2 && overlap2[0].TrackId == leftToRightId &&
+        overlap2[1].TrackId == rightToLeftId, "Kalman tracker swapped identities during approach.");
+
+    var overlap3 = occlusionTracker.Update(new[]
+    {
+        new TrafficDetection(new TrafficBoundingBox(23, 10, 41, 30), 0.91, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(39, 10, 57, 30), 0.92, 2, "car")
+    });
+    Require(overlap3.Count == 2 && overlap3[0].TrackId == leftToRightId &&
+        overlap3[1].TrackId == rightToLeftId, "Kalman tracker swapped identities during partial overlap.");
+
+    Require(occlusionTracker.Update(Array.Empty<TrafficDetection>()).Count == 0,
+        "Occluded tracks must not be reported as visible detections.");
+    var overlapRecovered = occlusionTracker.Update(new[]
+    {
+        // Detection order is now reversed: the right-moving vehicle is second.
+        new TrafficDetection(new TrafficBoundingBox(27, 10, 45, 30), 0.90, 2, "car"),
+        new TrafficDetection(new TrafficBoundingBox(35, 10, 53, 30), 0.91, 2, "car")
+    });
+    Require(overlapRecovered.Count == 2, "Kalman tracker failed to recover both tracks after one occluded frame.");
+    var recoveredLeftToRight = overlapRecovered.Single(t => t.TrackId == leftToRightId);
+    var recoveredRightToLeft = overlapRecovered.Single(t => t.TrackId == rightToLeftId);
+    Require(recoveredLeftToRight.Box.CenterX > recoveredRightToLeft.Box.CenterX,
+        "Kalman prediction failed to preserve vehicle identities after the overlap and reversed detection order.");
+
     // A finite gate crossing is counted once for a track; a parked/jittering track is not counted.
     var gateCounter = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 2);
     var gate = new TrafficGate(15, 0, 15, 30);
