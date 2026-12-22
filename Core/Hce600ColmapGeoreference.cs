@@ -425,6 +425,7 @@ public static class Hce600ColmapGeoreference
 
         byte[] headerBytes = headerBuffer.ToArray();
         string header = Encoding.ASCII.GetString(headerBytes);
+        string sourceHeader = header; // Decode the original binary payload using its original scalar widths.
         // Georeferenced E/N/H can be several million metres from the origin. Promote XYZ
         // to float64 in both the PLY header and binary payload; retaining float32 here
         // quantizes coordinates at decimetre scale even though the transform is double.
@@ -432,11 +433,11 @@ public static class Hce600ColmapGeoreference
             @"(?m)^(property\s+)\S+(\s+[xyz])\s*$", "$1double$2",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         headerBytes = Encoding.ASCII.GetBytes(header);
-        string format = header.Split('\n').FirstOrDefault(x => x.StartsWith("format ", StringComparison.Ordinal)) ?? "";
+        string format = sourceHeader.Split('\n').FirstOrDefault(x => x.StartsWith("format ", StringComparison.Ordinal)) ?? "";
         int vertexCount = -1, xIndex = -1, yIndex = -1, zIndex = -1, nxIndex = -1, nyIndex = -1, nzIndex = -1;
         var properties = new List<PlyVertexProperty>();
         bool inVertex = false;
-        foreach (string raw in header.Split('\n'))
+        foreach (string raw in sourceHeader.Split('\n'))
         {
             string[] p = raw.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (p.Length >= 3 && p[0] == "element")
