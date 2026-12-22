@@ -74,6 +74,10 @@ public static class Hce600DtmWorkflowEngine
         independentCheckPoints ??= Array.Empty<Hce600GroundControlPoint>();
         exclusionPolygons ??= Array.Empty<ExclusionPolygon>();
         ValidateControlPoints(independentCheckPoints, requireGround: false);
+        var pointIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var point in groundPoints.Concat(independentCheckPoints))
+            if (!pointIds.Add(point.Id.Trim()))
+                throw new InvalidDataException($"PointID «{point.Id}» встречается более одного раза или назначен одновременно Ground и Check.");
         ValidatePolygons(exclusionPolygons);
 
         string output = Path.GetFullPath(outputDtmPath);
