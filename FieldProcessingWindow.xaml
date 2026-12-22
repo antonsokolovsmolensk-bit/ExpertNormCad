@@ -46,7 +46,8 @@
                 <CheckBox x:Name="ChkHce600SpatialSequenceMatching" IsChecked="False" Margin="0,8,0,0"
                            Content="Ускоренное сопоставление Spatial + Sequence (±15 кадров; E/N ≤ 30 м; |ΔH| ≤ 4 м)"
                            Foreground="#A7F3D0" FontWeight="SemiBold"
-                           ToolTip="Формирует match_list.txt: все последовательные пары в окне ±15 и пространственные соседи в радиусе 30 м при разнице высот не более 4 м. Углы камеры не используются. Если E/N/H отсутствуют или неоднозначны, автоматически применяется стандартный COLMAP matching."/>
+                           ToolTip="Формирует match_list.txt: все последовательные пары в окне ±15 и пространственные соседи в радиусе 30 м при разнице высот не более 4 м. Углы камеры не используются. Если E/N/H отсутствуют или неоднозначны, автоматически применяется стандартный COLMAP matching."
+                           Checked="ChkHce600SpatialSequenceMatching_Changed" Unchecked="ChkHce600SpatialSequenceMatching_Changed"/>
                 <TextBlock x:Name="TxtScanStatus" Text="Порядок работы: 1) автоматическая проверка папки; 2) первая поверхность DSM; 3) остальные блоки и 3D-продукты в фоне. Отдельно выбирать ImageTask, движки и параметры не нужно."
                            Foreground="#CBD5E1" Margin="0,10,0,0" TextWrapping="Wrap"/>
                 <TextBlock Text="Щадящий режим: низкий приоритет фоновых процессов, ограничение CPU-потоков, контроль свободной оперативной памяти. Исходные фото не изменяются."
