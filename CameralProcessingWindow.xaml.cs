@@ -18,6 +18,7 @@ namespace ExpertNormCAD
     {
         private readonly UnifiedProjectModel _project;
         private readonly Action? _onProjectUpdated;
+        private readonly Func<Task<bool>>? _persistProjectAsync;
 
         private float _zoom = 1.0f;
 
@@ -89,7 +90,7 @@ namespace ExpertNormCAD
         private TaskCompletionSource<IReadOnlyList<(double E, double N)>?>? _groundColmapLassoCompletion;
         private bool _cameralSidebarOnRight;
 
-        public CameralProcessingWindow(UnifiedProjectModel project, Action? onProjectUpdated = null)
+        public CameralProcessingWindow(UnifiedProjectModel project, Action? onProjectUpdated = null, Func<Task<bool>>? persistProjectAsync = null)
         {
             InitializeComponent();
             InitClassifierAndTools();
@@ -293,6 +294,7 @@ namespace ExpertNormCAD
             };
             _project = project;
             _onProjectUpdated = onProjectUpdated;
+            _persistProjectAsync = persistProjectAsync;
             SyncCamSatelliteStageVisibilityControls();
 
             // Сохраняем выбранный в главном окне источник спутника, не переключаем провайдера при открытии камеральки.
@@ -317,14 +319,47 @@ namespace ExpertNormCAD
             Loaded += (_, _) => FitToScreen();
         }
 
-        private void BtnOpenTrafficAnalysis_Click(object sender, RoutedEventArgs e)
+        private async void BtnOpenTrafficAnalysis_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrWhiteSpace(_project.ObjectId))
             {
-                MessageBox.Show(this,
-                    "Для изолированного Traffic-хранилища требуется привязка проекта к объекту с устойчивым ObjectId. Legacy-проект без ObjectId не привязывается автоматически.",
-                    "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                var answer = MessageBox.Show(this,
+                    "Это Legacy-проект без ObjectId. Создать для него отдельную карточку объекта, присвоить стабильный ObjectId и сохранить его в проекте сейчас?",
+                    "Привязка Legacy-проекта к объекту", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (answer != MessageBoxResult.Yes) return;
+
+                ProjectAndSyncEngine.LoadObjectsRegistry();
+                string oldId = _project.ObjectId;
+                var card = new CompanyObjectCard
+                {
+                    Code = "LEGACY-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
+                    Name = string.IsNullOrWhiteSpace(_project.ProjectName) ? "Legacy-проект" : _project.ProjectName.Trim(),
+                    ServerFolderPath = string.Empty
+                };
+                ProjectAndSyncEngine.ObjectsRegistry.Add(card);
+                ProjectAndSyncEngine.SaveObjectsRegistry();
+                if (!ProjectAndSyncEngine.ObjectsRegistry.Any(x => x.ObjectId == card.ObjectId))
+                {
+                    MessageBox.Show(this, "Не удалось сохранить карточку объекта в реестре. Анализ трафика не открыт.",
+                        "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                _project.ObjectId = card.ObjectId;
+                ProjectAndSyncEngine.ActiveObject = card;
+                bool saved = _persistProjectAsync != null && await _persistProjectAsync();
+                if (!saved)
+                {
+                    _project.ObjectId = oldId;
+                    ProjectAndSyncEngine.ObjectsRegistry.Remove(card);
+                    ProjectAndSyncEngine.ActiveObject = null;
+                    ProjectAndSyncEngine.SaveObjectsRegistry();
+                    MessageBox.Show(this,
+                        "ObjectId не закреплён: файл проекта не удалось сохранить. Карточка откатана из реестра; Traffic не запущен.",
+                        "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                _onProjectUpdated?.Invoke();
             }
 
             var window = new TrafficAnalysisWindow(_project.ObjectId) { Owner = this };
