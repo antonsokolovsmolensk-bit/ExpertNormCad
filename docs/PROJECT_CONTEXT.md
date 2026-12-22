@@ -8161,3 +8161,6 @@ CI/package request [package] — final DTM engine revision: duplicate PointIDs a
 
 
 CI/package request [package] — final DTM QA separation: full structural raster audit is preserved in its own sidecar; independent Check-point VRMS/bias remains a separate accuracy report. Regression asserts both reports exist.
+
+
+CI/package request [package] — final independent DTM validation report includes per-PointID measured H, interpolated DTM H, signed residual, reported accuracy and used/excluded/no-coverage status; regression asserts the per-point audit trail.
