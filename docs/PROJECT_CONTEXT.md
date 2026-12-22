@@ -9056,3 +9056,16 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Pooled georeference regression сохраняет проверку collision-free COLMAP names и E/N/H из разных ImageTask.
 - Код ожидает Windows CI. До зелёного прогона нельзя объявлять исправление подтверждённым на сборке или на реальном «Багратиона».
 - `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled` и их `queue-state.json` не изменялись; recovery-код работает только при явном запуске pooled pipeline и использует сохранённые artifacts в block workspace.
+
+
+## 23.12.2026 — Диагностика «Багратиона» и pooled recovery UI
+
+Пакет диагностики `ExpertNormCAD-Diagnostics/uploads/20261223_093722_06c949b5` содержит основной pooled report и внешние COLMAP/OpenMVS logs. Report подтверждает 6 229 кадров / 26 ImageTask, 18 ordinary + 13 BRIDGE, COMPLETE=3 / FAILED=28. Успешные ordinary blocks показали RMS EN 0,595–0,746 м и RMS H 0,021–0,028 м. В BRIDGE `90AD1D61DF` COLMAP получил 8 кадров и не нашёл initial image pair. OpenMVS InterfaceCOLMAP и DensifyPointCloud в приложенных логах для одного из dense blocks завершились с ExitCode=0.
+
+**Важно о georeference count:** старое сообщение о 2–3 кадрах смешивало количество source controls и registered COLMAP camera poses. Pooled intake сопоставляет кадры по task namespace; solver использует только camera poses, зарегистрированные COLMAP. Диагностика теперь разделяет зарегистрированные poses, сопоставленные имена, валидные E/N/H, неоднозначные и некорректные строки. Входной pooled namespace дополнительно валидирует control для каждого кадра и staging sidecar row count. Добавлен COLMAP `image_registrator` перед OpenMVS, чтобы расширить набор registered poses при наличии пригодных features/matches.
+
+**Без пересчёта OpenMVS:** при наличии `sparse_txt/images.txt` и `openmvs/scene_dense.ply` resume пытается дополнить COLMAP registration и выполняет только georeference transform. Dense PLY сохраняется, временный выход публикуется только после QA; существующий неподтверждённый georef PLY резервируется.
+
+**UI pooled:** read-only проверка при установленной галочке pooled читает `HCE600_Stitch_Pooled/_PROCESS_QUEUE/pooled-queue-state.v2.json` и `POOLED_BLOCKS/<hash>`, отображает database/COLMAP/OpenMVS/dense/georeference stage state. Запуск отмеченных блоков передаёт только выбранные stable block keys в pooled resume и повторно валидирует fingerprints. Старый `HCE600_Stitch_Current/queue-state.json` не читается для pooled inventory и не изменяется.
+
+Добавлена регрессия pooled inventory и уточнены тесты 26 ImageTask / 6 229 кадров, маленьких переходов и предела 550 кадров. Изменения ещё требуют зелёного Windows CI и полевой проверки на копии сохранённого dense workspace; 100% intake controls не следует путать с числом камер, успешно зарегистрированных COLMAP.
