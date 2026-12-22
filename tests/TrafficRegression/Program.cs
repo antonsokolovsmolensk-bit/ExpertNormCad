@@ -186,6 +186,9 @@ try
     var crossing = gateCounter.Observe("GATE-1", gate, gateTrackC, 2);
     Require(crossing is not null && crossing.TrackId == "GATE-TRACK-1",
         "Gate did not emit a crossing event after a valid segment intersection.");
+    Require(Math.Abs(crossing!.TimestampSeconds - 1.5) < 1e-6 &&
+        Math.Abs(crossing.ImageX - 15) < 1e-6,
+        "Gate crossing time and image coordinate were not interpolated at the line intersection.");
     Require(gateCounter.Observe("GATE-1", gate, gateTrackC with { Box = new TrafficBoundingBox(20, 0, 25, 10) }, 3) is null,
         "Gate counted the same TrackId more than once.");
 
