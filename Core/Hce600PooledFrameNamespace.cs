@@ -78,6 +78,8 @@ public sealed class Hce600PooledFrameNamespace
                 Path.GetFullPath(frame.FullPath), colmapName));
             sequenceIndex++;
         }
+        if (bindings.Select(x => x.SourcePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bindings.Count)
+            throw new InvalidDataException("A physical source image is assigned to more than one pooled frame identity.");
         return new Hce600PooledFrameNamespace(bindings);
     }
 
