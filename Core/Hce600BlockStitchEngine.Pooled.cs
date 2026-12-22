@@ -27,7 +27,8 @@ public static partial class Hce600BlockStitchEngine
         IProgress<string>? progress = null,
         Func<bool>? stopAfterCurrentBlock = null,
         bool resumeOnly = false,
-        Hce600PooledBlockPlanner.Options? pooledOptions = null)
+        Hce600PooledBlockPlanner.Options? pooledOptions = null,
+        int denseResolutionLevel = 0)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -287,7 +288,7 @@ public static partial class Hce600BlockStitchEngine
                     openMvsBin, denseWorkspace, openMvsOutput,
                     GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
                     message => progress?.Report($"POOLED {blockNumber}: {message}"), token,
-                    $"pipeline=HCE600-Pooled; block={blockPlan.Key}"), token);
+                    $"pipeline=HCE600-Pooled; block={blockPlan.Key}", denseResolutionLevel), token);
                 if (!dense.Success)
                     throw new InvalidOperationException("OpenMVS pooled dense reconstruction failed: " + dense.Message);
 
