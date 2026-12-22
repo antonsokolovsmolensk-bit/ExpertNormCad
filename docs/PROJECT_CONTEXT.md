@@ -8957,3 +8957,9 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - В исходном pipeline `--resolution-level` не передавался; для закреплённого OpenMVS 2.4.0 его штатное значение — Level 1. Поэтому default в `AppSettingsModel`, UI и argument builder исправлен на **Level 1**, чтобы не менять существующее поведение/качество проектов. Level 0 — явный выбор полного разрешения.
 - Это важно для ноутбука с 16 ГБ RAM: Level 0 увеличивает нагрузку и не должен включаться автоматически.
 - CI не смог получить текст `DensifyPointCloud --help` (Windows binary не выдал содержимое в redirected stdout/stderr), поэтому help-based runtime gate удалён. Наличие CLI option подтверждается документацией и issue tracker OpenMVS; приложение regression-тестирует аргументный контракт. Полноценный smoke на реальной сцене всё ещё необходим.
+
+
+### Первый compile CI — исправление передачи настройки — 23.12.2026
+
+- Windows CI run `51102354287`: OpenMVS CPU runtime smoke и COLMAP 4.1.1 CPU runtime smoke прошли; сборка дошла до C# compile и выявила одну ошибку: `denseResolutionLevel` использовался внутри `BuildGlobalDenseTaskAsync`, но не был передан в его параметры.
+- Исправлено: значение теперь явно передаётся от `RunAsync` в global dense helper и далее в `BuildFromColmapWorkspace`. Ожидается новый CI на следующем HEAD.
