@@ -82,7 +82,7 @@ public partial class Hce600DtmWorkflowWindow : Window
                 CellSize: cellSize, SorVoxelSize: voxelSize, SorNeighbors: k,
                 SorStandardDeviationMultiplier: sigma, MinimumIndependentCheckPoints: 5,
                 MaximumVrmsMetersExclusive: 0.10);
-            var progress = new Progress<string>(message => TxtDtmStatus.Text = message);
+            IProgress<string> progress = new Progress<string>(message => TxtDtmStatus.Text = message);
             var result = await Task.Run(() => Hce600DtmWorkflowEngine.Build(
                 _plyPath, dialog.FileName, _groundPoints, _checkPoints, polygons,
                 coordinateSystemsConfirmed: true, options, progress.Report, CancellationToken.None));
