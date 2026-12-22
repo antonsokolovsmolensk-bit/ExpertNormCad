@@ -14,7 +14,7 @@
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <WrapPanel>
                 <Button Content="1. Выбрать видео" Click="SelectVideo_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать исходное видео для анализа транспортного потока."/>
-                <Button Content="Скачать YOLOX-S COCO (Apache-2.0)" Click="DownloadModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Загрузить официальную модель YOLOX-S COCO (Apache-2.0) для локального CPU-распознавания."/>
+                <Button x:Name="BtnDownloadModel" Content="Скачать YOLOX-S COCO (Apache-2.0)" Click="DownloadModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Загрузить официальную модель YOLOX-S COCO (Apache-2.0) для локального CPU-распознавания."/>
                 <Button Content="Выбрать ONNX…" Click="SelectModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать локальный детектор в формате ONNX."/>
                 <Button Content="Рисовать створ" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Задать линию створа двумя щелчками по кадру; пересечения транспорта будут учитываться по ней."/>
                 <Button Content="Очистить створ" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Удалить линию створа и задать её заново."/>
