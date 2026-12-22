@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ExpertNormCAD.Core
 {
@@ -65,6 +66,10 @@ namespace ExpertNormCAD.Core
         public List<string> LogPaths { get; set; } = new();
         public List<string> ImagePaths { get; set; } = new();
         public bool RecoveredFromArtifacts { get; set; }
+        [JsonIgnore]
+        public string ResumeGuardLabel { get; set; } = "[ОЖИДАЕТ]";
+        [JsonIgnore]
+        public string ResumeGuardReason { get; set; } = string.Empty;
     }
 
     public sealed record Hce600ResumeInventory(

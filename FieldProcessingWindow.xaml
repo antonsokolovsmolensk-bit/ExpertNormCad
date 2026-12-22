@@ -60,6 +60,9 @@
                                                   Checked="ResumeBlockSelection_Changed" Unchecked="ResumeBlockSelection_Changed"
                                                   Foreground="#F8FAFC" FontWeight="SemiBold" VerticalAlignment="Center"
                                                   Margin="0,0,9,0"/>
+                                        <TextBlock Text="{Binding ResumeGuardLabel}" Foreground="#93C5FD"
+                                                   FontWeight="Bold" VerticalAlignment="Center"
+                                                   ToolTip="{Binding ResumeGuardReason}" Margin="0,0,8,0"/>
                                         <TextBlock Text="{Binding Key}" Foreground="#F8FAFC"
                                                    FontFamily="Consolas" VerticalAlignment="Center"/>
                                         <TextBlock Text="{Binding ImagePaths.Count, StringFormat=' — {0} кадров'}"

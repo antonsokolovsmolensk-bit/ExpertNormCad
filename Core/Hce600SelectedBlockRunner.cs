@@ -48,6 +48,59 @@ public static class Hce600SelectedBlockRunner
         string colmapWorkspace, string outputDirectory, Action<string>? onProgress,
         CancellationToken token, string diagnosticContext);
 
+    public sealed record ResumeGuardEvaluation(string Status, string Label, string Message, bool CanRun);
+
+    /// <summary>
+    /// The single authoritative read-only Resume Guard decision used by both the UI and
+    /// the batch runner. It validates the same georeferenced QA manifest and refuses to
+    /// overwrite existing dense/georeferenced products that require manual review.
+    /// </summary>
+    public static ResumeGuardEvaluation EvaluateResumeGuard(string outputRoot, Hce600QueueBlockState block)
+    {
+        if (block == null) throw new ArgumentNullException(nameof(block));
+        string workspace = GetBlockWorkspacePath(outputRoot, block.Key);
+        string runsRoot = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS"));
+        try
+        {
+            EnsureInside(workspace, runsRoot, "resume guard workspace");
+            EnsureNoReparsePointPath(workspace, runsRoot);
+            if (File.Exists(workspace))
+                return new("NeedsReview", "[ТРЕБУЕТ ПРОВЕРКИ]",
+                    "Путь workspace занят файлом; автоматическая очистка запрещена.", false);
+            if (Directory.Exists(workspace) &&
+                (File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
+                return new("NeedsReview", "[ТРЕБУЕТ ПРОВЕРКИ]",
+                    "Workspace является reparse point; автоматический доступ запрещён.", false);
+
+            var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
+            if (existing.IsReady)
+                return new("Ready", "[ГОТОВ]",
+                    $"Геопривязанный PLY, QA manifest и SHA-256 подтверждены; вершин {existing.VertexCount:N0}.", false);
+
+            string georefPath = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+            string georefManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
+            string legacyGeorefPath = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
+            if (File.Exists(georefPath) || File.Exists(georefManifest) || File.Exists(legacyGeorefPath))
+                return new("NeedsReview", "[ТРЕБУЕТ ПРОВЕРКИ]",
+                    "Геопривязанный PLY или QA manifest существует, но не прошёл Resume Guard: " +
+                    existing.Reason, false);
+
+            string densePath = Path.Combine(workspace, "openmvs", "scene_dense.ply");
+            if (File.Exists(densePath) && new FileInfo(densePath).Length >= 128)
+                return new("NeedsReview", "[ТРЕБУЕТ ПРОВЕРКИ]",
+                    "Плотное облако существует без подтверждённой E/N/H геопривязки; повторный расчёт запрещён.", false);
+
+            return new("Waiting", "[ОЖИДАЕТ]",
+                "Подтверждённого геопривязанного результата нет; блок доступен для запуска.", true);
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                   ex is ArgumentException || ex is InvalidOperationException)
+        {
+            return new("NeedsReview", "[ТРЕБУЕТ ПРОВЕРКИ]",
+                "Resume Guard не смог безопасно проверить workspace: " + ex.Message, false);
+        }
+    }
+
     public static string GetBlockWorkspacePath(string outputRoot, string blockKey)
     {
         if (string.IsNullOrWhiteSpace(outputRoot) || string.IsNullOrWhiteSpace(blockKey))
@@ -153,52 +206,19 @@ public static class Hce600SelectedBlockRunner
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string runsRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_RUNS"));
                 string workspace = GetBlockWorkspacePath(root, block.Key);
-                EnsureInside(workspace, runsRoot, "batch workspace");
-                EnsureNoReparsePointPath(workspace, runsRoot);
-
-                if (File.Exists(workspace))
-                    throw new InvalidDataException("Путь workspace занят файлом; автоматическая очистка запрещена.");
-                if (Directory.Exists(workspace) &&
-                    (File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0)
+                var guard = EvaluateResumeGuard(root, block);
+                if (guard.Status == "Ready")
                 {
-                    results.Add(new BatchItemResult(block.Key, "NeedsReview",
-                        "Workspace является reparse point; автоматический доступ запрещён.") { ReportPath = reportPath });
-                    progress?.Report(prefix + " — требуется проверка: reparse point.");
+                    results.Add(new BatchItemResult(block.Key, "SkippedReady", guard.Message) { ReportPath = reportPath });
+                    progress?.Report(prefix + " — " + guard.Message);
                     SaveReport(block.Key, index + 1);
                     continue;
                 }
-
-                var existing = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key, block.ImagePaths);
-                if (existing.IsReady)
+                if (!guard.CanRun)
                 {
-                    string message = $"Готов (пропущен): {existing.VertexCount:N0} вершин; PLY, QA и SHA-256 подтверждены.";
-                    results.Add(new BatchItemResult(block.Key, "SkippedReady", message) { ReportPath = reportPath });
-                    progress?.Report(prefix + " — " + message);
-                    SaveReport(block.Key, index + 1);
-                    continue;
-                }
-
-                string georefPath = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
-                string georefManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
-                string legacyGeorefPath = Path.Combine(workspace, "openmvs", "dense_georeferenced_ENH_local.ply");
-                if (File.Exists(georefPath) || File.Exists(georefManifest) || File.Exists(legacyGeorefPath))
-                {
-                    string message = "Геопривязанный PLY или его QA manifest уже существует, но не прошёл Resume Guard: " +
-                        existing.Reason + " Workspace сохранён для review; повторный расчёт запрещён.";
-                    results.Add(new BatchItemResult(block.Key, "NeedsReview", message) { ReportPath = reportPath });
-                    progress?.Report(prefix + " — требуется review геопривязанного результата.");
-                    SaveReport(block.Key, index + 1);
-                    continue;
-                }
-
-                string densePath = Path.Combine(workspace, "openmvs", "scene_dense.ply");
-                if (File.Exists(densePath) && new FileInfo(densePath).Length >= 128)
-                {
-                    string message = "Dense PLY уже существует без подтверждённой E/N/H геопривязки. Workspace сохранён для review; повторный расчёт запрещён.";
-                    results.Add(new BatchItemResult(block.Key, "NeedsReview", message) { ReportPath = reportPath });
-                    progress?.Report(prefix + " — найдено непроверенное плотное облако; пропуск для review.");
+                    results.Add(new BatchItemResult(block.Key, "NeedsReview", guard.Message) { ReportPath = reportPath });
+                    progress?.Report(prefix + " — " + guard.Label + " " + guard.Message);
                     SaveReport(block.Key, index + 1);
                     continue;
                 }

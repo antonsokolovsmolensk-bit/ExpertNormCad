@@ -539,7 +539,13 @@ namespace ExpertNormCAD
                     Hce600ResumeArtifactRecovery.Inspect(graphRoot, message => inspectionProgress.Report(message)),
                     CancellationToken.None);
                 var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, blockSize: 200, overlap: 30);
-                foreach (var block in queue.Blocks) block.Selected = false;
+                foreach (var block in queue.Blocks)
+                {
+                    block.Selected = false;
+                    var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot, block);
+                    block.ResumeGuardLabel = guard.Label;
+                    block.ResumeGuardReason = guard.Message;
+                }
                 _resumeInspection = inspection;
                 _resumeQueue = queue;
                 _resumeOutputRoot = outputRoot;
@@ -801,10 +807,23 @@ namespace ExpertNormCAD
             finally
             {
                 _isAnalyzing = false;
+                RefreshResumeGuardStatuses();
                 BtnInspectResumeBlocks.IsEnabled = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot);
                 BtnChooseFolder.IsEnabled = true;
                 UpdateResumeBlockSelection();
             }
+        }
+
+        private void RefreshResumeGuardStatuses()
+        {
+            if (_resumeQueue == null || string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
+            foreach (var block in _resumeQueue.Blocks)
+            {
+                var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(_resumeOutputRoot, block);
+                block.ResumeGuardLabel = guard.Label;
+                block.ResumeGuardReason = guard.Message;
+            }
+            LstResumeBlocks.Items.Refresh();
         }
 
         private void BtnChooseFolder_Click(object sender, RoutedEventArgs e)

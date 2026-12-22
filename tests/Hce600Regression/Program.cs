@@ -358,6 +358,17 @@ static void TestHce600SelectedBlockBatchSkip(string root)
         string outputDirectory, Action<string>? onProgress, CancellationToken token, string diagnosticContext) =>
         throw new InvalidOperationException("Batch skip/review test must not start OpenMVS.");
 
+    var readyGuard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot, queue.Blocks[0]);
+    Require(readyGuard.Status == "Ready" && readyGuard.Label == "[ГОТОВ]" && !readyGuard.CanRun,
+        "UI Resume Guard status must report the same verified-ready result as the batch runner.");
+    var reviewGuard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot, queue.Blocks[1]);
+    Require(reviewGuard.Status == "NeedsReview" && reviewGuard.Label == "[ТРЕБУЕТ ПРОВЕРКИ]" && !reviewGuard.CanRun,
+        "UI Resume Guard status must flag an existing dense cloud without georeferencing for review.");
+    var waitingGuard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot,
+        new Hce600QueueBlockState { Key = "task/block_0005", ImagePaths = new List<string> { "m.jpg", "n.jpg", "o.jpg" } });
+    Require(waitingGuard.Status == "Waiting" && waitingGuard.Label == "[ОЖИДАЕТ]" && waitingGuard.CanRun,
+        "UI Resume Guard status must show an unprocessed block as waiting, independent of partial-file heuristics.");
+
     var results = Hce600SelectedBlockRunner.RunSelectedBlocksWithAdaptersAsync(
         inspection, queue, outputRoot, 2, CancellationToken.None, null,
         "fake-colmap", "fake-openmvs", NeverColmap, NeverOpenMvs).GetAwaiter().GetResult();
