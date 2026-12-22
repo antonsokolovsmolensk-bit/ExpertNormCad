@@ -72,7 +72,7 @@ public sealed class Hce600PooledFrameNamespace
             // A stable task hash prevents equal relative paths/basenames from different
             // ImageTask directories from colliding inside COLMAP's single image_path.
             string uniqueFileName = sequenceIndex.ToString("D6", CultureInfo.InvariantCulture) +
-                "_" + Hash(key)[..12] + "_" + Path.GetFileName(relative);
+                "_" + Hash(key)[..16] + Path.GetExtension(relative);
             string colmapName = "__hce600_pooled/" + uniqueFileName;
             bindings.Add(new Binding(key, frame.TaskName, relative,
                 Path.GetFullPath(frame.FullPath), colmapName));
