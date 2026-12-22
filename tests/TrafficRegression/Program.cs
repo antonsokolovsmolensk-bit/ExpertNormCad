@@ -337,6 +337,37 @@ try
         "Gate counted the same TrackId more than once.");
 
 
+    // Multi-approach intersection: one TrackId crosses an inbound gate and a different outbound gate.
+    var movementGates = new[]
+    {
+        new TrafficGateMovementGate("GATE_01", "Луч 1", "FORWARD"),
+        new TrafficGateMovementGate("GATE_02", "Луч 2", "REVERSE"),
+        new TrafficGateMovementGate("GATE_03", "Луч 3", "FORWARD"),
+        new TrafficGateMovementGate("GATE_04", "Луч 4", "REVERSE"),
+        new TrafficGateMovementGate("GATE_05", "Луч 5", "FORWARD")
+    };
+    var movementPassages = new[]
+    {
+        new TrafficGatePassage("CAR-001", "GATE_01", "FORWARD", 10, "PassengerCar"),
+        new TrafficGatePassage("CAR-001", "GATE_02", "FORWARD", 15, "PassengerCar"),
+        new TrafficGatePassage("CAR-001", "GATE_03", "REVERSE", 16, "PassengerCar"),
+        new TrafficGatePassage("CAR-002", "GATE_04", "REVERSE", 20, "Bus"),
+        new TrafficGatePassage("CAR-002", "GATE_05", "FORWARD", 27, "Bus"),
+        new TrafficGatePassage("CAR-003", "GATE_01", "REVERSE", 30, "Motorcycle")
+    };
+    var movements = TrafficGateMovementBuilder.Build(movementPassages, movementGates);
+    Require(movements.Count == 2, "Intersection movement pairing must emit at most one movement per TrackId and ignore unpaired entries.");
+    Require(movements.Single(x => x.TrackId == "CAR-001").FromGateId == "GATE_01" &&
+            movements.Single(x => x.TrackId == "CAR-001").ToGateId == "GATE_02",
+        "Intersection movement must pair the first inbound gate with the first later outbound gate.");
+    Require(movements.Single(x => x.TrackId == "CAR-001").TravelSeconds == 5,
+        "Intersection movement travel time was not calculated from the paired crossings.");
+    Require(movements.Select(x => x.TrackId).Distinct(StringComparer.Ordinal).Count() == movements.Count,
+        "A TrackId must not be duplicated in the intersection-wide movement total.");
+    Require(movements.Single(x => x.TrackId == "CAR-002").FromGateId == "GATE_04" &&
+            movements.Single(x => x.TrackId == "CAR-002").ToGateId == "GATE_05",
+        "Reverse-entry direction mapping for a multi-approach gate is incorrect.");
+
     // YOLOX-S golden fixtures: BGR NCHW letterbox, padding, decoded output, NMS and inverse mapping.
     var yoloContract = new TrafficYoloXModelContract(100, 100, "images", "output",
         new[] { "car", "truck" }, DecodeInInference: true, Strides: Array.Empty<int>(),
