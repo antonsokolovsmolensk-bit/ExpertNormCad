@@ -114,6 +114,7 @@ namespace ExpertNormCAD
         {
             if (LstObjects.SelectedItem is not CompanyObjectCard card) return;
             ProjectAndSyncEngine.ActiveObject = card;
+            _project.ObjectId = card.ObjectId;
             _project.ProjectName = $"[{card.Code}] {card.Name}";
             _onObjectOpenedOrUpdated?.Invoke(card);
             await RefreshUpdatesForCardAsync(card);
