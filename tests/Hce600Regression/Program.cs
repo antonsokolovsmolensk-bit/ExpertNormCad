@@ -2792,16 +2792,6 @@ static void TestSpatialPointAccuracy()
     Require(invalidThresholdsRejected, "Invalid profile thresholds must be rejected.");
 }
 
-sealed class DisposableRaySet : IDisposable
-{
-    public void Dispose() { }
-}
-
-
-
-
-
-
 static void TestHce600SpatialSequenceMatcher(string root)
 {
     string dir = Path.Combine(root, "spatial-sequence-fixture");
@@ -2831,3 +2821,15 @@ static void TestHce600SpatialSequenceMatcher(string root)
                            x.Contains("frame_17.jpg", StringComparison.Ordinal)),
         "Spatially close first/last frames must be included despite a large sequence gap.");
 }
+
+sealed class DisposableRaySet : IDisposable
+{
+    public void Dispose() { }
+}
+
+
+
+
+
+
+
