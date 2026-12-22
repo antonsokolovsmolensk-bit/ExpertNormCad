@@ -101,3 +101,24 @@ Resolver: `Core/TrafficObjectDataRootResolver.cs`. Он проверяет Objec
 - Object common-metrics publication.
 - CSV/XLSX/ПОС-АД exports.
 - Real-world road video benchmark and accuracy acceptance.
+
+
+## 9. Kalman tracking update (22.12.2026)
+
+TrafficByteTrack now maintains an 8-component constant-velocity box state:
+
+- measured state: center X, center Y, width, height;
+- velocity state: per-frame velocity for each measured component;
+- prediction: constant-velocity transition with covariance propagation and process noise;
+- correction: four-component bbox measurement update with innovation covariance and Kalman gain.
+
+Association continues to use the predicted bounding boxes in both ByteTrack score stages. The global Hungarian assignment, IoU gate and maximum lost-frame lifetime remain in place. The filter operates in image pixels per frame; it is not a physical road-speed estimator.
+
+The isolated TrafficRegression project now includes a synthetic overlap/recovery scenario: two vehicles approach, partially overlap, disappear for one frame, and reappear with detections supplied in reversed horizontal order. The test asserts that TrackIds remain attached to the same motion trajectories. This is a deterministic regression fixture, not yet a real-video ID-switch benchmark.
+
+### Updated implementation status
+
+- Kalman bbox prediction/update: implemented; awaiting the CI run for the new commit.
+- Synthetic overlap/recovery test: implemented; awaiting CI.
+- Production acceptance on real traffic footage, long occlusions, camera motion, variable frame rate and crowded scenes: pending.
+- Canonical ByteTrack parity and tuning against reference benchmark: not claimed.
