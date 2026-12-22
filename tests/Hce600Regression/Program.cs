@@ -32,6 +32,7 @@ try
     TestHce600DtmWorkflow(root);
     TestHce600Orthophoto(root);
     TestHce600OrthophotoBinary(root);
+    TestHce600PointCloudOrthophotoAndTab(root);
     TestHce600DsmSurface(root);
     TestHce600SurfaceRasterQa(root);
     TestHce600ConfirmedBreaklineQa(root);
@@ -2357,6 +2358,48 @@ static void TestHce600Orthophoto(string root)
         "Top-down textured mesh orthophoto was not generated.");
     Require(File.ReadAllText(result.MetadataPath).Contains("Local E/N only"),
         "Orthophoto metadata must preserve the unassigned local coordinate reference.");
+    Require(File.Exists(result.TabPath) && File.ReadAllText(result.TabPath).Contains("CoordSys NonEarth Units \"m\""),
+        "Textured-mesh orthophoto must also create a MapInfo TAB with NonEarth metre coordinates.");
+}
+
+
+static void TestHce600PointCloudOrthophotoAndTab(string root)
+{
+    string ply = Path.Combine(root, "scene_dense_geo-ortho-fixture.ply");
+    var points = new List<string>();
+    for (int row = 0; row < 3; row++)
+    for (int col = 0; col < 3; col++)
+    {
+        if (row == 1 && col == 1) continue;
+        double x = col * 0.03;
+        double y = (2 - row) * 0.03;
+        points.Add($"{x.ToString("R", CultureInfo.InvariantCulture)} {y.ToString("R", CultureInfo.InvariantCulture)} 10 20 80 140");
+    }
+    points.Add("0 0.06 25 250 10 5");
+    string header = "ply\nformat ascii 1.0\nelement vertex " + points.Count.ToString(CultureInfo.InvariantCulture) +
+        "\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+    File.WriteAllText(ply, header + string.Join("\n", points) + "\n", new UTF8Encoding(false));
+    string output = Path.Combine(root, "pointcloud-orthophoto.tif");
+    var result = Hce600OrthophotoEngine.BuildFromColoredPointCloudPly(ply, output, 0.02, 128);
+    Require(result.Success && File.Exists(output) && File.Exists(result.WorldFilePath) &&
+            File.Exists(result.TabPath) && File.Exists(result.MetadataPath),
+        "RGB point-cloud orthophoto must generate TIFF, TFW, TAB and metadata.");
+    Require(result.Width == 3 && result.Height == 3 && Math.Abs(result.PixelSizeCoordinateUnits - 0.02) < 1e-9,
+        "Point-cloud orthophoto must preserve requested 2 cm GSD when within raster limits.");
+    Require(result.CoveredPixels == 9 &&
+            File.ReadAllText(result.MetadataPath).Contains("\"filledSinglePixelGaps\": 1"),
+        "Point-cloud orthophoto must fill one isolated one-pixel gap without broad interpolation.");
+    string[] world = File.ReadAllLines(result.WorldFilePath);
+    Require(world.Length == 6 &&
+            Math.Abs(double.Parse(world[0], CultureInfo.InvariantCulture) - 0.02) < 1e-9 &&
+            Math.Abs(double.Parse(world[4], CultureInfo.InvariantCulture) - 0.01) < 1e-9 &&
+            Math.Abs(double.Parse(world[5], CultureInfo.InvariantCulture) - 0.05) < 1e-9,
+        "TFW must preserve the source E/N grid and pixel-centre convention.");
+    string tab = File.ReadAllText(result.TabPath);
+    Require(tab.Contains("CoordSys NonEarth Units \"m\"") &&
+            tab.Contains("Label \"Top Left\"") && tab.Contains("Label \"Bottom Right\"") &&
+            tab.Contains("pointcloud-orthophoto.tif"),
+        "MapInfo TAB must reference the TIFF and contain four corner tie points in NonEarth metres.");
 }
 
 static void TestHce600OrthophotoBinary(string root)

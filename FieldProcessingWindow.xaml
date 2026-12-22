@@ -88,6 +88,10 @@
                             <Button x:Name="BtnAssembleHce600UnifiedScene" Content="СОБРАТЬ ЕДИНОЕ ОБЛАКО ИЗ ГОТОВЫХ БЛОКОВ"
                                     Click="BtnAssembleHce600UnifiedScene_Click" Background="#92400E" Foreground="White"
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False" ToolTip="Собрать единую сцену из проверенных готовых блоков, не перезапуская готовые блоки."/>
+                            <Button x:Name="BtnBuildHce600Orthophoto" Content="ПОСТРОИТЬ ОРТОФОТОПЛАН (TIFF + TFW)…"
+                                    Click="BtnBuildHce600Orthophoto_Click" Background="#0E7490" Foreground="White"
+                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0"
+                                    ToolTip="Построить фотоплан сверху из текстурированной PLY-модели или цветного геопривязанного облака PLY. Создаёт TIFF, TFW и TAB в исходных координатах E/N; очереди и результаты HCE600-блоков не изменяются."/>
                         </WrapPanel>
                         <TextBlock x:Name="TxtResumeStatus" Text="Сначала выполните read-only проверку существующих _IMAGE_TASK_GRAPH артефактов."
                                    Foreground="#FDE68A" Margin="0,7,0,0" TextWrapping="Wrap"/>

@@ -211,7 +211,7 @@ public static class Hce600OrthophotoEngine
                 xMinimum = minX, yMaximum = maxY,
                 coveredPixels,
                 projection = "Top-down textured mesh rasterization; highest Z triangle wins per pixel.",
-                coordinateReference = "Local E/N only; CRS, coordinate unit and vertical datum are not assigned.",
+                coordinateReference = "Source local E/N values are copied unchanged; MapInfo TAB declares NonEarth metres. No EPSG/CRS transformation or vertical datum is assigned.",
                 limitations = "Only visible top-facing mesh coverage is represented; vertical facades are not a plan-view orthophoto. Mesh texture quality and gaps are inherited."
             }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 

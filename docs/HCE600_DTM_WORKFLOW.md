@@ -26,3 +26,14 @@ Default acceptance requires at least five independent Check points with valid bi
 - HCE600_DTM.asc.raster-structural.qa.json with the complete independent structural raster audit; it is kept separate from the independent vertical-accuracy report.
 
 The first release is intentionally conservative and uses an editable coordinate-text polygon editor. A graphical polygon digitizer and richer classification review can be added later without changing the source-data safety contract.
+
+
+## HCE600 raster orthophoto export (22.12.2026)
+
+- The HCE600 / PrinCe i30VR field-processing window exposes **«Построить ортофотоплан (TIFF + TFW)…»** with a hover ToolTip and a parameter dialog. The dialog selects either a textured mesh PLY or a georeferenced RGB point-cloud PLY and accepts GSD in metres/pixel (default 0.02 m/pixel).
+- Textured meshes use `Hce600OrthophotoEngine.BuildFromTexturedMeshPly`; the same engine also exports MapInfo TAB tie points. The new `BuildFromColoredPointCloudPly` path streams the PLY twice, keeps the maximum Z point per raster cell, and fills only isolated one-pixel gaps having at least five valid neighbours.
+- Outputs are created in a separate `HCE600_Orthophoto_Exports` folder by default (or a user-selected folder): TIFF, TFW, TAB and JSON metadata. The TAB declares `CoordSys NonEarth Units "m"` and four corner pixel-centre tie points. TFW and TAB preserve source local E/N values without reprojection; no EPSG CRS or vertical datum is assigned.
+- The raster size is bounded. If requested GSD would exceed the configured maximum dimension or 16 million pixels, the engine increases the actual pixel size and reports the resulting GSD. The source PLY remains read-only.
+- This export is independent of `HCE600_Stitch_Current` and `HCE600_Stitch_Pooled`; the UI rejects output paths inside either work directory. No queue, block, manifest, Resume Guard, DSM or DTM files are changed.
+- HCE600Regression covers both textured-mesh and RGB point-cloud TIFF/TFW/TAB generation, NonEarth metre declaration, pixel-centre coordinates, and conservative one-pixel gap filling.
+- Product semantics: textured-mesh rasterization samples the topmost visible mesh face/texture; point-cloud rasterization selects the highest-Z RGB vertex per cell. Neither method is a certified bare-earth DTM, and vertical facades are not represented as a plan-view orthophoto.

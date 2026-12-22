@@ -237,6 +237,87 @@ namespace ExpertNormCAD
             }
         }
 
+
+        private async void BtnBuildHce600Orthophoto_Click(object sender, RoutedEventArgs e)
+        {
+            var options = new Hce600OrthophotoOptionsWindow { Owner = this };
+            if (options.ShowDialog() != true) return;
+            var sourceDialog = new OpenFileDialog
+            {
+                Title = options.SourceMode == Hce600OrthophotoOptionsWindow.TexturedMeshMode
+                    ? "Выберите геопривязанную текстурированную PLY-модель"
+                    : "Выберите геопривязанное цветное облако PLY",
+                Filter = options.SourceMode == Hce600OrthophotoOptionsWindow.TexturedMeshMode
+                    ? "Текстурированная PLY-модель (*.ply)|*.ply|Все файлы (*.*)|*.*"
+                    : "Цветное облако PLY (*.ply)|*.ply|Все файлы (*.*)|*.*",
+                CheckFileExists = true, Multiselect = false
+            };
+            if (sourceDialog.ShowDialog(this) != true) return;
+            string sourcePath = Path.GetFullPath(sourceDialog.FileName);
+            string exportRoot = !string.IsNullOrWhiteSpace(_selectedRoot) && Directory.Exists(_selectedRoot)
+                ? Path.Combine(_selectedRoot, "HCE600_Orthophoto_Exports")
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ExpertNormCAD", "HCE600_Orthophoto_Exports");
+            Directory.CreateDirectory(exportRoot);
+            var saveDialog = new SaveFileDialog
+            {
+                Title = "Сохранить растровый ортофотоплан", InitialDirectory = exportRoot,
+                FileName = Path.GetFileNameWithoutExtension(sourcePath) + "_ORTHOPHOTO.tif",
+                DefaultExt = ".tif", AddExtension = true, OverwritePrompt = true,
+                Filter = "GeoTIFF / TIFF (*.tif)|*.tif|TIFF (*.tiff)|*.tiff"
+            };
+            if (saveDialog.ShowDialog(this) != true) return;
+            string outputPath = Path.GetFullPath(saveDialog.FileName);
+            string outputDirectory = Path.GetDirectoryName(outputPath)!;
+            if (!string.IsNullOrWhiteSpace(_selectedRoot))
+            {
+                string root = Path.GetFullPath(_selectedRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                foreach (string protectedName in new[] { "HCE600_Stitch_Current", "HCE600_Stitch_Pooled" })
+                {
+                    string protectedRoot = Path.Combine(root, protectedName).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    if (outputDirectory.StartsWith(protectedRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        MessageBox.Show("Ортофотоплан нельзя сохранять внутрь рабочих каталогов HCE600_Stitch_Current или HCE600_Stitch_Pooled. Выберите отдельную папку экспорта.",
+                            "Защита рабочих каталогов", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                }
+            }
+            if (string.Equals(sourcePath, outputPath, StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show("Выходной TIFF не может заменять исходный PLY.", "Ортофотоплан",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            BtnBuildHce600Orthophoto.IsEnabled = false;
+            try
+            {
+                IProgress<string> progress = new Progress<string>(message => TxtHce600Progress.Text = message);
+                TxtHce600Progress.Text = "Ортофотоплан: подготовка…";
+                var result = await Task.Run(() =>
+                {
+                    Action<string> report = message => progress.Report(message);
+                    return options.SourceMode == Hce600OrthophotoOptionsWindow.TexturedMeshMode
+                        ? Hce600OrthophotoEngine.BuildFromTexturedMeshPly(sourcePath, outputPath, options.PixelSize, 12000, report)
+                        : Hce600OrthophotoEngine.BuildFromColoredPointCloudPly(sourcePath, outputPath, options.PixelSize, 12000, report);
+                });
+                TxtHce600Progress.Text = result.Message;
+                MessageBox.Show(result.Message + Environment.NewLine + Environment.NewLine +
+                    "TIFF: " + result.OutputPath + Environment.NewLine +
+                    "TFW: " + result.WorldFilePath + Environment.NewLine +
+                    "TAB: " + result.TabPath + Environment.NewLine +
+                    "Метаданные: " + result.MetadataPath + Environment.NewLine +
+                    "Фактический GSD: " + result.PixelSizeCoordinateUnits.ToString("0.####", CultureInfo.InvariantCulture) + " координатных единиц/пиксель.",
+                    "Ортофотоплан HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                TxtHce600Progress.Text = "Ортофотоплан: ошибка — " + ex.Message;
+                MessageBox.Show("Не удалось построить ортофотоплан:\n" + ex.Message,
+                    "Ортофотоплан HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally { BtnBuildHce600Orthophoto.IsEnabled = true; }
+        }
+
         private void BtnOpenPlyViewer_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog
