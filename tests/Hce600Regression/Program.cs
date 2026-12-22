@@ -112,15 +112,15 @@ static void TestHce600PooledPlanner(string root)
     }
     var trajectoryPlan=Hce600PooledBlockPlanner.Build(trajectoryFrames);
     var trajectoryBlocks=trajectoryPlan.Blocks.Where(b=>!b.IsBridge).ToArray();
-    Require(trajectoryPlan.PrimaryOwners.Count==540 && trajectoryBlocks.Length==2 &&
-            trajectoryBlocks.Any(b=>b.Primary.Count==500) && trajectoryBlocks.Any(b=>b.Primary.Count==40),
-        "Pooled planning must preserve smooth yaw/stair-step trajectories, merge a <150-frame tail within the 500-frame cap, and split only a vertically separated E/N overlap.");
-    Require(trajectoryPlan.Blocks.Any(b=>b.IsBridge && b.Primary.Count==0 && b.Context.Count>0),
-        "Overlapping vertical levels may be connected only by a context-only bridge block.");
+    Require(trajectoryPlan.PrimaryOwners.Count==540 && trajectoryBlocks.Length==1 &&
+            trajectoryBlocks[0].Primary.Count==540 && trajectoryBlocks[0].Primary.Count+trajectoryBlocks[0].Context.Count<=550,
+        "A 40-frame vertical transition must merge into the adjacent main trajectory within the 550-frame cap.");
+    Require(!trajectoryPlan.Blocks.Any(b=>b.IsBridge),
+        "A transition segment below 80 frames must not create a standalone BRIDGE reconstruction.");
 
     Require(plan.PrimaryOwners.Count==980,"Every located source frame must have exactly one primary owner.");
     Require(plan.PrimaryOwners.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==980,"Namespaced keys must distinguish duplicate basenames.");
-    Require(plan.Blocks.Where(b=>!b.IsBridge).All(b=>b.Primary.Count+b.Context.Count<=500),"Pooled block including context must not exceed 500 total frames.");
+    Require(plan.Blocks.Where(b=>!b.IsBridge).All(b=>b.Primary.Count+b.Context.Count<=550),"Pooled block including context must not exceed the 550-frame expanded cap.");
     Require(plan.Blocks.Where(b=>!b.IsBridge&&!b.Key.EndsWith("block_0001",StringComparison.Ordinal)&&b.Primary.Count+b.Context.Count>=450).All(b=>b.Context.Count/(double)(b.Primary.Count+b.Context.Count)>=.20&&b.Context.Count/(double)(b.Primary.Count+b.Context.Count)<=.30),"Full pooled windows must keep context overlap between 20 and 30 percent.");
     Require(plan.Blocks.Where(b=>!b.IsBridge).SelectMany(b=>b.Primary).GroupBy(x=>x,StringComparer.OrdinalIgnoreCase).All(g=>g.Count()==1),"Primary ownership must be unique.");
     Require(Hce600PooledBlockPlanner.FrameKey(frames[0])!=Hce600PooledBlockPlanner.FrameKey(frames[490]),"Same basename from different tasks must have distinct keys.");
@@ -188,6 +188,22 @@ static void TestHce600PooledPlanner(string root)
         "A tiny vertical transition must merge into its adjacent main block rather than create a small BRIDGE reconstruction.");
     Require(bridgePlan.Blocks.All(Hce600PooledBlockPlanner.ContributesSurfaceProducts),
         "Merged transition frames must have one primary owner and contribute to only their main block surface.");
+
+    var largeBridgeFrames = new List<Hce600PooledBlockPlanner.Frame>();
+    for (int layer = 0; layer < 2; layer++)
+    for (int i = 0; i < (layer == 0 ? 500 : 100); i++)
+    {
+        string task = "LargeBridgeTask" + layer.ToString(CultureInfo.InvariantCulture);
+        string full = Path.Combine(bridgeDir, task + "_" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg");
+        File.WriteAllBytes(full, new byte[] { 4, 5, 6 });
+        largeBridgeFrames.Add(new Hce600PooledBlockPlanner.Frame(task, "large/" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg",
+            full, "BASE-LARGE-BRIDGE", "SHIFT-LARGE-BRIDGE", 3000 + i * 0.2, 4000 + i * 0.2,
+            layer == 0 ? 0.0 : 3.1, 5));
+    }
+    var largeBridgePlan = Hce600PooledBlockPlanner.Build(largeBridgeFrames);
+    Require(largeBridgePlan.Blocks.Any(b => b.IsBridge && b.Primary.Count == 0 && b.Context.Count >= 80) &&
+        largeBridgePlan.Blocks.Where(b => b.IsBridge).All(b => !Hce600PooledBlockPlanner.ContributesSurfaceProducts(b)),
+        "A substantial vertical overlap remains a context-only bridge and never owns DSM/DTM samples.");
 
 }
 
