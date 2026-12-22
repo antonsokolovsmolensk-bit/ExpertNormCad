@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 25
+Версия документа: 26
 Последнее обновление: 23.12.2026
 Рабочая ветка: `main`
 
@@ -8805,3 +8805,15 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - PassengerCar/Motorcycle сразу получают 2 оси и `CONFIRMED`; статус `NEEDS_REVIEW` ограничен грузовыми категориями и автобусами при неуверенной категории/осности. Track summary также инициализирует два axle count до пересечения створа.
 - Стабильный `v1.10.53` остаётся историческим выпуском без этих исправлений. Следующий стабильный пакет `v1.10.54` выпускается из `main`, `draft=false`, `prerelease=false`, `make_latest=true`, asset `ExpertNormCAD_Update.zip`.
 - Release-trigger commit создаётся только после зелёного CI на кодовом HEAD; после публикации необходимо проверить tag target, release flags, полный asset set, SHA-256 и version.json.
+
+
+## Стабильный релиз v1.10.54 — опубликован и проверен — 23.12.2026
+
+- GitHub Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/v1.10.54 . Release ID `493068391`, tag `v1.10.54`, target commit `215c22aad3fd43fe2d844975ecf3e3d3586b27f3`; tag ref проверен и указывает на этот же commit.
+- Метаданные GitHub API: `draft=false`, `prerelease=false`; endpoint `/releases/latest` возвращает `v1.10.54`. Workflow задаёт `make_latest=true`. Это обычный стабильный выпуск для штатной синей кнопки «Проверить и установить обновление».
+- Publish workflow #44 / run `51094607929` завершился `success`; шаг `Publish self-contained Windows package and delta` и шаг `Create GitHub Release with full and delta packages` — оба successful.
+- Полный updater asset `ExpertNormCAD_Update.zip`: 139,402,335 bytes, SHA-256 `953128877e87b6da42b4df2a70f631169b2f993604069af5bb14c759292437e0`.
+- Дополнительные assets: `ExpertNormCAD_Delta.zip` 1,933,058 bytes, SHA-256 `b09d82e17d665e6962b73f5cf9e01cb432cd3fbe498eac8a2da43b6343f2f858`; `ExpertNormCAD_Delta.json` 575 bytes, SHA-256 `92cbff96e5019124afad71e44a9e62d38ffea66a0956a7e7217c65325a3d651b`; `ExpertNormCAD_Files.json` 76,641 bytes, SHA-256 `9ab63a2b21e3660aa6f06caf351fd6a0ffecb35bdb5be3dae5270913edb1ffe0`; `version.json` 187 bytes, SHA-256 `0178433d4fa424a7befaf2ec78ba54ea8779d7dfb63ac7062bd4e17e4da4342a`.
+- Windows CI #2831 / run `51093828528` на кодовом commit `bc8b9e27f55527e8e19269d4167cfa89482c9aad` завершился `success`: OpenMVS/COLMAP smoke tests, build, raster preservation, HCE600 georeference/filter и Traffic regression — все successful. CI #2832 / run `51094608072` на release-trigger commit `215c22aad3fd43fe2d844975ecf3e3d3586b27f3` также завершился `success`.
+- Стабильный `v1.10.53` остаётся историческим выпуском без двух Traffic hotfix; updater latest теперь указывает на `v1.10.54`. Не перезаписывать `v1.10.53`.
+- Пользователю следует устанавливать обновление штатной синей кнопкой; при ручной проверке на странице Releases сверять точное имя `ExpertNormCAD_Update.zip` и версию `1.10.54`.
