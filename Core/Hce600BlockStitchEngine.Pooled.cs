@@ -147,6 +147,18 @@ public static partial class Hce600BlockStitchEngine
         var dtmRasters = new List<string>();
         var dtmEstimateRasters = new List<string>();
         int blockNumber = 0, completed = 0, skipped = 0, failed = 0;
+        void AddBlockSurfaceProducts(string sourcePly, int number)
+        {
+            string? dsm = BuildBlockDsm(sourcePly, resultsRoot, number, true, "POOLED", report, progress);
+            if (!string.IsNullOrWhiteSpace(dsm)) dsmRasters.Add(dsm);
+            string? dtm = BuildBlockDtmCandidate(sourcePly, resultsRoot, number, "POOLED", report, progress);
+            if (!string.IsNullOrWhiteSpace(dtm))
+            {
+                dtmRasters.Add(dtm);
+                string estimate = GetDtmEstimatePath(dtm);
+                if (File.Exists(estimate)) dtmEstimateRasters.Add(estimate);
+            }
+        }
         foreach (var blockPlan in intake.Plan.Blocks)
         {
             token.ThrowIfCancellationRequested();
@@ -184,9 +196,12 @@ public static partial class Hce600BlockStitchEngine
             var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockPlan.Key, sourceImages);
             if (inspection.IsReady)
             {
+                string restoredPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
+                File.Copy(inspection.PointCloudPath, restoredPly, overwrite: true);
+                AddBlockSurfaceProducts(restoredPly, blockNumber);
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
                 completed++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: READY; validated georeferenced block skipped.");
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: READY; validated georeferenced block reused.");
                 continue;
             }
             if (Directory.Exists(workspace))
@@ -285,17 +300,7 @@ public static partial class Hce600BlockStitchEngine
                     sourceImages.Length, georeference, sourceImages);
                 string resultPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
                 File.Copy(georeferencedPly, resultPly, overwrite: true);
-                string? dsm = BuildBlockDsm(resultPly, resultsRoot, blockNumber, true,
-                    "POOLED", report, progress);
-                if (!string.IsNullOrWhiteSpace(dsm)) dsmRasters.Add(dsm);
-                string? dtm = BuildBlockDtmCandidate(resultPly, resultsRoot, blockNumber,
-                    "POOLED", report, progress);
-                if (!string.IsNullOrWhiteSpace(dtm))
-                {
-                    dtmRasters.Add(dtm);
-                    string estimate = GetDtmEstimatePath(dtm);
-                    if (File.Exists(estimate)) dtmEstimateRasters.Add(estimate);
-                }
+                AddBlockSurfaceProducts(resultPly, blockNumber);
 
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
                 completed++;
