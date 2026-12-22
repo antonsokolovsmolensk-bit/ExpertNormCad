@@ -823,6 +823,17 @@ static void TestHce600ResumeQueueStore(string root)
             restoredTaskImages.SequenceEqual(new[] { "Images/frame_001.jpg", "Images/frame_002.jpg", "Images/frame_003.jpg" }),
         "Persistent HCE600 queue state did not survive reload.");
 
+    bool fullRunRejected = false;
+    try { Hce600BlockStitchEngine.ValidateQueueManifestMode(manifest, resumeOnly: false); }
+    catch (InvalidOperationException) { fullRunRejected = true; }
+    Require(fullRunRejected,
+        "An existing queue-state.json must block ordinary full-run replanning.");
+    Hce600BlockStitchEngine.ValidateQueueManifestMode(manifest, resumeOnly: true);
+    var afterGuard = Hce600ResumeQueueStore.LoadOrCreate(manifest);
+    Require(afterGuard.Blocks.Count == restored.Blocks.Count &&
+            afterGuard.TaskImagePaths["TaskA"].SequenceEqual(restored.TaskImagePaths["TaskA"]),
+        "Manifest mode guard must not mutate saved block identities or image lists.");
+
     string block = Path.Combine(root, "resume-block");
     string openMvs = Path.Combine(block, "openmvs");
     string workspaceImages = Path.Combine(block, "colmap_dense", "images", "nested");
