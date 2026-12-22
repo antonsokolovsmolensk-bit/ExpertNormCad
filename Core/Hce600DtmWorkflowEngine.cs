@@ -82,7 +82,7 @@ public static class Hce600DtmWorkflowEngine
 
         string output = Path.GetFullPath(outputDtmPath);
         if (File.Exists(output) || File.Exists(output + ".json") ||
-            File.Exists(output + ".qa.json"))
+            File.Exists(output + ".qa.json") || File.Exists(output + ".raster-structural.qa.json"))
             throw new IOException("Целевой DTM или его отчёт уже существует; перезапись запрещена.");
         string directory = Path.GetDirectoryName(output)!;
         Directory.CreateDirectory(directory);
@@ -214,7 +214,7 @@ public static class Hce600DtmWorkflowEngine
                 ? "NOT_ENOUGH_INDEPENDENT_CHECK_POINTS"
                 : vrms < options.MaximumVrmsMetersExclusive ? "PASS_VRMS_LT_THRESHOLD" : "FAIL_VRMS_GE_THRESHOLD";
 
-            var qa = Hce600SurfaceRasterQaEngine.Audit(output, "DTM");
+            var qa = Hce600SurfaceRasterQaEngine.Audit(output, "DTM", output + ".raster-structural.qa.json");
             string metadataPath = output + ".json";
             var report = new
             {
@@ -275,6 +275,7 @@ public static class Hce600DtmWorkflowEngine
             TryDelete(output);
             TryDelete(output + ".json");
             TryDelete(output + ".qa.json");
+            TryDelete(output + ".raster-structural.qa.json");
             throw;
         }
         finally
