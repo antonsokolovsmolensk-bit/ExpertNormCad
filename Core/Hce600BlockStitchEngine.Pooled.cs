@@ -162,7 +162,10 @@ public static partial class Hce600BlockStitchEngine
                 continue;
             }
 
-            var blockFrames = keys.Select(key => frameMap[key]).ToList();
+            var blockFrames = keys.Select(key => frameMap[key])
+                .OrderBy(x => x.E).ThenBy(x => x.N).ThenBy(x => x.H)
+                .ThenBy(x => x.Yaw).ThenBy(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase)
+                .ToList();
             var blockControls = keys.Where(intake.LocalControls.Controls.ContainsKey)
                 .ToDictionary(key => key, key => intake.LocalControls.Controls[key],
                     StringComparer.OrdinalIgnoreCase);
