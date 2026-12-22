@@ -65,7 +65,7 @@
                     <DataGridTextColumn Header="Детектор" Binding="{Binding DetectorLabel}" IsReadOnly="True" Width="*"/>
                     <DataGridComboBoxColumn Header="Категория" SelectedItemBinding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.5*"/>
                     <DataGridTextColumn Header="Осность" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
-                    <DataGridCheckBoxColumn Header="Проверено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+                    <DataGridCheckBoxColumn Header="Подтверждено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
                     <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatusDisplay}" IsReadOnly="True" Width="130"/>
                     <DataGridTextColumn Header="Время, с" Binding="{Binding TimestampSeconds, StringFormat=N2}" IsReadOnly="True" Width="85"/>
                 </DataGrid.Columns>

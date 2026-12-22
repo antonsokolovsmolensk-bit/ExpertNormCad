@@ -46,6 +46,9 @@ public static class TrafficReportingRules
         _ => status
     };
 
+    public static string GetAxleDisplayName(int? axleCount) => axleCount is null
+        ? "Не определено" : axleCount.Value >= 5 ? "5+" : axleCount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     public static double ToAverageDailyTraffic(double hourlyIntensity, double peakHourShare)
     {
         if (!double.IsFinite(hourlyIntensity) || hourlyIntensity < 0)

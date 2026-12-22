@@ -405,6 +405,8 @@ try
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Bus) - 2.5) < 1e-9 &&
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Motorcycle) - 0.5) < 1e-9,
         "Traffic equivalent factors do not match the project profile.");
+    Require(TrafficReportingRules.GetAxleDisplayName(5) == "5+" && TrafficReportingRules.GetAxleDisplayName(4) == "4",
+        "Five-or-more axle results must be displayed as 5+.");
     Require(Math.Abs(TrafficReportingRules.ToAverageDailyTraffic(900, 0.09) - 10000) < 1e-9,
         "Peak-hour to average-daily conversion must divide by the peak-hour share.");
     Require(TrafficVehicleClassifier.MapCategory("motorcycle") == TrafficVehicleCategory.Motorcycle &&

@@ -508,7 +508,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     $"{TimeSpan.FromSeconds(g.Key.Start):hh\\:mm}–{TimeSpan.FromSeconds(Math.Min(duration, g.Key.Start + intervalSeconds)):hh\\:mm}",
                     TrafficReportingRules.GetDirectionDisplayName(g.Key.Direction),
                     TrafficReportingRules.GetCategoryDisplayName(Enum.Parse<TrafficVehicleCategory>(g.Key.Category, true)),
-                    g.Key.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "Не определено",
+                    TrafficReportingRules.GetAxleDisplayName(g.Key.AxleCount),
                     count, vehiclesPerHour, equivalentPerHour,
                     TrafficReportingRules.ToAverageDailyTraffic(vehiclesPerHour, peakShare),
                     TrafficReportingRules.ToAverageDailyTraffic(equivalentPerHour, peakShare),
@@ -742,7 +742,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     $"{TimeSpan.FromSeconds(Math.Floor(x.TimestampSeconds / 900) * 900):hh\\:mm}",
                     TrafficReportingRules.GetDirectionDisplayName(x.Direction),
                     TrafficReportingRules.GetCategoryDisplayName(category),
-                    x.AxleCount?.ToString(CultureInfo.InvariantCulture) ?? "Не определено",
+                    TrafficReportingRules.GetAxleDisplayName(x.AxleCount),
                     TrafficReportingRules.GetEquivalentFactor(category), axleLoad,
                     TrafficReportingRules.GetReviewDisplayName(x.ReviewStatus) };
                 for (int col = 0; col < values.Length; col++)

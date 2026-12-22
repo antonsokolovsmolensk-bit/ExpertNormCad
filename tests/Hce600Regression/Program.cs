@@ -801,8 +801,8 @@ static void TestPlyPointCloudReader(string root)
     // Large local MSK E/N values must not be quantized back to float32 on export.
     string largeCoordinateInput = Path.Combine(root, "large-coordinate-float-input.ply");
     string largeCoordinateOutput = Path.Combine(root, "large-coordinate-float64-output.ply");
-    string largeHeader = "ply\\nformat binary_little_endian 1.0\\nelement vertex 1\\n" +
-        "property float x\\nproperty float y\\nproperty float z\\nend_header\\n";
+    string largeHeader = "ply\nformat binary_little_endian 1.0\nelement vertex 1\n" +
+        "property float x\nproperty float y\nproperty float z\nend_header\n";
     using (var stream = File.Create(largeCoordinateInput))
     using (var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: false))
     {
