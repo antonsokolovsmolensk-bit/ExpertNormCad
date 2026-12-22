@@ -52,8 +52,8 @@ try
         connection.Open();
         using var version = connection.CreateCommand();
         version.CommandText = "PRAGMA user_version;";
-        Require(Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
-            "Traffic schema version was not set to 1.");
+        Require(Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture) == 2,
+            "Traffic schema version was not migrated to per-gate interval totals.");
 
         using var tables = connection.CreateCommand();
         tables.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN " +
@@ -64,7 +64,15 @@ try
         using var migrations = connection.CreateCommand();
         migrations.CommandText = "SELECT COUNT(*) FROM traffic_schema_migrations WHERE version=1 AND migration_name='InitialTrafficSchema';";
         Require(Convert.ToInt32(migrations.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
-            "Traffic migration audit row is missing or duplicated.");
+            "Initial Traffic migration audit row is missing or duplicated.");
+        using var gateColumn = connection.CreateCommand();
+        gateColumn.CommandText = "SELECT COUNT(*) FROM pragma_table_info('traffic_interval_totals') WHERE name='gate_id';";
+        Require(Convert.ToInt32(gateColumn.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "Traffic interval totals must persist GateId for separate approach counts.");
+        using var gateMigration = connection.CreateCommand();
+        gateMigration.CommandText = "SELECT COUNT(*) FROM traffic_schema_migrations WHERE version=2 AND migration_name='TrafficIntervalTotalsByGate';";
+        Require(Convert.ToInt32(gateMigration.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
+            "Per-gate interval migration audit row is missing or duplicated.");
     }
 
     const string reviewAnalysis = "REVIEW_ANALYSIS";
@@ -174,8 +182,8 @@ try
         connection.Open();
         using var migrations = connection.CreateCommand();
         migrations.CommandText = "SELECT COUNT(*) FROM traffic_schema_migrations;";
-        Require(Convert.ToInt32(migrations.ExecuteScalar(), CultureInfo.InvariantCulture) == 1,
-            "Traffic initialization is not idempotent.");
+        Require(Convert.ToInt32(migrations.ExecuteScalar(), CultureInfo.InvariantCulture) == 2,
+            "Traffic initialization is not idempotent after the per-gate migration.");
     }
 
     string secondObjectPath = TrafficAnalysisStore.GetDatabasePath(objectRoot, "SECOND01");
