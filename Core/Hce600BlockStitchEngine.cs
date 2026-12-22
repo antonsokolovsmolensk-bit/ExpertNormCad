@@ -892,7 +892,7 @@ namespace ExpertNormCAD.Core
                     if (expectedImages.Count < 3) break;
                     expectedBlockNo++;
                     expectedSparseFingerprints[expectedBlockNo] = ComputeBlockFingerprint(task.Directory,
-                        expectedImages, blockSize, overlap, matcherOverlap, maxFeatures, threads);
+                        expectedImages, blockSize, overlap, matcherOverlap, maxFeatures, threads, useSpatialSequenceMatching);
                 }
                 var sparseCoverage = InspectSparseBlockCoverage(taskOut, expectedSparseFingerprints);
                 if (!sparseCoverage.IsComplete)
