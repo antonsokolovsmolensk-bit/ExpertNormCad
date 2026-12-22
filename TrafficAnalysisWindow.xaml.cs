@@ -20,7 +20,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
 
 namespace ExpertNormCAD;
 
@@ -277,12 +276,12 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (_gate is not { } gate) return;
         var a = MapVideoToOverlay(gate.X1, gate.Y1);
         var b = MapVideoToOverlay(gate.X2, gate.Y2);
-        PreviewOverlay.Children.Add(new Line
+        PreviewOverlay.Children.Add(new System.Windows.Shapes.Line
         {
             X1 = a.X, Y1 = a.Y, X2 = b.X, Y2 = b.Y,
             Stroke = Brushes.OrangeRed, StrokeThickness = 3
         });
-        PreviewOverlay.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = Brushes.LimeGreen });
+        PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.LimeGreen });
         Canvas.SetLeft(PreviewOverlay.Children[^1], a.X - 5);
         Canvas.SetTop(PreviewOverlay.Children[^1], a.Y - 5);
         PreviewOverlay.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = Brushes.Gold });
@@ -443,9 +442,12 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             INSERT INTO traffic_videos
             (video_id,analysis_id,source_path,source_file_name,sha256,duration_seconds,frame_rate,width,height)
             VALUES ($video,$analysis,$path,$name,$hash,$duration,$fps,$width,$height);
-            """, ("$video", videoId), ("$analysis", analysisId), ("$path", _videoPath!),
-            ("$name", Path.GetFileName(_videoPath!)), ("$hash", videoHash), ("$duration", duration),
-            ("$fps", _videoFps), ("$width", _videoWidth), ("$height", _videoHeight));
+            """, new (string Name, object Value)[]
+            {
+                ("$video", videoId), ("$analysis", analysisId), ("$path", _videoPath!),
+                ("$name", Path.GetFileName(_videoPath!)), ("$hash", videoHash), ("$duration", duration),
+                ("$fps", _videoFps), ("$width", _videoWidth), ("$height", _videoHeight)
+            });
 
         var databaseTrackIds = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var track in _tracks.Values)
