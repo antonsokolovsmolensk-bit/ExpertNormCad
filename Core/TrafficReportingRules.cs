@@ -1,6 +1,4 @@
 using System;
-using System.Globalization;
-using ClosedXML.Excel;
 
 namespace ExpertNormCAD.Core;
 
@@ -8,22 +6,6 @@ public static class TrafficReportingRules
 {
     public const double DefaultPeakHourShare = 0.09;
     public const double DefaultNormativeAxleLoadKn = 115.0;
-
-    /// <summary>Formats decimal values for semicolon-delimited CSV consumed by ru-RU Excel/WPS.</summary>
-    public static string FormatCsvNumber(double value)
-    {
-        if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        return value.ToString("0.###", CultureInfo.GetCultureInfo("ru-RU"));
-    }
-
-    /// <summary>Writes a real numeric XLSX cell and applies a locale-aware decimal display format.</summary>
-    public static void SetXlsxNumber(IXLCell cell, double value)
-    {
-        ArgumentNullException.ThrowIfNull(cell);
-        if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        cell.Value = value;
-        cell.Style.NumberFormat.Format = "0.###";
-    }
 
     public static double GetEquivalentFactor(TrafficVehicleCategory category) => category switch
     {

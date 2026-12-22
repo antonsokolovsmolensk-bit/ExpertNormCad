@@ -64,11 +64,14 @@ public static class TrafficVehicleClassifier
             throw new ArgumentOutOfRangeException(nameof(categoryConfidence));
 
         bool defaultTwoAxles = category is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle;
-        bool review = !defaultTwoAxles && (categoryConfidence < minimumCategoryConfidence ||
-            axle.WheelsOccluded || !axle.VehicleFullyVisible ||
-            axle.Confidence < minimumAxleConfidence || axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12);
-        string reason = defaultTwoAxles ? string.Empty :
-            categoryConfidence < minimumCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
+        bool axleReviewApplies = category is TrafficVehicleCategory.LightTruckOrMinibus or
+            TrafficVehicleCategory.Bus or TrafficVehicleCategory.TwoAxleHeavyTruck or
+            TrafficVehicleCategory.ThreeOrFourAxleTruck or TrafficVehicleCategory.FivePlusAxleRoadTrain;
+        bool lowCategoryConfidence = categoryConfidence < minimumCategoryConfidence;
+        bool uncertainAxleEvidence = axle.WheelsOccluded || !axle.VehicleFullyVisible ||
+            axle.Confidence < minimumAxleConfidence || axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12;
+        bool review = axleReviewApplies && (lowCategoryConfidence || uncertainAxleEvidence);
+        string reason = !review ? string.Empty : lowCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
             axle.WheelsOccluded ? "WHEELS_OCCLUDED" :
             !axle.VehicleFullyVisible ? "VEHICLE_PARTIALLY_VISIBLE" :
             axle.Confidence < minimumAxleConfidence ? "LOW_AXLE_CONFIDENCE" :
