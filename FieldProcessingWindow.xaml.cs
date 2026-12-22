@@ -34,9 +34,20 @@ namespace ExpertNormCAD
             InitializeComponent();
             _project = project;
             _projectUpdated = projectUpdated;
+            int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
+            CmbHce600DenseResolution.SelectedIndex = savedResolution;
             RefreshSpatialProducts();
         }
 
+
+        private void CmbHce600DenseResolution_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            if (CmbHce600DenseResolution?.SelectedItem is not System.Windows.Controls.ComboBoxItem item ||
+                !int.TryParse(item.Tag?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int level) ||
+                level is < 0 or > 1) return;
+            AppSettingsManager.Current.Hce600DenseResolutionLevel = level;
+            AppSettingsManager.Save();
+        }
 
         private void AppendGroundPointDiscovery(string sourceRoot)
         {
@@ -1324,7 +1335,8 @@ namespace ExpertNormCAD
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(fullRoot, output,
                     blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
                     () => _hce600StopAfterCurrentBlock, resumeOnly: resumePooled,
-                    pooledMode: pooledMode, pooledOptions: pooledOptions), CancellationToken.None);
+                    pooledMode: pooledMode, pooledOptions: pooledOptions,
+                    denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel), CancellationToken.None);
                 TxtInventory.Text = report;
                 AppendGroundPointDiscovery(fullRoot);
                 bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);
