@@ -8167,3 +8167,6 @@ CI/package request [package] — final independent DTM validation report include
 
 
 CI/package request [package] — final SOR runtime guard: 3×3×3 neighbourhood and 2-million voxel cap to bound memory and runtime on dense scene clouds; docs synchronized.
+
+
+CI/package request [package] — compile correction: DTM progress reporting is typed as IProgress<string> so the WPF background worker can report status through the interface.
