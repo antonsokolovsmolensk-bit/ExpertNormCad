@@ -870,8 +870,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 var movement = _movements[i];
                 object[] values = { movement.TrackId, movement.FromName, movement.ToName,
                     movement.EntrySeconds, movement.ExitSeconds, movement.TravelSeconds,
-                    TrafficReportingRules.GetCategoryDisplayName(Enum.TryParse<TrafficVehicleCategory>(
-                        movement.VehicleCategory, true, out var movementCategory) ? movementCategory : TrafficVehicleCategory.Other) };
+                    (Enum.TryParse<TrafficVehicleCategory>(movement.VehicleCategory, true, out var movementCategory)
+                        ? TrafficReportingRules.GetCategoryDisplayName(movementCategory) : movement.VehicleCategory) };
                 for (int col = 0; col < values.Length; col++)
                     TrafficExportFormatting.SetXlsxValue(movementsSheet.Cell(i + 5, col + 1), values[col]);
             }
