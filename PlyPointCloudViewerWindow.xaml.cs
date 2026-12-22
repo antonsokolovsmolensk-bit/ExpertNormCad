@@ -1,5 +1,6 @@
 using ExpertNormCAD.Core;
 using Microsoft.Win32;
+using System.Collections.Generic;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
 using System.Globalization;
@@ -13,6 +14,9 @@ public partial class PlyPointCloudViewerWindow : Window
 {
     private PlyPointCloudReader.PointCloud? _cloud;
     private readonly string? _initialPath;
+    private IReadOnlyList<Hce600GroundControlPoint> _groundPoints = Array.Empty<Hce600GroundControlPoint>();
+    private IReadOnlyList<Hce600GroundControlPoint> _checkPoints = Array.Empty<Hce600GroundControlPoint>();
+    private string _accuracyMetric = "VRMS";
     private Point _lastMouse;
     private bool _dragging;
     private double _yaw = 38;
@@ -80,6 +84,46 @@ public partial class PlyPointCloudViewerWindow : Window
             MessageBox.Show(this, ex.Message, "Ошибка чтения PLY", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
+
+    private void LoadSurveyPoints_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Выберите таблицу наземных и контрольных пикетов HCE600",
+            Filter = "Таблицы пикетов (*.csv;*.txt;*.tsv)|*.csv;*.txt;*.tsv|Все файлы (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var discovered = Hce600GroundPointDiscovery.ScanFile(dialog.FileName);
+            _groundPoints = discovered.GroundPoints.ToArray();
+            _checkPoints = discovered.CheckPoints.ToArray();
+            ChkConfirmPointCoordinates.IsChecked = false;
+            TxtViewerStatus.Text = $"Ground: {_groundPoints.Count}; Check: {_checkPoints.Count}";
+            TxtCloudInfo.Text =
+                $"Пикеты: {Path.GetFileName(dialog.FileName)}. Ground: {_groundPoints.Count}; независимые Check: {_checkPoints.Count}." + Environment.NewLine +
+                "Наложение отключено до подтверждения совместимости E/N/H с координатами PLY. Ground-точки проходят строгий HRMS/VRMS фильтр; Check-точки сохранены отдельно без отбраковки по заявленной точности, чтобы не смещать независимую проверку." + Environment.NewLine +
+                "Высота H отображается без повторного вычитания высоты вехи. CRS и вертикальный датум автоматически не преобразуются.";
+            CloudCanvas.InvalidateVisual();
+        }
+        catch (Exception ex)
+        {
+            _groundPoints = Array.Empty<Hce600GroundControlPoint>();
+            _checkPoints = Array.Empty<Hce600GroundControlPoint>();
+            TxtViewerStatus.Text = "Ошибка чтения пикетов";
+            MessageBox.Show(this, ex.Message, "Пикеты HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void PointAccuracy_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CmbPointAccuracy?.SelectedIndex >= 0)
+            _accuracyMetric = CmbPointAccuracy.SelectedIndex == 0 ? "HRMS" : "VRMS";
+        CloudCanvas?.InvalidateVisual();
+    }
+
+    private void PointLayerChanged(object sender, RoutedEventArgs e) => CloudCanvas?.InvalidateVisual();
 
     private void FitView_Click(object sender, RoutedEventArgs e)
     {
@@ -161,12 +205,62 @@ public partial class PlyPointCloudViewerWindow : Window
             canvas.DrawPoints(SKPointMode.Points, points.ToArray(), paint);
         }
 
+        // Survey coordinates are E/N/H and are only drawn after explicit CRS/datum alignment confirmation.
+        if (ChkConfirmPointCoordinates.IsChecked == true)
+        {
+            if (ChkShowGroundPoints.IsChecked == true)
+                DrawSurveyPoints(canvas, _groundPoints, false, width, height, cx, cy, cz, scale,
+                    cosYaw, sinYaw, cosPitch, sinPitch);
+            if (ChkShowCheckPoints.IsChecked == true)
+                DrawSurveyPoints(canvas, _checkPoints, true, width, height, cx, cy, cz, scale,
+                    cosYaw, sinYaw, cosPitch, sinPitch);
+        }
+
         using var axisPaint = new SKPaint { IsAntialias = true, StrokeWidth = 2 };
         using var axisFont = new SKFont(SKTypeface.Default, 12);
         float ax = 28, ay = height - 34;
         axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, SKTextAlign.Left, axisFont, axisPaint);
         axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, SKTextAlign.Left, axisFont, axisPaint);
         axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, SKTextAlign.Left, axisFont, axisPaint);
+    }
+
+    private void DrawSurveyPoints(SKCanvas canvas, IReadOnlyList<Hce600GroundControlPoint> points,
+        bool isCheck, int width, int height, double cx, double cy, double cz, double scale,
+        double cosYaw, double sinYaw, double cosPitch, double sinPitch)
+    {
+        using var markerPaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
+        using var outlinePaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.5f, Color = SKColors.White };
+        using var textFont = new SKFont(SKTypeface.Default, 12);
+        using var textOutline = new SKPaint { IsAntialias = true, Color = new SKColor(5, 10, 18), Style = SKPaintStyle.Stroke, StrokeWidth = 3.5f };
+        using var textPaint = new SKPaint { IsAntialias = true, Color = SKColors.White };
+        foreach (var point in points)
+        {
+            double dx = point.Easting - cx, dy = point.Northing - cy, dz = point.GroundElevation - cz;
+            double rx = dx * cosYaw - dy * sinYaw;
+            double ry = dx * sinYaw + dy * cosYaw;
+            double screenY = ry * cosPitch - dz * sinPitch;
+            float sx = (float)(width * 0.5 + _panX + rx * scale);
+            float sy = (float)(height * 0.5 + _panY - screenY * scale);
+            if (sx < 0 || sy < 0 || sx > width || sy > height) continue;
+            double accuracy = _accuracyMetric == "HRMS" ? point.HrmsMeters : point.VrmsMeters;
+            double limit = _accuracyMetric == "HRMS" ? 0.08 : 0.10;
+            float t = (float)Math.Clamp(accuracy / limit, 0, 1);
+            markerPaint.Color = new SKColor((byte)(40 + 210 * t), (byte)(210 - 155 * t), 70);
+            if (isCheck)
+            {
+                var rect = new SKRect(sx - 6, sy - 6, sx + 6, sy + 6);
+                canvas.DrawRect(rect, markerPaint);
+                canvas.DrawRect(rect, outlinePaint);
+            }
+            else
+            {
+                canvas.DrawCircle(sx, sy, 6, markerPaint);
+                canvas.DrawCircle(sx, sy, 6, outlinePaint);
+            }
+            string label = point.Id;
+            canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textOutline);
+            canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textPaint);
+        }
     }
 
     private void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
