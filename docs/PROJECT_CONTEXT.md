@@ -1,6 +1,6 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 18
-Последнее обновление: 21.12.2026
+Версия документа: 19
+Последнее обновление: 22.12.2026
 Рабочая ветка: `integration/full-control-build-2026-12`
 
 > Это основной документ проекта DOCS. Здесь ведутся требования владельца, архитектурные решения, состояние веток, изменения, проверки, открытые задачи и точка продолжения. Перед работой прочитать документ и сверить актуальную голову ветки на GitHub. Не создавать параллельный `docs/PROJECT_WORKLOG.md` или другие дублирующие документы.
@@ -8679,3 +8679,13 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Экспорт по умолчанию идёт в отдельный `HCE600_Orthophoto_Exports`; UI запрещает сохранять результат внутри `HCE600_Stitch_Current` и `HCE600_Stitch_Pooled`. Очереди, блоки, манифесты и Resume Guard не затрагиваются.
 - Регрессия `TestHce600PointCloudOrthophotoAndTab` проверяет TIFF/TFW/TAB, NonEarth metres, угловые tie points, GSD и заполнение одной изолированной ячейки. Существующий textured-mesh тест дополнительно проверяет TAB.
 - Это верхняя проекция текстурированной сетки или RGB облака, а не bare-earth DTM; фасады не становятся плановой поверхностью, а качество исходной текстуры/плотности точек сохраняется.
+
+## 2026-12-22 — pooled trajectory, local MSK precision and orthophoto invariants
+
+- Pooled planner preserves ImageTask frame sequence and grows blocks along the capture trajectory. Yaw sectors are not hard partition boundaries; gradual turns and stair-step descents stay in the same segment.
+- A height split is permitted only when a new frame overlaps an earlier E/N position within the configured 2.5 m plan radius and differs in H by more than 3 m. Vertical-level bridge blocks contain context only and never acquire primary ownership or contribute duplicate DSM/DTM points.
+- Pooled blocks target 450–500 total frames with 20–30% context overlap. A trailing primary remainder below 150 is folded into the immediately preceding trajectory block only when its combined primary+context count remains <=500. Existing `HCE600_Stitch_Current/queue-state.json` remains protected; pooled manifest creation still fails closed when the legacy queue exists.
+- `Hce600ColmapGeoreference.TransformPly` promotes georeferenced XYZ properties to PLY `double` and writes 8-byte binary coordinates. A regression fixture checks sub-micrometre retention at E≈400,000 and N≈4,700,000. The 3D viewer subtracts the cloud centroid in double precision before converting projected screen coordinates to Skia float points.
+- HCE600 PLY, DXF survey points and orthophoto TIFF/TFW/TAB remain in source local МСК-25, Зона 1. No WGS-84 conversion, EPSG reprojection, axis swap or vertical-datum shift is applied. TAB is explicitly `CoordSys NonEarth Units "m"`; metadata names the local coordinate context. UI controls retain descriptive ToolTips.
+- Traffic YOLOX-S download now disables its button while `.onnx.download` is being written and restores it in `finally`. Legacy projects with empty ObjectId still require a one-click binding flow; this UI change remains pending and must not be documented as shipped until implemented and tested.
+- CI must pass HCE600Regression (including pooled trajectory/tail and float64 PLY fixtures), TrafficRegression and Windows build before the `[package]` control-build trigger is pushed. Do not alter the protected legacy queue or active work directory.
