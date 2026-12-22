@@ -188,17 +188,18 @@ public static class Hce600PooledBlockPlanner
             if(bridge.Count==0) continue;
             if(bridge.Count<80)
             {
-                string[] lowerContext=bridge.Where(k=>lower.Primary.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
-                string[] upperContext=bridge.Where(k=>upper.Primary.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
-                var expandedLower=lower with { Context=lower.Context.Concat(upperContext)
+                int lowerIndex=blocks.FindIndex(x=>x.Key==lower.Key);
+                int upperIndex=blocks.FindIndex(x=>x.Key==upper.Key);
+                Block currentLower=blocks[lowerIndex], currentUpper=blocks[upperIndex];
+                string[] lowerContext=bridge.Where(k=>currentLower.Primary.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
+                string[] upperContext=bridge.Where(k=>currentUpper.Primary.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
+                var expandedLower=currentLower with { Context=currentLower.Context.Concat(upperContext)
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
-                var expandedUpper=upper with { Context=upper.Context.Concat(lowerContext)
+                var expandedUpper=currentUpper with { Context=currentUpper.Context.Concat(lowerContext)
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
                 if(expandedLower.Primary.Count+expandedLower.Context.Count<=550 &&
                    expandedUpper.Primary.Count+expandedUpper.Context.Count<=550)
                 {
-                    int lowerIndex=blocks.FindIndex(x=>x.Key==lower.Key);
-                    int upperIndex=blocks.FindIndex(x=>x.Key==upper.Key);
                     blocks[lowerIndex]=expandedLower;
                     blocks[upperIndex]=expandedUpper;
                     continue;
