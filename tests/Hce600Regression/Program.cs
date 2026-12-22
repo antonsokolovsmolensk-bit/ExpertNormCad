@@ -2324,6 +2324,15 @@ sealed class DisposableRaySet : IDisposable
 
 static void TestTrafficAnalysisStore(string root)
 {
+    var newObjectCard = new CompanyObjectCard();
+    Require(newObjectCard.ObjectId.Length == 32, "New object cards must use a full 128-bit GUID ObjectId.");
+    var legacyObjectCard = new CompanyObjectCard { ObjectId = "A1B2C3D4" };
+    Require(legacyObjectCard.ObjectId == "A1B2C3D4", "Legacy short ObjectId values must remain unchanged.");
+
+    var projectIdentity = new UnifiedProjectModel { ObjectId = newObjectCard.ObjectId };
+    var roundTrip = JsonSerializer.Deserialize<UnifiedProjectModel>(JsonSerializer.Serialize(projectIdentity));
+    Require(roundTrip?.ObjectId == newObjectCard.ObjectId, "Project ObjectId did not survive JSON serialization.");
+
     string objectRoot = Path.Combine(root, "traffic-object-data");
     string objectId = "A1B2C3D4";
     string databasePath = TrafficAnalysisStore.Initialize(objectRoot, objectId);
