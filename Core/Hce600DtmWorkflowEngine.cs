@@ -71,8 +71,10 @@ public static class Hce600DtmWorkflowEngine
         if (groundPoints == null || groundPoints.Count < 3)
             throw new InvalidDataException("Для построения DTM нужны минимум три проверенных Ground-пикета.");
         ValidateControlPoints(groundPoints, requireGround: true);
-        ValidateControlPoints(independentCheckPoints ?? Array.Empty<Hce600GroundControlPoint>(), requireGround: false);
-        ValidatePolygons(exclusionPolygons ?? Array.Empty<ExclusionPolygon>());
+        independentCheckPoints ??= Array.Empty<Hce600GroundControlPoint>();
+        exclusionPolygons ??= Array.Empty<ExclusionPolygon>();
+        ValidateControlPoints(independentCheckPoints, requireGround: false);
+        ValidatePolygons(exclusionPolygons);
 
         string output = Path.GetFullPath(outputDtmPath);
         if (File.Exists(output) || File.Exists(output + ".json") ||
@@ -82,9 +84,11 @@ public static class Hce600DtmWorkflowEngine
         Directory.CreateDirectory(directory);
         string stem = Path.GetFileNameWithoutExtension(output);
         string candidatePath = Path.Combine(directory, stem + "_GROUND_CANDIDATE.asc");
-        string estimatePath = Path.Combine(directory, stem + "_PMF_ESTIMATE.asc");
+        string estimateName = Path.GetFileName(candidatePath).Replace("DTM_GROUND_CANDIDATE", "DTM_GROUND_SURFACE_ESTIMATE", StringComparison.OrdinalIgnoreCase);
+        string estimatePath = Path.Combine(directory, estimateName);
         if (File.Exists(candidatePath) || File.Exists(estimatePath) ||
-            File.Exists(candidatePath + ".json") || File.Exists(estimatePath + ".json"))
+            File.Exists(candidatePath + ".json") || File.Exists(estimatePath + ".json") ||
+            File.Exists(output + ".qa.json"))
             throw new IOException("Промежуточные продукты DTM уже существуют; перезапись запрещена.");
 
         string tempPly = Path.Combine(Path.GetTempPath(), "HCE600_DTM_SOR_" + Guid.NewGuid().ToString("N") + ".ply");
