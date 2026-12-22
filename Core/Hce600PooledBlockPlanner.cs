@@ -11,7 +11,7 @@ namespace ExpertNormCAD.Core;
 public static class Hce600PooledBlockPlanner
 {
     public const int ManifestSchemaVersion = 2;
-    public sealed record Frame(string TaskName,string RelativePath,string FullPath,string BaseId,string CoordinateShiftId,double? E,double? N,double? H,double? Yaw);
+    public sealed record Frame(string TaskName,string RelativePath,string FullPath,string BaseId,string CoordinateShiftId,double? E,double? N,double? H,double? Yaw,string CalibrationFingerprint="");
     public sealed record Options(int TargetBlockSize=475,double OverlapFraction=.25,double HeightLayerMeters=3,double SpatialCellMeters=60,double YawSectorDegrees=45,double BridgeRadiusMeters=35,double BridgeYawToleranceDegrees=65);
     public sealed record Block(string Key,string CoordinateContext,int HeightLayer,int YawSector,int CellE,int CellN,IReadOnlyList<string> Primary,IReadOnlyList<string> Context,bool IsBridge);
     public sealed record Plan(IReadOnlyList<Block> Blocks,IReadOnlyDictionary<string,string> PrimaryOwners,IReadOnlyList<string> Warnings);
@@ -33,7 +33,7 @@ public static class Hce600PooledBlockPlanner
         if(all.Select(x=>x.K).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=all.Count) throw new InvalidDataException("Duplicate namespaced frame key.");
         if(all.Any(x=>!File.Exists(x.F.FullPath))) throw new FileNotFoundException("Pooled frame is missing.");
         var blocks=new List<Block>(); var owners=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase); var warnings=new List<string>();
-        var contexts=all.GroupBy(x=>(x.F.BaseId??"").Trim()+"|"+(x.F.CoordinateShiftId??"").Trim()).OrderBy(x=>x.Key,StringComparer.Ordinal);
+        var contexts=all.GroupBy(x=>(x.F.BaseId??"").Trim()+"|"+(x.F.CoordinateShiftId??"").Trim()+"|CAL:"+((x.F.CalibrationFingerprint??"").Trim())).OrderBy(x=>x.Key,StringComparer.Ordinal);
         foreach(var cg in contexts)
         {
             var located=cg.Where(x=>Valid(x.F)).ToList();
