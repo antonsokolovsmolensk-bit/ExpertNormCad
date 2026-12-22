@@ -14,6 +14,8 @@ namespace ExpertNormCAD.Core
         public string OpenMvsBinDirectory { get; set; } = string.Empty;
         /// <summary>HCE600 OpenMVS dense resolution: 0 = full quality, 1 = half resolution (OpenMVS 2.4.0 default; preserves legacy behavior).</summary>
         public int Hce600DenseResolutionLevel { get; set; } = 1;
+        /// <summary>Use custom COLMAP image pairs from ±15 pass neighbors and local E/N/H spatial neighbors.</summary>
+        public bool Hce600UseSpatialSequenceMatching { get; set; } = false;
         public string AdminTabletsRootFolder { get; set; } = string.Empty;
         public string FieldMediaRootFolder { get; set; } = string.Empty;
         public string ServerProjectsFolder { get; set; } = string.Empty;
