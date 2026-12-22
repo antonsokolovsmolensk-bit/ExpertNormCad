@@ -8847,7 +8847,7 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 
 ## Публикация последнего стабильного релиза ExpertNormCAD v1.10.55 — 23.12.2026
 
-- GitHub Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/v1.10.55, Release ID `4930...` (проверять по API release record). Tag `v1.10.55` указывает на commit `546c7f9f89673803da4ccad3cfb6fb3212204ec2`.
+- GitHub Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/v1.10.55, Release ID `493080744` (проверять по API release record). Tag `v1.10.55` указывает на commit `546c7f9f89673803da4ccad3cfb6fb3212204ec2`.
 - API подтверждает `draft=false`, `prerelease=false`; `releases/latest` возвращает `v1.10.55`. Это обычный стабильный выпуск.
 - Полный asset `ExpertNormCAD_Update.zip`: 139,402,345 bytes; SHA-256 `b43ed16aa71ea7701a73a905bdab3d63da5e0826c517ae8971f78a7ae31e9aa6`.
 - Дополнительные assets: `ExpertNormCAD_Delta.zip` 1,933,068 bytes, SHA-256 `0a3778ee8e56148c9a9a3aee378be2c4eea914f36a564c3dd1e5a85022b0196a`; `ExpertNormCAD_Delta.json` 575 bytes; `ExpertNormCAD_Files.json` 76,641 bytes; `version.json` 187 bytes.
