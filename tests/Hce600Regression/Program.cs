@@ -968,7 +968,7 @@ static void TestHce600GroundPointDiscovery(string root)
         "Structured coordinates must retain an explicit CRS/datum verification gate.");
 
     string dxfPath = Path.Combine(task, "survey_points.dxf");
-    File.WriteAllText(dxfPath, string.Join("\\n", new[]
+    File.WriteAllText(dxfPath, string.Join("\n", new[]
     {
         "0","SECTION","2","ENTITIES",
         "0","POINT","8","GROUND","10","140010.25","20","357010.50","30","82.125",
