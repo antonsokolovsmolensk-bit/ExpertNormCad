@@ -19,6 +19,19 @@ namespace ExpertNormCAD.Core
         private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
             { ".jpg", ".jpeg", ".png", ".tif", ".tiff" };
 
+        /// <summary>
+        /// Existing queue manifests are immutable under ordinary full-run entry points.
+        /// Replanning is allowed only through the explicit resume/selection workflow.
+        /// </summary>
+        public static void ValidateQueueManifestMode(string manifestPath, bool resumeOnly)
+        {
+            if (!resumeOnly && File.Exists(manifestPath))
+                throw new InvalidOperationException(
+                    "Обнаружен существующий queue-state.json. Автоматическая перенарезка старого проекта запрещена; " +
+                    "используйте режим «Допрогон из манифеста» для выбранных блоков. " +
+                    "Манифест и сохранённые списки кадров не изменены.");
+        }
+
         public static Task<string> RunResumeAsync(string sourceRoot, string outputRoot, int blockSize,
             int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token,
             IProgress<string>? progress = null, Func<bool>? stopAfterCurrentBlock = null) =>
@@ -98,6 +111,7 @@ namespace ExpertNormCAD.Core
                     : task;
             }).ToList();
             string queueManifestPath = Hce600ResumeQueueStore.GetDefaultPath(outputRoot);
+            ValidateQueueManifestMode(queueManifestPath, resumeOnly);
             var durableQueue = Hce600ResumeQueueStore.LoadOrCreate(queueManifestPath);
             var prefilterSummary = new List<string>();
             if (resumeOnly)
