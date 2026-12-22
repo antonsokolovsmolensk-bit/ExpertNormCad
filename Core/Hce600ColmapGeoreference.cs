@@ -425,6 +425,13 @@ public static class Hce600ColmapGeoreference
 
         byte[] headerBytes = headerBuffer.ToArray();
         string header = Encoding.ASCII.GetString(headerBytes);
+        // Georeferenced E/N/H can be several million metres from the origin. Promote XYZ
+        // to float64 in both the PLY header and binary payload; retaining float32 here
+        // quantizes coordinates at decimetre scale even though the transform is double.
+        header = System.Text.RegularExpressions.Regex.Replace(header,
+            @"(?m)^(property\\s+)\\S+(\\s+[xyz])\\s*$", "$1double$2",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        headerBytes = Encoding.ASCII.GetBytes(header);
         string format = header.Split('\n').FirstOrDefault(x => x.StartsWith("format ", StringComparison.Ordinal)) ?? "";
         int vertexCount = -1, xIndex = -1, yIndex = -1, zIndex = -1, nxIndex = -1, nyIndex = -1, nzIndex = -1;
         var properties = new List<PlyVertexProperty>();
@@ -557,9 +564,9 @@ public static class Hce600ColmapGeoreference
                     ReadFloat(rawProperties[yIndex], 0, properties[yIndex].Type),
                     ReadFloat(rawProperties[zIndex], 0, properties[zIndex].Type));
                 Vec3 moved = transform(point);
-                WriteFloat(rawProperties[xIndex], 0, properties[xIndex].Type, moved.X);
-                WriteFloat(rawProperties[yIndex], 0, properties[yIndex].Type, moved.Y);
-                WriteFloat(rawProperties[zIndex], 0, properties[zIndex].Type, moved.Z);
+                rawProperties[xIndex] = WriteDoubleBytes(moved.X);
+                rawProperties[yIndex] = WriteDoubleBytes(moved.Y);
+                rawProperties[zIndex] = WriteDoubleBytes(moved.Z);
                 if (nxIndex >= 0 && nyIndex >= 0 && nzIndex >= 0 &&
                     IsFloatPlyType(properties[nxIndex].Type) && IsFloatPlyType(properties[nyIndex].Type) && IsFloatPlyType(properties[nzIndex].Type))
                 {
@@ -637,6 +644,12 @@ public static class Hce600ColmapGeoreference
     {
         if (t is "float" or "float32") BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(o, 4), (float)v);
         else BinaryPrimitives.WriteDoubleLittleEndian(b.AsSpan(o, 8), v);
+    }
+    private static byte[] WriteDoubleBytes(double value)
+    {
+        byte[] bytes = new byte[8];
+        BinaryPrimitives.WriteDoubleLittleEndian(bytes, value);
+        return bytes;
     }
     private static void ReadExactly(Stream s, byte[] b)
     {
