@@ -79,9 +79,14 @@ jobs:
           }
           # The HCE600 UI offers only Level 0 (full) and Level 1 (half-resolution).
           # Verify the exact pinned OpenMVS CPU binary supports the argument before shipping it.
-          $densifyHelp = (& $densify.FullName --help 2>&1 | Out-String)
+          $densifyHelp = (& $densify.FullName -h 2>&1 | Out-String)
+          if ([string]::IsNullOrWhiteSpace($densifyHelp)) {
+            $densifyHelp = (& $densify.FullName --help 2>&1 | Out-String)
+          }
+          Write-Host "DensifyPointCloud help output:"
+          Write-Host $densifyHelp
           if ($densifyHelp -notmatch "--resolution-level") {
-            throw "Pinned OpenMVS 2.4.0 DensifyPointCloud does not expose --resolution-level; do not ship the Level 1 UI."
+            throw "Could not verify --resolution-level in the pinned OpenMVS 2.4.0 DensifyPointCloud help output; do not ship the Level 1 UI."
           }
           "OPENMVS_BIN_DIR=$($interface.DirectoryName)" >> $env:GITHUB_ENV
           "OPENMVS_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
