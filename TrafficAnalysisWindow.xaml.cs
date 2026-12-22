@@ -24,7 +24,7 @@ using System.Windows.Shapes;
 
 namespace ExpertNormCAD;
 
-public partial class TrafficAnalysisWindow : Window
+public partial class TrafficAnalysisWindow : System.Windows.Window
 {
     private const string ModelSha256 = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063";
     private const string ModelUrl = "https://huggingface.co/opencv/opencv_zoo/resolve/main/models/object_detection_yolox/object_detection_yolox_2022nov.onnx";
@@ -118,6 +118,16 @@ public partial class TrafficAnalysisWindow : Window
             "FP32 ONNX, 640x640, input images NCHW, raw YOLOX head [1,8400,85], strides 8/16/32",
             contract);
         manifest.VerifyModelFile(path);
+        string manifestPath = path + ".manifest.json";
+        File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
+        {
+            sourceRepository = "opencv/opencv_zoo",
+            sourceUrl = ModelUrl,
+            modelArtifactLicense = "Apache-2.0",
+            trainingDatasetProvenance = "COCO 2017; dataset/source image terms apply independently",
+            sha256 = ModelSha256,
+            manifest
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         var session = new TrafficOnnxModelSession(path);
         try { manifest.ValidateSession(session); }
         catch { session.Dispose(); throw; }
