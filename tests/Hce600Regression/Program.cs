@@ -924,6 +924,7 @@ static void TestHce600GroundPointDiscovery(string root)
         "G-02,140002.25,357002.50,82.475,GROUND,0.08,5.0\n" +
         "G-03,140003.25,357003.50,82.575,GROUND,0.04,10.0\n" +
         "C-01,140004.25,357004.50,82.675,CHECK,0.02,2.0\n" +
+        "C-02,140006.25,357006.50,82.875,CHECK,0.09,15.0\n" +
         "U-01,140005.25,357005.50,82.775,OTHER,0.02,2.0\n");
     File.WriteAllText(Path.Combine(task, "posFile_NE.txt"),
         "ImgName,Easting,Northing,Elevation\nframe.jpg,140000,357000,82\n");
@@ -931,12 +932,25 @@ static void TestHce600GroundPointDiscovery(string root)
     var result = Hce600GroundPointDiscovery.Scan(task);
     Require(result.Files.Count == 1, "Only a candidate survey-point sidecar should be discovered; image pose sidecars must be excluded.");
     var file = result.Files[0];
-    Require(file.PointCount == 5 && file.GroundLabelCount == 3 &&
-            file.CheckPointLabelCount == 1 && file.UnknownLabelCount == 1,
+    Require(file.PointCount == 6 && file.GroundLabelCount == 3 &&
+            file.CheckPointLabelCount == 2 && file.UnknownLabelCount == 1,
         "Ground/check/unknown point labels were not counted correctly.");
     Require(file.Status == "READY_STRUCTURED_POINTS" && file.AcceptedGroundPointCount == 1 &&
-            result.Status == "READY_STRUCTURED_POINTS" && result.GroundPoints.Count == 1,
+            file.AcceptedCheckPointCount == 2 && result.Status == "READY_STRUCTURED_POINTS" &&
+            result.GroundPoints.Count == 1 && result.CheckPoints.Count == 2,
         "Only explicitly classified ground points passing both accuracy thresholds should become structured anchors.");
+
+    var independentCheck = result.CheckPoints.Single(p => p.Id == "C-02");
+    Require(Math.Abs(independentCheck.Easting - 140006.25) < 1e-9 &&
+            Math.Abs(independentCheck.GroundElevation - 82.875) < 1e-9 &&
+            Math.Abs(independentCheck.VrmsMeters - 0.15) < 1e-12 &&
+            !independentCheck.PoleHeightCorrectionApplied,
+        "Independent check points must retain source E/N/H and be kept separate even when reported VRMS is >= 10 cm.");
+
+    var singleFile = Hce600GroundPointDiscovery.ScanFile(Path.Combine(task, "survey_points.csv"));
+    Require(singleFile.GroundPoints.Count == 1 && singleFile.CheckPoints.Count == 2 &&
+            singleFile.Files.Count == 1,
+        "ScanFile must read only the explicitly selected point file.");
 
     var point = result.GroundPoints.Single();
     Require(point.Id == "G-01" && Math.Abs(point.Easting - 140001.25) < 1e-9 &&
