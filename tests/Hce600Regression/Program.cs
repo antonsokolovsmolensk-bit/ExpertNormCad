@@ -146,6 +146,15 @@ static void TestHce600PooledFrameNamespace(string root)
     Require(controlA.Easting == 100 && controlA.Northing == 200 && controlA.Elevation == 10 &&
         controlB.Easting == 800 && controlB.Northing == 900 && controlB.Elevation == 20,
         "Namespaced local E/N/H controls must preserve the correct source task coordinates.");
+    int sidecarRows = map.WriteLocalNeSidecar(staging, controls.Controls);
+    Require(sidecarRows == 2, "Pooled sidecar must include every resolved source coordinate row.");
+    var stagedControls = FieldPosNeFileParser.Parse(File.ReadAllText(Path.Combine(staging, "posFile_NE.txt")));
+    Require(stagedControls.Records.Count == 2 &&
+        stagedControls.Records.Select(x => x.ImageName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 2,
+        "Pooled posFile_NE sidecar must use collision-free staged image basenames.");
+    Require(stagedControls.Records.Any(x => x.Easting == 100 && x.Northing == 200 && x.Elevation == 10) &&
+        stagedControls.Records.Any(x => x.Easting == 800 && x.Northing == 900 && x.Elevation == 20),
+        "Pooled sidecar must preserve task-specific E/N/H values exactly.");
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
