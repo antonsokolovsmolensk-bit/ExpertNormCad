@@ -970,6 +970,10 @@ static void TestHce600GroundPointDiscovery(string root)
     string dxfPath = Path.Combine(task, "survey_points.dxf");
     File.WriteAllText(dxfPath, string.Join("\n", new[]
     {
+        "0","SECTION","2","BLOCKS",
+        "0","BLOCK","2","SURVEY_MARKER","10","1","20","2","30","3",
+        "0","POINT","8","GROUND","10","2","20","2","30","4",
+        "0","ENDBLK","0","ENDSEC",
         "0","SECTION","2","ENTITIES",
         "0","POINT","8","GROUND","10","140010.25","20","357010.50","30","82.125",
         "0","TEXT","8","GROUND","10","140010.35","20","357010.50","30","0","1","DXF-G-01",
@@ -977,12 +981,17 @@ static void TestHce600GroundPointDiscovery(string root)
         "0","ATTRIB","8","CONTROL","2","POINTID","1","DXF-C-01",
         "0","ATTRIB","8","CONTROL","2","CLASS","1","CHECK",
         "0","SEQEND",
+        "0","INSERT","8","GROUND","2","SURVEY_MARKER","10","140040","20","357040","30","80","41","2","42","3","43","1","50","90",
+        "0","ATTRIB","8","GROUND","2","POINTID","1","DXF-T-01",
+        "0","SEQEND",
         "0","POINT","8","CONTOURS","10","140030","20","357030","30","84",
         "0","ENDSEC","0","EOF",""
     }), new UTF8Encoding(false));
     var dxf = Hce600GroundPointDiscovery.ScanFile(dxfPath);
-    Require(dxf.GroundPoints.Count == 1 && dxf.CheckPoints.Count == 1 &&
-            dxf.GroundPoints[0].Id == "DXF-G-01" && dxf.CheckPoints[0].Id == "DXF-C-01",
+    Require(dxf.GroundPoints.Count == 2 && dxf.CheckPoints.Count == 1 &&
+            dxf.GroundPoints.Any(p => p.Id == "DXF-G-01") &&
+            dxf.GroundPoints.Any(p => p.Id == "DXF-T-01") &&
+            dxf.CheckPoints[0].Id == "DXF-C-01",
         "DXF POINT/TEXT and INSERT/ATTRIB must resolve ground/check PointId values and filter contour layers.");
     Require(Math.Abs(dxf.GroundPoints[0].Easting - 140010.25) < 1e-9 &&
             Math.Abs(dxf.GroundPoints[0].Northing - 357010.50) < 1e-9 &&
@@ -990,6 +999,11 @@ static void TestHce600GroundPointDiscovery(string root)
             !dxf.GroundPoints[0].QualityMetricsAvailable &&
             !dxf.GroundPoints[0].PoleHeightCorrectionApplied,
         "DXF coordinates must preserve X=E, Y=N, Z=H without inventing accuracy or applying pole-height correction.");
+    var transformedInsert = dxf.GroundPoints.Single(p => p.Id == "DXF-T-01");
+    Require(Math.Abs(transformedInsert.Easting - 140040) < 1e-8 &&
+            Math.Abs(transformedInsert.Northing - 357042) < 1e-8 &&
+            Math.Abs(transformedInsert.GroundElevation - 81) < 1e-8,
+        "DXF INSERT must apply block base point, non-uniform scale, rotation and insertion translation to POINT geometry.");
 
     var tighter = Hce600GroundPointDiscovery.Scan(task,
         new GroundPointDiscoverySettings { MaximumHrmsMeters = 0.04 });
