@@ -36,7 +36,7 @@
                           ToolTip="Создаёт отдельную очередь HCE600_Stitch_Pooled; legacy queue-state.json не изменяется. При повторном запуске сверяет pooled-манифест и продолжает только безопасно подтверждённые блоки."/>
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
                     <TextBlock Text="Плотное облако OpenMVS:" VerticalAlignment="Center" Foreground="#CBD5E1" Margin="0,0,8,0"/>
-                    <ComboBox x:Name="CmbHce600DenseResolution" Width="310" SelectedIndex="0"
+                    <ComboBox x:Name="CmbHce600DenseResolution" Width="310" SelectedIndex="1"
                               SelectionChanged="CmbHce600DenseResolution_SelectionChanged"
                               ToolTip="Level 0 сохраняет полное качество. Level 1 уменьшает разрешение плотной реконструкции вдвое и предназначен для ускоренного предварительного результата; проверьте масштаб и детализацию перед выпуском измерений.">
                         <ComboBoxItem Content="Полное качество (Level 0)" Tag="0"/>
