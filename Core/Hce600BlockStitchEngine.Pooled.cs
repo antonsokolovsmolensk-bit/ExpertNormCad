@@ -113,24 +113,60 @@ public static partial class Hce600BlockStitchEngine
         var intake = Hce600PooledFrameIntake.Build(taskInputs, pooledOptions);
         var frameMap = intake.Frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey,
             StringComparer.OrdinalIgnoreCase);
+        var selectedKeys = selectedBlockKeys is null
+            ? null
+            : new HashSet<string>(selectedBlockKeys.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.Ordinal);
+        if (selectedKeys is not null && selectedKeys.Count == 0)
+            throw new InvalidOperationException("No pooled block keys were selected.");
+
         Hce600PooledManifestStore.Snapshot manifest;
+        IReadOnlyList<Hce600PooledBlockPlanner.Block> executionBlocks = intake.Plan.Blocks;
         if (resumeOnly)
         {
             manifest = Hce600PooledManifestStore.Load(outputRoot);
-            if (manifest.Blocks.Count != intake.Plan.Blocks.Count)
-                throw new InvalidDataException("Pooled resume остановлен: состав блоков отличается от сохранённого манифеста.");
-            foreach (var block in intake.Plan.Blocks)
+            bool samePlan = manifest.Blocks.Count == executionBlocks.Count &&
+                intake.Plan.Blocks.All(block =>
+                {
+                    var saved = manifest.Blocks.SingleOrDefault(x => x.Key == block.Key);
+                    return saved is not null &&
+                        saved.Primary.SequenceEqual(block.Primary, StringComparer.OrdinalIgnoreCase) &&
+                        saved.Context.SequenceEqual(block.Context, StringComparer.OrdinalIgnoreCase);
+                });
+
+            if (samePlan)
             {
-                var saved = manifest.Blocks.SingleOrDefault(x => x.Key == block.Key);
-                if (saved is null ||
-                    !saved.Primary.SequenceEqual(block.Primary, StringComparer.OrdinalIgnoreCase) ||
-                    !saved.Context.SequenceEqual(block.Context, StringComparer.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Pooled resume остановлен: определение блока изменилось: " + block.Key);
-                string fingerprint = Hce600PooledManifestStore.ComputeBlockFingerprint(block, frameMap);
-                if (!manifest.States.TryGetValue(block.Key, out var state) ||
-                    !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
-                    throw new InvalidDataException("Pooled resume остановлен: исходные фото или E/N/H/Yaw изменились для блока " + block.Key);
+                foreach (var block in intake.Plan.Blocks)
+                {
+                    string fingerprint = Hce600PooledManifestStore.ComputeBlockFingerprint(block, frameMap);
+                    if (!manifest.States.TryGetValue(block.Key, out var state) ||
+                        !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
+                        throw new InvalidDataException("Pooled resume остановлен: исходные фото или E/N/H/Yaw изменились для блока " + block.Key);
+                }
             }
+            else if (selectedKeys is not null)
+            {
+                // A planner upgrade must not strand old, already-computed dense workspaces.
+                // For explicit selected-block recovery, use the saved immutable block definitions
+                // and validate the fingerprints of only the selected source frames.
+                executionBlocks = manifest.Blocks;
+                var savedKeys = executionBlocks.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+                string[] unknown = selectedKeys.Where(x => !savedKeys.Contains(x)).ToArray();
+                if (unknown.Length > 0)
+                    throw new InvalidDataException("Selected pooled blocks are not present in the saved manifest: " + string.Join(", ", unknown));
+                foreach (var block in executionBlocks.Where(x => selectedKeys.Contains(x.Key)))
+                {
+                    foreach (string key in block.Primary.Concat(block.Context))
+                        if (!frameMap.ContainsKey(key))
+                            throw new InvalidDataException("Saved pooled block references a source frame that is no longer available: " + key);
+                    string fingerprint = Hce600PooledManifestStore.ComputeBlockFingerprint(block, frameMap);
+                    if (!manifest.States.TryGetValue(block.Key, out var state) ||
+                        !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
+                        throw new InvalidDataException("Pooled recovery stopped: selected block source images or E/N/H/Yaw changed: " + block.Key);
+                }
+                report.Add("Planner changed since the saved pooled manifest; explicit recovery uses saved block definitions and validates selected-block fingerprints. No replanning or queue migration is performed.");
+            }
+            else
+                throw new InvalidDataException("Pooled resume stopped: current plan differs from the saved manifest. Select saved blocks for artifact-only recovery or restore the original planner settings.");
         }
         else
         {
@@ -139,8 +175,16 @@ public static partial class Hce600BlockStitchEngine
             manifest = Hce600PooledManifestStore.Load(outputRoot);
         }
 
+        if (selectedKeys is not null)
+        {
+            var known = executionBlocks.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+            string[] unknown = selectedKeys.Where(x => !known.Contains(x)).ToArray();
+            if (unknown.Length > 0)
+                throw new InvalidDataException("Selected pooled blocks are not present in the validated plan: " + string.Join(", ", unknown));
+        }
+
         report.Add("");
-        report.Add($"Pooled intake: frames={intake.Frames.Count}; ordinary blocks={intake.Plan.Blocks.Count(x => !x.IsBridge)}; bridge blocks={intake.Plan.Blocks.Count(x => x.IsBridge)}.");
+        report.Add($"Pooled intake: frames={intake.Frames.Count}; ordinary blocks={executionBlocks.Count(x => !x.IsBridge)}; bridge blocks={executionBlocks.Count(x => x.IsBridge)}.");
         report.Add("Pooled namespace map: exact TaskName/RelativePath identity; staging names are unique and collision-free.");
         report.Add("Local controls: direct E/N/H/Yaw from each ImageTask posFile_NE.txt; no coordinate conversion or pole-height correction.");
         foreach (string warning in intake.Warnings) report.Add("WARNING: " + warning);
@@ -161,19 +205,7 @@ public static partial class Hce600BlockStitchEngine
                 if (File.Exists(estimate)) dtmEstimateRasters.Add(estimate);
             }
         }
-        var selectedKeys = selectedBlockKeys is null
-            ? null
-            : new HashSet<string>(selectedBlockKeys.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.Ordinal);
-        if (selectedKeys is not null && selectedKeys.Count == 0)
-            throw new InvalidOperationException("No pooled block keys were selected.");
-        if (selectedKeys is not null)
-        {
-            var known = intake.Plan.Blocks.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
-            string[] unknown = selectedKeys.Where(x => !known.Contains(x)).ToArray();
-            if (unknown.Length > 0)
-                throw new InvalidDataException("Selected pooled blocks are not present in the current validated plan: " + string.Join(", ", unknown));
-        }
-        foreach (var blockPlan in intake.Plan.Blocks)
+        foreach (var blockPlan in executionBlocks)
         {
             token.ThrowIfCancellationRequested();
             blockNumber++;
@@ -186,7 +218,7 @@ public static partial class Hce600BlockStitchEngine
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                     "SKIPPED_INSUFFICIENT_CONTROLS", "Block has fewer than six source frames; SfM/georeference was not started.");
                 skipped++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: skipped, only {keys.Length} frames.");
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: skipped, only {keys.Length} frames.");
                 continue;
             }
 
@@ -218,7 +250,7 @@ public static partial class Hce600BlockStitchEngine
                     AddBlockSurfaceProducts(restoredPly, blockNumber);
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
                 completed++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: READY; validated georeferenced block reused.");
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: READY; validated georeferenced block reused.");
                 continue;
             }
             if (Directory.Exists(workspace))
@@ -305,7 +337,7 @@ public static partial class Hce600BlockStitchEngine
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED",
                             "Recovered E/N/H georeferencing from preserved COLMAP/OpenMVS artifacts; dense reconstruction was not rerun.");
                         completed++;
-                        report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: COMPLETE; E/N/H repaired from existing dense PLY; OpenMVS not rerun; controls={repair.InlierCameraControls}/{repair.MatchedCameraControls}; RMS EN={repair.RmsResidual:F3}; RMS H={repair.RmsHeightResidual:F3}.");
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: COMPLETE; E/N/H repaired from existing dense PLY; OpenMVS not rerun; controls={repair.InlierCameraControls}/{repair.MatchedCameraControls}; RMS EN={repair.RmsResidual:F3}; RMS H={repair.RmsHeightResidual:F3}.");
                         continue;
                     }
                     catch (Exception repairError)
@@ -314,14 +346,14 @@ public static partial class Hce600BlockStitchEngine
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                             "NEEDS_REVIEW", "Dense artifacts preserved; georeference-only repair failed: " + repairError.Message);
                         failed++;
-                        report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing dense artifacts preserved; georeference-only repair failed. {repairError.Message}");
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing dense artifacts preserved; georeference-only repair failed. {repairError.Message}");
                         continue;
                     }
                 }
 
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "NEEDS_REVIEW", inspection.Reason);
                 failed++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing workspace preserved. No compatible COLMAP images.txt + OpenMVS scene_dense.ply pair was available for georeference-only repair. {inspection.Reason}");
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing workspace preserved. No compatible COLMAP images.txt + OpenMVS scene_dense.ply pair was available for georeference-only repair. {inspection.Reason}");
                 continue;
             }
 
@@ -354,7 +386,7 @@ public static partial class Hce600BlockStitchEngine
                     featureArgs.Add(calibration.ToColmapParameters());
                 }
 
-                progress?.Report($"POOLED {blockNumber}/{intake.Plan.Blocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
+                progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
                 await Run(colmap, featureArgs, workspace, token, "POOLED", blockNumber, "pooled_feature_extractor", progress);
                 await Run(colmap, new[]
                 {
@@ -444,7 +476,7 @@ public static partial class Hce600BlockStitchEngine
 
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
                 completed++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: COMPLETE; kind={(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: COMPLETE; kind={(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
             }
             catch (OperationCanceledException)
             {
@@ -456,7 +488,7 @@ public static partial class Hce600BlockStitchEngine
             {
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "FAILED", ex.ToString());
                 failed++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: FAILED; artifacts preserved. {ex.Message}");
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: FAILED; artifacts preserved. {ex.Message}");
                 SessionBlackBoxLogger.LogError("HCE600 / pooled block",
                     "Ошибка изолирована в pooled-блоке; существующие артефакты сохранены.", ex,
                     new Dictionary<string, string> { ["BlockKey"] = blockPlan.Key, ["Workspace"] = workspace });
@@ -505,8 +537,8 @@ public static partial class Hce600BlockStitchEngine
 
         report.Add("");
         report.Add(selectedKeys is null
-            ? $"Pooled blocks: completed={completed}; skipped={skipped}; failed/needs-review={failed}; planned={intake.Plan.Blocks.Count}."
-            : $"Pooled selected-block run: selected={selectedKeys.Count}; completed={completed}; skipped={skipped}; failed/needs-review={failed}; total planned={intake.Plan.Blocks.Count}.");
+            ? $"Pooled blocks: completed={completed}; skipped={skipped}; failed/needs-review={failed}; planned={executionBlocks.Count}."
+            : $"Pooled selected-block run: selected={selectedKeys.Count}; completed={completed}; skipped={skipped}; failed/needs-review={failed}; total planned={executionBlocks.Count}.");
         report.Add("Legacy queue-state.json was not created or modified by pooled execution.");
         string reportPath = Path.Combine(outputRoot, "HCE600_POOLED_BLOCK_STITCH_REPORT.txt");
         await File.WriteAllLinesAsync(reportPath, report, token);
