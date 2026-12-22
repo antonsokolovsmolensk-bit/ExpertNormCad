@@ -8973,3 +8973,17 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - The pooled namespace matcher remains unchanged in this iteration pending preservation of original pass order in the pooled staging namespace.
 - OpenCV UMat/OpenCL is not enabled. Any future AMD driver probe must run out-of-process with a hard 500 ms timeout; only a measured, quality-preserving preprocessing operation may be enabled. COLMAP's own SIFT/OpenMVS pipeline is not automatically accelerated by OpenCV UMat.
 - Current feature-branch CI and a real HCE600 scene benchmark must be verified before calling the stage complete.
+
+
+## Traffic — многостворовый перекрёсток и корреспонденции по TrackId — 23.12.2026
+
+Статус: **реализовано в коде feature-ветки; сборка и регрессия ожидают Windows CI.**
+
+- UI: кнопка **«+ Добавить створ»**, имя подхода («Луч 1»…«Луч 5» и больше), настройка FORWARD/REVERSE как направления въезда, выбор створа в списке, отдельное рисование и очистка линии. ToolTip добавлены к новым интерактивным элементам.
+- Один прогон видео обрабатывает все заданные линии. Для каждого GateId ведётся отдельное состояние пересечения TrackId; события въезда/выезда по подходам не объединяются в одну створную статистику.
+- TrafficGateMovementBuilder связывает первый въезд и первое более позднее пересечение другого створа как выезд. Один TrackId даёт максимум одну запись движения; общая численность перекрёстка — число уникальных TrackId, а не сумма событий по створам. Неполные пары не включаются в матрицу.
+- XLSX лист **«Корреспонденции»** содержит подробные пары и матрицу «Откуда / Куда» по именам подходов, а также контрольные итоги уникальных ТС и числа сопоставленных поездок.
+- Traffic SQLite schema v2 добавляет gate_id в traffic_interval_totals и использует его в составном ключе. Миграция v1→v2 сохраняет старые интервальные значения как GATE_01; новые интервальные итоги и пересчёт ручной проверки разделяются по GateId.
+- Regression coverage: пять лучей, направление въезда отдельно для каждого створа, выбор пары по времени, один movement на TrackId, две независимые интервальные строки по двум GateId.
+- Для точной картограммы нужно правильно определить направление въезда на каждой линии. Отсутствие наблюдаемого выхода не превращается в придуманную корреспонденцию. Устойчивость ID при сложных перекрытиях требует проверки на реальных видео.
+- Не изменять и не открывать для записи HCE600 очереди и queue-state.json; эта функция относится только к Traffic и его изолированной SQLite базе.
