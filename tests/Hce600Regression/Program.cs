@@ -184,7 +184,7 @@ static void TestHce600PooledPlanner(string root)
     var bridgeBlocks = bridgePlan.Blocks.Where(b => b.IsBridge).ToArray();
     Require(bridgeBlocks.Length == 0 && bridgePlan.Blocks.Count == 1 &&
         bridgePlan.Blocks[0].Primary.Count == 16 &&
-        bridgePlan.Blocks[0].PrimaryOwnersSafeCount(bridgePlan) == 16,
+        bridgePlan.PrimaryOwners.Count == 16,
         "A tiny vertical transition must merge into its adjacent main block rather than create a small BRIDGE reconstruction.");
     Require(bridgePlan.Blocks.All(Hce600PooledBlockPlanner.ContributesSurfaceProducts),
         "Merged transition frames must have one primary owner and contribute to only their main block surface.");
