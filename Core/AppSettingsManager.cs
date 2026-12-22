@@ -12,6 +12,8 @@ namespace ExpertNormCAD.Core
         public string PhotogrammetryExePath { get; set; } = @"C:\Tools\COLMAP\COLMAP.bat";
         /// <summary>Необязательный путь к папке bin OpenMVS; пусто = автоматический поиск.</summary>
         public string OpenMvsBinDirectory { get; set; } = string.Empty;
+        /// <summary>HCE600 OpenMVS dense resolution: 0 = full quality (default), 1 = half resolution (opt-in).</summary>
+        public int Hce600DenseResolutionLevel { get; set; } = 0;
         public string AdminTabletsRootFolder { get; set; } = string.Empty;
         public string FieldMediaRootFolder { get; set; } = string.Empty;
         public string ServerProjectsFolder { get; set; } = string.Empty;
