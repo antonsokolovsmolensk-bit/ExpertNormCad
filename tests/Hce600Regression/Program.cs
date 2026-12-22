@@ -697,10 +697,10 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         candidatePairsFile = "pairs.txt",
         verifiedEdgesFile = edgesPath, componentsFile = componentsPath
     }));
-    File.WriteAllText(Path.Combine(graph, "pairs.txt"), "legacy candidate pairs\\n");
-    File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\\n");
-    File.WriteAllText(componentsPath, "Task,Component\\n");
-    File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\\n");
+    File.WriteAllText(Path.Combine(graph, "pairs.txt"), "legacy candidate pairs\n");
+    File.WriteAllText(edgesPath, "TaskA,TaskB,Accepted\n");
+    File.WriteAllText(componentsPath, "Task,Component\n");
+    File.WriteAllText(candidatesPath, "TaskA,ImageA,TaskB,ImageB\n");
     long beforeLength = new FileInfo(commonDb).Length;
     DateTime beforeWriteUtc = File.GetLastWriteTimeUtc(commonDb);
     var inspectionProgress = new List<string>();
@@ -784,7 +784,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(outputDirectory);
         string ply = Path.Combine(outputDirectory, "scene_dense.ply");
-        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\ncomment synthetic regression fixture padded beyond readiness threshold\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n");
+        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\ncomment synthetic regression fixture padded beyond readiness threshold\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\n");
         return new ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.Result(
             true, "fake CPU dense pass", Path.Combine(outputDirectory, "scene.mvs"), ply,
             1, false, Path.Combine(outputDirectory, "logs"), "test adapter");
@@ -818,7 +818,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         "Selected-block workspace must contain only the selected block's copied images.");
     string protectedPly = Path.Combine(incompleteWorkspace, "openmvs", "scene_dense.ply");
     Directory.CreateDirectory(Path.GetDirectoryName(protectedPly)!);
-    File.WriteAllText(protectedPly, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\\n" + new string(' ', 160));
+    File.WriteAllText(protectedPly, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\n" + new string(' ', 160));
     bool completedWorkspaceProtected = false;
     try
     {
@@ -1895,7 +1895,7 @@ static void TestHce600CameraCalibration(string root)
     Require(fingerprintA == fingerprintSame,
         "Identical verified camera calibration must be compatible across ImageTask directories.");
     File.WriteAllText(path,
-        "width=640\\nheight=480\\nfx=501\\nfy=500\\ncx=320\\ncy=240\\nk1=0.01\\nk2=0.02\\np1=0\\np2=0\\n",
+        "width=640\nheight=480\nfx=501\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n",
         new System.Text.UTF8Encoding(false));
     string fingerprintChanged = Hce600CameraCalibration.GetCompatibilityFingerprint(path, "task-A");
     Require(fingerprintA != fingerprintChanged,
@@ -1905,7 +1905,7 @@ static void TestHce600CameraCalibration(string root)
     Require(missingFingerprintA != missingFingerprintB,
         "Missing camera calibration must isolate tasks instead of assuming compatibility.");
     File.WriteAllText(path,
-        "width=640\\nheight=480\\nfx=500\\nfy=500\\ncx=320\\ncy=240\\nk1=0.01\\nk2=0.02\\np1=0\\np2=0\\n",
+        "width=640\nheight=480\nfx=500\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n",
         new System.Text.UTF8Encoding(false));
 
     string databasePath = Path.Combine(root, "camera-calibration-match.db");
