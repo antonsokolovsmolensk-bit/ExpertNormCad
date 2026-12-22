@@ -293,7 +293,7 @@ namespace ExpertNormCAD.Core
                     blockNo++;
                     string block = Path.Combine(taskOut, $"block_{blockNo:D4}");
                     string checkpointPath = Path.Combine(block, "HCE600_BLOCK_COMPLETE.json");
-                    string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, matcherOverlap, maxFeatures, threads);
+                    string fingerprint = ComputeBlockFingerprint(task.Directory, images, blockSize, overlap, matcherOverlap, maxFeatures, threads, useSpatialSequenceMatching);
                     string queueKey = task.Name + "/" + $"block_{blockNo:D4}";
                     var selectionState = durableQueue.Blocks.FirstOrDefault(x => string.Equals(x.Key, queueKey, StringComparison.Ordinal));
                     bool fingerprintChanged = selectionState?.Error?.StartsWith(
