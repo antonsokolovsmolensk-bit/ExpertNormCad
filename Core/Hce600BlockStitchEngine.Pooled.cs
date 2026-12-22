@@ -208,9 +208,59 @@ public static partial class Hce600BlockStitchEngine
             }
             if (Directory.Exists(workspace))
             {
+                // Recovery path: if COLMAP sparse poses and OpenMVS dense PLY already
+                // exist, retry only E/N/H georeferencing. Never rerun OpenMVS or overwrite
+                // the preserved dense artifacts for a failed final alignment.
+                string existingImagesTxt = Path.Combine(txt, "images.txt");
+                string existingDensePly = Path.Combine(openMvsOutput, "scene_dense.ply");
+                string existingQaManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
+                if (File.Exists(existingImagesTxt) && File.Exists(existingDensePly) &&
+                    !File.Exists(existingQaManifest))
+                {
+                    string repairPly = Path.Combine(openMvsOutput, "scene_dense_georef.repair.tmp.ply");
+                    try
+                    {
+                        blockNamespace.Materialize(imageDir);
+                        var repair = blockNamespace.TryGeoreferenceBlock(existingImagesTxt, imageDir,
+                            blockControls, existingDensePly, repairPly,
+                            Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT_REPAIR.csv"));
+                        if (!repair.Success)
+                            throw new InvalidOperationException(repair.Message);
+
+                        if (File.Exists(georeferencedPly))
+                        {
+                            string backup = georeferencedPly + ".before-repair-" +
+                                DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture) + ".ply";
+                            File.Move(georeferencedPly, backup, overwrite: false);
+                        }
+                        File.Move(repairPly, georeferencedPly, overwrite: true);
+                        Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
+                            sourceImages.Length, repair, sourceImages);
+                        string repairedResult = Path.Combine(resultsRoot,
+                            $"pooled_block_{blockNumber:D4}_ENH_local.ply");
+                        File.Copy(georeferencedPly, repairedResult, overwrite: true);
+                        if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                            AddBlockSurfaceProducts(repairedResult, blockNumber);
+                        Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED",
+                            "Recovered E/N/H georeferencing from preserved COLMAP/OpenMVS artifacts; dense reconstruction was not rerun.");
+                        completed++;
+                        report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: COMPLETE; E/N/H repaired from existing dense PLY; OpenMVS not rerun; controls={repair.InlierCameraControls}/{repair.MatchedCameraControls}; RMS EN={repair.RmsResidual:F3}; RMS H={repair.RmsHeightResidual:F3}.");
+                        continue;
+                    }
+                    catch (Exception repairError)
+                    {
+                        try { if (File.Exists(repairPly)) File.Delete(repairPly); } catch { }
+                        Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
+                            "NEEDS_REVIEW", "Dense artifacts preserved; georeference-only repair failed: " + repairError.Message);
+                        failed++;
+                        report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing dense artifacts preserved; georeference-only repair failed. {repairError.Message}");
+                        continue;
+                    }
+                }
+
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "NEEDS_REVIEW", inspection.Reason);
                 failed++;
-                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing workspace will not be overwritten. {inspection.Reason}");
+                report.Add($"[{blockNumber}/{intake.Plan.Blocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing workspace preserved. No compatible COLMAP images.txt + OpenMVS scene_dense.ply pair was available for georeference-only repair. {inspection.Reason}");
                 continue;
             }
 
