@@ -15,7 +15,7 @@ public static class Hce600PooledResumeInspection
 {
     public sealed record Result(
         Hce600PooledManifestStore.Snapshot Manifest,
-        Hce600ResumeQueueStore.Hce600QueueState Queue,
+        Hce600QueueState Queue,
         int ColmapReady,
         int OpenMvsReady,
         int DenseReady,
@@ -36,7 +36,7 @@ public static class Hce600PooledResumeInspection
         progress?.Invoke("Читаю pooled-queue-state.v2.json (только чтение)…");
         var manifest = Hce600PooledManifestStore.Load(root);
         string blocksRoot = Path.Combine(root, "_PROCESS_QUEUE", "POOLED_BLOCKS");
-        var queue = new Hce600ResumeQueueStore.Hce600QueueState();
+        var queue = new Hce600QueueState();
         int colmapReady = 0, openMvsReady = 0, denseReady = 0, georefReady = 0;
 
         foreach (var block in manifest.Blocks)
@@ -77,7 +77,7 @@ public static class Hce600PooledResumeInspection
                 : "[ОЖИДАЕТ] " + detail;
 
             manifest.States.TryGetValue(block.Key, out var savedState);
-            var item = new Hce600ResumeQueueStore.Hce600QueueBlockState
+            var item = new Hce600QueueBlockState
             {
                 Key = block.Key,
                 TaskName = "POOLED",
