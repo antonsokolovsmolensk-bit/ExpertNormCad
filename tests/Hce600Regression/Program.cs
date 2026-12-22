@@ -782,9 +782,9 @@ static void TestPlyPointCloudReader(string root)
             break;
         }
     }
-    Require(dataOffset >= 0 && transformedBytes[dataOffset + 24] == 2 &&
-            BitConverter.ToInt32(transformedBytes, dataOffset + 25) == 101 &&
-            BitConverter.ToInt32(transformedBytes, dataOffset + 29) == 202,
+    Require(dataOffset >= 0 && transformedBytes[dataOffset + 8] == 2 &&
+            BitConverter.ToInt32(transformedBytes, dataOffset + 9) == 101 &&
+            BitConverter.ToInt32(transformedBytes, dataOffset + 13) == 202,
         "PLY georeference writer must preserve binary list count and visibility payload byte-for-byte.");
 
     string asciiTransformedPath = Path.Combine(root, "viewer-ascii-list-transformed.ply");
