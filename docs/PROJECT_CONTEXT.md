@@ -8950,3 +8950,10 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 
 - Run `51101734733` снова остановился на этапе OpenMVS runtime gate до сборки. Логи показывают, что PowerShell pipeline `& exe -h 2>&1` получил пустой stdout/stderr; это не подтверждает ни наличие, ни отсутствие параметра.
 - Smoke gate переведён на прямое перенаправление stdout/stderr в файлы через `Start-Process -RedirectStandardOutput/-RedirectStandardError`, с повтором для `--help`. Следующий Windows CI должен дать реальный текст справки и подтвердить CLI контракт.
+
+
+### Уточнение обратной совместимости OpenMVS — 23.12.2026
+
+- В исходном pipeline `--resolution-level` не передавался; для закреплённого OpenMVS 2.4.0 его штатное значение — Level 1. Поэтому default в `AppSettingsModel`, UI и argument builder исправлен на **Level 1**, чтобы не менять существующее поведение/качество проектов. Level 0 — явный выбор полного разрешения.
+- Это важно для ноутбука с 16 ГБ RAM: Level 0 увеличивает нагрузку и не должен включаться автоматически.
+- CI не смог получить текст `DensifyPointCloud --help` (Windows binary не выдал содержимое в redirected stdout/stderr), поэтому help-based runtime gate удалён. Наличие CLI option подтверждается документацией и issue tracker OpenMVS; приложение regression-тестирует аргументный контракт. Полноценный smoke на реальной сцене всё ещё необходим.
