@@ -45,6 +45,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private TrafficOnnxModelSession? _modelSession;
     private TrafficYoloXOnnxAdapter? _adapter;
     private TrafficGate? _gate;
+    private readonly List<TrafficGateDefinition> _gates = new();
+    private TrafficGateDefinition? _activeGate;
+    private IReadOnlyList<TrafficGateMovement> _movements = Array.Empty<TrafficGateMovement>();
     private bool _drawGate;
     private System.Windows.Point? _gateFirst;
     private CancellationTokenSource? _cancellation;
@@ -62,6 +65,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (string.IsNullOrWhiteSpace(objectId))
             throw new ArgumentException("Для анализа трафика требуется стабильный ObjectId объекта.", nameof(objectId));
         _objectId = objectId;
+        LstGates.ItemsSource = _gates;
         if (GridTrafficCrossings.Columns[2] is DataGridComboBoxColumn categoryColumn)
             categoryColumn.ItemsSource = Enum.GetNames<TrafficVehicleCategory>();
         string db = TrafficObjectDataRootResolver.InitializeTrafficDatabase(objectId);
@@ -231,6 +235,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             ShowFrame(frame);
             _gate = null;
             _gateFirst = null;
+            foreach (var gateDefinition in _gates) gateDefinition.Gate = null;
+            RefreshGateList();
             RedrawGate();
             TxtVideoInfo.Text = $"{Path.GetFileName(_videoPath)} · {_videoWidth}×{_videoHeight} · {_videoFps:0.###} FPS · {TimeSpan.FromSeconds(_videoDuration):hh\\:mm\\:ss}";
             TxtTrafficStatus.Text = "Видео загружено. Нажмите «Рисовать створ» и задайте две точки на линии подсчёта.";
@@ -260,6 +266,44 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         PreviewImage.Source = bitmap;
     }
 
+    private void AddGate_Click(object sender, RoutedEventArgs e)
+    {
+        string name = TxtGateName.Text.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            MessageBox.Show(this, "Введите название подхода, например «Луч 1».", "Добавление створа",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (_gates.Any(g => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            MessageBox.Show(this, "Подход с таким названием уже существует.", "Добавление створа",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        string entryDirection = (CmbGateEntryDirection.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "FORWARD";
+        var definition = new TrafficGateDefinition("GATE_" + (_gates.Count + 1).ToString("D2", CultureInfo.InvariantCulture),
+            name, entryDirection);
+        _gates.Add(definition);
+        _activeGate = definition;
+        RefreshGateList();
+        LstGates.SelectedItem = definition;
+        _gate = null;
+        TxtGateName.Text = "Луч " + (_gates.Count + 1).ToString(CultureInfo.InvariantCulture);
+        TxtTrafficStatus.Text = $"Добавлен подход «{name}». Нажмите «Рисовать выбранный створ» и задайте линию двумя щелчками.";
+    }
+
+    private void GateSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _activeGate = LstGates.SelectedItem as TrafficGateDefinition;
+        _gate = _activeGate?.Gate;
+        _drawGate = false;
+        _gateFirst = null;
+        RedrawGate();
+    }
+
+    private void RefreshGateList() => LstGates.Items.Refresh();
+
     private void DrawGate_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_videoPath))
@@ -267,9 +311,15 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             MessageBox.Show(this, "Сначала выберите видео.", "Створ", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        if (_activeGate == null)
+        {
+            MessageBox.Show(this, "Сначала нажмите «+ Добавить створ» и выберите подход.", "Створ",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         _drawGate = true;
         _gateFirst = null;
-        TxtTrafficStatus.Text = "Щёлкните две точки створа на кадре. Направление FORWARD — от первой точки ко второй.";
+        TxtTrafficStatus.Text = $"Подход «{_activeGate.Name}»: щёлкните две точки линии. { _activeGate.EntryDirection } означает въезд на перекрёсток.";
     }
 
     private void ClearGate_Click(object sender, RoutedEventArgs e)
@@ -277,8 +327,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _drawGate = false;
         _gateFirst = null;
         _gate = null;
+        if (_activeGate != null) _activeGate.Gate = null;
+        RefreshGateList();
         RedrawGate();
-        TxtTrafficStatus.Text = "Створ очищен.";
+        TxtTrafficStatus.Text = "Линия выбранного створа очищена.";
     }
 
     private void PreviewOverlay_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -297,9 +349,11 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             _drawGate = false;
             _gateFirst = null;
             if (!_gate.Value.IsValid) _gate = null;
+            if (_activeGate != null) _activeGate.Gate = _gate;
+            RefreshGateList();
             RedrawGate();
             TxtTrafficStatus.Text = _gate.HasValue
-                ? $"Створ задан: A→B ({_gate.Value.X1:0.0},{_gate.Value.Y1:0.0}) → ({_gate.Value.X2:0.0},{_gate.Value.Y2:0.0})."
+                ? $"Створ «{_activeGate?.Name}» задан: A→B ({_gate.Value.X1:0.0},{_gate.Value.Y1:0.0}) → ({_gate.Value.X2:0.0},{_gate.Value.Y2:0.0})."
                 : "Створ некорректен; задайте две различные точки.";
         }
         RedrawGate();
@@ -330,7 +384,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private void RedrawGate()
     {
         PreviewOverlay.Children.Clear();
-        if (_gate is not { } gate) return;
+        if (_activeGate?.Gate is not { } gate) return;
         var a = MapVideoToOverlay(gate.X1, gate.Y1);
         var b = MapVideoToOverlay(gate.X2, gate.Y2);
         PreviewOverlay.Children.Add(new System.Windows.Shapes.Line
@@ -348,14 +402,16 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private async void RunAnalysis_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_videoPath) || _modelSession == null || _adapter == null || _gate == null)
+        if (string.IsNullOrWhiteSpace(_videoPath) || _modelSession == null || _adapter == null ||
+            !_gates.Any(g => g.Gate.HasValue))
         {
-            MessageBox.Show(this, "Требуются видео, проверенная YOLOX-S модель и заданный створ.", "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "Требуются видео, проверенная YOLOX-S модель и хотя бы один нарисованный створ.", "Анализ трафика", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         BtnRunAnalysis.IsEnabled = false;
         _crossings.Clear();
         _tracks.Clear();
+        _movements = Array.Empty<TrafficGateMovement>();
         GridTrafficIntervals.ItemsSource = null;
         GridTrafficCrossings.ItemsSource = null;
         _analysisId = null;
@@ -400,9 +456,11 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 frame.TimestampSeconds, frame.TimestampSeconds, item.Confidence);
                         summary.LastSeen = frame.TimestampSeconds;
                         summary.Confidence = Math.Max(summary.Confidence, item.Confidence);
-                        var crossing = gateDetector.Observe("GATE_01", _gate.Value, item, frame.TimestampSeconds);
-                        if (crossing != null)
+                        foreach (var gateDefinition in _gates.Where(g => g.Gate.HasValue))
                         {
+                            var crossing = gateDetector.Observe(gateDefinition.GateId, gateDefinition.Gate!.Value,
+                                item, frame.TimestampSeconds);
+                            if (crossing == null) continue;
                             var category = TrafficVehicleClassifier.MapCategory(crossing.VehicleLabel);
                             TrafficAxleEvidence evidence;
                             if (crossing.VehicleLabel is "truck" or "bus")
@@ -452,9 +510,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             _videoDuration = duration;
             var intervals = BuildIntervals(duration);
             GridTrafficIntervals.ItemsSource = intervals;
+            _movements = BuildGateMovements();
             string dbPath = SaveAnalysisToDatabase(duration);
             GridTrafficCrossings.ItemsSource = _crossings;
-            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; TrackId { _tracks.Count:N0}; пересечений {_crossings.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
+            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; уникальных ТС перекрёстка {_tracks.Count:N0}; пересечений створов {_crossings.Count:N0}; пар «въезд→выезд» {_movements.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
         {
@@ -522,6 +581,15 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         return parsed;
     }
 
+    private IReadOnlyList<TrafficGateMovement> BuildGateMovements()
+    {
+        var gateDefinitions = _gates.Where(g => g.Gate.HasValue)
+            .Select(g => new TrafficGateMovementGate(g.GateId, g.Name, g.EntryDirection));
+        var passages = _crossings.Select(x => new TrafficGatePassage(
+            x.TrackId, x.GateId, x.Direction, x.TimestampSeconds, x.Category));
+        return TrafficGateMovementBuilder.Build(passages, gateDefinitions);
+    }
+
     private List<TrafficIntervalRow> BuildIntervals(double duration)
     {
         const int intervalSeconds = 900;
@@ -567,7 +635,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             videoHash = Convert.ToHexString(SHA256.HashData(stream));
         string configuration = JsonSerializer.Serialize(new
         {
-            gate = _gate,
+            gates = _gates.Select(g => new { g.GateId, g.Name, g.EntryDirection, g.Gate }).ToArray(),
             intervalSeconds = 900,
             equivalentFactorProfile = "project-configured vehicle coefficients; see TrafficReportingRules",
             modelSha256 = ModelSha256,
@@ -787,6 +855,44 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     TrafficExportFormatting.SetXlsxValue(events.Cell(i + 2, col + 1), values[col]);
             }
             events.Columns().AdjustToContents();
+
+            var movementsSheet = workbook.Worksheets.Add("Корреспонденции");
+            movementsSheet.Cell(1, 1).Value = "Уникальные ТС перекрёстка";
+            movementsSheet.Cell(1, 2).Value = _tracks.Count;
+            movementsSheet.Cell(2, 1).Value = "Сформировано пар въезд → выезд";
+            movementsSheet.Cell(2, 2).Value = _movements.Count;
+            string[] movementHeaders = { "TrackId", "Откуда (въезд)", "Куда (выезд)",
+                "Въезд, с", "Выезд, с", "Время на перекрёстке, с", "Категория ТС" };
+            for (int col = 0; col < movementHeaders.Length; col++)
+                movementsSheet.Cell(4, col + 1).Value = movementHeaders[col];
+            for (int i = 0; i < _movements.Count; i++)
+            {
+                var movement = _movements[i];
+                object[] values = { movement.TrackId, movement.FromName, movement.ToName,
+                    movement.EntrySeconds, movement.ExitSeconds, movement.TravelSeconds,
+                    TrafficReportingRules.GetCategoryDisplayName(Enum.TryParse<TrafficVehicleCategory>(
+                        movement.VehicleCategory, true, out var movementCategory) ? movementCategory : TrafficVehicleCategory.Other) };
+                for (int col = 0; col < values.Length; col++)
+                    TrafficExportFormatting.SetXlsxValue(movementsSheet.Cell(i + 5, col + 1), values[col]);
+            }
+
+            int matrixHeaderRow = _movements.Count + 7;
+            movementsSheet.Cell(matrixHeaderRow, 1).Value = "Матрица корреспонденций: откуда → куда (уникальные TrackId)";
+            movementsSheet.Range(matrixHeaderRow, 1, matrixHeaderRow, Math.Max(2, _gates.Count + 1)).Merge().Style.Font.Bold = true;
+            movementsSheet.Cell(matrixHeaderRow + 1, 1).Value = "Откуда / Куда";
+            for (int i = 0; i < _gates.Count; i++)
+                movementsSheet.Cell(matrixHeaderRow + 1, i + 2).Value = _gates[i].Name;
+            for (int row = 0; row < _gates.Count; row++)
+            {
+                movementsSheet.Cell(matrixHeaderRow + 2 + row, 1).Value = _gates[row].Name;
+                for (int col = 0; col < _gates.Count; col++)
+                {
+                    int count = _movements.Count(m => m.FromGateId == _gates[row].GateId &&
+                        m.ToGateId == _gates[col].GateId);
+                    movementsSheet.Cell(matrixHeaderRow + 2 + row, col + 2).Value = count;
+                }
+            }
+            movementsSheet.Columns().AdjustToContents();
             workbook.SaveAs(dialog.FileName);
             TxtTrafficStatus.Text = "XLSX экспортирован: " + dialog.FileName;
             await Task.CompletedTask;
@@ -807,6 +913,15 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _cancellation?.Cancel();
         _modelSession?.Dispose();
         base.OnClosed(e);
+    }
+
+    private sealed class TrafficGateDefinition(string gateId, string name, string entryDirection)
+    {
+        public string GateId { get; } = gateId;
+        public string Name { get; } = name;
+        public string EntryDirection { get; } = entryDirection;
+        public TrafficGate? Gate { get; set; }
+        public override string ToString() => $"{Name} · въезд {EntryDirection} · {(Gate.HasValue ? "линия задана" : "линия не задана")}";
     }
 
     private sealed class TrafficTrackSummary(string trackId, string label, double firstSeen, double lastSeen, double confidence)
