@@ -126,6 +126,20 @@ public sealed class Hce600PooledFrameNamespace
     /// This lets the existing georeference solver consume pooled controls without ever
     /// matching duplicate source basenames across ImageTask directories.
     /// </summary>
+    public Hce600GeoreferenceResult TryGeoreferenceBlock(
+        string colmapImagesTxt,
+        string stagingImageRoot,
+        IReadOnlyDictionary<string, LocalControl> localControls,
+        string densePlyPath,
+        string outputPlyPath,
+        string reportPath)
+    {
+        WriteLocalNeSidecar(stagingImageRoot, localControls);
+        return Hce600ColmapGeoreference.TryGeoreferenceBlock(
+            colmapImagesTxt, GetStagedImagePaths(stagingImageRoot), stagingImageRoot,
+            densePlyPath, outputPlyPath, reportPath);
+    }
+
     public int WriteLocalNeSidecar(
         string stagingImageRoot,
         IReadOnlyDictionary<string, LocalControl> localControls)
