@@ -48,3 +48,14 @@ The first release is intentionally conservative and uses an editable coordinate-
 - Georeferenced PLY XYZ is written as `double`/float64 in both the PLY header and binary payload. This is required for local МСК-25 coordinates around E≈400,000 / N≈4,700,000; float32 causes visible decimetre-scale bands. The 3D viewer performs centroid subtraction and rotation in double precision before creating float screen points.
 - Source HCE600 PLY, DXF points and raster georeferencing remain in local МСК-25, Зона 1. TIFF/TFW/TAB copy E/N unchanged; no WGS-84, EPSG reprojection, axis swap or vertical datum conversion. MapInfo TAB declares `CoordSys NonEarth Units "m"` and records four pixel-centre tie points.
 - Orthophoto output is isolated in `HCE600_Orthophoto_Exports`; `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, their queue states, manifests and Resume Guard are not rewritten.
+
+
+
+## Контрольная веха HCE600 и проверки CI (22.12.2026)
+
+- В HCE600 regression fixture для pooled bridge исправлены тестовые высоты: 0,0 и 3,1 м. Это соответствует правилу разделения при перепаде более 3 м; прежняя пара 2,9/3,1 м не должна была создавать отдельный ярус. Исправление относится к корректности теста, не к изменению производственного алгоритма.
+- CI #2812 (commit `3f766dc1e67d3eb6787499153cafb225815a2cf5`, run `51074450763`) завершился успешно: Windows build, raster preservation regression, HCE600 filter/georeference regression и Traffic identity/SQLite regression — success.
+- В той же вехе фирменная иконка назначается глобальным стилем WPF `Window` в `App.xaml`; `CameralProcessingWindow` имеет явный `Icon`. Основное окно и ApplicationIcon уже используют `Assets/ExpertNormCAD.ico`. CI подтверждает сборку XAML, но не заменяет ручную визуальную проверку всех диалогов на целевой машине.
+- Ортофотоплан остаётся отдельным read-only экспортом в локальной МСК-25, Зона 1; TIFF/TFW/TAB/JSON не изменяют исходный PLY, блоки, DSM/DTM или очереди. Он не должен интерпретироваться как bare-earth DTM.
+- Постоянный GitHub Release с полным ZIP ещё не подтверждён: CI #2812 завершился без Package/Release шагов. Для публикации workflow переведён с prerelease на stable Release в коммите `6004d22bcfa40c1e527dd778ac8fa68315957caa`; CI #2813 / run `51075247115` на момент записи выполнялся. Проверить наличие реального ZIP asset и SHA-256 после завершения.
+- Защищённые каталоги `HCE600_Stitch_Current` и `HCE600_Stitch_Pooled`, старый `queue-state.json` и рабочие данные большого объекта не использовать для тестов/публикации и не перезаписывать.
