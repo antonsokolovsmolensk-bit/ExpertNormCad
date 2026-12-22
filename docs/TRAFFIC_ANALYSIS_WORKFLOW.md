@@ -1,7 +1,7 @@
 # Traffic Analysis — архитектура и рабочий процесс
 
 Дата актуализации: 22.12.2026  
-Статус: foundation + потоковый CPU decode + YOLOX-S preprocessing/postprocessing adapter + conservative 7-category/axle review layer. Реальный ONNX model binary/inference, persistence CRUD, WPF UI и отчёты ещё не завершены.
+Статус: CPU decode + YOLOX-S COCO ONNX adapter/session, ByteTrack-style tracking, gate crossing, ручная 7-category/axle review, Traffic SQLite persistence и вкладка 7 UI. Модель скачивается по запросу и не включена в дистрибутив; real-world accuracy/FPS acceptance остаётся отдельным release gate.
 
 ## 1. Границы модуля
 
@@ -86,21 +86,17 @@ Core/TrafficYoloXOnnxAdapter.cs реализует BGR8 → BGR NCHW float prepr
 - TrafficObjectDataRootResolver на LocalApplicationData.
 - Microsoft.ML.OnnxRuntime 1.32.0 CPU package.
 - TrafficOnnxModelSession (CPU-only wrapper, tensor metadata/run API).
-- TrafficByteTrack (two-stage score association + global IoU assignment; Kalman completion pending).
+- TrafficByteTrack (two-stage score association + global IoU assignment + 8-state Kalman bbox prediction/update).
 - TrafficGateCrossingDetector (finite gate, hysteresis, direction, single count).
 - Synthetic regression coverage for decode, cancellation, object root, tensor layout, tracker ID and gate crossing.
 
 ## 8. Не реализовано / не подтверждено
 
-- Actual YOLOX-S ONNX model binary, its real SHA-256 and weight/data license clearance.
-- Actual ONNX Runtime CPU inference smoke test and real video accuracy/FPS acceptance.
-- Training-backed seven-category classifier and image-based axle detector; current conservative layer consumes classifier evidence but does not itself infer wheel/axle count.
-- Human review UI for NEEDS_REVIEW events.
-- Traffic SQLite repository/transactional CRUD and interval aggregation.
-- WPF tab 7 and interactive gate editor.
-- Object common-metrics publication.
-- CSV/XLSX/ПОС-АД exports.
-- Real-world road video benchmark and accuracy acceptance.
+- YOLOX-S ONNX binary is not bundled: it is downloaded on demand, then SHA-256 and tensor contract are checked. Automated CI does not depend on a locally cached model file.
+- Production benchmark on representative road footage, long occlusions, camera motion, variable frame rate, accuracy and sustained FPS/memory acceptance.
+- Training-backed seven-category classifier and image-based axle detector; uncertain cases are handled by the implemented manual `NEEDS_REVIEW` review UI.
+- Publication of confirmed traffic aggregates into shared object metrics.
+- Formal real-world road video benchmark and accuracy acceptance.
 
 
 ## 9. Kalman tracking update (22.12.2026)

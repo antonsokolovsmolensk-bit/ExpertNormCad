@@ -270,7 +270,7 @@ public partial class PlyPointCloudViewerWindow : Window
         double spanZ = Math.Max(1e-9, _cloud.MaxZ - _cloud.MinZ);
         double span = Math.Max(spanX, Math.Max(spanY, spanZ));
         double scale = Math.Min(width, height) * 0.82 / span * _zoom;
-        // Subtract the large local-coordinate centroid in double precision before projecting to float screen points.\n        double cx = (_cloud.MinX + _cloud.MaxX) * 0.5;
+        // Subtract the large local-coordinate centroid in double precision before projecting to float screen points.
         double cy = (_cloud.MinY + _cloud.MaxY) * 0.5;
         double cz = (_cloud.MinZ + _cloud.MaxZ) * 0.5;
         double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;

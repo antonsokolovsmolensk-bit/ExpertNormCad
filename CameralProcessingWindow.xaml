@@ -342,7 +342,7 @@
                             <WrapPanel>
                                 <Button Content="🚦 Открыть анализ трафика" Click="BtnOpenTrafficAnalysis_Click"
                                         Background="#047857" Foreground="White" FontWeight="Bold"
-                                        Padding="12,6" Margin="0,0,8,0" ToolTip="Выполнить действие «🚦 Открыть анализ трафика» в камеральном модуле."/>
+                                        Padding="12,6" Margin="0,0,8,0" ToolTip="Открыть модуль анализа; для Legacy-проекта без ObjectId предложит создать карточку объекта, назначить ID и сохранить проект."/>
                                 <TextBlock Text="Видео · YOLOX-S ONNX · TrackId · створ · авт./ч · прив. ед./ч · CSV/XLSX/ПОС-АД"
                                            Foreground="#CBD5E1" VerticalAlignment="Center"/>
                             </WrapPanel>
