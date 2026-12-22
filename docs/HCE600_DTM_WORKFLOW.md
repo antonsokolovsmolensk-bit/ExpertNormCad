@@ -8,7 +8,7 @@ The operator must confirm that the point table and PLY use the same horizontal C
 
 ## Processing stages
 
-1. **SOR** — stream all PLY vertices through the shared list-aware PLY reader, aggregate them into configurable 3D voxels, calculate local K-neighbour mean distances and reject voxel representatives above global mean + sigma multiplier. This is a voxel-centroid statistical outlier approximation, not point-level KNN SOR; parameters and counts are recorded.
+1. **SOR** — stream all PLY vertices through the shared list-aware PLY reader, aggregate them into configurable 3D voxels, calculate local K-neighbour mean distances and reject voxel representatives above global mean + sigma multiplier in a bounded 3×3×3 voxel neighbourhood (maximum 2 million voxel cells). This is a voxel-centroid statistical outlier approximation, not point-level KNN SOR; parameters and counts are recorded.
 2. **Ground anchors** — append only explicit Ground points that pass HRMS < 8 cm and VRMS < 10 cm to the temporary processing cloud. Their source E/N/H is unchanged.
 3. **PMF** — use the existing progressive morphological opening candidate and distance-limited surface estimate. This remains a classification candidate; roofs, vegetation, steep slopes and occlusions require review.
 4. **Exclusion polygons** — enter one or more named polygons as E;N coordinate pairs in metres. Separate polygons with a blank line; lines beginning with # name the next polygon. Cell centres inside any polygon become NoData. Check points in exclusion polygons are not scored.
