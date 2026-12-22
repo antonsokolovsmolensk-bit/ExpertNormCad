@@ -1952,7 +1952,8 @@ static void TestHce600DtmWorkflow(string root)
     string metadata = File.ReadAllText(result.MetadataPath);
     Require(metadata.Contains("Check points are never used") &&
             metadata.Contains("no second pole-height correction") &&
-            metadata.Contains("voxelized SOR approximation"),
+            metadata.Contains("voxelized SOR approximation") &&
+            metadata.Contains("C5") && metadata.Contains("USED_FOR_INDEPENDENT_VALIDATION"),
         "DTM report must disclose independent-check separation, pole-height policy and SOR approximation.");
     bool rejectedUnconfirmed = false;
     try
