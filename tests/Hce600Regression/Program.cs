@@ -773,6 +773,36 @@ static void TestPlyPointCloudReader(string root)
             transformedRows.Any(row => row.Contains("2 4 9 11 22 33 255 0 0 2 0.25 0.75", StringComparison.Ordinal)),
         "ASCII PLY georeference rewrite must transform XYZ and preserve list payloads.");
 
+    // Large local MSK E/N values must not be quantized back to float32 on export.
+    string largeCoordinateInput = Path.Combine(root, "large-coordinate-float-input.ply");
+    string largeCoordinateOutput = Path.Combine(root, "large-coordinate-float64-output.ply");
+    string largeHeader = "ply\\nformat binary_little_endian 1.0\\nelement vertex 1\\n" +
+        "property float x\\nproperty float y\\nproperty float z\\nend_header\\n";
+    using (var stream = File.Create(largeCoordinateInput))
+    using (var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: false))
+    {
+        writer.Write(Encoding.ASCII.GetBytes(largeHeader));
+        writer.Write(1.25f); writer.Write(2.5f); writer.Write(3.75f);
+    }
+    const double largeE = 400000.123456789;
+    const double largeN = 4700000.987654321;
+    const double largeH = 125.123456789;
+    Hce600ColmapGeoreference.TransformPlyCoordinates(
+        largeCoordinateInput, largeCoordinateOutput,
+        _ => (largeE, largeN, largeH), normal => normal);
+    string largeOutputText = File.ReadAllText(largeCoordinateOutput, Encoding.ASCII);
+    Require(largeOutputText.Contains("property double x") &&
+            largeOutputText.Contains("property double y") &&
+            largeOutputText.Contains("property double z"),
+        "Georeferenced PLY must promote all XYZ properties to float64.");
+    var largeVertices = new List<PlyPointCloudReader.Vertex>();
+    PlyPointCloudReader.ReadVertices(largeCoordinateOutput, largeVertices.Add);
+    Require(largeVertices.Count == 1 &&
+            Math.Abs(largeVertices[0].X - largeE) < 1e-8 &&
+            Math.Abs(largeVertices[0].Y - largeN) < 1e-8 &&
+            Math.Abs(largeVertices[0].Z - largeH) < 1e-8,
+        "Large MSK E/N/H coordinates must retain sub-micrometre double precision in binary PLY.");
+
     string truncatedPath = Path.Combine(root, "viewer-truncated.ply");
     File.WriteAllBytes(truncatedPath, System.Text.Encoding.ASCII.GetBytes(
         "ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n"));
