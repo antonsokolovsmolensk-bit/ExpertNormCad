@@ -28,7 +28,8 @@ public static partial class Hce600BlockStitchEngine
         Func<bool>? stopAfterCurrentBlock = null,
         bool resumeOnly = false,
         Hce600PooledBlockPlanner.Options? pooledOptions = null,
-        int denseResolutionLevel = 0)
+        int denseResolutionLevel = 0,
+        IReadOnlyCollection<string>? selectedBlockKeys = null)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -160,10 +161,24 @@ public static partial class Hce600BlockStitchEngine
                 if (File.Exists(estimate)) dtmEstimateRasters.Add(estimate);
             }
         }
+        var selectedKeys = selectedBlockKeys is null
+            ? null
+            : new HashSet<string>(selectedBlockKeys.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.Ordinal);
+        if (selectedKeys is not null && selectedKeys.Count == 0)
+            throw new InvalidOperationException("No pooled block keys were selected.");
+        if (selectedKeys is not null)
+        {
+            var known = intake.Plan.Blocks.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+            string[] unknown = selectedKeys.Where(x => !known.Contains(x)).ToArray();
+            if (unknown.Length > 0)
+                throw new InvalidDataException("Selected pooled blocks are not present in the current validated plan: " + string.Join(", ", unknown));
+        }
         foreach (var blockPlan in intake.Plan.Blocks)
         {
             token.ThrowIfCancellationRequested();
             blockNumber++;
+            if (selectedKeys is not null && !selectedKeys.Contains(blockPlan.Key))
+                continue;
             string[] keys = blockPlan.Primary.Concat(blockPlan.Context)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (keys.Length < 6)
@@ -489,7 +504,9 @@ public static partial class Hce600BlockStitchEngine
         }
 
         report.Add("");
-        report.Add($"Pooled blocks: completed={completed}; skipped={skipped}; failed/needs-review={failed}; planned={intake.Plan.Blocks.Count}.");
+        report.Add(selectedKeys is null
+            ? $"Pooled blocks: completed={completed}; skipped={skipped}; failed/needs-review={failed}; planned={intake.Plan.Blocks.Count}."
+            : $"Pooled selected-block run: selected={selectedKeys.Count}; completed={completed}; skipped={skipped}; failed/needs-review={failed}; total planned={intake.Plan.Blocks.Count}.");
         report.Add("Legacy queue-state.json was not created or modified by pooled execution.");
         string reportPath = Path.Combine(outputRoot, "HCE600_POOLED_BLOCK_STITCH_REPORT.txt");
         await File.WriteAllLinesAsync(reportPath, report, token);
