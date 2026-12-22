@@ -8629,4 +8629,4 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - `Hce600PooledManifestStore` now validates manifest schema, exactly-once primary ownership, block/state keys, and supports atomic per-block status updates with deterministic block fingerprints.
 - Regressions cover compatible vs incompatible camera calibration, strict intake, legacy queue protection, and atomic pooled resume-state updates.
 - The production `Hce600BlockStitchEngine.RunAsync` still remains on per-ImageTask execution. The pooled intake/namespace/manifest services are foundations; pooled COLMAP/OpenMVS execution and end-to-end resume wiring are not yet enabled.
-
+- Latest source integration commit: `50b3a9c88d5cc170fd4be9c9a49196fbb7654ce4`; the expanded intake/calibration/manifest tests are pending the next full Windows CI result.
