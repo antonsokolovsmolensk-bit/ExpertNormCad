@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - integration/full-control-build-2026-12
+      - pooled/namespaced-georeference
   workflow_dispatch:
 
 permissions:
