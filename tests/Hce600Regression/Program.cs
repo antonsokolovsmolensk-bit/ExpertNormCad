@@ -1940,7 +1940,7 @@ static void TestHce600DtmWorkflow(string root)
         new Hce600DtmWorkflowEngine.Options(CellSize: 0.1, SorVoxelSize: 0.2,
             SorNeighbors: 8, SorStandardDeviationMultiplier: 1.0, MinimumIndependentCheckPoints: 5));
     Require(result.Success && File.Exists(output) && File.Exists(result.MetadataPath) &&
-            File.Exists(output + ".qa.json"),
+            File.Exists(output + ".qa.json") && File.Exists(output + ".raster-structural.qa.json"),
         "HCE600 SOR/PMF DTM workflow must create separate raster and QA products.");
     Require(result.SorVoxels > 100 && result.SorRetainedVoxels > 100 &&
             result.GroundAnchors == 4 && result.ExcludedCells > 0,
