@@ -8152,3 +8152,6 @@ CI/package request [package] — HCE600 ground/check point PLY overlay, explicit
 
 
 CI/package request [package] — HCE600 SOR voxel filtering, PMF ground classification, editable coordinate-text exclusion polygons, separate DTM outputs, independent Check-point VRMS validation and synthetic regression.
+
+
+CI/package request [package] — final HCE600 DTM workflow after UI safety review: blank exclusion editor by default, arbitrary output filename handling, transactional cleanup on failed DTM build, synthetic SOR/PMF/polygon/independent-VRMS regression.
