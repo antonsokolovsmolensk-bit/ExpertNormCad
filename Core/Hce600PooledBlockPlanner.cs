@@ -32,55 +32,100 @@ public static class Hce600PooledBlockPlanner
     public static Plan Build(IEnumerable<Frame> source,Options? options=null)
     {
         var o=options??new Options();
-        if(o.TargetBlockSize<450||o.TargetBlockSize>500||o.OverlapFraction<.20||o.OverlapFraction>.30||o.HeightLayerMeters<=0||o.SpatialCellMeters<=0||o.YawSectorDegrees<=0||o.YawSectorDegrees>180||o.BridgeRadiusMeters<=0||o.BridgeYawToleranceDegrees<0) throw new ArgumentOutOfRangeException(nameof(options));
+        const double defaultLevelOverlapRadius = 8.0;
+        double levelRadius = defaultLevelOverlapRadius;
+        if(o.TargetBlockSize<450||o.TargetBlockSize>500||o.OverlapFraction<.20||o.OverlapFraction>.30||
+           o.HeightLayerMeters<=0||o.SpatialCellMeters<=0||o.YawSectorDegrees<=0||o.YawSectorDegrees>180||
+           o.BridgeRadiusMeters<=0||o.BridgeYawToleranceDegrees<0)
+            throw new ArgumentOutOfRangeException(nameof(options));
         var all=(source??throw new ArgumentNullException(nameof(source))).Select(f=>(F:f,K:FrameKey(f))).ToList();
         if(all.Count==0) throw new InvalidDataException("Pooled frame pool is empty.");
-        if(all.Select(x=>x.K).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=all.Count) throw new InvalidDataException("Duplicate namespaced frame key.");
+        if(all.Select(x=>x.K).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=all.Count)
+            throw new InvalidDataException("Duplicate namespaced frame key.");
         if(all.Any(x=>!File.Exists(x.F.FullPath))) throw new FileNotFoundException("Pooled frame is missing.");
-        var blocks=new List<Block>(); var owners=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase); var warnings=new List<string>();
-        var contexts=all.GroupBy(x=>(x.F.BaseId??"").Trim()+"|"+(x.F.CoordinateShiftId??"").Trim()+"|CAL:"+((x.F.CalibrationFingerprint??"").Trim())).OrderBy(x=>x.Key,StringComparer.Ordinal);
+
+        var blocks=new List<Block>();
+        var owners=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        var warnings=new List<string>();
+        var contexts=all.GroupBy(x=>(x.F.BaseId??"").Trim()+"|"+(x.F.CoordinateShiftId??"").Trim()+"|CAL:"+((x.F.CalibrationFingerprint??"").Trim()))
+            .OrderBy(x=>x.Key,StringComparer.Ordinal);
+
         foreach(var cg in contexts)
         {
-            var located=cg.Where(x=>Valid(x.F)).ToList();
-            int missing=cg.Count()-located.Count;
-            if(missing>0) throw new InvalidDataException($"Context {cg.Key}: {missing} frames lack finite E/N/H/Yaw; pooled planning aborted to avoid silently dropping source frames.");
-            var partitions=located.GroupBy(x=>(L:(int)Math.Floor(x.F.H!.Value/o.HeightLayerMeters),Y:(int)Math.Floor(Norm(x.F.Yaw!.Value)/o.YawSectorDegrees),E:(int)Math.Floor(x.F.E!.Value/o.SpatialCellMeters),N:(int)Math.Floor(x.F.N!.Value/o.SpatialCellMeters)))
-                .OrderBy(g=>g.Key.L).ThenBy(g=>g.Key.Y).ThenBy(g=>g.Key.E).ThenBy(g=>g.Key.N).ToList();
-            foreach(var pg in partitions)
+            var trajectory=cg.ToList(); // Intake order is the ImageTask frame sequence; do not sort by Yaw/E/N.
+            int missing=trajectory.Count(x=>!Valid(x.F));
+            if(missing>0)
+                throw new InvalidDataException($"Context {cg.Key}: {missing} frames lack finite E/N/H/Yaw; pooled planning aborted.");
+
+            // Split a trajectory only when a new frame overlaps an earlier E/N position
+            // and belongs to a different height level. Smooth yaw turns and stair-step descents
+            // remain in the same sequential trajectory segment.
+            var segments=new List<List<(Frame F,string K)>>();
+            var segment=new List<(Frame F,string K)>();
+            var spatial=new Dictionary<(int E,int N),List<Frame>>();
+            void StartNewSegment()
             {
-                var ordered=pg.OrderBy(x=>x.F.E).ThenBy(x=>x.F.N).ThenBy(x=>x.K,StringComparer.Ordinal).ToList();
-                int overlap=(int)Math.Round(o.TargetBlockSize*o.OverlapFraction);
-                int step=o.TargetBlockSize-overlap;
-                if(ordered.Count<=o.TargetBlockSize)
+                if(segment.Count>0) segments.Add(segment);
+                segment=new List<(Frame F,string K)>();
+                spatial.Clear();
+            }
+            foreach(var item in trajectory)
+            {
+                Frame f=item.F;
+                int ce=(int)Math.Floor(f.E!.Value/levelRadius);
+                int cn=(int)Math.Floor(f.N!.Value/levelRadius);
+                bool overlappingOtherLevel=false;
+                for(int de=-1;de<=1&&!overlappingOtherLevel;de++)
+                for(int dn=-1;dn<=1&&!overlappingOtherLevel;dn++)
                 {
-                    string singleKey=$"POOL/{Hash(cg.Key)}/L{pg.Key.L}/Y{pg.Key.Y}/E{pg.Key.E}/N{pg.Key.N}/block_0001";
-                    var only=ordered.Select(x=>x.K).ToArray();
-                    blocks.Add(new Block(singleKey,cg.Key,pg.Key.L,pg.Key.Y,pg.Key.E,pg.Key.N,only,Array.Empty<string>(),false));
-                    foreach(var x in ordered) if(!owners.TryAdd(x.K,singleKey)) throw new InvalidDataException("Frame has multiple primary owners: "+x.K);
-                    continue;
+                    if(!spatial.TryGetValue((ce+de,cn+dn),out var candidates)) continue;
+                    overlappingOtherLevel=candidates.Any(p=>
+                        Math.Abs(p.H!.Value-f.H!.Value)>o.HeightLayerMeters &&
+                        Dist(p,f)<=levelRadius);
                 }
-                for(int windowStart=0,blockIndex=0;windowStart<ordered.Count;windowStart+=step,blockIndex++)
+                if(overlappingOtherLevel) StartNewSegment();
+                segment.Add(item);
+                var cell=(ce,cn);
+                if(!spatial.TryGetValue(cell,out var bucket)) spatial[cell]=bucket=new List<Frame>();
+                bucket.Add(f);
+            }
+            if(segment.Count>0) segments.Add(segment);
+
+            int overlap=(int)Math.Round(o.TargetBlockSize*o.OverlapFraction);
+            int primaryStep=o.TargetBlockSize-overlap;
+            for(int segmentIndex=0;segmentIndex<segments.Count;segmentIndex++)
+            {
+                var ordered=segments[segmentIndex];
+                int cellE=(int)Math.Floor(ordered.Average(x=>x.F.E!.Value)/o.SpatialCellMeters);
+                int cellN=(int)Math.Floor(ordered.Average(x=>x.F.N!.Value)/o.SpatialCellMeters);
+                int blockIndex=0;
+                for(int primaryStart=0;primaryStart<ordered.Count;primaryStart+=primaryStep,blockIndex++)
                 {
-                    int windowCount=Math.Min(o.TargetBlockSize,ordered.Count-windowStart);
-                    int primaryStart=blockIndex==0?windowStart:windowStart+Math.Min(overlap,windowCount);
-                    int primaryEnd=windowStart+windowCount;
-                    var context=blockIndex==0
-                        ? Array.Empty<string>()
-                        : ordered.Skip(windowStart).Take(Math.Min(overlap,windowCount)).Select(x=>x.K).ToArray();
-                    var primary=ordered.Skip(primaryStart).Take(Math.Max(0,primaryEnd-primaryStart)).ToList();
-                    string key=$"POOL/{Hash(cg.Key)}/L{pg.Key.L}/Y{pg.Key.Y}/E{pg.Key.E}/N{pg.Key.N}/block_{blockIndex+1:D4}";
+                    int primaryCount=blockIndex==0
+                        ? Math.Min(o.TargetBlockSize,ordered.Count)
+                        : Math.Min(primaryStep,ordered.Count-primaryStart);
+                    int contextCount=blockIndex==0?0:Math.Min(overlap,primaryStart);
+                    var primary=ordered.Skip(primaryStart).Take(primaryCount).ToList();
+                    var context=blockIndex==0?Array.Empty<string>()
+                        : ordered.Skip(primaryStart-contextCount).Take(contextCount).Select(x=>x.K).ToArray();
+                    string key=$"POOL/{Hash(cg.Key)}/S{segmentIndex:D4}/block_{blockIndex+1:D4}";
                     if(primary.Count+context.Length>o.TargetBlockSize)
                         throw new InvalidDataException("Pooled block including context exceeds configured hard limit.");
-                    blocks.Add(new Block(key,cg.Key,pg.Key.L,pg.Key.Y,pg.Key.E,pg.Key.N,primary.Select(x=>x.K).ToArray(),context,false));
-                    foreach(var x in primary) if(!owners.TryAdd(x.K,key)) throw new InvalidDataException("Frame has multiple primary owners: "+x.K);
-                    if(windowStart+windowCount>=ordered.Count) break;
+                    blocks.Add(new Block(key,cg.Key,segmentIndex,-1,cellE,cellN,
+                        primary.Select(x=>x.K).ToArray(),context,false));
+                    foreach(var x in primary)
+                        if(!owners.TryAdd(x.K,key)) throw new InvalidDataException("Frame has multiple primary owners: "+x.K);
+                    if(primaryStart+primaryCount>=ordered.Count) break;
                 }
             }
         }
-        // Bridge blocks connect adjacent height layers; they carry context only and never reassign ownership.
+
+        // Bridge blocks connect only genuinely overlapping, vertically separated trajectory
+        // segments. They are context-only and never contribute duplicate DSM/DTM ownership.
         var normal=blocks.ToArray();
         foreach(var lower in normal)
-        foreach(var upper in normal.Where(x=>x.CoordinateContext==lower.CoordinateContext&&x.HeightLayer==lower.HeightLayer+1&&x.CellE==lower.CellE&&x.CellN==lower.CellN))
+        foreach(var upper in normal.Where(x=>x.CoordinateContext==lower.CoordinateContext&&
+            x.HeightLayer==lower.HeightLayer+1&&!x.IsBridge))
         {
             var lf=all.Where(x=>lower.Primary.Contains(x.K,StringComparer.OrdinalIgnoreCase)).ToList();
             var uf=all.Where(x=>upper.Primary.Contains(x.K,StringComparer.OrdinalIgnoreCase)).ToList();
@@ -88,12 +133,17 @@ public static class Hce600PooledBlockPlanner
             foreach(var a in lf)
             {
                 var nearest=uf.Select(b=>new { Item=b, Distance=Dist(a.F,b.F), Yaw=YawDiff(a.F.Yaw!.Value,b.F.Yaw!.Value) })
-                    .Where(x=>x.Distance<=o.BridgeRadiusMeters&&x.Yaw<=o.BridgeYawToleranceDegrees).OrderBy(x=>x.Distance).FirstOrDefault();
+                    .Where(x=>x.Distance<=o.BridgeRadiusMeters&&x.Yaw<=o.BridgeYawToleranceDegrees)
+                    .OrderBy(x=>x.Distance).FirstOrDefault();
                 if(nearest is not null){bridge.Add(a.K);bridge.Add(nearest.Item.K);}
             }
-            if(bridge.Count>0) blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{Hash(lower.Key + "|" + upper.Key)}",lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,Array.Empty<string>(),bridge.ToArray(),true));
+            if(bridge.Count>0)
+                blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{Hash(lower.Key+"|"+upper.Key)}",
+                    lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,
+                    Array.Empty<string>(),bridge.ToArray(),true));
         }
-        if(owners.Count!=all.Count) throw new InvalidDataException($"Primary ownership incomplete: {all.Count-owners.Count} source frames have no owner.");
+        if(owners.Count!=all.Count)
+            throw new InvalidDataException($"Primary ownership incomplete: {all.Count-owners.Count} source frames have no owner.");
         return new Plan(blocks,owners,warnings);
     }
     public static bool ContributesSurfaceProducts(Block block) => block is not null && !block.IsBridge && block.Primary.Count > 0;
