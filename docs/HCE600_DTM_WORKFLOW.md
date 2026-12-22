@@ -112,3 +112,38 @@ When a pooled block workspace already contains `sparse_txt/images.txt` and `open
 - Existing pooled georeference tests cover repeated source basenames across tasks and collision-free staged names.
 - Windows CI must pass before this change is accepted. A real-object rerun or georeference-only recovery test on a copied workspace remains required for field acceptance.
 - Do not modify or replan `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, legacy `queue-state.json`, or existing manifests as part of this code change. Existing artifacts are read/reused only by the explicit pooled recovery path.
+
+
+## Pooled diagnostics, stage inventory and selected-block recovery (23.12.2026)
+
+### Diagnostic package findings
+
+The private package `ExpertNormCAD-Diagnostics/uploads/20261223_093722_06c949b5` contains the pooled report and external process logs. The report records 6,229 frames across 26 ImageTask folders, 18 ordinary blocks and 13 BRIDGE blocks (31 total), with 3 COMPLETE and 28 FAILED. The three successful ordinary blocks reached RMS EN 0.595–0.746 m and RMS H 0.021–0.028 m. BRIDGE `90AD1D61DF` passed only 8 frames to COLMAP; the mapper could not find a good initial pair. InterfaceCOLMAP and DensifyPointCloud logs for a dense block show ExitCode=0, confirming that some dense artifacts are reusable.
+
+### Distinguish source-control mapping from COLMAP registration
+
+A pooled source frame is identified by `TaskName/RelativePath`; its E/N/H is read from that ImageTask's own `posFile_NE.txt`. The georeference solver, however, can only fit camera centres for images registered in the COLMAP sparse model. A count of 2–3 valid pairs therefore does not, by itself, prove that hundreds of sidecar controls were lost. It may mean only 2–3 camera poses were registered. A separate block with 14 inliers but RMS EN 1.308 m is a georeference QA failure, not a filename-lookup failure.
+
+The pooled namespace now validates one finite E/N/H control per staged frame, exact staging sidecar row count and existence of every staged image. Georeference diagnostics distinguish registered COLMAP poses, image-path matches, sidecar-name matches, valid E/N/H pairs, invalid rows and ambiguous names. Before OpenMVS, COLMAP `image_registrator` attempts to register additional images using the existing feature/match database. If it cannot expand the model, the mapper model remains the fallback and the warning is retained.
+
+### Georeference-only repair
+
+For an existing pooled workspace with COLMAP `sparse_txt/images.txt` and OpenMVS `openmvs/scene_dense.ply`, recovery may rerun only COLMAP registration/model conversion and the E/N/H transform. It does not rerun OpenMVS DensifyPointCloud. The original dense PLY remains unchanged; the transformed PLY is staged at a temporary path and only published after the existing georeference QA succeeds. An earlier unverified georeferenced PLY is preserved as a timestamped backup.
+
+### Read-only pooled stage inventory
+
+When «Использовать общий pooled-планировщик» is enabled, «ПРОВЕРИТЬ ГОТОВЫЕ БАЗЫ (ТОЛЬКО ЧТЕНИЕ)» reads only:
+- `HCE600_Stitch_Pooled/_PROCESS_QUEUE/pooled-queue-state.v2.json`;
+- `HCE600_Stitch_Pooled/_PROCESS_QUEUE/POOLED_BLOCKS/<block-hash>/`.
+
+For each block it reports `database.db`, COLMAP sparse model / text poses, undistorted COLMAP images, OpenMVS `scene.mvs`, dense `scene_dense.ply`, and canonical georeferenced PLY plus QA manifest. It does not scan or mutate `HCE600_Stitch_Current` or its legacy `queue-state.json`.
+
+«ЗАПУСТИТЬ ОТМЕЧЕННЫЕ БЛОКИ» sends only the selected pooled block keys to the explicit pooled resume path. The path revalidates the current plan and frame fingerprints, skips blocks whose georeference QA is already valid, and uses the preserved dense PLY for georeference-only repair. Unselected blocks are not executed.
+
+### Regression and field acceptance
+
+- Multi-task intake regression: 26 ImageTask / 6,229 source frames, 100% finite local controls, exactly-once primary ownership, no primary tail below 80 frames and 550-frame merge cap.
+- Small transition regression: an 8+8-frame transition is merged into the adjacent main trajectory instead of creating a tiny BRIDGE run; substantial bridge contexts remain context-only.
+- Read-only inventory regression: COLMAP/OpenMVS/dense/georeference stages are distinguished and the pooled queue manifest remains byte-for-byte unchanged after inspection.
+- Windows CI must pass before acceptance. A real rerun of «Багратиона» and georeference-only repair on a copied dense workspace remain required field validation.
+- Never edit or replan `HCE600_Stitch_Current` or its `queue-state.json` while implementing or using pooled inspection/recovery.
