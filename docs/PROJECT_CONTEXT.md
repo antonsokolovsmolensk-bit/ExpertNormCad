@@ -8155,3 +8155,6 @@ CI/package request [package] — HCE600 SOR voxel filtering, PMF ground classifi
 
 
 CI/package request [package] — final HCE600 DTM workflow after UI safety review: blank exclusion editor by default, arbitrary output filename handling, transactional cleanup on failed DTM build, synthetic SOR/PMF/polygon/independent-VRMS regression.
+
+
+CI/package request [package] — final DTM engine revision: duplicate PointIDs are rejected across Ground and Check collections before raster fitting; regression suite includes separate independent-check acceptance.
