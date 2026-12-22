@@ -438,32 +438,9 @@ public static class Hce600SurfaceProductEngine
 
     private static void VisitVertices(string path, Action<double, double, double> visitor)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-            1024 * 1024, FileOptions.SequentialScan);
-        PlyHeader header = ReadHeader(stream);
-        if (header.Format == "ascii")
-        {
-            using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024 * 1024, true);
-            for (int i = 0; i < header.VertexCount; i++)
-            {
-                string? line = reader.ReadLine();
-                if (line == null) throw new InvalidDataException("PLY ASCII vertex section is truncated.");
-                string[] p = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length <= Math.Max(header.XIndex, Math.Max(header.YIndex, header.ZIndex)))
-                    throw new InvalidDataException("PLY ASCII vertex row has too few properties.");
-                visitor(Parse(p[header.XIndex]), Parse(p[header.YIndex]), Parse(p[header.ZIndex]));
-            }
-            return;
-        }
-
-        byte[] record = new byte[header.RecordSize];
-        for (int i = 0; i < header.VertexCount; i++)
-        {
-            ReadExactly(stream, record);
-            visitor(ReadFloat(record, header.XOffset, header.XType),
-                ReadFloat(record, header.YOffset, header.YType),
-                ReadFloat(record, header.ZOffset, header.ZType));
-        }
+        // Reuse the shared parser so OpenMVS list-valued vertex properties are safely
+        // skipped while all scalar XYZ coordinates are streamed to DSM/PMF builders.
+        PlyPointCloudReader.ReadVertices(path, vertex => visitor(vertex.X, vertex.Y, vertex.Z));
     }
 
     private static PlyHeader ReadHeader(Stream stream)
