@@ -131,6 +131,9 @@ static void TestHce600PooledFrameNamespace(string root)
     map.Materialize(staging);
     Require(map.Bindings.All(x => File.Exists(Path.Combine(staging, x.ColmapImageName.Replace('/', Path.DirectorySeparatorChar)))),
         "Every namespaced source frame must be materialized in COLMAP staging.");
+    Require(map.GetStagedImagePaths(staging).Count == 2 &&
+        map.GetStagedImagePaths(staging).All(File.Exists),
+        "The pooled map must expose the exact staged paths in deterministic order.");
     string manifest = Path.Combine(root, "pooled-ns-map.json");
     map.WriteManifest(manifest);
     Require(File.Exists(manifest), "Pooled staging namespace manifest must be persisted.");
