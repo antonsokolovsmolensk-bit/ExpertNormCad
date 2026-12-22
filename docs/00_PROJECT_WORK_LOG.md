@@ -729,3 +729,36 @@ SHA-256 ZIP:
 - Существующая end-to-end pooled georeference regression продолжает проверять COLMAP namespaced image IDs, одинаковые basename в разных ImageTask и task-specific E/N/H.
 - Изменения внесены в feature-ветку; это ещё не подтверждение прохождения Windows CI и не повторный прогон реального объекта «Багратиона». Нужно дождаться зелёного CI, затем проверить recovery на копии одного сохранённого dense workspace.
 - Пользовательские каталоги `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled` и `queue-state.json` не открывались для записи и не изменялись.
+
+
+## 2026-12-23 — Разбор полного пакета диагностики «Багратиона» и pooled resume UI
+
+### Источники и факты
+
+- Приватный пакет: `antonsokolovsmolensk-bit/ExpertNormCAD-Diagnostics/uploads/20261223_093722_06c949b5/ExpertNormCAD_Diagnostics.zip`.
+- Основной отчёт внутри пакета: `selected_exports/01_HCE600_POOLED_BLOCK_STITCH_REPORT.txt`. Сводка: 6 229 кадров / 26 ImageTask; 18 ordinary + 13 BRIDGE = 31 блок; COMPLETE=3, FAILED=28.
+- Успешные блоки `block_0002`, `block_0010`, `block_0011`: RMS EN 0,595–0,746 м, RMS H 0,021–0,028 м.
+- `block_0027` / BRIDGE `90AD1D61DF` действительно передал в COLMAP только 8 кадров; mapper многократно не нашёл initial image pair.
+- В 23 блоках OpenMVS dense artifacts были сохранены, но georeference видел 2–3 подходящие зарегистрированные camera poses. В одном блоке имелось 14 inliers, но RMS EN=1,308 м превышал критерий; это отдельный отказ QA, а не ошибка поиска строки координат.
+- В приложенных логах `InterfaceCOLMAP.exe` и `DensifyPointCloud.exe` для `block_0003` exit code равен 0. То есть часть облаков уже реально рассчитана, и повтор OpenMVS для восстановления геопривязки не нужен.
+
+### Уточнение причины «2–3 E/N/H»
+
+Количество строк `posFile_NE.txt` и количество зарегистрированных COLMAP camera poses — разные величины. Pooled intake уже строит frame identity через `TaskName/RelativePath` и получает task-specific controls. Финальная similarity/height fit может использовать только те camera poses, которые COLMAP зарегистрировал в sparse model. Поэтому старое сообщение «2–3 кадра с E/N/H» не доказывает, что из сотен исходных sidecar-строк потерялись координаты: в ряде случаев это ограниченное число registered poses после mapper. Для отделения этих случаев теперь:
+- pooled namespace до fit проверяет 100% controls для каждого staged frame, конечные E/N/H, число sidecar rows и наличие staged images;
+- georeference failure выводит раздельно registered poses, image-name matches, sidecar-name matches, valid E/N/H pairs, invalid rows и ambiguous names;
+- перед OpenMVS запускается COLMAP `image_registrator` для попытки расширить registered camera set на основе уже рассчитанных features/matches; при неудаче остаётся исходная sparse model и записывается предупреждение.
+
+### Повторное использование сохранённых dense artifacts
+
+Для workspace, где сохранены COLMAP `sparse_txt/images.txt` и OpenMVS `openmvs/scene_dense.ply`, pooled resume выполняет только возможную COLMAP registration/model export и E/N/H transform. OpenMVS DensifyPointCloud не перезапускается. Новый PLY пишется во временный файл, исходный dense PLY не изменяется; старый неподтверждённый georeferenced PLY архивируется перед заменой. QA manifest создаётся только после успешных критериев привязки.
+
+### Read-only pooled inventory и запуск выбранных блоков
+
+- Добавлен `Hce600PooledResumeInspection`: read-only чтение `_PROCESS_QUEUE/pooled-queue-state.v2.json` и `_PROCESS_QUEUE/POOLED_BLOCKS/<block-hash>/`.
+- По каждому pooled block показываются стадии: `database.db`, COLMAP sparse model / `sparse_txt/images.txt`, undistorted images, OpenMVS `scene.mvs`, `scene_dense.ply`, canonical georeferenced PLY + QA manifest.
+- При включённой галочке «Использовать общий pooled-планировщик» кнопка «ПРОВЕРИТЬ ГОТОВЫЕ БАЗЫ (ТОЛЬКО ЧТЕНИЕ)» выбирает именно каталог `HCE600_Stitch_Pooled` и pooled manifest; legacy `HCE600_Stitch_Current` не сканируется и не изменяется.
+- «ЗАПУСТИТЬ ОТМЕЧЕННЫЕ БЛОКИ» передаёт выбранные stable block keys в pooled resume. Intake/manifest fingerprints проверяются, выполняются только отмеченные блоки; готовые QA-блоки пропускаются, а dense-only блоки допривязываются без OpenMVS с нуля.
+- Добавлена регрессия read-only inventory: отдельная готовность COLMAP/OpenMVS/dense/georeference и неизменность pooled manifest после проверки.
+- Обновлены регрессии на 26 ImageTask / 6 229 кадров, короткий переход и 550-frame merge cap. Требуется зелёный Windows CI; реальный повторный запуск «Багратиона» и проверка допривязки на копии workspace остаются полевой приёмкой.
+- `HCE600_Stitch_Current` и его `queue-state.json` не менялись. Код инспектора открывает pooled manifest/artifacts только для чтения; pooled runner меняет только собственный `pooled-queue-state.v2.json`.
