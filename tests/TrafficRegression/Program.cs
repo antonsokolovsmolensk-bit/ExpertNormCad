@@ -237,7 +237,7 @@ try
         "Gate counted the same TrackId more than once.");
 
 
-    // YOLOX-S golden fixtures: BGR->RGB letterbox, padding, decoded output, NMS and inverse mapping.
+    // YOLOX-S golden fixtures: BGR NCHW letterbox, padding, decoded output, NMS and inverse mapping.
     var yoloContract = new TrafficYoloXModelContract(100, 100, "images", "output",
         new[] { "car", "truck" }, DecodeInInference: true, Strides: Array.Empty<int>(),
         ConfidenceThreshold: 0.25, NmsThreshold: 0.45);
@@ -245,13 +245,13 @@ try
     byte[] solidBgr = Enumerable.Repeat(new byte[] { 10, 20, 30 }, 8).SelectMany(x => x).ToArray();
     var preprocessed = yolo.PreprocessBgr(solidBgr, 4, 2);
     Require(preprocessed.Transform.Scale == 25 && preprocessed.Transform.PadLeft == 0 &&
-        preprocessed.Transform.PadTop == 25, "YOLOX letterbox transform golden value changed.");
+        preprocessed.Transform.PadTop == 0, "YOLOX letterbox transform golden value changed.");
     int plane = 100 * 100;
-    Require(Math.Abs(preprocessed.Nchw[25 * 100 + 50] - 30f / 255f) < 1e-6 &&
-        Math.Abs(preprocessed.Nchw[2 * plane + 25 * 100 + 50] - 10f / 255f) < 1e-6,
-        "YOLOX preprocessing must convert BGR input to RGB NCHW.");
-    Require(Math.Abs(preprocessed.Nchw[0] - 114f / 255f) < 1e-6,
-        "YOLOX letterbox padding must use 114/255.");
+    Require(Math.Abs(preprocessed.Nchw[25 * 100 + 50] - 10f) < 1e-6 &&
+        Math.Abs(preprocessed.Nchw[2 * plane + 25 * 100 + 50] - 30f) < 1e-6,
+        "YOLOX preprocessing must preserve official BGR NCHW channel order and 0-255 scale.");
+    Require(Math.Abs(preprocessed.Nchw[plane * 99 + 99] - 114f) < 1e-6,
+        "YOLOX letterbox padding must use pixel value 114.");
 
     float[] yoloOutput =
     {
@@ -259,15 +259,15 @@ try
         51, 50, 20, 20, .85f, .90f, .05f,
         50, 50, 20, 20, .70f, .05f, .95f
     };
-    var decodeTransform = new TrafficLetterboxTransform(100, 50, 100, 100, 1, 0, 25);
+    var decodeTransform = new TrafficLetterboxTransform(100, 50, 100, 100, 1, 0, 0);
     var yoloDetections = yolo.Decode(yoloOutput, 3, decodeTransform);
     Require(yoloDetections.Count == 2, "YOLOX class-aware NMS did not suppress the duplicate car box.");
     Require(yoloDetections[0].Label == "car" && Math.Abs(yoloDetections[0].Confidence - .765) < 1e-5,
         "YOLOX objectness × class confidence golden value changed.");
     Require(Math.Abs(yoloDetections[0].Box.Left - 40) < 1e-6 &&
-        Math.Abs(yoloDetections[0].Box.Top - 15) < 1e-6 &&
+        Math.Abs(yoloDetections[0].Box.Top - 40) < 1e-6 &&
         Math.Abs(yoloDetections[0].Box.Right - 60) < 1e-6 &&
-        Math.Abs(yoloDetections[0].Box.Bottom - 35) < 1e-6,
+        Math.Abs(yoloDetections[0].Box.Bottom - 60) < 1e-6,
         "YOLOX inverse letterbox coordinate mapping golden value changed.");
 
 

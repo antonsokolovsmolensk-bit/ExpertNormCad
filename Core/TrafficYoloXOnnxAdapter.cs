@@ -43,7 +43,7 @@ public readonly record struct TrafficLetterboxTransform(
 public sealed record TrafficYoloXDetection(TrafficBoundingBox Box, double Confidence, int ClassId, string Label);
 
 /// <summary>
-/// YOLOX-S postprocessor. Input pixels are BGR8; output tensor is [1,N,5+C]
+/// YOLOX-S adapter. Input pixels are BGR8; standard ValTransform uses BGR NCHW float [0,255] with top-left letterbox. Output tensor is [1,N,5+C]
 /// in YOLOX xywh/objectness/class-score format. Raw-head decoding uses grid/stride.
 /// </summary>
 public sealed class TrafficYoloXOnnxAdapter
@@ -62,13 +62,14 @@ public sealed class TrafficYoloXOnnxAdapter
             throw new ArgumentException("BGR buffer dimensions do not match the supplied pixel data.", nameof(bgr));
 
         double scale = Math.Min((double)_contract.InputWidth / sourceWidth, (double)_contract.InputHeight / sourceHeight);
-        int resizedWidth = Math.Clamp((int)Math.Round(sourceWidth * scale, MidpointRounding.AwayFromZero), 1, _contract.InputWidth);
-        int resizedHeight = Math.Clamp((int)Math.Round(sourceHeight * scale, MidpointRounding.AwayFromZero), 1, _contract.InputHeight);
-        int padLeft = (_contract.InputWidth - resizedWidth) / 2;
-        int padTop = (_contract.InputHeight - resizedHeight) / 2;
+        int resizedWidth = Math.Clamp((int)(sourceWidth * scale), 1, _contract.InputWidth);
+        int resizedHeight = Math.Clamp((int)(sourceHeight * scale), 1, _contract.InputHeight);
+        // Official YOLOX ValTransform places the resized image at the top-left; padding is right/bottom.
+        int padLeft = 0;
+        int padTop = 0;
         var output = new float[checked(3 * _contract.InputWidth * _contract.InputHeight)];
-        // YOLOX default normalization: RGB, float32, [0,1], constant 114 letterbox.
-        Array.Fill(output, 114f / 255f);
+        // Official YOLOX ValTransform: OpenCV BGR order, float32 values in [0,255], no normalization.
+        Array.Fill(output, 114f);
         for (int y = 0; y < resizedHeight; y++)
         {
             double sy = Math.Clamp((y + 0.5) * sourceHeight / resizedHeight - 0.5, 0, sourceHeight - 1);
@@ -84,7 +85,7 @@ public sealed class TrafficYoloXOnnxAdapter
                 int dst = (y + padTop) * _contract.InputWidth + x + padLeft;
                 for (int channel = 0; channel < 3; channel++)
                 {
-                    int bgrChannel = 2 - channel;
+                    int bgrChannel = channel;
                     double p00 = bgr[(y0 * sourceWidth + x0) * 3 + bgrChannel];
                     double p01 = bgr[(y0 * sourceWidth + x1) * 3 + bgrChannel];
                     double p10 = bgr[(y1 * sourceWidth + x0) * 3 + bgrChannel];
@@ -92,7 +93,7 @@ public sealed class TrafficYoloXOnnxAdapter
                     double top = p00 + (p01 - p00) * fx;
                     double bottom = p10 + (p11 - p10) * fx;
                     output[channel * _contract.InputWidth * _contract.InputHeight + dst] =
-                        (float)((top + (bottom - top) * fy) / 255.0);
+                        (float)(top + (bottom - top) * fy);
                 }
             }
         }

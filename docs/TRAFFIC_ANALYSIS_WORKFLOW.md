@@ -52,7 +52,7 @@ ONNX manifest обязан фиксировать:
 - export flags, включая decode_in_inference;
 - input/output tensor names, NCHW shape, class names, strides, confidence/NMS thresholds и NMS mode.
 
-Core/TrafficYoloXOnnxAdapter.cs реализует BGR8 → RGB NCHW float preprocessing, letterbox 114/255, модельный контракт, decoded/raw grid-stride decoding, objectness × class score, class-aware/agnostic NMS и обратное преобразование координат. TrafficYoloXModelManifest проверяет SHA-256 файла и имена/форму входного тензора до активации модели. Пока собственного ONNX binary нет, SHA-256 и training provenance остаются незаполненными, а фактический inference не заявляется.
+Core/TrafficYoloXOnnxAdapter.cs реализует BGR8 → BGR NCHW float preprocessing in 0–255, top-left letterbox with fill 114, модельный контракт, decoded/raw grid-stride decoding, objectness × class score, class-aware/agnostic NMS и обратное преобразование координат. TrafficYoloXModelManifest проверяет SHA-256 файла и имена/форму входного тензора до активации модели. Пока собственного ONNX binary нет, SHA-256 и training provenance остаются незаполненными, а фактический inference не заявляется.
 
 ## 5. ByteTrack и counting semantics
 
@@ -125,9 +125,13 @@ The isolated TrafficRegression project now includes a synthetic overlap/recovery
 
 ## 10. YOLOX-S adapter and conservative vehicle classification (22.12.2026)
 
-- Added TrafficYoloXOnnxAdapter: fixed-shape letterbox preprocessing (114 fill), BGR8-to-RGB NCHW float conversion, decoded-output path and raw grid/stride decoding path.
+- Added TrafficYoloXOnnxAdapter: fixed-shape top-left letterbox preprocessing (114 fill), BGR8-to-BGR NCHW float conversion in 0–255 (official YOLOX ValTransform), decoded-output path and raw grid/stride decoding path.
 - Added objectness × best-class confidence, configurable class-aware or class-agnostic NMS, clipping and inverse letterbox mapping to source-frame coordinates.
 - Added TrafficYoloXModelManifest: requires architecture/version, SHA-256, dataset provenance/license and export flags; verifies the model file hash and ONNX tensor names/input shape. No third-party pretrained weights are bundled.
 - Added TrafficVehicleClassifier: seven-category taxonomy and conservative axle evidence decision. Occluded wheels, partial vehicle visibility, low confidence and invalid axle estimates yield NEEDS_REVIEW with null axle count.
-- TrafficRegression golden fixtures cover channel order, letterbox padding/scale, decoded output confidence, NMS, inverse coordinate mapping, raw grid/stride decode and axle review decisions.
+- TrafficRegression golden fixtures cover BGR channel order and 0–255 scale, top-left letterbox padding/scale, decoded output confidence, NMS, inverse coordinate mapping, raw grid/stride decode and axle review decisions.
 - The adapter and evidence classification layer are deterministic code/test foundations. They do not constitute a trained seven-class classifier or axle detector. Actual ONNX inference remains pending until a legally cleared own-export model file and manifest are available.
+
+### Preprocessing contract correction
+
+The adapter follows the upstream YOLOX ValTransform default (legacy=false): OpenCV BGR channels are retained, the NCHW float tensor stays in the 0–255 range, and resized pixels are placed at the top-left with padding value 114 on the right/bottom. It does not apply RGB conversion or /255 normalization. Any custom export graph that embeds a different preprocessing contract must be described explicitly in its own manifest/export flags and must not silently reuse this adapter default. Golden tests assert BGR channel values, unnormalized pixel scale, top-left placement and inverse scale mapping.

@@ -8466,3 +8466,6 @@ Limitations are explicit:
 - Traffic repository CRUD/interval aggregation, UI tab 7, object metrics publication and CSV/XLSX/ПОС-АД exports remain pending.
 
 HCE600 remains frozen for the user's live build 2667 acceptance. No HCE600 code, databases, queues, manifests, local artifacts or user's project folders were intentionally changed. Larger 450–500-frame block slicing remains a separate task gated on the user's explicit acceptance feedback.
+
+
+YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with upstream YOLOX ValTransform default (legacy=false): OpenCV BGR channel order is preserved, tensor values remain float32 in 0–255 (no /255 normalization), resized pixels are top-left aligned, and padding value 114 is placed on the right/bottom. The first implementation's RGB/0–1 centered-letterbox assumption was corrected before CI acceptance. TrafficRegression golden fixtures now assert the official default. A custom export that embeds another preprocessing contract must declare it explicitly and use a matching adapter contract.
