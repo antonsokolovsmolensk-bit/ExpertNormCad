@@ -13,7 +13,7 @@ public static class Hce600PooledBlockPlanner
 {
     public const int ManifestSchemaVersion = 2;
     public sealed record Frame(string TaskName,string RelativePath,string FullPath,string BaseId,string CoordinateShiftId,double? E,double? N,double? H,double? Yaw,string CalibrationFingerprint="");
-    public sealed record Options(int TargetBlockSize=475,double OverlapFraction=.25,double HeightLayerMeters=3,double SpatialCellMeters=60,double YawSectorDegrees=45,double BridgeRadiusMeters=35,double BridgeYawToleranceDegrees=65);
+    public sealed record Options(int TargetBlockSize=475,double OverlapFraction=.25,double HeightLayerMeters=3,double SpatialCellMeters=60,double YawSectorDegrees=45,double BridgeRadiusMeters=35,double BridgeYawToleranceDegrees=65,double LevelOverlapRadiusMeters=2.5);
     public sealed record Block(string Key,string CoordinateContext,int HeightLayer,int YawSector,int CellE,int CellN,IReadOnlyList<string> Primary,IReadOnlyList<string> Context,bool IsBridge);
     public sealed record Plan(IReadOnlyList<Block> Blocks,IReadOnlyDictionary<string,string> PrimaryOwners,IReadOnlyList<string> Warnings);
 
@@ -32,11 +32,10 @@ public static class Hce600PooledBlockPlanner
     public static Plan Build(IEnumerable<Frame> source,Options? options=null)
     {
         var o=options??new Options();
-        const double defaultLevelOverlapRadius = 8.0;
-        double levelRadius = defaultLevelOverlapRadius;
+        double levelRadius = o.LevelOverlapRadiusMeters;
         if(o.TargetBlockSize<450||o.TargetBlockSize>500||o.OverlapFraction<.20||o.OverlapFraction>.30||
            o.HeightLayerMeters<=0||o.SpatialCellMeters<=0||o.YawSectorDegrees<=0||o.YawSectorDegrees>180||
-           o.BridgeRadiusMeters<=0||o.BridgeYawToleranceDegrees<0)
+           o.BridgeRadiusMeters<=0||o.BridgeYawToleranceDegrees<0||o.LevelOverlapRadiusMeters<=0)
             throw new ArgumentOutOfRangeException(nameof(options));
         var all=(source??throw new ArgumentNullException(nameof(source))).Select(f=>(F:f,K:FrameKey(f))).ToList();
         if(all.Count==0) throw new InvalidDataException("Pooled frame pool is empty.");
