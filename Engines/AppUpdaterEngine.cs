@@ -34,12 +34,12 @@ namespace ExpertNormCAD.Engines
     /// </summary>
     public sealed record UpdateProgress(string Stage, long BytesReceived, long? TotalBytes);
 
-    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ManifestDownloadUrl, string ReleasePageUrl);
+    public sealed record ControlBuildInfo(string Tag, string Name, string PublishedAt, string Notes, string DownloadUrl, string ReleasePageUrl, int BuildNumber);
 
     public static class AppUpdaterEngine
     {
         private const string GitHubLatestReleaseApi =
-            "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases/latest";
+            "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCad/releases?per_page=100";
         private const string GitHubReleaseAssetPrefix =
             "https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/";
 
@@ -66,6 +66,36 @@ namespace ExpertNormCAD.Engines
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
             return v ?? new Version(1, 0, 0, 0);
+        }
+
+        // Control builds use the independent CI run number in InformationalVersion:
+        // 1.10.15+build.2482. Stable release version comparison remains unchanged.
+        public static int GetCurrentBuildNumber()
+        {
+            string informationalVersion = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
+            const string marker = "+build.";
+            int markerIndex = informationalVersion.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (markerIndex < 0) return 0;
+            string suffix = informationalVersion.Substring(markerIndex + marker.Length);
+            int digitCount = 0;
+            while (digitCount < suffix.Length && char.IsDigit(suffix[digitCount])) digitCount++;
+            return digitCount > 0 && int.TryParse(suffix.Substring(0, digitCount), out int buildNumber)
+                ? buildNumber
+                : 0;
+        }
+
+        private static int ParseTrailingBuildNumber(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return 0;
+            int end = value.Length - 1;
+            while (end >= 0 && !char.IsDigit(value[end])) end--;
+            if (end < 0) return 0;
+            int start = end;
+            while (start >= 0 && char.IsDigit(value[start])) start--;
+            return int.TryParse(value.Substring(start + 1, end - start), out int buildNumber)
+                ? buildNumber
+                : 0;
         }
 
         public static string ResolveUpdatesFolder()
@@ -121,64 +151,105 @@ namespace ExpertNormCAD.Engines
             {
                 using var checkTimeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
                 using var response = await Http.GetAsync(GitHubLatestReleaseApi, checkTimeout.Token);
-                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-                    return (false, null, "На GitHub пока нет опубликованного стабильного релиза ExpertNormCAD.");
-
                 response.EnsureSuccessStatusCode();
                 await using var stream = await response.Content.ReadAsStreamAsync();
                 using var doc = await JsonDocument.ParseAsync(stream);
-                var root = doc.RootElement;
+                var releases = doc.RootElement;
+                if (releases.ValueKind != JsonValueKind.Array)
+                    return (false, null, "GitHub вернул некорректный список релизов.");
 
-                string tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
-                string versionText = tag.TrimStart('v', 'V');
-                if (!Version.TryParse(versionText, out var remoteVersion))
-                    return (false, null, $"GitHub вернул некорректный номер версии: {tag}");
+                // GitHub /releases/latest excludes prereleases. Scan the complete published
+                // release page instead, then choose the highest semantic version with a usable
+                // package. This avoids depending on release creation/edit ordering.
+                JsonElement selectedRelease = default;
+                Version? selectedVersion = null;
+                string selectedTag = string.Empty;
+                string selectedVersionText = string.Empty;
+                string selectedPackageName = string.Empty;
+                string selectedDownloadUrl = string.Empty;
+                string selectedDeltaDownloadUrl = string.Empty;
+                string selectedDeltaManifestDownloadUrl = string.Empty;
 
-                string packageName = "ExpertNormCAD_Update.zip";
-                string downloadUrl = string.Empty;
-                string deltaDownloadUrl = string.Empty;
-                string deltaManifestDownloadUrl = string.Empty;
-                if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                foreach (var candidate in releases.EnumerateArray())
                 {
-                    foreach (var asset in assets.EnumerateArray())
+                    bool draft = candidate.TryGetProperty("draft", out var draftEl) && draftEl.ValueKind == JsonValueKind.True;
+                    string candidateTag = candidate.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+                    if (draft || string.IsNullOrWhiteSpace(candidateTag) ||
+                        candidateTag.StartsWith("control-", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string candidateVersionText = candidateTag.TrimStart('v', 'V');
+                    string numericVersion = candidateVersionText;
+                    int suffixIndex = numericVersion.IndexOfAny(new[] { '-', '+' });
+                    if (suffixIndex >= 0) numericVersion = numericVersion[..suffixIndex];
+                    if (!Version.TryParse(numericVersion, out var parsedVersion)) continue;
+                    var candidateVersion = new Version(parsedVersion.Major, parsedVersion.Minor, Math.Max(0, parsedVersion.Build));
+                    if (selectedVersion != null && CompareReleaseVersions(candidateVersion, selectedVersion) <= 0) continue;
+
+                    // Prefer the standard lightweight package; retain compatibility with older
+                    // stable releases that only published ExpertNormCAD_Update.zip.
+                    string packageName = "ExpertNormCAD-Standard-win-x64.zip";
+                    string downloadUrl = string.Empty;
+                    string legacyDownloadUrl = string.Empty;
+                    string deltaDownloadUrl = string.Empty;
+                    string deltaManifestDownloadUrl = string.Empty;
+                    if (candidate.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                     {
-                        string name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
-                        string assetUrl = asset.TryGetProperty("browser_download_url", out var urlEl)
-                            ? urlEl.GetString() ?? string.Empty : string.Empty;
-                        if (string.Equals(name, packageName, StringComparison.OrdinalIgnoreCase)) downloadUrl = assetUrl;
-                        else if (string.Equals(name, "ExpertNormCAD_Delta.zip", StringComparison.OrdinalIgnoreCase)) deltaDownloadUrl = assetUrl;
-                        else if (string.Equals(name, "ExpertNormCAD_Delta.json", StringComparison.OrdinalIgnoreCase)) deltaManifestDownloadUrl = assetUrl;
+                        foreach (var asset in assets.EnumerateArray())
+                        {
+                            string assetName = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                            string assetUrl = asset.TryGetProperty("browser_download_url", out var urlEl) ? urlEl.GetString() ?? string.Empty : string.Empty;
+                            if (string.Equals(assetName, packageName, StringComparison.OrdinalIgnoreCase)) downloadUrl = assetUrl;
+                            else if (string.Equals(assetName, "ExpertNormCAD_Update.zip", StringComparison.OrdinalIgnoreCase)) legacyDownloadUrl = assetUrl;
+                            else if (string.Equals(assetName, "ExpertNormCAD_Delta.zip", StringComparison.OrdinalIgnoreCase)) deltaDownloadUrl = assetUrl;
+                            else if (string.Equals(assetName, "ExpertNormCAD_Delta.json", StringComparison.OrdinalIgnoreCase)) deltaManifestDownloadUrl = assetUrl;
+                        }
                     }
+                    if (string.IsNullOrWhiteSpace(downloadUrl) && !string.IsNullOrWhiteSpace(legacyDownloadUrl))
+                    {
+                        packageName = "ExpertNormCAD_Update.zip";
+                        downloadUrl = legacyDownloadUrl;
+                    }
+
+                    if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var assetUri) ||
+                        assetUri.Scheme != Uri.UriSchemeHttps ||
+                        !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+                        !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    selectedRelease = candidate;
+                    selectedVersion = candidateVersion;
+                    selectedTag = candidateTag;
+                    selectedVersionText = candidateVersionText;
+                    selectedPackageName = packageName;
+                    selectedDownloadUrl = downloadUrl;
+                    selectedDeltaDownloadUrl = deltaDownloadUrl;
+                    selectedDeltaManifestDownloadUrl = deltaManifestDownloadUrl;
                 }
 
-                if (string.IsNullOrWhiteSpace(downloadUrl) ||
-                    !Uri.TryCreate(downloadUrl, UriKind.Absolute, out var assetUri) ||
-                    assetUri.Scheme != Uri.UriSchemeHttps ||
-                    !assetUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
-                    !assetUri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return (false, null, $"В релизе {tag} не найден безопасный пакет {packageName}.");
-                }
+                if (selectedVersion == null || selectedRelease.ValueKind == JsonValueKind.Undefined)
+                    return (false, null, "На GitHub пока нет опубликованных стабильных релизов с доступным ZIP-пакетом ExpertNormCAD.");
 
-                string notes = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
-                string releaseDate = root.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                string notes = selectedRelease.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
+                string releaseDate = selectedRelease.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                string releasePage = selectedRelease.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty;
                 var manifest = new AppUpdateManifest
                 {
-                    Version = remoteVersion.ToString(),
+                    Version = selectedVersionText,
                     ReleaseDate = releaseDate,
                     Notes = string.IsNullOrWhiteSpace(notes) ? "Исправления и улучшения ExpertNormCAD." : notes,
-                    PackageFileName = packageName,
-                    PackageDownloadUrl = downloadUrl,
-                    ReleasePageUrl = root.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty,
-                    DeltaDownloadUrl = deltaDownloadUrl,
-                    DeltaManifestDownloadUrl = deltaManifestDownloadUrl
+                    PackageFileName = selectedPackageName,
+                    PackageDownloadUrl = selectedDownloadUrl,
+                    ReleasePageUrl = releasePage,
+                    DeltaDownloadUrl = selectedDeltaDownloadUrl,
+                    DeltaManifestDownloadUrl = selectedDeltaManifestDownloadUrl
                 };
 
                 Version current = GetCurrentAppVersion();
-                if (CompareReleaseVersions(remoteVersion, current) > 0)
-                    return (true, manifest, $"На GitHub доступна версия {remoteVersion} (установлена {current}).");
+                if (CompareReleaseVersions(selectedVersion, current) > 0)
+                    return (true, manifest, $"На GitHub доступна версия {selectedVersionText} (установлена {current}).");
 
-                return (false, manifest, $"На GitHub опубликована версия {remoteVersion}; установлена актуальная версия {current}.");
+                return (false, manifest, $"На GitHub опубликована версия {selectedVersionText}; установлена версия {current}.");
             }
             catch (Exception ex)
             {
@@ -187,56 +258,6 @@ namespace ExpertNormCAD.Engines
         }
 
 
-        public static async Task<(ControlBuildInfo? Build, string StatusMessage)> GetLatestControlBuildAsync()
-        {
-            try
-            {
-                using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(25));
-                const string api = "https://api.github.com/repos/antonsokolovsmolensk-bit/ExpertNormCAD/releases?per_page=100";
-                using var response = await Http.GetAsync(api, timeout.Token);
-                response.EnsureSuccessStatusCode();
-                using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) return (null, "GitHub вернул некорректный список контрольных сборок.");
-                var candidates = new List<(DateTime Date, ControlBuildInfo Build)>();
-                foreach (var release in doc.RootElement.EnumerateArray())
-                {
-                    bool draft = release.TryGetProperty("draft", out var d) && d.GetBoolean();
-                    bool pre = release.TryGetProperty("prerelease", out var p) && p.GetBoolean();
-                    string tag = release.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-                    if (draft || !pre || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase)) continue;
-                    string deltaUrl = "", manifestUrl = "";
-                    if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-                    foreach (var asset in assets.EnumerateArray())
-                    {
-                        string name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                        string url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() ?? "" : "";
-                        if (name.Equals("ExpertNormCAD_ControlDelta.zip", StringComparison.OrdinalIgnoreCase)) deltaUrl = url;
-                        if (name.Equals("ExpertNormCAD_ControlDelta.json", StringComparison.OrdinalIgnoreCase)) manifestUrl = url;
-                    }
-                    if (!IsTrustedControlAsset(deltaUrl) || !IsTrustedControlAsset(manifestUrl)) continue;
-                    string published = release.TryGetProperty("published_at", out var dt) ? dt.GetString() ?? "" : "";
-                    DateTime.TryParse(published, out var date);
-                    string title = release.TryGetProperty("name", out var n2) ? n2.GetString() ?? tag : tag;
-                    string notes = release.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "";
-                    string page = release.TryGetProperty("html_url", out var html) ? html.GetString() ?? "" : "";
-                    candidates.Add((date, new ControlBuildInfo(tag, title, published, notes, deltaUrl, manifestUrl, page)));
-                }
-                var latest = candidates.OrderByDescending(x => x.Date).FirstOrDefault();
-                return latest.Build == null ? (null, "Подходящих контрольных delta-сборок пока нет. Старые полные архивы автоматически пропускаются.") : (latest.Build, "Найдена последняя контрольная сборка.");
-            }
-            catch (Exception ex) { return (null, $"Не удалось получить контрольные сборки: {ex.Message}"); }
-        }
-
-        private static bool IsTrustedControlAsset(string value) =>
-            Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-            uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) && uri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase);
-
-        public static async Task DownloadControlBuildAsync(ControlBuildInfo build, string destinationPath, IProgress<UpdateProgress>? progress = null)
-        {
-            if (build == null) throw new ArgumentNullException(nameof(build));
-            if (!IsTrustedControlAsset(build.DownloadUrl)) throw new InvalidDataException("Ссылка контрольной сборки не прошла проверку безопасности.");
-            await DownloadFileWithProgressAsync(build.DownloadUrl, destinationPath, progress, "Скачиваем компактное обновление…");
-        }
         private static void ValidateRelativeUpdatePath(string relativePath)
         {
             if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
@@ -246,44 +267,51 @@ namespace ExpertNormCAD.Engines
                 throw new InvalidDataException($"Недопустимый путь в манифесте обновления: {relativePath}");
         }
 
-        private static async Task<bool> ValidateDeltaBaseAsync(JsonElement deltaRoot, string baseDirectory)
+        public static async Task<(ControlBuildInfo? Build, string StatusMessage)> GetLatestControlBuildAsync()
         {
-            // A version string alone is not a sufficient base identity: separate control
-            // builds can share the same AssemblyVersion. Require a complete SHA-256
-            // inventory before applying a delta; old manifests safely fall back to full.
-            string baseId = deltaRoot.TryGetProperty("BaseId", out var baseIdElement) ? baseIdElement.GetString() ?? "" : "";
-            string markerPath = Path.Combine(baseDirectory, "ExpertNormCAD_ControlBase.txt");
-            if (!string.IsNullOrWhiteSpace(baseId) && File.Exists(markerPath))
+            try
             {
-                string installedBaseId = (await File.ReadAllTextAsync(markerPath, Encoding.UTF8)).Trim();
-                if (installedBaseId.Equals(baseId, StringComparison.Ordinal)) return true;
+                using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var response = await Http.GetAsync(GitHubLatestReleaseApi, timeout.Token);
+                response.EnsureSuccessStatusCode();
+                await using var stream = await response.Content.ReadAsStreamAsync();
+                using var doc = await JsonDocument.ParseAsync(stream);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) return (null, "GitHub вернул некорректный список контрольных сборок.");
+                foreach (var release in doc.RootElement.EnumerateArray())
+                {
+                    bool draft = release.TryGetProperty("draft", out var draftEl) && draftEl.GetBoolean();
+                    bool prerelease = release.TryGetProperty("prerelease", out var preEl) && preEl.GetBoolean();
+                    string tag = release.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
+                    if (draft || !prerelease || !tag.StartsWith("control-", StringComparison.OrdinalIgnoreCase)) continue;
+                    string assetUrl = string.Empty;
+                    if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var asset in assets.EnumerateArray())
+                        {
+                            string assetName = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                            if (!string.Equals(assetName, "ExpertNormCAD-Standard-win-x64.zip", StringComparison.OrdinalIgnoreCase)) continue;
+                            assetUrl = asset.TryGetProperty("browser_download_url", out var urlEl) ? urlEl.GetString() ?? string.Empty : string.Empty; break;
+                        }
+                    }
+                    if (!Uri.TryCreate(assetUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    string name = release.TryGetProperty("name", out var titleEl) ? titleEl.GetString() ?? tag : tag;
+                    string date = release.TryGetProperty("published_at", out var dateEl) ? dateEl.GetString() ?? string.Empty : string.Empty;
+                    string notes = release.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() ?? string.Empty : string.Empty;
+                    string page = release.TryGetProperty("html_url", out var pageEl) ? pageEl.GetString() ?? string.Empty : string.Empty;
+                    int buildNumber = ParseTrailingBuildNumber(name);
+                    return (new ControlBuildInfo(tag, name, date, notes, assetUrl, page, buildNumber), $"Найдена контрольная сборка {tag} (build {buildNumber}).");
+                }
+                return (null, "Опубликованных контрольных сборок пока нет. Они появятся после успешной сборки ветки разработки.");
             }
+            catch (Exception ex) { return (null, $"Не удалось получить контрольные сборки: {ex.Message}"); }
+        }
 
-            if (!deltaRoot.TryGetProperty("BaseFiles", out var baseFiles) ||
-                baseFiles.ValueKind != JsonValueKind.Array || baseFiles.GetArrayLength() == 0)
-                return false;
-
-            string root = Path.GetFullPath(baseDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            foreach (var item in baseFiles.EnumerateArray())
-            {
-                string relative = item.GetProperty("Path").GetString() ?? "";
-                string expectedHash = item.GetProperty("Sha256").GetString() ?? "";
-                ValidateRelativeUpdatePath(relative);
-                if (string.IsNullOrWhiteSpace(expectedHash) || expectedHash.Length != 64)
-                    return false;
-
-                string fullPath = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-                if (!fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                    !File.Exists(fullPath))
-                    return false;
-
-                await using var source = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                    81920, useAsync: true);
-                string actualHash = Convert.ToHexString(await SHA256.HashDataAsync(source));
-                if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
-                    return false;
-            }
-            return true;
+        public static async Task DownloadControlBuildAsync(ControlBuildInfo build, string destinationPath, IProgress<UpdateProgress>? progress = null)
+        {
+            if (build == null) throw new ArgumentNullException(nameof(build));
+            if (!Uri.TryCreate(build.DownloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsoluteUri.StartsWith(GitHubReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Ссылка контрольной сборки не прошла проверку безопасности.");
+            await DownloadFileWithProgressAsync(build.DownloadUrl, destinationPath, progress, "Скачиваем контрольную сборку…");
         }
 
         private static async Task DownloadFileWithProgressAsync(
@@ -313,7 +341,7 @@ namespace ExpertNormCAD.Engines
         {
 
             string zipPath = string.Empty;
-            bool downloadedFromGitHub = !string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl) || !string.IsNullOrWhiteSpace(manifest.DeltaDownloadUrl);
+            bool downloadedFromGitHub = !string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl);
             bool isDelta = false;
             var filesToDelete = new List<string>();
             string downloadFolder = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Updates");
@@ -343,11 +371,7 @@ namespace ExpertNormCAD.Engines
                         using var deltaDoc = JsonDocument.Parse(await File.ReadAllTextAsync(deltaManifestPath, Encoding.UTF8));
                         var deltaRoot = deltaDoc.RootElement;
                         string baseVersion = deltaRoot.TryGetProperty("BaseVersion", out var baseEl) ? baseEl.GetString() ?? "" : "";
-                        if (Version.TryParse(baseVersion, out var parsedBase) &&
-                            parsedBase.Major == GetCurrentAppVersion().Major &&
-                            parsedBase.Minor == GetCurrentAppVersion().Minor &&
-                            parsedBase.Build == GetCurrentAppVersion().Build &&
-                            await ValidateDeltaBaseAsync(deltaRoot, AppDomain.CurrentDomain.BaseDirectory))
+                        if (Version.TryParse(baseVersion, out var parsedBase) && parsedBase.Major == GetCurrentAppVersion().Major && parsedBase.Minor == GetCurrentAppVersion().Minor && parsedBase.Build == GetCurrentAppVersion().Build)
                         {
                             zipPath = Path.Combine(downloadFolder, "ExpertNormCAD_Delta.zip");
                             await DownloadFileWithProgressAsync(manifest.DeltaDownloadUrl, zipPath, progress, "Скачиваем небольшое обновление…");
@@ -391,8 +415,6 @@ namespace ExpertNormCAD.Engines
 
                     if (!isDelta)
                     {
-                        if (string.IsNullOrWhiteSpace(manifest.PackageDownloadUrl))
-                            return (false, "Контрольная delta-сборка не подходит к текущей установке. Полный fallback не опубликован; файлы программы не изменены.");
                         if (!IsTrustedReleaseUrl(manifest.PackageDownloadUrl))
                             return (false, "Ссылка на полный пакет обновления не прошла проверку безопасности.");
                         zipPath = Path.Combine(downloadFolder, Path.GetFileName(manifest.PackageFileName));
@@ -438,7 +460,17 @@ namespace ExpertNormCAD.Engines
             }
 
             string batPath = Path.Combine(Path.GetTempPath(), $"apply_enc_update_{Guid.NewGuid():N}.bat");
-            string backupDir = Path.Combine(Path.GetTempPath(), $"ExpertNormCAD_Backup_{Guid.NewGuid():N}");
+            string rollbackRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            Directory.CreateDirectory(rollbackRoot);
+            string backupId = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8];
+            string backupDir = Path.Combine(rollbackRoot, backupId);
+            File.WriteAllText(Path.Combine(rollbackRoot, backupId + ".json"), JsonSerializer.Serialize(new RollbackPointInfo
+            {
+                Id = backupId,
+                Version = GetCurrentAppVersion().ToString(3),
+                CreatedUtc = DateTimeOffset.UtcNow,
+                ApplicationDirectory = appDir
+            }, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
             string logPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Update.log");
             int pid = Environment.ProcessId;
 
@@ -453,7 +485,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("  timeout /t 1 /nobreak > nul");
             sb.AppendLine("  goto waitloop");
             sb.AppendLine(")");
-            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /MIR /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{backupDir}\" /MIR /R:1 /W:1 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto backupfailed");
             sb.AppendLine($"robocopy \"{stagingDir}\" \"{appDir}\" /E /R:5 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto copyfailed");
@@ -464,8 +496,8 @@ namespace ExpertNormCAD.Engines
                 sb.AppendLine($"if exist \"{target}\" del /F /Q \"{target}\"");
             }
             sb.AppendLine("echo Update completed successfully >> %LOG%");
+            sb.AppendLine($"echo Previous application backup retained at {backupDir} >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
-            sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
             sb.AppendLine("del \"%~f0\"");
             sb.AppendLine("exit /b 0");
@@ -473,6 +505,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine(":backupfailed");
             sb.AppendLine("echo Backup failed. Application files were not changed. >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{backupDir}\"");
+            sb.AppendLine($"del /F /Q \"{Path.Combine(rollbackRoot, backupId + ".json")}\"");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
@@ -480,7 +513,7 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine("exit /b 1");
             sb.AppendLine(":copyfailed");
             sb.AppendLine("echo Update failed. Restoring previous application files... >> %LOG%");
-            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /E /R:3 /W:2 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
             sb.AppendLine($"rmdir /S /Q \"{stagingDir}\"");
             sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
             sb.AppendLine($"start \"\" \"{exePath}\"");
@@ -497,6 +530,127 @@ namespace ExpertNormCAD.Engines
 
             Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
             return (true, "Пакет проверен. Программа закроется, обновит файлы и запустится снова.");
+        }
+
+        public sealed class RollbackPointInfo
+        {
+            public string Id { get; set; } = string.Empty;
+            public string Version { get; set; } = string.Empty;
+            public DateTimeOffset CreatedUtc { get; set; }
+            public string ApplicationDirectory { get; set; } = string.Empty;
+            public string BackupDirectory { get; set; } = string.Empty;
+            public bool IsLegacyTempBackup { get; set; }
+        }
+
+        public static IReadOnlyList<RollbackPointInfo> GetRollbackPoints()
+        {
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            var points = new List<RollbackPointInfo>();
+            if (Directory.Exists(root))
+            {
+                foreach (string metadataPath in Directory.GetFiles(root, "*.json"))
+                {
+                    try
+                    {
+                        var point = JsonSerializer.Deserialize<RollbackPointInfo>(File.ReadAllText(metadataPath));
+                        if (point == null || string.IsNullOrWhiteSpace(point.Id)) continue;
+                        string backup = Path.Combine(root, point.Id);
+                        if (!File.Exists(Path.Combine(backup, "ExpertNormCAD.exe"))) continue;
+                        point.BackupDirectory = backup;
+                        if (string.Equals(Path.GetFullPath(point.ApplicationDirectory).TrimEnd('\\', '/'), appDir, StringComparison.OrdinalIgnoreCase))
+                            points.Add(point);
+                    }
+                    catch { }
+                }
+            }
+
+            // Совместимость с предыдущим установщиком: он уже сохранял копию в TEMP,
+            // но не создавал метаданные для пользовательского отката.
+            string tempRoot = Path.GetFullPath(Path.GetTempPath());
+            string legacyLogPath = Path.Combine(tempRoot, "ExpertNormCAD_Update.log");
+            string legacyLog = File.Exists(legacyLogPath) ? File.ReadAllText(legacyLogPath) : string.Empty;
+            foreach (string legacyDir in Directory.GetDirectories(tempRoot, "ExpertNormCAD_Backup_*"))
+            {
+                string legacyExe = Path.Combine(legacyDir, "ExpertNormCAD.exe");
+                if (!File.Exists(legacyExe) || !legacyLog.Contains(legacyDir, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    var info = FileVersionInfo.GetVersionInfo(legacyExe);
+                    string version = !string.IsNullOrWhiteSpace(info.ProductVersion) ? info.ProductVersion : info.FileVersion ?? "Предыдущая сборка";
+                    points.Add(new RollbackPointInfo
+                    {
+                        Id = "legacy-" + Path.GetFileName(legacyDir),
+                        Version = version,
+                        CreatedUtc = Directory.GetCreationTimeUtc(legacyDir),
+                        ApplicationDirectory = appDir,
+                        BackupDirectory = legacyDir,
+                        IsLegacyTempBackup = true
+                    });
+                }
+                catch { }
+            }
+            return points.OrderByDescending(x => x.CreatedUtc).ToArray();
+        }
+
+        public static Task<(bool Ok, string Message)> RollbackAndRestartAsync(RollbackPointInfo point)
+        {
+            if (point == null) return Task.FromResult((false, "Не выбрана резервная копия."));
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "Rollback");
+            string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            string backupDir = Path.GetFullPath(point.BackupDirectory);
+            if (point.IsLegacyTempBackup)
+            {
+                string tempRoot = Path.GetFullPath(Path.GetTempPath()) + Path.DirectorySeparatorChar;
+                if (!backupDir.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) ||
+                    !Path.GetFileName(backupDir).StartsWith("ExpertNormCAD_Backup_", StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult((false, "Старая резервная копия находится вне разрешённой временной папки."));
+            }
+            else
+            {
+                string expectedRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+                if (!backupDir.StartsWith(expectedRoot, StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(Path.Combine(root, point.Id + ".json")))
+                    return Task.FromResult((false, "Резервная копия отсутствует или повреждена."));
+            }
+            if (!File.Exists(Path.Combine(backupDir, "ExpertNormCAD.exe")))
+                return Task.FromResult((false, "В резервной копии отсутствует ExpertNormCAD.exe."));
+            if (!string.Equals(Path.GetFullPath(point.ApplicationDirectory).TrimEnd('\\', '/'), appDir, StringComparison.OrdinalIgnoreCase))
+                return Task.FromResult((false, "Эта резервная копия создана для другой папки установки ExpertNormCAD."));
+            string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? Path.Combine(appDir, "ExpertNormCAD.exe");
+            string beforeDir = Path.Combine(root, "before-rollback-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+            string scriptPath = Path.Combine(Path.GetTempPath(), "rollback_enc_" + Guid.NewGuid().ToString("N") + ".bat");
+            string logPath = Path.Combine(Path.GetTempPath(), "ExpertNormCAD_Rollback.log");
+            var sb = new StringBuilder();
+            sb.AppendLine("@echo off");
+            sb.AppendLine("chcp 65001 > nul");
+            sb.AppendLine($"set \"LOG={logPath}\"");
+            sb.AppendLine("echo ExpertNormCAD rollback started > %LOG%");
+            sb.AppendLine(":waitloop");
+            sb.AppendLine($"tasklist /FI \"PID eq {Environment.ProcessId}\" 2>NUL | find /I /N \"{Environment.ProcessId}\">NUL");
+            sb.AppendLine("if \"%ERRORLEVEL%\"==\"0\" (");
+            sb.AppendLine("  timeout /t 1 /nobreak > nul");
+            sb.AppendLine("  goto waitloop");
+            sb.AppendLine(")");
+            sb.AppendLine($"robocopy \"{appDir}\" \"{beforeDir}\" /MIR /R:2 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
+            sb.AppendLine($"robocopy \"{backupDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine("if %ERRORLEVEL% GEQ 8 goto rollbackfailed");
+            sb.AppendLine($"if not exist \"{exePath}\" goto rollbackfailed");
+            sb.AppendLine("echo Rollback completed >> %LOG%");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            sb.AppendLine("exit /b 0");
+            sb.AppendLine(":rollbackfailed");
+            sb.AppendLine("echo Rollback failed. Previous files are preserved in the backup directory. >> %LOG%");
+            sb.AppendLine($"robocopy \"{beforeDir}\" \"{appDir}\" /MIR /R:3 /W:2 /COPY:DAT /DCOPY:DAT /XF \"app_settings.json\" /NFL /NDL /NJH /NJS /NP >> %LOG%");
+            sb.AppendLine($"start \"\" notepad.exe \"{logPath}\"");
+            sb.AppendLine($"start \"\" \"{exePath}\"");
+            sb.AppendLine("del \"%~f0\"");
+            File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(false));
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"") { CreateNoWindow = true, UseShellExecute = false });
+            Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
+            return Task.FromResult((true, $"Откат к версии {point.Version} подготовлен. Программа закроется, восстановит файлы и запустится снова."));
         }
     }
 }

@@ -1,8 +1,9 @@
 ﻿<Window x:Class="ExpertNormCAD.MainWindow"
+        Icon="pack://application:,,,/Assets/ExpertNormCAD.ico"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:skia="clr-namespace:SkiaSharp.Views.WPF;assembly=SkiaSharp.Views.WPF"
-        Title="ExpertNormCAD v2.0 — Аудит сетей, Дороги и мосты, ЖБК и Сметы ПИР"
+        Title="ExpertNormCAD"
         Width="1500" Height="900" MinWidth="1024" MinHeight="680"
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
@@ -226,14 +227,16 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         <ComboBoxItem Content="2. Дороги и мосты" Tag="Roads"/>
                         <ComboBoxItem Content="3. ЖБК и нагрузки" Tag="Concrete"/>
                         <ComboBoxItem Content="4. Объект по ТЗ (ПИР)" Tag="Pir"/>
-                        <ComboBoxItem Content="5. Администрирование и сервер" Tag="Admin"/>
-                        <ComboBoxItem Content="6. Камеральная обработка" Tag="Cameral"/>
+                        <ComboBoxItem Content="5. Камеральная обработка" Tag="Cameral"/>
+                        <ComboBoxItem Content="6. ScanMergeCAD — планшеты и схемы" Tag="ScanMerge"/>
+                        <ComboBoxItem Content="7. Обработка данных — фотограмметрия HCE600 / i30VR" Tag="FieldProcessing"/>
                     </ComboBox>
                 </StackPanel>
 
-                <!-- Блок быстрого выбора сохранённого объекта (.encproj) -->
+                <!-- Список последних сохранённых проектов .encproj; это не реестр объектов компании. -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,4,0">
-                    <ComboBox x:Name="CmbActiveProject" Width="115" ToolTip="Сохранённые проекты (.encproj)" SelectionChanged="CmbActiveProject_SelectionChanged" Margin="0,0,3,0"/>
+                    <TextBlock Text="Недавние:" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0" ToolTip="Быстрое переключение между недавно сохранёнными файлами проектов .encproj."/>
+                    <ComboBox x:Name="CmbActiveProject" Width="125" ToolTip="Недавно сохранённые проекты ExpertNormCAD (.encproj). Выбор загружает проект; это не реестр объектов компании." SelectionChanged="CmbActiveProject_SelectionChanged" Margin="0,0,3,0"/>
                     <Button x:Name="BtnQuickSaveProject" Content="💾" Padding="5,3" Margin="0,0,2,0" Background="#252B36" Foreground="White" ToolTip="Сохранить проект" Click="BtnQuickSaveProject_Click"/>
                     <Button x:Name="BtnQuickLoadProject" Content="📂" Padding="5,3" Background="#252B36" Foreground="White" ToolTip="Открыть проект" Click="BtnQuickLoadProject_Click"/>
                 </StackPanel>
@@ -241,9 +244,9 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                     <Button x:Name="BtnOpenObjectsRegistry" Content="🏢 Объекты" Background="#2563EB" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Реестр объектов и сервер" Click="BtnOpenObjectsRegistry_Click"/>
                     <Button x:Name="BtnOpenFolder" Content="+ Папка" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFolder_Click"/>
-                    <Button x:Name="BtnLoadAdminTablets" Content="+ Планшеты" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" ToolTip="Дежурные планшеты Администрации" Click="BtnLoadAdminTablets_Click"/>
-                                        <Button x:Name="BtnForceFullRescan" Content="🔄 Индекс" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
-                            ToolTip="Полный поиск и индексация по всем дискам и архивам (полёты БПЛА, GoPro, дежурные планшеты)"
+                                        <Button x:Name="BtnImportPrinCe" Content="🛰 i30VR / LandStar" Background="#075985" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2" ToolTip="Найти подключённый i30VR или контроллер LandStar и безопасно скопировать GNSS/съёмочные данные в текущий проект" Click="BtnImportPrinCe_Click"/>
+                    <Button x:Name="BtnForceFullRescan" Content="🔄 Индекс медиа" Background="#0F766E" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
+                            ToolTip="Ручное обновление индекса GPS-фото/видео и полётных данных. При открытии проекта связанные материалы подхватываются автоматически."
                             Click="BtnForceFullRescan_Click"/>
                     <ToggleButton x:Name="TglTabletGrid" Content="⊞ Сетка" Padding="6,4" Margin="0,2,4,2"
                                   Background="#252B36" Foreground="White"
@@ -252,12 +255,14 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnOpenFiles" Content="+ Файлы" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFiles_Click"/>
                     <Button x:Name="BtnWorkflowNavigator" Content="🧭" Background="#0F766E" Foreground="White" FontWeight="Bold" Padding="3,2" Margin="0,2,4,2" Click="BtnWorkflowNavigator_Click"
                             ToolTip="Навигатор по этапам работы (пошаговый маршрут проекта)" Width="22" Height="22"/>
+                    <Button x:Name="BtnTrainingGuide" Content="🎓 Обучение" Background="#155E75" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
+                            Click="BtnTrainingGuide_Click" ToolTip="Ознакомительный курс: назначение инструментов, пошаговая работа, схемы и контроль результата"/>
                     <Button x:Name="BtnRunAudit" Content="Аудит" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" Click="BtnRunAudit_Click"/>
                     <Button x:Name="BtnObjectWizard" Content="🧾 По ТЗ" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разобрать ТЗ и посчитать смету ПИР" Click="BtnObjectWizard_Click"/>
                     <Button x:Name="BtnNormLibrary" Content="📚 Нормативы" Background="#0E7490" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Справочник СП и ГОСТ + пакет ПД" Click="BtnNormLibrary_Click"/>
-                    <Button x:Name="BtnExportWord" Content="🚦 Отчёт (DOCX / XLSX)" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сводный отчёт со Светофором в Word и Excel + окно исправлений" Click="BtnExportDocx_Click"/>
+                    <Button x:Name="BtnExportWord" Content="📄 Отчёт" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сформировать сводный отчёт в Word и Excel; открыть окно исправлений" Click="BtnExportDocx_Click"/>
                     <Button x:Name="BtnProjectBlocks" Content="🗂 Блоки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разделить загруженные схемы на 7 логических блоков" Click="BtnProjectBlocks_Click"/>
-                    <Button x:Name="BtnRevisionLog" Content="📋 Правки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Журнал правок и ведомость изменений (ГОСТ Р 21.101)" Click="BtnRevisionLog_Click"/>
+                    <Button x:Name="BtnLicenseMenu" Content="🔐 Лицензия ▾" Background="#334155" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2" Visibility="Collapsed" ToolTip="Управление лицензией находится в Настройки → Лицензия" Click="BtnLicenseMenu_Click"/>
                     <Button x:Name="BtnAppSettings" Content="⚙️" Background="#252B36" Foreground="White" Padding="6,4" Margin="0,2,0,2" ToolTip="Настройки" Click="BtnAppSettings_Click"/>
                 </WrapPanel>
 
@@ -278,7 +283,12 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <DockPanel Grid.Row="0">
-                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <Button x:Name="BtnToggleRegionClimate" Content="Регион / климат ▸" DockPanel.Dock="Top"
+                            Style="{StaticResource ModernButton}" HorizontalContentAlignment="Left"
+                            Padding="7,4" Margin="0,0,0,6" FontSize="10.5"
+                            ToolTip="Показать или скрыть региональные параметры аудита. Выбранные значения сохраняются."
+                            Click="BtnToggleRegionClimate_Click"/>
+                    <StackPanel x:Name="RegionClimatePanel" DockPanel.Dock="Top" Margin="0,0,0,8" Visibility="Collapsed">
                         <TextBlock Text="РЕГИОН И КЛИМАТ (АВТОПЕРЕСЧЁТ)" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,5"/>
                         <ComboBox x:Name="CmbRegionPreset" IsEditable="True" Text="г. Владивосток / Приморский край"
                                   Margin="0,0,0,6" SelectionChanged="CmbRegionPreset_SelectionChanged">
@@ -314,8 +324,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 
                     <DockPanel DockPanel.Dock="Top" Margin="0,2,0,6">
                         <TextBlock Text="ИСТОЧНИКИ ПРОЕКТА" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" VerticalAlignment="Center" DockPanel.Dock="Left"/>
-                        <Button x:Name="BtnWatchServerFolder" Content="🔄 Сервер" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10"
-                                DockPanel.Dock="Right" ToolTip="Подключить папку объекта на сервере (автослежение)" Click="BtnWatchServerFolder_Click"/>
+                        <Button x:Name="BtnWatchServerFolder" Content="Следить за папкой" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="10"
+                                DockPanel.Dock="Right" ToolTip="Выбрать локальную или общую сетевую папку и автоматически подхватывать новые файлы. Это наблюдение за папкой, а не поиск в закрытом серверном каталоге." Click="BtnWatchServerFolder_Click"/>
                     </DockPanel>
 
 
@@ -340,9 +350,26 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             </ListBox.ItemTemplate>
                         </ListBox>
                     </StackPanel>
+                    <StackPanel x:Name="PlaceDocumentsPanel" DockPanel.Dock="Bottom" Margin="0,5,0,2" Visibility="Collapsed">
+                        <TextBlock Text="🛰 ПОЛЁТНЫЕ ДАННЫЕ / GNSS ПО ОБЪЕКТУ" FontSize="10" FontWeight="Bold" Foreground="#60A5FA" Margin="0,0,0,3"/>
+                        <ListBox x:Name="LstPlaceDocuments" MaxHeight="112" Background="#1C2026" BorderBrush="#2B303B"
+                                 Foreground="#E5E7EB" MouseDoubleClick="LstPlaceDocuments_DoubleClick"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding FileName}" ToolTip="{Binding FilePath}"
+                                               TextTrimming="CharacterEllipsis" FontSize="10.5" Margin="2,2"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
                     <ListBox x:Name="LstSources" Background="#1C2026" BorderBrush="#2B303B" Foreground="#E5E7EB"
-                             VirtualizingPanel.IsVirtualizing="False"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             ScrollViewer.CanContentScroll="True"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             PreviewMouseWheel="LstSources_PreviewMouseWheel">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Border Background="#232832" CornerRadius="5" Padding="6" Margin="0,0,0,5">
@@ -413,12 +440,14 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                               FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="2,0,5,0"
                                               Checked="ChkShowAdminTablets_Changed" Unchecked="ChkShowAdminTablets_Changed"/>
                                     <Button x:Name="BtnToggle3D" Content="3D: ВЫКЛ" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnToggle3D_Click"/>
+                                    <Button x:Name="BtnOpenSurfaceWorkspace" Content="Построить DSM / DTM" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnOpenSurfaceWorkspace_Click" ToolTip="Откроет рабочее окно: «Автокласс по слоям» → проверить Ground / AboveGround → «Построить DSM / DTM»."/>
+                                    <Button Content="ⓘ" Width="24" Padding="2" Margin="0,0,6,0" Style="{StaticResource ModernButton}" Click="BtnTrainingSurfaceHelp_Click" ToolTip="Что такое DTM/DSM, как проверить классы и построить TIN"/>
                                     <Button x:Name="BtnMoveMediaPoint" Content="🧲 Двигать точку" Click="BtnMoveMediaPoint_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: захватить точку съёмки и перетащить/кликнуть на место по чертежу"/>
                                     <Button x:Name="BtnMoveMediaBatch" Content="🧲 Весь трек" Click="BtnMoveMediaBatch_Click" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="ЛКМ: сдвинуть весь массив съёмок объекта по 2 точкам"/>
                                     <Button x:Name="BtnCalibrateSatellite" Content="Привязать" Style="{StaticResource ModernButton}" Padding="6,4" FontSize="11" Margin="0,0,2,0" Click="BtnCalibrateSatellite_Click"/>
                                     <Button x:Name="BtnResetSatelliteShift" Content="↺" Style="{StaticResource ModernButton}" Padding="5,4" Margin="0,0,4,0" ToolTip="Сбросить сдвиг спутника" Click="BtnResetSatelliteShift_Click"/>
                                     <CheckBox x:Name="ChkSatelliteBoundaryOnly" Content="По границе" IsChecked="True" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" Checked="LayerCheckBox_Changed" Unchecked="LayerCheckBox_Changed"/>
-                                    <ComboBox x:Name="CmbSatelliteProvider" Width="112" Margin="0,0,4,0" VerticalContentAlignment="Center" SelectionChanged="CmbSatelliteProvider_SelectionChanged">
+                                    <ComboBox x:Name="CmbSatelliteProvider" Width="190" MinWidth="160" Margin="0,0,4,0" VerticalContentAlignment="Center" ToolTip="Выбор источника спутниковой подложки для главного окна, камеральной обработки и ScanMergeCAD" SelectionChanged="CmbSatelliteProvider_SelectionChanged" Visibility="Visible">
                                         <ComboBoxItem Content="Яндекс Гибрид" Tag="YandexHybrid" IsSelected="True"/>
                                         <ComboBoxItem Content="— не показывать —" Tag="None"/>
                                 <ComboBoxItem Content="Яндекс Спутник" Tag="YandexSatellite"/>
@@ -427,11 +456,67 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         <ComboBoxItem Content="Bing Спутник" Tag="BingSatellite"/>
                                         <ComboBoxItem Content="ArcGIS Спутник" Tag="ArcGisSatellite"/>
                                         <ComboBoxItem Content="OpenStreetMap" Tag="OpenStreetMap"/>
+                                        <ComboBoxItem Content="MapTiler Спутник" Tag="MapTilerSatellite"/>
+                                        <ComboBoxItem Content="Planetary Computer / Sentinel-2" Tag="PlanetaryComputer"/>
+                                        <ComboBoxItem Content="Свой XYZ-источник" Tag="CustomXYZ"/>
                                     </ComboBox>
+                                    <Button x:Name="BtnSearchPlanetary" Content="Найти снимки" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Найти Sentinel-2 по границам проекта, периоду и облачности" Click="BtnSearchPlanetary_Click"/>
+                                    <ComboBox x:Name="CmbSatelliteDownloadZoom" Width="58" Margin="0,0,3,0" Visibility="Collapsed"
+                                              ToolTip="Уровень детализации для полной загрузки области (до Z23)">
+                                        <ComboBoxItem Content="Z17" Tag="17"/>
+                                        <ComboBoxItem Content="Z20" Tag="20"/>
+                                        <ComboBoxItem Content="Z21" Tag="21" IsSelected="True"/>
+                                        <ComboBoxItem Content="Z22" Tag="22"/>
+                                        <ComboBoxItem Content="Z23" Tag="23"/>
+                                    </ComboBox>
+                                    <Button x:Name="BtnDownloadSatelliteArea" Content="⬇ Область"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Скачать все тайлы выбранного уровня внутри заданной границы проекта"
+                                            Click="BtnDownloadSatelliteArea_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnOpenSatelliteWizard" Content="❔ Помощник 2D"
+                                            Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Пошаговое объяснение четырёх этапов: что делает каждая кнопка, что проверить и как отменить действие"
+                                            Click="BtnOpenSatelliteWizard_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnVectorizeSatelliteArea" Content="✳ Векторизовать"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Векторизовать область по максимальному полностью сохранённому уровню локального кэша; без сетевой загрузки"
+                                            Click="BtnVectorizeSatelliteArea_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnRegisterNoiseExclusions" Content="− Исключить шум"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="После выделения ложных контуров первого прохода пометить их как маску для второго прохода. Исходный растр и геометрия не удаляются; чёрные полосы самого растра эта команда не исправляет."
+                                            Click="BtnRegisterNoiseExclusions_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnRestoreNoiseExclusions" Content="↶ Вернуть шум"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Отменить пометку исключения первого уровня"
+                                            Click="BtnRestoreNoiseExclusions_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnSecondPassSatellite" Content="Ⅱ Второй проход 2D"
+                                            Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Повторно сегментировать тот же локальный спутниковый растр; исключить только те области, которые оператор пометил на первом проходе."
+                                            Click="BtnSecondPassSatellite_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnStage3Review" Content="Ⅲ Очередь 2D"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Открыть список кандидатов второго прохода. Выберите один контур, затем исправьте узлы или дорисуйте закрытый участок."
+                                            Click="BtnStage3Review_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnDrawStage3Contour" Content="✏ Дорисовать 2D"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="ЛКМ — поставить вершины; ПКМ — завершить и замкнуть контур при трёх и более вершинах; Esc — отменить рисование. Создаётся временная 2D-геометрия."
+                                            Click="BtnDrawStage3Contour_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnConfirmStage2" Content="✓ Подтвердить 2D"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Подтвердить выделенные контуры после ручной доводки"
+                                            Click="BtnConfirmStage2_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnStage4Vegetation" Content="Ⅳ Кандидаты зелени"
+                                            Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="После подтверждения этапов 2/3 проверить оставшиеся участки первого прохода на цветовой признак зелени. Это только подсказка, не автоматическая классификация."
+                                            Click="BtnStage4Vegetation_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="BtnConfirmVegetation" Content="✓ Подтвердить зелень"
+                                            Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0"
+                                            ToolTip="Подтвердить выделенные кандидаты растительности четвёртого этапа"
+                                            Click="BtnConfirmVegetation_Click" Visibility="Collapsed"/>
                                     <Button x:Name="BtnLoadOrtho" Content="+ Ортофото" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnLoadOrtho_Click"/>
-                                    <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Индексация и загрузка фото GoPro и полётов БПЛА (WGS-84 → МСК-25)" Click="BtnLoadFieldMedia_Click"/>
+                                    <Button x:Name="BtnLoadFieldMedia" Content="+ GoPro/БПЛА" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Повторно просканировать GPS-фото GoPro и полёты БПЛА; обычное открытие проекта выполняет автоподхват автоматически." Click="BtnLoadFieldMedia_Click"/>
                                     <Button x:Name="BtnCrossSection" Content="📏 Разрез" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Провести поперечник по 2 точкам и посмотреть реальный разрез земли и труб" Click="BtnCrossSection_Click"/>
-                                    <Button x:Name="BtnDrawFragment3D" Content="🖍️ Фрагмент 3D" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Обвести карандашом произвольный участок в 2D для 3D-детализации из фото" Click="BtnDrawFragment3D_Click"/>
+                                    <Button x:Name="BtnDrawFragment3D" Content="🖍 Фото-3D: участок" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Отдельный инструмент фотограмметрии: удерживайте ЛКМ и обведите участок, затем отпустите. Не относится к четырём этапам 2D-векторизации; Esc отменяет." Click="BtnDrawFragment3D_Click"/>
                                     <Button x:Name="BtnBuildPhoto3D" Content="📷 Фото-3D" Style="{StaticResource AccentGreenButton}" Padding="7,4" Margin="0,0,4,0" ToolTip="Построить/загрузить 3D-модель из фото GoPro/БПЛА" Click="BtnBuildPhoto3D_Click"/>
                                     <Button Content="Весь план" Style="{StaticResource ModernButton}" Padding="7,4" Margin="0,0,4,0" Click="BtnFitView_Click"/>
                                     <Button x:Name="BtnFullScreenMap" Content="⛶" Style="{StaticResource AccentGreenButton}" Padding="7,4" ToolTip="На весь экран" Click="BtnFullScreenMap_Click"/>
@@ -447,6 +532,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <CheckBox x:Name="ChkShowTextLabels" Content="Надписи" IsChecked="True" Foreground="#CBD5E1" FontSize="11"
                                               VerticalAlignment="Center" Margin="2,0,4,0" ToolTip="Показывать надписи из DXF: отметки высоты, подписи, пикеты"
                                               Checked="ChkShowTextLabels_Changed" Unchecked="ChkShowTextLabels_Changed"/>
+                                    <CheckBox x:Name="ChkShowGroundMedia" Content="GoPro / фото / треки" IsChecked="True" Foreground="#CBD5E1" FontSize="11"
+                                              VerticalAlignment="Center" Margin="2,0,4,0"
+                                              ToolTip="Показать или скрыть маркеры GoPro/БПЛА, GPS-треки, панорамы 360° и привязанные дефекты. Данные не удаляются."
+                                              Checked="ChkShowGroundMedia_Changed" Unchecked="ChkShowGroundMedia_Changed"/>
                                 <Button x:Name="BtnBoxSelect" Content="⬚ Рамка" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnBoxSelect_Click" ToolTip="Выбор рамкой: слева-направо — только внутри, справа-налево — всё, что попало и пересекает"/>
                                 <Button x:Name="BtnLassoSelect" Content="🖊️ Лассо" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnLassoSelect_Click" ToolTip="Выбор карандашом: слева-направо — внутри контура, справа-налево — пересекающие"/>
                                     <Button x:Name="BtnToggleNodeEdit" Content="🧲 Узлы" Style="{StaticResource ModernButton}" Padding="6,3" FontSize="11" Margin="0,0,3,0" Click="BtnToggleNodeEdit_Click"/>
@@ -461,23 +550,80 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <Border Grid.Row="2" x:Name="Toolbar3D" Background="#E61E293B" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="6,4" Margin="0,4,0,0" Visibility="Collapsed">
                                 <WrapPanel Orientation="Horizontal">
                                     <TextBlock Text="3D: " Foreground="#93C5FD" FontWeight="Bold" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <Button Content="Построить DTM / DSM" Style="{StaticResource AccentGreenButton}" Padding="7,2" FontSize="11" Margin="0,0,5,0" Click="BtnOpenSurfaceWorkspace_Click" ToolTip="Открыть построение поверхности: импорт XYZ → классификация Ground / AboveGround → построение TIN и растра → отображение в 3D."/>
                                     <Button Content="Сверху" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DTop_Click"/>
                                     <Button Content="ЮЗ" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DIsoSW_Click"/>
                                     <Button Content="ЮВ" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="Btn3DIsoSE_Click"/>
+                                    <Button Content="◎ Орбита" Style="{StaticResource AccentGreenButton}" Padding="7,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DOrbit_Click" ToolTip="Вернуть обзорный ракурс. Для свободного вращения перетаскивайте миниатюру ORBIT в правом верхнем углу 3D-окна."/>
                                     <Button Content="Всё" Tag="All" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DViewMode_Click" ToolTip="Полная 3D-модель: рельеф + ортофото + сети + здания"/>
                                     <Button Content="ЦММ" Tag="Surface" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DViewMode_Click" ToolTip="Только рельеф и ортофотоплан"/>
+                                    <Button x:Name="BtnToggleSurface3D" Content="Поверхность: DTM" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,4,0" Click="BtnToggleSurface3D_Click" ToolTip="Переключить отображение модели грунта DTM и верхней поверхности DSM. Расчёты трасс и отметки оснований объектов продолжают использовать DTM."/>
                                     <Button Content="План" Tag="Plan" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DViewMode_Click" ToolTip="Только чертёж DXF/DWG без рельефа"/>
                                     <Button Content="Разрез" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DSide_Click"/>
-                                    <Button Content="Z ×1" Tag="1" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DZScale_Click"/>
-                                    <Button Content="Z ×4" Tag="4" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,2,0" Click="Btn3DZScale_Click"/>
-                                    <Button Content="Z ×10" Tag="10" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="11" Margin="0,0,5,0" Click="Btn3DZScale_Click"/>
+                                    <TextBlock Text="Z ×" Foreground="#93C5FD" FontWeight="Bold" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <ComboBox x:Name="Cmb3DZScale" Width="76" Height="22" FontSize="11" Margin="0,0,5,0"
+                                              SelectedIndex="12" SelectionChanged="Cmb3DZScale_SelectionChanged"
+                                              ToolTip="Коэффициент вертикального преувеличения рельефа. 50 значений от ×0,1 до ×150; это не масштаб приближения камеры.">
+                                        <ComboBoxItem Content="×0.1" Tag="0.1"/>
+                                        <ComboBoxItem Content="×0.15" Tag="0.15"/>
+                                        <ComboBoxItem Content="×0.2" Tag="0.2"/>
+                                        <ComboBoxItem Content="×0.25" Tag="0.25"/>
+                                        <ComboBoxItem Content="×0.3" Tag="0.3"/>
+                                        <ComboBoxItem Content="×0.4" Tag="0.4"/>
+                                        <ComboBoxItem Content="×0.5" Tag="0.5"/>
+                                        <ComboBoxItem Content="×0.6" Tag="0.6"/>
+                                        <ComboBoxItem Content="×0.7" Tag="0.7"/>
+                                        <ComboBoxItem Content="×0.75" Tag="0.75"/>
+                                        <ComboBoxItem Content="×0.8" Tag="0.8"/>
+                                        <ComboBoxItem Content="×0.9" Tag="0.9"/>
+                                        <ComboBoxItem Content="×1" Tag="1" IsSelected="True"/>
+                                        <ComboBoxItem Content="×1.1" Tag="1.1"/>
+                                        <ComboBoxItem Content="×1.2" Tag="1.2"/>
+                                        <ComboBoxItem Content="×1.25" Tag="1.25"/>
+                                        <ComboBoxItem Content="×1.3" Tag="1.3"/>
+                                        <ComboBoxItem Content="×1.4" Tag="1.4"/>
+                                        <ComboBoxItem Content="×1.5" Tag="1.5"/>
+                                        <ComboBoxItem Content="×1.6" Tag="1.6"/>
+                                        <ComboBoxItem Content="×1.75" Tag="1.75"/>
+                                        <ComboBoxItem Content="×1.8" Tag="1.8"/>
+                                        <ComboBoxItem Content="×2" Tag="2"/>
+                                        <ComboBoxItem Content="×2.25" Tag="2.25"/>
+                                        <ComboBoxItem Content="×2.5" Tag="2.5"/>
+                                        <ComboBoxItem Content="×2.75" Tag="2.75"/>
+                                        <ComboBoxItem Content="×3" Tag="3"/>
+                                        <ComboBoxItem Content="×3.5" Tag="3.5"/>
+                                        <ComboBoxItem Content="×4" Tag="4"/>
+                                        <ComboBoxItem Content="×4.5" Tag="4.5"/>
+                                        <ComboBoxItem Content="×5" Tag="5"/>
+                                        <ComboBoxItem Content="×6" Tag="6"/>
+                                        <ComboBoxItem Content="×7" Tag="7"/>
+                                        <ComboBoxItem Content="×8" Tag="8"/>
+                                        <ComboBoxItem Content="×9" Tag="9"/>
+                                        <ComboBoxItem Content="×1" Tag="10"/>
+                                        <ComboBoxItem Content="×12" Tag="12"/>
+                                        <ComboBoxItem Content="×14" Tag="14"/>
+                                        <ComboBoxItem Content="×16" Tag="16"/>
+                                        <ComboBoxItem Content="×18" Tag="18"/>
+                                        <ComboBoxItem Content="×2" Tag="20"/>
+                                        <ComboBoxItem Content="×25" Tag="25"/>
+                                        <ComboBoxItem Content="×3" Tag="30"/>
+                                        <ComboBoxItem Content="×35" Tag="35"/>
+                                        <ComboBoxItem Content="×4" Tag="40"/>
+                                        <ComboBoxItem Content="×5" Tag="50"/>
+                                        <ComboBoxItem Content="×6" Tag="60"/>
+                                        <ComboBoxItem Content="×75" Tag="75"/>
+                                        <ComboBoxItem Content="×1" Tag="100"/>
+                                        <ComboBoxItem Content="×15" Tag="150"/>
+                                    </ComboBox>
                                     <ComboBox x:Name="Cmb3DPalette" Width="112" Height="22" FontSize="11" Margin="0,0,5,0" SelectionChanged="Cmb3DPalette_SelectionChanged">
                                         <ComboBoxItem Content="Инженерный макет" Tag="Maket" IsSelected="True"/>
                                         <ComboBoxItem Content="Строгий CAD" Tag="Cad"/>
-                                        <ComboBoxItem Content="Космос (Текстура)" Tag="Satellite"/>
+                                        <ComboBoxItem Content="Ортофото / спутник (текстура)" Tag="Satellite"/>
                                     </ComboBox>
-                                    <TextBlock Text="Грунт:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
-                                    <Slider x:Name="Slider3DGroundAlpha" Minimum="30" Maximum="255" Value="215" Width="55" VerticalAlignment="Center" Margin="0,0,5,0" ToolTip="Прозрачность земли (Рентген сетей)" ValueChanged="Slider3DGroundAlpha_ValueChanged"/>
+                                    <TextBlock Text="Прозрачность грунта:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <Slider x:Name="Slider3DGroundAlpha" Minimum="30" Maximum="255" Value="215" Width="55" VerticalAlignment="Center" Margin="0,0,5,0"
+                                            ToolTip="Прозрачность поверхности DTM/DSM: уменьшите значение, чтобы лучше видеть инженерные сети сквозь грунт."
+                                            ValueChanged="Slider3DGroundAlpha_ValueChanged"/>
                                     <TextBlock Text="Стены:" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="0,0,3,0"/>
                                     <Slider x:Name="Slider3DOpacity" Minimum="60" Maximum="255" Value="245" Width="55" VerticalAlignment="Center" Margin="0,0,5,0" ValueChanged="Slider3DOpacity_ValueChanged"/>
                                 </WrapPanel>
@@ -497,12 +643,13 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 </DockPanel>
 
                                 <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
-                                    <Button Content="Все" Tag="ALL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Сети" Tag="NET" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Здания" Tag="BLD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Дороги" Tag="ROAD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Рельеф" Tag="REL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
-                                    <Button Content="Скрыть ЗПР/Границы" Tag="NO_ZPR" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Все слои" Tag="ALL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Город" Tag="CITY" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Инженерные сети" Tag="NET" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Здания и сооружения" Tag="BLD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Дорожная сеть" Tag="ROAD" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Рельеф и высоты" Tag="REL" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
+                                    <Button Content="Без ЗПР и границ" Tag="NO_ZPR" Style="{StaticResource ModernButton}" Padding="6,2" FontSize="11" Margin="0,0,3,3" Click="BtnLayerCategoryFilter_Click"/>
                                 </WrapPanel>
 
                                 <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
@@ -518,18 +665,39 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                              TextChanged="TxtLayerSearch_TextChanged"/>
                                 </DockPanel>
 
+                                <Border DockPanel.Dock="Top" Background="#202833" BorderBrush="#475569" BorderThickness="1" CornerRadius="5" Padding="6" Margin="0,0,0,6">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="РАСТРОВЫЕ / GOPRO СЛОИ" FontWeight="Bold" Foreground="#67E8F9" FontSize="11" VerticalAlignment="Center"/>
+                                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                <Button Content="Показать" Tag="True" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="10" Margin="2,0" Click="BtnOrthoVisibilityAll_Click"/>
+                                                <Button Content="Скрыть" Tag="False" Style="{StaticResource ModernButton}" Padding="5,2" FontSize="10" Margin="2,0" Click="BtnOrthoVisibilityAll_Click"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <ListBox x:Name="LstOrthophotos" Background="#1C2026" BorderBrush="#2B303B" Foreground="White" MaxHeight="112" BorderThickness="0">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox IsChecked="{Binding IsVisible, Mode=TwoWay}" Foreground="#E5E7EB" FontSize="11"
+                                                              Checked="OrthophotoVisibility_Changed" Unchecked="OrthophotoVisibility_Changed"
+                                                              Content="{Binding Name}" ToolTip="{Binding FilePath}"/>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                        <TextBlock x:Name="TxtNoOrthophotos" Text="Ортофото и GoPro-слоёв пока нет." Foreground="#9CA3AF" FontSize="10" Margin="3,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
                                 <ListBox x:Name="LstLayers" Background="#1C2026" BorderBrush="#2B303B" Foreground="White">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
                                             <CheckBox IsChecked="{Binding IsVisible, Mode=TwoWay}" Foreground="#E5E7EB" FontSize="11"
                                                       Checked="LayerCheckBox_Changed" Unchecked="LayerCheckBox_Changed">
                                                 <TextBlock>
-                                                    <Run Text="{Binding LayerName}" FontWeight="SemiBold"/>
-                                                    <Run Text=" [" Foreground="#9CA3AF"/>
-                                                   <Run Text="{Binding StatusDisplayName, Mode=OneWay}" Foreground="#34D399"/>
-                                                    <Run Text=" | " Foreground="#9CA3AF"/>
-                                                    <Run Text="{Binding NetworkType}" Foreground="#60A5FA"/>
-                                                    <Run Text="]" Foreground="#9CA3AF"/>
+                                                    <Run Text="{Binding NetworkType}" FontWeight="SemiBold" Foreground="#93C5FD"/>
+                                                    <Run Text=" · слой: " Foreground="#9CA3AF"/>
+                                                    <Run Text="{Binding LayerName}" Foreground="#E5E7EB"/>
+                                                    <Run Text=" · " Foreground="#9CA3AF"/>
+                                                    <Run Text="{Binding StatusDisplayName, Mode=OneWay}" Foreground="#34D399"/>
                                                 </TextBlock>
                                             </CheckBox>
                                         </DataTemplate>
@@ -598,6 +766,14 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             </StackPanel>
                         </Border>
 
+                        <skia:SKElement x:Name="OrbitGizmoOverlay" Width="124" Height="124"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,150,18,0"
+                                        Visibility="Collapsed" Panel.ZIndex="100"
+                                        PaintSurface="OrbitGizmoOverlay_PaintSurface"
+                                        MouseLeftButtonDown="OrbitGizmoOverlay_MouseLeftButtonDown"
+                                        MouseMove="OrbitGizmoOverlay_MouseMove"
+                                        MouseLeftButtonUp="OrbitGizmoOverlay_MouseLeftButtonUp"
+                                        ToolTip="ORBIT: перетащите миниатюру, чтобы вращать 3D-камеру."/>
                         <Border x:Name="BusyOverlay" Background="#CC0F1115" Visibility="Collapsed">
                             <Border Background="#1E293B" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="12" Padding="24,18" HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="360">
                                 <StackPanel HorizontalAlignment="Center">
@@ -621,19 +797,24 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Button Content="🌈 Гипсометрия: ВКЛ" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnToggleHypsometric_Click" ToolTip="Цветовые диапазоны высот по DTM; исходные XYZ и TIN не изменяются"/>
+                            <Button Content="Шаг: 0,5 м" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnHypsometricStep_Click" ToolTip="Шаг классов: 0,5 / 1 / 2 / 5 м"/>
+                            <Button Content="Палитра: топо" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnHypsometricPalette_Click" ToolTip="Топографическая, синяя или нейтральная шкала"/>
                             <Button Content="🏔 Построить ЦММ" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="BtnBuildTerrain_Click" ToolTip="Облако точек с Z → фильтр выбросов → TIN Делоне → горизонтали 0,5/1/5 м → сетка отметок"/>
+                    <Button Content="ⓘ" Width="24" Padding="2" Margin="0,0,6,0" Style="{StaticResource ModernButton}" Click="BtnTrainingTerrainHelp_Click" ToolTip="Что такое полевые XYZ, как проверить высоты и подготовить данные к TIN"/>
                             <Button Content="📐 Горизонтали в DXF" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportDxf_Click" ToolTip="Выгрузить построенные горизонтали полилиниями с высотой отметки"/>
                             <Button Content="📊 Сетка отметок в Excel" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnTerrainExportGrid_Click" ToolTip="Регулярная сетка отметок (DEM) в Excel"/>
                             <Button Content="🗺 Уклоны и сток в Excel" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainExportSlopes_Click" ToolTip="Карта уклонов и азимутов стока по ЦММ"/>
                             <Button Content="📋 Ведомость горизонталей" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainExportRegister_Click" ToolTip="Ведомость изолиний с длинами в Excel"/>
                             <Button Content="🔍 Диагностика данных" Style="{StaticResource ModernButton}" Margin="0,0,6,0" Click="BtnTerrainDiagnostics_Click" ToolTip="Проверить, что импортировано с отметками: слои, Z, точки, готовность к ЦММ"/>
+                            <Button Content="🔗 Сверка 2D ↔ 3D" Style="{StaticResource AccentGreenButton}" Margin="0,0,6,0" Click="BtnRunSurfaceProjectAudit_Click" ToolTip="Проверить согласованность CAD-геометрии, входных отметок, DTM и DSM; исходные данные не изменяются"/>
                         </WrapPanel>
                         <TextBox x:Name="TxtTerrainSummary" Grid.Row="1" Background="#1C2026" Foreground="#F3F4F6" BorderBrush="#374151"
                                  Padding="12" FontSize="12" FontFamily="Consolas" TextWrapping="Wrap" IsReadOnly="True" AcceptsReturn="True"
                                  VerticalScrollBarVisibility="Auto"
-                                 Text="Р1 «Рельеф и ЦММ»: постройте поверхность по точкам и полилиниям с отметками. Горизонтали добавляются на план слоями ЦММ_*, ниже — отчёт, уклоны и сток. Проверка: SampleZ возвращает отметку в любой точке площади."/>
+                                 Text="Р1 «Рельеф и ЦММ»: поверхность строится по одиночным POINT XYZ и проверенным высотным надписям. Автоматические многовершинные полилинии в TIN не включаются. Горизонтали добавляются на план слоями ЦММ_*; ниже — отчёт, уклоны и сток."/>
                         <TextBlock Grid.Row="2" Margin="0,8,0,0" Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap"
-                                   Text="Нормативная основа: СП 47.13330 (инженерные изыскания, точность съёмки), ГОСТ 21.101 (оформление горизонталей). Отметки читаются из Z объектов и из надписей TEXT/MTEXT («125,40», «125,4 м»), выбросы «скалы» отсекаются робастным фильтром по медиане и MAD (3σ), подземные сети и кровли в ЦММ не включаются."/>
+                                   Text="Нормативная основа: СП 47.13330 и ГОСТ 21.101. Отметки читаются из POINT XYZ и проверенных надписей TEXT/MTEXT («125,40», «125,4 м»). Автоматически созданные полилинии исключены из входа TIN; подземные сети и кровли в DTM не включаются."/>
                     </Grid>
                 </TabItem>
 
@@ -650,6 +831,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                 <Button Content="✏️ Редактор трассы/профиля" Style="{StaticResource PrimaryButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRoadEditor_Click"/>
                                 <Button Content="🔀 Перекладка сетей" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenRelocationWindow_Click"/>
                                 <Button Content="📦 Экспорт DXF / DWG / PDF" Style="{StaticResource AccentGreenButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportGostCad_Click"/>
+                                <Button Content="🗺 Экспорт MapInfo (MIF/MID)" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportMapInfo_Click"/>
+                                <Button Content="⚙ Сопоставление кодов и ГОСТ" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnOpenNormativeMappings_Click"/>
                                 <Button Content="📤 Экспорт проекта (DXF/PDF)" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnExportProjectRoad_Click"/>
                                 <Button Content="📐 Коридор по границе" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnCorridorFromBoundary_Click"/>
                                 <Button Content="📄 Проектные документы" Style="{StaticResource ModernButton}" Padding="8,6" Margin="0,0,0,4" Click="BtnDesignDocs_Click"/>
@@ -1065,7 +1248,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 <DockPanel Grid.Row="0">
                     <TextBlock x:Name="TxtStatus" Text="ExpertNormCAD v2.0 готов. Ключ: Владивосток МСК25 PRIN-VLVS."
                                Foreground="White" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Left"/>
-                    <TextBlock x:Name="TxtLicenseStatus" Text="" Foreground="#DBEAFE" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                    <TextBlock x:Name="TxtBackgroundSearch" Text="◌ Фоновый поиск новых данных…" Foreground="#FDE68A"
+                               FontSize="11" VerticalAlignment="Center" DockPanel.Dock="Right"
+                               Margin="0,0,14,0" Visibility="Collapsed"/>
+                    <TextBlock x:Name="TxtLicenseStatus" Text="" Foreground="#DBEAFE" FontSize="12" VerticalAlignment="Center" DockPanel.Dock="Right" Visibility="Collapsed"/>
                 </DockPanel>
                 <TextBlock x:Name="TxtNextStep" Grid.Row="1" Margin="0,3,0,0"
                            Foreground="#DBEAFE" FontSize="11" TextTrimming="CharacterEllipsis"

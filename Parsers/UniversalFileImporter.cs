@@ -102,16 +102,6 @@ namespace ExpertNormCAD.Parsers
                 if (existingSrc != null)
                 {
                     project.RemoveSourceFileCompletely(existingSrc.FileName);
-                    project.RevisionLog.Add(new Engines.ProjectRevisionEntry
-                    {
-                        RevisionNumber = project.RevisionLog.Count + 1,
-                        Timestamp = DateTime.Now,
-                        SectionOrNode = Path.GetFileName(path),
-                        BeforeValue = $"Редакция от {existingSrc.LastWriteTimeUtc.ToLocalTime():dd.MM.yyyy HH:mm}",
-                        AfterValue = $"Обновлён файл от {fi.LastWriteTime:dd.MM.yyyy HH:mm}",
-                        Reason = "Автофиксация обновления тома при перепроверке папки",
-                        Status = "🟢 Обновлено"
-                    });
                 }
 
                 toProcess.Add((path, fi, Path.GetExtension(path).ToLowerInvariant()));
@@ -337,7 +327,7 @@ namespace ExpertNormCAD.Parsers
 
         // Версии политики кэширования: при изменении правил (страницы OCR, белый список, фильтры)
         // достаточно поменять тег — старые записи перестанут находиться и перезапишутся.
-        private const string CachePolicyTag = "cad-v2";
+        private const string CachePolicyTag = "cad-v4-explicit-point-entity";
         private const string PdfCachePolicyTag = "pdf-v6-full";
 
         private static bool _cacheCleanupDone;
@@ -913,9 +903,12 @@ namespace ExpertNormCAD.Parsers
                         }
                         else if (ent is ACadSharp.Entities.Point pt)
                         {
+                            poly.IsSurveyPoint = true;
                             var p = xf.Apply(pt.Location.X, pt.Location.Y, pt.Location.Z);
                             poly.Points.Add((p.X, p.Y));
                             poly.PointZ.Add(p.Z);
+                            // ACadSharp normalizes a missing DXF group 30 to zero; only non-zero Z is unambiguous here.
+                            poly.PointZIsExplicit.Add(Math.Abs(p.Z) > 1e-6);
                         }
                         else return;
 
@@ -937,6 +930,8 @@ namespace ExpertNormCAD.Parsers
                 }
             }
 
+            if (ext == ".dxf") ApplyExpertNormDxfMetadata(path, project, addedStart);
+
             int textChars = 0;
             for (int i = labelsStart; i < project.TextLabels.Count; i++)
                 textChars += project.TextLabels[i].Text?.Length ?? 0;
@@ -944,7 +939,29 @@ namespace ExpertNormCAD.Parsers
             if (isBulkFolderImport && (ext == ".dwg" || ext == ".dxf") && project.CadEntities.Count > addedStart)
             {
                 var fileEntities = project.CadEntities.GetRange(addedStart, project.CadEntities.Count - addedStart);
-                if (!TryFilterMskPlanEntities(fileEntities, textChars, true, out var validPlanEntities))
+
+                // Survey POINT entities are source measurements, not drawing-sheet clutter.
+                // Keep them even when a folder import's plan-sheet heuristic rejects the
+                // surrounding CAD geometry (or the file contains fewer than 15 entities).
+                // This is intentionally lossless: CRS/domain validation happens downstream.
+                var surveyPointEntities = fileEntities
+                    .Where(entity => entity.IsSurveyPoint &&
+                                     entity.Points.Count == 1 &&
+                                     entity.PointZ.Count == 1)
+                    .ToList();
+                var planEntities = fileEntities
+                    .Where(entity => !entity.IsSurveyPoint)
+                    .ToList();
+
+                var validPlanEntities = new List<CadPolylineEntity>();
+                if (planEntities.Count > 0)
+                    TryFilterMskPlanEntities(planEntities, textChars, true, out validPlanEntities);
+
+                var retainedEntities = new List<CadPolylineEntity>(validPlanEntities.Count + surveyPointEntities.Count);
+                retainedEntities.AddRange(validPlanEntities);
+                retainedEntities.AddRange(surveyPointEntities);
+
+                if (retainedEntities.Count == 0)
                 {
                     project.CadEntities.RemoveRange(addedStart, project.CadEntities.Count - addedStart);
                     if (project.TextLabels.Count > labelsStart)
@@ -953,11 +970,12 @@ namespace ExpertNormCAD.Parsers
                     ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Импорт CAD", $"Отсеян мелкий/пустой лист (<200 ед. нагрузки): {fileName}");
                     return;
                 }
-                if (validPlanEntities.Count != fileEntities.Count)
+
+                if (retainedEntities.Count != fileEntities.Count)
                 {
                     project.CadEntities.RemoveRange(addedStart, project.CadEntities.Count - addedStart);
-                    project.CadEntities.AddRange(validPlanEntities);
-                    addedEntities = validPlanEntities.Count;
+                    project.CadEntities.AddRange(retainedEntities);
+                    addedEntities = retainedEntities.Count;
                 }
             }
 
@@ -982,12 +1000,81 @@ namespace ExpertNormCAD.Parsers
             return ExpertNormCAD.Engines.FastDxfReader.Read(path, project, ClassifyLayer, DetectHolderByNetwork, EnrichNetworkSpecsFromText);
         }
 
+        private static void ApplyExpertNormDxfMetadata(string path, UnifiedProjectModel project, int startIndex)
+        {
+            try
+            {
+                if (ExpertNormCAD.Engines.FastDxfReader.IsBinaryDxf(path)) return;
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                var byHandle = project.CadEntities.Skip(startIndex)
+                    .Where(e => !string.IsNullOrWhiteSpace(e.HandleId))
+                    .GroupBy(e => e.HandleId, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                if (byHandle.Count == 0) return;
+                using var reader = new StreamReader(path, Encoding.GetEncoding(1251), true);
+                string handle = string.Empty;
+                bool inApp = false;
+                var data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                void Apply()
+                {
+                    if (inApp && byHandle.TryGetValue(handle, out var entity))
+                    {
+                        if (data.TryGetValue("EN_CODE", out var v)) entity.Material = v;
+                        if (data.TryGetValue("EN_ID", out v)) entity.HandleId = v;
+                        if (data.TryGetValue("EN_LAYER", out v)) entity.LayerName = v;
+                        if (data.TryGetValue("EN_BLOCK", out v)) entity.BlockName = v;
+                        if (data.TryGetValue("EN_FIELD", out v)) entity.FieldSemantics = v;
+                        if (data.TryGetValue("EN_STATUS", out v) && Enum.TryParse(v, true, out EngineeringWorkStatus status)) entity.WorkStatus = status;
+                        if (data.TryGetValue("EN_HOLDER", out v)) entity.BalanceHolder = v;
+                        if (data.TryGetValue("EN_EXT_CODE", out v)) entity.ExternalCode = v;
+                        if (data.TryGetValue("EN_CODE_SYS", out v)) entity.ExternalCodeSystem = v;
+                        if (data.TryGetValue("EN_NORM", out v)) entity.NormativeSymbolNumber = v;
+                        if (data.TryGetValue("EN_NORM_SRC", out v)) entity.NormativeSource = v;
+                        if (data.TryGetValue("EN_Z_MASK", out v))
+                        {
+                            entity.PointZIsExplicit.Clear();
+                            foreach (char c in v) entity.PointZIsExplicit.Add(c == '1');
+                        }
+                    }
+                    handle = string.Empty; inApp = false; data.Clear();
+                }
+                string? codeLine;
+                while ((codeLine = reader.ReadLine()) != null)
+                {
+                    string? valueLine = reader.ReadLine();
+                    if (valueLine == null) break;
+                    if (!int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int code)) continue;
+                    string value = valueLine.Trim();
+                    if (code == 0) { Apply(); }
+                    else if (code == 5) handle = value;
+                    else if (code == 1001) inApp = value.Equals("EXPERTNORMCAD", StringComparison.OrdinalIgnoreCase);
+                    else if (inApp && code == 1000)
+                    {
+                        int split = value.IndexOf('=');
+                        if (split > 0) data[value.Substring(0, split)] = value.Substring(split + 1);
+                    }
+                }
+                Apply();
+            }
+            catch (Exception ex)
+            {
+                ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("DXF XDATA", "Не удалось восстановить семантику ExpertNormCAD: " + ex.Message);
+            }
+        }
         private static void ImportMapInfoTabFile(string path, UnifiedProjectModel project)
         {
             string mifPath = Path.ChangeExtension(path, ".mif");
             if (File.Exists(mifPath))
             {
                 ImportMapInfoMifFile(mifPath, project);
+                var importedSource = project.SourceFiles.LastOrDefault(sf => string.Equals(sf.FilePath, mifPath, StringComparison.OrdinalIgnoreCase));
+                if (importedSource != null)
+                {
+                    importedSource.FilePath = path;
+                    importedSource.FileName = Path.GetFileName(path);
+                    importedSource.FormatType = "MapInfo TAB + MIF/MID";
+                    importedSource.Summary += " Геометрия прочитана из парного MIF/MID.";
+                }
                 return;
             }
 
@@ -1003,78 +1090,9 @@ namespace ExpertNormCAD.Parsers
 
         private static void ImportMapInfoMifFile(string path, UnifiedProjectModel project)
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            string[] lines = File.ReadAllLines(path, Encoding.GetEncoding(1251));
-            string layerBaseName = Path.GetFileNameWithoutExtension(path);
-            var (detectedType, isEng) = ClassifyLayer(layerBaseName);
-            int added = 0;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string line = lines[i].Trim();
-                if (line.StartsWith("Line ", StringComparison.OrdinalIgnoreCase))
-                {
-                    var nums = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (nums.Length >= 5)
-                    {
-                        var poly = new CadPolylineEntity
-                        {
-                            HandleId = $"MIF_{added + 1}",
-                            LayerName = layerBaseName,
-                            NetworkType = detectedType,
-                            IsEngineeringNetwork = isEng,
-                            BalanceHolder = DetectHolderByNetwork(detectedType)
-                        };
-                        poly.Points.Add((ParseDoubleSafe(nums.ElementAt(1)), ParseDoubleSafe(nums.ElementAt(2))));
-                        poly.Points.Add((ParseDoubleSafe(nums.ElementAt(3)), ParseDoubleSafe(nums.ElementAt(4))));
-                        project.CadEntities.Add(poly);
-                        added++;
-                    }
-                }
-                else if (line.StartsWith("Pline", StringComparison.OrdinalIgnoreCase))
-                {
-                    var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                    int vertexCount = 0;
-                    if (parts.Length >= 2 && int.TryParse(parts.ElementAt(1), out int vc))
-                        vertexCount = vc;
-                    else if (i + 1 < lines.Length && int.TryParse(lines[i + 1].Trim(), out int vcNext))
-                    {
-                        vertexCount = vcNext;
-                        i++;
-                    }
-                    if (vertexCount >= 2)
-                    {
-                        var poly = new CadPolylineEntity
-                        {
-                            HandleId = $"MIF_{added + 1}",
-                            LayerName = layerBaseName,
-                            NetworkType = detectedType,
-                            IsEngineeringNetwork = isEng,
-                            BalanceHolder = DetectHolderByNetwork(detectedType)
-                        };
-                        for (int k = 0; k < vertexCount && i + 1 < lines.Length; k++)
-                        {
-                            i++;
-                            var coords = lines[i].Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                            if (coords.Length >= 2)
-                                poly.Points.Add((ParseDoubleSafe(coords.ElementAt(0)), ParseDoubleSafe(coords.ElementAt(1))));
-                        }
-                        if (poly.Points.Count >= 2)
-                        {
-                            project.CadEntities.Add(poly);
-                            added++;
-                        }
-                    }
-                }
-            }
-            project.SourceFiles.Add(new LoadedSourceFile
-            {
-                FilePath = path,
-                FileName = Path.GetFileName(path),
-                FormatType = "MapInfo MIF",
-                DetectedDiscipline = $"ГИС MapInfo ({detectedType})",
-                Summary = $"Загружено объектов из MapInfo: {added}"
-            });
+            Engines.DigitalMapInterchangeEngine.ImportMapInfo(path, project);
         }
+
         private sealed class PdfCachePayload
         {
             public PdfCachePayload() { }

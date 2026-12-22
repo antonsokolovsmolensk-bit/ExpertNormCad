@@ -1,4 +1,5 @@
 using ExpertNormCAD.Engines;
+using ExpertNormCAD.Core;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -42,7 +43,20 @@ namespace ExpertNormCAD
 
             try
             {
+                // StartupUri отключён: сначала проверяем лицензию, затем создаём главное окно.
                 base.OnStartup(e);
+                if (LicenseManager.IsLicenseSystemProvisioned && !LicenseManager.IsActivated)
+                {
+                    if (!LicenseManager.ShowActivationDialog())
+                    {
+                        Shutdown(2);
+                        return;
+                    }
+                }
+
+                var mainWindow = new MainWindow();
+                MainWindow = mainWindow;
+                mainWindow.Show();
             }
             catch (Exception ex)
             {

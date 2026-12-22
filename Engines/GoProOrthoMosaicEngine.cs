@@ -23,9 +23,10 @@ namespace ExpertNormCAD.Engines
             if (string.IsNullOrWhiteSpace(sessionFolder) || !Directory.Exists(sessionFolder))
                 return (false, null, "Папка выезда GoPro / Insta360 не найдена.");
 
-            onProgress?.Invoke("Поиск панорам 360° за один выезд и привязка к МСК-25...");
+            int gpsTracksLoaded = GroundMediaEngine.LoadExternalGpsTracksFromFolder(sessionFolder);
+            onProgress?.Invoke($"Поиск панорам 360° (GPX/CSV загружено: {gpsTracksLoaded}) за один выезд и привязка к МСК-25...");
 
-            var panos = Directory.EnumerateFiles(sessionFolder, "*.*", SearchOption.TopDirectoryOnly)
+            var sourcePaths = Directory.EnumerateFiles(sessionFolder, "*.*", SearchOption.TopDirectoryOnly)
                 .Where(f =>
                 {
                     string ext = Path.GetExtension(f).ToLowerInvariant();
@@ -35,13 +36,36 @@ namespace ExpertNormCAD.Engines
                         return false;
                     try { return new FileInfo(f).Length > 250_000; } catch { return false; }
                 })
-                .Select(f => GroundMediaEngine.ReadPanoramaOrPhotoMetadata(f, GroundMediaEngine.Tracks))
-                .Where(m => m != null && m.IsEquirectangular360 && Math.Abs(m.MskE) > 1000 && Math.Abs(m.MskN) > 1000)
-                .Cast<GroundPanoramaFrame>()
                 .ToList();
 
+            var panos = new List<GroundPanoramaFrame>();
+            foreach (string sourcePath in sourcePaths)
+            {
+                string imagePath = sourcePath;
+                if (Path.GetExtension(sourcePath).Equals(".insp", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string cacheDir = Path.Combine(FieldMediaEngine.GetUnifiedDatabaseRoot(), "ConvertedInsta360", Path.GetFileName(sessionFolder));
+                        imagePath = Insta360ToGoProPanoConverter.ConvertInspToGoProJpg(sourcePath, cacheDir, true);
+                    }
+                    catch (Exception ex)
+                    {
+                        SessionBlackBoxLogger.Log("GoPro", $"Не удалось преобразовать Insta360 .insp {Path.GetFileName(sourcePath)}: {ex.Message}");
+                        continue;
+                    }
+                }
+
+                var meta = GroundMediaEngine.ReadPanoramaOrPhotoMetadata(imagePath, GroundMediaEngine.Tracks);
+                if (meta != null && meta.IsEquirectangular360 &&
+                    Math.Abs(meta.MskE) > 1000 && Math.Abs(meta.MskN) > 1000)
+                    panos.Add(meta);
+            }
+
+            SessionBlackBoxLogger.Log("GoPro", $"Объектный мозаичный слой: найдено панорам с координатами {panos.Count} из {sourcePaths.Count}; GPX/CSV-треков загружено {gpsTracksLoaded}.");
             if (panos.Count < 2)
-                return (false, null, "В выбранном выезде меньше 2 панорам 360° с координатами МСК-25.");
+                return (false, null,
+                    $"Для геопривязанного объектного плана найдено только {panos.Count} панорам с координатами из {sourcePaths.Count} файлов. GPX/CSV-треков загружено: {gpsTracksLoaded}. Проверьте время съёмки и GPS-трек.");
 
             // Фильтр строго одного дня выезда
             var dayGroup = panos

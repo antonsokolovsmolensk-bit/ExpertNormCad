@@ -2,9 +2,9 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Инспектор метрики и семантики ГИС (F5)"
-        Width="490" Height="460" WindowStyle="ToolWindow" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
-        Background="#0F172A" Foreground="#F8FAFC">
-    <Grid Margin="10">
+        Width="430" Height="390" MinWidth="400" MinHeight="340" WindowStyle="ToolWindow" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
+        Background="#E60F172A" Foreground="#F8FAFC">
+    <Grid Margin="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -12,10 +12,10 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+        <Border Grid.Row="0" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="6" Margin="0,0,0,6">
             <StackPanel>
-                <TextBlock x:Name="TxtObjHeader" Text="Объект не выбран" FontWeight="SemiBold" FontSize="12.5" Foreground="#38BDF8"/>
-                <TextBlock x:Name="TxtObjMetrics" Text="Метрика: —" FontSize="11.5" Foreground="#CBD5E1" Margin="0,3,0,0"/>
+                <TextBlock x:Name="TxtObjHeader" Text="Объект не выбран" FontWeight="SemiBold" FontSize="12" Foreground="#38BDF8" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="TxtObjMetrics" Text="Метрика: —" FontSize="11" Foreground="#CBD5E1" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
 
@@ -37,7 +37,7 @@
             </DataGrid.Columns>
         </DataGrid>
 
-        <DockPanel Grid.Row="2" Margin="0,8,0,8">
+        <DockPanel Grid.Row="2" Margin="0,6,0,6">
             <ComboBox x:Name="CmbPresetSem" DockPanel.Dock="Left" Width="195" Height="26" Margin="0,0,6,0"
                       Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" SelectedIndex="0">
                 <ComboBoxItem Tag="9|Собственное название" Content="9 · Собственное название"/>

@@ -29,6 +29,14 @@ namespace ExpertNormCAD.Engines
         public bool IsDashed { get; set; }
         public string LayerName { get; set; } = "Общий";
         public string DefaultSemantics { get; set; } = "";
+        public string CatalogOrigin { get; set; } = "Внутренний идентификатор каталога ExpertNormCAD; нормативный номер не подтверждён";
+        public string NormativeSymbolNumber { get; set; } = "";
+        public string NormativeStatus { get; set; } = "Unverified";
+        public string NormativeReference { get; set; } = "";
+        public string NormativeScaleTag { get; set; } = "";
+        public string DxfLayerName { get; set; } = "";
+        public string MapInfoLayerName { get; set; } = "";
+        public Dictionary<string, string> ExternalCodeMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public int UsageCount { get; set; }
 
         public string DisplayLabel => $"{Code} · {Name}";
@@ -163,6 +171,22 @@ namespace ExpertNormCAD.Engines
 
         private static readonly List<ObjClassifierItem> _catalog = BuildFullGostCatalog();
 
+        private static readonly string MappingOverridesPath = Path.Combine(ConfigDir, "digital_map_mappings.json");
+
+        private sealed class MappingOverrideRecord
+        {
+            public string Code { get; set; } = "";
+            public string NormativeSymbolNumber { get; set; } = "";
+            public string NormativeStatus { get; set; } = "Unverified";
+            public string NormativeReference { get; set; } = "";
+            public string NormativeScaleTag { get; set; } = "";
+            public string DxfLayerName { get; set; } = "";
+            public string MapInfoLayerName { get; set; } = "";
+            public Dictionary<string, string> ExternalCodeMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        static CameralClassifierEngineV2() => LoadMappingOverrides();
+
         public static IReadOnlyList<ObjClassifierItem> Catalog => _catalog;
 
         public static CameralEditorSettingsV2 LoadSettings()
@@ -217,13 +241,129 @@ namespace ExpertNormCAD.Engines
                     x.Section.Contains(s, StringComparison.OrdinalIgnoreCase) ||
                     x.SubGroup.Contains(s, StringComparison.OrdinalIgnoreCase));
             }
-            return q;
+            return q
+                .GroupBy(x => x.Code, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderByDescending(x => string.Equals(x.ScaleTag, scaleTag, StringComparison.OrdinalIgnoreCase)).First());
         }
 
         public static ObjClassifierItem? FindByCode(string? code)
         {
             if (string.IsNullOrWhiteSpace(code)) return null;
             return _catalog.FirstOrDefault(x => string.Equals(x.Code, code.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Точное сопоставление внешнего кода по явно заданной системе кодирования; без эвристик.</summary>
+        public static ObjClassifierItem? FindByExternalCode(string? externalCode, string? codeSystem)
+        {
+            if (string.IsNullOrWhiteSpace(externalCode) || string.IsNullOrWhiteSpace(codeSystem)) return null;
+            var matches = _catalog.Where(item => item.ExternalCodeMappings.TryGetValue(codeSystem.Trim(), out var value) &&
+                string.Equals(value, externalCode.Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            return matches.Count == 1 ? matches[0] : null;
+        }
+
+        private static void LoadMappingOverrides()
+        {
+            try
+            {
+                if (!File.Exists(MappingOverridesPath)) return;
+                var records = JsonSerializer.Deserialize<List<MappingOverrideRecord>>(File.ReadAllText(MappingOverridesPath)) ?? new();
+                foreach (var record in records)
+                {
+                    var item = FindByCode(record.Code);
+                    if (item == null) continue;
+                    item.NormativeSymbolNumber = record.NormativeSymbolNumber ?? "";
+                    item.NormativeStatus = record.NormativeStatus ?? "Unverified";
+                    item.NormativeReference = record.NormativeReference ?? "";
+                    item.NormativeScaleTag = record.NormativeScaleTag ?? "";
+                    item.DxfLayerName = record.DxfLayerName ?? "";
+                    item.MapInfoLayerName = record.MapInfoLayerName ?? "";
+                    item.ExternalCodeMappings = new Dictionary<string, string>(
+                        record.ExternalCodeMappings ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+                }
+            }
+            catch { }
+        }
+
+        private static void SaveMappingOverrides()
+        {
+            try
+            {
+                Directory.CreateDirectory(ConfigDir);
+                var records = _catalog.Where(item =>
+                    !string.IsNullOrWhiteSpace(item.NormativeSymbolNumber) ||
+                    !string.IsNullOrWhiteSpace(item.NormativeReference) ||
+                    !string.IsNullOrWhiteSpace(item.DxfLayerName) ||
+                    !string.IsNullOrWhiteSpace(item.MapInfoLayerName) ||
+                    item.ExternalCodeMappings.Count > 0)
+                    .Select(item => new MappingOverrideRecord
+                    {
+                        Code = item.Code,
+                        NormativeSymbolNumber = item.NormativeSymbolNumber,
+                        NormativeStatus = item.NormativeStatus,
+                        NormativeReference = item.NormativeReference,
+                        NormativeScaleTag = item.NormativeScaleTag,
+                        DxfLayerName = item.DxfLayerName,
+                        MapInfoLayerName = item.MapInfoLayerName,
+                        ExternalCodeMappings = new Dictionary<string, string>(item.ExternalCodeMappings, StringComparer.OrdinalIgnoreCase)
+                    }).ToList();
+                File.WriteAllText(MappingOverridesPath, JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { }
+        }
+
+        public static string SetNormativeMapping(string internalCode, string symbolNumber, string reference, string scaleTag, bool confirmedFromSource)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            if (confirmedFromSource && (string.IsNullOrWhiteSpace(symbolNumber) ||
+                string.IsNullOrWhiteSpace(reference) || string.IsNullOrWhiteSpace(scaleTag)))
+                return "Для подтверждения нужны номер знака, нормативный источник и масштаб.";
+            item.NormativeSymbolNumber = (symbolNumber ?? "").Trim();
+            item.NormativeReference = (reference ?? "").Trim();
+            item.NormativeScaleTag = (scaleTag ?? "").Trim();
+            item.NormativeStatus = confirmedFromSource ? "Verified" :
+                (string.IsNullOrWhiteSpace(item.NormativeSymbolNumber) ? "Unverified" : "PendingVerification");
+            SaveMappingOverrides();
+            return confirmedFromSource
+                ? $"Соответствие {item.Code} подтверждено и сохранено."
+                : $"Черновое соответствие {item.Code} сохранено без статуса подтверждения.";
+        }
+
+        public static string SetExternalCodeMapping(string internalCode, string codeSystem, string externalCode)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            if (string.IsNullOrWhiteSpace(codeSystem) || string.IsNullOrWhiteSpace(externalCode))
+                return "Укажите систему кодирования и внешний код.";
+            string system = codeSystem.Trim();
+            string value = externalCode.Trim();
+            var conflict = _catalog.FirstOrDefault(x => !ReferenceEquals(x, item) &&
+                x.ExternalCodeMappings.TryGetValue(system, out var existing) &&
+                string.Equals(existing, value, StringComparison.OrdinalIgnoreCase));
+            if (conflict != null)
+                return $"Конфликт: {system}/{value} уже назначен внутреннему коду {conflict.Code}.";
+            item.ExternalCodeMappings[system] = value;
+            SaveMappingOverrides();
+            return $"Внешний код {system}/{value} связан с {item.Code}.";
+        }
+
+        public static string RemoveExternalCodeMapping(string internalCode, string codeSystem)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            item.ExternalCodeMappings.Remove(codeSystem ?? "");
+            SaveMappingOverrides();
+            return $"Сопоставление системы {codeSystem} для {item.Code} удалено.";
+        }
+
+        public static string SetExportLayerNames(string internalCode, string dxfLayerName, string mapInfoLayerName)
+        {
+            var item = FindByCode(internalCode);
+            if (item == null) return $"Внутренний код не найден: {internalCode}";
+            item.DxfLayerName = (dxfLayerName ?? "").Trim();
+            item.MapInfoLayerName = (mapInfoLayerName ?? "").Trim();
+            SaveMappingOverrides();
+            return $"Слои экспорта для {item.Code} сохранены.";
         }
 
         public static void MarkUsed(ObjClassifierItem? item)
@@ -366,6 +506,13 @@ namespace ExpertNormCAD.Engines
                 });
             }
 
+            void AddLocal(string scale, string section, string sub, string code, string name,
+                ObjGeometryKind geom, string color, string fill, double width, bool dashed, string acadLayer)
+            {
+                Add(scale, section, sub, code, name, geom, color, fill, width, dashed, acadLayer);
+                list[^1].CatalogOrigin = "Внутреннее расширение ExpertNormCAD; не официальный номер условного знака";
+            }
+
             // 1. Опорные пункты
             Add("Common", "1. Опорные пункты", "Пункты ГГС и ОГС", "11100010", "Пункт ГГС (триангуляция / полигонометрия)", ObjGeometryKind.Point, "#EF4444", "#44EF4444", 1.8, false, "Геодезия_Пункты_ГГС", "9=;401=");
             Add("Common", "1. Опорные пункты", "Пункты ГГС и ОГС", "11100020", "Пункт астрономический / ориентирный", ObjGeometryKind.Point, "#EF4444", "#44EF4444", 1.8, false, "Геодезия_Пункты_ГГС", "9=;401=");
@@ -438,7 +585,7 @@ namespace ExpertNormCAD.Engines
             Add("Common", "5. Промышленность и соцобъекты", "Социокультурные и спецобъекты", "93200020", "Спортплощадка / стадион / кладбище / парк культуры", ObjGeometryKind.Polygon, "#818CF8", "#22818CF8", 1.4, true, "Общественные_Объекты", "9=");
             Add("Common", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "71100010", "Водопровод подземный (В)", ObjGeometryKind.Line, "#3B82F6", "#00000000", 1.8, true, "Коммуникации_Водопровод_Сущ", "2=;1=;401=");
             Add("Common", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "71100020", "Канализация бытовая (К)", ObjGeometryKind.Line, "#92400E", "#00000000", 1.8, true, "Коммуникации_Канализация_Сущ", "2=;1=;401=");
-            Add("Common", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "71100030", "Канализация ливневая / дренаж (КЛ / Д)", ObjGeometryKind.Line, "#06B6D4", "#00000000", 1.8, true, "Коммуникации_Ливневка_Сущ", "2=;1=;401=");
+            AddLocal("Common", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ЛИВН_СЕТЬ_СУЩ", "Канализация ливневая / дренаж (существующая сеть)", ObjGeometryKind.Line, "#06B6D4", "#00000000", 1.8, true, "Коммуникации_Ливневка_Сущ");
             Add("Common", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "71100040", "Теплосеть подземная (Т)", ObjGeometryKind.Line, "#EF4444", "#00000000", 2.0, true, "Коммуникации_Теплосеть_Сущ", "2=;3=");
             Add("Common", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "71100050", "Газопровод подземный (Г)", ObjGeometryKind.Line, "#EAB308", "#00000000", 1.8, true, "Коммуникации_Газопровод_Сущ", "3=;2=;1=");
             Add("Common", "5. Промышленность и соцобъекты", "Кабели и воздушные сети", "71200010", "Кабель силовой подземный (КЛ / Э)", ObjGeometryKind.Line, "#DC2626", "#00000000", 1.6, true, "Коммуникации_Кабель_Эл_Сущ", "3=");
@@ -461,6 +608,96 @@ namespace ExpertNormCAD.Engines
             Add("Common", "6. Дорожная сеть", "Мосты и путепроводы", "81300010", "Мост / путепровод / эстакада / тоннель", ObjGeometryKind.Polygon, "#F43F5E", "#33F43F5E", 2.0, false, "Транспорт_Мосты", "1=;9=");
             Add("Common", "6. Дорожная сеть", "Мосты и путепроводы", "81300020", "Мост малый / труба водопропускная / брод / паром", ObjGeometryKind.Line, "#FB7185", "#00000000", 1.8, false, "Транспорт_Трубы_Мосты");
             Add("Common", "6. Дорожная сеть", "Характеристики дорожных сетей", "81250010", "Подпись характеристики дороги (ширина / покрытие)", ObjGeometryKind.Point, "#FDE047", "#00000000", 1.0, false, "Дороги_Характеристики", "9=;1=;2=");
+
+            // Дополнительные объекты масштаба 1:500. Коды здесь семантические (ExpertNormCAD),
+            // а не вымышленные номера знаков ГОСТ/топографического альбома.
+            AddLocal("Scale500", "4. Населённые пункты", "Улицы и проезды", "ДОР_ОСЬ", "Ось улицы / дворового проезда", ObjGeometryKind.Line, "#F59E0B", "#00000000", 1.6, true, "Улицы_Оси");
+            AddLocal("Scale500", "4. Населённые пункты", "Пешеходная инфраструктура", "ТР", "Тротуар / пешеходная полоса (контур)", ObjGeometryKind.Polygon, "#CBD5E1", "#33CBD5E1", 1.3, false, "НП_Тротуары");
+            AddLocal("Scale500", "4. Населённые пункты", "Пешеходная инфраструктура", "ПЕШ_ДОР", "Пешеходная дорожка", ObjGeometryKind.Line, "#A5B4FC", "#00000000", 1.4, true, "НП_ПешеходныеДорожки");
+            AddLocal("Scale500", "4. Населённые пункты", "Пешеходная инфраструктура", "ОТМОСТКА", "Отмостка здания (контур покрытия)", ObjGeometryKind.Polygon, "#94A3B8", "#2294A3B8", 1.2, false, "НП_Отмостки");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "БР", "Бортовой камень / бордюр", ObjGeometryKind.Line, "#E2E8F0", "#00000000", 1.8, false, "Дороги_Бордюры");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "ВАЛ_АСФ", "Асфальтовый валик / лежачий полицейский", ObjGeometryKind.Line, "#F59E0B", "#00000000", 1.8, false, "Дороги_Водоотводные_Валики");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные ограждения и устройства", "МЕТ_ОТБ", "Металлический дорожный отбойник", ObjGeometryKind.Line, "#CBD5E1", "#00000000", 1.8, false, "Дороги_Отбойники_Металлические");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные ограждения и устройства", "ПЛАСТ_ОТБ", "Пластиковый дорожный отбойник", ObjGeometryKind.Line, "#F97316", "#00000000", 1.8, false, "Дороги_Отбойники_Пластиковые");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные ограждения и устройства", "БЕТ_БЛОК", "Бетонный блок / разделительное ограждение", ObjGeometryKind.Line, "#94A3B8", "#00000000", 2.0, false, "Дороги_Бетонные_Блоки");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные устройства", "ПОЛУСФЕР", "Дорожная ограничительная полусфера", ObjGeometryKind.Point, "#FBBF24", "#44FBBF24", 1.5, false, "Дороги_Полусферы");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные устройства", "ФОНАРЬ", "Опора наружного освещения / фонарь", ObjGeometryKind.Point, "#FDE68A", "#44FDE68A", 1.5, false, "Освещение_Фонари");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "ДОР_ПЧ", "Проезжая часть (площадной контур)", ObjGeometryKind.Polygon, "#64748B", "#3364748B", 1.5, false, "Дороги_ПроезжаяЧасть");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "РАЗД_ПОЛОСА", "Разделительная полоса", ObjGeometryKind.Polygon, "#84CC16", "#2284CC16", 1.2, false, "Дороги_РазделительнаяПолоса");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "ОБОЧ", "Обочина / обрез дороги", ObjGeometryKind.Line, "#D6B98C", "#00000000", 1.3, true, "Дороги_Обочины");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "КЮВЕТ", "Придорожная канава / кювет", ObjGeometryKind.Line, "#06B6D4", "#00000000", 1.5, false, "Дороги_Кюветы");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "СМЕНА_ПОКР", "Граница смены материала покрытия", ObjGeometryKind.Line, "#FDE047", "#00000000", 1.2, true, "Дороги_СменаПокрытия");
+            AddLocal("Scale500", "6. Дорожная сеть", "Поперечный профиль и элементы дороги", "ЛОТОК", "Водоотводный лоток вдоль дороги", ObjGeometryKind.Line, "#22D3EE", "#00000000", 1.4, false, "Дороги_ВодоотводныеЛотки");
+            AddLocal("Scale500", "6. Дорожная сеть", "Пешеходная инфраструктура", "ПЕШ_ПЕРЕХ", "Пешеходный переход (контур)", ObjGeometryKind.Polygon, "#F8FAFC", "#33F8FAFC", 1.3, true, "Дороги_ПешеходныеПереходы");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные устройства", "СТОЯНКА", "Площадка стоянки / парковки", ObjGeometryKind.Polygon, "#94A3B8", "#2294A3B8", 1.4, false, "Дороги_Стоянки");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные устройства", "ДОР_ЗНАК", "Дорожный знак (точечный объект)", ObjGeometryKind.Point, "#FBBF24", "#44FBBF24", 1.5, false, "Дороги_ДорожныеЗнаки");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные устройства", "СВЕТОФОР", "Светофор", ObjGeometryKind.Point, "#EF4444", "#44EF4444", 1.5, false, "Дороги_Светофоры");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные устройства", "ОСТАН", "Остановка общественного транспорта", ObjGeometryKind.Point, "#38BDF8", "#4438BDF8", 1.5, false, "Дороги_Остановки");
+
+            AddLocal("Scale500", "2. Рельеф", "Откосы и бровки", "31200010", "Бровка / линия откоса", ObjGeometryKind.Line, "#D97706", "#00000000", 1.6, false, "Рельеф_Откосы");
+            AddLocal("Scale500", "7. Растительный покров и грунты", "Озеленение и благоустройство", "91200010", "Клумба / цветник", ObjGeometryKind.Polygon, "#4ADE80", "#334ADE80", 1.4, false, "Благоустройство_Клумбы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Электроснабжение и связь", "71400020", "Опора электроснабжения", ObjGeometryKind.Point, "#FDE047", "#44FDE047", 1.5, false, "ЛЭП_Опоры");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные кабельные сети", "71100030", "Кабельная линия / КЛ", ObjGeometryKind.Line, "#A78BFA", "#00000000", 1.5, false, "Подземные_Кабель_КЛ");
+
+            // Дополнение инженерных сетей 1:500: самостоятельные семантические объекты,
+            // внутри прежней папки «5. Промышленность и соцобъекты».
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ВОД_СЕТЬ", "Водопроводная сеть (трасса)", ObjGeometryKind.Line, "#3B82F6", "#00000000", 1.7, true, "Коммуникации_Водопровод");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "КАН_БЫТ", "Канализация бытовая / хозяйственно-фекальная", ObjGeometryKind.Line, "#A16207", "#00000000", 1.7, true, "Коммуникации_Канализация_Бытовая");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "КАН_ЛИВН", "Канализация ливневая", ObjGeometryKind.Line, "#06B6D4", "#00000000", 1.7, true, "Коммуникации_Канализация_Ливневая");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ДРЕНАЖ_СЕТЬ", "Дренажная сеть", ObjGeometryKind.Line, "#22D3EE", "#00000000", 1.5, true, "Коммуникации_Дренаж");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ТЕПЛОСЕТЬ", "Тепловая сеть (подающий / обратный трубопровод)", ObjGeometryKind.Line, "#EF4444", "#00000000", 1.8, true, "Коммуникации_Теплосеть");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ГАЗОПРОВОД", "Газопровод", ObjGeometryKind.Line, "#EAB308", "#00000000", 1.7, true, "Коммуникации_Газопровод");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные кабельные сети", "КАБЕЛЬ_СИЛ", "Кабель силовой / электроснабжение", ObjGeometryKind.Line, "#DC2626", "#00000000", 1.6, true, "Коммуникации_Кабель_Силовой");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные кабельные сети", "КАБЕЛЬ_СВЯЗЬ", "Кабель связи / ВОЛС", ObjGeometryKind.Line, "#10B981", "#00000000", 1.5, true, "Коммуникации_Кабель_Связь");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Кабели и воздушные сети", "ВЛ_СЕТЬ", "Воздушная линия электроснабжения", ObjGeometryKind.Line, "#F43F5E", "#00000000", 1.7, false, "Коммуникации_Воздушная_ЛЭП");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Кабели и воздушные сети", "ВЛ_СВЯЗЬ", "Воздушная линия связи", ObjGeometryKind.Line, "#10B981", "#00000000", 1.5, true, "Коммуникации_Воздушная_Связь");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "ГИДРАНТ", "Пожарный гидрант", ObjGeometryKind.Point, "#EF4444", "#44EF4444", 1.6, false, "Водоснабжение_Гидранты");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "АРМАТУРА_ВОД", "Задвижка / вентиль водопроводной сети", ObjGeometryKind.Point, "#3B82F6", "#443B82F6", 1.5, false, "Водоснабжение_Арматура");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "ВОДОМЕР", "Водомерный узел / водомер", ObjGeometryKind.Point, "#60A5FA", "#4460A5FA", 1.5, false, "Водоснабжение_Водомеры");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "КОЛОДЕЦ_КАН", "Канализационный смотровой колодец", ObjGeometryKind.Point, "#A16207", "#44A16207", 1.6, false, "Канализация_Колодцы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "КНС", "Канализационная насосная станция", ObjGeometryKind.Polygon, "#A16207", "#33A16207", 1.6, false, "Канализация_КНС");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "ТЕПЛОКАМЕРА", "Тепловая камера", ObjGeometryKind.Point, "#EF4444", "#44EF4444", 1.6, false, "Теплосеть_Камеры");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "ГРП", "Газорегуляторный пункт / шкаф", ObjGeometryKind.Polygon, "#EAB308", "#33EAB308", 1.6, false, "Газоснабжение_ГРП");
+            // Городская улично-дорожная сеть: типы улиц и проездов разведены по существующим подразделам.
+            AddLocal("Scale500", "4. Населённые пункты", "Улицы и проезды", "УЛ_МАГ_ОСЬ", "Ось магистральной улицы", ObjGeometryKind.Line, "#EF4444", "#00000000", 1.8, false, "Улицы_Магистральные_Оси");
+            AddLocal("Scale500", "4. Населённые пункты", "Улицы и проезды", "УЛ_МЕСТ_ОСЬ", "Ось городской улицы местного значения", ObjGeometryKind.Line, "#F97316", "#00000000", 1.6, false, "Улицы_Местные_Оси");
+            AddLocal("Scale500", "4. Населённые пункты", "Улицы и проезды", "ПРОЕЗД_ДВОР", "Внутриквартальный / дворовый проезд", ObjGeometryKind.Line, "#F59E0B", "#00000000", 1.4, true, "Улицы_Дворовые_Проезды");
+            AddLocal("Scale500", "4. Населённые пункты", "Части кварталов", "ДВОР_ТЕР", "Дворовая территория / внутриквартальное пространство", ObjGeometryKind.Polygon, "#FDBA74", "#18FDBA74", 1.3, true, "НП_ДворовыеТерритории");
+            AddLocal("Scale500", "4. Населённые пункты", "Улицы и проезды", "ПЛОЩАДЬ_УЛ", "Уличная площадь / разворотная площадка", ObjGeometryKind.Polygon, "#94A3B8", "#2294A3B8", 1.4, false, "Улицы_Площади_Развороты");
+            // Коды полевой съёмки, ранее распознававшиеся, но не имевшие отдельной карточки в легенде.
+            // Это семантические карточки ExpertNormCAD; они не являются официальными номерами знаков.
+            AddLocal("Scale500", "2. Рельеф", "Отметки и съёмочные точки", "ОТМ", "Отметка высоты / высотный пикет", ObjGeometryKind.Point, "#FBBF24", "#44FBBF24", 1.4, false, "Рельеф_Отметки");
+            AddLocal("Scale500", "1. Опорные пункты", "Опорные точки привязки", "УГОЛ_GCP", "Опорная точка привязки ортофотоплана", ObjGeometryKind.Point, "#F97316", "#44F97316", 1.6, false, "Геодезия_Опорные_Точки");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "КР_КОЛ", "Край / контур колодца", ObjGeometryKind.Polygon, "#38BDF8", "#2238BDF8", 1.5, false, "Подземные_Колодцы_Контур");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "ЛЮК", "Люк / смотровой колодец", ObjGeometryKind.Point, "#38BDF8", "#4438BDF8", 1.5, false, "Подземные_Колодцы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Опоры и упоры", "НОГА", "Упор / подкос опоры", ObjGeometryKind.Line, "#F97316", "#00000000", 1.5, false, "ЛЭП_Упоры_Опор");
+            AddLocal("Scale500", "8. Границы и ограждения", "Опоры и упоры", "КАМ_УПОР", "Каменный упор ограждения", ObjGeometryKind.Line, "#A78BFA", "#00000000", 1.5, false, "Границы_Упоры_Заборов");
+            AddLocal("Scale500", "2. Рельеф", "Откосы, подошвы и промоины", "ПОДОШ", "Подошва откоса / стенки", ObjGeometryKind.Line, "#D97706", "#00000000", 1.6, false, "Рельеф_Подошвы_Откосов");
+            AddLocal("Scale500", "2. Рельеф", "Откосы, подошвы и промоины", "ПРОМОИН", "Промоина / размыв", ObjGeometryKind.Line, "#B45309", "#00000000", 1.5, true, "Рельеф_Промоины");
+            AddLocal("Scale500", "7. Растительный покров и грунты", "Грунты и скалы", "61200020", "Скала / каменистый выход", ObjGeometryKind.Polygon, "#A3A3A3", "#33A3A3A3", 1.4, true, "Грунты_Скалы");
+            AddLocal("Scale500", "6. Дорожная сеть", "Автомобильные дороги с покрытием", "ДОР_МАГ", "Асфальтовое покрытие (контур)", ObjGeometryKind.Polygon, "#64748B", "#3364748B", 1.5, false, "Дороги_Асфальт_Покрытие");
+            AddLocal("Scale500", "6. Дорожная сеть", "Грунтовые и полевые дороги", "ДОР_ГР", "Щебёночное / гравийное покрытие (контур)", ObjGeometryKind.Polygon, "#A16207", "#33A16207", 1.4, false, "Дороги_Щебень_Покрытие");
+            AddLocal("Scale500", "4. Населённые пункты", "Покрытия, тротуары, переходы", "ПЛИТА", "Бетонная площадка / плиточное покрытие", ObjGeometryKind.Polygon, "#94A3B8", "#3394A3B8", 1.4, false, "Дороги_Бетонные_площадки");
+            AddLocal("Scale500", "8. Границы и ограждения", "Ограждения", "ВОРОТА", "Ворота / калитка", ObjGeometryKind.Line, "#E879F9", "#00000000", 1.6, false, "Границы_Ворота");
+            AddLocal("Scale500", "8. Границы и ограждения", "Ограждения", "ЗАБ", "Забор / ограждение", ObjGeometryKind.Line, "#C084FC", "#00000000", 1.5, false, "Границы_Ограждения");
+            AddLocal("Scale500", "6. Дорожная сеть", "Дорожные ограждения и устройства", "ШАГ", "Шлагбаум", ObjGeometryKind.Line, "#FBBF24", "#00000000", 1.5, false, "Дороги_Шлагбаумы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Социокультурные и спецобъекты", "СТЕНД", "Информационный стенд", ObjGeometryKind.Line, "#60A5FA", "#00000000", 1.5, false, "Благоустройство_Стенды");
+            AddLocal("Scale500", "4. Населённые пункты", "Пешеходная инфраструктура", "ЛЕСТН", "Лестница / крыльцо", ObjGeometryKind.Line, "#CBD5E1", "#00000000", 1.5, false, "Сооружения_Лестницы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения и подпорные стенки", "ПОД_СТ", "Подпорная стенка", ObjGeometryKind.Line, "#A78BFA", "#00000000", 1.8, false, "Сооружения_Подпорные_стенки");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения и подпорные стенки", "КИРП_КЛАД", "Кирпичная кладка / стенка", ObjGeometryKind.Line, "#B45309", "#00000000", 1.6, false, "Сооружения_Кирпичная_кладка");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "ТП", "Трансформаторная подстанция (контур)", ObjGeometryKind.Polygon, "#EF4444", "#33EF4444", 1.6, false, "Энергетика_ТП");
+            AddLocal("Scale500", "4. Населённые пункты", "Отдельные строения", "ГАРАЖ", "Гараж (контур)", ObjGeometryKind.Polygon, "#FB923C", "#33FB923C", 1.5, false, "Здания_Гаражи");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Промпредприятия и складские зоны", "ПАВИЛЬОН", "Павильон / контейнер (самостоятельный контур)", ObjGeometryKind.Polygon, "#F97316", "#33F97316", 1.5, false, "Сооружения_Павильоны_Контейнеры");
+            AddLocal("Scale500", "4. Населённые пункты", "Отдельные строения", "ДОМ", "Здание / дом (контур)", ObjGeometryKind.Polygon, "#FB923C", "#33FB923C", 1.6, false, "Здания_Отдельные");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "МОЛНИЕОТВОД", "Молниеотвод", ObjGeometryKind.Point, "#FDE047", "#44FDE047", 1.5, false, "Энергетика_Молниеотводы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Водоснабжение", "НАСОС", "Насос / насосное оборудование", ObjGeometryKind.Point, "#38BDF8", "#4438BDF8", 1.5, false, "Водоснабжение_Насосы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Водоснабжение", "КОЛОНКА", "Водопроводная колонка", ObjGeometryKind.Point, "#38BDF8", "#4438BDF8", 1.5, false, "Водоснабжение_Колонки");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ЛИВН", "Ливневая канализация / трасса", ObjGeometryKind.Line, "#06B6D4", "#00000000", 1.6, false, "Подземные_Ливневка");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ТРУБА", "Подземный трубопровод (трасса)", ObjGeometryKind.Line, "#0EA5E9", "#00000000", 1.6, false, "Подземные_Трубопроводы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения на сетях", "ДНО_КОЛОДЦА", "Отметка дна колодца / лотка", ObjGeometryKind.Point, "#22D3EE", "#4422D3EE", 1.4, false, "Подземные_Колодцы");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Сооружения и подпорные стенки", "ПОД_СТ_НИЗ", "Нижняя линия / отметка подпорной стенки", ObjGeometryKind.Line, "#A78BFA", "#00000000", 1.4, true, "Сооружения_Подпорные_стенки");
+            AddLocal("Scale500", "5. Промышленность и соцобъекты", "Подземные трубопроводы", "ЛИВН_ДНО", "Дно / отметка ливневого лотка", ObjGeometryKind.Line, "#22D3EE", "#00000000", 1.4, true, "Подземные_Ливневка");
+            AddLocal("Scale500", "3. Гидрография", "Отметки дна", "ДНО_ВОДОЕМА", "Отметка дна водоёма", ObjGeometryKind.Point, "#38BDF8", "#4438BDF8", 1.4, false, "Гидрография_Отметки_Дна");
 
             // 7. Растительный покров и грунты
             Add("Common", "7. Растительный покров и грунты", "Леса и кустарники", "91100010", "Лес хвойный / лиственный / смешанный (контур)", ObjGeometryKind.Polygon, "#22C55E", "#2222C55E", 1.4, true, "Растительность_Лес", "1=");

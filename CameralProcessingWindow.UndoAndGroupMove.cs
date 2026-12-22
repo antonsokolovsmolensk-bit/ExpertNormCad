@@ -131,6 +131,7 @@ namespace ExpertNormCAD
                     Material = ent.Material,
                     NetworkType = ent.NetworkType,
                     BlockName = ent.BlockName,
+                    FieldSemantics = ent.FieldSemantics,
                     SourceFileName = ent.SourceFileName,
                     WorkStatus = ent.WorkStatus,
                     IsEngineeringNetwork = ent.IsEngineeringNetwork,
@@ -159,6 +160,7 @@ namespace ExpertNormCAD
                     Material = ent.Material,
                     NetworkType = ent.NetworkType,
                     BlockName = ent.BlockName,
+                    FieldSemantics = ent.FieldSemantics,
                     SourceFileName = ent.SourceFileName,
                     WorkStatus = ent.WorkStatus,
                     IsEngineeringNetwork = ent.IsEngineeringNetwork,
@@ -224,6 +226,7 @@ namespace ExpertNormCAD
             var prev = _cameralUndoStack.Pop();
             _cameralRedoStack.Push(CaptureCurrentCameralSnapshot(prev.Description));
             RestoreCameralSnapshot(prev);
+            SyncCamSatelliteStageVisibilityControls();
             SetProminentTrackHint($"↶ Отменено: {prev.Description} (в истории осталось: {_cameralUndoStack.Count})", false);
         }
 
@@ -238,39 +241,38 @@ namespace ExpertNormCAD
             var next = _cameralRedoStack.Pop();
             _cameralUndoStack.Push(CaptureCurrentCameralSnapshot(next.Description));
             RestoreCameralSnapshot(next);
+            SyncCamSatelliteStageVisibilityControls();
             SetProminentTrackHint($"↷ Возвращено: {next.Description}", false);
         }
 
         private bool HandleSmartEscapeInCameral()
         {
-            if (_groupSnapStage != GroupSnapStage.Off)
+            bool hadGroupMove = _groupSnapStage != GroupSnapStage.Off;
+            bool hadDraft = _draftPts.Count > 0 || _draftPoints.Count > 0;
+            bool hadActiveTool = _activeTool != CameralTool.None ||
+                                 (_activeToolId != "Select" && !string.IsNullOrEmpty(_activeToolId)) ||
+                                 _isPointSignMode || _isRadiusDotMode || _isRadiusDeleteMode;
+
+            if (hadGroupMove || hadDraft || hadActiveTool)
             {
+                // One Escape cancels the whole unfinished operation, not just its last vertex.
                 _groupSnapStage = GroupSnapStage.Off;
                 _groupMoveItems.Clear();
-                SetProminentTrackHint("Перенос группы снимков по 2 точкам отменён.", false);
-                CameralCanvas.InvalidateVisual();
-                return true;
-            }
+                _draftPts.Clear();
+                _draftPoints.Clear();
+                _activeTopologyIssues.Clear();
 
-            if (_draftPts.Count > 0)
-            {
-                _draftPts.RemoveAt(_draftPts.Count - 1);
-                SetProminentTrackHint(_draftPts.Count > 0
-                    ? $"Esc: удалена последняя точка эскиза (осталось: {_draftPts.Count})."
-                    : "Esc: эскиз очищен. Нажмите Esc ещё раз для выхода из рисования.", false);
-                CameralCanvas.InvalidateVisual();
-                return true;
-            }
-
-            if (_activeTool != CameralTool.None || (_activeToolId != "Select" && !string.IsNullOrEmpty(_activeToolId)) || _isPointSignMode)
-            {
+                // Reset both legacy and V2 tool state and synchronize the visible buttons.
+                ClearAllModes();
                 _activeTool = CameralTool.None;
                 _activeToolId = "Select";
-                _isPointSignMode = false;
-                _isRadiusDotMode = false;
-                _isRadiusDeleteMode = false;
-                _activeTopologyIssues.Clear();
-                SetProminentTrackHint("Выход из инструмента в обычный режим выбора (стрелка).", false);
+                UpdateLegacyToolButtonStates();
+
+                SetProminentTrackHint(
+                    hadGroupMove ? "Перенос группы отменён. Возвращён курсор выбора." :
+                    hadDraft ? "Черновик отменён целиком. Возвращён курсор выбора." :
+                    "Инструмент выключен. Возвращён курсор выбора.", false);
+                _sceneCacheDirty = true;
                 CameralCanvas.InvalidateVisual();
                 return true;
             }

@@ -1,11 +1,13 @@
 ﻿
 using ExpertNormCAD.Core;
+using ExpertNormCAD.Shared;
 using ExpertNormCAD.Engines;
 using ExpertNormCAD.Parsers;
 using Microsoft.Win32;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
 using System;
+using System.Diagnostics;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -25,6 +27,10 @@ namespace ExpertNormCAD
     public partial class MainWindow : Window
     {
         private readonly UnifiedProjectModel _project = new();
+        // Путь активного файла нужен для немедленного сохранения калибровки спутника.
+        private string? _currentProjectFilePath;
+        private bool _isSavingProject;
+        private CameralProcessingWindow? _cameralProcessingWindow;
         private NormativeDatabase _normDb;
         private FileSystemWatcher? _serverWatcher;
 
@@ -36,6 +42,8 @@ namespace ExpertNormCAD
         private bool _isPanning;
         private bool _isRotating3D;
         private bool _isDraggingGizmo;
+        private bool _isDraggingOrbitOverlay;
+        private Point _lastOrbitOverlayPosition;
         private double _yaw3D = 35.0;
         private double _pitch3D = 55.0;
         private double _sceneCenterX;
@@ -58,6 +66,8 @@ namespace ExpertNormCAD
 
         private enum CanvasToolMode { None, DrawPolyline, EditNodes, SetBoundaryPolygon, TrimEntity, BoxSelect, LassoSelect }
         private CanvasToolMode _toolMode = CanvasToolMode.None;
+        private bool _isStage3ManualDrawMode;
+        private SatelliteVectorizationWizardWindow? _satelliteVectorizationWizard;
         private readonly List<(double X, double Y)> _draftPoints = new();
         private (double X, double Y) _currentMouseWorld;
         private int _draggedVertexIndex = -1;
@@ -82,6 +92,8 @@ namespace ExpertNormCAD
         private readonly Dictionary<(int GX, int GY), double> _terrainGrid = new();
         private readonly Dictionary<(int GX, int GY), SKColor> _terrainTextureCache = new();
         private SatelliteProvider _cachedTextureProvider;
+        private SKBitmap? _cached3DTerrainTexture;
+        private string _cached3DTerrainTextureKey = string.Empty;
 
        
                 private async Task CheckForGitHubUpdatesOnStartupAsync()
@@ -116,11 +128,78 @@ namespace ExpertNormCAD
                 // Недоступность GitHub не должна мешать обычной работе программы.
                 System.Diagnostics.Debug.WriteLine($"Проверка обновлений: {ex.Message}");
             }
+            finally
+            {
+                // Проверяем тестовый канал после завершения стабильного диалога, не смешивая окна.
+                await CheckForControlBuildNotificationOnStartupAsync();
+            }
+        }
+
+        // Test channel is checked independently from stable GitHub Releases.
+        // This startup path only notifies and can open Settings; installation stays behind
+        // the explicit action in the dedicated "Контрольные сборки" settings section.
+        private async Task CheckForControlBuildNotificationOnStartupAsync()
+        {
+            try
+            {
+                await Task.Delay(2600);
+                var result = await AppUpdaterEngine.GetLatestControlBuildAsync();
+                var build = result.Build;
+                if (build == null || build.BuildNumber <= 0) return;
+
+                int installedBuildNumber = AppUpdaterEngine.GetCurrentBuildNumber();
+                if (build.BuildNumber <= installedBuildNumber) return;
+
+                string notes = string.IsNullOrWhiteSpace(build.Notes)
+                    ? "Контрольная сборка прошла публикацию после успешного CI."
+                    : build.Notes;
+                if (notes.Length > 900) notes = notes.Substring(0, 900) + "…";
+
+                var answer = MessageBox.Show(
+                    $"Доступна новая контрольная сборка ExpertNormCAD.\n\n" +
+                    $"{build.Name}\nТег: {build.Tag}\nУстановленная сборка: {installedBuildNumber}\n" +
+                    $"Новая сборка: {build.BuildNumber}\n\n{notes}\n\n" +
+                    "Это отдельный тестовый канал. Стабильная версия не изменяется. " +
+                    "Открыть настройки и перейти к блоку «Контрольные сборки»?",
+                    "Доступна контрольная сборка ExpertNormCAD",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (answer == MessageBoxResult.Yes)
+                    BtnAppSettings_Click(this, new RoutedEventArgs());
+            }
+            catch (Exception ex)
+            {
+                // A failed test-channel check must never interfere with the stable updater.
+                System.Diagnostics.Debug.WriteLine($"Проверка контрольных сборок: {ex.Message}");
+            }
+        }
+
+        private static string GetBuildVersionDisplay()
+        {
+            var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+            var attribute = (System.Reflection.AssemblyInformationalVersionAttribute?)
+                Attribute.GetCustomAttribute(assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+            string version = attribute?.InformationalVersion ?? assembly.GetName().Version?.ToString(3) ?? "unknown";
+            int buildMarker = version.IndexOf("+build.", StringComparison.OrdinalIgnoreCase);
+            if (buildMarker >= 0)
+                return $"v{version.Substring(0, buildMarker)} · сборка {version.Substring(buildMarker + 7)}";
+            return $"v{version}";
+        }
+
+        private void SetMainWindowTitle(string? context = null)
+        {
+            string version = GetBuildVersionDisplay();
+            Title = string.IsNullOrWhiteSpace(context)
+                ? $"ExpertNormCAD {version}"
+                : $"ExpertNormCAD {version} — {context}";
         }
 
         public MainWindow()
         {
             InitializeComponent();
+            Closing += OnMainWindowClosing;
+            SetMainWindowTitle();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
             this.MaxWidth = SystemParameters.MaximizedPrimaryScreenWidth;
             this.WindowState = WindowState.Maximized;
@@ -131,9 +210,11 @@ namespace ExpertNormCAD
             RefreshRecentProjectsCombo();
             ApplyAppearance(); // фоновая картинка/тема должны применяться и после перезапуска
 
-            // Автослежение за папкой съёмок: новые файлы (.360/.insp/.insv/.jpg/.mp4) подхватываются сами
-            FieldMediaEngine.EnsureBackgroundMediaWatcher(_project, () =>
-                Dispatcher.BeginInvoke(() => { RefreshAllViews(); CadCanvas?.InvalidateVisual(); }));
+            // Фоновый watcher отключён: новые файлы не индексируются без явного согласия пользователя.
+            SessionBlackBoxLogger.Log("Фоновый поиск",
+                "Автоматический watcher дисков отключён; поиск новых/изменённых материалов запускается только после подтверждения пользователя или вручную.");
+
+            // Открытие объекта использует сохранённый индекс; новые поисковые проходы требуют подтверждения.
             Loaded += (_, _) =>
             {
                 if (_project.SourceFiles.Count == 0 && _project.CadEntities.Count == 0)
@@ -149,6 +230,64 @@ namespace ExpertNormCAD
         }
 
         
+
+        private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (!GroundColmapProcessSupervisor.IsBusy) return;
+
+            int jobs = GroundColmapProcessSupervisor.ActiveOperationCount;
+            int processes = GroundColmapProcessSupervisor.ActiveProcessCount;
+
+            if (processes == 0)
+            {
+                var preparationChoice = MessageBox.Show(
+                    $"Идёт задание фотограмметрии (активных заданий: {jobs}), но прямо сейчас внешний процесс COLMAP/OpenMVS не запущен.\n\n" +
+                    "На этом этапе оставить вычисление в фоне нельзя: после закрытия ExpertNormCAD оно не сможет продолжиться.\n\n" +
+                    "ДА — остановить задание и закрыть программу.\nНЕТ — вернуться в программу.",
+                    "ExpertNormCAD — подготовка фотограмметрии",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (preparationChoice != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Пользователь закрыл ExpertNormCAD во время подготовки фотограмметрии. Заданий: {jobs}; активных внешних процессов нет — запуск следующих стадий запрещён.");
+                GroundOrthophotoEngine.StopForApplicationExit();
+                return;
+            }
+
+            string details = $"Активных заданий фотограмметрии: {jobs}.\nЗапущенных процессов COLMAP/OpenMVS: {processes}.";
+            var choice = MessageBox.Show(
+                "Сейчас выполняется обработка COLMAP / OpenMVS.\n\n" + details +
+                "\n\nДА — оставить уже запущенные внешние процессы работать в фоне после закрытия ExpertNormCAD. " +
+                "Важно: последующие этапы, которые должна запускать сама ExpertNormCAD, после её закрытия не продолжатся.\n\n" +
+                "НЕТ — остановить все запущенные этим заданием процессы и закрыть программу.\n\n" +
+                "ОТМЕНА — вернуться в программу, ничего не закрывать.",
+                "ExpertNormCAD — активная фоновая обработка",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Warning);
+
+            if (choice == MessageBoxResult.Cancel)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            if (choice == MessageBoxResult.Yes)
+            {
+                GroundColmapProcessSupervisor.DetachAll();
+                SessionBlackBoxLogger.Log("GoPro",
+                    $"Пользователь закрыл ExpertNormCAD и явно оставил текущие внешние процессы в фоне. Заданий: {jobs}; процессов: {processes}. Последующие стадии приложения не продолжатся.");
+                return;
+            }
+
+            SessionBlackBoxLogger.Log("GoPro",
+                $"Пользователь закрыл ExpertNormCAD и запросил остановку обработки. Заданий: {jobs}; процессов: {processes}.");
+            GroundOrthophotoEngine.StopForApplicationExit();
+        }
 
         private (double ScaleX, double ScaleY) GetDpiScale()
         {
@@ -202,14 +341,91 @@ namespace ExpertNormCAD
             if (RightPanelCol != null)
                 RightPanelCol.Width = onRoads ? new GridLength(0) : new GridLength(320);
             if (onRoads) RoadsDesignCanvas?.InvalidateVisual();
+
+            // Синхронизируем верхний выбор направления с реально открытой вкладкой.
+            // Иначе после выхода из отдельного окна «Камеральная обработка» в Audit
+            // в комбобоксе продолжала подсвечиваться шестая позиция.
+            string? activeTag =
+                ReferenceEquals(MainTabs.SelectedItem, TabMapMain) ? "Audit" :
+                ReferenceEquals(MainTabs.SelectedItem, TabRoadsBridges) ? "Roads" :
+                ReferenceEquals(MainTabs.SelectedItem, TabStructures) ? "Concrete" :
+                ReferenceEquals(MainTabs.SelectedItem, TabTenderPir) ? "Pir" : null;
+            if (activeTag != null && CmbWorkModule != null)
+            {
+                var activeItem = CmbWorkModule.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), activeTag, StringComparison.Ordinal));
+                if (activeItem != null && !ReferenceEquals(CmbWorkModule.SelectedItem, activeItem))
+                    CmbWorkModule.SelectedItem = activeItem;
+            }
         }
 
         private void UpdateLicenseBadge()
         {
             if (TxtLicenseStatus == null) return;
-            TxtLicenseStatus.Text = LicenseManager.IsActivated
-                ? "Лицензия: ПОЛНАЯ ВЕРСИЯ АКТИВИРОВАНА"
-                : "Режим: ДЕМО-ВЕРСИЯ";
+
+            if (LicenseManager.IsActivated)
+                TxtLicenseStatus.Text = "Лицензия: активна";
+            else if (!LicenseManager.IsLicenseSystemProvisioned)
+                TxtLicenseStatus.Text = "Лицензия: не настроена";
+            else if (string.IsNullOrWhiteSpace(LicenseManager.SavedKey))
+                TxtLicenseStatus.Text = "Лицензия: требуется активация";
+            else
+                TxtLicenseStatus.Text = "Лицензия: недействительна / истекла";
+        }
+
+        private void BtnLicenseMenu_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new ContextMenu
+            {
+                PlacementTarget = BtnLicenseMenu,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                HasDropShadow = true
+            };
+
+            string status = LicenseManager.IsActivated
+                ? "Статус: лицензия активирована"
+                : !LicenseManager.IsLicenseSystemProvisioned
+                    ? "Статус: нет открытого ключа проверки в этой сборке"
+                    : string.IsNullOrWhiteSpace(LicenseManager.SavedKey)
+                        ? "Статус: требуется активация"
+                        : "Статус: ключ недействителен или истёк";
+
+            menu.Items.Add(new MenuItem { Header = "Лицензия ExpertNormCAD", IsEnabled = false, FontWeight = FontWeights.Bold });
+            menu.Items.Add(new MenuItem { Header = status, IsEnabled = false });
+            menu.Items.Add(new Separator());
+
+            var copyHwid = new MenuItem { Header = "Копировать код оборудования (HWID)" };
+            copyHwid.Click += (_, _) =>
+            {
+                Clipboard.SetText(LicenseManager.GetHardwareId());
+                TxtStatus.Text = "Код оборудования скопирован.";
+            };
+            menu.Items.Add(copyHwid);
+
+            var activate = new MenuItem
+            {
+                Header = LicenseManager.IsActivated ? "Просмотреть / заменить лицензионный ключ" : "Ввести лицензионный ключ"
+            };
+            activate.Click += (_, _) =>
+            {
+                if (!LicenseManager.IsLicenseSystemProvisioned)
+                {
+                    MessageBox.Show(
+                        "Эта сборка пока не содержит открытый ключ проверки лицензий. Выданный ключ нельзя проверить до включения соответствующего публичного PEM в сборку. Это не означает, что программа намеренно работает в демо-режиме.",
+                        "Лицензирование не настроено",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                LicenseManager.ShowActivationDialog(this);
+                UpdateLicenseBadge();
+            };
+            menu.Items.Add(activate);
+
+            var admin = new MenuItem { Header = "Настройки и выпуск лицензий…" };
+            admin.Click += (_, _) => BtnAppSettings_Click(this, new RoutedEventArgs());
+            menu.Items.Add(admin);
+
+            menu.IsOpen = true;
         }
 
         /// <summary>Подсказка в нижней синей строке: что делать дальше.</summary>
@@ -245,6 +461,9 @@ namespace ExpertNormCAD
 
         private void SyncProjectSettings()
         {
+            // Сдвиг спутника принадлежит проекту, а не общему профилю компьютера.
+            _project.SatelliteCalibrationShiftE = GeoAndRasterEngine.MskParams.UserShiftE;
+            _project.SatelliteCalibrationShiftN = GeoAndRasterEngine.MskParams.UserShiftN;
             _project.Region = CmbRegionPreset?.Text?.Trim() ?? TxtRegion.Text.Trim();
             if (double.TryParse(TxtFrostDepth.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out double fd))
                 _project.FrostDepthMeters = fd;
@@ -252,6 +471,36 @@ namespace ExpertNormCAD
                 _project.RainIntensityQ20 = q20;
             if (TxtSeismic != null && double.TryParse(TxtSeismic.Text.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out double seis))
                 _project.SeismicIntensityPoints = seis;
+        }
+
+        /// <summary>Сохраняет привязку спутника в активный файл проекта сразу после изменения.</summary>
+        private bool PersistActiveProjectAfterSatelliteCalibration()
+        {
+            SyncProjectSettings();
+            if (string.IsNullOrWhiteSpace(_currentProjectFilePath))
+            {
+                TxtStatus.Text = "Привязка применена в текущем сеансе, но проект ещё не сохранён в файл. Сохраните проект (.encproj), чтобы привязка пережила перезапуск.";
+                return false;
+            }
+
+            try
+            {
+                AppSettingsManager.SaveProjectToFile(_currentProjectFilePath, _project);
+                TxtStatus.Text = $"Привязка спутника автоматически сохранена в проект: ΔE={_project.SatelliteCalibrationShiftE:F2} м, ΔN={_project.SatelliteCalibrationShiftN:F2} м.";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Не удалось сохранить привязку спутника в файл проекта: " + ex.Message;
+                return false;
+            }
+        }
+
+        private void BtnToggleRegionClimate_Click(object sender, RoutedEventArgs e)
+        {
+            bool show = RegionClimatePanel.Visibility != Visibility.Visible;
+            RegionClimatePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            BtnToggleRegionClimate.Content = show ? "Регион / климат ▾" : "Регион / климат ▸";
         }
 
         private void CmbRegionPreset_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -276,6 +525,9 @@ namespace ExpertNormCAD
 
 
       
+        private string _placeDocumentsCacheKey = string.Empty;
+        private List<LoadedSourceFile> _placeDocumentsCache = new();
+
         private sealed class MediaFolderFilterItem
         {
             public string FolderPath { get; set; } = string.Empty;
@@ -288,7 +540,7 @@ namespace ExpertNormCAD
             if (LstMediaFolders == null || MediaSessionsPanel == null) return;
 
             var groups = FieldMediaEngine.LoadedMedia
-                .Where(m => !string.IsNullOrWhiteSpace(m.FilePath))
+                .Where(m => m.HasCoordinates && !string.IsNullOrWhiteSpace(m.FilePath))
                 .GroupBy(m => Path.GetDirectoryName(m.FilePath) ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Key.Contains("GoPro_360_Export", StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(g => g.Count())
@@ -341,6 +593,90 @@ namespace ExpertNormCAD
             MediaFolderCheck_Changed(sender, e);
         }
 
+        private void RefreshPlaceDocumentsList(bool force = false)
+        {
+            if (LstPlaceDocuments == null || PlaceDocumentsPanel == null) return;
+
+            string sessionSpatialKey = string.Join(";", FieldMediaEngine.DatabaseSessions
+                .Select(s => $"{s.SessionId}:{s.CenterE:F1}:{s.CenterN:F1}"));
+            string cacheKey = string.Join("|",
+                _project.ProjectName,
+                _project.SourceFiles.Count,
+                FieldMediaEngine.DatabaseSessions.Count,
+                FieldMediaEngine.DatabaseSessions.Sum(s => s.FlightDataFiles?.Count ?? 0),
+                sessionSpatialKey,
+                FieldMediaEngine.LoadedMedia.Count,
+                FieldMediaEngine.LoadedUnlocatedMedia.Count,
+                FieldMediaEngine.LoadedWellVideos.Count);
+            if (!force && string.Equals(cacheKey, _placeDocumentsCacheKey, StringComparison.Ordinal))
+                return;
+
+            _placeDocumentsCacheKey = cacheKey;
+            try
+            {
+                _placeDocumentsCache = FieldMediaEngine.GetIndexedProjectDocumentFiles(_project)
+                    .Select(path =>
+                    {
+                        string ext = Path.GetExtension(path).ToLowerInvariant();
+                        string name = Path.GetFileName(path);
+                        bool gnss = ext is ".ubx" or ".jps" or ".tps" or ".obs" or ".nav" or ".pos" or ".dat";
+                        bool flightLog = name.Contains("DJIFlightRecord", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("flight", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("полет", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("полёт", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("geoscan", StringComparison.OrdinalIgnoreCase) ||
+                                         name.Contains("геоскан", StringComparison.OrdinalIgnoreCase);
+                        return new LoadedSourceFile
+                        {
+                            FilePath = path,
+                            FileName = name,
+                            FormatType = ext.TrimStart('.').ToUpperInvariant(),
+                            DetectedDiscipline = gnss ? "Полётные данные GNSS" :
+                                                 flightLog ? "Журнал полёта" : "Документ по объекту",
+                            Summary = gnss
+                                ? "Исходный GNSS/RINEX-файл полётной сессии; оригинал не изменяется"
+                                : flightLog
+                                    ? "Журнал/трек полётной сессии; оригинал не изменяется"
+                                    : "Найден в источниках проекта или связанной полевой сессии",
+                            IsIncluded = true
+                        };
+                    })
+                    .ToList();
+
+                LstPlaceDocuments.ItemsSource = null;
+                LstPlaceDocuments.ItemsSource = _placeDocumentsCache;
+                PlaceDocumentsPanel.Visibility = _placeDocumentsCache.Count > 0
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                PlaceDocumentsPanel.Visibility = Visibility.Collapsed;
+                DesignLog($"Документы по объекту: {ex.Message}");
+            }
+        }
+
+        private void LstPlaceDocuments_DoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (LstPlaceDocuments?.SelectedItem is not LoadedSourceFile document ||
+                string.IsNullOrWhiteSpace(document.FilePath) || !File.Exists(document.FilePath))
+                return;
+
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = document.FilePath,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось открыть документ:\n{document.FilePath}\n\n{ex.Message}",
+                    "Документы по этому месту", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         private void RefreshAllViews()
         {
             foreach (var l in _project.LayerStates)
@@ -382,7 +718,10 @@ namespace ExpertNormCAD
                 });
             }
 
+            RefreshPlaceDocumentsList();
+
             FilterLayersList();
+            RefreshOrthophotoLayersList();
 
             GridSoil.ItemsSource = null;
             GridSoil.ItemsSource = _project.SoilLayers;
@@ -442,33 +781,51 @@ namespace ExpertNormCAD
         {
             if (sender is Button btn && btn.Tag is LoadedSourceFile src)
             {
+                // Нажатие на крестик уже является явным действием пользователя.
+                // Убираем повторное подтверждение, чтобы исключать источники по одному без лишних окон.
                 _project.RemoveSourceFileCompletely(src.FileName);
                 RefreshAllViews();
-            UiSpotlightHighlighter.Highlight(BtnRunAudit, "Папка загружена! Нажмите «Аудит» или «Word» для проверки комплекта", TxtNextStep);
-            UiSpotlightHighlighter.Highlight(BtnExportWord);
-                TxtStatus.Text = $"Файл «{src.FileName}» и его объекты удалены из проекта.";
+                UiSpotlightHighlighter.Highlight(BtnRunAudit, "Источник удалён из проекта. При необходимости загрузите его снова.", TxtNextStep);
+                UiSpotlightHighlighter.Highlight(BtnExportWord);
+                TxtStatus.Text = $"Источник «{src.FileName}» и связанные объекты удалены из текущего проекта; файл на диске сохранён.";
             }
+        }
+
+        private void SyncAdminTabletVisibilityToggle()
+        {
+            if (ChkShowAdminTablets == null) return;
+            // Переключатель управляет только отображением планшетов, а не их
+            // включением в рабочую модель. Показываем все найденные листы сразу;
+            // отдельный флаг IsIncluded остаётся решением пользователя для экспорта.
+            ChkShowAdminTablets.IsChecked = _project.SourceFiles.Any(source =>
+                string.Equals(source.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase));
         }
 
         private void SourceFileCheck_Changed(object sender, RoutedEventArgs e)
         {
+            SyncAdminTabletVisibilityToggle();
             var excludedFiles = new HashSet<string>(
                 _project.SourceFiles.Where(f => !f.IsIncluded).Select(f => f.FileName),
                 StringComparer.OrdinalIgnoreCase);
 
             foreach (var ent in _project.CadEntities.ToArray())
             {
-                if (!string.IsNullOrEmpty(ent.SourceFileName))
+                if (ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Административные планшеты остаются доступными для просмотра/инспекции
+                    // независимо от включения источника в рабочую модель. Отображение регулирует
+                    // отдельный переключатель «Планшеты».
+                    ent.IsVisible = true;
+                }
+                else if (!string.IsNullOrEmpty(ent.SourceFileName))
                     ent.IsVisible = !excludedFiles.Contains(ent.SourceFileName);
-
-                var layer = _project.LayerStates.FirstOrDefault(l => l.LayerName == ent.LayerName);
-                if (layer != null && !string.IsNullOrEmpty(ent.SourceFileName))
-                    layer.IsVisible = !excludedFiles.Contains(ent.SourceFileName);
             }
 
             foreach (var lbl in _project.TextLabels)
             {
-                if (!string.IsNullOrEmpty(lbl.SourceFile))
+                if (lbl.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase))
+                    lbl.IsVisible = true;
+                else if (!string.IsNullOrEmpty(lbl.SourceFile))
                     lbl.IsVisible = !excludedFiles.Contains(lbl.SourceFile);
             }
             FilterLayersList();
@@ -482,7 +839,8 @@ namespace ExpertNormCAD
             string q = TxtLayerSearch?.Text?.Trim() ?? string.Empty;
             LstLayers.ItemsSource = null;
             var ordered = _project.LayerStates
-                .OrderByDescending(l => l.WorkStatus == EngineeringWorkStatus.Projected)
+                .OrderBy(l => l.NetworkType, StringComparer.CurrentCultureIgnoreCase)
+                .ThenByDescending(l => l.WorkStatus == EngineeringWorkStatus.Projected)
                 .ThenBy(l => l.LayerName, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
             LstLayers.ItemsSource = string.IsNullOrEmpty(q)
@@ -492,6 +850,40 @@ namespace ExpertNormCAD
         }
 
         private void TxtLayerSearch_TextChanged(object sender, TextChangedEventArgs e) => FilterLayersList();
+        /// <summary>Отдельный список растров/ортофото: они не являются CAD LayerStates.</summary>
+        private void RefreshOrthophotoLayersList()
+        {
+            if (LstOrthophotos == null) return;
+            var orthos = _project.Orthophotos
+                .Where(o => !string.IsNullOrWhiteSpace(o.FilePath))
+                .OrderBy(o => o.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            LstOrthophotos.ItemsSource = null;
+            LstOrthophotos.ItemsSource = orthos;
+            if (TxtNoOrthophotos != null)
+                TxtNoOrthophotos.Visibility = orthos.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OrthophotoVisibility_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_project == null) return;
+            Invalidate3DTerrainTexture();
+            CadCanvas?.InvalidateVisual();
+            TxtStatus.Text = "Видимость растровых/GoPro-слоёв изменена. Данные и файлы не удалены.";
+        }
+
+        private void BtnOrthoVisibilityAll_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || !bool.TryParse(button.Tag?.ToString(), out bool visible)) return;
+            foreach (var ortho in _project.Orthophotos) ortho.IsVisible = visible;
+            if (LstOrthophotos != null) LstOrthophotos.Items.Refresh();
+            Invalidate3DTerrainTexture();
+            CadCanvas?.InvalidateVisual();
+            TxtStatus.Text = visible
+                ? "Все растровые/GoPro-слои показаны."
+                : "Все растровые/GoPro-слои скрыты. Файлы и результаты сохранены.";
+        }
+
 
         private void BtnLayerCategoryFilter_Click(object sender, RoutedEventArgs e)
         {
@@ -503,6 +895,10 @@ namespace ExpertNormCAD
                 l.IsVisible = tag switch
                 {
                     "ALL" => true,
+                    "CITY" => net.Contains("город") || net.Contains("насел") || net.Contains("благоустрой") ||
+                              net.Contains("площад") || low.Contains("улиц") || low.Contains("квартал") ||
+                              low.Contains("двор") || low.Contains("тротуар") || low.Contains("пешеход") ||
+                              low.Contains("парк") || low.Contains("сквер") || low.Contains("застрой"),
                     "NET" => net.Contains("водопровод") || net.Contains("канализац") || net.Contains("ливнев") ||
                              net.Contains("тепло") || net.Contains("электро") || net.Contains("связ") || net.Contains("газ"),
                     "BLD" => net.Contains("здан") || low.Contains("здан") || low.Contains("дом") || low.Contains("паркинг"),
@@ -538,6 +934,14 @@ namespace ExpertNormCAD
                 TxtStatus.Text = "Нет скрытых слоёв для удаления.";
                 return;
             }
+            int hiddenEntityCount = _project.CadEntities.Count(ent => hiddenNames.Contains(ent.LayerName));
+            var answer = MessageBox.Show(
+                $"Будут удалены {hiddenNames.Count:N0} скрытых слоёв и {hiddenEntityCount:N0} CAD-объектов из активного проекта. " +
+                "Это не просто скрытие; продолжить?\nОперацию можно отменить через Ctrl+Z, если снимок проекта сохранён.",
+                "Удаление скрытых слоёв", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes) return;
+
+            PushUndo("Удаление скрытых слоёв");
             int removed = _project.CadEntities.RemoveAll(ent => hiddenNames.Contains(ent.LayerName));
             _project.RebuildLayerStatesFromEntities();
             FilterLayersList();
@@ -578,6 +982,7 @@ namespace ExpertNormCAD
                 // Разбиваем длинные линии на куски строго внутри контура границы
                 var currentSegment = new List<(double X, double Y)>();
                 var currentZ = new List<double>();
+                var currentExplicitZ = new List<bool>();
 
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
@@ -587,24 +992,27 @@ namespace ExpertNormCAD
                     if (inside)
                     {
                         currentSegment.Add(pt);
-                        if (i < ent.PointZ.Count) currentZ.Add(ent.PointZ[i]);
+                        currentZ.Add(i < ent.PointZ.Count ? ent.PointZ[i] : 0.0);
+                        currentExplicitZ.Add(i < ent.PointZIsExplicit.Count && ent.PointZIsExplicit[i]);
                     }
                     else if (currentSegment.Count >= 2)
                     {
-                        var subEnt = CloneEntityWithPoints(ent, currentSegment, currentZ);
+                        var subEnt = CloneEntityWithPoints(ent, currentSegment, currentZ, currentExplicitZ);
                         keptEntities.Add(subEnt);
                         currentSegment.Clear();
                         currentZ.Clear();
+                        currentExplicitZ.Clear();
                     }
                     else
                     {
                         currentSegment.Clear();
                         currentZ.Clear();
+                        currentExplicitZ.Clear();
                     }
                 }
 
                 if (currentSegment.Count >= 2)
-                    keptEntities.Add(CloneEntityWithPoints(ent, currentSegment, currentZ));
+                    keptEntities.Add(CloneEntityWithPoints(ent, currentSegment, currentZ, currentExplicitZ));
             }
 
             _project.CadEntities.Clear();
@@ -616,11 +1024,14 @@ namespace ExpertNormCAD
             TxtStatus.Text = $"Жёсткая обрезка по границе: оставлено {_project.CadEntities.Count} сегментов из {before} исходных.";
         }
 
-        private static CadPolylineEntity CloneEntityWithPoints(CadPolylineEntity src, List<(double X, double Y)> pts, List<double> zs)
+        private static CadPolylineEntity CloneEntityWithPoints(CadPolylineEntity src, List<(double X, double Y)> pts, List<double> zs, List<bool> explicitZ)
         {
             var copy = new CadPolylineEntity
             {
                 Material = src.Material,
+                BlockName = src.BlockName,
+                FieldSemantics = src.FieldSemantics,
+                CorridorWidthM = src.CorridorWidthM,
                 HandleId = src.HandleId,
                 LayerName = src.LayerName,
                 SourceFileName = src.SourceFileName,
@@ -636,6 +1047,7 @@ namespace ExpertNormCAD
             };
             copy.Points.AddRange(pts);
             copy.PointZ.AddRange(zs);
+            copy.PointZIsExplicit.AddRange(explicitZ);
             return copy;
         }
 
@@ -712,12 +1124,72 @@ namespace ExpertNormCAD
                 TxtAuditPageInfo.Text = $"Стр. {_auditPageIndex + 1} из {totalPages}";
         }
 
+        private void Invalidate3DTerrainTexture()
+        {
+            _terrainTextureCache.Clear();
+            _cached3DTerrainTexture?.Dispose();
+            _cached3DTerrainTexture = null;
+            _cached3DTerrainTextureKey = string.Empty;
+        }
+
+        private SKBitmap? GetOrBuild3DTerrainTexture(double minE, double minN, double maxE, double maxN)
+        {
+            var visibleOrthos = _project.Orthophotos.Where(o => o.IsVisible && !string.IsNullOrWhiteSpace(o.FilePath)).ToList();
+            string orthoKey = string.Join("|", visibleOrthos.Select(o =>
+            {
+                try { var info = new FileInfo(o.FilePath); return $"{o.FilePath}:{info.Length}:{info.LastWriteTimeUtc.Ticks}"; }
+                catch { return o.FilePath; }
+            }));
+            string key = $"{GeoAndRasterEngine.CurrentProvider}|{minE:R}|{minN:R}|{maxE:R}|{maxN:R}|{orthoKey}";
+            if (_cached3DTerrainTexture != null && key == _cached3DTerrainTextureKey)
+                return _cached3DTerrainTexture;
+
+            _cached3DTerrainTexture?.Dispose();
+            _cached3DTerrainTexture = null;
+            _cached3DTerrainTextureKey = key;
+
+            // 256 px keeps the 3D ortho legible while bounding synchronous paint-time sampling.
+            // The former 128 px bitmap blurred the whole project footprint into one small patch.
+            const int textureSize = 256;
+            var bitmap = new SKBitmap(new SKImageInfo(textureSize, textureSize, SKColorType.Bgra8888, SKAlphaType.Premul));
+            int valid = 0;
+            for (int py = 0; py < textureSize; py++)
+            {
+                double northing = maxN - (py + 0.5) / textureSize * (maxN - minN);
+                for (int px = 0; px < textureSize; px++)
+                {
+                    double easting = minE + (px + 0.5) / textureSize * (maxE - minE);
+                    var color = GeoAndRasterEngine.SampleTerrainColorAtMsk25(easting, northing, visibleOrthos);
+                    if (color.HasValue)
+                    {
+                        bitmap.SetPixel(px, py, color.Value.WithAlpha(255));
+                        valid++;
+                    }
+                    else
+                    {
+                        bitmap.SetPixel(px, py, SKColors.Transparent);
+                    }
+                }
+            }
+
+            // Do not cache an empty/black texture: a later tile arrival must be able to trigger a rebuild.
+            if (valid < textureSize * textureSize / 100)
+            {
+                bitmap.Dispose();
+                _cached3DTerrainTextureKey = string.Empty;
+                return null;
+            }
+
+            _cached3DTerrainTexture = bitmap;
+            return bitmap;
+        }
+
         private void Cmb3DPalette_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (Cmb3DPalette?.SelectedItem is ComboBoxItem item && item.Tag is string tag)
             {
                 _palette3D = tag;
-                _terrainTextureCache.Clear();
+                Invalidate3DTerrainTexture();
                 CadCanvas?.InvalidateVisual();
             }
         }
@@ -730,10 +1202,649 @@ namespace ExpertNormCAD
 
         private void BtnResetSatelliteShift_Click(object sender, RoutedEventArgs e)
         {
-            GeoAndRasterEngine.ResetCurrentProviderShift();
-            _terrainTextureCache.Clear();
+            // Сбрасываем калибровку только активного проекта; не записываем её в общий профиль.
+            GeoAndRasterEngine.MskParams.UserShiftE = 0.0;
+            GeoAndRasterEngine.MskParams.UserShiftN = 0.0;
+            _project.SatelliteCalibrationShiftE = 0.0;
+            _project.SatelliteCalibrationShiftN = 0.0;
+            bool persisted = PersistActiveProjectAfterSatelliteCalibration();
+            Invalidate3DTerrainTexture();
             CadCanvas?.InvalidateVisual();
-            TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен в 0.00 м.";
+            if (persisted)
+                TxtStatus.Text = $"Сдвиг спутника ({GeoAndRasterEngine.CurrentProvider}) сброшен и сохранён в активном проекте.";
+            else if (!string.IsNullOrWhiteSpace(_currentProjectFilePath))
+                TxtStatus.Text = "Сдвиг спутника сброшен в сеансе, но файл проекта не удалось сохранить. Проверьте доступ к файлу.";
+        }
+
+        private async void BtnDownloadSatelliteArea_Click(object sender, RoutedEventArgs e)
+        {
+            if (_project.ProjectBoundaryPolygon == null || _project.ProjectBoundaryPolygon.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница». Нужен замкнутый контур минимум из трёх точек.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int zoom = 21;
+            if (CmbSatelliteDownloadZoom.SelectedItem is ComboBoxItem levelItem &&
+                int.TryParse(levelItem.Tag?.ToString(), out int selectedZoom))
+                zoom = selectedZoom;
+
+            var wgs = _project.ProjectBoundaryPolygon
+                .Select(p => GeoAndRasterEngine.Msk25ToWgs84(p.X, p.Y))
+                .Where(p => double.IsFinite(p.Lat) && double.IsFinite(p.Lon) &&
+                            p.Lat >= -85.05112878 && p.Lat <= 85.05112878)
+                .ToList();
+
+            if (wgs.Count < 3)
+            {
+                MessageBox.Show(this, "Не удалось преобразовать границу проекта в WGS-84.",
+                    "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            double minLat = wgs.Min(p => p.Lat), maxLat = wgs.Max(p => p.Lat);
+            double minLon = wgs.Min(p => p.Lon), maxLon = wgs.Max(p => p.Lon);
+
+            BtnDownloadSatelliteArea.IsEnabled = false;
+            CmbSatelliteProvider.IsEnabled = false;
+            CmbSatelliteDownloadZoom.IsEnabled = false;
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.Minimum = 0;
+            OverlayProgressBar.Maximum = 1;
+            OverlayProgressBar.Value = 0;
+            TxtOverlayTitle.Text = $"Подготовка полной области Z{zoom}";
+            TxtOverlayDetail.Text = $"Источник: {GeoAndRasterEngine.CurrentProvider}. Рассчитываем все тайлы границы проекта...";
+
+            try
+            {
+                var progress = new Progress<SatelliteRegionDownloadProgress>(p =>
+                {
+                    OverlayProgressBar.Maximum = Math.Max(1, p.TotalTiles);
+                    OverlayProgressBar.Value = p.CompletedTiles;
+                    TxtOverlayTitle.Text = $"Загрузка спутниковых тайлов Z{p.Zoom}: {p.CompletedTiles:N0}/{p.TotalTiles:N0}";
+                    TxtOverlayDetail.Text = $"Доступно: {p.AvailableTiles:N0}; не получено: {p.FailedTiles:N0}. Источник: {GeoAndRasterEngine.CurrentProvider}.";
+                });
+
+                var result = await GeoAndRasterEngine.DownloadSatelliteRegionAsync(
+                    minLat, minLon, maxLat, maxLon, zoom, progress);
+
+                TxtStatus.Text = $"Область Z{result.Zoom}: получено {result.AvailableTiles:N0} из {result.TotalTiles:N0} тайлов; " +
+                                 $"не получено {result.FailedTiles:N0}. Манифест: {result.ManifestPath}";
+                _satelliteVectorizationWizard?.SetStatus(TxtStatus.Text);
+                if (result.FailedTiles == 0)
+                    UiSpotlightHighlighter.Highlight(BtnVectorizeSatelliteArea,
+                        "Область скачана полностью. Теперь запустите первый проход 2D-векторизации.",
+                        TxtStatus);
+                if (result.FailedTiles > 0)
+                    MessageBox.Show(this,
+                        $"Загрузка завершена не полностью.\nПолучено: {result.AvailableTiles:N0} из {result.TotalTiles:N0}.\n" +
+                        $"Отсутствуют/недоступны: {result.FailedTiles:N0}.\n\nСписок всех тайлов сохранён в манифесте:\n{result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(this,
+                        $"Полная область Z{result.Zoom} загружена.\nТайлов: {result.AvailableTiles:N0}.\n\n" +
+                        $"Кэш: {result.CacheDirectory}\nМанифест: {result.ManifestPath}",
+                        "Загрузка спутниковой области", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                // Satellite tiles may have arrived after the previous 3D texture was cached.
+                // Force the terrain texture to be rebuilt from the newly completed tile mosaic.
+                Invalidate3DTerrainTexture();
+                CadCanvas?.InvalidateVisual();
+            }
+            catch (OperationCanceledException)
+            {
+                TxtStatus.Text = "Загрузка спутниковой области отменена.";
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка загрузки спутниковой области: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Ошибка загрузки спутниковой области",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                CmbSatelliteProvider.IsEnabled = true;
+                CmbSatelliteDownloadZoom.IsEnabled = true;
+                BtnDownloadSatelliteArea.IsEnabled = true;
+            }
+        }
+
+        private void BtnOpenSatelliteWizard_Click(object sender, RoutedEventArgs e)
+        {
+            if (_satelliteVectorizationWizard != null && _satelliteVectorizationWizard.IsLoaded)
+            {
+                _satelliteVectorizationWizard.Activate();
+                return;
+            }
+
+            var wizard = new SatelliteVectorizationWizardWindow { Owner = this };
+            _satelliteVectorizationWizard = wizard;
+            wizard.ActionRequested += HandleSatelliteWizardAction;
+            wizard.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_satelliteVectorizationWizard, wizard))
+                    _satelliteVectorizationWizard = null;
+            };
+            wizard.Show();
+        }
+
+        private void HandleSatelliteWizardAction(int action)
+        {
+            switch (action)
+            {
+                case 0:
+                    BtnDownloadSatelliteArea_Click(this, new RoutedEventArgs());
+                    break;
+                case 1:
+                    BtnVectorizeSatelliteArea_Click(this, new RoutedEventArgs());
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                        string.Equals(e.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnRegisterNoiseExclusions,
+                            "Первый проход готов. Выберите на карте только явно ложные контуры, затем отметьте их как шум.",
+                            TxtStatus);
+                    break;
+                case 2:
+                    BtnRegisterNoiseExclusions_Click(this, new RoutedEventArgs());
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnSecondPassSatellite,
+                            "Помехи отмечены. Теперь можно запустить второй проход по тому же растру.",
+                            TxtStatus);
+                    break;
+                case 3:
+                    BtnRestoreNoiseExclusions_Click(this, new RoutedEventArgs());
+                    break;
+                case 4:
+                    BtnSecondPassSatellite_Click(this, new RoutedEventArgs());
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                        string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnStage3Review,
+                            "Второй проход создал черновые кандидаты. Откройте очередь и выберите контур для ручной проверки.",
+                            TxtStatus);
+                    break;
+                case 5:
+                    BtnStage3Review_Click(this, new RoutedEventArgs());
+                    if (_toolMode == CanvasToolMode.EditNodes)
+                        UiSpotlightHighlighter.Highlight(BtnToggleNodeEdit,
+                            "Режим узлов включён. Перемещайте вершины выбранного контура; Esc выключает инструмент.",
+                            TxtStatus);
+                    break;
+                case 6:
+                    BtnDrawStage3Contour_Click(this, new RoutedEventArgs());
+                    break;
+                case 7:
+                    BtnConfirmStage2_Click(this, new RoutedEventArgs());
+                    if (TxtStatus.Text.StartsWith("Подтверждено проверенных 2D-контуров:", StringComparison.Ordinal))
+                        UiSpotlightHighlighter.Highlight(BtnStage4Vegetation,
+                            "После проверки и подтверждения 2D-контуров можно перейти к поиску кандидатов растительности.",
+                            TxtStatus);
+                    break;
+                case 8:
+                    BtnStage4Vegetation_Click(this, new RoutedEventArgs());
+                    if (_project.CadEntities.Any(e =>
+                        string.Equals(e.Material, "RASTER_STAGE4_VEGETATION_CANDIDATE", StringComparison.Ordinal) &&
+                        string.Equals(e.BlockName, "VISION_GUIDE_STAGE4_VEGETATION_TEMP", StringComparison.Ordinal)))
+                        UiSpotlightHighlighter.Highlight(BtnConfirmVegetation,
+                            "Просмотрите найденные зоны и выделите только те, которые действительно являются растительностью.",
+                            TxtStatus);
+                    break;
+                case 9:
+                    BtnConfirmVegetation_Click(this, new RoutedEventArgs());
+                    break;
+                case 10:
+                    UndoAction();
+                    break;
+                case 11:
+                    CancelActiveMapTool();
+                    break;
+            }
+
+            _satelliteVectorizationWizard?.SetStatus(TxtStatus.Text);
+        }
+
+        private async void BtnVectorizeSatelliteArea_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Векторизация спутника", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+            double spanE = maxE - minE;
+            double spanN = maxN - minN;
+            double shortSpan = Math.Min(spanE, spanN);
+            double longSpan = Math.Max(spanE, spanN);
+            double aspect = longSpan / Math.Max(0.001, shortSpan);
+
+            // Очень узкая рамка часто означает, что вместо границы участка выбрана
+            // одна линия/узкий фрагмент. Не запрещаем коридорную съёмку, но просим подтверждение.
+            if (shortSpan < 5.0 && aspect > 20.0)
+            {
+                var confirm = MessageBox.Show(this,
+                    $"Граница для первого прохода выглядит очень узкой и вытянутой:\n" +
+                    $"по E: {spanE:F2} м; по N: {spanN:F2} м; отношение сторон: {aspect:F1}:1.\n\n" +
+                    "Это действительно коридор такой ширины? Если нет, отмените операцию и проверьте границу проекта.\n\n" +
+                    "Продолжить обработку этой области?",
+                    "Проверка границы спутниковой обработки",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (confirm != MessageBoxResult.Yes) return;
+            }
+
+            bool hasCreatedLayer = false;
+            BtnVectorizeSatelliteArea.IsEnabled = false;
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.IsIndeterminate = true;
+            TxtOverlayTitle.Text = "Первый проход: анализ спутниковой области";
+            TxtOverlayDetail.Text = "Подготовка локального растра и поиск контуров. Исходные CAD-объекты не изменяются.";
+
+            try
+            {
+                // Первый проход создаёт плоские 2D-контуры. В 3D спутниковая подложка
+                // скрывается, а режим Surface может скрыть сами векторные кандидаты.
+                // Поэтому переводим рабочее окно в плановый 2D-вид до начала анализа.
+                if (_project.Is3DViewMode)
+                {
+                    _project.Is3DViewMode = false;
+                    BtnToggle3D.Content = "3D: ВЫКЛ";
+                    Toolbar3D.Visibility = Visibility.Collapsed;
+                }
+
+                if (CameralVisionEngine.SurveyPoints.Count == 0)
+                    CameralVisionEngine.ExtractPointsFromProject(_project);
+
+                // Копируем пикеты на UI-потоке. В фоне анализируем отдельную временную модель,
+                // чтобы не менять рабочий CAD-проект во время отрисовки.
+                var surveyPoints = CameralVisionEngine.SurveyPoints.ToList();
+                var analysis = await Task.Run(() =>
+                {
+                    var temporaryProject = new UnifiedProjectModel();
+                    var result = UnderlayVisionGuideEngine.ExtractBothPassesFromSatelliteZoom(
+                        minE, minN, maxE, maxN, temporaryProject,
+                        surveyPoints, GeoAndRasterEngine.Msk25ToWgs84);
+                    var candidates = temporaryProject.CadEntities.ToList();
+                    return (Result: result, Candidates: candidates);
+                });
+
+                var result = analysis.Result;
+                // Заменяем только временные кандидаты первого прохода и только после
+                // успешной сегментации. Исходная геометрия, принятые контуры и XYZ остаются нетронутыми.
+                if (result.Summary.StartsWith("Векторизация открытого растра", StringComparison.Ordinal))
+                {
+                    PushUndo("Векторизация спутниковой области — два цветовых прохода");
+                    UnderlayVisionGuideEngine.ClearGuides(_project);
+                    _project.CadEntities.AddRange(analysis.Candidates);
+                    _project.RebuildLayerStatesFromEntities();
+                    var candidateLayers = analysis.Candidates
+                        .Select(e => e.LayerName)
+                        .Where(name => !string.IsNullOrWhiteSpace(name))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var layer in _project.LayerStates)
+                        if (candidateLayers.Contains(layer.LayerName)) layer.IsVisible = true;
+                    string? archiveLayerName = analysis.Candidates
+                        .FirstOrDefault(e => string.Equals(e.BlockName, "RASTER_SOURCE_ARCHIVE", StringComparison.Ordinal))
+                        ?.LayerName;
+                    if (!string.IsNullOrWhiteSpace(archiveLayerName))
+                    {
+                        var archiveLayer = _project.LayerStates.FirstOrDefault(
+                            l => string.Equals(l.LayerName, archiveLayerName, StringComparison.OrdinalIgnoreCase));
+                        if (archiveLayer != null) archiveLayer.IsVisible = false;
+                    }
+                    var guideLayer = _project.LayerStates.FirstOrDefault(
+                        l => string.Equals(l.LayerName, UnderlayVisionGuideEngine.GuideLayerName,
+                            StringComparison.OrdinalIgnoreCase));
+                    if (guideLayer != null) guideLayer.IsVisible = true;
+                    FilterLayersList();
+                    // Показываем именно обработанную область, с небольшим полем вокруг узкого коридора.
+                    double viewMargin = Math.Max(10.0, shortSpan * 0.5);
+                    FitBoundsToScreen(minE - viewMargin, minN - viewMargin,
+                        maxE + viewMargin, maxN + viewMargin);
+                    hasCreatedLayer = true;
+                }
+
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+                _satelliteVectorizationWizard?.SetStatus(result.Summary);
+
+                if (result.ContoursDetected == 0)
+                    MessageBox.Show(this, result.Summary, "Векторизация спутника",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                else
+                    MessageBox.Show(this,
+                        $"По локальному спутниковому кэшу создано кандидатов: {result.ContoursDetected}.\n" +
+                        $"Использован уровень: Z{result.UsedZoom}.\n" +
+                        "Контуры добавлены во временный видимый слой для проверки. Исходные CAD-объекты и точки не менялись.",
+                        "Векторизация спутника", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка векторизации спутника",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                BtnVectorizeSatelliteArea.IsEnabled = true;
+                if (!hasCreatedLayer) CadCanvas?.InvalidateVisual();
+            }
+        }
+
+        private void BtnRegisterNoiseExclusions_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            var eligible = selected.Where(e => _project.CadEntities.Contains(e) &&
+                (string.Equals(e.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_ACCEPTED", StringComparison.Ordinal)) &&
+                string.Equals(e.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                e.Points.Count >= 3).ToList();
+            if (eligible.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Сначала выделите один или несколько ложных контуров первого прохода. Эта команда не очищает полосы в самом изображении.",
+                    "Исключение шумовых контуров", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Пометка шумовых контуров первого прохода");
+            int registered = UnderlayVisionGuideEngine.RegisterFirstPassNoiseExclusions(_project, eligible);
+            if (registered == 0)
+            {
+                MessageBox.Show(this,
+                    "Выделите контуры первого прохода (временные или принятые RASTER_RAW_CONTOUR), которые подтверждены как всплески/шум. Реальные объекты не отмечайте.",
+                    "Исключения первого уровня", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            TxtStatus.Text = $"Для второго уровня сохранено исключений первого прохода: {registered}. Исходные контуры оставлены в проекте.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnRestoreNoiseExclusions_Click(object sender, RoutedEventArgs e)
+        {
+            int exclusionsCount = _project.CadEntities.Count(e =>
+                string.Equals(e.Material, "RASTER_FIRST_PASS_EXCLUSION", StringComparison.Ordinal));
+            if (exclusionsCount > 0) PushUndo("Возврат шумовых контуров первого прохода");
+            int restored = UnderlayVisionGuideEngine.RestoreFirstPassNoiseExclusions(_project);
+            TxtStatus.Text = restored > 0
+                ? $"Отменено исключений первого уровня: {restored}. Исходные контуры снова доступны обычному отображению."
+                : "Нет помеченных исключений первого уровня для восстановления.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnSecondPassSatellite_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Второй уровень", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+
+            try
+            {
+                PushUndo("Второй проход спутниковой 2D-векторизации");
+                var result = UnderlayVisionGuideEngine.ExtractSecondPassFromSatelliteCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+                MessageBox.Show(this,
+                    result.Summary + "\n\nПервый проход повторно не запускался. Если шумовые области были подтверждены, их маска исключила эти пиксели и при обучении кластеров, и перед поиском контуров. При отсутствии исключений второй проход обработал весь растр. Исходные контуры и спутниковые тайлы сохранены.",
+                    "Второй уровень", MessageBoxButton.OK,
+                    result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка второго уровня",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnStage4Vegetation_Click(object sender, RoutedEventArgs e)
+        {
+            var boundary = _project.ProjectBoundaryPolygon;
+            if (boundary == null || boundary.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта кнопкой «Граница».",
+                    "Четвёртый этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = boundary.Min(p => p.X);
+            double maxE = boundary.Max(p => p.X);
+            double minN = boundary.Min(p => p.Y);
+            double maxN = boundary.Max(p => p.Y);
+            try
+            {
+                PushUndo("Поиск кандидатов растительности — этап 4");
+                var result = UnderlayVisionGuideEngine.ExtractVegetationCandidatesFromFirstPassCache(
+                    minE, minN, maxE, maxN, _project, GeoAndRasterEngine.Msk25ToWgs84);
+                TxtStatus.Text = result.Summary;
+                CadCanvas?.InvalidateVisual();
+                MessageBox.Show(this,
+                    result.Summary + "\n\nЭтап 4 не удаляет контуры первого прохода и не меняет принятую геометрию этапов 2/3. Найденные зоны — только кандидаты растительности; проверьте и подтвердите их вручную.",
+                    "Четвёртый этап 2D", MessageBoxButton.OK,
+                    result.ContoursDetected > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка четвёртого этапа",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BtnConfirmVegetation_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+            if (selected.Count == 0)
+            {
+                MessageBox.Show(this, "Выделите кандидатов растительности, которые проверены и готовы к принятию.",
+                    "Подтверждение зелени", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Подтверждение зелёных зон этапа 4");
+            int confirmed = UnderlayVisionGuideEngine.ConfirmStage4VegetationCandidates(_project, selected);
+            TxtStatus.Text = confirmed > 0
+                ? $"Подтверждено зелёных зон 2D: {confirmed}. Исходные контуры первого прохода сохранены."
+                : "В выделении нет временных кандидатов растительности четвёртого этапа.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnStage3Review_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            var selectedStage2 = selected.Where(e => _project.CadEntities.Contains(e) &&
+                string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                (string.Equals(e.BlockName, "VISION_GUIDE_STAGE2_TEMP", StringComparison.Ordinal) ||
+                 string.Equals(e.BlockName, "RASTER_STAGE2_ACCEPTED", StringComparison.Ordinal)) &&
+                e.Points.Count >= 2).ToList();
+
+            // Любое постороннее выделение не должно блокировать очередь проверки.
+            if (selectedStage2.Count == 0)
+            {
+                double CandidateAreaM2(CadPolylineEntity entity)
+                {
+                    if (entity.Points.Count < 3) return 0;
+                    double twiceArea = 0;
+                    for (int i = 0; i < entity.Points.Count; i++)
+                    {
+                        var a = entity.Points[i];
+                        var b = entity.Points[(i + 1) % entity.Points.Count];
+                        twiceArea += a.X * b.Y - b.X * a.Y;
+                    }
+                    return Math.Abs(twiceArea) * 0.5;
+                }
+
+                var pending = _project.CadEntities
+                    .Where(e => string.Equals(e.Material, "RASTER_STAGE2_RAW_CONTOUR", StringComparison.Ordinal) &&
+                                ((e.FieldSemantics ?? string.Empty).Contains("STAGE3=REVIEW_REQUIRED", StringComparison.Ordinal) ||
+                                 (e.FieldSemantics ?? string.Empty).Contains("STAGE3=MANUAL_REVIEW", StringComparison.Ordinal)))
+                    .OrderByDescending(CandidateAreaM2)
+                    .ToList();
+                if (pending.Count == 0)
+                {
+                    MessageBox.Show(this,
+                        "Очередь проверки пуста. Сначала выполните второй проход по спутниковому растру.",
+                        "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var reviewWindow = new Window
+                {
+                    Title = "Очередь ручной проверки — 2D-векторизация",
+                    Width = 620,
+                    Height = 480,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Owner = this,
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                    Foreground = System.Windows.Media.Brushes.White
+                };
+                var root = new DockPanel { Margin = new Thickness(12) };
+                var queueInfo = new TextBlock
+                {
+                    Text = $"В очереди {pending.Count:N0} цветовых фрагментов, а не готовых объектов. Список отсортирован по площади: крупные контуры показаны первыми.",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                DockPanel.SetDock(queueInfo, Dock.Top);
+                root.Children.Add(queueInfo);
+
+                var list = new ListBox
+                {
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 36, 48)),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 65, 81)),
+                    DisplayMemberPath = "Value",
+                    ItemsSource = pending.Select((ent, index) =>
+                    {
+                        string semantics = ent.FieldSemantics ?? string.Empty;
+                        string cluster = semantics.Contains("CLUSTER=", StringComparison.Ordinal)
+                            ? semantics.Substring(semantics.IndexOf("CLUSTER=", StringComparison.Ordinal)).Split('|')[0]
+                            : "группа не указана";
+                        return new KeyValuePair<CadPolylineEntity, string>(
+                            ent,
+                            $"{index + 1}. {cluster} | площадь {CandidateAreaM2(ent):N1} м² | вершин {ent.Points.Count}");
+                    }).ToList()
+                };
+                VirtualizingPanel.SetIsVirtualizing(list, true);
+                VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
+                ScrollViewer.SetCanContentScroll(list, true);
+
+                var selectButton = new Button
+                {
+                    Content = "Выбрать контур и перейти к доводке",
+                    Padding = new Thickness(12, 7, 12, 7),
+                    Margin = new Thickness(0, 8, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Background = System.Windows.Media.Brushes.SeaGreen,
+                    Foreground = System.Windows.Media.Brushes.White,
+                    FontWeight = FontWeights.SemiBold
+                };
+                selectButton.Click += (_, _) =>
+                {
+                    if (list.SelectedItem is not KeyValuePair<CadPolylineEntity, string> item)
+                    {
+                        MessageBox.Show(reviewWindow, "Выберите контур из очереди.", "Проверка 2D",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    var entity = item.Key;
+                    _selectedEntity = entity;
+                    _selectionSet.Clear();
+                    _selectionSet.Add(entity);
+                    ShowEntityBanner(entity);
+                    CadCanvas?.InvalidateVisual();
+                    reviewWindow.DialogResult = true;
+                    reviewWindow.Close();
+                };
+                DockPanel.SetDock(selectButton, Dock.Bottom);
+                root.Children.Add(selectButton);
+                root.Children.Add(list);
+                reviewWindow.Content = root;
+                if (reviewWindow.ShowDialog() == true)
+                    BtnStage3Review_Click(sender, e);
+                return;
+            }
+
+            PushUndo("Отметить контуры второго прохода для проверки");
+            int marked = UnderlayVisionGuideEngine.MarkSecondPassGuidesForReview(_project, selectedStage2);
+            if (marked == 0)
+            {
+                MessageBox.Show(this,
+                    "В выделении нет кандидатов второго прохода. Третий этап принимает контуры RASTER_STAGE2_RAW_CONTOUR.",
+                    "Третий этап 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            _toolMode = CanvasToolMode.EditNodes;
+            _draggedVertexIndex = -1;
+            _activeSnapPoint = null;
+            if (BtnToggleNodeEdit != null) BtnToggleNodeEdit.Content = "🧲 Узлы: ВКЛ";
+            TxtStatus.Text =
+                $"Для ручной проверки отмечено контуров: {marked}. " +
+                "Используйте «Узлы» для правки вершин, «Обрезку» для снятия крайнего сегмента, " +
+                "«Ручной 2D-контур» для дорисовки закрытых помехами участков. Новая геометрия остаётся в 2D и не запускает CMM.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnDrawStage3Contour_Click(object sender, RoutedEventArgs e)
+        {
+            _draftPoints.Clear();
+            _isStage3ManualDrawMode = true;
+            _toolMode = CanvasToolMode.DrawPolyline;
+            if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Ручной 2D: ВКЛ";
+            TxtStatus.Text =
+                "Ручная 2D-дорисовка этапа 3: кликайте по узлам контура; правый клик завершает линию. " +
+                "Создаётся отдельная 2D-геометрия, не проектная трасса и не 3D/CMM.";
+            CadCanvas?.InvalidateVisual();
+        }
+
+        private void BtnConfirmStage2_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _selectionSet.ToList();
+            if (_selectedEntity != null && !selected.Contains(_selectedEntity))
+                selected.Add(_selectedEntity);
+
+            if (selected.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Выделите контуры второго прохода, которые вы уже проверили и довели вручную.",
+                    "Подтверждение 2D", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            PushUndo("Подтверждение проверенных контуров второго прохода");
+            int confirmed = UnderlayVisionGuideEngine.ConfirmSecondPassGuides(_project, selected);
+            TxtStatus.Text = confirmed > 0
+                ? $"Подтверждено проверенных 2D-контуров: {confirmed}. Геометрия сохранена отдельно от исходного первого прохода."
+                : "В выделении нет подходящих контуров второго прохода.";
+            CadCanvas?.InvalidateVisual();
         }
 
         private void BtnMoveMediaPoint_Click(object sender, RoutedEventArgs e)
@@ -780,82 +1891,6 @@ namespace ExpertNormCAD
             TxtStatus.Text = $"Калибровка ({GeoAndRasterEngine.CurrentProvider}): кликните в угол здания на космоснимке.";
         }
 
-        private async void BtnLoadAdminTablets_Click(object sender, RoutedEventArgs e)
-        {
-            if (AdminTabletsEngine.CurrentCatalog == null || AdminTabletsEngine.CurrentCatalog.Entries.Count == 0 || (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
-            {
-                // Сначала пробуем единый индекс съёмок: DXF планшетов уже там, папку указывать не нужно
-                var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
-                if (indexedDxfs.Count > 0)
-                {
-                    var progressIdx = new Progress<(int Done, int Total, string FileName)>(p =>
-                    {
-                        OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                        OverlayProgressBar.Value = p.Done;
-                        TxtOverlayTitle.Text = $"Индексация планшетов из базы: {p.Done} из {p.Total}";
-                        TxtOverlayDetail.Text = p.FileName;
-                    });
-
-                    BusyOverlay.Visibility = Visibility.Visible;
-                    var catIdx = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, progressIdx));
-                    BusyOverlay.Visibility = Visibility.Collapsed;
-                    TxtStatus.Text = $"Планшеты взяты из единой базы: {catIdx.Entries.Count} листов (папка не требовалась).";
-
-                int addedByArea = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
-                if (addedByArea > 0)
-                {
-                    RefreshAllViews();
-                    TxtStatus.Text += $" Подгружено планшетов по району: {addedByArea} шт.";
-                }
-                }
-                else
-                {
-                var dlg = new OpenFolderDialog { Title = "Укажите общую папку с дежурными планшетами Администрации (М 1:500, МСК Владивосток)" };
-                if (dlg.ShowDialog() != true) return;
-
-                BusyOverlay.Visibility = Visibility.Visible;
-                OverlayProgressBar.IsIndeterminate = false;
-                TxtOverlayTitle.Text = "Индексация базы планшетов Администрации...";
-                TxtOverlayDetail.Text = "Сканирование координатных рамок (МСК Владивосток -> МСК-25)...";
-
-                var progress = new Progress<(int Done, int Total, string FileName)>(p =>
-                {
-                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                    OverlayProgressBar.Value = p.Done;
-                    TxtOverlayTitle.Text = $"Индексация планшетов: {p.Done} из {p.Total}";
-                    TxtOverlayDetail.Text = p.FileName;
-                });
-
-                var cat = await Task.Run(() => AdminTabletsEngine.BuildCatalogFromFolder(dlg.FolderName, progress));
-                BusyOverlay.Visibility = Visibility.Collapsed;
-                TxtStatus.Text = $"Проиндексировано планшетов в каталоге: {cat.Entries.Count} шт.";
-                }
-            }
-
-            if (_project.CadEntities.Count == 0)
-            {
-                MessageBox.Show("Сначала загрузите чертёж вашего объекта, чтобы программа выбрала нужные планшеты.", "Каталог планшетов готов");
-                return;
-            }
-
-            BusyOverlay.Visibility = Visibility.Visible;
-            OverlayProgressBar.IsIndeterminate = false;
-            TxtOverlayTitle.Text = "Подбор планшетов под границы объекта...";
-            TxtOverlayDetail.Text = "Поиск пересекающихся листов...";
-
-            var matchProgress = new Progress<(int Done, int Total, string FileName)>(p =>
-            {
-                OverlayProgressBar.Maximum = Math.Max(1, p.Total);
-                OverlayProgressBar.Value = p.Done;
-                TxtOverlayTitle.Text = $"Загрузка планшета: {p.Done} из {p.Total}";
-                TxtOverlayDetail.Text = p.FileName;
-            });
-
-            var res = await Task.Run(() => AdminTabletsEngine.LoadMatchingTabletsForProject(_project, 250.0, matchProgress));
-            BusyOverlay.Visibility = Visibility.Collapsed;
-            RefreshAllViews();
-            TxtStatus.Text = $"Из {AdminTabletsEngine.CurrentCatalog?.Entries.Count ?? 0} планшетов найдено: {res.MatchedTablets} листов ({res.AddedEntities} объектов).";
-        }
         private void BtnIgnoreSimilar_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button btn || btn.Tag is not AuditIssueAndImprovement item) return;
@@ -887,8 +1922,43 @@ namespace ExpertNormCAD
                 Multiselect = true,
                 Filter = "Все файлы (*.*)|*.*|Чертежи и ГИС (*.dwg;*.dxf;*.mif;*.tab)|*.dwg;*.dxf;*.mif;*.tab|Документы PDF (*.pdf)|*.pdf|Таблицы Excel/CSV (*.xlsx;*.csv;*.txt)|*.xlsx;*.xlsm;*.csv;*.txt|Отчёты Word (*.docx)|*.docx"
             };
-            if (dlg.ShowDialog() == true)
-                await RunImportWithProgressAsync(dlg.FileNames, null);
+            if (dlg.ShowDialog() != true) return;
+
+            if (dlg.FileNames.Length == 1 &&
+                (Path.GetExtension(dlg.FileNames[0]).Equals(".dxf", StringComparison.OrdinalIgnoreCase) ||
+                 Path.GetExtension(dlg.FileNames[0]).Equals(".dwg", StringComparison.OrdinalIgnoreCase)) &&
+                _project.CadEntities.Count > 0)
+            {
+                // A single CAD file opened over an active project is treated as an administrative
+                // tablet. Its source CRS is the documented MSK Vladivostok profile; do not ask the
+                // operator to guess Yes/No or choose the transform direction.
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = true;
+                TxtOverlayTitle.Text = "Открытие планшета МСК Владивосток → МСК-25...";
+                TxtOverlayDetail.Text = Path.GetFileName(dlg.FileNames[0]);
+                try
+                {
+                    var result = await Task.Run(() =>
+                        AdminTabletsEngine.LoadSingleTabletForProject(dlg.FileNames[0], _project, 250.0));
+                    RefreshAllViews();
+                    TxtStatus.Text = $"Одиночный планшет: найдено листов {result.MatchedTablets}, добавлено объектов {result.AddedEntities}. {AdminTabletsEngine.LastLoadDiagnostics}";
+                    if (result.MatchedTablets == 0 || result.AddedEntities == 0)
+                    {
+                        MessageBox.Show(
+                            AdminTabletsEngine.LastLoadDiagnostics + "\n\nПланшет не добавлен: исходный файл и координаты проекта не изменены.",
+                            "Планшет не сопоставлен с активным объектом",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                }
+                finally
+                {
+                    BusyOverlay.Visibility = Visibility.Collapsed;
+                    OverlayProgressBar.IsIndeterminate = false;
+                }
+                return;
+            }
+
+            await RunImportWithProgressAsync(dlg.FileNames, null);
         }
 
         private async void BtnLoadFolder_Click(object sender, RoutedEventArgs e)
@@ -960,7 +2030,7 @@ namespace ExpertNormCAD
 
         /// <summary>
         /// Автоподхват всех проиндексированных материалов (планшеты, БПЛА, GoPro 360°, колодцы)
-        /// в буфере +75 м вокруг границы открытого объекта — без ручного нажатия кнопок.
+        /// в буфере +300 м вокруг границы открытого объекта — без ручного нажатия кнопок.
         /// </summary>
         private bool _isAutoPopulating;
 
@@ -970,41 +2040,171 @@ namespace ExpertNormCAD
                 return;
 
             _isAutoPopulating = true;
-            const double matchBufferMeters = 75.0;
+            FieldMediaEngine.CancelScanRequested = false;
+            const double matchBufferMeters = 300.0;
 
             try
             {
+                // Сначала мгновенно поднимаем уже сохранённый индекс — как в быстрых релизах:
+                // старые GPS-материалы и планшеты показываются сразу, не дожидаясь обхода дисков.
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = true;
+                TxtOverlayTitle.Text = "Загрузка сохранённого индекса объекта...";
+                TxtOverlayDetail.Text = "Восстановление ранее найденных планшетов, GoPro и полётных данных";
+                int cachedMedia = await Task.Run(() =>
+                    FieldMediaEngine.LoadCachedIndexForProject(_project));
+                SessionBlackBoxLogger.Log("Автоподхват",
+                    $"Сохранённый индекс поднят без обхода дисков: GPS-материалов объекта {cachedMedia}; " +
+                    $"сессий {FieldMediaEngine.DatabaseSessions.Count}.");
+                // Большой экран ожидания нужен только для чтения сохранённого индекса.
+                // Подключение уже известных материалов и последующее обновление идут без overlay.
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                TxtStatus.Text = "Сохранённый индекс объекта загружен. Подключение найденных материалов…";
+                // Не ждём построения каталога планшетов: уже известные GPS-материалы
+                // немедленно появляются на плане, пока следующие этапы работают в фоне.
+                RefreshAllViews();
+                CadCanvas?.InvalidateVisual();
+                RefreshMediaFoldersSidebar();
+
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    TxtStatus.Text = "Автопоиск остановлен. Уже сохранённый индекс и найденные материалы сохранены.";
+                    return;
+                }
+
+                // Планшеты из кэшированного индекса подключаются до фонового обновления.
+                // Поэтому ручной запуск поиска данных для их отображения не требуется.
+                var cachedTabletStats = await Task.Run(() =>
+                {
+                    var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
+                    if (indexedTabletFiles.Count > 0)
+                    {
+                        var indexedPaths = new HashSet<string>(indexedTabletFiles, StringComparer.OrdinalIgnoreCase);
+                        var catalogPaths = new HashSet<string>(
+                            AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath) ?? Enumerable.Empty<string>(),
+                            StringComparer.OrdinalIgnoreCase);
+                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) ||
+                            AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
+                            AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
+                    }
+                    TabletAndArchiveIndexEngine.RefreshUnifiedTabletBankFromAdminCatalog();
+                    if (FieldMediaEngine.CancelScanRequested) return (MatchedTablets: 0, AddedEntities: 0);
+                    return AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
+                });
+
+                // Восстанавливаем общий переключатель по сохранённому выбору отдельных планшетов.
+                SyncAdminTabletVisibilityToggle();
+                RefreshAllViews();
+                CadCanvas?.InvalidateVisual();
+                RefreshMediaFoldersSidebar();
+
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    TxtStatus.Text = "Автопоиск остановлен. Уже подключённые материалы сохранены.";
+                    return;
+                }
+
+                // Подключаем снимок уже найденных материалов без отдельного большого окна.
+                // Длительное обновление индекса будет показано компактным индикатором в строке состояния.
                 var stats = await Task.Run(() =>
                 {
-                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, обрезка по границе +75 м)
-                    if (AdminTabletsEngine.CurrentCatalog == null || AdminTabletsEngine.CurrentCatalog.Entries.Count == 0)
+                    if (FieldMediaEngine.CancelScanRequested)
+                        return (Tablets: 0, Added: 0, Media: FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count,
+                            Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: 0);
+
+                    // 1. Городские планшеты из индекса (МСК Владивосток → МСК-25, поиск с буфером +300 м)
+                    var indexedTabletFiles = FieldMediaEngine.GetIndexedAdminTabletDxfs();
+                    if (indexedTabletFiles.Count > 0)
                     {
-                        var indexedDxfs = FieldMediaEngine.GetIndexedAdminTabletDxfs();
-                        if (indexedDxfs.Count > 0)
-                            AdminTabletsEngine.BuildCatalogFromFiles(indexedDxfs, null);
+                        var indexedPaths = new HashSet<string>(indexedTabletFiles, StringComparer.OrdinalIgnoreCase);
+                        var catalogPaths = new HashSet<string>(
+                            AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath) ?? Enumerable.Empty<string>(),
+                            StringComparer.OrdinalIgnoreCase);
+                        if (AdminTabletsEngine.CurrentCatalog == null || !indexedPaths.SetEquals(catalogPaths) || AdminTabletsEngine.CurrentCatalog.Entries.Any(e => !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
+                            AdminTabletsEngine.BuildCatalogFromFiles(indexedTabletFiles, null);
                     }
 
+                    TabletAndArchiveIndexEngine.RefreshUnifiedTabletBankFromAdminCatalog();
                     var tablets = AdminTabletsEngine.LoadMatchingTabletsForProject(_project, matchBufferMeters, null);
+                    if (FieldMediaEngine.CancelScanRequested)
+                        return (Tablets: tablets.MatchedTablets, Added: tablets.AddedEntities,
+                            Media: FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count,
+                            Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: 0);
 
-                    // 2. Полевые материалы (БПЛА, GoPro, панорамы 360°, колодцы) из единого индекса
-                    int mediaCount = FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, false, null);
+                    // Индекс уже обновлён перед подбором; здесь используем только снимок материалов текущего объекта.
+                    int mediaCount = FieldMediaEngine.LoadedMedia.Count + FieldMediaEngine.LoadedWellVideos.Count;
 
                     // 3. Архивные полевые DXF/DWG по району объекта (добавляются выключенными)
-                    int archivedDxf = FieldMediaEngine.LoadArchivedDxfNearProject(_project, 300.0);
+                    int archivedDxf = FieldMediaEngine.CancelScanRequested
+                        ? 0
+                        : FieldMediaEngine.LoadArchivedDxfNearProject(_project, 100.0);
+                    if (FieldMediaEngine.CancelScanRequested)
+                        return (Tablets: tablets.MatchedTablets, Added: tablets.AddedEntities,
+                            Media: mediaCount, Panos: 0, Wells: FieldMediaEngine.LoadedWellVideos.Count, ArchivedDxf: archivedDxf);
 
-                    var matchedGroundPaths = FieldMediaEngine.LoadedMedia
-                        .Where(m => GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath))
-                        .Select(m => m.FilePath)
-                        .Concat(FieldMediaEngine.LoadedWellVideos
-                            .Where(w => File.Exists(w.FilePath))
-                            .Select(w => w.FilePath))
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToList();
+                    // Автоматически импортируем не весь глобальный no-GPS каталог, а только
+                    // сессии, связанные с текущей областью: по GPS-кадрам, центру сессии или имени объекта.
+                    var matchedGroundFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var m in FieldMediaEngine.LoadedMedia
+                        .Where(m => m.HasCoordinates && GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath)))
+                    {
+                        string dir = Path.GetDirectoryName(m.FilePath) ?? string.Empty;
+                        if (!string.IsNullOrWhiteSpace(dir)) matchedGroundFolders.Add(dir);
+                    }
+                    foreach (var w in FieldMediaEngine.LoadedWellVideos.Where(w => File.Exists(w.FilePath)))
+                    {
+                        string dir = Path.GetDirectoryName(w.FilePath) ?? string.Empty;
+                        if (!string.IsNullOrWhiteSpace(dir)) matchedGroundFolders.Add(dir);
+                    }
+
+                    var mediaExtentEntities = _project.CadEntities.Where(entity =>
+                        entity.IsVisible && !entity.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)).ToList();
+                    int totalCadPoints = mediaExtentEntities.Sum(entity => entity.Points.Count);
+                    int sampleStride = Math.Max(1, totalCadPoints / 20000);
+                    var projectMediaPoints = new List<(double X, double Y)>(Math.Min(totalCadPoints, 20000));
+                    int sampledCadPointIndex = 0;
+                    foreach (var entity in mediaExtentEntities)
+                    {
+                        foreach (var point in entity.Points)
+                        {
+                            if (sampledCadPointIndex++ % sampleStride != 0) continue;
+                            if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
+                                Math.Abs(point.X) <= 100 || Math.Abs(point.Y) <= 100) continue;
+                            projectMediaPoints.Add((point.X, point.Y));
+                        }
+                    }
+                    if (projectMediaPoints.Count >= 2)
+                    {
+                        var xs = projectMediaPoints.Select(p => p.X).OrderBy(x => x).ToList();
+                        var ys = projectMediaPoints.Select(p => p.Y).OrderBy(y => y).ToList();
+                        int lo = Math.Max(0, (int)(xs.Count * 0.05));
+                        int hi = Math.Min(xs.Count - 1, (int)(xs.Count * 0.95));
+                        double minE = xs[lo] - 100.0, maxE = xs[hi] + 100.0;
+                        double minN = ys[lo] - 100.0, maxN = ys[hi] + 100.0;
+                        var mediaShift = FieldMediaEngine.GpsOffsetMsk25;
+                        foreach (var db in FieldMediaEngine.DatabaseSessions)
+                        {
+                            if (db.GroundPhotosCount < 1 && db.VideoFiles.Count < 1) continue;
+                            double sessionE = db.CenterE + mediaShift.ShiftE;
+                            double sessionN = db.CenterN + mediaShift.ShiftN;
+                            if (!double.IsFinite(sessionE) || !double.IsFinite(sessionN) ||
+                                Math.Abs(sessionE) < 1000 || Math.Abs(sessionN) < 1000) continue;
+                            if (sessionE < minE || sessionE > maxE || sessionN < minN || sessionN > maxN) continue;
+                            if (!string.IsNullOrWhiteSpace(db.FolderPath) && Directory.Exists(db.FolderPath))
+                                matchedGroundFolders.Add(db.FolderPath);
+                        }
+                    }
+
+                    // No-GPS папки не подхватываются автоматически к объекту.
+                    // Их открывают вручную в отдельном модуле GoPro/Insta360.
+                    // Если GPS-кадры из папки найдены выше, весь каталог передаётся GroundMediaEngine
+                    // вместе с GPX/CSV/GPMF для временной интерполяции интервальных кадров.
 
                     int panos = 0;
-                    if (matchedGroundPaths.Count > 0)
+                    if (matchedGroundFolders.Count > 0)
                     {
-                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundPaths, _project, null);
+                        // Передаём каталоги сессий, чтобы вместе с кадрами подхватить парные GPX/CSV.
+                        var gRes = GroundMediaEngine.ImportFilesAndFolders(matchedGroundFolders, _project, null, respectCancellation: true, onlyIndexedGpsVideos: true);
                         panos = gRes.PanoramasAdded + gRes.RegularPhotosAdded;
                     }
                     else
@@ -1022,25 +2222,130 @@ namespace ExpertNormCAD
                     );
                 });
 
-                if (stats.Tablets > 0 && ChkShowAdminTablets != null)
-                    ChkShowAdminTablets.IsChecked = true;
+                if (FieldMediaEngine.CancelScanRequested)
+                {
+                    RefreshAllViews();
+                    CadCanvas?.InvalidateVisual();
+                    TxtStatus.Text = "Поиск остановлен. Уже найденные и сохранённые материалы оставлены в проекте.";
+                    return;
+                }
 
+                // Найденные планшеты остаются выключенными, пока пользователь сам их не выберет.
+                // Сам факт автоматического обнаружения не меняет сохранённые настройки видимости.
                 RefreshAllViews();
                 CadCanvas?.InvalidateVisual();
 
-                if (stats.Tablets > 0 || stats.Media > 0 || stats.Panos > 0 || stats.Wells > 0 || stats.ArchivedDxf > 0)
+                TxtStatus.Text = "Материалы объекта подключены. Идёт фоновый поиск новых и изменённых данных…";
+                if (TxtBackgroundSearch != null)
+                    TxtBackgroundSearch.Visibility = Visibility.Visible;
+
+                // Сначала показываем все уже проиндексированные данные. Любой новый обход дисков
+                // выполняется только после явного согласия пользователя.
+                var scanApproval = MessageBox.Show(this,
+                    "Сохранённый индекс объекта уже подключён.\n\n" +
+                    "Выполнить дополнительный поиск новых и изменённых материалов на локальных дисках C:, D:, E: и F:?\n" +
+                    "Поиск может занять время и добавить новые записи в общую базу съёмок.\n\n" +
+                    "Без подтверждения никаких новых папок и файлов программа искать не будет.",
+                    "Разрешение на дополнительный поиск",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.No);
+                bool scanApproved = scanApproval == MessageBoxResult.Yes;
+                SessionBlackBoxLogger.Log("Подтверждение действий",
+                    scanApproved
+                        ? "Пользователь разрешил дополнительный инкрементальный поиск после открытия объекта."
+                        : "Пользователь отказал в дополнительном поиске; обход дисков не запускался.");
+                if (!scanApproved)
                 {
-                    TxtStatus.Text = $"Автоподхват по границе (+75 м): планшетов {stats.Tablets} листов, " +
-                                     $"БПЛА/GoPro {stats.Media}, панорам 360° {stats.Panos}, колодцев {stats.Wells}, " +
-                                     $"архивных DXF {stats.ArchivedDxf}.";
+                    if (TxtBackgroundSearch != null)
+                        TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                    TxtStatus.Text = "Подключён сохранённый индекс. Дополнительный поиск не запускался (нет разрешения).";
+                    return;
                 }
+
+                // Только после Yes выполняется инкрементальный поиск новых/изменённых данных.
+                var backgroundProject = _project;
+                _ = Task.Run(() => FieldMediaEngine.AutoScanAllDrivesAndMatchProject(
+                        backgroundProject, forceFullRescan: false, progress: null, preserveCancellation: true))
+                    .ContinueWith(scanTask =>
+                    {
+                        if (scanTask.IsFaulted)
+                        {
+                            DesignLog("Фоновое обновление индекса: " +
+                                (scanTask.Exception?.GetBaseException().Message ?? "неизвестная ошибка"));
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск не завершён. Подробности записаны в диагностику.";
+                            }));
+                            return;
+                        }
+                        if (scanTask.IsCanceled || FieldMediaEngine.CancelScanRequested)
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск остановлен.";
+                            }));
+                            return;
+                        }
+
+                        Dispatcher.BeginInvoke(new Action(async () =>
+                        {
+                            try
+                            {
+                                // Появившиеся в фоне планшеты также подключаются автоматически.
+                                var refreshedTablets = await Task.Run(() =>
+                                {
+                                    var files = FieldMediaEngine.GetIndexedAdminTabletDxfs();
+                                    if (files.Count > 0)
+                                    {
+                                        var fileSet = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+                                        var catalogSet = new HashSet<string>(
+                                            AdminTabletsEngine.CurrentCatalog?.Entries.Select(e => e.FilePath)
+                                                ?? Enumerable.Empty<string>(),
+                                            StringComparer.OrdinalIgnoreCase);
+                                        if (AdminTabletsEngine.CurrentCatalog == null ||
+                                            !fileSet.SetEquals(catalogSet) ||
+                                            AdminTabletsEngine.CurrentCatalog.Entries.Any(e =>
+                                                !e.IsMskVladivostok || e.BoundsAreRawCoordinates))
+                                            AdminTabletsEngine.BuildCatalogFromFiles(files, null);
+                                    }
+                                    TabletAndArchiveIndexEngine.RefreshUnifiedTabletBankFromAdminCatalog();
+                                    return AdminTabletsEngine.LoadMatchingTabletsForProject(
+                                        backgroundProject, matchBufferMeters, null);
+                                });
+
+                                // Новые планшеты добавляются выключенными; ранее выбранные сохраняют видимость.
+                                RefreshAllViews();
+                                CadCanvas?.InvalidateVisual();
+                                RefreshMediaFoldersSidebar();
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск завершён. Данные объекта обновлены.";
+                            }
+                            catch (Exception refreshEx)
+                            {
+                                DesignLog("Подключение новых материалов из фонового индекса: " + refreshEx.Message);
+                                if (TxtBackgroundSearch != null)
+                                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
+                                TxtStatus.Text = "Фоновый поиск завершился с ошибкой. Подробности записаны в диагностику.";
+                            }
+                        }));
+                    }, TaskScheduler.Default);
             }
             catch (Exception ex)
             {
                 DesignLog($"Автоподхват материалов: {ex.Message}");
+                if (TxtBackgroundSearch != null)
+                    TxtBackgroundSearch.Visibility = Visibility.Collapsed;
             }
             finally
             {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
                 _isAutoPopulating = false;
             }
         }
@@ -1117,7 +2422,7 @@ namespace ExpertNormCAD
 
             TxtStatus.Text = $"Загружено без дублей: {_project.SourceFiles.Count} файлов. Объектов на схеме: {_project.CadEntities.Count}.";
             ExpertNormCAD.Core.UiSound.PlayDone();
-            SetNextStep("нажмите «Аудит» для проверки сетей, ПОС/ОДД и нормативов или «🚦 Отчёт (DOCX / XLSX)».");
+            SetNextStep("нажмите «Аудит» для проверки сетей, ПОС/ОДД и нормативов или «📄 Отчёт».");
             UiSpotlightHighlighter.Highlight(BtnRunAudit);
             UiSpotlightHighlighter.Highlight(BtnExportWord);
 
@@ -1128,7 +2433,16 @@ namespace ExpertNormCAD
                 (files ?? Array.Empty<string>()).Where(File.Exists).Select(Path.GetFileName)!,
                 StringComparer.OrdinalIgnoreCase);
 
+            // Автоматически индексируем доступные источники и подхватываем материалы,
+            // пространственно относящиеся к открытому объекту.
+            var sourcePathsBeforeAutoAttach = new HashSet<string>(
+                _project.SourceFiles.Select(source => source.FilePath), StringComparer.OrdinalIgnoreCase);
             await AutoPopulateMatchedMaterialsForProjectAsync();
+            var autoMatchedSourceNames = new HashSet<string>(
+                _project.SourceFiles
+                    .Where(source => !sourcePathsBeforeAutoAttach.Contains(source.FilePath))
+                    .Select(source => Path.GetFileName(source.FilePath)),
+                StringComparer.OrdinalIgnoreCase);
 
             if (isSingleFileOnly && primaryFileNames.Count > 0)
             {
@@ -1136,19 +2450,27 @@ namespace ExpertNormCAD
                 {
                     bool isPrimary = !string.IsNullOrWhiteSpace(ent.SourceFileName) &&
                                      primaryFileNames.Contains(Path.GetFileName(ent.SourceFileName));
-                    if (!isPrimary) ent.IsVisible = false;
+                    bool isTablet = ent.LayerName?.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) == true;
+                    bool isMatchedSurvey = !string.IsNullOrWhiteSpace(ent.SourceFileName) &&
+                                           autoMatchedSourceNames.Contains(Path.GetFileName(ent.SourceFileName));
+                    // Keep project-matched field surveys visible together with the primary drawing.
+                    if (!isPrimary && !isTablet && !isMatchedSurvey) ent.IsVisible = false;
                 }
 
                 foreach (var lbl in _project.TextLabels)
                 {
                     bool isPrimary = !string.IsNullOrWhiteSpace(lbl.SourceFile) &&
                                      primaryFileNames.Contains(Path.GetFileName(lbl.SourceFile));
-                    if (!isPrimary) lbl.IsVisible = false;
+                    bool isMatchedSurvey = !string.IsNullOrWhiteSpace(lbl.SourceFile) &&
+                                           autoMatchedSourceNames.Contains(Path.GetFileName(lbl.SourceFile));
+                    if (!isPrimary && !isMatchedSurvey) lbl.IsVisible = false;
                 }
 
                 RefreshAllViews();
                 CadCanvas.InvalidateVisual();
-                TxtStatus.Text = $"Открыт файл: {Path.GetFileName(files![0])} (архивные чертежи по району подгружены в список слева выключенными).";
+                int tabletSources = _project.SourceFiles.Count(s =>
+                    string.Equals(s.DetectedDiscipline, "Планшет", StringComparison.OrdinalIgnoreCase) && s.IsIncluded);
+                TxtStatus.Text = $"Открыт файл: {Path.GetFileName(files![0])} (планшеты: {tabletSources}; дополнительно подключено исходных съёмок: {autoMatchedSourceNames.Count}).";
             }
         }
 
@@ -1176,7 +2498,7 @@ namespace ExpertNormCAD
             BusyOverlay.Visibility = Visibility.Collapsed;
             _auditPageIndex = 0;
             RefreshAllViews();
-            UiSpotlightHighlighter.Highlight(BtnExportWord, "Аудит выполнен! Нажмите «Word» для выгрузки ведомости со Светофором или «🗂 Блоки проекта»", TxtNextStep);
+            UiSpotlightHighlighter.Highlight(BtnExportWord, "Аудит выполнен! Нажмите «📄 Отчёт» для выгрузки ведомости со Светофором или «🗂 Блоки проекта»", TxtNextStep);
             TxtStatus.Text = $"Единый аудит завершён. Найдено замечаний: {_project.AuditResults.Count}.";
             ExpertNormCAD.Core.UiSound.PlayDone();
             SetNextStep("просмотрите замечания аудита и устраните критические до выгрузки комплекта.");
@@ -1219,7 +2541,6 @@ namespace ExpertNormCAD
                 TxtStatus.Text = "Не найдено пересечений инженерных сетей с дорогами, требующих перетрассировки под 90°.";
             }
 
-            _ = AutoPopulateMatchedMaterialsForProjectAsync();
         }
 
         private async void BtnUpdateNorms_Click(object sender, RoutedEventArgs e)
@@ -1264,6 +2585,8 @@ namespace ExpertNormCAD
             _project.Is3DViewMode = !_project.Is3DViewMode;
             BtnToggle3D.Content = _project.Is3DViewMode ? "3D: ВКЛ" : "3D: ВЫКЛ";
             Toolbar3D.Visibility = _project.Is3DViewMode ? Visibility.Visible : Visibility.Collapsed;
+            OrbitGizmoOverlay.Visibility = _project.Is3DViewMode ? Visibility.Visible : Visibility.Collapsed;
+            OrbitGizmoOverlay.InvalidateVisual();
 
             double zc = _project.Is3DViewMode ? (SampleTerrainGridZ(wcx, wcy) - _baseElevationZ) : 0.0;
             var (px, py) = _project.Is3DViewMode
@@ -1282,9 +2605,14 @@ namespace ExpertNormCAD
             if (sender is Button btn && btn.Tag is string mode)
             {
                 _view3DMode = mode;
+                bool hasDtm = _projectSurfaceModel.DtmTin != null || _projectSurfaceModel.DtmRaster != null ||
+                              _terrainResult?.Surface != null;
+                bool hasDsm = _projectSurfaceModel.DsmTin != null || _projectSurfaceModel.DsmRaster != null;
                 TxtStatus.Text = mode switch
                 {
-                    "Surface" => "3D: только ЦММ и ортофотоплан.",
+                    "Surface" when !hasDtm && !hasDsm =>
+                        "Режим ЦММ выбран, но поверхность ещё не построена. Откройте «DSM / DTM», выполните «Автокласс по слоям», проверьте Ground и нажмите «Построить DSM / DTM».",
+                    "Surface" => $"3D: только ЦММ и ортофотоплан. DTM: {(hasDtm ? "есть" : "нет")}; DSM: {(hasDsm ? "есть" : "нет")}.",
                     "Plan" => "3D: только чертёж DXF/DWG.",
                     _ => "3D: полная модель — рельеф, ортофото, сети и здания."
                 };
@@ -1292,10 +2620,33 @@ namespace ExpertNormCAD
             }
         }
 
-        private void Btn3DTop_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 0; CadCanvas.InvalidateVisual(); }
-        private void Btn3DIsoSW_Click(object sender, RoutedEventArgs e) { _yaw3D = 35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
-        private void Btn3DIsoSE_Click(object sender, RoutedEventArgs e) { _yaw3D = -35; _pitch3D = 55; CadCanvas.InvalidateVisual(); }
-        private void Btn3DSide_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 82; CadCanvas.InvalidateVisual(); }
+        private void Btn3DTop_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 0; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
+        private void Btn3DOrbit_Click(object sender, RoutedEventArgs e)
+        {
+            _yaw3D = 35;
+            _pitch3D = 55;
+            TxtStatus.Text = "3D Orbit: обзорный ракурс включён. Перетаскивайте отдельный индикатор ORBIT в правой верхней части карты; также доступно вращение средней/правой кнопкой мыши.";
+            CadCanvas.InvalidateVisual();
+            OrbitGizmoOverlay?.InvalidateVisual();
+        }
+        private void Btn3DIsoSW_Click(object sender, RoutedEventArgs e) { _yaw3D = 35; _pitch3D = 55; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
+        private void Btn3DIsoSE_Click(object sender, RoutedEventArgs e) { _yaw3D = -35; _pitch3D = 55; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
+        private void Btn3DSide_Click(object sender, RoutedEventArgs e) { _yaw3D = 0; _pitch3D = 82; CadCanvas.InvalidateVisual(); OrbitGizmoOverlay?.InvalidateVisual(); }
+
+        private void Cmb3DZScale_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (Cmb3DZScale?.SelectedItem is ComboBoxItem item &&
+                item.Tag is string tag &&
+                double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double z) &&
+                z > 0)
+            {
+                _project.VerticalExaggeration3D = z;
+                CadCanvas?.InvalidateVisual();
+                OrbitGizmoOverlay?.InvalidateVisual();
+                if (TxtStatus != null)
+                    TxtStatus.Text = $"Вертикальное преувеличение рельефа: Z × {z.ToString("0.##", CultureInfo.InvariantCulture)}.";
+            }
+        }
 
         private void Btn3DZScale_Click(object sender, RoutedEventArgs e)
         {
@@ -1316,11 +2667,81 @@ namespace ExpertNormCAD
                 // «— не показывать —» гасит подложку сразу в обоих окнах
                 GeoAndRasterEngine.IsSatelliteEnabled = !string.Equals(tag, "None", StringComparison.OrdinalIgnoreCase);
 
-                _terrainTextureCache.Clear();
+                Invalidate3DTerrainTexture();
                 if (CadCanvas != null)
                     CadCanvas.InvalidateVisual();
             }
         }
+private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
+        {
+            var options = new PlanetarySearchOptionsWindow { Owner = this };
+            if (options.ShowDialog() != true) return;
+
+            var sourcePoints = _project.ProjectBoundaryPolygon.Count >= 3
+                ? _project.ProjectBoundaryPolygon.ToList()
+                : _project.CadEntities.SelectMany(entity => entity.Points).ToList();
+            if (sourcePoints.Count < 3)
+            {
+                MessageBox.Show(this, "Сначала задайте границу проекта или загрузите CAD-геометрию. По ней будет рассчитана область поиска снимков.",
+                    "Planetary Computer", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minE = sourcePoints.Min(p => p.X), maxE = sourcePoints.Max(p => p.X);
+            double minN = sourcePoints.Min(p => p.Y), maxN = sourcePoints.Max(p => p.Y);
+            // Ручные сдвиги подложки относятся только к совмещению растра,
+            // а не к координатам проекта для STAC-поиска. Компенсируем их перед
+            // обратным преобразованием, чтобы bbox не зависел от выбранного провайдера.
+            var providerShift = GeoAndRasterEngine.GetCurrentProviderShift();
+            double correctionE = GeoAndRasterEngine.MskParams.UserShiftE + providerShift.ShiftE;
+            double correctionN = GeoAndRasterEngine.MskParams.UserShiftN + providerShift.ShiftN;
+            var corners = new[]
+            {
+                GeoAndRasterEngine.Msk25ToWgs84(minE + correctionE, minN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(minE + correctionE, maxN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE + correctionE, minN + correctionN),
+                GeoAndRasterEngine.Msk25ToWgs84(maxE + correctionE, maxN + correctionN)
+            };
+            double west = corners.Min(p => p.Lon), east = corners.Max(p => p.Lon);
+            double south = corners.Min(p => p.Lat), north = corners.Max(p => p.Lat);
+
+            try
+            {
+                BusyOverlay.Visibility = Visibility.Visible;
+                OverlayProgressBar.IsIndeterminate = true;
+                TxtOverlayTitle.Text = "Поиск Sentinel-2 и сборка мозаики...";
+                TxtOverlayDetail.Text = $"WGS-84: {west:F5}, {south:F5} — {east:F5}, {north:F5}";
+                var result = await PlanetaryComputerSearchEngine.SearchAndRegisterAsync(
+                    west, south, east, north, options.FromDate, options.ToDate, options.MaxCloudCover);
+
+                AppSettingsManager.Current.PlanetaryComputerTileUrlTemplate = result.TileTemplate;
+                AppSettingsManager.Save();
+                GeoAndRasterEngine.CurrentProvider = SatelliteProvider.PlanetaryComputer;
+                GeoAndRasterEngine.IsSatelliteEnabled = true;
+                foreach (var item in CmbSatelliteProvider.Items)
+                    if (item is ComboBoxItem combo && string.Equals(combo.Tag as string, "PlanetaryComputer", StringComparison.Ordinal))
+                    { CmbSatelliteProvider.SelectedItem = combo; break; }
+                Invalidate3DTerrainTexture();
+                CadCanvas?.InvalidateVisual();
+                TxtStatus.Text = $"Planetary Computer: найдено сцен Sentinel-2 — {result.MatchingScenes}; мозаика подключена.";
+                string preview = string.Join(Environment.NewLine, result.Scenes.Take(5).Select(s =>
+                    $"{s.Acquired?.ToString("yyyy-MM-dd") ?? "дата неизвестна"} | облачность {s.CloudCover?.ToString("F1") ?? "—"}% | {s.Id}"));
+                MessageBox.Show(this,
+                    $"Найдено сцен: {result.MatchingScenes}. Мозаика автоматически зарегистрирована и подключена как подложка.\n\nПервые сцены:\n{preview}",
+                    "Sentinel-2 подключён", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Не удалось получить снимки Planetary Computer",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                TxtStatus.Text = "Planetary Computer: поиск/регистрация не завершились.";
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+
         private void BtnLoadOrtho_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Title = "Выберите файл ортофотоплана (.Tif / .Tiff / .Jpg / .Png)", Filter = "Все файлы|*.*" };
@@ -1335,7 +2756,8 @@ namespace ExpertNormCAD
                 if (ortho != null)
                 {
                     _project.Orthophotos.Add(ortho);
-                    _terrainTextureCache.Clear();
+                    RefreshOrthophotoLayersList();
+                    Invalidate3DTerrainTexture();
                     FitPlanToScreen(includeOrtho: true);
                     TxtStatus.Text = $"Ортофотоплан «{ortho.Name}» загружен.";
                     CadCanvas.InvalidateVisual();
@@ -1350,14 +2772,30 @@ namespace ExpertNormCAD
                 length += Hypot2D(ent.Points[i + 1].X - ent.Points[i].X, ent.Points[i + 1].Y - ent.Points[i].Y);
 
             double depth = GetEntityDepthMeters(ent);
-            string diamText = ent.DiameterMm > 0 ? $" | Ø{ent.DiameterMm} мм" : "";
-            string matText = !string.IsNullOrWhiteSpace(ent.Material) ? $" | {ent.Material}" : "";
-            string slopeText = ent.SlopePermille > 0 ? $" | i={ent.SlopePermille:F1}‰" : "";
+            string source = string.IsNullOrWhiteSpace(ent.SourceFileName) ? "не указан" : ent.SourceFileName;
+            string handle = string.IsNullOrWhiteSpace(ent.HandleId) ? "не указан" : ent.HandleId;
+            string block = string.IsNullOrWhiteSpace(ent.BlockName) ? "не указан" : ent.BlockName;
+            string semantics = string.IsNullOrWhiteSpace(ent.FieldSemantics) ? "не заданы" : ent.FieldSemantics;
+            string material = string.IsNullOrWhiteSpace(ent.Material) ? "не указан" : ent.Material;
+            string holder = string.IsNullOrWhiteSpace(ent.BalanceHolder) ? "не указан" : ent.BalanceHolder;
+            string diameter = ent.DiameterMm > 0 ? $"{ent.DiameterMm:F1} мм" : "не указан";
+            string slope = ent.SlopePermille != 0 ? $"{ent.SlopePermille:F2}‰" : "не указан";
+            string firstPoint = ent.Points.Count > 0
+                ? $"E={ent.Points[0].X:F3}; N={ent.Points[0].Y:F3}"
+                : "нет координат";
+            string lastPoint = ent.Points.Count > 1
+                ? $"E={ent.Points[^1].X:F3}; N={ent.Points[^1].Y:F3}"
+                : firstPoint;
+            string sourceType = ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase)
+                ? "Административный планшет"
+                : ent.IsEngineeringNetwork ? "Инженерная сеть" : "CAD-объект";
 
-            TxtSelectedTitle.Text = $"{ent.NetworkType} — слой «{ent.LayerName}»";
-            TxtSelectedDetails.Text = ent.IsEngineeringNetwork
-                ? $"Владелец: {ent.BalanceHolder} | Длина: {length:F1} м | Глубина: {depth:F2} м{diamText}{matText}{slopeText}"
-                : $"Элемент чертежа / Контур (длина {length:F1} м).";
+            TxtSelectedTitle.Text = $"{sourceType}: {ent.NetworkType} — слой «{ent.LayerName}»";
+            TxtSelectedDetails.Text =
+                $"Источник: {source} | Handle: {handle} | Блок: {block}\n" +
+                $"Материал: {material} | Владелец: {holder} | Диаметр: {diameter} | Глубина: {depth:F2} м | Уклон: {slope}\n" +
+                $"Длина: {length:F2} м | Вершин: {ent.Points.Count} | Начало: {firstPoint} | Конец: {lastPoint}\n" +
+                $"Семантика: {semantics}";
 
             BtnLetterForSelected.Visibility = ent.IsEngineeringNetwork ? Visibility.Visible : Visibility.Collapsed;
             SelectionInfoBanner.Visibility = Visibility.Visible;
@@ -1365,6 +2803,8 @@ namespace ExpertNormCAD
 
         private void BtnDrawPolyline_Click(object sender, RoutedEventArgs e)
         {
+            _isStage3ManualDrawMode = false;
+            if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Дорисовать 2D";
             _draftPoints.Clear();
             _toolMode = _toolMode == CanvasToolMode.DrawPolyline ? CanvasToolMode.None : CanvasToolMode.DrawPolyline;
             TxtStatus.Text = _toolMode == CanvasToolMode.DrawPolyline
@@ -1375,6 +2815,7 @@ namespace ExpertNormCAD
 
         private void BtnToggleNodeEdit_Click(object sender, RoutedEventArgs e)
         {
+            _isStage3ManualDrawMode = false;
             _draggedVertexIndex = -1;
             _activeSnapPoint = null;
             _toolMode = _toolMode == CanvasToolMode.EditNodes ? CanvasToolMode.None : CanvasToolMode.EditNodes;
@@ -1387,16 +2828,16 @@ namespace ExpertNormCAD
 
         private void BtnTrimEntity_Click(object sender, RoutedEventArgs e)
         {
+            _isStage3ManualDrawMode = false;
             _toolMode = _toolMode == CanvasToolMode.TrimEntity ? CanvasToolMode.None : CanvasToolMode.TrimEntity;
             TxtStatus.Text = _toolMode == CanvasToolMode.TrimEntity
                 ? "Обрезка/разрез: кликните по линии, чтобы отсечь крайний сегмент."
                 : "Режим обрезки выключен.";
         }
 
-        /// <summary>Клавиатура: Delete — удалить выделенное, Escape — снять выделение и выйти из инструмента.</summary>
+        /// <summary>Delete удаляет выделение; Ctrl+Z/Y отменяет/возвращает; Esc выключает активный инструмент.</summary>
         private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // В полях ввода клавиши не перехватываем, иначе нельзя печатать
             if (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is PasswordBox ||
                 Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
                 return;
@@ -1408,45 +2849,65 @@ namespace ExpertNormCAD
             {
                 DeleteSelection();
                 e.Handled = true;
+                return;
             }
-            else if (ctrl && shift && e.Key == Key.Z)
+            if (ctrl && shift && e.Key == Key.Z)
             {
                 RedoAction();
                 e.Handled = true;
+                return;
             }
-            else if (ctrl && e.Key == Key.Z)
+            if (ctrl && e.Key == Key.Z)
             {
                 UndoAction();
                 e.Handled = true;
+                return;
             }
-            else if (ctrl && e.Key == Key.Y)
+            if (ctrl && e.Key == Key.Y)
             {
                 RedoAction();
                 e.Handled = true;
+                return;
             }
-            else if (e.Key == Key.Escape)
+            if (e.Key == Key.Escape)
             {
-                if (FieldMediaDragController.IsActiveTool)
-                {
-                    FieldMediaDragController.SetToolMode(MediaMoveToolMode.Off);
-                    BtnMoveMediaPoint.Content = "🧲 Двигать точку";
-                    BtnMoveMediaBatch.Content = "🧲 Весь трек";
-                    TxtStatus.Text = "Перенос съёмок выключен.";
-                    e.Handled = true;
-                    return;
-                }
-            }
-            {
-                _selectionSet.Clear();
-                _isBoxSelecting = false;
-                _isLassoSelecting = false;
-                _lassoWorld.Clear();
-                _toolMode = CanvasToolMode.None;
-                SelectionInfoBanner.Visibility = Visibility.Collapsed;
-                CadCanvas?.InvalidateVisual();
-                TxtStatus.Text = "Выделение снято.";
+                CancelActiveMapTool();
                 e.Handled = true;
             }
+        }
+
+        private void CancelActiveMapTool()
+        {
+            if (FieldMediaDragController.IsActiveTool)
+            {
+                FieldMediaDragController.SetToolMode(MediaMoveToolMode.Off);
+                if (BtnMoveMediaPoint != null) BtnMoveMediaPoint.Content = "🧲 Двигать точку";
+                if (BtnMoveMediaBatch != null) BtnMoveMediaBatch.Content = "🧲 Весь трек";
+            }
+
+            if (_isDrawingLasso3D)
+            {
+                _isDrawingLasso3D = false;
+                PhotogrammetryEngine.FragmentLassoPolygon.Clear();
+                if (BtnDrawFragment3D != null) BtnDrawFragment3D.Content = "🖍 Фото-3D: участок";
+            }
+
+            _isBoxSelecting = false;
+            _isLassoSelecting = false;
+            _lassoWorld.Clear();
+            _toolMode = CanvasToolMode.None;
+            _isStage3ManualDrawMode = false;
+            _draftPoints.Clear();
+            _draggedVertexIndex = -1;
+            _activeSnapPoint = null;
+            if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Дорисовать 2D";
+            if (BtnToggleNodeEdit != null) BtnToggleNodeEdit.Content = "🧲 Узлы";
+            _selectionSet.Clear();
+            _selectedEntity = null;
+            SelectionInfoBanner.Visibility = Visibility.Collapsed;
+            CadCanvas?.InvalidateVisual();
+            TxtStatus.Text = "Активный инструмент выключен. Незавершённый контур отменён; принятая геометрия не изменена.";
+            _satelliteVectorizationWizard?.SetStatus(TxtStatus.Text);
         }
 
         // ================= ОТМЕНА И ВОЗВРАТ ДЕЙСТВИЙ =================
@@ -2154,18 +3615,18 @@ namespace ExpertNormCAD
             ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Медиа",
                 $"+ GoPro/БПЛА: старт поиска (полный обход = {forceRescan})");
 
-            var res = await Task.Run(() =>
-            {
-                int photos = FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceRescan, prog);
-                int dxfs = FieldMediaEngine.LoadMatchingDxfSurveysFromDatabase(_project);
-                return (photos, dxfs);
-            });
+            // Фоновый проход только обновляет индекс и готовит снимок GPS-медиа.
+            // Импорт CAD-файлов здесь не выполняется: он не относится к кнопке GoPro/БПЛА
+            // и не должен менять коллекции проекта из фонового потока.
+            int mediaCount = await Task.Run(() =>
+                FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceRescan, prog));
 
             ExpertNormCAD.Engines.SessionBlackBoxLogger.Log("Медиа",
-                $"+ GoPro/БПЛА: найдено фото/видео {res.photos}, DXF {res.dxfs}, время {scanWatch.Elapsed.TotalSeconds:F1} с");
+                $"+ GoPro/БПЛА: найдено GPS-фото/видео {mediaCount}, время {scanWatch.Elapsed.TotalSeconds:F1} с");
 
-            BusyOverlay.Visibility = Visibility.Collapsed;
-            if (res.dxfs > 0) RefreshAllViews();
+            TxtOverlayTitle.Text = "Загрузка найденных GoPro/БПЛА в проект...";
+            TxtOverlayDetail.Text = "Импорт фотографий, видео и GPS-данных";
+            if (mediaCount > 0) RefreshAllViews();
             else CadCanvas.InvalidateVisual();
 
             // Догрузка наземной съёмки (GoPro / Insta360 / колодцы) строго в границе открытого объекта:
@@ -2173,7 +3634,7 @@ namespace ExpertNormCAD
             int groundFrames = 0;
             try
             {
-                var matchedFiles = FieldMediaEngine.LoadedMedia
+                var matchedFiles = FieldMediaEngine.AllLoadedMedia
                     .Where(m => GroundMediaEngine.LooksLikeGroundMedia(m) && File.Exists(m.FilePath))
                     .Select(m => m.FilePath)
                     .Concat(FieldMediaEngine.LoadedWellVideos
@@ -2184,7 +3645,7 @@ namespace ExpertNormCAD
 
                 if (matchedFiles.Count > 0)
                 {
-                    var ground = GroundMediaEngine.ImportFilesAndFolders(matchedFiles, _project, null);
+                    var ground = GroundMediaEngine.ImportFilesAndFolders(matchedFiles, _project, null, respectCancellation: true);
                     groundFrames = ground.PanoramasAdded + ground.RegularPhotosAdded;
                 }
                 else
@@ -2197,13 +3658,17 @@ namespace ExpertNormCAD
                 DesignLog($"Наземная съёмка: {ex.Message}");
             }
 
-            TxtStatus.Text = $"Найдено по объекту: полевых DXF — {res.dxfs} шт., фото — {res.photos} кадров" +
+            RefreshPlaceDocumentsList(force: true);
+
+            TxtStatus.Text = $"Найдено в области объекта (+300 м): GPS-фото/видео — {mediaCount} кадров" +
                              (groundFrames > 0 ? $", панорам/кадров 360° — {groundFrames}" : "") +
                              ". (Чтобы пересканировать все диски заново — нажмите Shift + «+ GoPro/БПЛА»)";
         
             }
             finally
             {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
                 _isAutoPopulating = false;
             }
         }
@@ -2233,8 +3698,9 @@ namespace ExpertNormCAD
             CadCanvas?.InvalidateVisual();
         }
 
-        private void BtnSaveProject_Click(object sender, RoutedEventArgs e)
+        private async void BtnSaveProject_Click(object sender, RoutedEventArgs e)
         {
+            if (_isSavingProject) return;
             SyncProjectSettings();
             var dlg = new SaveFileDialog
             {
@@ -2243,10 +3709,32 @@ namespace ExpertNormCAD
                 FileName = $"{_project.ProjectName}.encproj"
             };
             if (dlg.ShowDialog() == true)
+                await SaveProjectToPathAsync(dlg.FileName);
+        }
+
+        private async Task SaveProjectToPathAsync(string filePath)
+        {
+            if (_isSavingProject || string.IsNullOrWhiteSpace(filePath)) return;
+            _isSavingProject = true;
+            IsEnabled = false;
+            TxtStatus.Text = "Сохранение проекта…";
+            try
             {
-                AppSettingsManager.SaveProjectToFile(dlg.FileName, _project);
+                string fullPath = Path.GetFullPath(filePath);
+                await Task.Run(() => AppSettingsManager.SaveProjectToFile(fullPath, _project));
+                _currentProjectFilePath = fullPath;
                 RefreshRecentProjectsCombo();
-                TxtStatus.Text = $"Проект сохранён: {dlg.FileName}";
+                TxtStatus.Text = $"Проект сохранён: {fullPath}";
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка сохранения проекта: " + ex.Message;
+                MessageBox.Show(ex.Message, "Не удалось сохранить проект", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsEnabled = true;
+                _isSavingProject = false;
             }
         }
 
@@ -2257,9 +3745,17 @@ namespace ExpertNormCAD
             foreach (var path in AppSettingsManager.Current.RecentProjects.Where(File.Exists))
                 CmbActiveProject.Items.Add(new ComboBoxItem { Content = Path.GetFileNameWithoutExtension(path), Tag = path });
         }
-        private void BtnQuickSaveProject_Click(object sender, RoutedEventArgs e)
+        private async void BtnQuickSaveProject_Click(object sender, RoutedEventArgs e)
         {
-            BtnSaveProject_Click(sender, e);
+            if (_isSavingProject) return;
+            if (string.IsNullOrWhiteSpace(_currentProjectFilePath))
+            {
+                BtnSaveProject_Click(sender, e);
+                return;
+            }
+
+            SyncProjectSettings();
+            await SaveProjectToPathAsync(_currentProjectFilePath);
         }
 
        
@@ -2306,7 +3802,7 @@ namespace ExpertNormCAD
             }
         }
 
-        private void ApplyLoadedProjectFromFile(string path)
+        private async void ApplyLoadedProjectFromFile(string path)
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
 
@@ -2317,7 +3813,17 @@ namespace ExpertNormCAD
                 return;
             }
 
+            _currentProjectFilePath = Path.GetFullPath(path);
             _project.ProjectName = loaded.ProjectName;
+            // Keep the object's stable registry identity with the project file.
+            // Legacy .encproj files remain unbound until an operator selects an object.
+            _project.ObjectId = loaded.ObjectId ?? string.Empty;
+            if (ProjectAndSyncEngine.ObjectsRegistry.Count == 0)
+                ProjectAndSyncEngine.LoadObjectsRegistry();
+            ProjectAndSyncEngine.ActiveObject = string.IsNullOrWhiteSpace(_project.ObjectId)
+                ? null
+                : ProjectAndSyncEngine.ObjectsRegistry.FirstOrDefault(x =>
+                    string.Equals(x.ObjectId, _project.ObjectId, StringComparison.OrdinalIgnoreCase));
             _project.Region = loaded.Region;
             _project.FrostDepthMeters = loaded.FrostDepthMeters;
             _project.RainIntensityQ20 = loaded.RainIntensityQ20;
@@ -2325,6 +3831,15 @@ namespace ExpertNormCAD
             _project.SnowLoadKPa = loaded.SnowLoadKPa;
             _project.WindPressureKPa = loaded.WindPressureKPa;
             _project.ServerSyncFolder = loaded.ServerSyncFolder;
+            _project.Is3DViewMode = loaded.Is3DViewMode;
+            _project.VerticalExaggeration3D = loaded.VerticalExaggeration3D;
+            if (BtnToggle3D != null) BtnToggle3D.Content = _project.Is3DViewMode ? "3D: ВКЛ" : "3D: ВЫКЛ";
+            if (Toolbar3D != null) Toolbar3D.Visibility = _project.Is3DViewMode ? Visibility.Visible : Visibility.Collapsed;
+            _project.SatelliteCalibrationShiftE = loaded.SatelliteCalibrationShiftE;
+            _project.SatelliteCalibrationShiftN = loaded.SatelliteCalibrationShiftN;
+            // В активном сеансе преобразование координат использует сдвиг открытого проекта.
+            GeoAndRasterEngine.MskParams.UserShiftE = _project.SatelliteCalibrationShiftE;
+            GeoAndRasterEngine.MskParams.UserShiftN = _project.SatelliteCalibrationShiftN;
             if (loaded.SenderHeader != null) _project.SenderHeader = loaded.SenderHeader;
 
             _project.ProjectBoundaryPolygon.Clear();
@@ -2336,6 +3851,11 @@ namespace ExpertNormCAD
             _project.CadEntities.Clear();
             _project.CadEntities.AddRange(loaded.CadEntities);
 
+            // Restore the classified survey observations as well as CAD geometry.
+            // These are the persisted inputs required to reconstruct DTM/DSM on reopen.
+            _project.SurfaceObservations.Clear();
+            _project.SurfaceObservations.AddRange(loaded.SurfaceObservations);
+
             _project.TextLabels.Clear();
             _project.TextLabels.AddRange(loaded.TextLabels);
 
@@ -2344,6 +3864,7 @@ namespace ExpertNormCAD
 
             _project.Orthophotos.Clear();
             _project.Orthophotos.AddRange(loaded.Orthophotos);
+            RefreshOrthophotoLayersList();
 
             _project.AuditResults.Clear();
             _project.AuditResults.AddRange(loaded.AuditResults);
@@ -2363,9 +3884,6 @@ namespace ExpertNormCAD
             _project.LoadedFolderPaths.Clear();
             _project.LoadedFolderPaths.AddRange(loaded.LoadedFolderPaths);
 
-            _project.RevisionLog.Clear();
-            _project.RevisionLog.AddRange(loaded.RevisionLog);
-
             _project.SoilLayers.Clear();
             _project.SoilLayers.AddRange(loaded.SoilLayers);
 
@@ -2381,18 +3899,23 @@ namespace ExpertNormCAD
             _project.ReportSections.Clear();
             _project.ReportSections.AddRange(loaded.ReportSections);
 
-            _terrainTextureCache.Clear();
+            Invalidate3DTerrainTexture();
             _selectedEntity = null;
             _selectionSet.Clear();
             SelectionInfoBanner.Visibility = Visibility.Collapsed;
 
-            Title = $"ExpertNormCAD — {_project.ProjectName}";
+            SetMainWindowTitle(_project.ProjectName);
             RefreshPirAndTasksSummary();
             FitPlanToScreen(includeOrtho: true);
             RefreshAllViews();
             TxtStatus.Text = $"Открыт проект «{_project.ProjectName}» (объектов: {_project.CadEntities.Count}, подписей: {_project.TextLabels.Count}, смет: {_project.EstimateItems.Count}).";
 
-            _ = AutoPopulateMatchedMaterialsForProjectAsync();
+            // Сохранённый .encproj — такой же вход в активный проект, как открытие DWG/DXF.
+            // После восстановления его геометрии запускаем тот же автоподхват связанных материалов.
+            await AutoPopulateMatchedMaterialsForProjectAsync();
+
+            // Rebuild derived 3D surfaces from persisted, classified observations in the background.
+            _ = RestoreLoadedSurfaceModelAsync();
         }
 
 
@@ -2530,9 +4053,18 @@ namespace ExpertNormCAD
                     ["Позиций_сметы_СМР"] = _project.EstimateItems.Count.ToString(),
                     ["Позиций_сметы_ПИР"] = _project.PirEstimateItems.Count.ToString(),
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
-                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
+                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.AllLoadedMedia.Count().ToString(),
+                    ["Фото_без_GPS"] = FieldMediaEngine.LoadedUnlocatedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
-                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
+                    ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
+                    ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
+                    ["Ground_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Ground", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["AboveGround_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "AboveGround", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["Unknown_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Unknown", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["DTM_TIN_вершин"] = (_projectSurfaceModel.DtmTin?.Points.Count ?? 0).ToString(),
+                    ["DTM_TIN_треугольников"] = (_projectSurfaceModel.DtmTin?.TriangleCount ?? 0).ToString(),
+                    ["DSM_TIN_вершин"] = (_projectSurfaceModel.DsmTin?.Points.Count ?? 0).ToString(),
+                    ["DSM_TIN_треугольников"] = (_projectSurfaceModel.DsmTin?.TriangleCount ?? 0).ToString()
                 };
 
                 SessionBlackBoxLogger.Log("Лог", $"Полная выгрузка лога запрошена в: {targetFile}");
@@ -2552,133 +4084,11 @@ namespace ExpertNormCAD
         }
 
 
+        // Keep the legacy settings button on the same reviewed upload path as the current diagnostics UI.
+        // This path offers separate original-media selection and records the media manifest/contact sheet.
         private async Task UploadDiagnosticsToPrivateGitHubAsync()
         {
-            try
-            {
-                var state = new Dictionary<string, string>
-                {
-                    ["Проект"] = _project.ProjectName ?? "Без имени",
-                    ["Файлов_источников"] = _project.SourceFiles.Count.ToString(),
-                    ["Объектов_CAD"] = _project.CadEntities.Count.ToString(),
-                    ["Слоёв_CAD"] = _project.LayerStates.Count.ToString(),
-                    ["Ортофото"] = _project.Orthophotos.Count.ToString(),
-                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
-                    ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
-                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
-                };
-
-                var includeProject = MessageBox.Show(
-                    "Включить полный снимок текущего проекта (геометрию CAD, координаты и данные объектов)?\n\n" +
-                    "ДА — включить проект для полноценного разбора.\nНЕТ — отправить только журнал и техническую сводку.\nОТМЕНА — ничего не отправлять.",
-                    "Состав диагностики — данные проекта",
-                    MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-                if (includeProject == MessageBoxResult.Cancel) return;
-
-                var attachments = new List<string>();
-                if (MessageBox.Show(
-                    "Добавить готовые файлы результата (например DXF, CSV, MD или JSON)?\n" +
-                    "Если нажать «Да», откроется выбор файлов. Ничего не добавится без вашего выбора.",
-                    "Дополнительные результаты", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    var picker = new OpenFileDialog
-                    {
-                        Title = "Выберите результаты для диагностики",
-                        Filter = "Результаты CAD и данные|*.dxf;*.dwg;*.csv;*.md;*.json;*.xml|Все файлы|*.*",
-                        Multiselect = true,
-                        CheckFileExists = true
-                    };
-                    if (picker.ShowDialog(this) == true) attachments.AddRange(picker.FileNames);
-                }
-
-                string outDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "ExpertNormCAD", "Diagnostics");
-                Directory.CreateDirectory(outDir);
-                string reportPath = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
-                string? snapshot = includeProject == MessageBoxResult.Yes
-                    ? JsonSerializer.Serialize(_project, new JsonSerializerOptions { IncludeFields = true, WriteIndented = false })
-                    : null;
-
-                string zipPath = GitHubDiagnosticsEngine.CreatePackage(reportPath, outDir, snapshot, attachments, state);
-                long sizeMb = new FileInfo(zipPath).Length / (1024 * 1024);
-                string packageContents =
-                    "Архив: " + Path.GetFileName(zipPath) + $" ({sizeMb} МБ)\n\n" +
-                    "Внутри:\n• session.md — полный журнал программы в Markdown\n" +
-                    "• manifest.json — версия, ОС и сводка проекта\n" +
-                    "• runtime-structure.txt — структура и размеры файлов приложения\n" +
-                    (snapshot != null ? "• project-snapshot.json — полный проект, включая координаты\n" : "") +
-                    (attachments.Count > 0 ? $"• user-exports — выбранные файлы результата ({attachments.Count})\n" : "") +
-                    "\nПакет будет отправлен только в приватный репозиторий " + GitHubDiagnosticsEngine.Repository +
-                    ". Лог и выбранные файлы могут содержать рабочие координаты и персональные/проектные сведения.";
-                if (MessageBox.Show(packageContents + "\n\nПродолжить к авторизации и отправке?",
-                    "Проверка пакета перед отправкой", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-                {
-                    TxtStatus.Text = "Диагностика собрана локально, отправка отменена: " + zipPath;
-                    return;
-                }
-
-                var tokenWindow = new Window
-                {
-                    Title = "GitHub — авторизация для отправки диагностики",
-                    Width = 590,
-                    SizeToContent = SizeToContent.Height,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    Owner = this,
-                    ResizeMode = ResizeMode.NoResize,
-                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
-                    Foreground = System.Windows.Media.Brushes.White
-                };
-                var panel = new StackPanel { Margin = new Thickness(18) };
-                panel.Children.Add(new TextBlock
-                {
-                    Text = "Вставьте Fine-grained Personal Access Token GitHub. Разрешение требуется только для приватного репозитория ExpertNormCAD-Diagnostics: Contents → Read and write. Токен используется только в этой отправке и не сохраняется программой.",
-                    TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
-                });
-                var tokenBox = new PasswordBox { Padding = new Thickness(8), MinWidth = 530, Margin = new Thickness(0, 0, 0, 12) };
-                panel.Children.Add(tokenBox);
-                var tokenHelp = new TextBlock
-                {
-                    Text = "Создать токен: GitHub → Settings → Developer settings → Fine-grained tokens. Выберите только этот приватный репозиторий и Contents: Read and write.",
-                    TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.LightSkyBlue,
-                    Cursor = System.Windows.Input.Cursors.Hand, Margin = new Thickness(0, 0, 0, 14)
-                };
-                tokenHelp.MouseLeftButtonUp += (_, _) =>
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/settings/personal-access-tokens/new") { UseShellExecute = true });
-                panel.Children.Add(tokenHelp);
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-                var cancel = new Button { Content = "Отмена", Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(0, 0, 8, 0) };
-                cancel.Click += (_, _) => tokenWindow.DialogResult = false;
-                var send = new Button { Content = "Отправить", Padding = new Thickness(16, 7, 16, 7), IsDefault = true, Background = System.Windows.Media.Brushes.SteelBlue, Foreground = System.Windows.Media.Brushes.White };
-                send.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(tokenBox.Password)) tokenWindow.DialogResult = true; };
-                buttons.Children.Add(cancel);
-                buttons.Children.Add(send);
-                panel.Children.Add(buttons);
-                tokenWindow.Content = panel;
-
-                if (tokenWindow.ShowDialog() != true)
-                {
-                    TxtStatus.Text = "Отправка диагностики отменена. Архив сохранён: " + zipPath;
-                    return;
-                }
-
-                string token = tokenBox.Password;
-                tokenBox.Clear();
-                tokenWindow.Close();
-                TxtStatus.Text = "Отправка диагностического архива в приватный GitHub…";
-                string url = await GitHubDiagnosticsEngine.UploadAsync(zipPath, token);
-                token = string.Empty;
-                TxtStatus.Text = "Диагностика отправлена в приватный репозиторий GitHub.";
-                MessageBox.Show("Диагностический пакет успешно загружен.\n\n" + url +
-                    "\n\nЛокальная копия: " + zipPath,
-                    "Отправка диагностики завершена", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                SessionBlackBoxLogger.LogError("GitHub Diagnostics", "Не удалось отправить диагностический пакет", ex);
-                MessageBox.Show("Не удалось отправить диагностику. Локальный архив, если он был создан, остаётся на компьютере.\n\n" + ex.Message,
-                    "Ошибка отправки диагностики", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            await UploadDiagnosticsFromSettingsAsync();
         }
 
         private void BtnAppSettings_Click(object sender, RoutedEventArgs e)
@@ -2697,6 +4107,258 @@ namespace ExpertNormCAD
 
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var sp = new StackPanel { Margin = new Thickness(16) };
+
+            // Лицензия должна быть доступна пользователю непосредственно из общих настроек.
+            var licensePanel = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 14),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(34, 39, 48))
+            };
+            licensePanel.Children.Add(new TextBlock
+            {
+                Text = "🔐 Лицензия ExpertNormCAD",
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(10, 9, 10, 5)
+            });
+            licensePanel.Children.Add(new TextBlock
+            {
+                Text = LicenseManager.IsActivated
+                    ? "Статус: лицензия активирована"
+                    : (LicenseManager.IsLicenseSystemProvisioned
+                        ? "Статус: требуется активация"
+                        : "Статус: система проверки лицензии ещё не настроена (нет открытого ключа проверки в сборке)"),
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = LicenseManager.IsActivated
+                    ? System.Windows.Media.Brushes.LightGreen
+                    : System.Windows.Media.Brushes.Khaki,
+                Margin = new Thickness(10, 0, 10, 8)
+            });
+            if (LicenseManager.GetLicenseExpiryUtc() is DateTimeOffset licenseExpiryUtc)
+            {
+                licensePanel.Children.Add(new TextBlock
+                {
+                    Text = $"Срок действия до (UTC): {licenseExpiryUtc:dd.MM.yyyy HH:mm}",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = System.Windows.Media.Brushes.LightGreen,
+                    Margin = new Thickness(10, 0, 10, 8)
+                });
+            }
+            var hardwareCodeBox = new TextBox
+            {
+                Text = LicenseManager.GetHardwareId(),
+                IsReadOnly = true,
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+                Padding = new Thickness(7),
+                Margin = new Thickness(10, 0, 10, 7),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            licensePanel.Children.Add(new TextBlock
+            {
+                Text = "Код оборудования для выпуска персональной лицензии:",
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(10, 0, 10, 3)
+            });
+            licensePanel.Children.Add(hardwareCodeBox);
+            var licenseActions = new WrapPanel { Margin = new Thickness(10, 0, 10, 9) };
+            var copyHardwareCode = new Button
+            {
+                Content = "Копировать код оборудования",
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            copyHardwareCode.Click += (_, _) =>
+            {
+                Clipboard.SetText(LicenseManager.GetHardwareId());
+                MessageBox.Show("Код оборудования скопирован.", "ExpertNormCAD",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            var openLicenseActivation = new Button
+            {
+                Content = LicenseManager.IsActivated ? "Просмотреть / заменить ключ" : "Ввести лицензионный ключ",
+                Padding = new Thickness(10, 6, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(37, 99, 235)),
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold
+            };
+            openLicenseActivation.Click += (_, _) =>
+            {
+                if (!LicenseManager.IsLicenseSystemProvisioned)
+                {
+                    MessageBox.Show(
+                        "В этой сборке пока отсутствует открытый ключ проверки лицензий. " +
+                        "Код оборудования можно скопировать, но выданный ключ не активируется, " +
+                        "пока разработчик не встроит соответствующий открытый ключ и не выпустит обновление.",
+                        "Лицензирование ещё не настроено",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                LicenseManager.ShowActivationDialog(dlg);
+                UpdateLicenseBadge();
+                dlg.Close();
+            };
+            licenseActions.Children.Add(copyHardwareCode);
+            licenseActions.Children.Add(openLicenseActivation);
+            licensePanel.Children.Add(licenseActions);
+            var licenseMenuContent = new StackPanel();
+            licenseMenuContent.Children.Add(licensePanel);
+
+            // Нижний административный блок: генератор ключей находится в тех же общих настройках.
+            var adminPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 14),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(29, 34, 43))
+            };
+            adminPanel.Children.Add(new TextBlock
+            {
+                Text = "🛠 Администратор — выпуск лицензий",
+                FontSize = 14, FontWeight = FontWeights.Bold,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(10, 9, 10, 5)
+            });
+            adminPanel.Children.Add(new TextBlock
+            {
+                Text = "Этот блок предназначен владельцу программы. При первой настройке создаётся пара подписи: закрытая часть остаётся зашифрованной на этом компьютере, открытая часть сохраняется отдельно для встраивания в сборку. Для каждого выпуска требуется секретное слово.",
+                TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(10, 0, 10, 8)
+            });
+            var adminPassword = new PasswordBox
+            {
+                Padding = new Thickness(7), Margin = new Thickness(10, 0, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            adminPanel.Children.Add(new TextBlock { Text = "Секретное слово администратора:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) });
+            adminPanel.Children.Add(adminPassword);
+            var adminConfirm = new PasswordBox
+            {
+                Padding = new Thickness(7), Margin = new Thickness(10, 0, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            var adminConfirmLabel = new TextBlock { Text = "Повторите секретное слово (только при первом создании):", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) };
+            adminConfirm.Visibility = LicenseAdminService.IsInitialized ? Visibility.Collapsed : Visibility.Visible;
+            adminConfirmLabel.Visibility = LicenseAdminService.IsInitialized ? Visibility.Collapsed : Visibility.Visible;
+            adminPanel.Children.Add(adminConfirmLabel);
+            adminPanel.Children.Add(adminConfirm);
+            var adminHwid = new TextBox
+            {
+                Text = LicenseManager.GetHardwareId(), Padding = new Thickness(7),
+                Margin = new Thickness(10, 0, 10, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            adminPanel.Children.Add(new TextBlock { Text = "HWID получателя лицензии (можно заменить на код другого компьютера):", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) });
+            adminPanel.Children.Add(adminHwid);
+            var adminStatus = new TextBlock
+            {
+                Text = LicenseAdminService.IsInitialized
+                    ? "Хранилище администратора найдено на этом компьютере."
+                    : "Ключевая пара ещё не создана. Сначала выполните первичную настройку.",
+                TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.Khaki,
+                Margin = new Thickness(10, 0, 10, 7)
+            };
+            adminPanel.Children.Add(adminStatus);
+            var adminOutput = new TextBox
+            {
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                MinHeight = 76, Padding = new Thickness(7), Margin = new Thickness(10, 0, 10, 7),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(24, 27, 32)),
+                Foreground = System.Windows.Media.Brushes.LightGreen,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            adminPanel.Children.Add(new TextBlock { Text = "Готовый лицензионный ключ:", Foreground = System.Windows.Media.Brushes.LightGray, Margin = new Thickness(10, 0, 10, 3) });
+            adminPanel.Children.Add(adminOutput);
+            var adminButtons = new WrapPanel { Margin = new Thickness(10, 0, 10, 10) };
+            var setupAdmin = new Button
+            {
+                Content = LicenseAdminService.IsInitialized ? "Ключевая пара создана" : "Создать ключевую пару",
+                IsEnabled = !LicenseAdminService.IsInitialized,
+                Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            setupAdmin.Click += (_, _) =>
+            {
+                try
+                {
+                    string publicPath = LicenseAdminService.Initialize(adminPassword.Password, adminConfirm.Password);
+                    adminPassword.Clear(); adminConfirm.Clear();
+                    adminConfirm.Visibility = Visibility.Collapsed;
+                    adminConfirmLabel.Visibility = Visibility.Collapsed;
+                    setupAdmin.IsEnabled = false;
+                    adminStatus.Text = "Ключевая пара создана. Закрытый ключ зашифрован и оставлен на этом компьютере. Открытый PEM: " + publicPath;
+                    adminStatus.Foreground = System.Windows.Media.Brushes.LightGreen;
+                    MessageBox.Show(
+                        "Первичная настройка завершена. Закрытый ключ не отправляйте и не помещайте в репозиторий.\n\nОткрытый файл для встраивания в ExpertNormCAD:\n" + publicPath,
+                        "Администраторская пара создана", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Не удалось создать ключевую пару", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            var issueAdmin = new Button
+            {
+                Content = "Сгенерировать ключ", Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(37, 99, 235)),
+                Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.SemiBold
+            };
+            issueAdmin.Click += (_, _) =>
+            {
+                try
+                {
+                    string token = LicenseAdminService.Issue(adminHwid.Text, adminPassword.Password);
+                    adminOutput.Text = token;
+                    adminPassword.Clear();
+                    adminStatus.Text = "Ключ создан на 3 календарных месяца. Получатель должен активировать его в ExpertNormCAD на компьютере с указанным HWID.";
+                    adminStatus.Foreground = System.Windows.Media.Brushes.LightGreen;
+                    if (!LicenseManager.IsLicenseSystemProvisioned)
+                        adminStatus.Text += " ВНИМАНИЕ: открытый PEM ещё не встроен в эту сборку, поэтому активация в текущей версии пока не пройдёт.";
+                }
+                catch (Exception ex)
+                {
+                    adminPassword.Clear();
+                    MessageBox.Show(ex.Message, "Не удалось выпустить лицензию", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            var copyIssued = new Button
+            {
+                Content = "Копировать ключ", Padding = new Thickness(10, 6, 10, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            copyIssued.Click += (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(adminOutput.Text)) return;
+                Clipboard.SetText(adminOutput.Text);
+                MessageBox.Show("Лицензионный ключ скопирован.", "ExpertNormCAD",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            adminButtons.Children.Add(setupAdmin);
+            adminButtons.Children.Add(issueAdmin);
+            adminButtons.Children.Add(copyIssued);
+            adminPanel.Children.Add(adminButtons);
+            licenseMenuContent.Children.Add(adminPanel);
+            var licenseExpander = new Expander
+            {
+                Header = "🔐 Лицензия",
+                IsExpanded = false,
+                Margin = new Thickness(0, 0, 0, 12),
+                Padding = new Thickness(8, 6, 8, 6),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(34, 39, 48)),
+                Foreground = System.Windows.Media.Brushes.White,
+                Content = licenseMenuContent
+            };
+            sp.Children.Add(licenseExpander);
 
             TextBox AddField(string label, string val)
             {
@@ -2733,6 +4395,19 @@ namespace ExpertNormCAD
             btnAppearanceInSettings.Click += (_, _) => BtnAppearance_Click(this, new RoutedEventArgs());
             sp.Children.Add(btnAppearanceInSettings);
 
+            var btnTrainingInSettings = new Button
+            {
+                Content = "🎓 Ознакомительный курс и подсказки по этапам",
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.Teal,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                ToolTip = "Открыть краткий курс по XYZ, ЦММ, DTM/DSM, TIN, спутниковой геометрии и 2D/3D-сверке"
+            };
+            btnTrainingInSettings.Click += (_, _) => OpenTrainingGuide();
+            sp.Children.Add(btnTrainingInSettings);
+
             var btnUploadDiagnosticsInSettings = new Button
             {
                 Content = "☁️ Отправить диагностику в GitHub",
@@ -2746,9 +4421,153 @@ namespace ExpertNormCAD
             btnUploadDiagnosticsInSettings.Click += async (_, _) => await UploadDiagnosticsToPrivateGitHubAsync();
             sp.Children.Add(btnUploadDiagnosticsInSettings);
 
-            var tbPhoto3D = AddField("Путь к движку 3D-реконструкции (COLMAP.bat или Meshroom_batch.exe):", cfg.PhotogrammetryExePath);
-            var tbSatUrl = AddField("Свой шаблон URL спутника ({z}, {x}, {y}, {quadkey}):", cfg.CustomSatelliteUrlTemplate);
-            var tbSatKey = AddField("API-ключ / Токен спутникового провайдера:", cfg.SatelliteApiKey);
+            var tbPhoto3D = AddField("Путь к движку SfM (COLMAP.bat / colmap.exe):", cfg.PhotogrammetryExePath);
+            var btnBrowseColmap = new Button
+            {
+                Content = "📂 Выбрать COLMAP.bat / colmap.exe",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 3, 0, 8),
+                Background = System.Windows.Media.Brushes.SlateGray,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnBrowseColmap.Click += (_, _) =>
+            {
+                string? currentDirectory = Path.GetDirectoryName(tbPhoto3D.Text.Trim());
+                var filePicker = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Выберите COLMAP.bat или colmap.exe",
+                    Filter = "COLMAP launcher (*.bat;*.cmd;*.exe)|*.bat;*.cmd;*.exe|Batch files (*.bat;*.cmd)|*.bat;*.cmd|Executable (*.exe)|*.exe|All files (*.*)|*.*",
+                    CheckFileExists = true,
+                    InitialDirectory = !string.IsNullOrWhiteSpace(currentDirectory) && Directory.Exists(currentDirectory)
+                        ? currentDirectory : AppDomain.CurrentDomain.BaseDirectory
+                };
+                if (filePicker.ShowDialog() == true)
+                    tbPhoto3D.Text = filePicker.FileName;
+            };
+            sp.Children.Add(btnBrowseColmap);
+            var tbOpenMvs = AddField("Папка OpenMVS\\bin (необязательно — программа ищет её автоматически):", cfg.OpenMvsBinDirectory);
+            var btnBrowseOpenMvs = new Button
+            {
+                Content = "📂 Выбрать папку OpenMVS bin",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 3, 0, 8),
+                Background = System.Windows.Media.Brushes.SlateGray,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnBrowseOpenMvs.Click += (_, _) =>
+            {
+                var folderPicker = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Выберите папку OpenMVS bin",
+                    InitialDirectory = Directory.Exists(tbOpenMvs.Text) ? tbOpenMvs.Text : AppDomain.CurrentDomain.BaseDirectory
+                };
+                if (folderPicker.ShowDialog() == true)
+                    tbOpenMvs.Text = folderPicker.FolderName;
+            };
+            sp.Children.Add(btnBrowseOpenMvs);
+            var btnCheckGroundBackends = new Button
+            {
+                Content = "🔎 Проверить доступность GoPro / CUDA / CPU",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                Background = System.Windows.Media.Brushes.Teal,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnCheckGroundBackends.Click += (_, _) =>
+            {
+                var detected = GroundDenseBackendDiscovery.Detect();
+                string colmapPath = tbPhoto3D.Text.Trim();
+                bool colmapFound = !string.IsNullOrWhiteSpace(colmapPath) && File.Exists(colmapPath);
+                string openMvsBin = GroundDenseBackendDiscovery.FindOpenMvsBinDirectory(tbOpenMvs.Text);
+                string status = colmapFound
+                    ? "COLMAP: файл найден — " + colmapPath
+                    : "COLMAP: НЕ НАЙДЕН. Выберите COLMAP.bat или colmap.exe; без него доступен только предварительный GPS-просмотр.";
+                status += detected.NvidiaCudaDeviceDetected
+                    ? "\nNVIDIA: " + detected.NvidiaDeviceName
+                    : "\nNVIDIA/CUDA: не обнаружена — будет выбран CPU путь";
+                status += string.IsNullOrWhiteSpace(openMvsBin)
+                    ? "\nOpenMVS CPU: НЕ НАЙДЕН. Укажите папку уже установленного OpenMVS\\bin или установите его отдельно."
+                    : "\nOpenMVS CPU: найден — " + openMvsBin;
+                bool ready = colmapFound && !string.IsNullOrWhiteSpace(openMvsBin);
+                MessageBox.Show(status + "\n\nЕсли вы только что выбрали пути, нажмите «Сохранить настройки».",
+                    "Проверка движков GoPro", MessageBoxButton.OK,
+                    ready ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            };
+            sp.Children.Add(btnCheckGroundBackends);
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Для полноценной 3D-реконструкции нужны два движка: COLMAP (SfM — выберите COLMAP.bat или colmap.exe выше) и OpenMVS (плотное CPU-облако). COLMAP и OpenMVS не входят в дистрибутив ExpertNormCAD: используются уже установленные на компьютере внешние программы. Укажите их пути здесь. Если движок не найден или не запускается, программа может показать только предварительный GPS-просмотр — не принимайте его за готовое ортофото.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                FontSize = 10,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+
+            // Отдельная инструкция установки OpenMVS CPU-only: пользователь скачивает официальный архив,
+            // распаковывает его и указывает каталог с двумя CLI-файлами.
+            var openMvsInstallPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 4, 0, 12),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(34, 39, 48))
+            };
+            openMvsInstallPanel.Children.Add(new TextBlock
+            {
+                Text = "🧩 OpenMVS 2.4.0 — CPU-only для Windows x64",
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            openMvsInstallPanel.Children.Add(new TextBlock
+            {
+                Text = "Для компьютеров без NVIDIA/CUDA. Скачайте официальный ZIP, распакуйте его в постоянную папку (например, C:\\Tools\\OpenMVS-2.4.0), затем нажмите «Выбрать папку OpenMVS bin» выше и укажите именно каталог, где лежат InterfaceCOLMAP.exe и DensifyPointCloud.exe. После этого нажмите «Проверить доступность GoPro / CUDA / CPU» и сохраните настройки. OpenMVS не включается в дистрибутив ExpertNormCAD. Сначала укажите уже установленную папку OpenMVS\\bin; скачивание ниже — отдельный запасной вариант только если движок действительно отсутствует.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.White,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            var openMvsActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var btnDownloadOpenMvs = new Button
+            {
+                Content = "⬇ Скачать OpenMVS 2.4.0 CPU-only",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.SeaGreen,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold
+            };
+            btnDownloadOpenMvs.Click += (_, _) =>
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip")
+                { UseShellExecute = true });
+            var btnCopyOpenMvsHash = new Button
+            {
+                Content = "📋 Копировать SHA-256",
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = System.Windows.Media.Brushes.SlateGray,
+                Foreground = System.Windows.Media.Brushes.White
+            };
+            btnCopyOpenMvsHash.Click += (_, _) =>
+            {
+                Clipboard.SetText("0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167");
+                MessageBox.Show("Контрольная сумма SHA-256 скопирована.", "OpenMVS 2.4.0",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            openMvsActions.Children.Add(btnDownloadOpenMvs);
+            openMvsActions.Children.Add(btnCopyOpenMvsHash);
+            openMvsInstallPanel.Children.Add(openMvsActions);
+            openMvsInstallPanel.Children.Add(new TextBlock
+            {
+                Text = "Архив: OpenMVS_Windows_x64.zip • 22 363 227 байт\nSHA-256: 0c31660c15c9ebc4c106873cf67564d9570d404aef7a6403451da1b6178b2167\nВажно: не скачивайте CUDA-вариант OpenMVS_Windows_x64_CUDA.7z для CPU-only установки.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                FontSize = 10
+            });
+            sp.Children.Add(openMvsInstallPanel);
+            var tbSatUrl = AddField("Свой XYZ URL ({z}, {x}, {y}, {quadkey}, {key}):", cfg.CustomSatelliteUrlTemplate);
+            var tbPlanetaryUrl = AddField("Planetary Computer — шаблон XYZ из TileJSON ({z}, {x}, {y}):", cfg.PlanetaryComputerTileUrlTemplate);
+            var tbSatKey = AddField("API-ключ MapTiler / пользовательского источника:", cfg.SatelliteApiKey);
             var tbTablets = AddField("Корневая папка дежурных планшетов Администрации:", cfg.AdminTabletsRootFolder);
             var tbMedia = AddField("Корневой архив фото GoPro / Insta360 / БПЛА:", cfg.FieldMediaRootFolder);
             var tbCompany = AddField("Наименование организации (для бланков писем):", cfg.CompanyName);
@@ -2776,7 +4595,9 @@ namespace ExpertNormCAD
             {
                 if (cmbLang.SelectedItem is ComboBoxItem li && li.Tag is string lTag) cfg.Language = lTag;
                 cfg.PhotogrammetryExePath = tbPhoto3D.Text.Trim();
+                cfg.OpenMvsBinDirectory = tbOpenMvs.Text.Trim();
                 cfg.CustomSatelliteUrlTemplate = tbSatUrl.Text.Trim();
+                cfg.PlanetaryComputerTileUrlTemplate = tbPlanetaryUrl.Text.Trim();
                 cfg.SatelliteApiKey = tbSatKey.Text.Trim();
                 // Папка обновлений уже сохраняется при обзоре/проверке; здесь только переносим в профиль
                 cfg.UpdatesFolder = AppSettingsManager.Current.UpdatesFolder ?? cfg.UpdatesFolder;
@@ -2865,9 +4686,7 @@ namespace ExpertNormCAD
                         ReleaseDate = latestControlBuild.PublishedAt,
                         Notes = latestControlBuild.Notes,
                         PackageFileName = "ExpertNormCAD-Standard-win-x64.zip",
-                        PackageDownloadUrl = string.Empty,
-                        DeltaDownloadUrl = latestControlBuild.DownloadUrl,
-                        DeltaManifestDownloadUrl = latestControlBuild.ManifestDownloadUrl,
+                        PackageDownloadUrl = latestControlBuild.DownloadUrl,
                         ReleasePageUrl = latestControlBuild.ReleasePageUrl
                     };
                     progressWindow = new UpdateProgressWindow(latestControlBuild.Tag) { Owner = dlg };
@@ -2928,6 +4747,74 @@ namespace ExpertNormCAD
             controlBuildButtons.Children.Add(btnCheckControlBuild);
             controlBuildButtons.Children.Add(btnDownloadControlBuild);
             sp.Children.Add(controlBuildButtons);
+            // Ручной откат к предыдущей установленной версии. Точки создаются перед каждым обновлением.
+            sp.Children.Add(new TextBlock
+            {
+                Text = "ВОССТАНОВЛЕНИЕ ПРЕДЫДУЩЕЙ СБОРКИ",
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 14, 0, 4)
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Перед каждым обновлением программа сохраняет отдельную копию текущей версии в профиле Windows. Здесь можно выбрать её и вернуть программу назад. Проекты, чертежи и пользовательские данные не заменяются.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            var rollbackRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            var rollbackPicker = new ComboBox { Width = 340, MinHeight = 28, Margin = new Thickness(0, 0, 6, 0), Background = System.Windows.Media.Brushes.White, Foreground = System.Windows.Media.Brushes.Black };
+            void RefreshRollbackPoints()
+            {
+                rollbackPicker.Items.Clear();
+                foreach (var point in AppUpdaterEngine.GetRollbackPoints())
+                {
+                    rollbackPicker.Items.Add(new ComboBoxItem
+                    {
+                        Content = $"Версия {point.Version} — {point.CreatedUtc.ToLocalTime():dd.MM.yyyy HH:mm}",
+                        Tag = point
+                    });
+                }
+                if (rollbackPicker.Items.Count > 0) rollbackPicker.SelectedIndex = 0;
+            }
+            RefreshRollbackPoints();
+            rollbackRow.Children.Add(rollbackPicker);
+            var btnRefreshRollback = new Button { Content = "↻", ToolTip = "Обновить список копий", Padding = new Thickness(8, 3, 8, 3) };
+            btnRefreshRollback.Click += (_, _) => RefreshRollbackPoints();
+            rollbackRow.Children.Add(btnRefreshRollback);
+            sp.Children.Add(rollbackRow);
+            var btnRollback = new Button
+            {
+                Content = "↶ Вернуть предыдущую сборку",
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 0, 8),
+                Background = System.Windows.Media.Brushes.DarkOrange,
+                Foreground = System.Windows.Media.Brushes.Black,
+                FontWeight = FontWeights.Bold,
+                IsEnabled = rollbackPicker.Items.Count > 0
+            };
+            rollbackPicker.SelectionChanged += (_, _) => btnRollback.IsEnabled = rollbackPicker.SelectedItem is ComboBoxItem item && item.Tag is AppUpdaterEngine.RollbackPointInfo;
+            btnRollback.Click += async (_, _) =>
+            {
+                if (rollbackPicker.SelectedItem is not ComboBoxItem item || item.Tag is not AppUpdaterEngine.RollbackPointInfo point) return;
+                var answer = MessageBox.Show(
+                    $"Вернуть ExpertNormCAD к версии {point.Version}, сохранённой {point.CreatedUtc.ToLocalTime():dd.MM.yyyy HH:mm}?\\n\\nПрограмма закроется и запустится снова. Текущие проекты и пользовательские данные не затрагиваются.",
+                    "Подтверждение отката",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (answer != MessageBoxResult.Yes) return;
+                btnRollback.IsEnabled = false;
+                var result = await AppUpdaterEngine.RollbackAndRestartAsync(point);
+                if (!result.Ok)
+                {
+                    MessageBox.Show(result.Message, "Не удалось выполнить откат", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    btnRollback.IsEnabled = true;
+                }
+            };
+            sp.Children.Add(btnRollback);
+            if (rollbackPicker.Items.Count == 0)
+                sp.Children.Add(new TextBlock { Text = "Резервных копий пока нет. Первая копия появится автоматически перед следующим обновлением.", TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.Khaki, Margin = new Thickness(0, 0, 0, 8) });
 
             var actionBtnsRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
 
@@ -2996,9 +4883,21 @@ namespace ExpertNormCAD
                 }
             };
 
+            var btnDiagnosticsUpload = new Button
+            {
+                Content = "📤 Отправить диагностику",
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Background = System.Windows.Media.Brushes.DarkSlateBlue,
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.Bold,
+                ToolTip = "Собрать MD-журналы, ошибки и выбранные экспорты и отправить в приватный GitHub-репозиторий"
+            };
+            btnDiagnosticsUpload.Click += async (_, _) => await UploadDiagnosticsFromSettingsAsync();
+
             var btnClearCache = new Button
             {
-                Content = "🧹 Сбросить кэш чертежей и PDF",
+                Content = "🧹 Очистить кэш чертежей, PDF и спутниковых тайлов",
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 0, 6),
                 Background = System.Windows.Media.Brushes.DarkRed,
@@ -3007,16 +4906,30 @@ namespace ExpertNormCAD
             };
             btnClearCache.Click += (_, _) =>
             {
+                var askClear = MessageBox.Show(
+                    "Будут удалены локальные спутниковые тайлы всех провайдеров и уровней Z, региональные манифесты, " +
+                    "а также кэш разбора чертежей и PDF. Исходные проекты и DXF/DWG не затрагиваются. Продолжить?",
+                    "Полная очистка кэша",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (askClear != MessageBoxResult.Yes) return;
+
                 var (count, mb) = Parsers.UniversalFileImporter.ClearAllParseCaches();
+                var satellite = GeoAndRasterEngine.ClearSatelliteCache();
+                double satelliteMb = satellite.BytesFreed / (1024.0 * 1024.0);
                 MessageBox.Show(
-                    $"Кэш очищен (удалено файлов: {count}, освобождено {mb:F1} МБ).\n" +
-                    "Теперь при открытии чертежа DXF/DWG файлы будут прочитаны с диска заново.",
-                    "Очистка кэша",
+                    $"Кэш разбора очищен: {count} файлов, {mb:F1} МБ.\n" +
+                    $"Спутниковый кэш: {satellite.FilesDeleted} файлов, {satelliteMb:F1} МБ.\n" +
+                    (satellite.Success
+                        ? "Тайлы и манифесты удалены. При следующем просмотре или загрузке они будут получены заново."
+                        : "При очистке спутникового кэша возникла ошибка: " + satellite.Message),
+                    "Результат очистки кэша",
                     MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    satellite.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
             };
 
             actionBtnsRow.Children.Add(btnCheckUpdate);
+            actionBtnsRow.Children.Add(btnDiagnosticsUpload);
             actionBtnsRow.Children.Add(btnClearCache);
             sp.Children.Add(actionBtnsRow);
 
@@ -3546,9 +5459,12 @@ namespace ExpertNormCAD
             }
             PhotogrammetryEngine.FragmentLassoPolygon.Clear();
             _isDrawingLasso3D = !_isDrawingLasso3D;
+            BtnDrawFragment3D.Content = _isDrawingLasso3D
+                ? "🖍 Фото-3D: ОБВОДКА ВКЛ"
+                : "🖍 Фото-3D: участок";
             TxtStatus.Text = _isDrawingLasso3D
-                ? "Карандаш 3D-фрагмента (2D): зажмите левую кнопку мыши и обведите нужный участок, затем отпустите."
-                : "Выделение 3D-фрагмента отменено.";
+                ? "Отдельный инструмент фотограмметрии: удерживайте ЛКМ и обведите участок, затем отпустите. Esc отменяет; это не этап 2D-векторизации."
+                : "Обводка участка для фото-3D отменена.";
             CadCanvas.InvalidateVisual();
         }
 
@@ -3703,7 +5619,7 @@ namespace ExpertNormCAD
         {
             var win = new ObjectRegistryAndSyncWindow(_project, card =>
             {
-                if (card != null) Title = $"ExpertNormCAD — [{card.Code}] {card.Name}";
+                if (card != null) SetMainWindowTitle($"[{card.Code}] {card.Name}");
                 RefreshAllViews();
             })
             { Owner = this };
@@ -3713,28 +5629,49 @@ namespace ExpertNormCAD
         {
             if (CmbWorkModule?.SelectedItem is not ComboBoxItem item || item.Tag is not string tag || MainTabs == null) return;
 
-            if (tag == "Admin")
+            if (tag == "ScanMerge")
             {
-                BtnOpenObjectsRegistry_Click(sender, e);
+                _ = LaunchScanMergeCADAsync();
                 CmbWorkModule.SelectedIndex = 0;
                 HighlightWorkflowStep(tag);
-            SetNextStep(tag switch
+                SetNextStep("загрузите основной DWG/DXF в ExpertNormCAD; ScanMergeCAD получит тот же файл и спутниковые тайлы автоматически.");
+                return;
+            }
+
+            if (tag == "FieldProcessing")
             {
-                "Audit" => "нажмите «+ Папка» или «+ Файлы», затем «Аудит».",
-                "Roads" => "откройте «Рельеф и ЦММ» или обведите коридор и нажмите «🛣 Коридор».",
-                "Concrete" => "откройте «🏗 Конструкции ↔ Грунт» или «🌐 3D-двойник объекта».",
-                "Pir" => "нажмите «🧾 По ТЗ» или «Пересчитать ПИР».",
-                "Cameral" => "загрузите GoPro/БПЛА или ортофото, затем «📷 Фото-3D».",
-                "Admin" => "откройте «🏢 Объекты» или «+ Планшеты».",
-                _ => "выберите направление работы."
-            });
+                var fieldWindow = new FieldProcessingWindow(_project, () =>
+                {
+                    RefreshAllViews();
+                    if (!string.IsNullOrWhiteSpace(_currentProjectFilePath))
+                    {
+                        try
+                        {
+                            AppSettingsManager.SaveProjectToFile(_currentProjectFilePath, _project);
+                            TxtStatus.Text = "Пространственный продукт подключён и сохранён в активном проекте.";
+                        }
+                        catch (Exception ex)
+                        {
+                            TxtStatus.Text = "Продукт подключён в текущем сеансе, но автосохранение проекта не удалось: " + ex.Message;
+                        }
+                    }
+                    else
+                    {
+                        TxtStatus.Text = "Продукт подключён в текущем сеансе. Сохраните проект (.encproj), чтобы сохранить подключение.";
+                    }
+                }) { Owner = this };
+                fieldWindow.Show();
+                HighlightWorkflowStep(tag);
+                SetNextStep("В отдельном окне «Полевая обработка» выберите корневую папку выгрузки LandStar/i30VR и выполните предварительную инвентаризацию.");
                 return;
             }
 
             if (tag == "Cameral")
             {
+                // Камеральная обработка — самостоятельное шестое направление.
+                // Не сбрасываем выбор на «Аудит»: пользователь должен видеть,
+                // в каком модуле работает, пока окно камеральной обработки открыто.
                 BtnOpenCameralWindow_Click(sender, e);
-                CmbWorkModule.SelectedIndex = 0;
                 HighlightWorkflowStep(tag);
                 return;
             }
@@ -3746,12 +5683,115 @@ namespace ExpertNormCAD
             HighlightWorkflowStep(tag);
         }
 
+private async Task LaunchScanMergeCADAsync()
+        {
+            if (LicenseManager.IsLicenseSystemProvisioned && !LicenseManager.IsActivated && !LicenseManager.ShowActivationDialog(this))
+                return;
+
+            string scanMergeDir = Path.Combine(AppContext.BaseDirectory, "ScanMergeCAD");
+            string scanMergeExe = Path.Combine(scanMergeDir, "ScanMergeCAD.exe");
+            if (!File.Exists(scanMergeExe))
+            {
+                MessageBox.Show("ScanMergeCAD отсутствует в этой сборке. Проверьте состав контрольного ZIP.",
+                    "ScanMergeCAD", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var cadSource = _project.SourceFiles
+                .Where(file => file.IsIncluded &&
+                    (string.Equals(Path.GetExtension(file.FilePath), ".dwg", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(Path.GetExtension(file.FilePath), ".dxf", StringComparison.OrdinalIgnoreCase)) &&
+                    File.Exists(file.FilePath))
+                .OrderByDescending(file => file.LoadedAt)
+                .FirstOrDefault();
+
+            if (cadSource == null)
+            {
+                MessageBox.Show("Сначала загрузите основной DWG/DXF в ExpertNormCAD. ScanMergeCAD получит этот же файл автоматически — повторный выбор не потребуется.",
+                    "Нет исходного чертежа", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            bool hasExplicitBoundary = _project.ProjectBoundaryPolygon.Count >= 3;
+            var boundsPoints = hasExplicitBoundary
+                ? _project.ProjectBoundaryPolygon.Select(point => (point.X, point.Y)).ToList()
+                : _project.CadEntities.Where(entity => entity.IsVisible)
+                    .SelectMany(entity => entity.Points)
+                    .Select(point => (point.X, point.Y))
+                    .ToList();
+
+            if (boundsPoints.Count < 3)
+            {
+                MessageBox.Show("В открытом проекте не найдены координаты границы или геометрии для расчёта области передачи.",
+                    "Нет границ проекта", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            double minX = boundsPoints.Min(point => point.X);
+            double minY = boundsPoints.Min(point => point.Y);
+            double maxX = boundsPoints.Max(point => point.X);
+            double maxY = boundsPoints.Max(point => point.Y);
+            // Только реально заданный замкнутый контур передаём как внешнюю границу.
+            // Если его нет, ScanMergeCAD использует собственные правила поиска границы в DWG/DXF.
+            var transferBoundary = hasExplicitBoundary
+                ? _project.ProjectBoundaryPolygon.Select(point => new ScanMergeBoundaryPoint { X = point.X, Y = point.Y }).ToList()
+                : new List<ScanMergeBoundaryPoint>();
+
+            int zoom = 18;
+            if (GeoAndRasterEngine.IsSatelliteEnabled)
+            {
+                var center = GeoAndRasterEngine.Msk25ToWgs84((minX + maxX) * 0.5, (minY + maxY) * 0.5);
+                if (!double.IsNaN(center.Lat))
+                {
+                    double metersPerPixel = 1.0 / Math.Max(0.0001, _zoom);
+                    zoom = Math.Clamp((int)Math.Round(Math.Log2(
+                        156543.03392 * Math.Cos(center.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 20);
+                }
+            }
+
+            try
+            {
+                StartBusy("Передача проекта в ScanMergeCAD",
+                    "Копируем исходный чертёж и получаем спутниковые тайлы текущего провайдера ExpertNormCAD...");
+                string manifestPath = await ScanMergeTransferEngine.CreateJobAsync(
+                    cadSource.FilePath,
+                    _project.ProjectName,
+                    minX, minY, maxX, maxY,
+                    transferBoundary,
+                    GeoAndRasterEngine.IsSatelliteEnabled,
+                    zoom);
+
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = scanMergeExe,
+                    WorkingDirectory = scanMergeDir,
+                    UseShellExecute = true
+                };
+                startInfo.ArgumentList.Add("--job");
+                startInfo.ArgumentList.Add(manifestPath);
+                Process.Start(startInfo);
+                TxtStatus.Text = "ScanMergeCAD запущена с чертежом и спутниковой подложкой из главного окна.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось передать проект в ScanMergeCAD:\n{ex.Message}",
+                    "ScanMergeCAD", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+
         private void BtnCancelBusyOperation_Click(object sender, RoutedEventArgs e)
         {
             FieldMediaEngine.CancelScanRequested = true;
             PhotogrammetryEngine.CancelReconstruction();
             _harvestCts?.Cancel();
-            TxtOverlayDetail.Text = "Остановка и сохранение уже найденных данных...";
+            SessionBlackBoxLogger.Log("Автоподхват",
+                "Пользователь нажал «Остановить и сохранить»: отмена поиска, индексации планшетов и импорта наземных медиа; уже сохранённый индекс не удаляется.");
+            TxtOverlayTitle.Text = "Останавливаем поиск...";
+            TxtOverlayDetail.Text = "Сохраняем уже найденные данные и завершаем текущий безопасный этап.";
         }
 
         // ---- Индикатор «программа работает» (крутящийся значок + время) ----
@@ -4118,7 +6158,7 @@ namespace ExpertNormCAD
             }
 
             RefreshPirAndTasksSummary();
-            Title = $"ExpertNormCAD — {_project.ProjectName}";
+            SetMainWindowTitle(_project.ProjectName);
             TxtStatus.Text = $"Данные ТЗ применены в проект: смета ПИР {_project.PirEstimateItems.Sum(x => x.TotalRub):N0} ₽, задач {_project.TaskAssignments.Count}.";
         }
 
@@ -5300,27 +7340,143 @@ namespace ExpertNormCAD
             CadCanvas?.InvalidateVisual();
         }
 
-        private async void BtnForceFullRescan_Click(object sender, RoutedEventArgs e)
+        private void LstSources_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
-            TxtStatus.Text = "⏳ Полная переиндексация дисков и архивов (полёты + планшеты)...";
+            // Большой список источников прокручивается сам, даже если колесо мыши
+            // иначе перехватывается внешним контейнером панели.
+            var viewer = FindDescendantScrollViewer(LstSources);
+            if (viewer == null) return;
 
-            int cnt = await Task.Run(() =>
-                Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: true));
+            viewer.ScrollToVerticalOffset(viewer.VerticalOffset - e.Delta * 0.75);
+            e.Handled = true;
+        }
 
-            Engines.TabletAndArchiveIndexEngine.InvalidateTabletBankCache();
-            var bank = Engines.TabletAndArchiveIndexEngine.AutoBuildUnifiedTabletBank(Engines.FieldMediaEngine.DatabaseSessions);
-            Engines.TabletAndArchiveIndexEngine.ShowTabletGridOverlay = true;
-            if (TglTabletGrid != null) TglTabletGrid.IsChecked = true;
-            TxtStatus.Text = $"✅ Банк планшетов МСК-25 собран: {bank.Count} уникальных листов, съёмок в проекте: {cnt}.";
-
-            int addedTablets = Engines.TabletAndArchiveIndexEngine.LoadAllMatchingTabletsIncludingArchives(_project);
-            if (addedTablets > 0)
+        private static ScrollViewer? FindDescendantScrollViewer(DependencyObject root)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
             {
-                RefreshAllViews();
-                TxtStatus.Text += $" Подгружено планшетов по району: {addedTablets} шт.";
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is ScrollViewer viewer) return viewer;
+                var nested = FindDescendantScrollViewer(child);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
+        private async void BtnImportPrinCe_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_currentProjectFilePath) || !File.Exists(_currentProjectFilePath))
+            {
+                MessageBox.Show("Сначала сохраните текущий проект (.encproj). Импортированные материалы будут помещены рядом с ним в отдельный каталог данных, чтобы их можно было восстановить при повторном открытии именно этого проекта.",
+                    "Импорт i30VR / LandStar", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
             }
 
-            CadCanvas?.InvalidateVisual();
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.IsIndeterminate = true;
+            TxtOverlayTitle.Text = "Поиск PrinCe i30VR и LandStar...";
+            TxtOverlayDetail.Text = "Проверяются подключённые USB-накопители. Исходные данные на устройстве не изменяются.";
+            try
+            {
+                var scan = await Task.Run(() => PrinCeDeviceImportEngine.ScanConnectedStorage());
+                string devices = scan.ReceiverRoots.Count > 0
+                    ? "i30VR: " + string.Join(", ", scan.ReceiverRoots)
+                    : "i30VR: не обнаружен как USB-диск.";
+                string controllers = scan.LandStarProjectRoots.Count > 0
+                    ? "LandStar: " + string.Join(", ", scan.LandStarProjectRoots)
+                    : "LandStar: папка CHCNAV/Projects не обнаружена среди дисков.";
+                string warningText = scan.Warnings.Count > 0 ? "\n\nПримечания:\n" + string.Join("\n", scan.Warnings.Take(8)) : string.Empty;
+                if (scan.CandidateFiles == 0)
+                {
+                    MessageBox.Show(devices + "\n" + controllers + warningText +
+                        "\n\nНайденных файлов для импорта нет. Android MTP-устройства без буквы диска пока не копируются: для них нужен отдельный Windows Portable Devices-адаптер.",
+                        "Поиск оборудования", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var choice = MessageBox.Show(devices + "\n" + controllers +
+                    $"\n\nНайдено файлов: {scan.CandidateFiles:N0}; объём: {scan.CandidateBytes / 1024d / 1024d:N1} МБ." +
+                    "\n\nСкопировать найденные данные в каталог текущего проекта? Исходники на приборах останутся нетронутыми." + warningText,
+                    "Импорт GNSS / LandStar", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (choice != MessageBoxResult.Yes) return;
+
+                string projectFolder = Path.GetDirectoryName(_currentProjectFilePath)!;
+                string dataRoot = Path.Combine(projectFolder,
+                    Path.GetFileNameWithoutExtension(_currentProjectFilePath) + ".data", "DeviceImports");
+                OverlayProgressBar.IsIndeterminate = false;
+                var progress = new Progress<(int Done, int Total, string Current)>(p =>
+                {
+                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                    OverlayProgressBar.Value = p.Done;
+                    TxtOverlayTitle.Text = $"Копирование данных: {p.Done:N0} / {p.Total:N0}";
+                    TxtOverlayDetail.Text = p.Current;
+                });
+                var imported = await PrinCeDeviceImportEngine.CopyAsync(scan, dataRoot, progress);
+                var existing = new HashSet<string>(_project.SourceFiles.Select(s => s.FilePath), StringComparer.OrdinalIgnoreCase);
+                foreach (var source in imported.Sources)
+                    if (existing.Add(source.FilePath)) _project.SourceFiles.Add(source);
+
+                await SaveProjectToPathAsync(_currentProjectFilePath);
+                RefreshAllViews();
+                TxtStatus.Text = $"Импорт оборудования завершён: скопировано {imported.Copied:N0}, без изменений {imported.Unchanged:N0}, ошибок {imported.Errors.Count:N0}.";
+                string errors = imported.Errors.Count > 0
+                    ? "\n\nПервые ошибки:\n" + string.Join("\n", imported.Errors.Take(10))
+                    : string.Empty;
+                MessageBox.Show($"Импорт завершён.\nСкопировано файлов: {imported.Copied:N0}\nУже актуальны: {imported.Unchanged:N0}\nДобавлено источников проекта: {imported.Sources.Count:N0}\nОшибок: {imported.Errors.Count:N0}\n\nКаталог: {dataRoot}" + errors,
+                    "Импорт PrinCe / LandStar", MessageBoxButton.OK,
+                    imported.Errors.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка импорта i30VR / LandStar: " + ex.Message;
+                SessionBlackBoxLogger.Log("GNSS", "Ошибка импорта PrinCe/LandStar: " + ex);
+                MessageBox.Show(ex.Message, "Импорт GNSS / LandStar", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
+            }
+        }
+
+        private async void BtnForceFullRescan_Click(object sender, RoutedEventArgs e)
+        {
+            BusyOverlay.Visibility = Visibility.Visible;
+            OverlayProgressBar.IsIndeterminate = true;
+            TxtOverlayTitle.Text = "Индексация GoPro, БПЛА и наземной съёмки...";
+            TxtOverlayDetail.Text = "Инкрементальное обновление GPS-медиа; планшеты подхватываются автоматически при открытии объекта.";
+            TxtStatus.Text = "⏳ Индексация выполняется. Текущий этап отображается в окне процесса.";
+
+            try
+            {
+                var progress = new Progress<(int Done, int Total, string FileName)>(p =>
+                {
+                    OverlayProgressBar.IsIndeterminate = false;
+                    OverlayProgressBar.Maximum = Math.Max(1, p.Total);
+                    OverlayProgressBar.Value = p.Done;
+                    TxtOverlayTitle.Text = $"Индексация: обработано {p.Done} из {p.Total}";
+                    TxtOverlayDetail.Text = p.FileName;
+                });
+
+                int cnt = await Task.Run(() =>
+                    Engines.FieldMediaEngine.AutoScanAllDrivesAndMatchProject(_project, forceFullRescan: false, progress));
+
+                TxtStatus.Text = $"Индекс медиа обновлён: {cnt} GPS-материалов в области объекта. Планшеты подключаются автоматически при открытии проекта.";
+                CadCanvas?.InvalidateVisual();
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Ошибка индексации: " + ex.Message;
+                DesignLog("Индексация: " + ex);
+                MessageBox.Show("Индексация завершилась с ошибкой:\n\n" + ex.Message,
+                    "Индексация ExpertNormCAD", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                OverlayProgressBar.IsIndeterminate = false;
+            }
         }
 
         private void BtnExportGostCad_Click(object sender, RoutedEventArgs e)
@@ -5334,9 +7490,61 @@ namespace ExpertNormCAD
 
             if (dlg.ShowDialog() == true)
             {
+                var issues = Engines.DigitalMapInterchangeEngine.ValidateExchange(_project);
+                if (issues.Count > 0)
+                {
+                    string report = "Перед экспортом обнаружены замечания:\n\n" +
+                        string.Join("\n", issues.Select(x => "• " + x)) +
+                        "\n\nПродолжить экспорт? Неизвестные высоты будут явно помечены в семантических данных.";
+                    if (MessageBox.Show(report, "Проверка цифровой карты", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                        return;
+                }
                 string msg = Engines.CameralGostExportEngine.ExportToDxfOrDwg(dlg.FileName, _project);
                 TxtStatus.Text = msg;
-                MessageBox.Show(msg, "Экспорт в AutoCAD завершён");
+                MessageBox.Show(msg, "Экспорт в AutoCAD завершён", MessageBoxButton.OK,
+                    issues.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
+        }
+
+        private void BtnOpenNormativeMappings_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new NormativeMappingWindow(this);
+            window.ShowDialog();
+        }
+
+        private void BtnExportMapInfo_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Экспорт цифровой карты в MapInfo",
+                Filter = "MapInfo Interchange (*.mif)|*.mif",
+                FileName = "Цифровая_карта_ExpertNormCAD.mif",
+                AddExtension = true
+            };
+            if (dlg.ShowDialog() != true) return;
+
+            var issues = Engines.DigitalMapInterchangeEngine.ValidateExchange(_project);
+            if (issues.Count > 0)
+            {
+                string report = "Перед экспортом обнаружены замечания:\n\n" +
+                    string.Join("\n", issues.Select(x => "• " + x)) +
+                    "\n\nПродолжить экспорт с сохранением исходных координат и признаков неизвестных данных?";
+                if (MessageBox.Show(report, "Проверка цифровой карты", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    return;
+            }
+
+            try
+            {
+                string msg = Engines.DigitalMapInterchangeEngine.ExportMapInfo(dlg.FileName, _project);
+                TxtStatus.Text = msg;
+                MessageBox.Show(msg, "Экспорт MapInfo завершён", MessageBoxButton.OK,
+                    issues.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                string msg = "Ошибка экспорта MapInfo: " + ex.Message;
+                TxtStatus.Text = msg;
+                MessageBox.Show(msg, "Экспорт MapInfo", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -5930,7 +8138,7 @@ namespace ExpertNormCAD
             if (_terrainBusy) { TxtStatus.Text = "ЦММ уже строится — дождитесь завершения."; return; }
             if (_project.CadEntities.Count == 0)
             {
-                MessageBox.Show("Чертёж пуст. Загрузите DXF/DWG с точками и полилиниями, имеющими отметку Z.", "ЦММ");
+                MessageBox.Show("Чертёж пуст. Загрузите DXF/DWG с высотными POINT XYZ. Многовершинные автоматические полилинии в TIN не используются.", "ЦММ");
                 return;
             }
             if (!ShowTerrainSettingsDialog(out var settings)) return;
@@ -6776,9 +8984,18 @@ namespace ExpertNormCAD
                     ["Файлов_источников"] = _project.SourceFiles.Count.ToString(),
                     ["Объектов_CAD"] = _project.CadEntities.Count.ToString(),
                     ["Ортофото"] = _project.Orthophotos.Count.ToString(),
-                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.LoadedMedia.Count.ToString(),
+                    ["Фото_БПЛА_GoPro"] = FieldMediaEngine.AllLoadedMedia.Count().ToString(),
+                    ["Фото_без_GPS"] = FieldMediaEngine.LoadedUnlocatedMedia.Count.ToString(),
                     ["Режим_3D"] = _project.Is3DViewMode ? "ВКЛ" : "ВЫКЛ",
-                    ["ЦММ_точек"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString()
+                    ["ЦММ_точек_legacy_TIN"] = (_terrainResult?.Surface?.Points.Count ?? 0).ToString(),
+                    ["Высотных_наблюдений_XYZ"] = _project.SurfaceObservations.Count.ToString(),
+                    ["Ground_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Ground", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["AboveGround_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "AboveGround", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["Unknown_наблюдений"] = _project.SurfaceObservations.Count(p => string.Equals(p.ClassName, "Unknown", StringComparison.OrdinalIgnoreCase)).ToString(),
+                    ["DTM_TIN_вершин"] = (_projectSurfaceModel.DtmTin?.Points.Count ?? 0).ToString(),
+                    ["DTM_TIN_треугольников"] = (_projectSurfaceModel.DtmTin?.TriangleCount ?? 0).ToString(),
+                    ["DSM_TIN_вершин"] = (_projectSurfaceModel.DsmTin?.Points.Count ?? 0).ToString(),
+                    ["DSM_TIN_треугольников"] = (_projectSurfaceModel.DsmTin?.TriangleCount ?? 0).ToString()
                 };
                 string outDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SessionLogs");
                 string mdFile = SessionBlackBoxLogger.ExportMarkdownForAI(outDir, state);
@@ -7005,6 +9222,27 @@ namespace ExpertNormCAD
             win.Show();
         }
 
+        private void BtnTrainingGuide_Click(object sender, RoutedEventArgs e)
+        {
+            OpenTrainingGuide();
+        }
+
+        private void OpenTrainingGuide(string? topicHint = null)
+        {
+            var guide = new TrainingGuideWindow(topicHint) { Owner = this };
+            guide.ShowDialog();
+        }
+
+        private void BtnTrainingSurfaceHelp_Click(object sender, RoutedEventArgs e)
+        {
+            OpenTrainingGuide("DTM, DSM");
+        }
+
+        private void BtnTrainingTerrainHelp_Click(object sender, RoutedEventArgs e)
+        {
+            OpenTrainingGuide("Полевые точки XYZ");
+        }
+
         private void BtnWorkflowNavigator_Click(object sender, RoutedEventArgs e)
         {
             OpenWorkflowNavigator();
@@ -7061,8 +9299,8 @@ namespace ExpertNormCAD
                     break;
                 case "Admin":
                     MainTabs.SelectedItem = TabMapMain;
-                    UiSpotlightHighlighter.Highlight(BtnOpenObjectsRegistry, "Откройте «Объекты» или нажмите «+ Планшеты»", TxtNextStep);
-                    UiSpotlightHighlighter.Highlight(BtnLoadAdminTablets);
+                    UiSpotlightHighlighter.Highlight(BtnOpenObjectsRegistry, "Откройте «Объекты»; связанные планшеты и съёмки подхватываются автоматически", TxtNextStep);
+
                     break;
             }
         }
@@ -7363,6 +9601,56 @@ namespace ExpertNormCAD
             };
             panel.Children.Add(sliderOpacity);
 
+            // Навигационный образ 3D Orbit настраивается здесь же, рядом с выбором фоновой картинки.
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Навигация 3D Orbit — внешний образ миниатюры",
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 8, 0, 4)
+            });
+            var cmbOrbitStyle = new ComboBox
+            {
+                Width = 260,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Тадж-Махал (фирменный)", Tag = "TajMahal" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Земля", Tag = "Earth" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Рельефный участок", Tag = "Terrain" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Человек", Tag = "Human" });
+            cmbOrbitStyle.Items.Add(new ComboBoxItem { Content = "Компас / минималистичный", Tag = "Compass" });
+            foreach (ComboBoxItem item in cmbOrbitStyle.Items)
+                if (string.Equals(item.Tag as string, cfg.OrbitNavigationStyle, StringComparison.OrdinalIgnoreCase))
+                    cmbOrbitStyle.SelectedItem = item;
+            if (cmbOrbitStyle.SelectedItem == null) cmbOrbitStyle.SelectedIndex = 0;
+            panel.Children.Add(cmbOrbitStyle);
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Размер миниатюры Orbit",
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 4, 0, 2)
+            });
+            var sliderOrbitScale = new Slider
+            {
+                Minimum = 0.75,
+                Maximum = 1.35,
+                Value = Math.Clamp(cfg.OrbitNavigationScale, 0.75, 1.35),
+                Width = 260,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                TickFrequency = 0.05,
+                IsSnapToTickEnabled = false,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            panel.Children.Add(sliderOrbitScale);
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Образ меняет только навигационный индикатор. Камера, координаты и геометрия проекта остаются общими и неизменными.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
             var btnApply = new Button
             {
                 Content = "Применить",
@@ -7378,6 +9666,9 @@ namespace ExpertNormCAD
                 cfg.BackgroundImagePath = pathBox.Text ?? string.Empty;
                 cfg.BackgroundImageAlignment = cmbAlign.SelectedIndex == 0 ? "Left" : cmbAlign.SelectedIndex == 2 ? "Right" : "Center";
                 cfg.BackgroundImageOpacity = sliderOpacity.Value;
+                if (cmbOrbitStyle.SelectedItem is ComboBoxItem orbitItem && orbitItem.Tag is string orbitStyle)
+                    cfg.OrbitNavigationStyle = orbitStyle;
+                cfg.OrbitNavigationScale = sliderOrbitScale.Value;
                 AppSettingsManager.Save();
                 ApplyAppearance();
                 dlg.Close();
@@ -7490,13 +9781,71 @@ namespace ExpertNormCAD
 
         private void BtnOpenCameralWindow_Click(object sender, RoutedEventArgs e)
         {
+            if (_cameralProcessingWindow != null && _cameralProcessingWindow.IsLoaded)
+            {
+                // Activate() не восстанавливает свёрнутое окно и не показывает скрытое.
+                if (_cameralProcessingWindow.WindowState == WindowState.Minimized)
+                    _cameralProcessingWindow.WindowState = WindowState.Normal;
+                if (!_cameralProcessingWindow.IsVisible)
+                    _cameralProcessingWindow.Show();
+                _cameralProcessingWindow.Activate();
+                _cameralProcessingWindow.Focus();
+                return;
+            }
+
             var win = new CameralProcessingWindow(_project, () =>
             {
                 RefreshAllViews();
                 TxtStatus.Text = "Изменения из окна «Камеральная обработка» применены в основной проект.";
+            }, async () =>
+            {
+                SyncProjectSettings();
+                string targetPath = _currentProjectFilePath ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(targetPath))
+                {
+                    var saveDialog = new SaveFileDialog
+                    {
+                        Title = "Сохранить Legacy-проект с новым ObjectId",
+                        Filter = "Проект ExpertNormCAD (*.encproj)|*.encproj",
+                        FileName = $"{_project.ProjectName}.encproj"
+                    };
+                    if (saveDialog.ShowDialog(this) != true) return false;
+                    targetPath = saveDialog.FileName;
+                }
+                try
+                {
+                    string fullPath = Path.GetFullPath(targetPath);
+                    await Task.Run(() => AppSettingsManager.SaveProjectToFile(fullPath, _project));
+                    _currentProjectFilePath = fullPath;
+                    RefreshRecentProjectsCombo();
+                    TxtStatus.Text = "Legacy-проект сохранён вместе с новым ObjectId.";
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Не удалось сохранить ObjectId в проекте: " + ex.Message,
+                        "Сохранение Legacy-проекта", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return false;
+                }
             })
             {
                 Owner = this
+            };
+
+            _cameralProcessingWindow = win;
+            win.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_cameralProcessingWindow, win))
+                    _cameralProcessingWindow = null;
+
+                // После закрытия отдельного окна возвращаем навигатор к Audit.
+                // Иначе в ComboBox остаётся выбранным Cameral, и повторный клик
+                // по тому же пункту не вызывает SelectionChanged: пользователь
+                // вынужден сначала выбирать Audit, а затем снова Cameral.
+                var auditItem = CmbWorkModule?.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), "Audit", StringComparison.Ordinal));
+                if (auditItem != null)
+                    CmbWorkModule.SelectedItem = auditItem;
             };
             win.Show();
         }
@@ -7747,7 +10096,7 @@ namespace ExpertNormCAD
         {
             string folder = Path.GetDirectoryName(clickedItem.FilePath) ?? string.Empty;
 
-            var rawItems = FieldMediaEngine.LoadedMedia
+            var rawItems = FieldMediaEngine.AllLoadedMedia
                 .Where(m => string.Equals(Path.GetDirectoryName(m.FilePath), folder, StringComparison.OrdinalIgnoreCase)
                             && File.Exists(m.FilePath))
                 .ToList();
@@ -7880,6 +10229,7 @@ namespace ExpertNormCAD
             GroundPanoramaFrame? hitPanoClick = null;
             foreach (var p in GroundMediaEngine.Panoramas)
             {
+                if (!p.HasCoordinates) continue;
                 double mz = _project.Is3DViewMode ? (SampleTerrainGridZ(p.MskE, p.MskN) - _baseElevationZ + 1.5) : 0;
                 var sp = WorldToScreen(p.MskE, p.MskN, mz);
                 double d = Math.Sqrt(Math.Pow(sx - sp.SX, 2) + Math.Pow(sy - sp.SY, 2));
@@ -7930,8 +10280,11 @@ namespace ExpertNormCAD
             }
             var hiddenLayers = new HashSet<string>(_project.LayerStates.Where(l => !l.IsVisible).Select(l => l.LayerName));
 
+            bool showAdminTabletsForHitTest = ChkShowAdminTablets?.IsChecked == true;
             var visibleEntities = _project.CadEntities
-                .Where(e => e.IsVisible && !hiddenLayers.Contains(e.LayerName))
+                .Where(e => e.IsVisible && !hiddenLayers.Contains(e.LayerName) &&
+                    (!e.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) ||
+                     showAdminTabletsForHitTest))
                 .ToList();
             // Сначала варианты трассы: иначе клик цепляет старую ось/сеть и «Применить» не срабатывает
             var variantHit = FindClosestEntity(visibleEntities.Where(e => _variantMap.ContainsKey(e)), sx, sy, 16.0);
@@ -7940,8 +10293,8 @@ namespace ExpertNormCAD
                 ?? FindClosestEntity(visibleEntities.Where(e => !e.IsEngineeringNetwork), sx, sy, 10.0);
             if (_selectedEntity != null && _selectedEntity.Points.Count > 0)
             {
-                double cx = _selectedEntity.Points.Average(p => p.X);
-                double cy = _selectedEntity.Points.Average(p => p.Y);
+                double cx = _selectedEntity.Points.Average(p => GetDisplayCoordinates(_selectedEntity.LayerName, p.X, p.Y).X);
+                double cy = _selectedEntity.Points.Average(p => GetDisplayCoordinates(_selectedEntity.LayerName, p.X, p.Y).Y);
                 double cz = _project.Is3DViewMode ? (SampleTerrainGridZ(cx, cy) - _baseElevationZ) : 0.0;
                 FocusOrbitPivotOnWorld(cx, cy, cz);
                 ShowEntityBanner(_selectedEntity);
@@ -8047,7 +10400,7 @@ namespace ExpertNormCAD
 
         private void BtnExportDxf_Click(object sender, RoutedEventArgs e)
         {
-            if (!LicenseManager.IsActivated) { LicenseManager.ShowActivationDialog(this); UpdateLicenseBadge(); return; }
+            if (LicenseManager.IsLicenseSystemProvisioned && !LicenseManager.IsActivated) { LicenseManager.ShowActivationDialog(this); UpdateLicenseBadge(); return; }
             var dlg = new SaveFileDialog { Title = "Сохранить чертёж DXF", Filter = "AutoCAD DXF (*.dxf)|*.dxf", FileName = "План_ExpertNormCAD.dxf" };
             if (dlg.ShowDialog() == true) { GostNetworkRouter.ExportOptimizedRoutesToDxf(dlg.FileName, _project); TxtStatus.Text = $"Экспортировано: {dlg.FileName}"; }
         }
@@ -8357,75 +10710,6 @@ namespace ExpertNormCAD
             dlg.ShowDialog();
         }
 
-        private void BtnRevisionLog_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new Window
-            {
-                Title = $"📋 Журнал правок и ведомость изменений (ГОСТ Р 21.101) — {_project.ProjectName}",
-                Width = 960,
-                Height = 560,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                Background = new SolidColorBrush(Color.FromRgb(20, 24, 31)),
-                Foreground = Brushes.White
-            };
-
-            var dock = new DockPanel { Margin = new Thickness(12) };
-            var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-
-            var btnAdd = new Button { Content = "➕ Добавить запись правки", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0), Background = Brushes.RoyalBlue, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
-            btnAdd.Click += (_, _) =>
-            {
-                _project.RevisionLog.Add(new ProjectRevisionEntry
-                {
-                    RevisionNumber = _project.RevisionLog.Count + 1,
-                    Timestamp = DateTime.Now,
-                    SectionOrNode = "ТКР / РО",
-                    BeforeValue = "Исходное значение",
-                    AfterValue = "Скорректировано",
-                    Reason = "Устранение замечания экспертизы",
-                    Status = "🟢 Устранено"
-                });
-                RefreshAllViews();
-            };
-
-            var btnDocx = new Button { Content = "📄 Выгрузить Ведомость изменений (.docx)", Padding = new Thickness(10, 5, 10, 5), Background = Brushes.SeaGreen, Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
-            btnDocx.Click += (_, _) =>
-            {
-                var save = new SaveFileDialog { Filter = "Word (*.docx)|*.docx", FileName = $"Ведомость_изменений_{SafeFileName(_project.ProjectName)}.docx" };
-                if (save.ShowDialog() != true) return;
-                ProjectRevisionLogEngine.ExportRevisionSheetDocx(save.FileName, _project.ProjectName, _project.RevisionLog);
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(save.FileName) { UseShellExecute = true });
-            };
-
-            top.Children.Add(btnAdd);
-            top.Children.Add(btnDocx);
-            DockPanel.SetDock(top, Dock.Top);
-            dock.Children.Add(top);
-
-            var grid = new DataGrid
-            {
-                ItemsSource = _project.RevisionLog,
-                AutoGenerateColumns = false,
-                CanUserAddRows = true,
-                Background = new SolidColorBrush(Color.FromRgb(30, 36, 48)),
-                Foreground = Brushes.White,
-                RowBackground = new SolidColorBrush(Color.FromRgb(30, 36, 48)),
-                AlternatingRowBackground = new SolidColorBrush(Color.FromRgb(37, 44, 59))
-            };
-            grid.Columns.Add(new DataGridTextColumn { Header = "Изм.", Binding = new Binding("RevisionNumber"), Width = 50 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Дата", Binding = new Binding("Timestamp") { StringFormat = "dd.MM.yyyy HH:mm" }, Width = 120 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Том / Узел", Binding = new Binding("SectionOrNode"), Width = 160 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Было", Binding = new Binding("BeforeValue"), Width = 180 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Стало", Binding = new Binding("AfterValue"), Width = 180 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Основание", Binding = new Binding("Reason"), Width = 200 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "Статус", Binding = new Binding("Status"), Width = 110 });
-
-            dock.Children.Add(grid);
-            dlg.Content = dock;
-            dlg.ShowDialog();
-        }
-
         private async void BtnExportDocx_Click(object sender, RoutedEventArgs e)
         {
             SyncProjectSettings();
@@ -8491,8 +10775,33 @@ namespace ExpertNormCAD
             return t.Contains("рельеф") || l.Contains("рельеф") || l.Contains("горизонт") || l.Contains("отметк") || l.Contains("пикет") || l.Contains("поверхн") || l.Contains("relief") || l.Contains("contour");
         }
 
+        private static bool HasUsableEntityElevation(CadPolylineEntity ent, int idx)
+        {
+            if (idx < 0 || idx >= ent.PointZ.Count) return false;
+            double z = ent.PointZ[idx];
+            if (!double.IsFinite(z) || z >= 800.0) return false;
+            if (z > 0.5) return true; // backward compatibility for older imported projects
+            return z >= 0.0 && idx < ent.PointZIsExplicit.Count && ent.PointZIsExplicit[idx];
+        }
+
         private void ComputeBaseElevationZ()
         {
+            if (_projectSurfaceModel.DtmTin != null)
+            {
+                _baseElevationZ = _projectSurfaceModel.DtmTin.MedianZ;
+                return;
+            }
+            if (_projectSurfaceModel.DtmRaster != null)
+            {
+                var values = _projectSurfaceModel.DtmRaster.Values.Cast<double>()
+                    .Where(z => double.IsFinite(z) && z != _projectSurfaceModel.DtmRaster.NoDataValue)
+                    .OrderBy(z => z).ToList();
+                if (values.Count > 0)
+                {
+                    _baseElevationZ = values[values.Count / 2];
+                    return;
+                }
+            }
             if (_terrainResult?.Surface != null)
             {
                 _baseElevationZ = _terrainResult.Surface.MedianZ;
@@ -8503,8 +10812,10 @@ namespace ExpertNormCAD
             foreach (var ent in _project.CadEntities.ToArray())
             {
                 if (!IsTerrainOrReliefLayer(ent)) continue;
+                // The fallback terrain grid follows the same POINT-only rule as both TIN builders.
+                if (ent.Points.Count != 1 || ent.PointZ.Count != 1) continue;
                 for (int i = 0; i < ent.Points.Count && i < ent.PointZ.Count; i++)
-                    if (ent.PointZ[i] > 0.5 && ent.PointZ[i] < 800.0) rawPoints.Add((ent.Points[i].X, ent.Points[i].Y, ent.PointZ[i]));
+                    if (HasUsableEntityElevation(ent, i)) rawPoints.Add((ent.Points[i].X, ent.Points[i].Y, ent.PointZ[i]));
             }
             if (rawPoints.Count == 0) { _baseElevationZ = 0.0; return; }
             var sortedZ = rawPoints.Select(p => p.Z).OrderBy(z => z).ToList();
@@ -8523,9 +10834,23 @@ namespace ExpertNormCAD
             foreach (var kv in cellBuckets) { kv.Value.Sort(); _terrainGrid[kv.Key] = kv.Value[kv.Value.Count / 2]; }
         }
 
+        /// <summary>Strict height lookup for 2D-to-3D draping: never invents a fallback elevation.</summary>
+        private bool TrySampleDrapeGroundZ(double wx, double wy, out double z)
+        {
+            if (_projectSurfaceModel.TrySampleGroundZ(wx, wy, out z)) return true;
+            if (_terrainResult?.Surface != null && _terrainResult.Surface.TrySampleZ(wx, wy, out z)) return true;
+            z = double.NaN;
+            return false;
+        }
+
         private double SampleTerrainGridZ(double wx, double wy)
         {
-            if (_terrainResult?.Surface != null) return _terrainResult.Surface.SampleZ(wx, wy);
+            // Prefer exact piecewise-planar interpolation from the classified-ground TIN.
+            // Outside its triangulated footprint, retain the raster and legacy fallbacks.
+            if (_projectSurfaceModel.TrySampleGroundZ(wx, wy, out double projectGroundZ))
+                return projectGroundZ;
+            if (_terrainResult?.Surface != null && _terrainResult.Surface.TrySampleZ(wx, wy, out double legacyTinZ))
+                return legacyTinZ;
             if (_terrainGrid.Count == 0) return _baseElevationZ;
             double fx = wx / TerrainCellSize - 0.5, fy = wy / TerrainCellSize - 0.5;
             int gx0 = (int)Math.Floor(fx), gy0 = (int)Math.Floor(fy);
@@ -8551,17 +10876,17 @@ namespace ExpertNormCAD
         private double GetVertexGroundZ(CadPolylineEntity ent, int idx)
         {
             if (idx < 0 || idx >= ent.Points.Count) return 0.0;
-            if (IsTerrainOrReliefLayer(ent) && idx < ent.PointZ.Count && ent.PointZ[idx] > 0.5 && ent.PointZ[idx] < 800.0)
+            if (IsTerrainOrReliefLayer(ent) && HasUsableEntityElevation(ent, idx))
                 return ent.PointZ[idx] - _baseElevationZ;
 
             if (ent.IsEngineeringNetwork && ent.PointZ.Count == ent.Points.Count)
             {
                 double zStart = ent.PointZ.First();
                 double zEnd = ent.PointZ.Last();
-                bool hasStart = zStart > 0.5 && zStart < 800.0;
-                bool hasEnd = zEnd > 0.5 && zEnd < 800.0;
+                bool hasStart = HasUsableEntityElevation(ent, 0);
+                bool hasEnd = HasUsableEntityElevation(ent, ent.PointZ.Count - 1);
                 double terrainAtPt = SampleTerrainGridZ(ent.Points[idx].X, ent.Points[idx].Y);
-                if (ent.PointZ[idx] > 0.5 && ent.PointZ[idx] < 800.0 && Math.Abs(ent.PointZ[idx] - terrainAtPt) < 12.0)
+                if (HasUsableEntityElevation(ent, idx) && Math.Abs(ent.PointZ[idx] - terrainAtPt) < 12.0)
                     return ent.PointZ[idx] - _baseElevationZ;
 
                 if (hasStart && hasEnd && ent.Points.Count > 2)
@@ -8743,6 +11068,15 @@ namespace ExpertNormCAD
             if (ent.NetworkType.Contains("связи")) return 0.8;
             return 0.0;
         }
+        private static (double X, double Y) GetDisplayCoordinates(string? layerName, double x, double y)
+        {
+            if (layerName?.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return AdminTabletsEngine.TransformTabletCoordinatesForDisplay(x, y);
+            }
+            return (x, y);
+        }
+
         private (float SX, float SY) WorldToScreen(double wx, double wy, double wzRelativeMeters)
         {
             double px = wx, py = wy;
@@ -8819,7 +11153,7 @@ namespace ExpertNormCAD
 
             using var hintPaint = new SKPaint { Color = new SKColor(148, 163, 184, 200), IsAntialias = true };
             using var hintFont = new SKFont(SKTypeface.Default, 14f);
-            canvas.DrawText("Загрузите DXF/DWG съёмки кнопкой «+ Файлы», «+ Папка» или «+ Планшеты»", cx, cy + 172, SKTextAlign.Center, hintFont, hintPaint);
+            canvas.DrawText("Откройте проект через «+ Файлы» или «+ Папка»; связанные планшеты и съёмки подхватятся автоматически", cx, cy + 172, SKTextAlign.Center, hintFont, hintPaint);
             canvas.DrawText("либо нарисуйте ось дороги инструментом «✏️ Полилиния»", cx, cy + 196, SKTextAlign.Center, hintFont, hintPaint);
         }
 
@@ -8878,11 +11212,13 @@ namespace ExpertNormCAD
                 return;
             }
 
+            if (!_project.Is3DViewMode) Draw2DHypsometricSurface(canvas);
+
             if (_project.Is3DViewMode && _view3DMode != "Plan")
                 Draw3DGroundSurface(canvas);
 
             // Слой 2: плотное 3D-облако фасадов, опор и кранов из наземной съёмки
-            if (_project.Is3DViewMode && GroundOrthophotoEngine.LastDense3DPoints.Count > 0)
+            if (_project.Is3DViewMode && _view3DMode == "All" && GroundOrthophotoEngine.LastDense3DPoints.Count > 0)
             {
                 using var densePaint = new SKPaint { Style = SKPaintStyle.Fill, IsAntialias = false };
                 int denseStep = Math.Max(1, GroundOrthophotoEngine.LastDense3DPoints.Count / 35000);
@@ -8931,14 +11267,28 @@ namespace ExpertNormCAD
                 if (!ent.IsVisible) continue;
                 if (hiddenLayers.Contains(ent.LayerName)) continue;
 
-                var pFirst = ent.Points[0];
-                var pLast = ent.Points[^1];
+                bool isAdminTablet = ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase);
+                if (isAdminTablet && !showAdminTablets) continue;
+                var pFirst = GetDisplayCoordinates(ent.LayerName, ent.Points[0].X, ent.Points[0].Y);
+                var pLast = GetDisplayCoordinates(ent.LayerName, ent.Points[^1].X, ent.Points[^1].Y);
                 if (!_project.Is3DViewMode)
                 {
-                    if (pFirst.X < visWorldMinX && pLast.X < visWorldMinX) continue;
-                    if (pFirst.X > visWorldMaxX && pLast.X > visWorldMaxX) continue;
-                    if (pFirst.Y < visWorldMinY && pLast.Y < visWorldMinY) continue;
-                    if (pFirst.Y > visWorldMaxY && pLast.Y > visWorldMaxY) continue;
+                    // Полилиния может пересекать экран промежуточными вершинами, даже
+                    // когда её первая и последняя точки находятся за одной границей.
+                    // Для планшетов сначала учитываем преобразованные координаты каждой вершины.
+                    double entityMinX = double.PositiveInfinity, entityMinY = double.PositiveInfinity;
+                    double entityMaxX = double.NegativeInfinity, entityMaxY = double.NegativeInfinity;
+                    foreach (var rawPoint in ent.Points)
+                    {
+                        var displayPoint = GetDisplayCoordinates(ent.LayerName, rawPoint.X, rawPoint.Y);
+                        entityMinX = Math.Min(entityMinX, displayPoint.X);
+                        entityMinY = Math.Min(entityMinY, displayPoint.Y);
+                        entityMaxX = Math.Max(entityMaxX, displayPoint.X);
+                        entityMaxY = Math.Max(entityMaxY, displayPoint.Y);
+                    }
+                    if (entityMaxX < visWorldMinX || entityMinX > visWorldMaxX ||
+                        entityMaxY < visWorldMinY || entityMinY > visWorldMaxY)
+                        continue;
                 }
 
                 // Пропускаем микро-отрезки меньше 1.2 пикселя на экране, чтобы 300 000 штрихов не вешали рендер
@@ -8981,14 +11331,18 @@ namespace ExpertNormCAD
                     continue;
                 }
 
-                bool isAdminTablet = ent.LayerName.StartsWith("[Планшет_Адм]");
-                if (isAdminTablet && !showAdminTablets) continue;
 
                 bool isBuilding = IsBuildingLayerOrEntity(ent);
                 if (_project.Is3DViewMode && _view3DMode == "Surface") continue;
                 if (_project.Is3DViewMode && isBuilding) continue;
 
-                if (!ent.IsEngineeringNetwork && !ent.IsProposedOptimization && ent != _selectedEntity && ++drawnCount > maxRenderEntities)
+                // Временные контуры машинного зрения должны отображаться даже в проектах
+                // с сотнями тысяч CAD-объектов: общий лимит обычной геометрии не применяется к ним.
+                bool isRasterGuideCandidate =
+                    string.Equals(ent.Material, "RASTER_RAW_CONTOUR", StringComparison.Ordinal) &&
+                    string.Equals(ent.BlockName, UnderlayVisionGuideEngine.GuideBlockTag, StringComparison.Ordinal);
+                if (!isAdminTablet && !ent.IsEngineeringNetwork && !ent.IsProposedOptimization &&
+                    ent != _selectedEntity && !isRasterGuideCandidate && ++drawnCount > maxRenderEntities)
                     continue;
 
                 SKColor strokeColor = ent == _selectedEntity ? SKColors.White : GetPdfStandardNetworkColor(ent);
@@ -9015,20 +11369,60 @@ namespace ExpertNormCAD
                 double depth = _project.Is3DViewMode ? (GetEntityDepthMeters(ent) / zExag) : 0.0;
                 sharedPath.Reset();
 
-                int ptStep = (_zoom < 0.25 && ent.Points.Count > 40) ? 2 : 1;
-                for (int i = 0; i < ent.Points.Count; i += ptStep)
+                if (_project.Is3DViewMode && ent.Points.Count > 1)
                 {
-                    double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(ent.Points[i].X, ent.Points[i].Y) - _baseElevationZ) : 0.0;
-                    var (sx, sy) = WorldToScreen(ent.Points[i].X, ent.Points[i].Y, zg - depth);
-                    if (i == 0) sharedPath.MoveTo(sx, sy);
-                    else sharedPath.LineTo(sx, sy);
+                    // Sample the entire 2D segment against a real DTM height source.
+                    // A missing sample breaks the path; it is never replaced with the
+                    // nearest arbitrary cell or the project's base elevation.
+                    const double maxDrapeSegmentMeters = 2.0;
+                    const int maxSamplesPerSegment = 4096;
+                    bool previousSampleValid = false;
+                    for (int segment = 0; segment + 1 < ent.Points.Count; segment++)
+                    {
+                        var aRaw = ent.Points[segment];
+                        var bRaw = ent.Points[segment + 1];
+                        var a = GetDisplayCoordinates(ent.LayerName, aRaw.X, aRaw.Y);
+                        var b = GetDisplayCoordinates(ent.LayerName, bRaw.X, bRaw.Y);
+                        double length = Hypot2D(b.X - a.X, b.Y - a.Y);
+                        int samples = Math.Clamp((int)Math.Ceiling(length / maxDrapeSegmentMeters),
+                            1, maxSamplesPerSegment);
+                        for (int sample = 0; sample <= samples; sample++)
+                        {
+                            double t = sample / (double)samples;
+                            double x = a.X + (b.X - a.X) * t;
+                            double y = a.Y + (b.Y - a.Y) * t;
+                            if (!TrySampleDrapeGroundZ(x, y, out double groundZ))
+                            {
+                                previousSampleValid = false;
+                                continue;
+                            }
+
+                            var screen = WorldToScreen(x, y, groundZ - _baseElevationZ - depth);
+                            if (previousSampleValid) sharedPath.LineTo(screen.SX, screen.SY);
+                            else sharedPath.MoveTo(screen.SX, screen.SY);
+                            previousSampleValid = true;
+                        }
+                    }
                 }
-                if (ptStep > 1 && (ent.Points.Count - 1) % ptStep != 0)
+                else
                 {
-                    var lastPt = ent.Points[^1];
-                    double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(lastPt.X, lastPt.Y) - _baseElevationZ) : 0.0;
-                    var (sx, sy) = WorldToScreen(lastPt.X, lastPt.Y, zg - depth);
-                    sharedPath.LineTo(sx, sy);
+                    int ptStep = (_zoom < 0.25 && ent.Points.Count > 40) ? 2 : 1;
+                    for (int i = 0; i < ent.Points.Count; i += ptStep)
+                    {
+                        var displayPoint = GetDisplayCoordinates(ent.LayerName, ent.Points[i].X, ent.Points[i].Y);
+                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(displayPoint.X, displayPoint.Y) - _baseElevationZ) : 0.0;
+                        var (sx, sy) = WorldToScreen(displayPoint.X, displayPoint.Y, zg - depth);
+                        if (i == 0) sharedPath.MoveTo(sx, sy);
+                        else sharedPath.LineTo(sx, sy);
+                    }
+                    if (ptStep > 1 && (ent.Points.Count - 1) % ptStep != 0)
+                    {
+                        var lastPt = ent.Points[^1];
+                        var displayLast = GetDisplayCoordinates(ent.LayerName, lastPt.X, lastPt.Y);
+                        double zg = _project.Is3DViewMode ? (SampleTerrainGridZ(displayLast.X, displayLast.Y) - _baseElevationZ) : 0.0;
+                        var (sx, sy) = WorldToScreen(displayLast.X, displayLast.Y, zg - depth);
+                        sharedPath.LineTo(sx, sy);
+                    }
                 }
                 // Заливка площадных объектов по ГОСТ (гидрография — синяя, здания — серо-бежевые, асфальт — графит, зелень — зелёная)
             if (!_project.Is3DViewMode && ent.Points.Count >= 3)
@@ -9102,7 +11496,7 @@ namespace ExpertNormCAD
             {
                 var buildings3D = _project.CadEntities
                     .Where(ent => ent.Points.Count >= 4 && ent.Points.Count <= 60 && !hiddenLayers.Contains(ent.LayerName) &&
-                                  (!ent.LayerName.StartsWith("[Планшет_Адм]") || ChkShowAdminTablets?.IsChecked == true) &&
+                                  !ent.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase) &&
                                   IsBuildingLayerOrEntity(ent))
                     .Select(ent => new { Entity = ent, DepthScore = GetCameraDepthScore(ent.Points.Average(p => p.X), ent.Points.Average(p => p.Y)) })
                     .OrderBy(x => x.DepthScore)
@@ -9113,7 +11507,9 @@ namespace ExpertNormCAD
             }
 
 
-            if (FieldMediaEngine.LoadedMedia.Count > 0)
+            if (ChkShowGroundMedia?.IsChecked == true &&
+                (!_project.Is3DViewMode || _view3DMode == "All") &&
+                FieldMediaEngine.LoadedMedia.Count > 0)
             {
                 using var gpPaint = new SKPaint { Color = new SKColor(245, 158, 11), Style = SKPaintStyle.Fill, IsAntialias = true };
                 using var dronePaint = new SKPaint { Color = new SKColor(56, 189, 248), Style = SKPaintStyle.Fill, IsAntialias = true };
@@ -9122,7 +11518,7 @@ namespace ExpertNormCAD
                 using var activeRedFill = new SKPaint { Color = new SKColor(239, 68, 68, 255), Style = SKPaintStyle.Fill, IsAntialias = true };
 
                 foreach (var m in FieldMediaScaleFilter.FilterMediaByScale(
-                    FieldMediaEngine.LoadedMedia, _zoom, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue))
+                    FieldMediaEngine.LoadedMedia.Where(m => FieldMediaEngine.IsMediaFolderEnabled(m.FilePath)).ToList(), _zoom, double.MinValue, double.MinValue, double.MaxValue, double.MaxValue))
                 {
                     double mx = m.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE;
                     double my = m.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN;
@@ -9151,11 +11547,11 @@ namespace ExpertNormCAD
             }
 
             // Коричневые маркеры обследования колодцев и трафика в границе объекта
-            if (FieldMediaEngine.LoadedWellVideos.Count > 0)
+            if (ChkShowGroundMedia?.IsChecked == true && FieldMediaEngine.LoadedWellVideos.Count > 0)
             {
                 using var wellFill = new SKPaint { Color = new SKColor(146, 64, 14, 240), Style = SKPaintStyle.Fill, IsAntialias = true };
                 using var wellRing = new SKPaint { Color = new SKColor(253, 224, 71, 220), StrokeWidth = 1.4f, Style = SKPaintStyle.Stroke, IsAntialias = true };
-                foreach (var wv in FieldMediaEngine.LoadedWellVideos)
+                foreach (var wv in FieldMediaEngine.LoadedWellVideos.Where(w => FieldMediaEngine.IsMediaFolderEnabled(w.FilePath)))
                 {
                     double wx = wv.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE;
                     double wy = wv.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN;
@@ -9170,7 +11566,8 @@ namespace ExpertNormCAD
             }
 
             // Наземная съёмка: треки GPMF, конусы обзора панорам 360° и маркеры дефектов
-            GroundMediaEngine.DrawGroundMediaOverlay(
+            if (ChkShowGroundMedia?.IsChecked == true)
+                GroundMediaEngine.DrawGroundMediaOverlay(
                 canvas,
                 _project.Is3DViewMode,
                 (wx, wy) => SampleTerrainGridZ(wx, wy),
@@ -9276,8 +11673,7 @@ namespace ExpertNormCAD
                 DrawSelectionOverlay(canvas);
 
             canvas.Restore();
-            if (_project.Is3DViewMode)
-                Draw3DOrientationGizmo(canvas, e.Info.Width - 75f, 115f, 46f);
+            // Индикатор ORBIT вынесен в отдельный WPF-слой поверх панелей карты.
         }
 
 
@@ -9291,21 +11687,44 @@ namespace ExpertNormCAD
 
         private void Draw3DGroundSurface(SKCanvas canvas) => Draw3DGroundSurfaceBody(canvas);
 
+        private bool TrySampleLegacySurface(double x, double y, out double z)
+        {
+            if (_terrainResult?.Surface != null && _terrainResult.Surface.TrySampleZ(x, y, out z)) return true;
+            z = double.NaN;
+            return false;
+        }
+
         private void Draw3DGroundSurfaceBody(SKCanvas canvas)
         {
-            var pts = _project.CadEntities
-                .SelectMany(e => e.Points)
-                .Where(p => Math.Abs(p.X) > 10000.0 && Math.Abs(p.Y) > 10000.0)
-                .ToList();
-            if (pts.Count < 3) return;
+            bool useDsm = string.Equals(_surface3DDisplayMode, "DSM", StringComparison.OrdinalIgnoreCase);
+            TerrainSurface? displayTin = useDsm ? _projectSurfaceModel.DsmTin : _projectSurfaceModel.DtmTin;
+            if (!useDsm && displayTin == null) displayTin = _terrainResult?.Surface;
+            bool hasModelBounds = _projectSurfaceModel.TryGetBounds(useDsm, out double minE, out double minN, out double maxE, out double maxN);
+            if (displayTin != null)
+            {
+                minE = displayTin.MinX; minN = displayTin.MinY;
+                maxE = displayTin.MaxX; maxN = displayTin.MaxY;
+                hasModelBounds = maxE > minE && maxN > minN;
+            }
+            if (useDsm && !hasModelBounds)
+            {
+                using var missingFont = new SKFont(SKTypeface.Default, 15f);
+                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), IsAntialias = true };
+                canvas.DrawText("DSM ещё не построена. Откройте «DSM / DTM».", 24, 82, SKTextAlign.Left, missingFont, missingPaint);
+                return;
+            }
+            if (!hasModelBounds)
+            {
+                using var missingFont = new SKFont(SKTypeface.Default, 15f);
+                using var missingPaint = new SKPaint { Color = new SKColor(255, 210, 120), IsAntialias = true };
+                canvas.DrawText("DTM не построена. Откройте «DSM / DTM» и выполните построение.", 24, 82, SKTextAlign.Left, missingFont, missingPaint);
+                return;
+            }
 
-            double minE = pts.Min(p => p.X) - 20.0, maxE = pts.Max(p => p.X) + 20.0;
-            double minN = pts.Min(p => p.Y) - 20.0, maxN = pts.Max(p => p.Y) + 20.0;
-
-            // 1. Сплошная рельефная поверхность участка по отметкам DXF.
-            //    Раньше это была сетка 28×28, и каждая клетка рисовалась отдельно со своей обводкой —
-            //    отсюда «плитка» и швы. Теперь все клетки идут одним контуром без обводки (единое полотно),
-            //    а шаг сетки считается по фактическому размеру участка (~8 м на клетку).
+            // Рисуем фактические грани TIN напрямую. Ранее поверхность пересэмплировалась
+            // в прямоугольную сетку, и каждая ячейка отбрасывалась, если хотя бы один угол
+            // лежал вне выпуклой оболочки TIN. На разреженной/непрямоугольной съёмке это
+            // могло удалить почти все ячейки и визуально оставить 3D пустым.
             double spanE = Math.Max(1.0, maxE - minE), spanN = Math.Max(1.0, maxN - minN);
             int cols = Math.Clamp((int)Math.Round(spanE / 8.0), 24, 96);
             int rows = Math.Clamp((int)Math.Round(spanN / 8.0), 24, 96);
@@ -9313,24 +11732,118 @@ namespace ExpertNormCAD
             using var gridFill = new SKPaint { Color = new SKColor(28, 35, 46, _groundAlpha3D), Style = SKPaintStyle.Fill, IsAntialias = true };
 
             using var surfacePath = new SKPath();
-            for (int ix = 0; ix < cols; ix++)
+            if (displayTin != null && displayTin.TriangleCount > 0 && _showHypsometric && _palette3D != "Satellite")
             {
-                for (int iy = 0; iy < rows; iy++)
+                DrawHypsometricTin(canvas, displayTin, _baseElevationZ, _groundAlpha3D, true);
+            }
+            else if (displayTin != null && displayTin.TriangleCount > 0)
+            {
+                var tinPoints = displayTin.Points;
+                var triangleIndices = displayTin.TriangleIndices;
+                for (int i = 0; i + 2 < triangleIndices.Count; i += 3)
                 {
-                    double e0 = minE + ix * dE, e1 = e0 + dE;
-                    double n0 = minN + iy * dN, n1 = n0 + dN;
-                    var s00 = WorldToScreen(e0, n0, SampleTerrainGridZ(e0, n0) - _baseElevationZ);
-                    var s10 = WorldToScreen(e1, n0, SampleTerrainGridZ(e1, n0) - _baseElevationZ);
-                    var s11 = WorldToScreen(e1, n1, SampleTerrainGridZ(e1, n1) - _baseElevationZ);
-                    var s01 = WorldToScreen(e0, n1, SampleTerrainGridZ(e0, n1) - _baseElevationZ);
-                    surfacePath.MoveTo(s00.SX, s00.SY);
-                    surfacePath.LineTo(s10.SX, s10.SY);
-                    surfacePath.LineTo(s11.SX, s11.SY);
-                    surfacePath.LineTo(s01.SX, s01.SY);
+                    int ia = triangleIndices[i], ib = triangleIndices[i + 1], ic = triangleIndices[i + 2];
+                    if ((uint)ia >= (uint)tinPoints.Count || (uint)ib >= (uint)tinPoints.Count || (uint)ic >= (uint)tinPoints.Count)
+                        continue;
+                    var a = tinPoints[ia]; var b = tinPoints[ib]; var c = tinPoints[ic];
+                    var sa = WorldToScreen(a.X, a.Y, a.Z - _baseElevationZ);
+                    var sb = WorldToScreen(b.X, b.Y, b.Z - _baseElevationZ);
+                    var sc = WorldToScreen(c.X, c.Y, c.Z - _baseElevationZ);
+                    surfacePath.MoveTo(sa.SX, sa.SY);
+                    surfacePath.LineTo(sb.SX, sb.SY);
+                    surfacePath.LineTo(sc.SX, sc.SY);
                     surfacePath.Close();
                 }
             }
+            else
+            {
+                for (int ix = 0; ix < cols; ix++)
+                {
+                    for (int iy = 0; iy < rows; iy++)
+                    {
+                        double e0 = minE + ix * dE, e1 = e0 + dE;
+                        double n0 = minN + iy * dN, n1 = n0 + dN;
+                        double z00, z10, z11, z01;
+                        bool v00, v10, v11, v01;
+                        if (hasModelBounds)
+                        {
+                            v00 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n0, out z00);
+                            v10 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n0, out z10);
+                            v11 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e1, n1, out z11);
+                            v01 = _projectSurfaceModel.TrySampleDisplayZ(useDsm, e0, n1, out z01);
+                        }
+                        else
+                        {
+                            v00 = TrySampleLegacySurface(e0, n0, out z00);
+                            v10 = TrySampleLegacySurface(e1, n0, out z10);
+                            v11 = TrySampleLegacySurface(e1, n1, out z11);
+                            v01 = TrySampleLegacySurface(e0, n1, out z01);
+                        }
+                        if (!(v00 && v10 && v11 && v01)) continue;
+                        var s00 = WorldToScreen(e0, n0, z00 - _baseElevationZ);
+                        var s10 = WorldToScreen(e1, n0, z10 - _baseElevationZ);
+                        var s11 = WorldToScreen(e1, n1, z11 - _baseElevationZ);
+                        var s01 = WorldToScreen(e0, n1, z01 - _baseElevationZ);
+                        surfacePath.MoveTo(s00.SX, s00.SY);
+                        surfacePath.LineTo(s10.SX, s10.SY);
+                        surfacePath.LineTo(s11.SX, s11.SY);
+                        surfacePath.LineTo(s01.SX, s01.SY);
+                        surfacePath.Close();
+                    }
+                }
+            }
             canvas.DrawPath(surfacePath, gridFill);
+
+            // 2. Спутниковая/ортофототекстура на том же рельефном mesh.
+            // Используем геопривязанные ортофото прежде спутникового тайлового кэша;
+            // mesh покрывает всю область поверхности, а не один выбранный фрагмент.
+            if (_palette3D == "Satellite")
+            {
+                var terrainTexture = GetOrBuild3DTerrainTexture(minE, minN, maxE, maxN);
+                if (terrainTexture != null)
+                {
+                    const int texCols = 128, texRows = 128;
+                    double texStepE = (maxE - minE) / texCols;
+                    double texStepN = (maxN - minN) / texRows;
+                    var vertices = new List<SKPoint>((texCols + 1) * (texRows + 1));
+                    var texCoords = new List<SKPoint>((texCols + 1) * (texRows + 1));
+                    var indices = new List<ushort>(texCols * texRows * 6);
+
+                    for (int iy = 0; iy <= texRows; iy++)
+                    {
+                        for (int ix = 0; ix <= texCols; ix++)
+                        {
+                            double x = minE + ix * texStepE;
+                            double y = maxN - iy * texStepN;
+                            double z = SampleTerrainGridZ(x, y) - _baseElevationZ;
+                            var screen = WorldToScreen(x, y, z);
+                            vertices.Add(new SKPoint(screen.SX, screen.SY));
+                            texCoords.Add(new SKPoint(
+                                (float)ix / texCols * terrainTexture.Width,
+                                (float)iy / texRows * terrainTexture.Height));
+                        }
+                    }
+
+                    for (int iy = 0; iy < texRows; iy++)
+                    {
+                        for (int ix = 0; ix < texCols; ix++)
+                        {
+                            ushort i00 = (ushort)(iy * (texCols + 1) + ix);
+                            ushort i10 = (ushort)(i00 + 1);
+                            ushort i01 = (ushort)(i00 + texCols + 1);
+                            ushort i11 = (ushort)(i01 + 1);
+                            indices.Add(i00); indices.Add(i10); indices.Add(i11);
+                            indices.Add(i00); indices.Add(i11); indices.Add(i01);
+                        }
+                    }
+
+                    using var satelliteShader = SKShader.CreateBitmap(
+                        terrainTexture, SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
+                    using var satellitePaint = new SKPaint { Shader = satelliteShader, IsAntialias = true };
+                    canvas.DrawVertices(SKVertexMode.Triangles, vertices.ToArray(),
+                        texCoords.ToArray(), null, indices.ToArray(), satellitePaint);
+                }
+            }
 
             // 2. Реальная фототекстура местности из кадров БПЛА, натянутая на 3D-склон
             if (PhotogrammetryEngine.HighResTerrainTexture != null)
@@ -9378,12 +11891,63 @@ namespace ExpertNormCAD
         }
 
 
+        private double Get3DOrbitRadius() =>
+            46.0 * Math.Clamp(AppSettingsManager.Current.OrbitNavigationScale, 0.75, 1.35);
+
+        private void OrbitGizmoOverlay_PaintSurface(object sender, SKPaintSurfaceEventArgs e)
+        {
+            var canvas = e.Surface.Canvas;
+            canvas.Clear(SKColors.Transparent);
+            if (!_project.Is3DViewMode) return;
+            float radius = Math.Min(e.Info.Width, e.Info.Height) * 0.37f;
+            Draw3DOrientationGizmo(canvas, e.Info.Width * 0.5f, e.Info.Height * 0.5f, radius);
+        }
+
+        private void OrbitGizmoOverlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!_project.Is3DViewMode) return;
+            _isDraggingOrbitOverlay = true;
+            _lastOrbitOverlayPosition = e.GetPosition(OrbitGizmoOverlay);
+            OrbitGizmoOverlay.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void OrbitGizmoOverlay_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isDraggingOrbitOverlay || e.LeftButton != MouseButtonState.Pressed) return;
+            Point current = e.GetPosition(OrbitGizmoOverlay);
+            _yaw3D += (current.X - _lastOrbitOverlayPosition.X) * 0.75;
+            _pitch3D = Math.Clamp(_pitch3D + (current.Y - _lastOrbitOverlayPosition.Y) * 0.65, -88.0, 88.0);
+            _lastOrbitOverlayPosition = current;
+            CadCanvas?.InvalidateVisual();
+            OrbitGizmoOverlay.InvalidateVisual();
+            e.Handled = true;
+        }
+
+        private void OrbitGizmoOverlay_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isDraggingOrbitOverlay) return;
+            _isDraggingOrbitOverlay = false;
+            OrbitGizmoOverlay.ReleaseMouseCapture();
+            e.Handled = true;
+        }
+
         private void Draw3DOrientationGizmo(SKCanvas canvas, float cx, float cy, float radius)
         {
+            // Внешний образ настраивается отдельно; оси всегда показывают фактическую камеру.
+            string orbitStyle = AppSettingsManager.Current.OrbitNavigationStyle ?? "TajMahal";
+            SKColor[] sphereColors = orbitStyle switch
+            {
+                "Earth" => new[] { new SKColor(34, 139, 190, 245), new SKColor(12, 72, 116, 248), new SKColor(2, 20, 42, 252) },
+                "Terrain" => new[] { new SKColor(117, 153, 111, 245), new SKColor(57, 91, 73, 248), new SKColor(18, 38, 35, 252) },
+                "Human" => new[] { new SKColor(125, 139, 166, 245), new SKColor(59, 73, 101, 248), new SKColor(17, 24, 39, 252) },
+                "Compass" => new[] { new SKColor(100, 116, 139, 245), new SKColor(38, 52, 72, 248), new SKColor(10, 17, 31, 252) },
+                _ => new[] { new SKColor(178, 153, 120, 245), new SKColor(93, 73, 62, 248), new SKColor(25, 22, 27, 252) }
+            };
             using var sphereShader = SKShader.CreateRadialGradient(
                 new SKPoint(cx - radius * 0.32f, cy - radius * 0.32f),
                 radius * 1.35f,
-                new[] { new SKColor(56, 72, 98, 240), new SKColor(15, 23, 42, 245), new SKColor(2, 6, 23, 252) },
+                sphereColors,
                 new[] { 0.0f, 0.62f, 1.0f },
                 SKShaderTileMode.Clamp);
             using var spherePaint = new SKPaint { Shader = sphereShader, Style = SKPaintStyle.Fill, IsAntialias = true };
@@ -9392,6 +11956,74 @@ namespace ExpertNormCAD
 
             canvas.DrawCircle(cx, cy, radius, spherePaint);
             canvas.DrawCircle(cx, cy, radius, rimPaint);
+
+            // Миниатюра темы рисуется под осями и не влияет на геометрию или камеру.
+            using var motifStroke = new SKPaint { Color = new SKColor(241, 245, 249, 205), StrokeWidth = 1.65f, Style = SKPaintStyle.Stroke, IsAntialias = true };
+            using var motifFill = new SKPaint { Color = new SKColor(226, 232, 240, 190), Style = SKPaintStyle.Fill, IsAntialias = true };
+            float m = radius * 0.43f;
+            switch (orbitStyle)
+            {
+                case "Earth":
+                    canvas.DrawOval(new SKRect(cx - m, cy - m * 0.42f, cx + m, cy + m * 0.42f), motifStroke);
+                    canvas.DrawOval(new SKRect(cx - m * 0.42f, cy - m, cx + m * 0.42f, cy + m), motifStroke);
+                    canvas.DrawLine(cx - m * 0.92f, cy, cx + m * 0.92f, cy, motifStroke);
+                    canvas.DrawCircle(cx - m * 0.18f, cy - m * 0.18f, m * 0.22f, motifFill);
+                    break;
+                case "Terrain":
+                    using (var ridge = new SKPath())
+                    {
+                        ridge.MoveTo(cx - m, cy + m * 0.55f); ridge.LineTo(cx - m * 0.28f, cy - m * 0.35f);
+                        ridge.LineTo(cx + m * 0.05f, cy + m * 0.05f); ridge.LineTo(cx + m * 0.48f, cy - m * 0.55f);
+                        ridge.LineTo(cx + m, cy + m * 0.55f);
+                        canvas.DrawPath(ridge, motifStroke);
+                    }
+                    canvas.DrawOval(new SKRect(cx - m * 0.85f, cy + m * 0.22f, cx + m * 0.85f, cy + m * 0.58f), motifStroke);
+                    break;
+                case "Human":
+                    canvas.DrawCircle(cx, cy - m * 0.48f, m * 0.2f, motifFill);
+                    canvas.DrawLine(cx, cy - m * 0.22f, cx, cy + m * 0.45f, motifStroke);
+                    canvas.DrawLine(cx, cy - m * 0.02f, cx - m * 0.48f, cy + m * 0.22f, motifStroke);
+                    canvas.DrawLine(cx, cy - m * 0.02f, cx + m * 0.48f, cy + m * 0.22f, motifStroke);
+                    canvas.DrawLine(cx, cy + m * 0.42f, cx - m * 0.32f, cy + m * 0.82f, motifStroke);
+                    canvas.DrawLine(cx, cy + m * 0.42f, cx + m * 0.32f, cy + m * 0.82f, motifStroke);
+                    break;
+                case "Compass":
+                    canvas.DrawLine(cx, cy - m, cx, cy + m, motifStroke);
+                    canvas.DrawLine(cx - m, cy, cx + m, cy, motifStroke);
+                    canvas.DrawLine(cx - m * 0.7f, cy - m * 0.7f, cx + m * 0.7f, cy + m * 0.7f, motifStroke);
+                    canvas.DrawLine(cx + m * 0.7f, cy - m * 0.7f, cx - m * 0.7f, cy + m * 0.7f, motifStroke);
+                    break;
+                default: // Более узнаваемый силуэт Тадж-Махала: центральный купол, портал и четыре минарета.
+                    canvas.DrawRect(new SKRect(cx - m * 0.66f, cy + m * 0.12f, cx + m * 0.66f, cy + m * 0.58f), motifFill);
+                    canvas.DrawRect(new SKRect(cx - m * 0.78f, cy + m * 0.48f, cx + m * 0.78f, cy + m * 0.64f), motifFill);
+                    using (var mainDome = new SKPath())
+                    {
+                        mainDome.MoveTo(cx - m * 0.40f, cy + m * 0.16f);
+                        mainDome.CubicTo(cx - m * 0.42f, cy - m * 0.10f, cx - m * 0.17f, cy - m * 0.43f, cx, cy - m * 0.47f);
+                        mainDome.CubicTo(cx + m * 0.17f, cy - m * 0.43f, cx + m * 0.42f, cy - m * 0.10f, cx + m * 0.40f, cy + m * 0.16f);
+                        mainDome.Close();
+                        canvas.DrawPath(mainDome, motifFill);
+                        canvas.DrawPath(mainDome, motifStroke);
+                    }
+                    canvas.DrawLine(cx, cy - m * 0.47f, cx, cy - m * 0.68f, motifStroke);
+                    canvas.DrawCircle(cx, cy - m * 0.70f, m * 0.035f, motifFill);
+                    // Четыре тонких минарета с небольшими куполами.
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        foreach (float offset in new[] { 0.70f, 0.91f })
+                        {
+                            float tx = cx + side * m * offset;
+                            canvas.DrawRect(new SKRect(tx - m * 0.045f, cy - m * 0.02f, tx + m * 0.045f, cy + m * 0.62f), motifFill);
+                            canvas.DrawCircle(tx, cy - m * 0.06f, m * 0.075f, motifFill);
+                            canvas.DrawLine(tx, cy - m * 0.12f, tx, cy - m * 0.22f, motifStroke);
+                        }
+                    }
+                    // Малые купола по сторонам центрального купола.
+                    canvas.DrawCircle(cx - m * 0.48f, cy + m * 0.02f, m * 0.15f, motifFill);
+                    canvas.DrawCircle(cx + m * 0.48f, cy + m * 0.02f, m * 0.15f, motifFill);
+                    canvas.DrawLine(cx - m * 0.98f, cy + m * 0.64f, cx + m * 0.98f, cy + m * 0.64f, motifStroke);
+                    break;
+            }
 
             double yaw = _yaw3D * Math.PI / 180.0;
             double pitch = _pitch3D * Math.PI / 180.0;
@@ -9432,6 +12064,9 @@ namespace ExpertNormCAD
             canvas.DrawText("В", pE.X + 4, pE.Y + 3, SKTextAlign.Left, font, txt);
             canvas.DrawText("С", pN.X + 4, pN.Y + 3, SKTextAlign.Left, font, txt);
             canvas.DrawText("Z", pZ.X + 4, pZ.Y + 3, SKTextAlign.Left, font, txt);
+            using var orbitLabelFont = new SKFont(SKTypeface.Default, 9.5f);
+            using var orbitLabelPaint = new SKPaint { Color = new SKColor(226, 232, 240, 235), IsAntialias = true };
+            canvas.DrawText("ORBIT · drag", cx, cy + radius + 13f, SKTextAlign.Center, orbitLabelFont, orbitLabelPaint);
         }
 
         private void DrawSatelliteLayer(SKCanvas canvas, int width, int height)
@@ -9441,7 +12076,7 @@ namespace ExpertNormCAD
             var centerWgs = GeoAndRasterEngine.Msk25ToWgs84((worldLeft + worldRight) * 0.5, (worldTop + worldBottom) * 0.5);
             if (double.IsNaN(centerWgs.Lat) || centerWgs.Lat < -85 || centerWgs.Lat > 85) return;
             double metersPerPixel = 1.0 / Math.Max(0.0001, _zoom);
-            int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 21);
+            int zoom = Math.Clamp((int)Math.Round(Math.Log2(156543.03392 * Math.Cos(centerWgs.Lat * Math.PI / 180.0) / metersPerPixel)), 10, 23);
             var topLeftWgs = GeoAndRasterEngine.Msk25ToWgs84(worldLeft, worldTop);
             var botRightWgs = GeoAndRasterEngine.Msk25ToWgs84(worldRight, worldBottom);
             var tMin = GeoAndRasterEngine.LatLonToTile(topLeftWgs.Lat, topLeftWgs.Lon, zoom);
@@ -9474,23 +12109,27 @@ namespace ExpertNormCAD
                         (float)(Math.Max(s1.SX, s2.SX) + seamOverlapPx),
                         (float)(Math.Max(s1.SY, s2.SY) + seamOverlapPx));
 
-                    // Подстилаем фрагмент родительского тайла. Если детальный тайл
-                    // ещё загружается или содержит прозрачные края, чёрный фон не появится.
-                    if (zoom > 10)
+                    // Ищем ближайший доступный родительский тайл на любом меньшем
+                    // уровне: Z22/Z23 и отдельные пропуски Z21 не оставляют чёрных полос.
+                    for (int fallbackZoom = zoom - 1; fallbackZoom >= 10; fallbackZoom--)
                     {
-                        var parent = GeoAndRasterEngine.GetSatelliteTile(zoom - 1, tx / 2, ty / 2,
+                        int delta = zoom - fallbackZoom;
+                        int divisor = 1 << delta;
+                        var parent = GeoAndRasterEngine.GetSatelliteTile(fallbackZoom, tx / divisor, ty / divisor,
                             () => Dispatcher.BeginInvoke(() => CadCanvas.InvalidateVisual()));
-                        if (parent != null)
-                        {
-                            int halfW = Math.Max(1, parent.Width / 2);
-                            int halfH = Math.Max(1, parent.Height / 2);
-                            int sx = (tx & 1) * halfW;
-                            int sy = (ty & 1) * halfH;
-                            var src = new SKRect(sx, sy,
-                                Math.Min(parent.Width, sx + halfW),
-                                Math.Min(parent.Height, sy + halfH));
-                            canvas.DrawBitmap(parent, src, tileRect);
-                        }
+                        if (parent == null) continue;
+
+                        int sx = Math.Clamp((int)Math.Floor((tx % divisor) * (double)parent.Width / divisor), 0, parent.Width - 1);
+                        int sy = Math.Clamp((int)Math.Floor((ty % divisor) * (double)parent.Height / divisor), 0, parent.Height - 1);
+                        int cropW = Math.Max(1, (int)Math.Ceiling(parent.Width / (double)divisor));
+                        int cropH = Math.Max(1, (int)Math.Ceiling(parent.Height / (double)divisor));
+                        var src = new SKRect(sx, sy,
+                            Math.Min(parent.Width, sx + cropW),
+                            Math.Min(parent.Height, sy + cropH));
+                        if (src.Width <= 0 || src.Height <= 0) continue;
+
+                        canvas.DrawBitmap(parent, src, tileRect);
+                        break;
                     }
 
                     // Детальный тайл закрывает родительский там, где он загружен.
@@ -9567,12 +12206,7 @@ namespace ExpertNormCAD
                 return;
             }
 
-            if (_project.Is3DViewMode && e.LeftButton == MouseButtonState.Pressed && Hypot2D(pos.X - (CadCanvas.ActualWidth * sx - 75.0), pos.Y - 115.0) <= 64.0)
-            {
-                _isDraggingGizmo = true;
-                CadCanvas.CaptureMouse();
-                return;
-            }
+            // ORBIT теперь обрабатывается отдельным верхним WPF-слоем OrbitGizmoOverlay.
 
             if (!_project.Is3DViewMode && e.LeftButton == MouseButtonState.Pressed && _toolMode == CanvasToolMode.EditNodes && _selectedEntity != null)
             {
@@ -9667,6 +12301,7 @@ namespace ExpertNormCAD
                 _pitch3D = Math.Clamp(_pitch3D + (pos.Y - _lastMousePos.Y) * 0.45, -88.0, 88.0);
                 _lastMousePos = pos;
                 CadCanvas.InvalidateVisual();
+                OrbitGizmoOverlay?.InvalidateVisual();
             }
             else if (_isPanning)
             {
@@ -9719,6 +12354,7 @@ namespace ExpertNormCAD
 
                 foreach (var p in GroundMediaEngine.Panoramas)
                 {
+                    if (!p.HasCoordinates) continue;
                     double mz = _project.Is3DViewMode ? (SampleTerrainGridZ(p.MskE, p.MskN) - _baseElevationZ + 1.5) : 0;
                     var sp = WorldToScreen(p.MskE, p.MskN, mz);
                     double d = Math.Sqrt(Math.Pow(pos.X - sp.SX, 2) + Math.Pow(pos.Y - sp.SY, 2));
@@ -9782,6 +12418,7 @@ namespace ExpertNormCAD
             if (_isDrawingLasso3D && e.ChangedButton == MouseButton.Left)
             {
                 _isDrawingLasso3D = false;
+                BtnDrawFragment3D.Content = "🖍 Фото-3D: участок";
                 int inCount = PhotogrammetryEngine.GetMediaInFragmentOrAll(_project).Length;
 
                 TxtStatus.Text = $"Контур-карандаш 3D-фрагмента замкнут ({PhotogrammetryEngine.FragmentLassoPolygon.Count} точек, попало снимков: {inCount}). Нажмите «📷 Фото-3D».";
@@ -9796,27 +12433,77 @@ namespace ExpertNormCAD
             {
                 if (_toolMode == CanvasToolMode.DrawPolyline && _draftPoints.Count >= 2)
                 {
-                    PushUndo("Полилиния");
-                    var newEnt = new CadPolylineEntity { LayerName = "ПР_Новая_линия", NetworkType = "Проектируемый объект / Трасса", WorkStatus = EngineeringWorkStatus.Projected, IsEngineeringNetwork = true, IsUserEdited = true };
-                    foreach (var p in _draftPoints)
+                    bool stage3Manual = _isStage3ManualDrawMode;
+                    var finalDraftPoints = _draftPoints.ToList();
+                    int clickedPointCount = finalDraftPoints.Count;
+                    bool manualContourClosed = false;
+                    if (stage3Manual && finalDraftPoints.Count >= 3)
+                    {
+                        var first = finalDraftPoints[0];
+                        var last = finalDraftPoints[^1];
+                        if (Hypot2D(last.X - first.X, last.Y - first.Y) > 0.05)
+                            finalDraftPoints.Add(first);
+                        manualContourClosed = true;
+                    }
+
+                    PushUndo(stage3Manual ? "Ручной 2D-контур этапа 3" : "Полилиния");
+                    var newEnt = stage3Manual
+                        ? new CadPolylineEntity
+                        {
+                            LayerName = "VISION_UNDERLAY_GUIDE_STAGE3",
+                            NetworkType = "Ручной 2D-контур — требует проверки",
+                            Material = "RASTER_STAGE3_MANUAL_CONTOUR",
+                            BlockName = "VISION_GUIDE_STAGE3_MANUAL_TEMP",
+                            FieldSemantics = "RASTER|STAGE=3|MANUAL_DRAW|STAGE3=MANUAL_REVIEW",
+                            WorkStatus = EngineeringWorkStatus.Existing,
+                            IsEngineeringNetwork = false,
+                            IsUserEdited = true,
+                            IsVisible = true
+                        }
+                        : new CadPolylineEntity
+                        {
+                            LayerName = "ПР_Новая_линия",
+                            NetworkType = "Проектируемый объект / Трасса",
+                            WorkStatus = EngineeringWorkStatus.Projected,
+                            IsEngineeringNetwork = true,
+                            IsUserEdited = true
+                        };
+                    foreach (var p in finalDraftPoints)
                     {
                         newEnt.Points.Add(p);
-                        newEnt.PointZ.Add(SampleTerrainGridZ(p.X, p.Y));
+                        newEnt.PointZ.Add(stage3Manual ? 0.0 : SampleTerrainGridZ(p.X, p.Y));
                     }
-                    int draftCount = _draftPoints.Count;
+                    int draftCount = finalDraftPoints.Count;
                     double draftLen = 0;
-                    for (int i = 1; i < _draftPoints.Count; i++)
-                        draftLen += Math.Sqrt(Math.Pow(_draftPoints[i].X - _draftPoints[i - 1].X, 2) +
-                                              Math.Pow(_draftPoints[i].Y - _draftPoints[i - 1].Y, 2));
+                    for (int i = 1; i < finalDraftPoints.Count; i++)
+                        draftLen += Math.Sqrt(Math.Pow(finalDraftPoints[i].X - finalDraftPoints[i - 1].X, 2) +
+                                              Math.Pow(finalDraftPoints[i].Y - finalDraftPoints[i - 1].Y, 2));
                     _project.CadEntities.Add(newEnt); _project.RebuildLayerStatesFromEntities(); FilterLayersList();
-                    _selectedEntity = newEnt; ShowEntityBanner(newEnt); _draftPoints.Clear(); _toolMode = CanvasToolMode.None; CadCanvas.InvalidateVisual();
-                    TxtStatus.Text = $"Линия создана: {draftLen:N0} м, точек {draftCount}, слой ПР_Новая_линия.";
-                    SetNextStep("нажмите «🛤 Мастер трассы» или выберите «🛣 Трасса → Мастер трассы».");
-                    if (draftLen >= 20 &&
-                        MessageBox.Show($"Линия создана: длина {draftLen:N0} м, точек {draftCount}.\n\n" +
-                                        "Спроектировать дорогу по этой линии сейчас?",
-                            "Ось трассы", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
-                        BtnRouteMaster_Click(this, new RoutedEventArgs());
+                    _selectionSet.Clear();
+                    _selectedEntity = newEnt; ShowEntityBanner(newEnt); _draftPoints.Clear(); _toolMode = CanvasToolMode.None;
+                    _isStage3ManualDrawMode = false;
+                    if (BtnDrawStage3Contour != null) BtnDrawStage3Contour.Content = "✏ Дорисовать 2D";
+                    CadCanvas.InvalidateVisual();
+                    if (stage3Manual)
+                    {
+                        string closureNote = manualContourClosed
+                            ? "Контур автоматически замкнут."
+                            : "Создан открытый 2D-фрагмент.";
+                        TxtStatus.Text = $"Ручной 2D-контур создан: {draftLen:N1} м, отмечено вершин {clickedPointCount}. {closureNote} Он сохранён отдельно и ожидает подтверждения.";
+                        UiSpotlightHighlighter.Highlight(BtnConfirmStage2,
+                            "Контур завершён и выбран. Проверьте его геометрию, затем подтвердите 2D-контур.",
+                            TxtStatus);
+                    }
+                    else
+                    {
+                        TxtStatus.Text = $"Линия создана: {draftLen:N0} м, точек {draftCount}, слой ПР_Новая_линия.";
+                        SetNextStep("нажмите «🛤 Мастер трассы» или выберите «🛣 Трасса → Мастер трассы».");
+                        if (draftLen >= 20 &&
+                            MessageBox.Show($"Линия создана: длина {draftLen:N0} м, точек {draftCount}.\n\n" +
+                                            "Спроектировать дорогу по этой линии сейчас?",
+                                "Ось трассы", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                            BtnRouteMaster_Click(this, new RoutedEventArgs());
+                    }
                     return;
                 }
                 if (_toolMode == CanvasToolMode.SetBoundaryPolygon && _draftPoints.Count >= 3)
@@ -9844,7 +12531,14 @@ namespace ExpertNormCAD
                 if (!_project.Is3DViewMode && _toolMode == CanvasToolMode.TrimEntity)
                 {
                     SelectEntityAtScreenPoint((float)pos.X, (float)pos.Y);
-                    if (_selectedEntity != null && _selectedEntity.Points.Count > 2) { _selectedEntity.Points.RemoveAt(_selectedEntity.Points.Count - 1); ShowEntityBanner(_selectedEntity); CadCanvas.InvalidateVisual(); }
+                    if (_selectedEntity != null && _selectedEntity.Points.Count > 2)
+                    {
+                        PushUndo("Обрезка крайнего сегмента");
+                        _selectedEntity.Points.RemoveAt(_selectedEntity.Points.Count - 1);
+                        _selectedEntity.IsUserEdited = true;
+                        ShowEntityBanner(_selectedEntity);
+                        CadCanvas.InvalidateVisual();
+                    }
                     _toolMode = CanvasToolMode.None; return;
                 }
                 if (_calibrateStep == 1) { _calibPoint1 = (wx, wy); _calibrateStep = 2; BtnCalibrateSatellite.Content = "2) Клик на DWG..."; return; }
@@ -9856,15 +12550,18 @@ namespace ExpertNormCAD
 
                     GeoAndRasterEngine.MskParams.UserShiftE += deltaE;
                     GeoAndRasterEngine.MskParams.UserShiftN += deltaN;
-                    GeoAndRasterEngine.SaveMskParams(GeoAndRasterEngine.MskParams);
+                    _project.SatelliteCalibrationShiftE = GeoAndRasterEngine.MskParams.UserShiftE;
+                    _project.SatelliteCalibrationShiftN = GeoAndRasterEngine.MskParams.UserShiftN;
 
                     _calibrateStep = 0;
                     BtnCalibrateSatellite.Content = "Привязать";
-                    _terrainTextureCache.Clear();
+                    Invalidate3DTerrainTexture();
                     CadCanvas.InvalidateVisual();
 
-                    TxtStatus.Text = $"Привязка сохранена: ΔE={GeoAndRasterEngine.MskParams.UserShiftE:F2} м, " +
-                                     $"ΔN={GeoAndRasterEngine.MskParams.UserShiftN:F2} м — спутник и съёмка смещены вместе.";
+                    PersistActiveProjectAfterSatelliteCalibration();
+                    if (string.IsNullOrWhiteSpace(_currentProjectFilePath))
+                        TxtStatus.Text = $"Привязка применена: ΔE={GeoAndRasterEngine.MskParams.UserShiftE:F2} м, " +
+                                         $"ΔN={GeoAndRasterEngine.MskParams.UserShiftN:F2} м. Для сохранения после перезапуска сначала сохраните проект.";
                     return;
                 }
                 if (_project.CadEntities.Count > 0) SelectEntityAtScreenPoint((float)pos.X, (float)pos.Y);
@@ -9878,6 +12575,11 @@ namespace ExpertNormCAD
 
 
         private void ChkShowTextLabels_Changed(object sender, RoutedEventArgs e) => CadCanvas?.InvalidateVisual();
+        private void ChkShowGroundMedia_Changed(object sender, RoutedEventArgs e)
+        {
+            GroundMediaEngine.ShowVideoGpsTracks = ChkShowGroundMedia?.IsChecked == true;
+            CadCanvas?.InvalidateVisual();
+        }
 
         /// <summary>Отметки и пикетаж вдоль построенной оси дороги.</summary>
         private void DrawRoadAxisLabels(SKCanvas canvas)
@@ -10053,6 +12755,8 @@ namespace ExpertNormCAD
             {
                 var label = _project.TextLabels[i];
                 if (!label.IsVisible) continue;
+                bool isTabletLabel = label.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase);
+                if (isTabletLabel && ChkShowAdminTablets?.IsChecked != true) continue;
                 if (string.IsNullOrWhiteSpace(label.Text)) continue;
                 string labelText = label.Text.Trim();
                 // Поля AutoCAD (%NUMBER%, ELEVATION%%, Габарит1%%) — это не отметки, а нераскрытые шаблоны
@@ -10062,7 +12766,8 @@ namespace ExpertNormCAD
                     continue;
                 if (!string.IsNullOrEmpty(label.LayerName) && hiddenLayers.Contains(label.LayerName)) continue;
 
-                var s = WorldToScreen(label.X, label.Y, 0);
+                var displayLabelPoint = GetDisplayCoordinates(label.LayerName, label.X, label.Y);
+                var s = WorldToScreen(displayLabelPoint.X, displayLabelPoint.Y, 0);
                 if (s.SX < clip.Left - 40 || s.SX > clip.Right + 40 || s.SY < clip.Top - 20 || s.SY > clip.Bottom + 20) continue;
 
                 // не рисуем надписи «друг на друге»
@@ -10157,10 +12862,22 @@ namespace ExpertNormCAD
             foreach (var ent in entities)
             {
                 double depth = GetEntityDepthMeters(ent);
+                if (ent.Points.Count == 1)
+                {
+                    var display = GetDisplayCoordinates(ent.LayerName, ent.Points[0].X, ent.Points[0].Y);
+                    var pointScreen = WorldToScreen(display.X, display.Y, GetVertexGroundZ(ent, 0) - depth);
+                    double pointDistance = Hypot2D(sx - pointScreen.SX, sy - pointScreen.SY);
+                    if (pointDistance < bestDist) { bestDist = pointDistance; best = ent; }
+                    continue;
+                }
                 for (int i = 0; i < ent.Points.Count - 1; i++)
                 {
-                    var p1 = WorldToScreen(ent.Points[i].X, ent.Points[i].Y, GetVertexGroundZ(ent, i) - depth);
-                    var p2 = WorldToScreen(ent.Points[i + 1].X, ent.Points[i + 1].Y, GetVertexGroundZ(ent, i + 1) - depth);
+                    var raw1 = ent.Points[i];
+                    var raw2 = ent.Points[i + 1];
+                    var display1 = GetDisplayCoordinates(ent.LayerName, raw1.X, raw1.Y);
+                    var display2 = GetDisplayCoordinates(ent.LayerName, raw2.X, raw2.Y);
+                    var p1 = WorldToScreen(display1.X, display1.Y, GetVertexGroundZ(ent, i) - depth);
+                    var p2 = WorldToScreen(display2.X, display2.Y, GetVertexGroundZ(ent, i + 1) - depth);
                     double d = DistancePointToSegment(sx, sy, p1.SX, p1.SY, p2.SX, p2.SY);
                     if (d < bestDist) { bestDist = d; best = ent; }
                 }

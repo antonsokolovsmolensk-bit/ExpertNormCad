@@ -25,7 +25,7 @@ namespace ExpertNormCAD.Engines
         public static string CreatePackage(
             string reportPath,
             string outputDirectory,
-            string? projectSnapshotJson,
+            string? projectSnapshotPath,
             IEnumerable<string>? attachments,
             IDictionary<string, string> projectSummary)
         {
@@ -47,11 +47,15 @@ namespace ExpertNormCAD.Engines
                 processArchitecture = Environment.Is64BitProcess ? "x64" : "x86",
                 framework = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
                 projectSummary,
-                includesProjectSnapshot = !string.IsNullOrWhiteSpace(projectSnapshotJson),
+                includesProjectSnapshot = !string.IsNullOrWhiteSpace(projectSnapshotPath) && File.Exists(projectSnapshotPath),
                 attachmentCount = attachments?.Count(File.Exists) ?? 0
             };
             File.WriteAllText(Path.Combine(work, "manifest.json"),
                 JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+
+            // Include the last user-triggered equipment scan/import state without probing devices.
+            File.WriteAllText(Path.Combine(work, "equipment-integration.json"),
+                PrinCeDeviceImportEngine.CreateDiagnosticsSnapshotJson(), new UTF8Encoding(false));
 
             // Only list runtime files. Do not copy binaries, settings, credentials or user documents.
             var runtimeFiles = Directory.EnumerateFiles(AppDomain.CurrentDomain.BaseDirectory, "*", SearchOption.TopDirectoryOnly)
@@ -62,8 +66,8 @@ namespace ExpertNormCAD.Engines
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase);
             File.WriteAllLines(Path.Combine(work, "runtime-structure.txt"), runtimeFiles, new UTF8Encoding(false));
 
-            if (!string.IsNullOrWhiteSpace(projectSnapshotJson))
-                File.WriteAllText(Path.Combine(work, "project-snapshot.json"), projectSnapshotJson, new UTF8Encoding(false));
+            if (!string.IsNullOrWhiteSpace(projectSnapshotPath) && File.Exists(projectSnapshotPath))
+                File.Copy(projectSnapshotPath, Path.Combine(work, "project-snapshot.json"), false);
 
             string attachmentsDir = Path.Combine(work, "user-exports");
             foreach (string file in (attachments ?? Array.Empty<string>()).Where(File.Exists))
@@ -97,14 +101,18 @@ namespace ExpertNormCAD.Engines
             if (!File.Exists(zipPath)) throw new FileNotFoundException("Архив диагностики не найден.", zipPath);
             if (string.IsNullOrWhiteSpace(token)) throw new ArgumentException("Не указан GitHub token.", nameof(token));
 
+            const int partSize = 8 * 1024 * 1024;
+            const long maximumArchiveSize = 500L * 1024 * 1024;
             var info = new FileInfo(zipPath);
-            if (info.Length > 90 * 1024 * 1024)
-                throw new InvalidOperationException("Архив превышает безопасный лимит 90 МБ. Уберите крупные вложения и повторите.");
+            if (info.Length <= 0)
+                throw new InvalidOperationException("Диагностический архив пуст.");
+            if (info.Length > maximumArchiveSize)
+                throw new InvalidOperationException("Архив превышает безопасный общий лимит 500 МБ. Уберите крупные вложения и повторите.");
 
             string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
             string uploadId = stamp + "_" + Guid.NewGuid().ToString("N");
             string folder = "uploads/" + uploadId;
-            using var client = new HttpClient { BaseAddress = ApiRoot, Timeout = TimeSpan.FromMinutes(3) };
+            using var client = new HttpClient { BaseAddress = ApiRoot, Timeout = TimeSpan.FromMinutes(5) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("ExpertNormCAD-Diagnostics/1.0");
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -126,32 +134,57 @@ namespace ExpertNormCAD.Engines
                 if (!response.IsSuccessStatusCode)
                 {
                     string detail = responseText.Length > 1000 ? responseText[..1000] : responseText;
-                    throw new InvalidOperationException($"GitHub не принял файл {relativePath}: {(int)response.StatusCode} ({response.ReasonPhrase}). Проверьте Contents: Read and write.\n{detail}");
+                    throw new InvalidOperationException($"GitHub не принял файл {relativePath}: {(int)response.StatusCode} ({response.ReasonPhrase}). Проверьте Contents: Read and write.\\n{detail}");
                 }
             }
 
-            // Upload the complete archive for convenient download, then mirror text files as ordinary
-            // repository files so the diagnostic contents can be opened and read directly in GitHub.
-            await PutFileAsync("diagnostics.zip", await File.ReadAllBytesAsync(zipPath, cancellationToken),
-                $"Diagnostics archive {stamp}");
-
-            string[] readableExtensions = { ".md", ".json", ".txt", ".csv", ".dxf", ".xml", ".log" };
-            using (var archive = ZipFile.OpenRead(zipPath))
+            // Upload sequential 8 MiB binary chunks. Each Base64 request is about 10.7 MiB.
+            var parts = new List<object>();
+            using var inputStream = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                partSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using var overallHash = System.Security.Cryptography.IncrementalHash.CreateHash(
+                System.Security.Cryptography.HashAlgorithmName.SHA256);
+            byte[] buffer = new byte[partSize];
+            int partNumber = 0;
+            long totalBytes = 0;
+            while (true)
             {
-                foreach (var entry in archive.Entries.Where(e => !string.IsNullOrEmpty(e.Name)))
+                cancellationToken.ThrowIfCancellationRequested();
+                int count = 0;
+                while (count < buffer.Length)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string extension = Path.GetExtension(entry.Name);
-                    if (!readableExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) || entry.Length > 20 * 1024 * 1024)
-                        continue;
-
-                    using var input = entry.Open();
-                    using var memory = new MemoryStream();
-                    await input.CopyToAsync(memory, cancellationToken);
-                    await PutFileAsync(entry.FullName.Replace('\\', '/'), memory.ToArray(),
-                        $"Diagnostics text file {stamp}: {entry.Name}");
+                    int read = await inputStream.ReadAsync(buffer.AsMemory(count, buffer.Length - count), cancellationToken);
+                    if (read == 0) break;
+                    count += read;
                 }
+                if (count == 0) break;
+
+                partNumber++;
+                totalBytes += count;
+                overallHash.AppendData(buffer, 0, count);
+                byte[] part = buffer.AsSpan(0, count).ToArray();
+                string partName = $"diagnostics.part{partNumber:D4}.bin";
+                string partHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(part));
+                await PutFileAsync(partName, part, $"Diagnostics upload {uploadId}: part {partNumber}");
+                parts.Add(new { file = partName, sizeBytes = count, sha256 = partHash });
             }
+
+            var manifest = new
+            {
+                format = "ExpertNormCAD.Diagnostics.Multipart",
+                formatVersion = 1,
+                originalFile = Path.GetFileName(zipPath),
+                totalSizeBytes = totalBytes,
+                partSizeBytes = partSize,
+                partCount = partNumber,
+                sha256 = Convert.ToHexString(overallHash.GetHashAndReset()),
+                assembly = "Concatenate diagnostics.partNNNN.bin files in ascending numeric order to recreate the original ZIP.",
+                parts
+            };
+            byte[] manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest,
+                new JsonSerializerOptions { WriteIndented = true });
+            await PutFileAsync("manifest.json", manifestBytes,
+                $"Diagnostics upload {uploadId}: manifest");
 
             return $"https://github.com/{Repository}/tree/main/{folder}";
         }

@@ -18,6 +18,12 @@ namespace ExpertNormCAD.Engines
     {
         public sealed class QuarterBuildReport
         {
+            public int RasterContoursApplied;
+            public int ParallelEdgesRestored;
+            public int StormOutletsLinked;
+            public int CurbJunctionsSnapped;
+            public int CoveragesStretched;
+            public int StairsAttached;
             public int SatelliteRoadsDetected;
             public int SatelliteVegetationDetected;
             public int BuildingsRegularized;
@@ -33,9 +39,14 @@ namespace ExpertNormCAD.Engines
                     : string.Empty;
 
                 return $"Сборка квартала по правилам ГОСТ и космоснимку завершена:\n" +
+                       $"• Принятых растровых контуров, перенесённых на OTXF/рабочие слои: {RasterContoursApplied}\n" +
+                       $"• Восстановлено параллельных граней ливнёвки/стенок: {ParallelEdgesRestored}\n" +
+                       $"• Связано дождеприёмников с колодцами: {StormOutletsLinked}\n" +
+                       $"• Согласовано примыканий бордюров: {CurbJunctionsSnapped}\n" +
+                       $"• Подтянуто покрытий к границам: {CoveragesStretched}; лестниц: {StairsAttached}\n" +
                        $"• Распознано дорожных полотен (Космос + пикеты): {SatelliteRoadsDetected}\n" +
                        $"• Выделено контуров растительности/газонов по космосу: {SatelliteVegetationDetected}\n" +
-                       $"• Выровнено контуров зданий (90°, замкнуто): {BuildingsRegularized}\n" +
+                       $"• Замкнуто контуров зданий: {BuildingsRegularized}\n" +
                        $"• Привязано концов сетей к люкам/колодцам: {NetworksSnappedToWells}\n" +
                        $"• Обрезано линий рельефа по домам и дорогам: {ReliefSegmentsClipped}\n" +
                        $"• Исправлено микро-изломов и дублей вершин: {DuplicatesAndSelfIntersectionsFixed}" +
@@ -47,6 +58,11 @@ namespace ExpertNormCAD.Engines
         {
             var rep = new QuarterBuildReport();
             if (project == null) return rep;
+
+            // Включаем в городскую сборку только те пиксельные контуры, которые пользователь
+            // явно принял на предыдущих этапах. Сырые/временные маски не попадают в чертёж.
+            rep.RasterContoursApplied = UnderlayVisionGuideEngine.ApplyRasterContoursToSurveyPoints(
+                project, CameralVisionEngine.SurveyPoints);
 
             // Шаг 1. Автоматическая векторизация крыш/газонов с космоснимка ОТКЛЮЧЕНА:
             // она давала ложные гигантские контуры поверх крыш. Дороги и зелень оцифровываются вручную/по пикетам.
@@ -78,14 +94,19 @@ namespace ExpertNormCAD.Engines
             // Шаг 4. Коридорная геометрия — ТОЛЬКО узкие сооружения:
             //   лоток ливнёвки ЛИВН (ширина <= 0.45 м), подпорная стенка ПОД_СТ (толщина <= 1.2 м)
             //   и одиночные дождеприёмники (выпуск к колодцу). Бордюры БР не трогаются — лишних углов не будет.
-            ApplyCorridorAndObstacleRules(project);
+            var corridorResult = ApplyCorridorAndObstacleRules(project);
+            rep.ParallelEdgesRestored = corridorResult.ParallelEdgesRestored;
+            rep.StormOutletsLinked = corridorResult.StormOutletsLinked;
+            rep.CurbJunctionsSnapped = corridorResult.CurbJunctionsSnapped;
 
             // Шаг 5. Единое асфальтовое покрытие + проверка «зимнего пересорта» (дор.грун среди асф)
             var mixupWarnings = BuildUnifiedAsphaltAndCheckWinterMixups(project);
             rep.FieldCodeWarnings.AddRange(mixupWarnings);
 
             // Шаг 6. Примыкания: крыльца/лестницы — перпендикулярами к стене дома
-            SnapCoveragesAndStairsToBoundaries(project);
+            var attachmentResult = SnapCoveragesAndStairsToBoundaries(project);
+            rep.CoveragesStretched = attachmentResult.CoveragesStretched;
+            rep.StairsAttached = attachmentResult.StairsAttached;
 
             // Шаг 7. Правило ГОСТ: рельеф и горизонтали обрываются на контурах домов и дорожных покрытий
             rep.ReliefSegmentsClipped = CameralVisionEngine.ClipReliefLinesByBuildingsAndRoads(project);
@@ -94,8 +115,7 @@ namespace ExpertNormCAD.Engines
             // к подпорным стенкам (<= 1.8 м), бордюрам (<= 2.5 м) или нижним отметкам
             SnapAllNearbyNodesAndSlopes(project);
 
-            // Шаг 9. Гарантируем, что у каждого объекта в каждой вершине прописана реальная высота Z
-            // (с пикета или интерполяцией по рельефу)
+            // Шаг 9. Заполняем Z только при наличии локальной полевой опоры; неизвестные высоты остаются NaN.
             EnsureAllEntitiesHaveElevationZ(project);
 
             project.RebuildLayerStatesFromEntities();
@@ -451,7 +471,7 @@ namespace ExpertNormCAD.Engines
                             IsUserEdited = true
                         };
                         pipe.Points.Add((inl.X, inl.Y)); pipe.PointZ.Add(inl.Z);
-                        pipe.Points.Add(targetWell.Value); pipe.PointZ.Add(InterpolateZFromSurvey(targetWell.Value.X, targetWell.Value.Y, inl.Z));
+                        pipe.Points.Add(targetWell.Value); pipe.PointZ.Add(InterpolateZFromSurvey(targetWell.Value.X, targetWell.Value.Y));
 
                         project.CadEntities.Add(pipe);
                         linkedInlets++;
@@ -702,7 +722,7 @@ namespace ExpertNormCAD.Engines
                     {
                         double zA = Math.Abs(pA.Z) > 0.5 ? pA.Z : InterpolateZFromSurvey(pA.X, pA.Y);
                         double zB = Math.Abs(pB.Z) > 0.5 ? pB.Z : InterpolateZFromSurvey(pB.X, pB.Y);
-                        double zW = InterpolateZFromSurvey(projA.Value.X, projA.Value.Y, zA + 0.45);
+                        double zW = InterpolateZFromSurvey(projA.Value.X, projA.Value.Y);
 
                         var stairPoly = new CadPolylineEntity
                         {
@@ -750,7 +770,7 @@ namespace ExpertNormCAD.Engines
             return (stretched, stairsAttached);
         }
 
-        /// <summary>Гарантирует, что у каждой вершины каждого объекта есть реальная высота Z.</summary>
+        /// <summary>Дополняет отсутствующие Z только по локальным полевым данным; неизвестные отметки не подменяются нулём.</summary>
         /// <summary>
         /// 1) Стягивает любые примыкания и близкие концы/узлы в радиусе &lt;= 0.30 м в одну общую точку;
         /// 2) Дотягивает концы откосов до подпорной стенки (&lt;= 1.8 м) или нижнего бордюра/точки (&lt;= 2.5 м).
@@ -825,10 +845,10 @@ namespace ExpertNormCAD.Engines
                 .ToList();
 
             var lowerSurveyPts = CameralVisionEngine.SurveyPoints
-                .Where(p => Math.Abs(p.Z) > 0.5)
+                .Where(p => double.IsFinite(p.Z) && Math.Abs(p.Z) < 1000.0)
                 .ToList();
 
-            foreach (var slope in autoEntities.Where(e => e.Material is "31200010" or "ПОДОШ"))
+            foreach (var slope in autoEntities.Where(e => SmartGeometryEngine.NormalizeCode(e.Material) == "SLOPE"))
             {
                 int[] ends = { 0, slope.Points.Count - 1 };
                 foreach (int idx in ends)
@@ -864,7 +884,7 @@ namespace ExpertNormCAD.Engines
                     {
                         slope.Points[idx] = targetHit.Value;
                     }
-                    else if (idx < slope.PointZ.Count && Math.Abs(slope.PointZ[idx]) > 0.5)
+                    else if (idx < slope.PointZ.Count && double.IsFinite(slope.PointZ[idx]))
                     {
                         // Если стенки/бордюра рядом нет — тянемся к ближайшей нижней отметке (Z меньше на >= 0.25 м, радиус 2.5 м)
                         double curZ = slope.PointZ[idx];
@@ -885,91 +905,83 @@ namespace ExpertNormCAD.Engines
 
         public static void EnsureAllEntitiesHaveElevationZ(UnifiedProjectModel project)
         {
+            if (project == null) return;
+
             foreach (var ent in project.CadEntities)
             {
                 if (!ent.IsVisible || ent.Points.Count == 0) continue;
 
+                // NaN означает отсутствие высоты. Не подменяем её нулём:
+                // 0.0 м — допустимая реальная отметка, а не признак пропуска.
                 while (ent.PointZ.Count < ent.Points.Count)
-                    ent.PointZ.Add(0.0);
+                    ent.PointZ.Add(double.NaN);
 
-                // 1. Восстанавливаем недостающие Z с ближайших полевых пикетов
+                // Существующие конечные Z не переписываем. Дополняем только пропуски,
+                // если рядом есть реальные полевые высотные наблюдения.
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
-                    double z = ent.PointZ[i];
-                    if (Math.Abs(z) < 0.05 || !double.IsFinite(z))
-                    {
-                        var pt = ent.Points[i];
-                        double nearZ = InterpolateZFromSurvey(pt.X, pt.Y, 0.0);
-                        if (Math.Abs(nearZ) >= 0.05)
-                            ent.PointZ[i] = nearZ;
-                    }
+                    if (double.IsFinite(ent.PointZ[i])) continue;
+                    var pt = ent.Points[i];
+                    double nearZ = InterpolateZFromSurvey(pt.X, pt.Y);
+                    if (double.IsFinite(nearZ))
+                        ent.PointZ[i] = nearZ;
                 }
 
-                // 2. Линейная интерполяция по длине сегментов между известными опорными высотами
+                // Интерполяция допустима только между двумя известными отметками
+                // внутри одной линии. Не экстраполируем за крайние пикеты.
                 int n = ent.Points.Count;
-                if (n >= 2)
+                var knownIndices = Enumerable.Range(0, n)
+                    .Where(i => double.IsFinite(ent.PointZ[i]))
+                    .ToList();
+
+                for (int k = 0; k + 1 < knownIndices.Count; k++)
                 {
-                    var knownIndices = new List<int>();
-                    for (int i = 0; i < n; i++)
-                        if (Math.Abs(ent.PointZ[i]) >= 0.05 && double.IsFinite(ent.PointZ[i]))
-                            knownIndices.Add(i);
+                    int idxA = knownIndices[k];
+                    int idxB = knownIndices[k + 1];
+                    if (idxB - idxA <= 1) continue;
 
-                    if (knownIndices.Count >= 1)
+                    double zA = ent.PointZ[idxA];
+                    double zB = ent.PointZ[idxB];
+                    double totalSegLen = 0.0;
+                    var cumLen = new double[idxB - idxA + 1];
+
+                    for (int m = idxA + 1; m <= idxB; m++)
                     {
-                        // Протягиваем крайние известные отметки к началу и концу, если крайние узлы пусты
-                        int firstKnown = knownIndices[0];
-                        for (int i = 0; i < firstKnown; i++)
-                            ent.PointZ[i] = ent.PointZ[firstKnown];
+                        double dx = ent.Points[m].X - ent.Points[m - 1].X;
+                        double dy = ent.Points[m].Y - ent.Points[m - 1].Y;
+                        totalSegLen += Math.Sqrt(dx * dx + dy * dy);
+                        cumLen[m - idxA] = totalSegLen;
+                    }
 
-                        int lastKnown = knownIndices[^1];
-                        for (int i = lastKnown + 1; i < n; i++)
-                            ent.PointZ[i] = ent.PointZ[lastKnown];
-
-                        // Интерполируем между каждой парой известных узлов пропорционально длине сегментов
-                        for (int k = 0; k + 1 < knownIndices.Count; k++)
-                        {
-                            int idxA = knownIndices[k];
-                            int idxB = knownIndices[k + 1];
-                            if (idxB - idxA <= 1) continue;
-
-                            double zA = ent.PointZ[idxA];
-                            double zB = ent.PointZ[idxB];
-
-                            double totalSegLen = 0.0;
-                            var cumLen = new double[idxB - idxA + 1];
-                            for (int m = idxA + 1; m <= idxB; m++)
-                            {
-                                double d = Math.Sqrt(
-                                    Math.Pow(ent.Points[m].X - ent.Points[m - 1].X, 2) +
-                                    Math.Pow(ent.Points[m].Y - ent.Points[m - 1].Y, 2));
-                                totalSegLen += d;
-                                cumLen[m - idxA] = totalSegLen;
-                            }
-
-                            for (int m = idxA + 1; m < idxB; m++)
-                            {
-                                double tSeg = totalSegLen > 1e-4 ? (cumLen[m - idxA] / totalSegLen) : (double)(m - idxA) / (idxB - idxA);
-                                ent.PointZ[m] = zA + (zB - zA) * tSeg;
-                            }
-                        }
+                    for (int m = idxA + 1; m < idxB; m++)
+                    {
+                        if (double.IsFinite(ent.PointZ[m])) continue;
+                        double t = totalSegLen > 1e-4
+                            ? cumLen[m - idxA] / totalSegLen
+                            : (double)(m - idxA) / (idxB - idxA);
+                        ent.PointZ[m] = zA + (zB - zA) * t;
                     }
                 }
             }
         }
 
-        private static double InterpolateZFromSurvey(double wx, double wy, double fallbackZ = 0.0)
+        private static double InterpolateZFromSurvey(double wx, double wy)
         {
+            const double maxSupportDistanceM = 5.0;
             var zPts = CameralVisionEngine.SurveyPoints
-                .Where(p => Math.Abs(p.Z) > 0.5 && Math.Abs(p.Z) < 1000.0)
-                .Select(p => (p.X, p.Y, p.Z, Dist: Math.Sqrt((p.X - wx) * (p.X - wx) + (p.Y - wy) * (p.Y - wy))))
-                .OrderBy(x => x.Dist)
+                .Where(p => double.IsFinite(p.Z) && Math.Abs(p.Z) < 1000.0)
+                .Select(p => (p.X, p.Y, p.Z,
+                    Dist: Math.Sqrt((p.X - wx) * (p.X - wx) + (p.Y - wy) * (p.Y - wy))))
+                .Where(p => p.Dist <= maxSupportDistanceM)
+                .OrderBy(p => p.Dist)
                 .Take(4)
                 .ToList();
 
-            if (zPts.Count == 0) return fallbackZ;
+            if (zPts.Count == 0) return double.NaN;
             if (zPts[0].Dist < 0.05) return zPts[0].Z;
 
-            // Обратно-взвешенная интерполяция (IDW) по 4 ближайшим высотным пикетам
+            // IDW только в локальной окрестности; дальние пикеты не протягивают
+            // фиктивную поверхность через весь квартал.
             double sumW = 0.0, sumWZ = 0.0;
             foreach (var p in zPts)
             {
@@ -977,7 +989,7 @@ namespace ExpertNormCAD.Engines
                 sumW += w;
                 sumWZ += w * p.Z;
             }
-            return sumW > 0 ? sumWZ / sumW : fallbackZ;
+            return sumW > 0 ? sumWZ / sumW : double.NaN;
         }
 
         /// <summary>

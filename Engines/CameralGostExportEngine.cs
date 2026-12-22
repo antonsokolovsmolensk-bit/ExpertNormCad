@@ -34,11 +34,11 @@ namespace ExpertNormCAD.Engines
                 lines.Add(value ?? string.Empty);
             }
 
-            // 1. HEADER (AC1009 — полная совместимость с АРГО, AutoCAD, nanoCAD)
+            // 1. HEADER (AC1015 / AutoCAD 2000: поддержка APPID и XDATA для семантического round-trip)
             AddPair(0, "SECTION");
             AddPair(2, "HEADER");
             AddPair(9, "$ACADVER");
-            AddPair(1, "AC1009");
+            AddPair(1, "AC1015");
             AddPair(9, "$DWGCODEPAGE");
             AddPair(3, "ANSI_1251");
             AddPair(9, "$INSUNITS");
@@ -60,6 +60,13 @@ namespace ExpertNormCAD.Engines
                 project.LayerStates.Where(l => l.IsVisible).Select(l => l.LayerName),
                 StringComparer.OrdinalIgnoreCase);
 
+            var labelsToExport = project.TextLabels.Where(label =>
+                label.IsVisible &&
+                (visibleLayers.Count == 0 || visibleLayers.Contains(string.IsNullOrWhiteSpace(label.LayerName) ? "0" : label.LayerName)) &&
+                (!onlyIncludedSources || string.IsNullOrWhiteSpace(label.SourceFile) ||
+                 includedFiles.Contains(label.SourceFile) || includedNames.Contains(Path.GetFileName(label.SourceFile))))
+                .ToList();
+
             var entitiesToExport = new List<CadPolylineEntity>();
             foreach (var ent in project.CadEntities)
             {
@@ -77,9 +84,13 @@ namespace ExpertNormCAD.Engines
                 if (onlyDigitizedGost && !ent.IsUserEdited && obj == null)
                     continue;
 
-                if (onlyIncludedSources && !ent.IsUserEdited && includedFiles.Count > 0)
+                if (onlyIncludedSources && !ent.IsUserEdited)
                 {
                     string src = ent.SourceFileName ?? string.Empty;
+                    // Любая сущность из файла-источника экспортируется только тогда,
+                    // когда сам источник отмечен пользователем как включённый.
+                    // Пустой список активных источников не должен превращаться
+                    // в режим «экспортировать всё».
                     if (!string.IsNullOrWhiteSpace(src) &&
                         !includedFiles.Contains(src) &&
                         !includedNames.Contains(Path.GetFileName(src)))
@@ -96,21 +107,31 @@ namespace ExpertNormCAD.Engines
                 entitiesToExport.Add(ent);
             }
 
-            var layerMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["0"] = "0" };
+            var layerMap = new Dictionary<CadPolylineEntity, string>();
             var layerColorMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["0"] = 7 };
             var layerDashedMap = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var ent in entitiesToExport)
             {
-                string rawLayer = string.IsNullOrWhiteSpace(ent.LayerName) ? "0" : ent.LayerName;
-                string cleanLyr = SanitizeDxfSymbolName(rawLayer);
-                layerMap[rawLayer] = cleanLyr;
-
+                string sourceLayer = string.IsNullOrWhiteSpace(ent.LayerName) ? "0" : ent.LayerName;
                 var obj = CameralClassifierEngineV2.FindByCode(ent.Material);
-                bool isProj = ent.WorkStatus == EngineeringWorkStatus.Projected || rawLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase);
-                int aci = isProj ? 1 : (obj != null ? HexToNearestAcadColor(obj.HexColor) : ResolveAcadColorIndex(rawLayer));
+                string exportLayer = ResolveDxfLayerName(ent, obj, sourceLayer);
+                string cleanLyr = SanitizeDxfSymbolName(exportLayer);
+                layerMap[ent] = cleanLyr;
+
+                bool isProj = ent.WorkStatus == EngineeringWorkStatus.Projected || exportLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase);
+                int aci = isProj ? 1 : (obj != null ? HexToNearestAcadColor(obj.HexColor) : ResolveAcadColorIndex(exportLayer));
                 layerColorMap[cleanLyr] = aci;
                 if (obj?.IsDashed == true) layerDashedMap[cleanLyr] = true;
+            }
+
+            var labelLayerMap = new Dictionary<CadTextLabel, string>();
+            foreach (var label in labelsToExport)
+            {
+                string sourceLayer = string.IsNullOrWhiteSpace(label.LayerName) ? "0" : label.LayerName;
+                string cleanLayer = SanitizeDxfSymbolName(sourceLayer);
+                labelLayerMap[label] = cleanLayer;
+                if (!layerColorMap.ContainsKey(cleanLayer)) layerColorMap[cleanLayer] = ResolveAcadColorIndex(sourceLayer);
             }
 
             // 2. TABLES: LTYPE (CONTINUOUS + DASHED), LAYER, STYLE
@@ -140,7 +161,7 @@ namespace ExpertNormCAD.Engines
             AddPair(49, (-0.8 * scaleK).ToString("F2", inv));
             AddPair(0, "ENDTAB");
 
-            var uniqueCleanLayers = layerMap.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var uniqueCleanLayers = new[] { "0" }.Concat(layerMap.Values).Concat(labelLayerMap.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             AddPair(0, "TABLE");
             AddPair(2, "LAYER");
             AddPair(70, uniqueCleanLayers.Count.ToString(inv));
@@ -170,6 +191,14 @@ namespace ExpertNormCAD.Engines
             AddPair(3, "txt");
             AddPair(4, "");
             AddPair(0, "ENDTAB");
+
+            AddPair(0, "TABLE");
+            AddPair(2, "APPID");
+            AddPair(70, "1");
+            AddPair(0, "APPID");
+            AddPair(2, "EXPERTNORMCAD");
+            AddPair(70, "0");
+            AddPair(0, "ENDTAB");
             AddPair(0, "ENDSEC");
             // 3. ENTITIES: цвета (62), толщины (40/41), пунктир (6), знаки ГОСТ, засечки и заполнение полигонов
             AddPair(0, "SECTION");
@@ -180,7 +209,7 @@ namespace ExpertNormCAD.Engines
             {
                 var obj = CameralClassifierEngineV2.FindByCode(ent.Material);
                 string rawLayer = string.IsNullOrWhiteSpace(ent.LayerName) ? "0" : ent.LayerName;
-                string layer = layerMap.TryGetValue(rawLayer, out var mapped) ? mapped : SanitizeDxfSymbolName(rawLayer);
+                string layer = layerMap.TryGetValue(ent, out var mapped) ? mapped : SanitizeDxfSymbolName(rawLayer);
 
                 bool isProj = ent.WorkStatus == EngineeringWorkStatus.Projected || rawLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase);
                 int aci = isProj ? 1 : (obj != null ? HexToNearestAcadColor(obj.HexColor) : ResolveAcadColorIndex(rawLayer));
@@ -195,7 +224,8 @@ namespace ExpertNormCAD.Engines
                     string txt = SanitizeDxfText((ent.BlockName ?? "").Replace("9=", ""));
                     if (string.IsNullOrWhiteSpace(txt)) txt = "Подпись";
 
-                    EmitDxfText(AddPair, layer, aci, p.X, p.Y, 1.2 * scaleK, txt, inv);
+                    double textZ = ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0]) ? ent.PointZ[0] : 0.0;
+                    EmitDxfText(AddPair, layer, aci, p.X, p.Y, 1.2 * scaleK, txt, inv, textZ);
                     exportedCount++;
                     continue;
                 }
@@ -209,18 +239,22 @@ namespace ExpertNormCAD.Engines
                     if (!IsValidCoord(p.X, p.Y)) continue;
 
                     double z = (ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0])) ? ent.PointZ[0] : 0.0;
-                    EmitGostPointToDxf(AddPair, layer, aci, widthM, p.X, p.Y, z, obj?.Code ?? "", scaleK, inv);
+                    bool zKnown = ent.PointZ.Count > 0 && double.IsFinite(ent.PointZ[0]) && (ent.PointZIsExplicit.Count == 0 || ent.PointZIsExplicit[0]);
+                    EmitGostPointToDxf(AddPair, layer, aci, widthM, p.X, p.Y, z, obj?.Code ?? "", scaleK, inv, ent, zKnown, obj);
                     exportedCount++;
                     continue;
                 }
 
                 var validPts = new List<(double X, double Y, double Z)>(ent.Points.Count);
+                var validZMask = new List<bool>(ent.Points.Count);
                 for (int i = 0; i < ent.Points.Count; i++)
                 {
                     var pt = ent.Points[i];
                     if (!IsValidCoord(pt.X, pt.Y)) continue;
-                    double z = (i < ent.PointZ.Count && double.IsFinite(ent.PointZ[i])) ? ent.PointZ[i] : 0.0;
+                    bool zKnown = i < ent.PointZ.Count && double.IsFinite(ent.PointZ[i]) && (i >= ent.PointZIsExplicit.Count || ent.PointZIsExplicit[i]);
+                    double z = zKnown ? ent.PointZ[i] : 0.0;
                     validPts.Add((pt.X, pt.Y, z));
+                    validZMask.Add(zKnown);
                 }
                 if (validPts.Count < 2) continue;
 
@@ -239,6 +273,7 @@ namespace ExpertNormCAD.Engines
                 if (vCount < 2) continue;
 
                 AddPair(0, "POLYLINE");
+                AddPair(5, BuildDxfHandle(ent));
                 AddPair(8, layer);
                 AddPair(6, ltype);
                 AddPair(62, aci.ToString(inv));
@@ -252,6 +287,7 @@ namespace ExpertNormCAD.Engines
                 int polyFlags = (isClosed ? 1 : 0) | (has3dZ ? 8 : 0); // 8 = 3D-полилиния AutoCAD/Civil 3D, 9 = замкнутая 3D-полилиния
 
                 AddPair(70, polyFlags.ToString(inv));
+                EmitDxfXData(AddPair, ent, string.Concat(validZMask.Take(vCount).Select(v => v ? "1" : "0")), obj);
 
                 for (int i = 0; i < vCount; i++)
                 {
@@ -277,6 +313,17 @@ namespace ExpertNormCAD.Engines
                         EmitAreaHatchBlocksToDxf(AddPair, layer, aci, validPts.Take(vCount).ToList(), obj.Code, scaleK, inv);
                 }
 
+                exportedCount++;
+            }
+
+            foreach (var label in labelsToExport)
+            {
+                if (!IsValidCoord(label.X, label.Y)) continue;
+                string labelLayer = labelLayerMap[label];
+                int labelColor = layerColorMap.TryGetValue(labelLayer, out int c) ? c : 7;
+                double height = double.IsFinite(label.Height) && label.Height > 0 ? label.Height : 1.2 * scaleK;
+                double z = double.IsFinite(label.Z) ? label.Z : 0.0;
+                EmitDxfText(AddPair, labelLayer, labelColor, label.X, label.Y, height, label.Text, inv, z, label.RotationDeg);
                 exportedCount++;
             }
 
@@ -306,12 +353,51 @@ namespace ExpertNormCAD.Engines
                     try { Directory.Delete(tmpIn, true); } catch { }
 
                     if (File.Exists(targetPath))
-                        return $"Экспорт в AutoCAD DWG с оформлением ГОСТ выполнен ({exportedCount} объектов): {targetPath}";
+                        return $"Экспорт в AutoCAD DWG выполнен ({exportedCount} объектов): {targetPath}";
                 }
-                return $"Сохранено в DXF с цветами, толщинами и знаками ГОСТ (АРГО / AutoCAD, {exportedCount} объектов): {dxfPath}";
+                return $"Сохранено в DXF с цветами, толщинами, условными знаками и семантическими XDATA (АРГО / AutoCAD, {exportedCount} объектов): {dxfPath}";
             }
 
-            return $"Экспорт в DXF с оформлением ГОСТ выполнен ({exportedCount} объектов): {dxfPath}";
+            return $"Экспорт в DXF выполнен; нормативные соответствия проверяются отдельно ({exportedCount} объектов): {dxfPath}";
+        }
+
+        private static string ResolveDxfLayerName(CadPolylineEntity entity, ObjClassifierItem? item, string sourceLayer)
+        {
+            string layer = !string.IsNullOrWhiteSpace(item?.DxfLayerName) ? item.DxfLayerName :
+                (!string.IsNullOrWhiteSpace(item?.LayerName) ? item.LayerName : sourceLayer);
+            if ((entity.WorkStatus == EngineeringWorkStatus.Projected || sourceLayer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase)) &&
+                !layer.EndsWith("_Проект", StringComparison.OrdinalIgnoreCase))
+                layer += "_Проект";
+            return string.IsNullOrWhiteSpace(layer) ? "0" : layer;
+        }
+
+        private static string BuildDxfHandle(CadPolylineEntity entity)
+        {
+            var key = entity.HandleId + "|" + entity.SourceFileName + "|" + entity.Material + "|" +
+                string.Join(";", entity.Points.Select(p => p.X.ToString("R", CultureInfo.InvariantCulture) + "," + p.Y.ToString("R", CultureInfo.InvariantCulture)));
+            var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key));
+            return Convert.ToHexString(hash.AsSpan(0, 6));
+        }
+        private static void EmitDxfXData(Action<int, string> add, CadPolylineEntity entity, string zMask, ObjClassifierItem? item)
+        {
+            static string Clip(string value)
+            {
+                value = (value ?? string.Empty).Replace("\r", " ").Replace("\n", " ");
+                return value.Length > 240 ? value.Substring(0, 240) : value;
+            }
+            add(1001, "EXPERTNORMCAD");
+            add(1000, "EN_CODE=" + Clip(entity.Material));
+            add(1000, "EN_ID=" + Clip(entity.HandleId));
+            add(1000, "EN_LAYER=" + Clip(entity.LayerName));
+            add(1000, "EN_BLOCK=" + Clip(entity.BlockName));
+            add(1000, "EN_FIELD=" + Clip(entity.FieldSemantics));
+            add(1000, "EN_STATUS=" + entity.WorkStatus.ToString());
+            add(1000, "EN_HOLDER=" + Clip(entity.BalanceHolder));
+            add(1000, "EN_EXT_CODE=" + Clip(entity.ExternalCode));
+            add(1000, "EN_CODE_SYS=" + Clip(entity.ExternalCodeSystem));
+            add(1000, "EN_NORM=" + Clip(!string.IsNullOrWhiteSpace(entity.NormativeSymbolNumber) ? entity.NormativeSymbolNumber : (item?.NormativeSymbolNumber ?? "")));
+            add(1000, "EN_NORM_SRC=" + Clip(!string.IsNullOrWhiteSpace(entity.NormativeSource) ? entity.NormativeSource : (item?.NormativeReference ?? "")));
+            add(1000, "EN_Z_MASK=" + Clip(zMask));
         }
 
         private static void EmitDxfLine(Action<int, string> add, string layer, int aci, double x1, double y1, double x2, double y2, CultureInfo inv)
@@ -328,17 +414,18 @@ namespace ExpertNormCAD.Engines
             add(40, r.ToString("F3", inv));
         }
 
-        private static void EmitDxfText(Action<int, string> add, string layer, int aci, double x, double y, double h, string text, CultureInfo inv)
+        private static void EmitDxfText(Action<int, string> add, string layer, int aci, double x, double y, double h, string text, CultureInfo inv, double z = 0.0, double rotationDeg = 0.0)
         {
             add(0, "TEXT"); add(8, layer); add(7, "STANDARD"); add(62, aci.ToString(inv));
-            add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, "0.000");
-            add(40, h.ToString("F3", inv)); add(1, text);
+            add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, z.ToString("F3", inv));
+            add(40, h.ToString("F3", inv)); add(1, SanitizeDxfText(text)); add(50, rotationDeg.ToString("F3", inv));
         }
 
-        private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv)
+        private static void EmitGostPointToDxf(Action<int, string> add, string layer, int aci, double widthM, double x, double y, double z, string code, double k, CultureInfo inv, CadPolylineEntity entity, bool zKnown, ObjClassifierItem? item)
         {
-            add(0, "POINT"); add(8, layer); add(62, aci.ToString(inv));
+            add(0, "POINT"); add(5, BuildDxfHandle(entity)); add(8, layer); add(62, aci.ToString(inv));
             add(10, x.ToString("F3", inv)); add(20, y.ToString("F3", inv)); add(30, z.ToString("F3", inv));
+            EmitDxfXData(add, entity, zKnown ? "1" : "0", item);
 
             if (code.StartsWith("111"))
             {
@@ -373,7 +460,7 @@ namespace ExpertNormCAD.Engines
             }
 
             if (Math.Abs(z) > 1e-3)
-                EmitDxfText(add, layer, aci, x + 0.7 * k, y + 0.2 * k, 0.9 * k, z.ToString("0.00", inv), inv);
+                EmitDxfText(add, layer, aci, x + 0.7 * k, y + 0.2 * k, 0.9 * k, z.ToString("0.00", inv), inv, z);
         }
 
         private static void EmitLineDecorationsToDxf(Action<int, string> add, string layer, int aci, List<(double X, double Y, double Z)> pts, string code, double k, CultureInfo inv)

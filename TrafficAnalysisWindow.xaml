@@ -1,0 +1,102 @@
+<Window x:Class="ExpertNormCAD.TrafficAnalysisWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Анализ интенсивности движения" Width="1280" Height="860"
+        WindowStartupLocation="CenterOwner" Background="#111827" Foreground="#F8FAFC">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="3*"/>
+            <RowDefinition Height="2*"/>
+            <RowDefinition Height="2*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <WrapPanel>
+                <Button Content="1. Выбрать видео" Click="SelectVideo_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать исходное видео для анализа транспортного потока."/>
+                <Button x:Name="BtnDownloadModel" Content="Скачать YOLOX-S COCO (Apache-2.0)" Click="DownloadModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Загрузить официальную модель YOLOX-S COCO (Apache-2.0) для локального CPU-распознавания."/>
+                <Button Content="Выбрать ONNX…" Click="SelectModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать локальный детектор в формате ONNX."/>
+                <Button Content="Рисовать створ" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Задать линию створа двумя щелчками по кадру; пересечения транспорта будут учитываться по ней."/>
+                <Button Content="Очистить створ" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Удалить линию створа и задать её заново."/>
+                <Button x:Name="BtnRunAnalysis" Content="▶ Запустить анализ" Click="RunAnalysis_Click"
+                        Background="#047857" Foreground="White" FontWeight="Bold" Padding="14,7" Margin="0,0,8,0" ToolTip="Запустить обнаружение и сопровождение транспорта, подсчёт пересечений створа и интенсивности."/>
+                <Button Content="Отмена" Click="CancelAnalysis_Click" Padding="12,7" ToolTip="Выполнить действие «Отмена» в камеральном модуле."/>
+            </WrapPanel>
+            <TextBlock x:Name="TxtVideoInfo" Text="Видео не выбрано" Foreground="#CBD5E1" Margin="2,8,2,2"/>
+            <TextBlock x:Name="TxtModelInfo" Text="YOLOX-S не загружена" Foreground="#FBBF24" Margin="2,2,2,2"/>
+            <TextBlock Text="Легковым автомобилям и мотоциклам задаются 2 оси по умолчанию. Для грузовиков и автобусов осность предварительно оценивается по колёсным аркам; перекрытия и низкая уверенность требуют ручной проверки."
+                       Foreground="#94A3B8" TextWrapping="Wrap" Margin="2,2,2,0"/>
+            <Expander Header="Паспорт пункта учёта и нормативные параметры" IsExpanded="False" Margin="2,6,2,2"
+                      Foreground="#E2E8F0" ToolTip="Заполните сведения о створе и съёмке: они попадут в паспорт Excel.">
+                <WrapPanel Margin="4">
+                    <StackPanel Margin="3"><TextBlock Text="Объект"/><TextBox x:Name="TxtSiteName" Width="190" IsReadOnly="True"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Пикетаж / адрес"/><TextBox x:Name="TxtLocation" Width="190" ToolTip="Пикетаж дороги или адрес пункта учёта."/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Дата съёмки"/><DatePicker x:Name="DateShoot" Width="130"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Начало (чч:мм)"/><TextBox x:Name="TxtStartTime" Width="75" Text="00:00"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Окончание (чч:мм)"/><TextBox x:Name="TxtEndTime" Width="75" Text="00:00"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Погода"/><TextBox x:Name="TxtWeather" Width="120" Text="Не указана"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Число полос"/><TextBox x:Name="TxtLanes" Width="55" Text="2"/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Доля часа пик Qч/Qсут"/><TextBox x:Name="TxtPeakShare" Width="65" Text="0,09" ToolTip="СГСИ = часовая интенсивность / доля часа пик; по умолчанию 0,09."/></StackPanel>
+                    <StackPanel Margin="3"><TextBlock Text="Нагрузка на ось, кН"/><TextBox x:Name="TxtAxleLoad" Width="65" Text="115" ToolTip="115 кН для капитальной дорожной одежды; 100 кН для облегчённой/переходной."/></StackPanel>
+                </WrapPanel>
+            </Expander>
+        </StackPanel>
+
+        <Border Grid.Row="1" BorderBrush="#475569" BorderThickness="1" CornerRadius="4" Background="#020617" Padding="4">
+            <Grid>
+                <Image x:Name="PreviewImage" Stretch="Uniform"/>
+                <Canvas x:Name="PreviewOverlay" Background="Transparent" MouseLeftButtonDown="PreviewOverlay_MouseLeftButtonDown"/>
+            </Grid>
+        </Border>
+
+        <DockPanel Grid.Row="2" Margin="0,10,0,6" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,5">
+                <TextBlock Text="Ручная проверка: выберите категорию, укажите число осей 2–12 и отметьте подтверждение."
+                           Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                <Button Content="Сохранить проверку" Click="SaveManualReview_Click"
+                        Padding="10,4" Margin="10,0,0,0" ToolTip="Сохранить ручную категорию, число осей и отметку проверки выбранного ТС."/>
+            </StackPanel>
+            <DataGrid x:Name="GridTrafficCrossings" AutoGenerateColumns="False" IsReadOnly="False"
+                      CanUserAddRows="False" Background="#0F172A" Foreground="#F8FAFC"
+                      RowBackground="#172033" AlternatingRowBackground="#1E293B"
+                      HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Идентификатор ТС" Binding="{Binding TrackId}" IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="Детектор" Binding="{Binding DetectorLabel}" IsReadOnly="True" Width="*"/>
+                    <DataGridComboBoxColumn Header="Категория" SelectedItemBinding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.5*"/>
+                    <DataGridTextColumn Header="Осность" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
+                    <DataGridCheckBoxColumn Header="Подтверждено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+                    <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatusDisplay}" IsReadOnly="True" Width="130"/>
+                    <DataGridTextColumn Header="Время, с" Binding="{Binding TimestampSeconds, StringFormat=N2}" IsReadOnly="True" Width="85"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
+
+        <DataGrid x:Name="GridTrafficIntervals" Grid.Row="3" Margin="0,4,0,8"
+                  AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                  Background="#0F172A" Foreground="#F8FAFC" RowBackground="#172033"
+                  AlternatingRowBackground="#1E293B" HeadersVisibility="Column">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Створ" Binding="{Binding GateId}" Width="75"/>
+                <DataGridTextColumn Header="Интервал" Binding="{Binding Interval}" Width="*"/>
+                <DataGridTextColumn Header="Направление" Binding="{Binding DirectionDisplay}" Width="*"/>
+                <DataGridTextColumn Header="Категория ТС" Binding="{Binding CategoryDisplay}" Width="2*"/>
+                <DataGridTextColumn Header="Количество, ед." Binding="{Binding Count}" Width="95"/>
+                <DataGridTextColumn Header="Осность" Binding="{Binding AxleDisplay}" Width="95"/>
+                <DataGridTextColumn Header="Интенсивность, авт./ч" Binding="{Binding VehiclesPerHour, StringFormat=N1}" Width="125"/>
+                <DataGridTextColumn Header="Приведённая интенсивность, прив. ед./ч" Binding="{Binding EquivalentPerHour, StringFormat=N1}" Width="190"/>
+                <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatusDisplay}" Width="130"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DockPanel Grid.Row="4">
+            <TextBlock x:Name="TxtTrafficStatus" Text="Выберите видео, загрузите модель и задайте створ двумя щелчками по кадру."
+                       Foreground="#BAE6FD" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Экспорт CSV" Click="ExportCsv_Click" Padding="10,6" Margin="8,0,4,0" ToolTip="Сохранить интенсивность и классификацию в CSV."/>
+                <Button Content="Экспорт XLSX" Click="ExportXlsx_Click" Padding="10,6" Margin="4,0,0,0" ToolTip="Сохранить результаты анализа трафика в книге Excel XLSX."/>
+                <Button Content="ПОС-АД CSV" Click="ExportPosAd_Click" Padding="10,6" Margin="4,0,0,0" ToolTip="Экспортировать результаты в CSV для дальнейшей обработки в ПОС-АД."/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

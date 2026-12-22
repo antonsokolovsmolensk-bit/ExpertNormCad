@@ -31,6 +31,7 @@ namespace ExpertNormCAD.Engines
             var vertices = new List<(double X, double Y, double Z)>();
             var textValue = new StringBuilder();
             double elevation = 0;
+            bool hasElevation = false;
             double textHeight = 0;
             double textRotation = 0;
             int flags = 0;
@@ -58,6 +59,8 @@ namespace ExpertNormCAD.Engines
                 var (netType, isEng) = classify(layer);
                 var poly = new CadPolylineEntity
                 {
+                    IsClosed = closed,
+                    IsSurveyPoint = isPoint,
                     HandleId = $"DXF_{count + 1}",
                     LayerName = layer,
                     SourceFileName = fileName,
@@ -70,7 +73,8 @@ namespace ExpertNormCAD.Engines
                 foreach (var p in pts)
                 {
                     poly.Points.Add((p.X, p.Y));
-                    poly.PointZ.Add(p.Z);
+                    poly.PointZ.Add(double.IsFinite(p.Z) ? p.Z : 0.0);
+                    poly.PointZIsExplicit.Add(double.IsFinite(p.Z));
                 }
                 if (closed && poly.Points.Count > 2 &&
                     (Math.Abs(poly.Points[0].X - poly.Points[^1].X) > 1e-6 ||
@@ -78,6 +82,7 @@ namespace ExpertNormCAD.Engines
                 {
                     poly.Points.Add(poly.Points[0]);
                     poly.PointZ.Add(poly.PointZ[0]);
+                    poly.PointZIsExplicit.Add(poly.PointZIsExplicit[0]);
                 }
 
                 project.CadEntities.Add(poly);
@@ -92,14 +97,13 @@ namespace ExpertNormCAD.Engines
                 if (currentType == "LINE" || currentType == "LWPOLYLINE")
                 {
                     for (int i = 0; i < vertices.Count; i++)
-                        if (double.IsNaN(vertices[i].Z))
-                            vertices[i] = (vertices[i].X, vertices[i].Y, currentType == "LWPOLYLINE" ? elevation : 0);
+                        if (currentType == "LWPOLYLINE" && hasElevation && double.IsNaN(vertices[i].Z))
+                            vertices[i] = (vertices[i].X, vertices[i].Y, elevation);
                     AddEntity(currentLayer, vertices, (flags & 1) != 0, false);
                 }
                 else if (currentType == "POINT")
                 {
-                    if (vertices.Count > 0 && double.IsNaN(vertices[0].Z))
-                        vertices[0] = (vertices[0].X, vertices[0].Y, 0);
+                    // Preserve missing Z separately from a real, explicitly measured Z=0.
                     AddEntity(currentLayer, vertices, false, true);
                 }
                 else if (currentType == "POLYLINE")
@@ -108,6 +112,7 @@ namespace ExpertNormCAD.Engines
                     var (netType, isEng) = classify(currentLayer);
                     var poly = new CadPolylineEntity
                     {
+                        IsClosed = (flags & 1) != 0,
                         HandleId = $"DXF_{count + 1}",
                         LayerName = currentLayer,
                         SourceFileName = fileName,
@@ -127,14 +132,33 @@ namespace ExpertNormCAD.Engines
                     {
                         openPolyline.Points.Add((p.X, p.Y));
                         openPolyline.PointZ.Add(double.IsNaN(p.Z) ? 0 : p.Z);
+                        openPolyline.PointZIsExplicit.Add(double.IsFinite(p.Z));
                     }
                 }
                 else if (currentType == "SEQEND" && openPolyline != null)
                 {
                     if (openPolyline.Points.Count < 2)
+                    {
                         project.CadEntities.RemoveAt(openPolylineIndex);
+                    }
                     else
+                    {
+                        // Match LWPOLYLINE geometry semantics: materialize the closing segment
+                        // while retaining IsClosed as the authoritative source flag.
+                        if (openPolyline.IsClosed && openPolyline.Points.Count > 2)
+                        {
+                            var first = openPolyline.Points[0];
+                            var last = openPolyline.Points[^1];
+                            if (Math.Abs(first.X - last.X) > 1e-6 ||
+                                Math.Abs(first.Y - last.Y) > 1e-6)
+                            {
+                                openPolyline.Points.Add(first);
+                                openPolyline.PointZ.Add(openPolyline.PointZ[0]);
+                                openPolyline.PointZIsExplicit.Add(openPolyline.PointZIsExplicit[0]);
+                            }
+                        }
                         count++;
+                    }
                     openPolyline = null;
                 }
                 else if ((currentType == "TEXT" || currentType == "MTEXT" || currentType == "ATTRIB") &&
@@ -175,6 +199,7 @@ namespace ExpertNormCAD.Engines
                     textHeight = 0;
                     textRotation = 0;
                     elevation = 0;
+                    hasElevation = false;
                     flags = 0;
                     hasX = hasY = hasZ = false;
                     pendingKind = -1;
@@ -212,6 +237,7 @@ namespace ExpertNormCAD.Engines
 
                     case "38":
                         elevation = ParseDoubleSafe(val);
+                        hasElevation = true;
                         break;
 
                     case "70":

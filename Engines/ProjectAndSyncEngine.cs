@@ -9,7 +9,7 @@ namespace ExpertNormCAD.Engines
 {
     public sealed class CompanyObjectCard
     {
-        public string ObjectId { get; set; } = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        public string ObjectId { get; set; } = Guid.NewGuid().ToString("N").ToUpperInvariant();
         public string Code { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public string District { get; set; } = "г. Владивосток";
@@ -66,13 +66,19 @@ namespace ExpertNormCAD.Engines
             return ObjectsRegistry;
         }
 
-        public static void SaveObjectsRegistry()
+        public static void SaveObjectsRegistry() => _ = TrySaveObjectsRegistry();
+
+        public static bool TrySaveObjectsRegistry()
         {
             try
             {
-                File.WriteAllText(RegistryFilePath, JsonSerializer.Serialize(ObjectsRegistry, new JsonSerializerOptions { WriteIndented = true }));
+                string? directory = Path.GetDirectoryName(RegistryFilePath);
+                if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+                File.WriteAllText(RegistryFilePath,
+                    JsonSerializer.Serialize(ObjectsRegistry, new JsonSerializerOptions { WriteIndented = true }));
+                return true;
             }
-            catch { }
+            catch { return false; }
         }
 
         /// <summary>

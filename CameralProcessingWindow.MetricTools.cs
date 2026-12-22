@@ -46,50 +46,75 @@ namespace ExpertNormCAD
             foreach (var en in _project.CadEntities)
             {
                 if (!en.IsVisible || en.Points.Count == 0) continue;
+                bool isAdminTablet = en.LayerName.StartsWith("[Планшет_Адм]", StringComparison.OrdinalIgnoreCase);
 
-                // Быстрое отсечение далёких объектов до перебора вершин
+                // Координаты планшетов хранятся в исходной МСК Владивостока,
+                // тогда как курсор и viewport камералки работают в МСК-25.
+                // Hit-test обязан использовать ту же экранную систему, что и рендер.
                 var p0 = en.Points[0];
-                if (en.Points.Count <= 4 && (Math.Abs(p0.X - wx) > 250 || Math.Abs(p0.Y - wy) > 250)) continue;
+                var displayP0 = GetDisplayCoordinates(en.LayerName, p0.X, p0.Y);
+                if (en.Points.Count <= 4 &&
+                    (Math.Abs(displayP0.X - wx) > 250 || Math.Abs(displayP0.Y - wy) > 250))
+                    continue;
 
                 for (int i = 0; i < en.Points.Count; i++)
                 {
-                    double dv = Math.Sqrt(Math.Pow(en.Points[i].X - wx, 2) + Math.Pow(en.Points[i].Y - wy, 2));
+                    var raw = en.Points[i];
+                    var display = GetDisplayCoordinates(en.LayerName, raw.X, raw.Y);
+                    double dv = Math.Sqrt(Math.Pow(display.X - wx, 2) + Math.Pow(display.Y - wy, 2));
                     if (dv <= bestDist)
                     {
                         bestDist = dv;
                         bestEnt = en;
                         nearestVertexIdx = i;
-                        nearestPt = en.Points[i];
+                        // Out-позиция остаётся в исходных координатах, чтобы существующие
+                        // инструменты редактирования не записывали МСК-25 поверх исходной МСК.
+                        nearestPt = raw;
                     }
+
                     if (i + 1 < en.Points.Count)
                     {
+                        var nextRaw = en.Points[i + 1];
+                        var nextDisplay = GetDisplayCoordinates(en.LayerName, nextRaw.X, nextRaw.Y);
                         var pr = CameralTopologyEngineV2.ProjectPointOnSegment(
                             new Point(wx, wy),
-                            new Point(en.Points[i].X, en.Points[i].Y),
-                            new Point(en.Points[i + 1].X, en.Points[i + 1].Y));
+                            new Point(display.X, display.Y),
+                            new Point(nextDisplay.X, nextDisplay.Y));
                         double de = Math.Sqrt(Math.Pow(pr.X - wx, 2) + Math.Pow(pr.Y - wy, 2));
                         if (de < bestDist)
                         {
                             bestDist = de;
                             bestEnt = en;
                             nearestVertexIdx = -1;
-                            nearestPt = (pr.X, pr.Y);
+                            double dx = nextDisplay.X - display.X;
+                            double dy = nextDisplay.Y - display.Y;
+                            double denom = dx * dx + dy * dy;
+                            double t = denom > 1e-12
+                                ? Math.Clamp(((pr.X - display.X) * dx + (pr.Y - display.Y) * dy) / denom, 0.0, 1.0)
+                                : 0.0;
+                            nearestPt = (
+                                raw.X + (nextRaw.X - raw.X) * t,
+                                raw.Y + (nextRaw.Y - raw.Y) * t);
                         }
                     }
                 }
             }
+
             if (bestEnt == null && CameralClassifierEngineV2.Settings.ObjectPickMode != 0)
             {
                 foreach (var en in _project.CadEntities)
                 {
                     if (!en.IsVisible || en.Points.Count < 3) continue;
-
                     var obj = CameralClassifierEngineV2.FindByCode(en.Material);
                     bool isArea = (en.Points[0] == en.Points[^1]) ||
                                   obj?.GeomKind == ObjGeometryKind.Polygon ||
                                   obj?.GeomKind == ObjGeometryKind.Rect90;
+                    if (!isArea) continue;
 
-                    if (isArea && IsPointInPolygon((wx, wy), en.Points))
+                    var polygon = en.Points
+                        .Select(p => GetDisplayCoordinates(en.LayerName, p.X, p.Y))
+                        .ToList();
+                    if (IsPointInPolygon((wx, wy), polygon))
                         return en;
                 }
             }
@@ -193,6 +218,7 @@ namespace ExpertNormCAD
 
         public void SetSelectionBatch(IEnumerable<CadPolylineEntity> items, bool append = false)
         {
+            _isSatelliteNoisePreviewSelection = false;
             if (!append) _selectedEntitiesSet.Clear();
 
             foreach (var it in items)
@@ -215,6 +241,7 @@ namespace ExpertNormCAD
         {
             _selectedEntitiesSet.Clear();
             _selectedEnt = null;
+            _isSatelliteNoisePreviewSelection = false;
             TxtCameralStatus.Text = "Выборка очищена.";
             CameralCanvas?.InvalidateVisual();
         }
@@ -278,8 +305,13 @@ namespace ExpertNormCAD
                 if (ent == null || ent.Points.Count == 0) continue;
 
                 bool isCurrent = ent == _selectedEnt;
-                haloPaint.Color = isCurrent ? curCol : batchCol;
+                haloPaint.Color = _isSatelliteNoisePreviewSelection
+                    ? new SkiaSharp.SKColor(239, 68, 68, 255)
+                    : (isCurrent ? curCol : batchCol);
                 haloPaint.StrokeWidth = isCurrent ? (float)s.SelectionHaloWidth + 1.0f : (float)s.SelectionHaloWidth;
+                vtxFill.Color = _isSatelliteNoisePreviewSelection
+                    ? new SkiaSharp.SKColor(239, 68, 68, 255)
+                    : curCol;
 
                 path.Rewind();
                 for (int i = 0; i < ent.Points.Count; i++)

@@ -321,26 +321,60 @@ namespace ExpertNormCAD
 
         private void ClearAllModes()
         {
+            // Синхронно сбрасываем оба поколения инструментов.
+            // Иначе новый NewObj может остаться активным после переключения старой панели.
+            ActivateTool("Select");
             _activeTool = CameralTool.None;
             _isRadiusDeleteMode = false;
             _isRadiusDotMode = false;
             _isPointSignMode = false;
             _isPolygonMode = false;
             _draftPts.Clear();
+            UpdateLegacyToolButtonStates();
+        }
+
+        private void UpdateLegacyToolButtonStates()
+        {
+            var idle = new SolidColorBrush(Color.FromRgb(51, 65, 85));
+            var active = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+
+            if (BtnToolSelect != null)
+                BtnToolSelect.Background = _activeToolId == "Select" && _activeTool == CameralTool.None &&
+                    !_isPointSignMode && !_isRadiusDotMode && !_isRadiusDeleteMode ? active : idle;
+            if (BtnToolPolyline != null)
+                BtnToolPolyline.Background = _activeTool == CameralTool.Polyline && !_isPolygonMode ? active : idle;
+            if (BtnToolStraightLine != null)
+                BtnToolStraightLine.Background = _activeTool == CameralTool.StraightLine ? active : idle;
+            if (BtnToolPolygon != null)
+                BtnToolPolygon.Background = _activeTool == CameralTool.Polyline && _isPolygonMode ? active : idle;
+            if (BtnToolRect90 != null)
+                BtnToolRect90.Background = _activeTool == CameralTool.Rect90 ? active : idle;
+            if (BtnToolPoint != null)
+                BtnToolPoint.Background = _isPointSignMode ? active : idle;
+            if (BtnToolSnap != null)
+                BtnToolSnap.Background = _activeTool == CameralTool.SnapGap ? active : idle;
+            if (BtnPtsDelRadius != null)
+                BtnPtsDelRadius.Background = _isRadiusDeleteMode ? active : idle;
+            if (BtnPtsDotRadius != null)
+                BtnPtsDotRadius.Background = _isRadiusDotMode ? active : idle;
         }
 
         private void BtnToolSelect_Click(object sender, RoutedEventArgs e)
         {
             ClearAllModes();
-            TxtCameralStatus.Text = "Режим выбора и навигации.";
+            ActivateTool("Select");
+            UpdateLegacyToolButtonStates();
+            TxtCameralStatus.Text = "Режим выбора: щелчок по объекту показывает его сведения; рисование выключено.";
             CameralCanvas.InvalidateVisual();
         }
 
         private void BtnToolPolygon_Click(object sender, RoutedEventArgs e)
         {
             ClearAllModes();
+            ActivateTool("Select");
             _activeTool = CameralTool.Polyline;
             _isPolygonMode = true;
+            UpdateLegacyToolButtonStates();
             TxtCameralStatus.Text = $"Полигон [{_activeObjItem.Code}]: кликайте вершины, ПКМ — замкнуть контур.";
         }
 
@@ -348,6 +382,7 @@ namespace ExpertNormCAD
         {
             ClearAllModes();
             _isPointSignMode = true;
+            UpdateLegacyToolButtonStates();
             TxtCameralStatus.Text = $"Точечный знак [{_activeObjItem.Code}]: кликните место установки на плане.";
         }
 
@@ -386,6 +421,7 @@ namespace ExpertNormCAD
         {
             ClearAllModes();
             _isRadiusDeleteMode = true;
+            UpdateLegacyToolButtonStates();
             TxtCameralStatus.Text = "Режим .del: кликните по участку, чтобы удалить вершины внутри круга курсора.";
             CameralCanvas.InvalidateVisual();
         }
@@ -394,6 +430,7 @@ namespace ExpertNormCAD
         {
             ClearAllModes();
             _isRadiusDotMode = true;
+            UpdateLegacyToolButtonStates();
             TxtCameralStatus.Text = "Режим .dot: кликните по узлу, чтобы стянуть близкие вершины в радиусе.";
             CameralCanvas.InvalidateVisual();
         }

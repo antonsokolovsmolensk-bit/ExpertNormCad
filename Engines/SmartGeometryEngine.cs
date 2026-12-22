@@ -50,7 +50,7 @@ namespace ExpertNormCAD.Engines
             ["ЛЕСТ"] = "STAIR", ["ЛЕСТНИЦА"] = "STAIR", ["ЛЕСТН"] = "STAIR",
             ["ОТМ"] = "ELEVATION",
             ["ОТКОС"] = "SLOPE", ["31200010"] = "SLOPE",
-            ["ПОДОШВА"] = "SLOPE_TOE", ["ПОДОШ"] = "SLOPE_TOE",
+            ["ПОДОШВА"] = "SLOPE", ["ПОДОШ"] = "SLOPE",
             ["ЗАБОР"] = "FENCE", ["ЗАБ"] = "FENCE",
             ["ВОРОТА"] = "GATE"
         };
@@ -67,7 +67,6 @@ namespace ExpertNormCAD.Engines
             if (pair.Contains("BUILDING") && pair.Contains("METAL_PAVILION")) return true;
             if (pair.Contains("BUILDING") && pair.Contains("GARAGE")) return true;
             if (pair.Contains("BUILDING") && pair.Contains("BARRIER")) return true;
-            if (pair.Contains("SLOPE") && pair.Contains("SLOPE_TOE")) return true;
             return false;
         }
 
@@ -236,7 +235,7 @@ namespace ExpertNormCAD.Engines
             DrainageOffsetSide? sideHint = null)
         {
             var coords = pts.Select(p => new Point2D(p.X, p.Y)).ToList();
-            var zs = pts.Select(p => p.Z ?? 0.0).ToList();
+            var zs = pts.Select(p => p.Z ?? double.NaN).ToList();
 
             if (pts.Count < 3)
                 return new SmartGeometryResult("DRAINAGE", "Подземные_Ливневка", "ЛИВН", GeometryKind.Line,
@@ -287,7 +286,7 @@ namespace ExpertNormCAD.Engines
             DrainageOffsetSide sideWhenTwoPts = DrainageOffsetSide.Left)
         {
             var coords = visiblePts.Select(p => new Point2D(p.X, p.Y)).ToList();
-            var zs = visiblePts.Select(p => p.Z ?? 0.0).ToList();
+            var zs = visiblePts.Select(p => p.Z ?? double.NaN).ToList();
 
             if (coords.Count < 2)
                 return new SmartGeometryResult("CONCRETE_TILE", "Дороги_Бетонные_площадки", "БЕТ.ПЛИТ",
@@ -407,7 +406,7 @@ namespace ExpertNormCAD.Engines
             DrainageOffsetSide defaultDepthSide = DrainageOffsetSide.Left)
         {
             var coords = pts.Select(p => new Point2D(p.X, p.Y)).ToList();
-            var zs = pts.Select(p => p.Z ?? 0.0).ToList();
+            var zs = pts.Select(p => p.Z ?? double.NaN).ToList();
 
             if (coords.Count < 2)
                 return new SmartGeometryResult("GARAGE", "Здания_Гаражи", "ГАРАЖ",
@@ -728,7 +727,7 @@ namespace ExpertNormCAD.Engines
                 isGate ? "Границы_Ворота" : "Границы_Ограждения",
                 isGate ? "ВОРОТА" : "ЗАБ",
                 pts.Select(p => new Point2D(p.X, p.Y)).ToList(),
-                pts.Select(p => p.Z ?? 0.0).ToList(),
+                pts.Select(p => p.Z ?? double.NaN).ToList(),
                 status,
                 note);
         }
@@ -820,7 +819,15 @@ namespace ExpertNormCAD.Engines
             => a.Average(pt => DistanceToPolyline(pt, b));
 
         private static double FindNearestZ(Point2D p, IReadOnlyList<FieldPoint> pts)
-            => pts.OrderBy(x => (x.X - p.X) * (x.X - p.X) + (x.Y - p.Y) * (x.Y - p.Y)).FirstOrDefault()?.Z ?? 0.0;
+        {
+            // Отсутствующая высота остаётся неизвестной: ноль не является допустимой
+            // заменой измеренной отметки и создаёт ложные вертикальные провалы в 3D.
+            var nearest = pts
+                .Where(x => x.Z.HasValue && double.IsFinite(x.Z.Value))
+                .OrderBy(x => (x.X - p.X) * (x.X - p.X) + (x.Y - p.Y) * (x.Y - p.Y))
+                .FirstOrDefault();
+            return nearest?.Z ?? double.NaN;
+        }
 
         /// <summary>Пересечение двух отрезков (строгое, без касания в концах).</summary>
         public static bool SegmentsIntersect(Point2D a, Point2D b, Point2D c, Point2D d)

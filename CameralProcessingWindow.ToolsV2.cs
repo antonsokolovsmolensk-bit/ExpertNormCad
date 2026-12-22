@@ -76,13 +76,37 @@ namespace ExpertNormCAD
         private CameralObjectInspectorWindow? _floatingInspector;
         private CameralSelectionWindow? _floatingSelection;
 
+        private void OpenLegendGroup_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not MenuItem menuItem || menuItem.Tag is not string target) return;
+            var parts = target.Split('|', 2);
+            if (parts.Length == 0 || string.IsNullOrWhiteSpace(parts[0])) return;
+
+            if (_floatingLegend == null || !_floatingLegend.IsLoaded)
+            {
+                _floatingLegend = new CameralLegendWindow { Owner = this };
+                var workArea = SystemParameters.WorkArea;
+                _floatingLegend.Left = Math.Max(workArea.Left, Math.Min(this.Left + 24, workArea.Right - 560));
+                _floatingLegend.Top = Math.Max(workArea.Top, Math.Min(this.Top + 40, workArea.Bottom - 580));
+                _floatingLegend.SymbolChosen += OnFloatingSymbolChosen;
+                _floatingLegend.Show();
+            }
+            else
+            {
+                _floatingLegend.Activate();
+            }
+
+            _floatingLegend.NavigateToSection(parts[0], parts.Length > 1 ? parts[1] : null);
+        }
+
         public void OpenFloatingWorkspaceWindows()
         {
             if (_floatingPalette == null || !_floatingPalette.IsLoaded)
             {
                 _floatingPalette = new CameralToolPaletteWindow { Owner = this };
-                _floatingPalette.Left = this.Left + 24;
-                _floatingPalette.Top = this.Top + this.ActualHeight - 190;
+                var workArea = SystemParameters.WorkArea;
+                _floatingPalette.Left = Math.Max(workArea.Left, Math.Min(this.Left + 24, workArea.Right - 580));
+                _floatingPalette.Top = Math.Max(workArea.Top, Math.Min(this.Top + this.ActualHeight - 170, workArea.Bottom - 150));
                 _floatingPalette.ToolSelected += OnFloatingToolSelected;
                 _floatingPalette.MenuCommandTriggered += OnFloatingMenuCommand;
                 _floatingPalette.Show();
@@ -92,8 +116,9 @@ namespace ExpertNormCAD
             if (_floatingLegend == null || !_floatingLegend.IsLoaded)
             {
                 _floatingLegend = new CameralLegendWindow { Owner = this };
-                _floatingLegend.Left = this.Left + 24;
-                _floatingLegend.Top = this.Top + this.ActualHeight - 395;
+                var workArea = SystemParameters.WorkArea;
+                _floatingLegend.Left = Math.Max(workArea.Left, Math.Min(this.Left + 24, workArea.Right - 980));
+                _floatingLegend.Top = Math.Max(workArea.Top, Math.Min(this.Top + 40, workArea.Bottom - 560));
                 _floatingLegend.SymbolChosen += OnFloatingSymbolChosen;
                 _floatingLegend.Show();
             }
@@ -194,17 +219,17 @@ namespace ExpertNormCAD
         {
             _selectedObjItem = item;
             _isProjectDesignActive = isProjectDesign;
-            ActivateTool("NewObj");
-            _floatingPalette?.SetActiveToolHighlight("NewObj");
+
+            // Выбор условного знака не должен сам запускать черчение.
+            // Пользователь отдельно включает инструмент «New» после выбора кода.
+            ActivateTool("Select");
+            _floatingPalette?.SetActiveToolHighlight("Select");
 
             string layer = isProjectDesign ? $"{item.LayerName}_Проект" : item.LayerName;
-
-            TxtCameralStatus.Text = $"Рисование [{item.Code} · {item.Name}] → слой [{layer}]";
+            TxtCameralStatus.Text = $"Код выбран [{item.Code} · {item.Name}] → слой [{layer}]. Для начала рисования отдельно включите «New».";
 
             if (TxtStepHint != null)
-                TxtStepHint.Text = isProjectDesign
-                    ? $"ПРОЕКТ (СП): [{item.Code} · {item.Name}] → проектный слой [{layer}]"
-                    : $"Рисование [{item.Code} · {item.Name}] → слой ГОСТ [{layer}]";
+                TxtStepHint.Text = $"Выбран знак [{item.Code} · {item.Name}]. Сейчас активен режим «Выбор»: щелчок по карте показывает объект, ничего не рисует.";
         }
 
         private void BtnExportGostDirect_Click(object sender, RoutedEventArgs e)
@@ -704,7 +729,8 @@ namespace ExpertNormCAD
             {
                 _selectedObjItem = item;
                 CameralClassifierEngineV2.MarkUsed(item);
-                ActivateTool("NewObj");
+                // Choosing a legend symbol selects its classification only; drawing must be an explicit action.
+                ActivateTool("Select");
                 UpdateActiveObjBadge();
                 RebuildBottomLegend();
             };
@@ -731,6 +757,7 @@ namespace ExpertNormCAD
             _isPointSignMode = false;
             _isRadiusDotMode = false;
             _isRadiusDeleteMode = false;
+            _isPolygonMode = false;
             _photoSnapStep = 0;
 
             _draftPoints.Clear();

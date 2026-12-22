@@ -235,6 +235,42 @@ namespace ExpertNormCAD.Engines
             sb.AppendLine($"- **Всего записей в сессии:** {Math.Max(list.Count, diskLines.Count)}");
             sb.AppendLine();
 
+            var resourceSamples = list.Where(x => x.Module == "Ресурсы компьютера" &&
+                x.Metrics.ContainsKey("ЦП_вся_система")).ToList();
+            if (resourceSamples.Count > 0)
+            {
+                double PeakMetric(string key)
+                {
+                    return resourceSamples
+                        .Select(x => x.Metrics.TryGetValue(key, out string? value) &&
+                                     double.TryParse(value.TrimEnd('%'), NumberStyles.Any,
+                                         CultureInfo.InvariantCulture, out double parsed) ? parsed : double.NaN)
+                        .Where(x => !double.IsNaN(x))
+                        .DefaultIfEmpty(0)
+                        .Max();
+                }
+                double MinMetric(string key)
+                {
+                    return resourceSamples
+                        .Select(x => x.Metrics.TryGetValue(key, out string? value) &&
+                                     double.TryParse(value, NumberStyles.Any,
+                                         CultureInfo.InvariantCulture, out double parsed) ? parsed : double.NaN)
+                        .Where(x => !double.IsNaN(x))
+                        .DefaultIfEmpty(double.NaN)
+                        .Min();
+                }
+
+                sb.AppendLine("## 0. МОНИТОРИНГ РЕСУРСОВ КОМПЬЮТЕРА");
+                sb.AppendLine($"- **Замеров:** {resourceSamples.Count} (интервал около 3 секунд)");
+                sb.AppendLine($"- **Пиковая загрузка ЦП всей системы:** {PeakMetric("ЦП_вся_система"):F1}%");
+                sb.AppendLine($"- **Пиковая загрузка ExpertNormCAD от общей мощности всех ядер:** {PeakMetric("ЦП_процесс_процент_от_всех_ядер"):F1}%");
+                double minFreeRam = MinMetric("ОЗУ_системы_свободно_ГБ");
+                if (!double.IsNaN(minFreeRam))
+                    sb.AppendLine($"- **Минимум свободной физической ОЗУ:** {minFreeRam:F2} ГБ");
+                sb.AppendLine($"- **Пиковая память процесса (рабочий набор):** {resourceSamples.Max(x => x.MemoryMb):F0} МБ");
+                sb.AppendLine();
+            }
+
             if (currentProjectState != null && currentProjectState.Count > 0)
             {
                 sb.AppendLine("## 1. ТЕКУЩЕЕ СОСТОЯНИЕ ПРОЕКТА И СЦЕНЫ");
