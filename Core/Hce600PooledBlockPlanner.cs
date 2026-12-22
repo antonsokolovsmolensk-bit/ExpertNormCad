@@ -71,9 +71,9 @@ public static class Hce600PooledBlockPlanner
             var bridge=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var a in lf)
             {
-                var nearest=uf.Select(b=>(b,D:Dist(a.F,b.F),Y:YawDiff(a.F.Yaw!.Value,b.F.Yaw!.Value)))
-                    .Where(x=>x.D<=o.BridgeRadiusMeters&&x.Y<=o.BridgeYawToleranceDegrees).OrderBy(x=>x.D).FirstOrDefault();
-                if(nearest.b!=null){bridge.Add(a.K);bridge.Add(nearest.b.K);}
+                var nearest=uf.Select(b=>new { Item=b, Distance=Dist(a.F,b.F), Yaw=YawDiff(a.F.Yaw!.Value,b.F.Yaw!.Value) })
+                    .Where(x=>x.Distance<=o.BridgeRadiusMeters&&x.Yaw<=o.BridgeYawToleranceDegrees).OrderBy(x=>x.Distance).FirstOrDefault();
+                if(nearest is not null){bridge.Add(a.K);bridge.Add(nearest.Item.K);}
             }
             if(bridge.Count>0) blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{Hash(lower.Key + "|" + upper.Key)}",lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,Array.Empty<string>(),bridge.ToArray(),true));
         }
