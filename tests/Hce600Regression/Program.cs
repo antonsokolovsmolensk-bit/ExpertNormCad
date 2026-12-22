@@ -176,7 +176,7 @@ static void TestHce600PooledPlanner(string root)
         File.WriteAllBytes(full, new byte[] { 1, 2, 3 });
         bridgeFrames.Add(new Hce600PooledBlockPlanner.Frame(task, "frames/" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg",
             full, "BASE-BRIDGE", "SHIFT-BRIDGE", 1000 + i * 0.2, 2000 + i * 0.2,
-            layer == 0 ? 2.9 : 3.1, 5));
+            layer == 0 ? 0.0 : 3.1, 5));
     }
     var bridgePlan = Hce600PooledBlockPlanner.Build(bridgeFrames);
     var bridgeBlocks = bridgePlan.Blocks.Where(b => b.IsBridge).ToArray();
