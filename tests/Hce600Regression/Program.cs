@@ -158,6 +158,22 @@ static void TestHce600PooledFrameNamespace(string root)
     Require(stagedControls.Records.Any(x => x.Easting == 100 && x.Northing == 200 && x.Elevation == 10) &&
         stagedControls.Records.Any(x => x.Easting == 800 && x.Northing == 900 && x.Elevation == 20),
         "Pooled sidecar must preserve task-specific E/N/H values exactly.");
+    string imagesTxt = Path.Combine(root, "pooled-ns-images.txt");
+    var cameraRows = new List<string>();
+    int cameraId = 1;
+    foreach (var binding in map.Bindings.OrderBy(x => x.ColmapImageName, StringComparer.Ordinal))
+    {
+        cameraRows.Add($"{cameraId} 1 0 0 0 0 0 0 1 {binding.ColmapImageName}");
+        cameraRows.Add(string.Empty);
+        cameraId++;
+    }
+    File.WriteAllLines(imagesTxt, cameraRows);
+    var georefMatch = map.TryGeoreferenceBlock(imagesTxt, staging, controls.Controls,
+        Path.Combine(root, "not-created-dense.ply"), Path.Combine(root, "not-created-georef.ply"),
+        Path.Combine(root, "pooled-georef-report.csv"));
+    Require(!georefMatch.Success && georefMatch.MatchedCameraControls == 2 &&
+        georefMatch.Message.Contains("минимум 6", StringComparison.OrdinalIgnoreCase),
+        "COLMAP images.txt must resolve duplicate source basenames through exact staged names and task-specific E/N/H.");
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
