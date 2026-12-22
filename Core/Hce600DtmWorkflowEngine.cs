@@ -117,8 +117,8 @@ public static class Hce600DtmWorkflowEngine
                 if (!voxels.TryGetValue(key, out var accumulator))
                     voxels[key] = accumulator = new VoxelAccumulator();
                 accumulator.Add(vertex.X, vertex.Y, vertex.Z);
-                if (voxels.Count > 5_000_000)
-                    throw new InvalidDataException("SOR превысил безопасный предел 5 млн voxel-ячеек.");
+                if (voxels.Count > 2_000_000)
+                    throw new InvalidDataException("SOR превысил безопасный предел 2 млн voxel-ячеек; увеличьте размер SOR voxel.");
             }, cancellationToken);
             voxelCount = voxels.Count;
             if (inputVertices < 100 || voxelCount < options.SorNeighbors + 1)
@@ -133,9 +133,9 @@ public static class Hce600DtmWorkflowEngine
                 if ((i & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
                 var current = representatives[i];
                 neighborBuffer.Clear();
-                for (long dx = -2; dx <= 2; dx++)
-                for (long dy = -2; dy <= 2; dy++)
-                for (long dz = -2; dz <= 2; dz++)
+                for (long dx = -1; dx <= 1; dx++)
+                for (long dy = -1; dy <= 1; dy++)
+                for (long dz = -1; dz <= 1; dz++)
                 {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     var key = new VoxelKey(current.Key.X + dx, current.Key.Y + dy, current.Key.Z + dz);
