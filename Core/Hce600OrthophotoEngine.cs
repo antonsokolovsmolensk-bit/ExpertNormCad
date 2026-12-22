@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using OpenCvSharp;
 
 namespace ExpertNormCAD.Core;
@@ -25,7 +26,10 @@ public static class Hce600OrthophotoEngine
 
     public sealed record OrthophotoResult(bool Success, string Message, string OutputPath,
         string WorldFilePath, string MetadataPath, int Width, int Height,
-        double PixelSizeCoordinateUnits, long CoveredPixels);
+        double PixelSizeCoordinateUnits, long CoveredPixels)
+    {
+        public string TabPath { get; init; } = string.Empty;
+    }
 
     private sealed class TextureImage : IDisposable
     {
@@ -191,15 +195,7 @@ public static class Hce600OrthophotoEngine
             }
 
             string worldFile = Path.ChangeExtension(output, ".tfw");
-            File.WriteAllLines(worldFile, new[]
-            {
-                pixelSize.ToString("R", CultureInfo.InvariantCulture),
-                "0",
-                "0",
-                (-pixelSize).ToString("R", CultureInfo.InvariantCulture),
-                (minX + pixelSize / 2).ToString("R", CultureInfo.InvariantCulture),
-                (maxY - pixelSize / 2).ToString("R", CultureInfo.InvariantCulture)
-            });
+            WriteWorldFile(worldFile, pixelSize, minX, maxY);
             string metadata = output + ".json";
             File.WriteAllText(metadata, JsonSerializer.Serialize(new
             {
@@ -215,14 +211,169 @@ public static class Hce600OrthophotoEngine
                 limitations = "Only visible top-facing mesh coverage is represented; vertical facades are not a plan-view orthophoto. Mesh texture quality and gaps are inherited."
             }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
+            string tabPath = WriteMapInfoTab(output, width, height, pixelSize, minX, maxY);
             return new OrthophotoResult(true,
                 $"Ортофото из textured mesh готово: {width}×{height}; покрыто пикселей {coveredPixels:N0}.",
-                output, worldFile, metadata, width, height, pixelSize, coveredPixels);
+                output, worldFile, metadata, width, height, pixelSize, coveredPixels) { TabPath = tabPath };
         }
         finally
         {
             foreach (TextureImage texture in textures) texture.Dispose();
         }
+    }
+
+
+    /// <summary>Streams a georeferenced RGB PLY twice and rasterizes the highest Z point per pixel.</summary>
+    public static OrthophotoResult BuildFromColoredPointCloudPly(string georeferencedPointCloudPly,
+        string outputTifPath, double requestedPixelSizeCoordinateUnits = 0.02,
+        int maximumDimension = 12000, Action<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(georeferencedPointCloudPly))
+            throw new FileNotFoundException("Геопривязанное цветное облако PLY не найдено.", georeferencedPointCloudPly);
+        if (!double.IsFinite(requestedPixelSizeCoordinateUnits) || requestedPixelSizeCoordinateUnits <= 0)
+            throw new ArgumentOutOfRangeException(nameof(requestedPixelSizeCoordinateUnits));
+        if (maximumDimension < 128 || maximumDimension > 12000)
+            throw new ArgumentOutOfRangeException(nameof(maximumDimension));
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+        long scanned = 0;
+        PlyPointCloudReader.ReadVertices(georeferencedPointCloudPly, vertex =>
+        {
+            if (!vertex.HasColor)
+                throw new InvalidDataException("Для построения цветного ортофотоплана PLY должен содержать RGB-поля red/green/blue.");
+            minX = Math.Min(minX, vertex.X); maxX = Math.Max(maxX, vertex.X);
+            minY = Math.Min(minY, vertex.Y); maxY = Math.Max(maxY, vertex.Y);
+            scanned++;
+        }, cancellationToken);
+        if (scanned == 0 || !(maxX > minX) || !(maxY > minY))
+            throw new InvalidDataException("Цветное облако PLY не содержит достаточной площади E/N для ортофотоплана.");
+        double spanX = maxX - minX, spanY = maxY - minY;
+        double pixelSize = Math.Max(requestedPixelSizeCoordinateUnits, Math.Max(spanX, spanY) / maximumDimension);
+        int width = Math.Max(1, checked((int)Math.Ceiling(spanX / pixelSize)));
+        int height = Math.Max(1, checked((int)Math.Ceiling(spanY / pixelSize)));
+        while ((long)width * height > 16_000_000L)
+        {
+            pixelSize *= 1.05;
+            width = Math.Max(1, checked((int)Math.Ceiling(spanX / pixelSize)));
+            height = Math.Max(1, checked((int)Math.Ceiling(spanY / pixelSize)));
+        }
+        progress?.Invoke($"Ортофото: растеризация {scanned:N0} RGB-точек в сетку {width}×{height}...");
+        int pixelCount = checked(width * height);
+        var zBuffer = new double[pixelCount];
+        Array.Fill(zBuffer, double.NegativeInfinity);
+        var pixels = new byte[checked(pixelCount * 4)];
+        long accepted = 0;
+        PlyPointCloudReader.ReadVertices(georeferencedPointCloudPly, vertex =>
+        {
+            if ((accepted & 0x3FFFF) == 0) cancellationToken.ThrowIfCancellationRequested();
+            int col = Math.Clamp((int)Math.Floor((vertex.X - minX) / pixelSize), 0, width - 1);
+            int row = Math.Clamp((int)Math.Floor((maxY - vertex.Y) / pixelSize), 0, height - 1);
+            int index = row * width + col;
+            if (vertex.Z > zBuffer[index])
+            {
+                zBuffer[index] = vertex.Z;
+                int offset = index * 4;
+                pixels[offset] = vertex.B; pixels[offset + 1] = vertex.G;
+                pixels[offset + 2] = vertex.R; pixels[offset + 3] = 255;
+            }
+            accepted++;
+        }, cancellationToken);
+        long coveredPixels = zBuffer.LongCount(double.IsFinite);
+        if (coveredPixels == 0) throw new InvalidDataException("Не удалось растеризовать ни одной точки цветного облака.");
+
+        // Fill only isolated one-pixel holes with at least five covered neighbours.
+        byte[] filledPixels = (byte[])pixels.Clone();
+        long filledCount = 0;
+        for (int row = 1; row < height - 1; row++)
+        {
+            if ((row & 127) == 0) cancellationToken.ThrowIfCancellationRequested();
+            for (int col = 1; col < width - 1; col++)
+            {
+                int index = row * width + col;
+                if (double.IsFinite(zBuffer[index])) continue;
+                int neighbours = 0, bestIndex = -1;
+                double bestZ = double.NegativeInfinity;
+                for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    int candidate = (row + dy) * width + col + dx;
+                    if (!double.IsFinite(zBuffer[candidate])) continue;
+                    neighbours++;
+                    if (zBuffer[candidate] > bestZ) { bestZ = zBuffer[candidate]; bestIndex = candidate; }
+                }
+                if (neighbours < 5 || bestIndex < 0) continue;
+                Array.Copy(pixels, bestIndex * 4, filledPixels, index * 4, 4);
+                filledCount++;
+            }
+        }
+        pixels = filledPixels;
+        coveredPixels += filledCount;
+
+        string output = Path.GetFullPath(outputTifPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        string temporary = output + ".tmp.tif";
+        try
+        {
+            using var image = new Mat(height, width, MatType.CV_8UC4, Scalar.All(0));
+            Marshal.Copy(pixels, 0, image.Data, pixels.Length);
+            if (!Cv2.ImWrite(temporary, image))
+                throw new IOException("OpenCV не смог записать TIFF из цветного облака.");
+            File.Move(temporary, output, overwrite: true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+
+        string worldFile = Path.ChangeExtension(output, ".tfw");
+        WriteWorldFile(worldFile, pixelSize, minX, maxY);
+        string tabPath = WriteMapInfoTab(output, width, height, pixelSize, minX, maxY);
+        string metadata = output + ".json";
+        File.WriteAllText(metadata, JsonSerializer.Serialize(new
+        {
+            algorithm = "hce600-rgb-pointcloud-topdown-max-z-v1",
+            product = "ORTHOPHOTO",
+            sourcePointCloud = Path.GetFullPath(georeferencedPointCloudPly),
+            inputVertices = scanned,
+            width, height, pixelSizeCoordinateUnits = pixelSize, requestedPixelSizeCoordinateUnits,
+            xMinimum = minX, yMaximum = maxY, coveredPixels, filledSinglePixelGaps = filledCount,
+            projection = "Top-down RGB point rasterization; highest Z point wins per pixel.",
+            coordinateReference = "Source local E/N values are copied unchanged; MapInfo TAB declares NonEarth metres. No EPSG/CRS transformation or vertical datum is assigned.",
+            limitations = "Point-cloud orthoprojection, not mesh texture reconstruction. Only isolated one-pixel gaps with at least five valid neighbours are filled."
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        progress?.Invoke($"Ортофото готово: {width}×{height}; заполнено мелких пустот {filledCount:N0}.");
+        return new OrthophotoResult(true,
+            $"Ортофото из цветного облака готово: {width}×{height}; покрыто пикселей {coveredPixels:N0}.",
+            output, worldFile, metadata, width, height, pixelSize, coveredPixels) { TabPath = tabPath };
+    }
+
+    private static void WriteWorldFile(string worldFile, double pixelSize, double minX, double maxY)
+    {
+        File.WriteAllLines(worldFile, new[]
+        {
+            pixelSize.ToString("R", CultureInfo.InvariantCulture), "0", "0",
+            (-pixelSize).ToString("R", CultureInfo.InvariantCulture),
+            (minX + pixelSize / 2).ToString("R", CultureInfo.InvariantCulture),
+            (maxY - pixelSize / 2).ToString("R", CultureInfo.InvariantCulture)
+        });
+    }
+
+    private static string WriteMapInfoTab(string tifPath, int width, int height,
+        double pixelSize, double minX, double maxY)
+    {
+        string tabPath = Path.ChangeExtension(tifPath, ".tab");
+        double left = minX + pixelSize / 2, top = maxY - pixelSize / 2;
+        double right = left + (width - 1) * pixelSize;
+        double bottom = top - (height - 1) * pixelSize;
+        string imageName = Path.GetFileName(tifPath).Replace("\"", "");
+        string tab = "!table\n!version 300\n!charset WindowsLatin1\n\nDefinition Table\n" +
+            "  File \"" + imageName + "\"\n  Type \"RASTER\"\n" +
+            $"  (1, 1) ({left.ToString("R", CultureInfo.InvariantCulture)}, {top.ToString("R", CultureInfo.InvariantCulture)}) Label \"Top Left\",\n" +
+            $"  ({width}, 1) ({right.ToString("R", CultureInfo.InvariantCulture)}, {top.ToString("R", CultureInfo.InvariantCulture)}) Label \"Top Right\",\n" +
+            $"  ({width}, {height}) ({right.ToString("R", CultureInfo.InvariantCulture)}, {bottom.ToString("R", CultureInfo.InvariantCulture)}) Label \"Bottom Right\",\n" +
+            $"  (1, {height}) ({left.ToString("R", CultureInfo.InvariantCulture)}, {bottom.ToString("R", CultureInfo.InvariantCulture)}) Label \"Bottom Left\"\n" +
+            "  CoordSys NonEarth Units \"m\"\n";
+        File.WriteAllText(tabPath, tab, new UTF8Encoding(false));
+        return tabPath;
     }
 
     private static long RasterizeFace(Face face, float[] xs, float[] ys, float[] zs,
