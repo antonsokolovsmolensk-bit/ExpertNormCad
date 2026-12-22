@@ -8158,3 +8158,6 @@ CI/package request [package] — final HCE600 DTM workflow after UI safety revie
 
 
 CI/package request [package] — final DTM engine revision: duplicate PointIDs are rejected across Ground and Check collections before raster fitting; regression suite includes separate independent-check acceptance.
+
+
+CI/package request [package] — final DTM QA separation: full structural raster audit is preserved in its own sidecar; independent Check-point VRMS/bias remains a separate accuracy report. Regression asserts both reports exist.
