@@ -8963,3 +8963,13 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 
 - Windows CI run `51102354287`: OpenMVS CPU runtime smoke и COLMAP 4.1.1 CPU runtime smoke прошли; сборка дошла до C# compile и выявила одну ошибку: `denseResolutionLevel` использовался внутри `BuildGlobalDenseTaskAsync`, но не был передан в его параметры.
 - Исправлено: значение теперь явно передаётся от `RunAsync` в global dense helper и далее в `BuildFromColmapWorkspace`. Ожидается новый CI на следующем HEAD.
+
+
+## HCE600 CPU/AMD acceleration branch — 2026-12-23
+- Work is isolated in `feature/hce600-cpu-amd-speedup`; do not merge to `main` without explicit approval.
+- OpenMVS resolution selector is implemented; Level 1 remains the compatibility default.
+- Optional per-ImageTask Spatial + Sequence matching uses `match_list.txt`: sequence window ±15; E/N radius 30 m; vertical gate |ΔH|≤4 m. It does not use Yaw/Pitch/Roll.
+- Missing/ambiguous local E/N/H or a failed custom matcher returns to standard COLMAP sequential matching. Matching mode participates in block fingerprints.
+- The pooled namespace matcher remains unchanged in this iteration pending preservation of original pass order in the pooled staging namespace.
+- OpenCV UMat/OpenCL is not enabled. Any future AMD driver probe must run out-of-process with a hard 500 ms timeout; only a measured, quality-preserving preprocessing operation may be enabled. COLMAP's own SIFT/OpenMVS pipeline is not automatically accelerated by OpenCV UMat.
+- Current feature-branch CI and a real HCE600 scene benchmark must be verified before calling the stage complete.
