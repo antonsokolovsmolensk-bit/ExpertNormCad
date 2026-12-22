@@ -17,6 +17,7 @@
             <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0"/>
             <Button Content="Изометрия" Click="IsoView_Click" Padding="12,6"/>
             <Button Content="Загрузить пикеты…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0"/>
+            <Button Content="SOR / PMF → DTM…" Click="OpenDtmWorkflow_Click" Padding="12,6" Margin="4,0,6,0"/>
             <ComboBox x:Name="CmbPointAccuracy" Width="92" SelectedIndex="1" SelectionChanged="PointAccuracy_SelectionChanged"
                       VerticalAlignment="Center" Margin="0,0,6,0">
                 <ComboBoxItem Content="HRMS"/><ComboBoxItem Content="VRMS"/>
