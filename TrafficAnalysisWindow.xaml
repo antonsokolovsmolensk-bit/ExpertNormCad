@@ -16,11 +16,27 @@
                 <Button Content="1. Выбрать видео" Click="SelectVideo_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать исходное видео для анализа транспортного потока."/>
                 <Button x:Name="BtnDownloadModel" Content="Скачать YOLOX-S COCO (Apache-2.0)" Click="DownloadModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Загрузить официальную модель YOLOX-S COCO (Apache-2.0) для локального CPU-распознавания."/>
                 <Button Content="Выбрать ONNX…" Click="SelectModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать локальный детектор в формате ONNX."/>
-                <Button Content="Рисовать створ" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Задать линию створа двумя щелчками по кадру; пересечения транспорта будут учитываться по ней."/>
-                <Button Content="Очистить створ" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Удалить линию створа и задать её заново."/>
+                <Button Content="Рисовать выбранный створ" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Задать линию створа двумя щелчками по кадру; пересечения транспорта будут учитываться по ней."/>
+                <Button Content="Очистить выбранный створ" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Удалить линию створа и задать её заново."/>
                 <Button x:Name="BtnRunAnalysis" Content="▶ Запустить анализ" Click="RunAnalysis_Click"
                         Background="#047857" Foreground="White" FontWeight="Bold" Padding="14,7" Margin="0,0,8,0" ToolTip="Запустить обнаружение и сопровождение транспорта, подсчёт пересечений створа и интенсивности."/>
                 <Button Content="Отмена" Click="CancelAnalysis_Click" Padding="12,7" ToolTip="Выполнить действие «Отмена» в камеральном модуле."/>
+            </WrapPanel>
+            <WrapPanel Margin="0,4,0,2">
+                <TextBlock Text="Подход:" VerticalAlignment="Center" Margin="2,0,5,0"/>
+                <TextBox x:Name="TxtGateName" Width="110" Text="Луч 1" Margin="0,0,8,0"
+                         ToolTip="Название подхода/луча дороги для матрицы «Откуда → Куда»."/>
+                <TextBlock Text="Направление въезда:" VerticalAlignment="Center" Margin="2,0,5,0"/>
+                <ComboBox x:Name="CmbGateEntryDirection" Width="115" SelectedIndex="0" Margin="0,0,8,0"
+                          ToolTip="Укажите, какое направление пересечения этой линии означает въезд на перекрёсток.">
+                    <ComboBoxItem Content="FORWARD"/>
+                    <ComboBoxItem Content="REVERSE"/>
+                </ComboBox>
+                <Button Content="+ Добавить створ" Click="AddGate_Click" Padding="10,5" Margin="0,0,8,0"
+                        ToolTip="Добавить отдельную линию подхода. Для каждого луча задайте имя и направление въезда."/>
+                <ListBox x:Name="LstGates" Width="310" Height="52" SelectionChanged="GateSelectionChanged"
+                         Background="#0F172A" Foreground="#F8FAFC"
+                         ToolTip="Выберите створ, который будете рисовать или очищать. Поддерживается пять и более подходов."/>
             </WrapPanel>
             <TextBlock x:Name="TxtVideoInfo" Text="Видео не выбрано" Foreground="#CBD5E1" Margin="2,8,2,2"/>
             <TextBlock x:Name="TxtModelInfo" Text="YOLOX-S не загружена" Foreground="#FBBF24" Margin="2,2,2,2"/>
@@ -90,7 +106,7 @@
         </DataGrid>
 
         <DockPanel Grid.Row="4">
-            <TextBlock x:Name="TxtTrafficStatus" Text="Выберите видео, загрузите модель и задайте створ двумя щелчками по кадру."
+            <TextBlock x:Name="TxtTrafficStatus" Text="Выберите видео, добавьте подходы кнопкой «+ Добавить створ» и задайте линии на кадре."
                        Foreground="#BAE6FD" TextWrapping="Wrap" VerticalAlignment="Center"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button Content="Экспорт CSV" Click="ExportCsv_Click" Padding="10,6" Margin="8,0,4,0" ToolTip="Сохранить интенсивность и классификацию в CSV."/>
