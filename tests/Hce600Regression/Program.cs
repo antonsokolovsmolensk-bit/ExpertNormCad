@@ -63,6 +63,7 @@ try
     TestHce600StitchOutputRootResolution(root);
     TestHce600ResumeArtifactRecovery(root);
     TestHce600ResumeQueueStore(root);
+    TestHce600SpatialSequenceMatcher(root);
     TestHce600PooledPlanner(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
@@ -2799,3 +2800,34 @@ sealed class DisposableRaySet : IDisposable
 
 
 
+
+
+static void TestHce600SpatialSequenceMatcher(string root)
+{
+    string dir = Path.Combine(root, "spatial-sequence-fixture");
+    Directory.CreateDirectory(dir);
+    var images = new List<string>();
+    var csv = new StringBuilder("ImgName,Northing,Easting,Elevation\\n");
+    for (int i = 0; i < 18; i++)
+    {
+        string name = "frame_" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg";
+        string path = Path.Combine(dir, name);
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+        images.Add(path);
+        double east = i == 17 ? 10 : i * 100;
+        double height = i == 1 ? 10 : 0;
+        csv.AppendLine($"{name},{0.ToString(CultureInfo.InvariantCulture)},{east.ToString(CultureInfo.InvariantCulture)},{height.ToString(CultureInfo.InvariantCulture)}");
+    }
+    File.WriteAllText(Path.Combine(dir, "posFile_NE.txt"), csv.ToString(), new UTF8Encoding(false));
+    string list = Path.Combine(dir, "match_list.txt");
+    var result = Hce600SpatialSequenceMatcher.WriteMatchList(dir, images, list);
+    Require(result.Success, "Spatial + Sequence matcher did not create a match list: " + result.Message);
+    Require(result.SequencePairs == 150, "Sequence matcher must include all neighbors within ±15 frames.");
+    Require(result.SpatialPairs == 1, "Spatial matcher must add only the distant same-height pair and reject |ΔH| > 4 m.");
+    Require(result.TotalPairs == 151, "Duplicate sequence/spatial pairs must be deduplicated.");
+    string[] lines = File.ReadAllLines(list);
+    Require(lines.Length == result.TotalPairs, "match_list.txt line count differs from the reported pair count.");
+    Require(lines.Any(x => x.Contains("frame_00.jpg", StringComparison.Ordinal) &&
+                           x.Contains("frame_17.jpg", StringComparison.Ordinal)),
+        "Spatially close first/last frames must be included despite a large sequence gap.");
+}
