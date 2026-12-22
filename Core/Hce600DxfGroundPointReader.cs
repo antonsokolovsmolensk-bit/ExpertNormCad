@@ -23,6 +23,8 @@ public static class Hce600DxfGroundPointReader
     private sealed record Pair(int Code, string Value);
     private sealed record Entity(string Type, List<Pair> Data, int Index);
     private sealed record Label(double X, double Y, string Text, string Layer, int Index);
+    private sealed record BlockDefinition(double BaseX, double BaseY, double BaseZ,
+        IReadOnlyList<Entity> Entities);
 
     private static readonly string[] IdTags = { "POINTID", "POINT_ID", "ID", "NAME", "NUMBER", "NUM", "POINT", "CODE" };
     private static readonly string[] ExcludedLayerTokens =
@@ -39,7 +41,8 @@ public static class Hce600DxfGroundPointReader
         string encodingName;
         string text = Decode(File.ReadAllBytes(path), out encodingName);
         var pairs = ParsePairs(text);
-        var entities = ReadEntities(pairs);
+        var entities = ReadEntities(pairs, "ENTITIES");
+        var blocks = ReadBlockDefinitions(pairs);
         var labels = entities.Where(e => e.Type is "TEXT" or "MTEXT")
             .Select(e => TryLabel(e, out var label) ? label : null)
             .Where(x => x != null).Cast<Label>()
@@ -66,6 +69,34 @@ public static class Hce600DxfGroundPointReader
             {
                 warnings.Add($"DXF entity #{entity.Index} ({entity.Type}) пропущена: отсутствует конечная координата X/Y/Z.");
                 continue;
+            }
+
+            // An INSERT may reference a block whose POINT geometry is offset from
+            // the block base point. Apply insertion scale, Z rotation and translation.
+            if (entity.Type == "INSERT" &&
+                blocks.TryGetValue(GetString(entity.Data, 2) ?? string.Empty, out var block))
+            {
+                var blockPoint = block.Entities.FirstOrDefault(x => x.Type == "POINT");
+                if (blockPoint != null)
+                {
+                    if (!TryCoordinate(blockPoint.Data, 10, out double localX) ||
+                        !TryCoordinate(blockPoint.Data, 20, out double localY) ||
+                        !TryCoordinate(blockPoint.Data, 30, out double localZ))
+                    {
+                        warnings.Add($"DXF INSERT entity #{entity.Index}: POINT внутри блока не содержит конечных X/Y/Z.");
+                        continue;
+                    }
+                    double sx = OptionalNumber(entity.Data, 41, 1);
+                    double sy = OptionalNumber(entity.Data, 42, 1);
+                    double sz = OptionalNumber(entity.Data, 43, 1);
+                    double angle = OptionalNumber(entity.Data, 50, 0) * Math.PI / 180.0;
+                    double dx = (localX - block.BaseX) * sx;
+                    double dy = (localY - block.BaseY) * sy;
+                    double dz = (localZ - block.BaseZ) * sz;
+                    easting += dx * Math.Cos(angle) - dy * Math.Sin(angle);
+                    northing += dx * Math.Sin(angle) + dy * Math.Cos(angle);
+                    height += dz;
+                }
             }
 
             var attributes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -148,7 +179,7 @@ public static class Hce600DxfGroundPointReader
         return result;
     }
 
-    private static List<Entity> ReadEntities(IReadOnlyList<Pair> pairs)
+    private static List<Entity> ReadEntities(IReadOnlyList<Pair> pairs, string sectionName)
     {
         var result = new List<Entity>();
         bool inEntities = false;
@@ -157,7 +188,7 @@ public static class Hce600DxfGroundPointReader
             if (pairs[i].Code == 0 && pairs[i].Value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
             {
                 inEntities = i + 1 < pairs.Count && pairs.Skip(i + 1).Take(2)
-                    .Any(p => p.Code == 2 && p.Value.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase));
+                    .Any(p => p.Code == 2 && p.Value.Equals(sectionName, StringComparison.OrdinalIgnoreCase));
                 i++;
                 continue;
             }
@@ -175,6 +206,34 @@ public static class Hce600DxfGroundPointReader
             result.Add(new Entity(type, data, result.Count + 1));
         }
         return result;
+    }
+
+    private static Dictionary<string, BlockDefinition> ReadBlockDefinitions(IReadOnlyList<Pair> pairs)
+    {
+        var section = ReadEntities(pairs, "BLOCKS");
+        var blocks = new Dictionary<string, BlockDefinition>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < section.Count; i++)
+        {
+            if (section[i].Type != "BLOCK") continue;
+            Entity header = section[i];
+            string? name = GetString(header.Data, 2);
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            double bx = OptionalNumber(header.Data, 10, 0);
+            double by = OptionalNumber(header.Data, 20, 0);
+            double bz = OptionalNumber(header.Data, 30, 0);
+            var contents = new List<Entity>();
+            for (int j = i + 1; j < section.Count && section[j].Type != "ENDBLK"; j++)
+                contents.Add(section[j]);
+            blocks[name] = new BlockDefinition(bx, by, bz, contents);
+        }
+        return blocks;
+    }
+
+    private static double OptionalNumber(IReadOnlyList<Pair> data, int code, double fallback)
+    {
+        string? raw = GetString(data, code);
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) &&
+            double.IsFinite(value) ? value : fallback;
     }
 
     private static bool TryLabel(Entity entity, out Label label)
