@@ -108,6 +108,14 @@ static void TestHce600PooledPlanner(string root)
     Require(blocked,"Existing legacy queue-state.json must block pooled replanning.");
     File.Delete(legacy);Hce600PooledManifestStore.SaveNew(output,plan);
     Require(File.Exists(Hce600PooledManifestStore.GetPath(output)),"New pooled project must persist separate v2 manifest.");
+    var snapshot = Hce600PooledManifestStore.Load(output);
+    Require(snapshot.Blocks.Count == plan.Blocks.Count &&
+        snapshot.States.Values.All(x => x.Status == "PENDING" && x.Fingerprint.Length == 64),
+        "Pooled manifest must persist every block with a deterministic fingerprint and initial state.");
+    string firstPooledKey = plan.Blocks[0].Key;
+    var updated = Hce600PooledManifestStore.UpdateBlockState(output, firstPooledKey, "RUNNING");
+    Require(updated.States[firstPooledKey].Status == "RUNNING",
+        "Pooled block resume state must update atomically without changing the block definition.");
 }
 
 static void TestHce600PooledFrameNamespace(string root)
