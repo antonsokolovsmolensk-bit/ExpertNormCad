@@ -606,3 +606,7 @@ SHA-256 ZIP:
 
 
 - Run `51101734733`: OpenMVS help capture returned empty stdout/stderr, so the gate could not decide whether the option exists. This was an inconclusive probe, not a confirmed unsupported option. Workflow now captures output through redirected files and retries `--help`; another run is required before compatibility is confirmed.
+
+
+- Исправлен первоначальный default: OpenMVS 2.4.0 без явного параметра использует Level 1, поэтому настройка и UI теперь стартуют с Level 1 для сохранения legacy поведения. Level 0 выбирается вручную и требует оценки RAM/качества.
+- Help-based runtime CI gate удалён после трёх неинформативных запусков: Windows binary не отдаёт help текст через stdout/stderr. Опция подтверждается upstream документацией/issue tracker, а regression проверяет сформированные CLI аргументы. Реальный smoke на контрольной сцене остаётся обязательным до приёмки.
