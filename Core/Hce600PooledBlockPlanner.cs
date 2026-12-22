@@ -117,15 +117,21 @@ public static class Hce600PooledBlockPlanner
                     if(windowStart+windowCount>=ordered.Count) break;
                 }
 
-                // Fold a tiny trailing primary remainder into the immediately preceding
-                // trajectory block when the combined input (including its context) stays <=500.
+                // A primary tail smaller than 80 frames is not a viable SfM block.
+                // Fold it into the preceding block; the expanded input may reach 550
+                // frames, while primary ownership remains exactly-once.
                 while(blocks.Count>segmentBlockStart+1)
                 {
                     Block tail=blocks[^1], previous=blocks[^2];
-                    int tailSize=tail.Primary.Count+tail.Context.Count;
                     int mergedSize=previous.Primary.Count+previous.Context.Count+tail.Primary.Count;
-                    if(tailSize>=150||mergedSize>500) break;
-                    var merged=previous with { Primary=previous.Primary.Concat(tail.Primary).ToArray() };
+                    if(tail.Primary.Count>=80||mergedSize>550) break;
+                    var merged=previous with
+                    {
+                        Primary=previous.Primary.Concat(tail.Primary).ToArray(),
+                        Context=previous.Context.Concat(tail.Context)
+                            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                    };
+                    if(merged.Primary.Count+merged.Context.Count>550) break;
                     blocks[^2]=merged;
                     foreach(string key in tail.Primary) owners[key]=previous.Key;
                     blocks.RemoveAt(blocks.Count-1);
@@ -133,8 +139,10 @@ public static class Hce600PooledBlockPlanner
             }
         }
 
-        // Bridge blocks connect only genuinely overlapping, vertically separated trajectory
-        // segments. They are context-only and never contribute duplicate DSM/DTM ownership.
+        // Bridges are context-only. Small bridge sets (<80 frames) are folded into
+        // the adjacent ordinary blocks instead of launching a fragile 2–8 image SfM run.
+        // Lower-pass frames become context for the upper block and vice versa. This
+        // preserves cross-level tie context without assigning any frame a second primary owner.
         var normal=blocks.ToArray();
         foreach(var lower in normal)
         foreach(var upper in normal.Where(x=>x.CoordinateContext==lower.CoordinateContext&&
@@ -150,10 +158,30 @@ public static class Hce600PooledBlockPlanner
                     .OrderBy(x=>x.Distance).FirstOrDefault();
                 if(nearest is not null){bridge.Add(a.K);bridge.Add(nearest.Item.K);}
             }
-            if(bridge.Count>0)
-                blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{Hash(lower.Key+"|"+upper.Key)}",
-                    lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,
-                    Array.Empty<string>(),bridge.ToArray(),true));
+            if(bridge.Count==0) continue;
+            if(bridge.Count<80)
+            {
+                string[] lowerContext=bridge.Where(k=>lower.Primary.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
+                string[] upperContext=bridge.Where(k=>upper.Primary.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray();
+                var expandedLower=lower with { Context=lower.Context.Concat(upperContext)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
+                var expandedUpper=upper with { Context=upper.Context.Concat(lowerContext)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
+                if(expandedLower.Primary.Count+expandedLower.Context.Count<=550 &&
+                   expandedUpper.Primary.Count+expandedUpper.Context.Count<=550)
+                {
+                    int lowerIndex=blocks.FindIndex(x=>x.Key==lower.Key);
+                    int upperIndex=blocks.FindIndex(x=>x.Key==upper.Key);
+                    blocks[lowerIndex]=expandedLower;
+                    blocks[upperIndex]=expandedUpper;
+                    continue;
+                }
+                warnings.Add($"Small bridge {lower.Key} <-> {upper.Key} could not be folded within the 550-frame safety cap; bridge omitted from SfM execution.");
+                continue;
+            }
+            blocks.Add(new Block($"POOL/{Hash(lower.CoordinateContext)}/BRIDGE/{Hash(lower.Key+"|"+upper.Key)}",
+                lower.CoordinateContext,lower.HeightLayer,-1,lower.CellE,lower.CellN,
+                Array.Empty<string>(),bridge.ToArray(),true));
         }
         if(owners.Count!=all.Count)
             throw new InvalidDataException($"Primary ownership incomplete: {all.Count-owners.Count} source frames have no owner.");
