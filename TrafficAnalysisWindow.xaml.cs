@@ -535,7 +535,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             _movements = BuildGateMovements();
             string dbPath = SaveAnalysisToDatabase(duration);
             GridTrafficCrossings.ItemsSource = _crossings;
-            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; уникальных ТС перекрёстка {_tracks.Count:N0}; пересечений створов {_crossings.Count:N0}; пар «въезд→выезд» {_movements.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
+            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; уникальных ТС, пересёкших створы {IntersectionTrackCount:N0}; пересечений створов {_crossings.Count:N0}; пар «въезд→выезд» {_movements.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
         {
@@ -602,6 +602,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             throw new InvalidDataException(label + $": значение должно быть от {min} до {max}.");
         return parsed;
     }
+
+    private int IntersectionTrackCount => _crossings.Select(x => x.TrackId)
+        .Distinct(StringComparer.Ordinal).Count();
 
     private IReadOnlyList<TrafficGateMovement> BuildGateMovements()
     {
@@ -880,7 +883,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
             var movementsSheet = workbook.Worksheets.Add("Корреспонденции");
             movementsSheet.Cell(1, 1).Value = "Уникальные ТС перекрёстка";
-            movementsSheet.Cell(1, 2).Value = _tracks.Count;
+            movementsSheet.Cell(1, 2).Value = IntersectionTrackCount;
             movementsSheet.Cell(2, 1).Value = "Сформировано пар въезд → выезд";
             movementsSheet.Cell(2, 2).Value = _movements.Count;
             string[] movementHeaders = { "TrackId", "Откуда (въезд)", "Куда (выезд)",
