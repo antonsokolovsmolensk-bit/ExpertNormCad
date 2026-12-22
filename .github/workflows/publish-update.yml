@@ -1,20 +1,20 @@
 name: Publish ExpertNormCAD update
 on:
   push:
-    branches: [feature/cmm-integrated-dtm-dsm]
+    branches: [main, feature/cmm-integrated-dtm-dsm]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       release_version:
         description: "Версия релиза без префикса v"
         required: true
-        default: "1.10.13"
+        default: "1.10.53"
         type: string
 permissions:
   contents: write
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && contains(github.event.head_commit.message, 'release:'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'release:')) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/cmm-integrated-dtm-dsm' && contains(github.event.head_commit.message, 'release:'))
     runs-on: windows-latest
     steps:
       - name: Checkout tested commit
@@ -114,6 +114,8 @@ jobs:
           name: ExpertNormCAD v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
+          prerelease: false
+          make_latest: true
           files: |
             ExpertNormCAD_Update.zip
             ExpertNormCAD_Delta.zip

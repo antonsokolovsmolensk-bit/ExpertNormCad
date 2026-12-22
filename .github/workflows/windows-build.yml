@@ -4,6 +4,7 @@ name: Unified Windows control build
 on:
   push:
     branches:
+      - main
       - integration/full-control-build-2026-12
       - pooled/namespaced-georeference
   workflow_dispatch:

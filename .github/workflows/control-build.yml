@@ -1,0 +1,111 @@
+
+name: Publish compact control build
+on:
+  workflow_run:
+    workflows: ["Windows build"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-control-build-main
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout exact tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Download Windows CI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ExpertNormCAD-TestBuild-win-x64
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: incoming
+      - name: Build compact delta from verified build 2137
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runNumber = [int]'${{ github.event.workflow_run.run_number }}'
+          $repo = '${{ github.repository }}'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $fullZip = Get-ChildItem incoming -Filter 'ExpertNormCAD_TestBuild_win-x64.zip' | Select-Object -First 1
+          if (-not $fullZip) { throw 'Self-contained CI package is missing from downloaded artifact.' }
+          Expand-Archive -Path $fullZip.FullName -DestinationPath publish -Force
+          if (-not (Test-Path 'publish/ExpertNormCAD.exe')) { throw 'ExpertNormCAD.exe missing.' }
+          $baseRelease = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/tags/control-50578212999"
+          $baseAsset = $baseRelease.assets | Where-Object { $_.name -eq 'ExpertNormCAD-Standard-win-x64.zip' } | Select-Object -First 1
+          if (-not $baseAsset) { throw 'Build 2137 baseline archive is missing.' }
+          Invoke-WebRequest -Headers $headers -Uri $baseAsset.browser_download_url -OutFile baseline.zip
+          Expand-Archive -Path baseline.zip -DestinationPath baseline -Force
+          $baseRoot = (Resolve-Path baseline).Path
+          $baseFiles = @()
+          Get-ChildItem baseline -File -Recurse | ForEach-Object {
+            $rel = $_.FullName.Substring($baseRoot.Length).TrimStart([char]92).Replace([char]92, '/')
+            $baseFiles += [ordered]@{ Path=$rel; Sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+          }
+          if ($baseFiles.Count -eq 0) { throw 'Baseline inventory is empty.' }
+          $root = (Resolve-Path publish).Path
+          $changed = @()
+          $currentPaths = @{}
+          $baseLookup = @{}
+          foreach ($entry in $baseFiles) { $baseLookup[$entry.Path] = $entry.Sha256 }
+          Get-ChildItem publish -File -Recurse | ForEach-Object {
+            $rel = $_.FullName.Substring($root.Length).TrimStart([char]92).Replace([char]92, '/')
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $currentPaths[$rel] = $true
+            if (-not $baseLookup.ContainsKey($rel) -or $baseLookup[$rel] -ne $hash) { $changed += [ordered]@{ Path=$rel; Sha256=$hash; Size=$_.Length } }
+          }
+          $deleted = @() # Preserve user-facing launcher/docs and any files outside the current publish set.
+          New-Item -ItemType Directory -Force -Path delta-staging | Out-Null
+          foreach ($entry in $changed) {
+            $dest = Join-Path 'delta-staging' ($entry.Path.Replace('/', [char]92))
+            New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+            Copy-Item -LiteralPath (Join-Path 'publish' ($entry.Path.Replace('/', [char]92))) -Destination $dest
+          }
+          if ($changed.Count -eq 0) { throw 'No changed files; refusing empty control package.' }
+          if (-not ($changed | Where-Object { $_.Path -eq 'ExpertNormCAD.exe' })) {
+            $exePath = 'publish/ExpertNormCAD.exe'
+            $exeDest = 'delta-staging/ExpertNormCAD.exe'
+            Copy-Item -LiteralPath $exePath -Destination $exeDest -Force
+            $exeHash = (Get-FileHash $exeDest -Algorithm SHA256).Hash.ToLowerInvariant()
+            $changed += [ordered]@{ Path='ExpertNormCAD.exe'; Sha256=$exeHash; Size=(Get-Item $exeDest).Length }
+          }
+          $baseId = 'control-baseline-2137-0499d73b81febbf809ba3597a704e69be212c44d'
+          $markerPath = 'delta-staging/ExpertNormCAD_ControlBase.txt'
+          Set-Content -Path $markerPath -Value $baseId -NoNewline -Encoding ASCII
+          $markerHash = (Get-FileHash $markerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $changed += [ordered]@{ Path='ExpertNormCAD_ControlBase.txt'; Sha256=$markerHash; Size=(Get-Item $markerPath).Length }
+          Compress-Archive -Path 'delta-staging/*' -DestinationPath 'ExpertNormCAD_ControlDelta.zip' -CompressionLevel Optimal
+          Copy-Item 'ExpertNormCAD_ControlDelta.zip' 'ExpertNormCAD-Standard-win-x64.zip' -Force
+          $legacySha = (Get-FileHash 'ExpertNormCAD-Standard-win-x64.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content 'ExpertNormCAD-Standard-win-x64.zip.sha256' "$legacySha  ExpertNormCAD-Standard-win-x64.zip" -Encoding ASCII
+          $deltaBytes = (Get-Item 'ExpertNormCAD_ControlDelta.zip').Length
+          $manifest = [ordered]@{ BaseVersion='1.10.15'; BaseId=$baseId; Version="control-$runNumber"; BaseFiles=@($baseFiles | Sort-Object Path); Files=@($changed); Delete=@($deleted | Sort-Object) }
+          $manifest | ConvertTo-Json -Depth 10 | Set-Content -Path 'ExpertNormCAD_ControlDelta.json' -Encoding utf8
+          $sha = (Get-FileHash 'ExpertNormCAD_ControlDelta.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content 'ExpertNormCAD_ControlDelta.zip.sha256' "$sha  ExpertNormCAD_ControlDelta.zip" -Encoding ASCII
+          "Delta size: $deltaBytes bytes ($([math]::Round($deltaBytes/1MB,2)) MiB)" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          "Changed files: $($changed.Count); deleted files: $($deleted.Count)" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          "SHA256: $sha" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+      - name: Publish compact control prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: control-${{ github.event.workflow_run.id }}
+          name: ExpertNormCAD control build ${{ github.event.workflow_run.run_number }}
+          target_commitish: ${{ github.event.workflow_run.head_sha }}
+          prerelease: true
+          make_latest: false
+          files: |
+            ExpertNormCAD_ControlDelta.zip
+            ExpertNormCAD_ControlDelta.json
+            ExpertNormCAD_ControlDelta.zip.sha256
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Standard-win-x64.zip.sha256
