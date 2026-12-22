@@ -8689,3 +8689,30 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - HCE600 PLY, DXF survey points and orthophoto TIFF/TFW/TAB remain in source local МСК-25, Зона 1. No WGS-84 conversion, EPSG reprojection, axis swap or vertical-datum shift is applied. TAB is explicitly `CoordSys NonEarth Units "m"`; metadata names the local coordinate context. UI controls retain descriptive ToolTips.
 - Traffic YOLOX-S download disables its button while `.onnx.download` is written and restores it in `finally`. The Legacy Traffic entry point now offers a confirmation to create a dedicated `CompanyObjectCard` with GUID ObjectId, saves the registry and `.encproj`, and rolls back the binding/card if project persistence fails. ObjectId is never derived from project name.
 - CI must pass HCE600Regression (including pooled trajectory/tail and float64 PLY fixtures), TrafficRegression and Windows build before the `[package]` control-build trigger is pushed. Do not alter the protected legacy queue or active work directory.
+
+
+
+## Контрольная веха: HCE600 3D, ортофотоплан, DXF и Traffic — 22.12.2026
+
+### Последние изменения и подтверждения
+
+- Исправлена фикстура pooled bridge в `tests/Hce600Regression/Program.cs`: тест теперь использует разнесённые по высоте ярусы (0,0 и 3,1 м), чтобы проверять реальное условие разделения (>3 м), а не ошибочно ожидать мост при разнице 0,2 м. Изменение тестовой фикстуры не меняет алгоритм планировщика.
+- В `App.xaml` добавлен глобальный стиль `Window`, назначающий фирменный `Assets/ExpertNormCAD.ico`; `CameralProcessingWindow.xaml` дополнительно получил явный `Icon`. `MainWindow` уже имел собственную иконку, а проектный `ApplicationIcon` указывает на тот же ICO. Сборка подтверждена Windows CI; фактическая визуальная проверка каждого окна на пользовательском ПК отдельно не заявляется.
+- Коммит `3f766dc1e67d3eb6787499153cafb225815a2cf5`, CI #2812 / run `51074450763`: Windows build, raster regression, HCE600 regression и Traffic identity/SQLite regression завершились успешно.
+- В HCE600 регрессии подтверждены фильтры/геопривязка, pooled planner fixture и float64 georeferenced PLY проверки, включённые в текущую ветку. DXF-пикеты и 3D workflow остаются отдельными функциями; этот CI не является приёмкой на реальном объекте.
+- Ортофотоплан HCE600 описан выше: TIFF/TFW/TAB/JSON, textured mesh или цветной PLY, локальная МСК-25 Зона 1 без перепроецирования. Это верхняя проекция, не DTM.
+- Traffic: русскоязычные XLSX/CSV/ПОС-АД поля, Кпр профиль владельца, СГСИ с долей часа пик, паспорт экспорта, предварительная осность легковых/мотоциклов и эвристика колёсных арок для truck/bus. Hough-эвристика не является сертифицированным axle detector; проверка на реальном 29-минутном видео 2560×1440 и ручная сверка остаются открытыми. Текущий интерфейс задаёт один створ; полноценная многосворовая сводка требует миграции.
+- Ветка содержит исправление блокировки повторного нажатия скачивания YOLOX-S во время `.onnx.download` и сценарий привязки legacy `.encproj` без ObjectId через подтверждение, создание отдельной карточки объекта, сохранение registry и проекта с откатом при ошибке. Не выводить из этого факт наличия обученной модели: собственный ONNX и production benchmark не подтверждены.
+
+### Постоянный GitHub Release
+
+- Владелец потребовал публиковать эту контрольную веху как постоянный GitHub Release с полным ZIP в разделе Releases, а не только как Actions artifact или prerelease.
+- В коммите `6004d22bcfa40c1e527dd778ac8fa68315957caa` workflow `.github/workflows/windows-build.yml` изменён так, чтобы публикация контрольной сборки была stable Release (`prerelease: false`, `make_latest: true`) и описание отражало постоянный релиз с ZIP и SHA-256.
+- CI #2813 / run `51075247115` запущен на этом коммите. На момент записи статус был `in_progress`; наличие ZIP asset и опубликованного Release ещё не подтверждено. Не публиковать ссылку до проверки Release и вложений.
+- CI #2812 (#run `51074450763`) был зелёным, но шаги Package/Release были skipped. Его успех нельзя трактовать как наличие ZIP или опубликованного релиза.
+
+### Границы и безопасность
+
+- Не изменять `HCE600_Stitch_Current`, его `queue-state.json`, существующие данные большого расчёта или локальные пользовательские каталоги ради проверки/публикации.
+- Не считать эту контрольную сборку приёмкой всех задач проекта: pooled executor и его реальный QA, Traffic accuracy на исходном видео, собственная модель, multi-gate UI и некоторые ранее согласованные пункты требуют отдельного подтверждения.
+- Следующий шаг: дождаться CI #2813; при успехе проверить артефакты и постоянный Release, включая полный ZIP и SHA-256; при ошибке исследовать лог, исправить workflow/код и повторить CI. Затем зафиксировать фактическую ссылку и asset в этом документе.
