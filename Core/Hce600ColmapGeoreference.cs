@@ -65,6 +65,7 @@ public static class Hce600ColmapGeoreference
             }
 
             var cameras = ReadColmapCameraPoses(colmapImagesTxt);
+            int imagePathMatches = 0, poseNameMatches = 0, invalidPoseRows = 0, ambiguousPoseNames = 0;
             var pairs = new List<ControlPair>();
             foreach (var camera in cameras)
             {
@@ -82,18 +83,32 @@ public static class Hce600ColmapGeoreference
                         string.Equals(Path.GetFileName(x), basename, StringComparison.OrdinalIgnoreCase));
                     if (sourcePath == null) continue;
                 }
+                imagePathMatches++;
                 string sourceName = Path.GetFileName(sourcePath);
-                if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1 ||
-                    !poseGroups.TryGetValue(sourceName, out var pose) || pose is null ||
-                    !pose.Easting.HasValue || !pose.Northing.HasValue || !pose.Elevation.HasValue ||
+                if (!sourceNameCounts.TryGetValue(sourceName, out int sourceNameCount) || sourceNameCount != 1)
+                {
+                    ambiguousPoseNames++;
+                    continue;
+                }
+                if (!poseGroups.TryGetValue(sourceName, out var pose) || pose is null)
+                {
+                    ambiguousPoseNames++;
+                    continue;
+                }
+                poseNameMatches++;
+                if (!pose.Easting.HasValue || !pose.Northing.HasValue || !pose.Elevation.HasValue ||
                     !double.IsFinite(pose.Easting.Value) || !double.IsFinite(pose.Northing.Value) ||
-                    !double.IsFinite(pose.Elevation.Value)) continue;
+                    !double.IsFinite(pose.Elevation.Value))
+                {
+                    invalidPoseRows++;
+                    continue;
+                }
                 pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value, pose.Elevation.Value));
             }
 
             result.MatchedCameraControls = pairs.Count;
             if (pairs.Count < 6)
-                return Fail($"Недостаточно однозначных кадров с полными локальными E/N/H: {pairs.Count}; требуется минимум 6. Dense cloud не изменён.");
+                return Fail($"Недостаточно опорных COLMAP-поз для геопривязки: registered={cameras.Count}; image-name matches={imagePathMatches}; posFile_NE name matches={poseNameMatches}; valid E/N/H pairs={pairs.Count}; invalid coordinate rows={invalidPoseRows}; ambiguous names={ambiguousPoseNames}; требуется минимум 6. Dense cloud не изменён.");
 
             Vec3 centroid = Mean(pairs.Select(x => x.Center));
             double[,] covariance = Covariance(pairs.Select(x => x.Center), centroid);
