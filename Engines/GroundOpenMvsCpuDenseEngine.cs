@@ -44,7 +44,7 @@ namespace ExpertNormCAD.Engines
             Action<string>? onProgress = null,
             CancellationToken cancellationToken = default,
             string diagnosticContext = "standalone",
-            int resolutionLevel = 0)
+            int resolutionLevel = 1)
         {
             string scenePath = Path.Combine(outputDirectory, "scene.mvs");
             string denseMvsPath = Path.Combine(outputDirectory, "scene_dense.mvs");
@@ -174,7 +174,7 @@ namespace ExpertNormCAD.Engines
         /// </summary>
         public static IReadOnlyList<string> BuildCpuDensifyArguments(
             string scenePath, int cpuThreads, DenseAlgorithm algorithm = DenseAlgorithm.CpuPatchMatch,
-            int resolutionLevel = 0)
+            int resolutionLevel = 1)
         {
             if (string.IsNullOrWhiteSpace(scenePath))
                 throw new ArgumentException("Scene path must be non-empty.", nameof(scenePath));
