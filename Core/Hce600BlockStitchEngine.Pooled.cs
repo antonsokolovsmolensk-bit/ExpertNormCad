@@ -316,9 +316,35 @@ public static partial class Hce600BlockStitchEngine
                 if (model is null)
                     throw new InvalidOperationException("COLMAP mapper не сформировал sparse-модель pooled-блока.");
 
+                // COLMAP mapper may leave usable frames unregistered in the initial model.
+                // Expand registration against the already extracted features/matches before
+                // OpenMVS so the georeference stage has the maximum available camera poses.
+                string selectedModel = model;
+                string registeredModel = Path.Combine(workspace, "sparse_registered");
+                try
+                {
+                    await Run(colmap, new[]
+                    {
+                        "image_registrator", "--database_path", database,
+                        "--input_path", model, "--output_path", registeredModel
+                    }, workspace, token, "POOLED", blockNumber, "pooled_image_registrator", progress);
+                    if (File.Exists(Path.Combine(registeredModel, "images.bin")) &&
+                        File.Exists(Path.Combine(registeredModel, "cameras.bin")) &&
+                        File.Exists(Path.Combine(registeredModel, "points3D.bin")))
+                    {
+                        selectedModel = registeredModel;
+                        progress?.Report($"POOLED {blockNumber}: COLMAP image_registrator expanded the registered camera set.");
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    progress?.Report($"POOLED {blockNumber}: image_registrator fallback to mapper model: {ex.Message}");
+                }
+
                 await Run(colmap, new[]
                 {
-                    "model_converter", "--input_path", model,
+                    "model_converter", "--input_path", selectedModel,
                     "--output_path", txt, "--output_type", "TXT"
                 }, workspace, token, "POOLED", blockNumber, "pooled_model_converter", progress);
                 string imagesTxt = Path.Combine(txt, "images.txt");
@@ -328,7 +354,7 @@ public static partial class Hce600BlockStitchEngine
                 await Run(colmap, new[]
                 {
                     "image_undistorter", "--image_path", imageDir,
-                    "--input_path", model, "--output_path", denseWorkspace,
+                    "--input_path", selectedModel, "--output_path", denseWorkspace,
                     "--output_type", "COLMAP", "--max_image_size", "2400"
                 }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter", progress);
                 if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace) == 0)
