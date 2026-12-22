@@ -28,6 +28,7 @@ try
     TestHce600CameraCalibration(root);
     TestHce600DenseCloudMerge(root);
     TestHce600DtmCandidate(root);
+    TestHce600DtmWorkflow(root);
     TestHce600Orthophoto(root);
     TestHce600OrthophotoBinary(root);
     TestHce600DsmSurface(root);
@@ -1877,6 +1878,91 @@ static void TestHce600DtmCandidate(string root)
         "DTM surface estimate must disclose its distance-limited interpolation.");
     Require(File.ReadAllText(candidate.MetadataPath).Contains("not a certified bare-earth DTM"),
         "DTM candidate metadata must disclose provisional classification.");
+}
+
+static void TestHce600DtmWorkflow(string root)
+{
+    string ply = Path.Combine(root, "sor-pmf-input-list-properties.ply");
+    var sb = new System.Text.StringBuilder();
+    sb.AppendLine("ply");
+    sb.AppendLine("format ascii 1.0");
+    sb.AppendLine("element vertex 1024");
+    sb.AppendLine("property list uchar int visibility");
+    sb.AppendLine("property float x");
+    sb.AppendLine("property float y");
+    sb.AppendLine("property float z");
+    sb.AppendLine("end_header");
+    for (int y = 0; y < 32; y++)
+    for (int x = 0; x < 32; x++)
+    {
+        double e = x * 0.1, n = y * 0.1;
+        sb.Append("2 7 9 ")
+            .Append(e.ToString("R", CultureInfo.InvariantCulture)).Append(' ')
+            .Append(n.ToString("R", CultureInfo.InvariantCulture)).Append(" 1.0").AppendLine();
+    }
+    File.WriteAllText(ply, sb.ToString(), new System.Text.UTF8Encoding(false));
+
+    Hce600GroundControlPoint Ground(string id, double e, double n) => new()
+    {
+        Id = id, Easting = e, Northing = n, GroundElevation = 1.0,
+        HrmsMeters = 0.04, VrmsMeters = 0.08, Classification = "GROUND",
+        HeightIsGroundElevation = true, PoleHeightCorrectionApplied = false,
+        CoordinateReferenceStatus = "CONFIRMED"
+    };
+    Hce600GroundControlPoint Check(string id, double e, double n, double reportedVrms) => new()
+    {
+        Id = id, Easting = e, Northing = n, GroundElevation = 1.0,
+        HrmsMeters = 0.04, VrmsMeters = reportedVrms, Classification = "CHECK",
+        HeightIsGroundElevation = true, PoleHeightCorrectionApplied = false,
+        CoordinateReferenceStatus = "CONFIRMED"
+    };
+    var ground = new[]
+    {
+        Ground("G1", 0.55, 0.55), Ground("G2", 2.55, 0.55),
+        Ground("G3", 0.55, 2.55), Ground("G4", 2.55, 2.55)
+    };
+    var checks = new[]
+    {
+        Check("C1", 0.55, 0.55, 0.03), Check("C2", 2.55, 0.55, 0.04),
+        Check("C3", 0.55, 2.55, 0.05), Check("C4", 2.55, 2.55, 0.06),
+        Check("C5", 1.05, 2.05, 0.15), Check("C6", 1.55, 1.55, 0.02)
+    };
+    var polygon = new Hce600DtmWorkflowEngine.ExclusionPolygon("TEST_EXCLUSION", new[]
+    {
+        new Hce600DtmWorkflowEngine.PolygonVertex(1.45, 1.45),
+        new Hce600DtmWorkflowEngine.PolygonVertex(1.65, 1.45),
+        new Hce600DtmWorkflowEngine.PolygonVertex(1.65, 1.65),
+        new Hce600DtmWorkflowEngine.PolygonVertex(1.45, 1.65)
+    });
+    string output = Path.Combine(root, "HCE600_DTM_WORKFLOW.asc");
+    var result = Hce600DtmWorkflowEngine.Build(ply, output, ground, checks, new[] { polygon },
+        coordinateSystemsConfirmed: true,
+        new Hce600DtmWorkflowEngine.Options(CellSize: 0.1, SorVoxelSize: 0.2,
+            SorNeighbors: 8, SorStandardDeviationMultiplier: 1.0, MinimumIndependentCheckPoints: 5));
+    Require(result.Success && File.Exists(output) && File.Exists(result.MetadataPath) &&
+            File.Exists(output + ".qa.json"),
+        "HCE600 SOR/PMF DTM workflow must create separate raster and QA products.");
+    Require(result.SorVoxels > 100 && result.SorRetainedVoxels > 100 &&
+            result.GroundAnchors == 4 && result.ExcludedCells > 0,
+        "SOR voxel filtering, Ground anchor inclusion and manual polygon masking must be recorded.");
+    Require(result.CheckPointsUsed == 5 && result.CheckPointsOutsideCoverage == 1 &&
+            result.AccuracyStatus == "PASS_VRMS_LT_THRESHOLD" &&
+            result.CheckVrmsMeters < 0.10,
+        "Independent Check points must be evaluated after polygon exclusion and meet the strict VRMS threshold.");
+    string metadata = File.ReadAllText(result.MetadataPath);
+    Require(metadata.Contains("Check points are never used") &&
+            metadata.Contains("no second pole-height correction") &&
+            metadata.Contains("voxelized SOR approximation"),
+        "DTM report must disclose independent-check separation, pole-height policy and SOR approximation.");
+    bool rejectedUnconfirmed = false;
+    try
+    {
+        Hce600DtmWorkflowEngine.Build(ply, Path.Combine(root, "unconfirmed-dtm.asc"),
+            ground, checks, Array.Empty<Hce600DtmWorkflowEngine.ExclusionPolygon>(),
+            coordinateSystemsConfirmed: false);
+    }
+    catch (InvalidOperationException) { rejectedUnconfirmed = true; }
+    Require(rejectedUnconfirmed, "DTM workflow must fail closed until coordinate-system compatibility is confirmed.");
 }
 
 static void TestHce600Orthophoto(string root)
