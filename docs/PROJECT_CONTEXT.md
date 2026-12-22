@@ -8939,3 +8939,8 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 - Безопасность: старые `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json`, исходные фото и E/N/H координаты не читались для записи и не изменялись. Тесты работают на синтетических временных каталогах.
 
 Следующий шаг: получить зелёный Windows CI и подтвердить CLI smoke gate. После этого проектировать Frustum pair candidate generator на фактической ориентации камер; OpenCL UMat делать отдельным preprocessing prototype, не приписывая его COLMAP SIFT.
+
+
+### CI observation — 23.12.2026
+
+- Первый запуск feature Windows CI `51101560957` остановился на OpenMVS runtime gate до сборки приложения: PowerShell `--help` capture не обнаружил строку `--resolution-level`. Это пока **не доказательство отсутствия опции**: help capture был изменён на `-h` с fallback `--help` и явным выводом текста; ожидается повторный запуск. До прохождения gate нельзя считать OpenMVS runtime совместимость подтверждённой.
