@@ -42,7 +42,65 @@ public static class Hce600GroundPointDiscovery
         var result = new DiscoveryResult { SourceRoot = Path.GetFullPath(sourceRoot) };
         foreach (string path in candidatePaths)
         {
-            if (!CandidateExtensions.Contains(Path.GetExtension(path))) continue;
+            string extension = Path.GetExtension(path);
+            if (extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var dxf = Hce600DxfGroundPointReader.Read(path,
+                        excludedLayers: settings.DxfExcludedLayers,
+                        nearbyTextRadius: settings.DxfNearbyTextRadius);
+                    int acceptedGround = 0, acceptedCheck = 0;
+                    foreach (var item in dxf.Points)
+                    {
+                        var point = new Hce600GroundControlPoint
+                        {
+                            Id = item.Id,
+                            Easting = item.Easting,
+                            Northing = item.Northing,
+                            GroundElevation = item.Height,
+                            HrmsMeters = item.HrmsMeters ?? 0,
+                            VrmsMeters = item.VrmsMeters ?? 0,
+                            QualityMetricsAvailable = item.HrmsMeters.HasValue && item.VrmsMeters.HasValue,
+                            Classification = item.Layer + (item.IsCheckPoint ? "|CHECK" : "|GROUND"),
+                            SourceFilePath = Path.GetFullPath(path),
+                            SourceRowNumber = item.EntityIndex,
+                            HeightIsGroundElevation = true,
+                            PoleHeightCorrectionApplied = false,
+                            CoordinateReferenceStatus = "UNVERIFIED"
+                        };
+                        if (item.IsCheckPoint) { result.CheckPoints.Add(point); acceptedCheck++; }
+                        else { result.GroundPoints.Add(point); acceptedGround++; }
+                    }
+                    result.Warnings.AddRange(dxf.Warnings.Select(w => Path.GetFileName(path) + ": " + w));
+                    if (dxf.Points.Count > 0)
+                    {
+                        result.Files.Add(new DiscoveredPointFile
+                        {
+                            Path = Path.GetFullPath(path),
+                            PointCount = dxf.Points.Count,
+                            ParsedRows = dxf.PointEntities + dxf.InsertEntities,
+                            AcceptedGroundPointCount = acceptedGround,
+                            AcceptedCheckPointCount = acceptedCheck,
+                            IdColumn = "ATTRIB/TEXT/MTEXT",
+                            EastingColumn = "DXF X",
+                            NorthingColumn = "DXF Y",
+                            HeightColumn = "DXF Z",
+                            ClassificationColumn = "DXF layer / attributes",
+                            HasExplicitGroundLabels = acceptedGround > 0,
+                            Status = "READY_DXF_POINTS",
+                            Note = $"DXF {dxf.EncodingName}; POINT={dxf.PointEntities}; INSERT={dxf.InsertEntities}; excluded layers={dxf.ExcludedLayerEntities}. X=E, Y=N, Z=H; no pole-height correction. Quality metrics are used only when explicitly present in block attributes."
+                        });
+                    }
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                           ex is DecoderFallbackException || ex is InvalidDataException)
+                {
+                    result.Warnings.Add(Path.GetFileName(path) + ": DXF: " + ex.Message);
+                }
+                continue;
+            }
+            if (!CandidateExtensions.Contains(extension)) continue;
             string fileName = Path.GetFileName(path);
             if (fileName.Equals("posFile_NE.txt", StringComparison.OrdinalIgnoreCase) ||
                 fileName.Equals("posFile.txt", StringComparison.OrdinalIgnoreCase) ||
@@ -116,6 +174,7 @@ public static class Hce600GroundPointDiscovery
                         GroundElevation = elevation,
                         HrmsMeters = hrmsM,
                         VrmsMeters = vrmsM,
+                        QualityMetricsAvailable = true,
                         Classification = label.Trim(),
                         SourceFilePath = Path.GetFullPath(path),
                         SourceRowNumber = parsed + 1,
@@ -250,12 +309,16 @@ public sealed class GroundPointDiscoverySettings
     public double MaximumHrmsMeters { get; set; } = 0.08;
     /// <summary>VRMS limit in metres; accepted points must be strictly below 0.10 m.</summary>
     public double MaximumVrmsMetersExclusive { get; set; } = 0.10;
+    public double DxfNearbyTextRadius { get; set; } = 0.25;
+    public HashSet<string> DxfExcludedLayers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void Validate()
     {
         if (!double.IsFinite(MaximumHrmsMeters) || MaximumHrmsMeters <= 0 ||
             !double.IsFinite(MaximumVrmsMetersExclusive) ||
-            Math.Abs(MaximumVrmsMetersExclusive - 0.10) > 1e-12)
+            Math.Abs(MaximumVrmsMetersExclusive - 0.10) > 1e-12 ||
+            !double.IsFinite(DxfNearbyTextRadius) || DxfNearbyTextRadius < 0 ||
+            DxfExcludedLayers == null)
             throw new ArgumentOutOfRangeException(nameof(MaximumHrmsMeters),
                 "HRMS должен быть положительным конечным порогом; VRMS для HCE600 фиксирован на строгом пределе 0,10 м.");
     }
@@ -275,6 +338,7 @@ public sealed class Hce600GroundControlPoint
     public double GroundElevation { get; init; }
     public double HrmsMeters { get; init; }
     public double VrmsMeters { get; init; }
+    public bool QualityMetricsAvailable { get; init; } = true;
     public string Classification { get; init; } = string.Empty;
     public string SourceFilePath { get; init; } = string.Empty;
     public int SourceRowNumber { get; init; }
