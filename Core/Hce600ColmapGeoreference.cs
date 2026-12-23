@@ -34,6 +34,9 @@ public static class Hce600ColmapGeoreference
             n => { var q = transformNormal((n.X, n.Y, n.Z)); return new Vec3(q.X, q.Y, q.Z); });
     }
 
+    public static IReadOnlyList<string> ReadRegisteredImageNames(string colmapImagesTxt) =>
+        ReadColmapCameraPoses(colmapImagesTxt).Select(camera => camera.ImageName).ToArray();
+
     public static Hce600GeoreferenceResult TryGeoreferenceBlock(
         string colmapImagesTxt,
         IReadOnlyList<string> sourceImages,

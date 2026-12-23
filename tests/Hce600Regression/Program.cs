@@ -232,6 +232,18 @@ static void TestHce600PooledOverviewLayer(string root)
             !metadata.GetProperty("engineeringDtmEligible").GetBoolean() &&
             metadata.GetProperty("coordinateStatus").GetString() == "COLMAP_LOCAL_UNREGISTERED",
         "Overview metadata must explicitly prohibit engineering DTM use and disclose local coordinate status.");
+    string dxf = Hce600PooledOverviewExporter.ExportDxf(saved, Path.Combine(root, "overview-export.dxf"),
+        "POOL/TEST/block_0007", "COLMAP_LOCAL_UNREGISTERED");
+    Require(File.Exists(dxf) && File.ReadAllText(dxf).Contains(Hce600PooledOverviewExporter.LayerName) &&
+            File.Exists(dxf + ".json"),
+        "DXF export must create a dedicated subdued overview layer and a non-DTM metadata sidecar.");
+    var mif = Hce600PooledOverviewExporter.ExportMapInfo(saved, Path.Combine(root, "overview-export.mif"),
+        "POOL/TEST/block_0007", "COLMAP_LOCAL_UNREGISTERED");
+    Require(File.Exists(mif.MifPath) && File.Exists(mif.MidPath) &&
+            File.ReadAllText(mif.MifPath, Encoding.GetEncoding(1251)).Contains("Point 1 2") &&
+            File.ReadAllText(mif.MidPath, Encoding.GetEncoding(1251)).Contains("\"NO\"") &&
+            File.Exists(mif.MifPath + ".json"),
+        "MapInfo export must preserve point XYZ/attributes in a separate OVERVIEW table marked DTM_ELIGIBLE=NO.");
 }
 
 static void TestHce600PooledFrameNamespace(string root)

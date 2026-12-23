@@ -43,12 +43,13 @@ namespace ExpertNormCAD.Core
             Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false,
             bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null,
             int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false,
-            IReadOnlyCollection<string>? selectedPooledBlockKeys = null)
+            IReadOnlyCollection<string>? selectedPooledBlockKeys = null,
+            bool useOpenClPreprocessing = false)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
                     token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel,
-                    selectedPooledBlockKeys).ConfigureAwait(false);
+                    selectedPooledBlockKeys, useOpenClPreprocessing).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -522,6 +523,12 @@ namespace ExpertNormCAD.Core
                                                 string dest = Path.Combine(imageDir, relativeImagePath);
                                                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                                                 if (!File.Exists(dest)) File.Copy(images[i], dest);
+                                            }
+                                            if (useOpenClPreprocessing)
+                                            {
+                                                var prep = Hce600OpenClPreprocessor.PreprocessDirectory(imageDir, token,
+                                                    message => progress?.Report($"Блок {attempted}/{plannedBlocks}: OpenCV UMat — {message}"));
+                                                report.Add($"  OpenCV UMat preprocessing: processed={prep.Processed}; OpenCL path={prep.OpenClPath}; CPU fallback={prep.CpuFallback}; failed={prep.Failed}.");
                                             }
                                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
                                             var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));

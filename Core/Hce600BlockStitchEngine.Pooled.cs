@@ -29,7 +29,8 @@ public static partial class Hce600BlockStitchEngine
         bool resumeOnly = false,
         Hce600PooledBlockPlanner.Options? pooledOptions = null,
         int denseResolutionLevel = 0,
-        IReadOnlyCollection<string>? selectedBlockKeys = null)
+        IReadOnlyCollection<string>? selectedBlockKeys = null,
+        bool useOpenClPreprocessing = false)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -399,6 +400,12 @@ public static partial class Hce600BlockStitchEngine
                 Directory.CreateDirectory(txt);
                 blockNamespace.Materialize(imageDir);
                 blockNamespace.WriteLocalNeSidecar(imageDir, blockControls);
+                if (useOpenClPreprocessing)
+                {
+                    var prep = Hce600OpenClPreprocessor.PreprocessDirectory(imageDir, token,
+                        message => progress?.Report($"POOLED {blockNumber}: OpenCV UMat — {message}"));
+                    report.Add($"  OpenCV UMat preprocessing: processed={prep.Processed}; OpenCL path={prep.OpenClPath}; CPU fallback={prep.CpuFallback}; failed={prep.Failed}.");
+                }
 
                 var firstBinding = blockNamespace.Bindings.First();
                 string cameraPath = Path.Combine(taskDirectories[firstBinding.TaskName], "camera.txt");

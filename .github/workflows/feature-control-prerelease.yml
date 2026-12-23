@@ -1,0 +1,89 @@
+name: Feature control prerelease
+
+on:
+  push:
+    branches:
+      - feature/hce600-cpu-amd-speedup
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: feature-control-prerelease-hce600
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: contains(github.event.head_commit.message, '[package]')
+    runs-on: windows-latest
+    steps:
+      - name: Checkout exact feature commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Wait for the full Windows CI on this exact commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?branch=feature/hce600-cpu-amd-speedup&per_page=50"
+          $deadline = (Get-Date).AddMinutes(25)
+          $ci = $null
+          while ((Get-Date) -lt $deadline) {
+            $response = Invoke-RestMethod -Headers $headers -Uri $uri
+            $ci = $response.workflow_runs |
+              Where-Object { $_.head_sha -eq $env:GITHUB_SHA -and $_.name -eq 'Unified Windows control build' } |
+              Select-Object -First 1
+            if ($null -ne $ci -and $ci.status -eq 'completed') { break }
+            Start-Sleep -Seconds 10
+          }
+          if ($null -eq $ci) { throw 'The full Windows CI run for this exact commit was not found within 25 minutes.' }
+          if ($ci.status -ne 'completed' -or $ci.conclusion -ne 'success') {
+            throw "Refusing prerelease: Windows CI status=$($ci.status), conclusion=$($ci.conclusion), run=$($ci.id)."
+          }
+          "Verified green Windows CI run $($ci.id) for $env:GITHUB_SHA." | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish compact ExpertNormCAD package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.10.15'
+          dotnet publish ExpertNormCAD.csproj --configuration Release --runtime win-x64 --self-contained true --output publish-standard -p:EnablePaddleOcr=false -p:Version=$version -p:AssemblyVersion="$version.0" -p:FileVersion="$version.0" -p:InformationalVersion="$version+feature.$env:GITHUB_RUN_NUMBER"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'publish-standard/ExpertNormCAD.exe')) { throw 'ExpertNormCAD.exe is missing.' }
+          Get-ChildItem 'publish-standard' -Recurse -Filter '*.pdb' | Remove-Item -Force
+          Copy-Item 'docs/PROJECT_CONTEXT.md' 'publish-standard/PROJECT_CONTEXT.txt'
+          Copy-Item 'packaging/Run-ExpertNormCAD.bat' 'publish-standard/Запустить ExpertNormCAD.bat'
+          Copy-Item 'packaging/START_HERE_RU.txt' 'publish-standard/НАЧАТЬ_ЗДЕСЬ.txt'
+          $forbidden = Get-ChildItem 'publish-standard' -Recurse -Force | Where-Object {
+            $_.FullName -match '[\\/](COLMAP|OpenMVS)([\\/]|$)' -or
+            $_.Name -in @('colmap.exe','InterfaceCOLMAP.exe','DensifyPointCloud.exe')
+          }
+          if ($forbidden) { throw "COLMAP/OpenMVS must remain external and must not be bundled: $($forbidden.FullName -join ', ')" }
+          Compress-Archive -Path 'publish-standard/*' -DestinationPath 'ExpertNormCAD-Standard-win-x64.zip' -CompressionLevel Optimal
+          $sha = (Get-FileHash 'ExpertNormCAD-Standard-win-x64.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content 'ExpertNormCAD-Standard-win-x64.zip.sha256' "$sha  ExpertNormCAD-Standard-win-x64.zip" -Encoding ASCII
+          "Package SHA256: $sha" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          "Package size: $((Get-Item 'ExpertNormCAD-Standard-win-x64.zip').Length) bytes" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Publish control prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: control-feature-${{ github.run_number }}
+          name: ExpertNormCAD feature control build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: true
+          make_latest: false
+          files: |
+            ExpertNormCAD-Standard-win-x64.zip
+            ExpertNormCAD-Standard-win-x64.zip.sha256

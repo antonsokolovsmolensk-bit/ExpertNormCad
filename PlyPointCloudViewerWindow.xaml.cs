@@ -14,6 +14,7 @@ namespace ExpertNormCAD;
 public partial class PlyPointCloudViewerWindow : Window
 {
     private PlyPointCloudReader.PointCloud? _cloud;
+    private readonly List<PlyPointCloudReader.PointCloud> _overviewClouds = new();
     private readonly string? _initialPath;
     private IReadOnlyList<Hce600GroundControlPoint> _groundPoints = Array.Empty<Hce600GroundControlPoint>();
     private IReadOnlyList<Hce600GroundControlPoint> _checkPoints = Array.Empty<Hce600GroundControlPoint>();
@@ -85,6 +86,163 @@ public partial class PlyPointCloudViewerWindow : Window
             MessageBox.Show(this, ex.Message, "Ошибка чтения PLY", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
+
+    private void ManualRebindOverview_Click(object sender, RoutedEventArgs e)
+    {
+        var overview = _overviewClouds.FirstOrDefault();
+        if (overview == null)
+        {
+            MessageBox.Show(this, "Сначала загрузите PLY из POOLED/OVERVIEW.", "Ручная допривязка", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var imagesDialog = new OpenFileDialog
+        {
+            Title = "Выберите COLMAP sparse/images.txt блока",
+            Filter = "COLMAP images.txt|images.txt|Текстовые файлы (*.txt)|*.txt",
+            CheckFileExists = true
+        };
+        if (imagesDialog.ShowDialog(this) != true) return;
+        var sourceDialog = new OpenFolderDialog { Title = "Выберите корневую папку исходных кадров этого блока" };
+        if (sourceDialog.ShowDialog(this) != true) return;
+        var gcpDialog = new OpenFileDialog
+        {
+            Title = "Выберите DXF с опорными пикетами в координатах проекта",
+            Filter = "DXF (*.dxf)|*.dxf",
+            CheckFileExists = true
+        };
+        if (gcpDialog.ShowDialog(this) != true) return;
+
+        string overviewDirectory = Path.GetDirectoryName(overview.FilePath)!;
+        string mappingTemplate = Path.Combine(overviewDirectory,
+            Path.GetFileNameWithoutExtension(overview.FilePath) + "_manual_mapping.csv");
+        if (!File.Exists(mappingTemplate))
+        {
+            try
+            {
+                Hce600PooledOverviewManualRebinder.CreateMappingTemplate(imagesDialog.FileName, gcpDialog.FileName, mappingTemplate);
+                MessageBox.Show(this,
+                    "Создан шаблон соответствий ImageName → PointId:\n" + mappingTemplate +
+                    "\n\nОткройте CSV, для каждого кадра укажите ID соответствующего пикета из DXF (не менее 6 уникальных пар), сохраните файл и повторите команду. " +
+                    "Проверьте, что DXF использует ту же горизонтальную CRS и вертикальный датум, что и проект.",
+                    "Подготовка ручной привязки", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Не удалось создать шаблон", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            return;
+        }
+
+        var mappingDialog = new OpenFileDialog
+        {
+            Title = "Выберите заполненный CSV соответствий ImageName → PointId",
+            Filter = "CSV (*.csv)|*.csv",
+            InitialDirectory = overviewDirectory,
+            FileName = Path.GetFileName(mappingTemplate),
+            CheckFileExists = true
+        };
+        if (mappingDialog.ShowDialog(this) != true) return;
+        try
+        {
+            string resultsRoot = Directory.GetParent(Directory.GetParent(overviewDirectory)!.FullName)!.FullName;
+            var result = Hce600PooledOverviewManualRebinder.Rebind(overview.FilePath,
+                imagesDialog.FileName, sourceDialog.FolderName, gcpDialog.FileName,
+                mappingDialog.FileName, resultsRoot, Path.GetFileNameWithoutExtension(overview.FilePath));
+            if (!result.Success)
+            {
+                MessageBox.Show(this, result.Message, "Ручная привязка не прошла QA", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            var rebound = PlyPointCloudReader.Load(result.WorkingPlyPath!);
+            _overviewClouds.Add(rebound);
+            ChkShowOverviewLayer.IsChecked = true;
+            TxtViewerStatus.Text = "WORKING (ручная привязка; DTM исключён)";
+            TxtCloudInfo.Text = result.Message + Environment.NewLine +
+                $"Контроли: {result.InlierControls}/{result.MatchedControls}; RMS E/N={result.HorizontalRms:F3} м; RMS H={result.VerticalRms:F3} м." +
+                Environment.NewLine + "Результат сохранён отдельно; инженерный DTM не пересчитан и не изменён.";
+            CloudCanvas.InvalidateVisual();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Ошибка ручной привязки", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void LoadOverview_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Выберите сохранённые PLY-блоки OVERVIEW",
+            Filter = "Обзорные облака (*.ply)|*.ply",
+            Multiselect = true,
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var loaded = await Task.Run(() => dialog.FileNames.Select(path => PlyPointCloudReader.Load(path)).ToArray());
+            _overviewClouds.Clear();
+            _overviewClouds.AddRange(loaded);
+            ChkShowOverviewLayer.IsChecked = true;
+            TxtViewerStatus.Text = $"OVERVIEW: {_overviewClouds.Count} блок(ов)";
+            TxtCloudInfo.Text = "OVERVIEW отображается приглушённым фоном только после явного подтверждения совместимости координат с основным облаком. Локальные системы COLMAP разных блоков нельзя совмещать как геодезически согласованные.";
+            CloudCanvas.InvalidateVisual();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Ошибка загрузки OVERVIEW", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void ExportOverviewDxf_Click(object sender, RoutedEventArgs e) => ExportOverview(false);
+    private void ExportOverviewMapInfo_Click(object sender, RoutedEventArgs e) => ExportOverview(true);
+
+    private void ExportOverview(bool mapInfo)
+    {
+        var cloud = _overviewClouds.FirstOrDefault();
+        if (cloud == null)
+        {
+            MessageBox.Show(this, "Сначала загрузите PLY из каталога POOLED/OVERVIEW.", "Экспорт OVERVIEW", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dialog = new SaveFileDialog
+        {
+            Title = mapInfo ? "Экспорт обзорного слоя MapInfo" : "Экспорт обзорного слоя DXF",
+            Filter = mapInfo ? "MapInfo MIF (*.mif)|*.mif" : "DXF (*.dxf)|*.dxf",
+            DefaultExt = mapInfo ? ".mif" : ".dxf",
+            FileName = Path.GetFileNameWithoutExtension(cloud.FilePath) + (mapInfo ? "_OVERVIEW.mif" : "_OVERVIEW.dxf")
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            string sidecar = Path.ChangeExtension(cloud.FilePath, ".json");
+            string blockKey = Path.GetFileNameWithoutExtension(cloud.FilePath);
+            string coordinateStatus = "UNVERIFIED_COORDINATE_FRAME";
+            if (File.Exists(sidecar))
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(sidecar));
+                var root = document.RootElement;
+                if (root.TryGetProperty("blockKey", out var key)) blockKey = key.GetString() ?? blockKey;
+                if (root.TryGetProperty("coordinateStatus", out var status)) coordinateStatus = status.GetString() ?? coordinateStatus;
+            }
+            if (mapInfo)
+            {
+                var result = Hce600PooledOverviewExporter.ExportMapInfo(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
+                MessageBox.Show(this, $"MapInfo OVERVIEW сохранён:\n{result.MifPath}\n{result.MidPath}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерный DTM не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                string result = Hce600PooledOverviewExporter.ExportDxf(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
+                MessageBox.Show(this, $"DXF OVERVIEW сохранён:\n{result}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерный DTM не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Ошибка экспорта OVERVIEW", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OverviewLayerChanged(object sender, RoutedEventArgs e) => CloudCanvas.InvalidateVisual();
 
     private void LoadSurveyPoints_Click(object sender, RoutedEventArgs e)
     {
@@ -306,6 +464,25 @@ public partial class PlyPointCloudViewerWindow : Window
                 ? new SKColor((byte)(((key >> 8) & 15) * 17), (byte)(((key >> 4) & 15) * 17), (byte)((key & 15) * 17))
                 : new SKColor(90, 190, 220);
             canvas.DrawPoints(SKPointMode.Points, points.ToArray(), paint);
+        }
+
+        if (ChkShowOverviewLayer.IsChecked == true && _overviewClouds.Count > 0)
+        {
+            using var overviewPaint = new SKPaint { IsAntialias = false, StrokeWidth = 1.5f, StrokeCap = SKStrokeCap.Round, Color = new SKColor(125, 135, 150, 100) };
+            foreach (var overview in _overviewClouds)
+            {
+                foreach (var vertex in overview.DisplayVertices)
+                {
+                    double dx = vertex.X - cx, dy = vertex.Y - cy, dz = vertex.Z - cz;
+                    double rx = dx * cosYaw - dy * sinYaw;
+                    double ry = dx * sinYaw + dy * cosYaw;
+                    double screenY = ry * cosPitch - dz * sinPitch;
+                    float sx = (float)(width * 0.5 + _panX + rx * scale);
+                    float sy = (float)(height * 0.5 + _panY - screenY * scale);
+                    if (sx >= -2 && sy >= -2 && sx <= width + 2 && sy <= height + 2)
+                        canvas.DrawPoint(sx, sy, overviewPaint);
+                }
+            }
         }
 
         // Survey coordinates are E/N/H and are only drawn after explicit CRS/datum alignment confirmation.

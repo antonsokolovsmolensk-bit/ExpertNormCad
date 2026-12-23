@@ -799,3 +799,10 @@ SHA-256 ZIP:
 - Добавлена регрессия для физической копии, sidecar и запрета инженерного DTM при менее 6 контролях / RMS H выше 0,10 м / невалидных метриках.
 - DXF/MapInfo экспорт OVERVIEW пока не подключён; UMat/OpenCL child-process smoke test 64×64 с hard timeout 500 ms и CPU fallback также остаётся незавершённым. Не заявлять эти части готовыми.
 - Изменения требуют нового Windows CI. До успешного прогона статус сборки — не подтверждён.
+
+
+### Дополнение: включение OpenCL-прототипа в pooled/обычный pipeline и контрольный prerelease
+
+- Добавлен необязательный useOpenClPreprocessing параметр конвейера HCE600 (по умолчанию false). При явном включении он обрабатывает только staged-копии кадров до feature_extractor; исходные фотографии не изменяются. Каждый файл заменяется только после успешной записи результата, иначе staged-оригинал сохраняется. В отчёт записывается число UMat/OpenCL-путей, CPU fallback и ошибок.
+- Добавлен feature-only workflow .github/workflows/feature-control-prerelease.yml: на commit с маркером [package] он ожидает успешный Unified Windows control build для того же SHA, затем собирает компактный пакет и публикует только GitHub prerelease с draft=false, prerelease=true, make_latest=false и ExpertNormCAD-Standard-win-x64.zip плюс SHA-256. main не изменяется и feature не сливается.
+- Релизный workflow специально не выпускает ZIP, если Windows CI для точного SHA отсутствует, ещё выполняется или завершился неуспешно.
