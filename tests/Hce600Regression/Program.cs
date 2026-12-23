@@ -462,6 +462,30 @@ end_header
     Require(File.ReadAllText(working).Contains("element vertex 2") &&
             File.ReadAllText(overview).Contains("element vertex 2"),
         "Both zonal PLY outputs must have correct vertex counts.");
+
+    string guardSource = Path.Combine(root, "zone-guard-source.ply");
+    File.WriteAllText(guardSource, """
+ply
+format ascii 1.0
+element vertex 4
+property double x
+property double y
+property double z
+property uchar red
+property uchar green
+property uchar blue
+end_header
+1 0 10 255 0 0
+5 0 10 255 0 0
+-11 0 10 255 0 0
+21 0 10 0 0 255
+""", new UTF8Encoding(false));
+    var guardCameras = new[] { cameras[0], cameras[1] with { Easting = 10, Northing = 0 } };
+    var guardSplit = Hce600PooledZoneSplitter.Split(guardSource,
+        Path.Combine(root, "zone-guard", "working.ply"),
+        Path.Combine(root, "zone-guard", "overview.ply"), guardCameras);
+    Require(guardSplit.WorkingPoints == 1 && guardSplit.OverviewPoints == 3,
+        "Points inside 10 m of an inaccurate camera must be forced to OVERVIEW even when a good camera is nearer.");
     var noGood = Hce600PooledZoneSplitter.Split(source,
         Path.Combine(root, "zone-results", "none", "working.ply"),
         Path.Combine(root, "zone-results", "none", "overview.ply"),

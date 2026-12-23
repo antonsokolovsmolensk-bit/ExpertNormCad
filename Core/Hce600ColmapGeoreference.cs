@@ -827,16 +827,18 @@ public static class Hce600ColmapGeoreference
 public sealed record Hce600CameraAccuracyOptions(
     double PlanToleranceMeters = 0.05,
     double HeightToleranceMeters = 0.08,
-    double BorderlineMultiplier = 1.10)
+    double BorderlineMultiplier = 1.10,
+    double GuardRadiusMeters = 10.0)
 {
     public static Hce600CameraAccuracyOptions Default { get; } = new();
     public void Validate()
     {
         if (!double.IsFinite(PlanToleranceMeters) || PlanToleranceMeters <= 0 ||
             !double.IsFinite(HeightToleranceMeters) || HeightToleranceMeters <= 0 ||
-            !double.IsFinite(BorderlineMultiplier) || BorderlineMultiplier < 1 || BorderlineMultiplier > 2)
+            !double.IsFinite(BorderlineMultiplier) || BorderlineMultiplier < 1 || BorderlineMultiplier > 2 ||
+            !double.IsFinite(GuardRadiusMeters) || GuardRadiusMeters < 0)
             throw new ArgumentOutOfRangeException(nameof(PlanToleranceMeters),
-                "Допуски камер должны быть положительными; множитель пограничной зоны — от 1 до 2.");
+                "Допуски камер должны быть положительными; множитель пограничной зоны — от 1 до 2; защитный радиус — неотрицательный.");
     }
 }
 

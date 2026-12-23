@@ -28,14 +28,20 @@ public static class Hce600PooledZoneSplitter
     /// метод формирует пространственную оценку зон, а не пиксельную карту видимости.
     /// </summary>
     public static Result Split(string sourcePly, string workingPath, string overviewPath,
-        IReadOnlyList<Hce600CameraAccuracy> cameras, CancellationToken token = default)
+        IReadOnlyList<Hce600CameraAccuracy> cameras, CancellationToken token = default,
+        double guardRadiusMeters = 10.0)
     {
+        if (!double.IsFinite(guardRadiusMeters) || guardRadiusMeters < 0)
+            throw new ArgumentOutOfRangeException(nameof(guardRadiusMeters),
+                "Защитный радиус должен быть конечным и неотрицательным.");
         if (!File.Exists(sourcePly)) throw new FileNotFoundException("Геопривязанное облако не найдено.", sourcePly);
         if (cameras == null || cameras.Count == 0)
             throw new InvalidDataException("Нет индивидуальных оценок зарегистрированных камер; зональное разделение запрещено.");
         if (cameras.Any(c => !double.IsFinite(c.Easting) || !double.IsFinite(c.Northing)))
             throw new InvalidDataException("В отчёте камер есть некорректные координаты E/N.");
         var tree = Build(cameras.ToArray(), 0);
+        var inaccurate = cameras.Where(c => !c.WithinEngineeringTolerance).ToArray();
+        Node? inaccurateTree = inaccurate.Length == 0 ? null : Build(inaccurate, 0);
         int goodCount = cameras.Count(c => c.WithinEngineeringTolerance);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(workingPath))!);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(overviewPath))!);
@@ -66,8 +72,13 @@ public static class Hce600PooledZoneSplitter
                 PlyPointCloudReader.ReadVertices(sourcePly, vertex =>
                 {
                     if (!double.IsFinite(vertex.X) || !double.IsFinite(vertex.Y) || !double.IsFinite(vertex.Z)) return;
-                    var nearest = Nearest(tree, vertex.X, vertex.Y, null, double.PositiveInfinity);
-                    bool isWorking = nearest?.WithinEngineeringTolerance == true;
+                    bool insideGuard = inaccurateTree != null && guardRadiusMeters > 0 &&
+                        Nearest(inaccurateTree, vertex.X, vertex.Y, null, double.PositiveInfinity) is { } bad &&
+                        Math.Pow(vertex.X - bad.Easting, 2) + Math.Pow(vertex.Y - bad.Northing, 2)
+                            <= guardRadiusMeters * guardRadiusMeters;
+                    var nearest = insideGuard ? null :
+                        Nearest(tree, vertex.X, vertex.Y, null, double.PositiveInfinity);
+                    bool isWorking = !insideGuard && nearest?.WithinEngineeringTolerance == true;
                     WriteVertex(isWorking ? w : o, vertex);
                     if (isWorking) working++; else overview++;
                 }, token);

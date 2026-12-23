@@ -19,6 +19,8 @@ public partial class PlyPointCloudViewerWindow : Window
     private readonly string? _initialPath;
     private IReadOnlyList<Hce600GroundControlPoint> _groundPoints = Array.Empty<Hce600GroundControlPoint>();
     private IReadOnlyList<Hce600GroundControlPoint> _checkPoints = Array.Empty<Hce600GroundControlPoint>();
+    private Hce600GroundControlPoint? _hoveredSurveyPoint;
+    private Hce600GroundControlPoint? _selectedSurveyPoint;
     private string _accuracyMetric = "VRMS";
     private Point _lastMouse;
     private bool _dragging;
@@ -392,7 +394,35 @@ public partial class PlyPointCloudViewerWindow : Window
                 CoordinateReferenceStatus = "UNVERIFIED"
             });
         }
-        return new ParsedDxfSurvey(points.ToArray(), layers, labels.Length);
+        var discovered = Hce600GroundPointDiscovery.ScanFile(path);
+        foreach (var item in discovered.GroundPoints.Select(p => (Point: p, IsCheck: false))
+                     .Concat(discovered.CheckPoints.Select(p => (Point: p, IsCheck: true))))
+        {
+            var candidate = item.Point;
+            bool duplicate = points.Any(existing =>
+                Math.Abs(existing.Easting - candidate.Easting) <= 0.001 &&
+                Math.Abs(existing.Northing - candidate.Northing) <= 0.001 &&
+                Math.Abs(existing.GroundElevation - candidate.GroundElevation) <= 0.001);
+            if (!duplicate)
+                points.Add(new Hce600GroundControlPoint
+                {
+                    Id = item.IsCheck ? "КОНТР_" + candidate.Id : "ТОЧКА_" + candidate.Id,
+                    Easting = candidate.Easting, Northing = candidate.Northing,
+                    GroundElevation = candidate.GroundElevation,
+                    HrmsMeters = candidate.HrmsMeters, VrmsMeters = candidate.VrmsMeters,
+                    QualityMetricsAvailable = candidate.QualityMetricsAvailable,
+                    Classification = candidate.Classification, SourceFilePath = candidate.SourceFilePath,
+                    SourceRowNumber = candidate.SourceRowNumber,
+                    HeightIsGroundElevation = candidate.HeightIsGroundElevation,
+                    PoleHeightCorrectionApplied = candidate.PoleHeightCorrectionApplied,
+                    CoordinateReferenceStatus = candidate.CoordinateReferenceStatus
+                });
+        }
+        var mergedLayers = points.Select(p => p.Classification)
+            .Where(layer => !string.IsNullOrWhiteSpace(layer))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(layer => layer, StringComparer.OrdinalIgnoreCase).ToArray();
+        return new ParsedDxfSurvey(points.ToArray(), mergedLayers.Length > 0 ? mergedLayers : layers, labels.Length);
     }
 
     private HashSet<string>? ChooseDxfLayers(IReadOnlyList<string> layers)
@@ -531,15 +561,21 @@ public partial class PlyPointCloudViewerWindow : Window
             return;
         }
 
-        double spanX = Math.Max(1e-9, _cloud.MaxX - _cloud.MinX);
-        double spanY = Math.Max(1e-9, _cloud.MaxY - _cloud.MinY);
-        double spanZ = Math.Max(1e-9, _cloud.MaxZ - _cloud.MinZ);
+        var surveyAnchors = _groundPoints.Concat(_checkPoints).ToArray();
+        double minX = Math.Min(_cloud.MinX, surveyAnchors.Select(p => p.Easting).DefaultIfEmpty(_cloud.MinX).Min());
+        double maxX = Math.Max(_cloud.MaxX, surveyAnchors.Select(p => p.Easting).DefaultIfEmpty(_cloud.MaxX).Max());
+        double minY = Math.Min(_cloud.MinY, surveyAnchors.Select(p => p.Northing).DefaultIfEmpty(_cloud.MinY).Min());
+        double maxY = Math.Max(_cloud.MaxY, surveyAnchors.Select(p => p.Northing).DefaultIfEmpty(_cloud.MaxY).Max());
+        double minZ = Math.Min(_cloud.MinZ, surveyAnchors.Select(p => p.GroundElevation).DefaultIfEmpty(_cloud.MinZ).Min());
+        double maxZ = Math.Max(_cloud.MaxZ, surveyAnchors.Select(p => p.GroundElevation).DefaultIfEmpty(_cloud.MaxZ).Max());
+        double spanX = Math.Max(1e-9, maxX - minX);
+        double spanY = Math.Max(1e-9, maxY - minY);
+        double spanZ = Math.Max(1e-9, maxZ - minZ);
         double span = Math.Max(spanX, Math.Max(spanY, spanZ));
         double scale = Math.Min(width, height) * 0.82 / span * _zoom;
-        // Subtract the large local-coordinate centroid in double precision before projecting to float screen points.
-        double cx = (_cloud.MinX + _cloud.MaxX) * 0.5;
-        double cy = (_cloud.MinY + _cloud.MaxY) * 0.5;
-        double cz = (_cloud.MinZ + _cloud.MaxZ) * 0.5;
+        double cx = (minX + maxX) * 0.5;
+        double cy = (minY + maxY) * 0.5;
+        double cz = (minZ + maxZ) * 0.5;
         double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
         double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
         double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
@@ -717,22 +753,32 @@ public partial class PlyPointCloudViewerWindow : Window
                 // Missing accuracy metadata is unknown, never a synthetic 0 m error.
                 markerPaint.Color = new SKColor(255, 190, 40);
             }
+            bool highlighted = ReferenceEquals(point, _hoveredSurveyPoint) ||
+                ReferenceEquals(point, _selectedSurveyPoint);
+            float markerRadius = highlighted ? 9f : 7f;
+            using var halo = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
+                StrokeWidth = highlighted ? 4.5f : 3.2f, Color = new SKColor(5, 10, 18, 245) };
             if (isCheck)
             {
-                var rect = new SKRect(sx - 6, sy - 6, sx + 6, sy + 6);
+                var rect = new SKRect(sx - markerRadius, sy - markerRadius, sx + markerRadius, sy + markerRadius);
                 canvas.DrawRect(rect, markerPaint);
+                canvas.DrawRect(rect, halo);
                 canvas.DrawRect(rect, outlinePaint);
             }
             else
             {
-                canvas.DrawCircle(sx, sy, 6, markerPaint);
-                canvas.DrawCircle(sx, sy, 6, outlinePaint);
+                canvas.DrawCircle(sx, sy, markerRadius, markerPaint);
+                canvas.DrawCircle(sx, sy, markerRadius, halo);
+                canvas.DrawCircle(sx, sy, markerRadius, outlinePaint);
             }
-            if (point.QualityMetricsAvailable || !point.Id.StartsWith("Точка ", StringComparison.OrdinalIgnoreCase))
+            canvas.DrawLine(sx - 11, sy, sx + 11, sy, outlinePaint);
+            canvas.DrawLine(sx, sy - 11, sx, sy + 11, outlinePaint);
+            if (highlighted || point.QualityMetricsAvailable || !point.Id.StartsWith("Точка ", StringComparison.OrdinalIgnoreCase))
             {
-                string label = point.Id.StartsWith("ТОЧКА_", StringComparison.OrdinalIgnoreCase) ||
+                string label = (point.Id.StartsWith("ТОЧКА_", StringComparison.OrdinalIgnoreCase) ||
                     point.Id.StartsWith("КОНТР_", StringComparison.OrdinalIgnoreCase)
-                    ? point.Id.Substring(point.Id.IndexOf('_') + 1) : point.Id;
+                    ? point.Id.Substring(point.Id.IndexOf('_') + 1) : point.Id) +
+                    (highlighted ? $"  H={point.GroundElevation:F3}" : "");
                 canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textOutline);
                 canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textPaint);
             }
@@ -923,7 +969,24 @@ public partial class PlyPointCloudViewerWindow : Window
 
     private void CloudCanvas_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!_dragging || e.LeftButton != MouseButtonState.Pressed) return;
+        if (!_dragging || e.LeftButton != MouseButtonState.Pressed)
+        {
+            if (TryHitSurveyPoint(e.GetPosition(CloudCanvas), out var hit))
+            {
+                if (!ReferenceEquals(hit, _hoveredSurveyPoint))
+                {
+                    _hoveredSurveyPoint = hit;
+                    TxtViewerStatus.Text = $"Пикет {hit!.Id}: E={hit.Easting:F3}; N={hit.Northing:F3}; H={hit.GroundElevation:F3} м";
+                    CloudCanvas.InvalidateVisual();
+                }
+            }
+            else if (_hoveredSurveyPoint != null)
+            {
+                _hoveredSurveyPoint = null;
+                CloudCanvas.InvalidateVisual();
+            }
+            return;
+        }
         Point current = e.GetPosition(CloudCanvas);
         double dx = current.X - _lastMouse.X, dy = current.Y - _lastMouse.Y;
         if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
@@ -940,6 +1003,38 @@ public partial class PlyPointCloudViewerWindow : Window
         if ((Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             SharedOrientationChanged?.Invoke(_yaw, _pitch);
         CloudCanvas.InvalidateVisual();
+    }
+
+    private bool TryHitSurveyPoint(Point screen, out Hce600GroundControlPoint? hit)
+    {
+        hit = null;
+        if (_cloud == null || CloudCanvas.ActualWidth <= 0 || CloudCanvas.ActualHeight <= 0) return false;
+        var anchors = _groundPoints.Concat(_checkPoints).ToArray();
+        if (anchors.Length == 0) return false;
+        double minX = Math.Min(_cloud.MinX, anchors.Min(p => p.Easting));
+        double maxX = Math.Max(_cloud.MaxX, anchors.Max(p => p.Easting));
+        double minY = Math.Min(_cloud.MinY, anchors.Min(p => p.Northing));
+        double maxY = Math.Max(_cloud.MaxY, anchors.Max(p => p.Northing));
+        double minZ = Math.Min(_cloud.MinZ, anchors.Min(p => p.GroundElevation));
+        double maxZ = Math.Max(_cloud.MaxZ, anchors.Max(p => p.GroundElevation));
+        double span = Math.Max(1e-9, Math.Max(maxX - minX, Math.Max(maxY - minY, maxZ - minZ)));
+        double scale = Math.Min(CloudCanvas.ActualWidth, CloudCanvas.ActualHeight) * 0.82 / span * _zoom;
+        double cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+        double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
+        double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
+        double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
+        double best = 13 * 13;
+        foreach (var point in anchors)
+        {
+            double dx = point.Easting - cx, dy = point.Northing - cy, dz = point.GroundElevation - cz;
+            double rx = dx * cosYaw - dy * sinYaw, ry = dx * sinYaw + dy * cosYaw;
+            double screenY = ry * cosPitch - dz * sinPitch;
+            double sx = CloudCanvas.ActualWidth * 0.5 + _panX + rx * scale;
+            double sy = CloudCanvas.ActualHeight * 0.5 + _panY - screenY * scale;
+            double d2 = Math.Pow(sx - screen.X, 2) + Math.Pow(sy - screen.Y, 2);
+            if (d2 < best) { best = d2; hit = point; }
+        }
+        return hit != null;
     }
 
     private void CloudCanvas_MouseUp(object sender, MouseButtonEventArgs e)
