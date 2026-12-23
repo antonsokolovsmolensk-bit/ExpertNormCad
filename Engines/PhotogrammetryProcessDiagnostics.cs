@@ -269,8 +269,8 @@ namespace ExpertNormCAD.Engines
                 process.WaitForExit();
                 stopwatch.Stop();
                 int exitCode = process.ExitCode;
-                string outputTail;
-                lock (sync) outputTail = string.Join(" | ", tail);
+                string outputSummary;
+                lock (sync) outputSummary = string.Join(" | ", tail);
                 foreach (string footer in new[] {
                     "FinishedLocal=" + DateTimeOffset.Now.ToString("O"),
                     "DurationMs=" + stopwatch.Elapsed.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture),
@@ -290,7 +290,7 @@ namespace ExpertNormCAD.Engines
                         ["stdout_строк"] = stdoutLines.ToString(CultureInfo.InvariantCulture),
                         ["stderr_строк"] = stderrLines.ToString(CultureInfo.InvariantCulture),
                         ["Размер_журнала_байт"] = logInfo.Exists ? logInfo.Length.ToString(CultureInfo.InvariantCulture) : "0",
-                        ["Хвост_вывода"] = outputTail.Length > 3500 ? outputTail[^3500..] : outputTail
+                        ["Хвост_вывода"] = outputSummary.Length > 3500 ? outputSummary[^3500..] : outputSummary
                     });
                 if (exitCode != 0)
                     throw new InvalidOperationException($"{engine}/{stage} завершился с ExitCode={exitCode}. {outputTail}");
