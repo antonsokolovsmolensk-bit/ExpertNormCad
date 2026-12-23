@@ -1055,3 +1055,11 @@ SHA-256 ZIP:
 - If Force-rebuild fails after OpenMVS has already produced a dense PLY, that partial cloud is automatically preserved in OVERVIEW as unregistered/context-only instead of being lost or mistaken for WORKING.
 - Top and isometric view presets propagate camera orientation back to the main CAD/map view; compass reset and drag synchronization are bidirectional.
 - Windows build and all three regression suites passed on the immediately preceding implementation commit; this packaging commit carries the final safety/test refinements and will be validated on its exact SHA before publication.
+
+
+## 2026-12-23 — Исправление потоков проверки и русификация команд HCE600 / 3D
+
+- Путь к папке результатов считывается из WPF TextBox на UI-потоке до запуска Task.Run. Фоновая проверка получает обычную строку, сканирует данные и формирует независимый список блоков; элементы ListBox, кнопки и статусы обновляются после возврата на UI-поток.
+- Callback проверки и прогресса использует Dispatcher.Invoke при вызове не из UI-потока. В окне пересчёта команды называются «Проверить проблемные блоки» и «Сохранить в архив и пересчитать выбранные».
+- На главной панели оставлена кнопка «3D-облако». Команды пересборки сетки и пересчёта проблемных блоков размещены в окне фотограмметрии HCE600 / i30VR.
+- В окне 3D-облака переведены основные команды, подписи слоёв, измерения и сообщения. Старые очереди и файлы состояния не изменяются.

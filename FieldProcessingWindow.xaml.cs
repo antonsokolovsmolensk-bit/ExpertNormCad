@@ -340,6 +340,18 @@ namespace ExpertNormCAD
             finally { BtnBuildHce600Orthophoto.IsEnabled = true; }
         }
 
+        private void BtnReplanPooledBlocks_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new Hce600PooledReplanWindow { Owner = this };
+            window.ShowDialog();
+        }
+
+        private void BtnForceRebuildNeedsReview_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new Hce600ForceRebuildWindow { Owner = this };
+            window.ShowDialog();
+        }
+
         private void BtnOpenPlyViewer_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog

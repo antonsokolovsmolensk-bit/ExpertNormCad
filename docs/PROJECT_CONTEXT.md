@@ -9231,3 +9231,11 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - Final hardening: Replan refuses nested output paths anywhere under protected legacy queue roots; archive creation validates reparse-point ancestry before and after creating backup directories; partial dense output after a failed Force-rebuild is routed to OVERVIEW; top/isometric presets synchronize with the main map camera.
+
+
+## 2026-12-23 — Исправление потоков проверки и русификация команд HCE600 / 3D
+
+- Путь к папке результатов считывается из WPF TextBox на UI-потоке до запуска Task.Run. Фоновая проверка получает обычную строку, сканирует данные и формирует независимый список блоков; элементы ListBox, кнопки и статусы обновляются после возврата на UI-поток.
+- Callback проверки и прогресса использует Dispatcher.Invoke при вызове не из UI-потока. В окне пересчёта команды называются «Проверить проблемные блоки» и «Сохранить в архив и пересчитать выбранные».
+- На главной панели оставлена кнопка «3D-облако». Команды пересборки сетки и пересчёта проблемных блоков размещены в окне фотограмметрии HCE600 / i30VR.
+- В окне 3D-облака переведены основные команды, подписи слоёв, измерения и сообщения. Старые очереди и файлы состояния не изменяются.

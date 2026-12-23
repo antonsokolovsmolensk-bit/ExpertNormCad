@@ -61,7 +61,7 @@ public partial class PlyPointCloudViewerWindow : Window
             if (!_sharedViewer.IsVisible) _sharedViewer.Show();
             _sharedViewer.Activate();
         }
-        _sharedViewer.TxtViewerStatus.Text = "3D-облако · вызов: " + (origin ?? "рабочее окно");
+        _sharedViewer.TxtViewerStatus.Text = "Окно 3D-облака · источник: " + (origin ?? "рабочее окно");
     }
 
     public PlyPointCloudViewerWindow(string? initialPath = null)
@@ -79,8 +79,8 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Открыть облако точек PLY",
-            Filter = "PLY point cloud (*.ply)|*.ply|Все файлы (*.*)|*.*",
+            Title = "Открыть облако точек",
+            Filter = "Файл облака точек (*.ply)|*.ply|Все файлы (*.*)|*.*",
             CheckFileExists = true
         };
         if (dialog.ShowDialog(this) == true)
@@ -91,7 +91,7 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         try
         {
-            TxtViewerStatus.Text = "Чтение PLY…";
+            TxtViewerStatus.Text = "Чтение облака точек…";
             TxtCloudInfo.Text = "Загрузка выполняется в фоновом потоке. Исходный файл открыт только для чтения.";
             var cloud = await Task.Run(() => PlyPointCloudReader.Load(path));
             _cloud = cloud;
@@ -117,10 +117,10 @@ public partial class PlyPointCloudViewerWindow : Window
         catch (Exception ex)
         {
             _cloud = null;
-            TxtViewerStatus.Text = "Не удалось открыть PLY";
+            TxtViewerStatus.Text = "Не удалось открыть облако точек";
             TxtCloudInfo.Text = ex.GetType().Name + ": " + ex.Message;
             CloudCanvas.InvalidateVisual();
-            MessageBox.Show(this, ex.Message, "Ошибка чтения PLY", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, ex.Message, "Ошибка чтения облака", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -129,13 +129,13 @@ public partial class PlyPointCloudViewerWindow : Window
         var overview = _overviewClouds.FirstOrDefault();
         if (overview == null)
         {
-            MessageBox.Show(this, "Сначала загрузите PLY из POOLED/OVERVIEW.", "Ручная допривязка", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "Сначала загрузите облако из папки результатов фотограмметрии.", "Ручная допривязка", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         var imagesDialog = new OpenFileDialog
         {
-            Title = "Выберите COLMAP sparse/images.txt блока",
-            Filter = "COLMAP images.txt|images.txt|Текстовые файлы (*.txt)|*.txt",
+            Title = "Выберите список снимков выбранного блока",
+            Filter = "Список снимков блока|images.txt|Текстовые файлы (*.txt)|*.txt",
             CheckFileExists = true
         };
         if (imagesDialog.ShowDialog(this) != true) return;
@@ -172,7 +172,7 @@ public partial class PlyPointCloudViewerWindow : Window
 
         var mappingDialog = new OpenFileDialog
         {
-            Title = "Выберите заполненный CSV соответствий ImageName → PointId",
+            Title = "Выберите заполненную таблицу соответствий «снимок — опорная точка»",
             Filter = "CSV (*.csv)|*.csv",
             InitialDirectory = overviewDirectory,
             FileName = Path.GetFileName(mappingTemplate),
@@ -193,7 +193,7 @@ public partial class PlyPointCloudViewerWindow : Window
             var rebound = PlyPointCloudReader.Load(result.WorkingPlyPath!);
             _overviewClouds.Add(rebound);
             ChkShowOverviewLayer.IsChecked = true;
-            TxtViewerStatus.Text = "WORKING (ручная привязка; DTM исключён)";
+            TxtViewerStatus.Text = "Рабочий слой (ручная привязка; в модель рельефа не включён)";
             TxtCloudInfo.Text = result.Message + Environment.NewLine +
                 $"Контроли: {result.InlierControls}/{result.MatchedControls}; RMS E/N={result.HorizontalRms:F3} м; RMS H={result.VerticalRms:F3} м." +
                 Environment.NewLine + "Результат сохранён отдельно; инженерный DTM не пересчитан и не изменён.";
@@ -209,7 +209,7 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Выберите сохранённые PLY-блоки OVERVIEW",
+            Title = "Выберите сохранённые обзорные облака",
             Filter = "Обзорные облака (*.ply)|*.ply",
             Multiselect = true,
             CheckFileExists = true
@@ -221,13 +221,13 @@ public partial class PlyPointCloudViewerWindow : Window
             _overviewClouds.Clear();
             _overviewClouds.AddRange(loaded);
             ChkShowOverviewLayer.IsChecked = true;
-            TxtViewerStatus.Text = $"OVERVIEW: {_overviewClouds.Count} блок(ов)";
+            TxtViewerStatus.Text = $"Обзорный слой: {_overviewClouds.Count} блок(ов)";
             TxtCloudInfo.Text = "OVERVIEW отображается приглушённым фоном только после явного подтверждения совместимости координат с основным облаком. Локальные системы COLMAP разных блоков нельзя совмещать как геодезически согласованные.";
             CloudCanvas.InvalidateVisual();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Ошибка загрузки OVERVIEW", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, ex.Message, "Ошибка загрузки обзорного слоя", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -239,13 +239,13 @@ public partial class PlyPointCloudViewerWindow : Window
         var cloud = _overviewClouds.FirstOrDefault();
         if (cloud == null)
         {
-            MessageBox.Show(this, "Сначала загрузите PLY из каталога POOLED/OVERVIEW.", "Экспорт OVERVIEW", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "Сначала загрузите облако из папки результатов фотограмметрии.", "Экспорт обзорного слоя", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         var dialog = new SaveFileDialog
         {
-            Title = mapInfo ? "Экспорт обзорного слоя MapInfo" : "Экспорт обзорного слоя DXF",
-            Filter = mapInfo ? "MapInfo MIF (*.mif)|*.mif" : "DXF (*.dxf)|*.dxf",
+            Title = mapInfo ? "Экспорт обзорного слоя в MIF/MID" : "Экспорт обзорного слоя DXF",
+            Filter = mapInfo ? "Файлы карты MIF (*.mif)|*.mif" : "DXF (*.dxf)|*.dxf",
             DefaultExt = mapInfo ? ".mif" : ".dxf",
             FileName = Path.GetFileNameWithoutExtension(cloud.FilePath) + (mapInfo ? "_OVERVIEW.mif" : "_OVERVIEW.dxf")
         };
@@ -265,7 +265,7 @@ public partial class PlyPointCloudViewerWindow : Window
             if (mapInfo)
             {
                 var result = Hce600PooledOverviewExporter.ExportMapInfo(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
-                MessageBox.Show(this, $"MapInfo OVERVIEW сохранён:\n{result.MifPath}\n{result.MidPath}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерный DTM не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, $"Обзорный слой сохранён:\n{result.MifPath}\n{result.MidPath}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерный DTM не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             else
             {
@@ -275,7 +275,7 @@ public partial class PlyPointCloudViewerWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Ошибка экспорта OVERVIEW", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, ex.Message, "Ошибка экспорта обзорного слоя", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -286,7 +286,7 @@ public partial class PlyPointCloudViewerWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "Выберите таблицу наземных и контрольных пикетов HCE600",
-            Filter = "Пикеты HCE600 (*.dxf;*.csv;*.txt;*.tsv)|*.dxf;*.csv;*.txt;*.tsv|DXF (*.dxf)|*.dxf|Таблицы (*.csv;*.txt;*.tsv)|*.csv;*.txt;*.tsv|Все файлы (*.*)|*.*",
+            Filter = "Съёмочные точки HCE600 (*.dxf;*.csv;*.txt;*.tsv)|*.dxf;*.csv;*.txt;*.tsv|DXF (*.dxf)|*.dxf|Таблицы (*.csv;*.txt;*.tsv)|*.csv;*.txt;*.tsv|Все файлы (*.*)|*.*",
             CheckFileExists = true
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -310,9 +310,9 @@ public partial class PlyPointCloudViewerWindow : Window
             _groundPoints = discovered.GroundPoints.ToArray();
             _checkPoints = discovered.CheckPoints.ToArray();
             ChkConfirmPointCoordinates.IsChecked = false;
-            TxtViewerStatus.Text = $"Ground: {_groundPoints.Count}; Check: {_checkPoints.Count}";
+            TxtViewerStatus.Text = $"Наземные точки: {_groundPoints.Count}; контрольные точки: {_checkPoints.Count}";
             TxtCloudInfo.Text =
-                $"Пикеты: {Path.GetFileName(dialog.FileName)}. Ground: {_groundPoints.Count}; независимые Check: {_checkPoints.Count}." + Environment.NewLine +
+                $"Пикеты: {Path.GetFileName(dialog.FileName)}. Наземные точки: {_groundPoints.Count}; независимые Check: {_checkPoints.Count}." + Environment.NewLine +
                 "DXF-пикеты выбранных слоёв отображаются сразу как визуальные опоры даже без HRMS/VRMS; отсутствие метрик отмечается отдельным контрастным символом и не трактуется как нулевая погрешность. Для CSV/TXT и инженерных операций по-прежнему требуется подтверждение совместимости E/N/H, CRS и вертикального датума." + Environment.NewLine +
                 "Высота H отображается без повторного вычитания высоты вехи. CRS и вертикальный датум автоматически не преобразуются.";
             CloudCanvas.InvalidateVisual();
@@ -321,8 +321,8 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             _groundPoints = Array.Empty<Hce600GroundControlPoint>();
             _checkPoints = Array.Empty<Hce600GroundControlPoint>();
-            TxtViewerStatus.Text = "Ошибка чтения пикетов";
-            MessageBox.Show(this, ex.Message, "Пикеты HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            TxtViewerStatus.Text = "Ошибка чтения съёмочных точек";
+            MessageBox.Show(this, ex.Message, "Съёмочные точки HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -392,17 +392,17 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         if (_cloud == null)
         {
-            MessageBox.Show(this, "Сначала откройте геопривязанное облако PLY.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "Сначала откройте геопривязанное облако PLY.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         if (_groundPoints.Count < 3)
         {
-            MessageBox.Show(this, "Сначала загрузите таблицу с минимум тремя Ground-пикетами, прошедшими строгий фильтр точности.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Сначала загрузите таблицу с минимум тремя Ground-пикетами, прошедшими строгий фильтр точности.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         if (ChkConfirmPointCoordinates.IsChecked != true)
         {
-            MessageBox.Show(this, "Перед построением DTM подтвердите совместимость E/N/H, CRS и вертикального датума пикетов и PLY.", "DTM HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Перед построением DTM подтвердите совместимость E/N/H, CRS и вертикального датума пикетов и PLY.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         var window = new Hce600DtmWorkflowWindow(_cloud.FilePath, _groundPoints, _checkPoints) { Owner = this };
@@ -415,8 +415,8 @@ public partial class PlyPointCloudViewerWindow : Window
             _accuracyMetric = CmbPointAccuracy.SelectedIndex == 0 ? "HRMS" : "VRMS";
         if (TxtPointLegend != null)
             TxtPointLegend.Text = _accuracyMetric == "HRMS"
-                ? "HRMS: зелёный ≈ 0 см → красный ≥ 8 см; круг — Ground, квадрат — Check."
-                : "VRMS: зелёный ≈ 0 см → красный ≥ 10 см; круг — Ground, квадрат — Check.";
+                ? "Плановая ошибка: зелёный ≈ 0 см → красный ≥ 8 см; круг — наземные, квадрат — контрольные."
+                : "Высотная ошибка: зелёный ≈ 0 см → красный ≥ 10 см; круг — наземные, квадрат — контрольные.";
         CloudCanvas?.InvalidateVisual();
     }
 
@@ -716,7 +716,7 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         _rulerPoints.Clear();
         _rulerMode = true; _pointPickMode = _polylineMode = _picketMode = false;
-        TxtViewerStatus.Text = "3D-рулетка: выберите первую вершину.";
+        TxtViewerStatus.Text = "Измерение расстояния: выберите первую точку.";
     }
 
     private void PolylineMode_Click(object sender, RoutedEventArgs e)
@@ -739,7 +739,7 @@ public partial class PlyPointCloudViewerWindow : Window
         if (_digitizedPolyline.Count < 2 && _digitizedPickets.Count == 0)
         {
             MessageBox.Show(this, "Для DXF-экспорта добавьте 3D-полилинию (не менее двух вершин) или хотя бы один пикет.",
-                "Оцифровка 3D", MessageBoxButton.OK, MessageBoxImage.Information);
+                "Пространственное черчение", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         var dialog = new SaveFileDialog { Title = "Экспорт 3D-оцифровки", Filter = "DXF (*.dxf)|*.dxf",
@@ -748,9 +748,9 @@ public partial class PlyPointCloudViewerWindow : Window
         try
         {
             Hce600CloudDigitizing.ExportDxf(dialog.FileName, _digitizedPolyline, _digitizedPickets);
-            TxtViewerStatus.Text = "DXF оцифровки сохранён: " + dialog.FileName;
+            TxtViewerStatus.Text = "Чертёж сохранён: " + dialog.FileName;
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Экспорт DXF", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Сохранение чертежа", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private Hce600CloudDigitizing.Point3? FindNearestCloudVertex(string cloudPath, Point screen,
@@ -832,7 +832,7 @@ public partial class PlyPointCloudViewerWindow : Window
         if (_pointPickMode || _rulerMode || _polylineMode || _picketMode)
         {
             if (_cloud == null) { e.Handled = true; return; }
-            TxtViewerStatus.Text = "Поиск ближайшей вершины во всём PLY (точная привязка)…";
+            TxtViewerStatus.Text = "Поиск ближайшей вершины во всём облаке (точная привязка)…";
             string cloudPath = _cloud.FilePath;
             double width = CloudCanvas.ActualWidth, height = CloudCanvas.ActualHeight;
             double yaw = _yaw, pitch = _pitch, zoom = _zoom, panX = _panX, panY = _panY;

@@ -23,8 +23,8 @@ public sealed class Hce600ForceRebuildWindow : Window
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
     private readonly TextBlock _status = new() { Text = "Выберите папку HCE600_Stitch_Current и выполните проверку блоков.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
-    private readonly Button _inspect = new() { Content = "Проверить NEEDS_REVIEW", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
-    private readonly Button _force = new() { Content = "Архивировать и пересчитать выбранный блок", Padding = new Thickness(12, 7, 12, 7),
+    private readonly Button _inspect = new() { Content = "Проверить проблемные блоки", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button _force = new() { Content = "Сохранить в архив и пересчитать выбранные", Padding = new Thickness(12, 7, 12, 7),
         Background = new SolidColorBrush(Color.FromRgb(127, 29, 29)), Foreground = Brushes.White, IsEnabled = false };
     private Hce600ResumeArtifactRecovery.InspectionResult? _inspection;
     private Hce600QueueState? _queue;
@@ -33,26 +33,26 @@ public sealed class Hce600ForceRebuildWindow : Window
 
     public Hce600ForceRebuildWindow()
     {
-        Title = "HCE600 — безопасный Force-rebuild NEEDS_REVIEW";
+        Title = "Пересчёт проблемных блоков";
         Width = 820; Height = 590; MinWidth = 700; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)); Foreground = Brushes.White;
         var root = new StackPanel { Margin = new Thickness(16) };
-        root.Children.Add(new TextBlock { Text = "Папка HCE600_Stitch_Current / папка результатов", FontWeight = FontWeights.SemiBold });
+        root.Children.Add(new TextBlock { Text = "Папка с результатами фотограмметрии", FontWeight = FontWeights.SemiBold });
         var row = new DockPanel();
         var browse = new Button { Content = "Обзор…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 4, 0, 8),
-            ToolTip = "Выбрать существующую папку HCE600_Stitch_Current или папку результатов." };
+            ToolTip = "Выбрать папку с результатами фотограмметрии." };
         browse.Click += (_, _) =>
         {
-            var dialog = new OpenFolderDialog { Title = "Выберите HCE600_Stitch_Current или папку результатов", Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = "Выберите папку с результатами фотограмметрии", Multiselect = false };
             if (dialog.ShowDialog(this) == true) { _root.Text = dialog.FolderName; ResetInspection(); }
         };
         DockPanel.SetDock(browse, Dock.Right); row.Children.Add(browse); row.Children.Add(_root);
         root.Children.Add(row);
-        root.Children.Add(new TextBlock { Text = "Блоки, классифицированные Resume Guard как NEEDS_REVIEW (можно выбрать несколько; пересчёт выполняется последовательно):",
+        root.Children.Add(new TextBlock { Text = "Проблемные блоки (можно выбрать несколько; пересчёт выполняется по очереди):",
             FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4) });
         root.Children.Add(_blocks);
-        root.Children.Add(new TextBlock { Text = "Порядок операции: versioned backup → manifest SHA-256 → проверка архива → сохранение прежнего workspace → изолированный Spatial/Sequence/pose-priors pipeline → OpenMVS CPU Level 1 → QA.",
+        root.Children.Add(new TextBlock { Text = "Сначала прежние облака выбранных блоков сохраняются в резервную копию и проверяются. Затем блоки пересчитываются ускоренным способом; исходные материалы остаются нетронутыми.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 8, 0, 4) });
         root.Children.Add(_status);
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
@@ -61,6 +61,8 @@ public sealed class Hce600ForceRebuildWindow : Window
         actions.Children.Add(_inspect); actions.Children.Add(_force); root.Children.Add(actions);
         Content = root;
         _blocks.SelectionChanged += (_, _) => _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+        _inspect.ToolTip = "Найти блоки, требующие пересчёта, не изменяя прежние результаты.";
+        _force.ToolTip = "Сначала сохранить прежние облака в архив и проверить копии, затем выполнить новый пересчёт.";
     }
 
     private void ResetInspection()
@@ -71,86 +73,62 @@ public sealed class Hce600ForceRebuildWindow : Window
     private async Task InspectAsync()
     {
         ResetInspection();
-        if (string.IsNullOrWhiteSpace(_root.Text) || !Directory.Exists(_root.Text))
+        // WPF TextBox is read only on its owning UI thread; pass a plain string to worker tasks.
+        string selectedRoot = _root.Text.Trim();
+        if (string.IsNullOrWhiteSpace(selectedRoot) || !Directory.Exists(selectedRoot))
         {
-            MessageBox.Show(this, "Выберите существующую папку HCE600_Stitch_Current или результатов.",
-                "Force-rebuild", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Выберите существующую папку с результатами фотограмметрии.",
+                "Проверка проблемных блоков", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         _inspect.IsEnabled = false;
+        _force.IsEnabled = false;
         try
         {
-            _outputRoot = await Task.Run(() => Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(_root.Text.Trim()));
+            _outputRoot = await Task.Run(() => Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(selectedRoot));
             string graphRoot = Path.Combine(_outputRoot, "_IMAGE_TASK_GRAPH");
-            _inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot,
-                message => Dispatcher.Invoke(() => _status.Text = message)));
-            _queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(_inspection, 475, 119);
-            foreach (var block in _queue.Blocks)
+            string outputRoot = _outputRoot;
+            var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot,
+                message => SetStatusOnUi(message)));
+            var scan = await Task.Run(() =>
             {
-                block.Selected = false;
-                var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(_outputRoot, block);
-                if (!string.Equals(guard.Status, "NeedsReview", StringComparison.Ordinal)) continue;
-                _reviewBlocks.Add(block.Key, block);
-                _blocks.Items.Add(block.Key + "  |  " + block.ImagePaths.Count + " кадров  |  " + guard.Message);
-            }
-            _status.Text = $"Проверка завершена. Найдено NEEDS_REVIEW: {_reviewBlocks.Count}. Исходные task DB, posFile_NE.txt и старые очереди открывались только для чтения.";
-            if (_reviewBlocks.Count == 0) _status.Text += " Пересчёт не требуется или нет блоков, безопасно допущенных к Force-rebuild.";
+                var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, 475, 119);
+                var blocks = new Dictionary<string, Hce600QueueBlockState>(StringComparer.Ordinal);
+                var labels = new List<string>();
+                foreach (var block in queue.Blocks)
+                {
+                    block.Selected = false;
+                    var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot, block);
+                    if (!string.Equals(guard.Status, "NeedsReview", StringComparison.Ordinal)) continue;
+                    blocks.Add(block.Key, block);
+                    labels.Add(block.Key + "  |  " + block.ImagePaths.Count + " кадров  |  Требует проверки");
+                }
+                return (Queue: queue, Blocks: blocks, Labels: labels);
+            });
+            _inspection = inspection;
+            _queue = scan.Queue;
+            _reviewBlocks.Clear();
+            foreach (var pair in scan.Blocks) _reviewBlocks.Add(pair.Key, pair.Value);
+            _blocks.Items.Clear();
+            foreach (string label in scan.Labels) _blocks.Items.Add(label);
+            _status.Text = $"Проверка завершена. Найдено проблемных блоков: {_reviewBlocks.Count}. Прежние очереди и результаты не изменялись.";
+            if (_reviewBlocks.Count == 0) _status.Text += " Проблемные блоки, допущенные к пересчёту, не найдены.";
         }
         catch (Exception ex)
         {
             _status.Text = "Проверка остановлена без изменений: " + ex.Message;
-            MessageBox.Show(this, ex.Message, "Проверка HCE600", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally { _inspect.IsEnabled = true; }
-    }
-
-    private async Task ForceAsync()
-    {
-        if (_inspection == null || _queue == null || _blocks.SelectedItems.Count == 0) return;
-        string[] keys = _blocks.SelectedItems.Cast<string>()
-            .Select(text => text.Split(new[] { "  |  " }, StringSplitOptions.None)[0])
-            .Where(_reviewBlocks.ContainsKey).Distinct(StringComparer.Ordinal).ToArray();
-        if (keys.Length == 0) return;
-        if (MessageBox.Show(this,
-            "Подтвердите Force-rebuild для " + keys.Length + " блок(а/ов): " + string.Join(", ", keys) +
-            ". Каждый блок обрабатывается отдельно: внешний versioned backup → SHA-256 verification → новый изолированный run root. Исходные workspace и legacy queues остаются без изменений. Продолжить?",
-            "Подтверждение Force-rebuild", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-
-        _force.IsEnabled = false; _inspect.IsEnabled = false;
-        var outcomes = new List<string>();
-        try
-        {
-            foreach (string key in keys)
-            {
-                foreach (var item in _queue.Blocks) item.Selected = false;
-                _reviewBlocks[key].Selected = true;
-                _status.Text = "Force-rebuild " + key + "…";
-                var progress = new Progress<string>(message => _status.Text = key + " — " + message);
-                try
-                {
-                    var result = await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
-                        _inspection, _queue, key, _outputRoot, Math.Clamp(Environment.ProcessorCount, 1, 8),
-                        CancellationToken.None, progress);
-                    outcomes.Add(key + ": " + result.RoutedLayer + " — " + result.Workspace);
-                    _blocks.Items.Remove(_blocks.Items.Cast<string>().FirstOrDefault(x =>
-                        x.StartsWith(key + "  |  ", StringComparison.Ordinal)));
-                    _reviewBlocks.Remove(key);
-                }
-                catch (Exception ex)
-                {
-                    outcomes.Add(key + ": ERROR — " + ex.Message);
-                }
-            }
-            _status.Text = "Force-rebuild завершён.\n" + string.Join("\n", outcomes) +
-                "\nИсходные workspace и legacy queues сохранены без изменений.";
-            MessageBox.Show(this, _status.Text, "Force-rebuild: результаты", MessageBoxButton.OK,
-                outcomes.Any(x => x.Contains(": ERROR", StringComparison.Ordinal))
-                    ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            MessageBox.Show(this, ex.Message, "Проверка фотограмметрии", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
             _inspect.IsEnabled = true;
-            _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+            _force.IsEnabled = _blocks.Items.Count > 0;
         }
+    }
+
+    private void SetStatusOnUi(string message)
+    {
+        if (Dispatcher.CheckAccess()) _status.Text = message;
+        else Dispatcher.Invoke(() => _status.Text = message);
     }
 }

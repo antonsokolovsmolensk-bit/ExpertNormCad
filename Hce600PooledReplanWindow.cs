@@ -22,17 +22,17 @@ public sealed class Hce600PooledReplanWindow : Window
 
     public Hce600PooledReplanWindow()
     {
-        Title = "Replan pooled blocks — явная пересборка плана";
+        Title = "Пересборка сетки блоков";
         Width = 760; Height = 310; MinWidth = 680; MinHeight = 280;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42));
         Foreground = Brushes.White;
         var root = new StackPanel { Margin = new Thickness(16) };
-        root.Children.Add(new TextBlock { Text = "Исходная папка HCE600 / ImageTask", FontWeight = FontWeights.SemiBold });
-        root.Children.Add(BuildFolderRow(_source, "Выбрать исходную папку"));
-        root.Children.Add(new TextBlock { Text = "Каталог результатов pooled", FontWeight = FontWeights.SemiBold });
-        root.Children.Add(BuildFolderRow(_output, "Выбрать каталог результатов"));
-        root.Children.Add(new TextBlock { Text = "Операция только пересобирает сетку блоков и сохраняет отчёт. COLMAP/OpenMVS не запускаются; старые block workspaces не удаляются.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 4, 0, 6) });
+        root.Children.Add(new TextBlock { Text = "Папка исходных снимков", FontWeight = FontWeights.SemiBold });
+        root.Children.Add(BuildFolderRow(_source, "Выбрать папку исходных снимков"));
+        root.Children.Add(new TextBlock { Text = "Папка для новой сетки блоков", FontWeight = FontWeights.SemiBold });
+        root.Children.Add(BuildFolderRow(_output, "Выбрать папку для новой сетки"));
+        root.Children.Add(new TextBlock { Text = "Заново разбить объект на крупные блоки по новым правилам. Прежние очереди и результаты не удаляются.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 4, 0, 6) });
         root.Children.Add(_status);
         _run.Click += async (_, _) => await RunReplanAsync();
         root.Children.Add(_run);
@@ -55,39 +55,43 @@ public sealed class Hce600PooledReplanWindow : Window
         return row;
     }
 
+    private void SetStatusOnUi(string message)
+    {
+        if (Dispatcher.CheckAccess()) _status.Text = message;
+        else Dispatcher.Invoke(() => _status.Text = message);
+    }
+
     private async Task RunReplanAsync()
     {
         if (string.IsNullOrWhiteSpace(_source.Text) || !System.IO.Directory.Exists(_source.Text) ||
             string.IsNullOrWhiteSpace(_output.Text))
         {
-            MessageBox.Show(this, "Укажите существующую исходную папку HCE600 и каталог результатов.",
-                "Replan pooled blocks", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Укажите существующую папку исходных снимков и папку для новой сетки.",
+                "Пересборка сетки блоков", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         if (MessageBox.Show(this,
-            "Подтвердите явную пересборку pooled-плана в указанном отдельном каталоге. Предыдущий pooled v2 manifest будет скопирован в versioned history с SHA-256. HCE600_Stitch_Current, HCE600_Stitch_Pooled, legacy queue-state.json и существующие block workspaces не изменяются. Продолжить?",
-            "Подтверждение Replan", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            "Подтвердите пересборку сетки блоков. Прежние очереди и результаты останутся на месте; новая сетка будет записана в выбранную отдельную папку. Продолжить?",
+            "Подтверждение пересборки", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
-
+        string sourcePath = _source.Text.Trim();
+        string outputPath = _output.Text.Trim();
         _run.IsEnabled = false;
         _cancellation = new CancellationTokenSource();
         try
         {
-            var progress = new Progress<string>(message => _status.Text = message);
+            var progress = new Progress<string>(message => SetStatusOnUi(message));
             string report = await Hce600BlockStitchEngine.ReplanPooledBlocksAsync(
-                _source.Text.Trim(), _output.Text.Trim(), _cancellation.Token, progress);
-            _status.Text = "Replan завершён. Отчёт: " + report;
-            MessageBox.Show(this, "Новая сетка pooled-блоков сохранена. Отчёт:\n" + report,
-                "Replan завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+                sourcePath, outputPath, _cancellation.Token, progress);
+            _status.Text = "Новая сетка блоков построена. Отчёт сохранён: " + report;
+            MessageBox.Show(this, "Новая сетка блоков сохранена. Отчёт:\n" + report,
+                "Пересборка завершена", MessageBoxButton.OK, MessageBoxImage.Information);
         }
-        catch (OperationCanceledException)
-        {
-            _status.Text = "Replan отменён. Исходные block workspaces сохранены.";
-        }
+        catch (OperationCanceledException) { _status.Text = "Пересборка отменена. Прежние очереди и результаты сохранены."; }
         catch (Exception ex)
         {
-            _status.Text = "Replan не выполнен: " + ex.Message;
-            MessageBox.Show(this, ex.Message, "Ошибка Replan", MessageBoxButton.OK, MessageBoxImage.Error);
+            _status.Text = "Не удалось пересобрать сетку: " + ex.Message;
+            MessageBox.Show(this, ex.Message, "Ошибка пересборки", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
