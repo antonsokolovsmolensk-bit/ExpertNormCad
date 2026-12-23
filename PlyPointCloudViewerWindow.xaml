@@ -21,6 +21,11 @@
             <Button Content="DXF OVERVIEW…" Click="ExportOverviewDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Экспортировать загруженный обзорный PLY в отдельный DXF-слой ОБЗОРНЫЙ_ФОН_НЕ_ДЛЯ_РАСЧЁТА; не использовать для DTM."/>
             <Button Content="MapInfo OVERVIEW…" Click="ExportOverviewMapInfo_Click" Padding="10,6" Margin="4,0" ToolTip="Экспортировать загруженный обзорный PLY в отдельные MIF/MID-файлы с признаком DTM_ELIGIBLE=NO."/>
             <Button Content="Допривязать по DXF…" Click="ManualRebindOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Вручную сопоставить зарегистрированные кадры COLMAP с опорными пикетами DXF. Результат перейдёт в отдельный WORKING слой, но не попадёт в инженерный DTM автоматически."/>
+            <Button Content="E/N/H по клику" Click="PointPickMode_Click" Padding="10,6" Margin="4,0" ToolTip="Выбрать ближайшую вершину облака и показать её координаты E/N/H."/>
+            <Button Content="3D-рулетка" Click="RulerMode_Click" Padding="10,6" Margin="4,0" ToolTip="Выбрать две вершины облака; показать 3D-длину, горизонтальное dS, ΔH и уклон ‰."/>
+            <Button Content="3D-полилиния" Click="PolylineMode_Click" Padding="10,6" Margin="4,0" ToolTip="Включить/завершить оцифровку 3D-полилинии со snapping к вершинам облака."/>
+            <Button Content="Добавить пикет" Click="PicketMode_Click" Padding="10,6" Margin="4,0" ToolTip="Добавить ближайшую вершину облака как отдельный 3D-пикет."/>
+            <Button Content="Экспорт оцифровки DXF" Click="ExportDigitizedDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Выгрузить 3D-полилинию и отдельные POINT-пикеты в DXF с координатами E/N/H."/>
             <CheckBox x:Name="ChkShowOverviewLayer" Content="Показать OVERVIEW" IsChecked="False" Checked="OverviewLayerChanged" Unchecked="OverviewLayerChanged"
                       VerticalAlignment="Center" Margin="6,0" ToolTip="Показать обзорные облака приглушённым фоном. Включайте только если координатная система выбранных PLY совместима с основным облаком."/>
             <Button Content="SOR / PMF → DTM…" Click="OpenDtmWorkflow_Click" Padding="12,6" Margin="4,0,6,0" ToolTip="Открыть параметры фильтрации облака, построения очищенного DTM и проверки VRMS."/>

@@ -26,6 +26,13 @@ public partial class PlyPointCloudViewerWindow : Window
     private double _zoom = 1;
     private double _panX;
     private double _panY;
+    private bool _pointPickMode;
+    private bool _rulerMode;
+    private bool _polylineMode;
+    private bool _picketMode;
+    private readonly List<Hce600CloudDigitizing.Point3> _rulerPoints = new();
+    private readonly List<Hce600CloudDigitizing.Point3> _digitizedPolyline = new();
+    private readonly List<Hce600CloudDigitizing.Point3> _digitizedPickets = new();
 
     private static PlyPointCloudViewerWindow? _sharedViewer;
 
@@ -531,6 +538,68 @@ public partial class PlyPointCloudViewerWindow : Window
         axisPaint.Color = new SKColor(239, 100, 100); canvas.DrawLine(ax, ay, ax + 28, ay, axisPaint); canvas.DrawText("X", ax + 31, ay + 4, SKTextAlign.Left, axisFont, axisPaint);
         axisPaint.Color = new SKColor(100, 210, 140); canvas.DrawLine(ax, ay, ax, ay - 28, axisPaint); canvas.DrawText("Z", ax + 5, ay - 30, SKTextAlign.Left, axisFont, axisPaint);
         axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, SKTextAlign.Left, axisFont, axisPaint);
+
+        // MeshLab-like translucent trackball guide, visible only during camera rotation.
+        if (_dragging && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        {
+            float tx = (float)(width * .5 + _panX), ty = (float)(height * .5 + _panY);
+            using var track = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
+                StrokeWidth = 1.1f, Color = new SKColor(180, 210, 235, 65) };
+            canvas.DrawCircle(tx, ty, 34, track);
+            canvas.Save();
+            canvas.RotateDegrees(55, tx, ty); canvas.DrawOval(tx, ty, 34, 17, track);
+            canvas.RotateDegrees(65, tx, ty); canvas.DrawOval(tx, ty, 34, 17, track);
+            canvas.Restore();
+        }
+
+        // Cardinal compass needle follows the current view yaw.
+        float compassX = width - 58, compassY = 58;
+        using (var compass = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1.5f, Color = new SKColor(190, 210, 230, 190) })
+        using (var compassText = new SKPaint { IsAntialias = true, Color = new SKColor(220, 230, 240) })
+        using (var compassFont = new SKFont(SKTypeface.Default, 10))
+        {
+            canvas.DrawCircle(compassX, compassY, 29, compass);
+            canvas.DrawText("С", compassX - 3, compassY - 34, SKTextAlign.Center, compassFont, compassText);
+            canvas.DrawText("Ю", compassX - 3, compassY + 43, SKTextAlign.Center, compassFont, compassText);
+            canvas.DrawText("З", compassX - 43, compassY + 4, SKTextAlign.Center, compassFont, compassText);
+            canvas.DrawText("В", compassX + 42, compassY + 4, SKTextAlign.Center, compassFont, compassText);
+            float radians = (float)(-_yaw * Math.PI / 180.0);
+            float nx = compassX + (float)Math.Sin(radians) * 22;
+            float ny = compassY - (float)Math.Cos(radians) * 22;
+            using var needle = new SKPaint { IsAntialias = true, StrokeWidth = 2.5f, Color = new SKColor(245, 120, 90) };
+            canvas.DrawLine(compassX, compassY, nx, ny, needle);
+        }
+
+        // User-created geometry is drawn without permanent vertex labels.
+        using (var digitizePaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
+            StrokeWidth = 2.2f, Color = new SKColor(250, 190, 70, 230) })
+        {
+            SKPoint? previous = null;
+            foreach (var p in _digitizedPolyline)
+            {
+                double dx = p.E - cx, dy = p.N - cy, dz = p.H - cz;
+                double rx = dx * cosYaw - dy * sinYaw, ry = dx * sinYaw + dy * cosYaw;
+                float sx = (float)(width * .5 + _panX + rx * scale);
+                float sy = (float)(height * .5 + _panY - (ry * cosPitch - dz * sinPitch) * scale);
+                var current = new SKPoint(sx, sy);
+                if (previous.HasValue) canvas.DrawLine(previous.Value, current, digitizePaint);
+                previous = current;
+            }
+        }
+        using (var picketPaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
+            StrokeWidth = 2, Color = new SKColor(80, 230, 190, 230) })
+        {
+            foreach (var p in _digitizedPickets)
+            {
+                double dx = p.E - cx, dy = p.N - cy, dz = p.H - cz;
+                double rx = dx * cosYaw - dy * sinYaw, ry = dx * sinYaw + dy * cosYaw;
+                float sx = (float)(width * .5 + _panX + rx * scale);
+                float sy = (float)(height * .5 + _panY - (ry * cosPitch - dz * sinPitch) * scale);
+                canvas.DrawLine(sx - 6, sy, sx + 6, sy, picketPaint);
+                canvas.DrawLine(sx, sy - 6, sx, sy + 6, picketPaint);
+            }
+        }
     }
 
     private void DrawSurveyPoints(SKCanvas canvas, IReadOnlyList<Hce600GroundControlPoint> points,
@@ -589,11 +658,131 @@ public partial class PlyPointCloudViewerWindow : Window
         }
     }
 
+
+    private void PointPickMode_Click(object sender, RoutedEventArgs e)
+    {
+        _pointPickMode = true; _rulerMode = _polylineMode = _picketMode = false;
+        TxtViewerStatus.Text = "Кликните по облаку для выбора E/N/H.";
+    }
+
+    private void RulerMode_Click(object sender, RoutedEventArgs e)
+    {
+        _rulerPoints.Clear();
+        _rulerMode = true; _pointPickMode = _polylineMode = _picketMode = false;
+        TxtViewerStatus.Text = "3D-рулетка: выберите первую вершину.";
+    }
+
+    private void PolylineMode_Click(object sender, RoutedEventArgs e)
+    {
+        _polylineMode = !_polylineMode;
+        _pointPickMode = _rulerMode = _picketMode = false;
+        TxtViewerStatus.Text = _polylineMode
+            ? "Оцифровка активна: кликайте по вершинам облака; повторное нажатие завершит линию."
+            : "Оцифровка полилинии завершена. Вершин: " + _digitizedPolyline.Count;
+    }
+
+    private void PicketMode_Click(object sender, RoutedEventArgs e)
+    {
+        _picketMode = true; _pointPickMode = _rulerMode = _polylineMode = false;
+        TxtViewerStatus.Text = "Кликните по вершине облака для добавления пикета.";
+    }
+
+    private void ExportDigitizedDxf_Click(object sender, RoutedEventArgs e)
+    {
+        if (_digitizedPolyline.Count < 2)
+        {
+            MessageBox.Show(this, "Для DXF-экспорта добавьте не менее двух вершин 3D-полилинии.",
+                "Оцифровка 3D", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dialog = new SaveFileDialog { Title = "Экспорт 3D-оцифровки", Filter = "DXF (*.dxf)|*.dxf",
+            FileName = "HCE600_3D_DIGITIZED.dxf", DefaultExt = ".dxf" };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            Hce600CloudDigitizing.ExportDxf(dialog.FileName, _digitizedPolyline, _digitizedPickets);
+            TxtViewerStatus.Text = "DXF оцифровки сохранён: " + dialog.FileName;
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Экспорт DXF", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private Hce600CloudDigitizing.Point3? FindNearestCloudVertex(Point screen)
+    {
+        if (_cloud == null) return null;
+        double width = CloudCanvas.ActualWidth, height = CloudCanvas.ActualHeight;
+        if (width <= 0 || height <= 0) return null;
+        double span = Math.Max(_cloud.MaxX - _cloud.MinX,
+            Math.Max(_cloud.MaxY - _cloud.MinY, _cloud.MaxZ - _cloud.MinZ));
+        double scale = Math.Min(width, height) * 0.82 / Math.Max(1e-9, span) * _zoom;
+        double cx = (_cloud.MinX + _cloud.MaxX) * .5, cy = (_cloud.MinY + _cloud.MaxY) * .5,
+            cz = (_cloud.MinZ + _cloud.MaxZ) * .5;
+        double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
+        double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw), cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
+        double best = 14 * 14;
+        Hce600CloudDigitizing.Point3? result = null;
+        foreach (var v in _cloud.DisplayVertices)
+        {
+            double dx = v.X - cx, dy = v.Y - cy, dz = v.Z - cz;
+            double rx = dx * cosYaw - dy * sinYaw;
+            double ry = dx * sinYaw + dy * cosYaw;
+            double screenY = ry * cosPitch - dz * sinPitch;
+            double sx = width * .5 + _panX + rx * scale;
+            double sy = height * .5 + _panY - screenY * scale;
+            double ddx = sx - screen.X, ddy = sy - screen.Y, distance = ddx * ddx + ddy * ddy;
+            if (distance < best)
+            {
+                best = distance;
+                result = new Hce600CloudDigitizing.Point3(v.X, v.Y, v.Z);
+            }
+        }
+        return result;
+    }
+
+    private void AcceptDigitizedPick(Hce600CloudDigitizing.Point3 point)
+    {
+        if (_pointPickMode)
+        {
+            _pointPickMode = false;
+            TxtCloudInfo.Text = $"Выбрана вершина: E={point.E:F3}; N={point.N:F3}; H={point.H:F3}.";
+        }
+        else if (_rulerMode)
+        {
+            _rulerPoints.Add(point);
+            if (_rulerPoints.Count == 2)
+            {
+                var m = Hce600CloudDigitizing.Measure(_rulerPoints[0], _rulerPoints[1]);
+                TxtCloudInfo.Text = $"3D={m.Distance3D:F3} м; dS={m.HorizontalDistance:F3} м; ΔH={m.DeltaH:F3} м; уклон={(m.SlopePerMille.HasValue ? m.SlopePerMille.Value.ToString("F1", CultureInfo.InvariantCulture) + "‰" : "не определён (dS=0)")}.";
+                _rulerMode = false; _rulerPoints.Clear();
+            }
+            else TxtViewerStatus.Text = "Выберите вторую вершину для 3D-рулетки.";
+        }
+        else if (_polylineMode)
+        {
+            _digitizedPolyline.Add(point);
+            TxtViewerStatus.Text = "В 3D-полилинии вершин: " + _digitizedPolyline.Count;
+        }
+        else if (_picketMode)
+        {
+            _digitizedPickets.Add(point); _picketMode = false;
+            TxtCloudInfo.Text = $"Добавлен пикет: E={point.E:F3}; N={point.N:F3}; H={point.H:F3}. Всего: {_digitizedPickets.Count}.";
+        }
+        CloudCanvas.InvalidateVisual();
+    }
+
     private void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
+        Point click = e.GetPosition(CloudCanvas);
+        if (_pointPickMode || _rulerMode || _polylineMode || _picketMode)
+        {
+            var snapped = FindNearestCloudVertex(click);
+            if (snapped.HasValue) AcceptDigitizedPick(snapped.Value);
+            else TxtViewerStatus.Text = "Рядом с курсором нет вершины облака в радиусе привязки.";
+            e.Handled = true;
+            return;
+        }
         _dragging = true;
-        _lastMouse = e.GetPosition(CloudCanvas);
+        _lastMouse = click;
         CloudCanvas.CaptureMouse();
         e.Handled = true;
     }

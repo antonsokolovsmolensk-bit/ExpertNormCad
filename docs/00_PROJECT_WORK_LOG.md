@@ -961,3 +961,10 @@ SHA-256 ZIP:
 - Добавлен статический lifecycle единственного PlyPointCloudViewerWindow: повторный вызов активирует уже открытое окно, а не создаёт отдельную сцену.
 - Добавлена кнопка с ToolTip в главное окно (доступна в аудите и цифровой карте) и в окно камеральной работы.
 - Ограничение текущего этапа: единый жизненный цикл окна подключён, но автоматическая синхронизация WORKING/OVERVIEW и проектных векторов, компас/trackball, режимы рулетки/оцифровки в UI ещё не реализованы.
+
+
+## 2026-12-23 — 3D viewer interaction controls
+
+- In the shared point-cloud viewer added click-to-pick E/N/H, two-point 3D ruler, polyline and picket capture with nearest displayed cloud-vertex snapping, and DXF export using the tested 3D POLYLINE/POINT core.
+- Added non-labelled polyline/picket overlays, a translucent central trackball guide during camera drag, and a compass rose whose needle follows the current view yaw (С/Ю/З/В).
+- Limitation: the compass does not yet reuse the project Taj Mahal graphic; camera/map orientation linking and automatic WORKING/OVERVIEW/project-vector synchronization remain pending.

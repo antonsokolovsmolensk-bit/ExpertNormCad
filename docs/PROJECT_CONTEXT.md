@@ -9201,3 +9201,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - The point-cloud viewer now has a single-window OpenShared lifecycle and entry buttons in the main workspace (audit/digital map) and cameral processing. This avoids duplicate viewer instances; source-layer synchronization and interactive viewer tools remain pending.
+
+
+- Shared viewer now has interactive E/N/H pick, 3D ruler, snapped 3D polyline/picket capture and DXF export, plus temporary trackball and yaw-driven cardinal compass. Taj Mahal asset reuse and map-camera sync are not yet completed.
