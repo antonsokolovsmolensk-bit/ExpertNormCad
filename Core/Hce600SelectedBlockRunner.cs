@@ -26,6 +26,7 @@ public static class Hce600SelectedBlockRunner
         public bool GeoreferenceSucceeded { get; init; }
         public string GeoreferencedPly { get; init; } = string.Empty;
         public string GeoreferenceManifest { get; init; } = string.Empty;
+        public string RoutedLayer { get; init; } = string.Empty;
     }
 
     public sealed record BatchItemResult(string BlockKey, string Status, string Message, Result? RunResult = null)
@@ -196,9 +197,59 @@ public static class Hce600SelectedBlockRunner
         if (Directory.Exists(newRunRoot) || File.Exists(newRunRoot))
             throw new IOException("Force-rebuild run workspace already exists; refusing to overwrite it.");
         var singleQueue = CreateSingleBlockQueue(queue, blockKey);
-        return await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
+        Result run = await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
             cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
             colmapRunner, openMvsRunner, validateToolchain).ConfigureAwait(false);
+        string pooledResults = Path.Combine(newRunRoot, "01_РЕЗУЛЬТАТЫ", "POOLED");
+        Directory.CreateDirectory(pooledResults);
+        if (run.GeoreferenceSucceeded)
+        {
+            var qa = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, blockKey, selected[0].ImagePaths);
+            if (qa.IsReady && Hce600PooledOverviewLayer.IsEngineeringEligible(
+                qa.InlierCameraControls, qa.HorizontalRms, qa.VerticalRms))
+            {
+                string workingDirectory = Path.Combine(pooledResults, "WORKING");
+                Directory.CreateDirectory(workingDirectory);
+                string workingPly = Path.Combine(workingDirectory, SafeName(blockKey) + "_WORKING_ENH.ply");
+                File.Copy(qa.PointCloudPath, workingPly, overwrite: false);
+                using var workingStream = File.OpenRead(workingPly);
+                string workingHash = Convert.ToHexString(SHA256.HashData(workingStream));
+                File.WriteAllText(Path.ChangeExtension(workingPly, ".json"),
+                    JsonSerializer.Serialize(new
+                    {
+                        schemaVersion = 1, blockKey, status = "WORKING",
+                        pointCloudPath = workingPly, sha256 = workingHash,
+                        qaManifest = qa.ManifestPath, qaPassed = true,
+                        engineeringDtmEligible = true,
+                        inlierCameraControls = qa.InlierCameraControls,
+                        horizontalRmsMeters = qa.HorizontalRms,
+                        verticalRmsMeters = qa.VerticalRms,
+                        sourceWorkspace = run.Workspace, createdUtc = DateTime.UtcNow
+                    }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                progress?.Report("Force-rebuild QA routing: WORKING — E/N/H QA and engineering vertical RMS gate passed.");
+                return run with { RoutedLayer = "WORKING",
+                    Message = run.Message + " QA routing: WORKING; verified E/N/H copy: " + workingPly };
+            }
+
+            string overviewGeoref = Hce600PooledOverviewLayer.Save(pooledResults, qa.PointCloudPath,
+                1, blockKey, qa.Reason, "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING",
+                qa.InlierCameraControls, qa.HorizontalRms, qa.VerticalRms);
+            progress?.Report("Force-rebuild QA routing: OVERVIEW — georeference passed basic QA but not the engineering DTM gate.");
+            return run with { RoutedLayer = "OVERVIEW",
+                Message = run.Message + " QA routing: OVERVIEW (excluded from engineering DTM): " + overviewGeoref };
+        }
+
+        if (File.Exists(run.DensePly))
+        {
+            string overview = Hce600PooledOverviewLayer.Save(pooledResults, run.DensePly,
+                1, blockKey, "Force-rebuild did not produce an accepted E/N/H QA manifest; retained as local/unregistered context.",
+                "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+            progress?.Report("Force-rebuild QA routing: OVERVIEW — dense artifacts retained outside engineering DTM.");
+            return run with { RoutedLayer = "OVERVIEW",
+                Message = run.Message + " QA routing: OVERVIEW (unregistered/context-only): " + overview };
+        }
+        return run with { RoutedLayer = "NEEDS_REVIEW",
+            Message = run.Message + " QA routing: NEEDS_REVIEW; no usable dense PLY was produced." };
     }
 
     private static async Task<IReadOnlyList<BatchItemResult>> RunSelectedBlocksCoreAsync(

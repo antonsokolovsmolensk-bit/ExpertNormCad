@@ -9222,3 +9222,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - Legacy queue protection is enforced at runtime: Force-rebuild writes the SHA-256 verified artifact archive and new reconstruction workspace to separate sibling directories, preserving the original workspace and HCE600_Stitch_Current. Explicit Replan rejects HCE600_Stitch_Current and HCE600_Stitch_Pooled as output targets and requires a separate directory.
+
+
+- Force-rebuild now routes completed results automatically: strict engineering QA → WORKING with SHA-256 metadata; weaker georeference or unregistered dense output → OVERVIEW and explicitly excluded from engineering DTM; no usable dense output → NEEDS_REVIEW.

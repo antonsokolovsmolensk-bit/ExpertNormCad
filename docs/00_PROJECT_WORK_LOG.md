@@ -1026,3 +1026,9 @@ SHA-256 ZIP:
 - Force-rebuild now writes its verified archive to a sibling versioned backup root and starts reconstruction in a fresh sibling run root. The original selected-block workspace and its containing legacy HCE600_Stitch_Current directory remain unchanged; no legacy queue-state.json is opened for writing or moved.
 - Explicit pooled Replan now rejects output roots named HCE600_Stitch_Current or HCE600_Stitch_Pooled. It must use a separate dedicated output directory; the legacy folders and queue-state.json remain read-only.
 - Backup creation now rejects reparse-point backup roots, block folders and version folders, including when the backup root is outside the source output directory.
+
+
+### Force-rebuild QA routing
+
+- After the isolated pipeline completes, its result is routed automatically: WORKING only when the georeferenced-block manifest passes and the stricter engineering gate (at least six inliers, horizontal RMS ≤1.0 m, vertical RMS ≤0.10 m) passes; otherwise a georeferenced-but-weak result or an unregistered dense cloud is preserved in OVERVIEW with DTM eligibility false.
+- Added a regression assertion that the artifact archive can be written and verified in a sibling backup root without creating a backup folder inside the protected legacy output root.
