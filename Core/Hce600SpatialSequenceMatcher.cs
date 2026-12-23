@@ -94,7 +94,9 @@ public static class Hce600SpatialSequenceMatcher
                 .Take(MaximumSpatialNeighborsPerFrame))
             {
                 long key = PairKey(candidate.A, candidate.B);
-                if (candidateKeys.Add(key)) candidates.Add(candidate);
+                // Sequence pairs are already guaranteed by the ±15 temporal graph.
+                // They must not consume the separate cap for additional spatial edges.
+                if (!pairs.Contains(key) && candidateKeys.Add(key)) candidates.Add(candidate);
             }
 
             if (!grid.TryGetValue((ce, cn), out var cell)) grid[(ce, cn)] = cell = new();
