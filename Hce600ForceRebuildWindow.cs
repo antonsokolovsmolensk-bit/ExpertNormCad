@@ -26,6 +26,9 @@ public sealed class Hce600ForceRebuildWindow : Window
     private readonly Button _inspect = new() { Content = "Проверить проблемные блоки", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button _force = new() { Content = "Сохранить в архив и пересчитать выбранные", Padding = new Thickness(12, 7, 12, 7),
         Background = new SolidColorBrush(Color.FromRgb(127, 29, 29)), Foreground = Brushes.White, IsEnabled = false };
+    private readonly Button _stop = new() { Content = "Остановить после текущего блока", Padding = new Thickness(12, 7, 12, 7),
+        IsEnabled = false, ToolTip = "Завершить текущий блок и не начинать следующий." };
+    private volatile bool _stopAfterCurrentBlock;
     private Hce600ResumeArtifactRecovery.InspectionResult? _inspection;
     private Hce600QueueState? _queue;
     private string _outputRoot = string.Empty;
@@ -61,7 +64,13 @@ public sealed class Hce600ForceRebuildWindow : Window
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
         _inspect.Click += async (_, _) => await InspectAsync();
         _force.Click += async (_, _) => await ForceAsync();
-        actions.Children.Add(_inspect); actions.Children.Add(_force); root.Children.Add(actions);
+        _stop.Click += (_, _) =>
+        {
+            _stopAfterCurrentBlock = true;
+            _stop.IsEnabled = false;
+            SetStatusOnUi("Остановка запрошена. Текущий блок будет завершён; следующий блок запускаться не будет.");
+        };
+        actions.Children.Add(_inspect); actions.Children.Add(_force); actions.Children.Add(_stop); root.Children.Add(actions);
         Content = root;
         _blocks.SelectionChanged += (_, _) => _force.IsEnabled = _blocks.SelectedItems.Count > 0;
         _inspect.ToolTip = "Найти блоки, требующие пересчёта, не изменяя прежние результаты.";
@@ -241,15 +250,17 @@ public sealed class Hce600ForceRebuildWindow : Window
                 "Выбранные pooled-блоки будут полностью пересчитаны. Существующие рабочие каталоги сначала перемещаются в отдельный версионный архив, затем проверяются SHA-256. Новый расчёт использует Spatial + Sequence, исходные E/N/H pose priors и OpenMVS Level 1. Продолжить?",
                 "Подтверждение pooled force-rebuild", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes) return;
 
-            Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; });
+            _stopAfterCurrentBlock = false;
+            Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; _stop.IsEnabled = true; });
             try
             {
                 var progress = new Progress<string>(SetStatusOnUi);
-                string report = await Hce600BlockStitchEngine.RunPooledAsync(
+                string report = await Task.Run(async () => await Hce600BlockStitchEngine.RunPooledAsync(
                     _pooledSourceRoot, _outputRoot, matcherOverlap: 15, maxFeatures: 12000,
                     threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: CancellationToken.None,
-                    progress: progress, resumeOnly: true, denseResolutionLevel: 1,
-                    selectedBlockKeys: pooledKeys, forceRebuildSelected: true);
+                    progress: progress, stopAfterCurrentBlock: () => _stopAfterCurrentBlock,
+                    resumeOnly: true, denseResolutionLevel: 1,
+                    selectedBlockKeys: pooledKeys, forceRebuildSelected: true).ConfigureAwait(false)).ConfigureAwait(true);
                 Dispatcher.Invoke(() =>
                 {
                     _status.Text = report;
@@ -273,6 +284,7 @@ public sealed class Hce600ForceRebuildWindow : Window
                 {
                     _inspect.IsEnabled = true;
                     _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+                    _stop.IsEnabled = false;
                 });
             }
             return;
@@ -293,7 +305,8 @@ public sealed class Hce600ForceRebuildWindow : Window
             "Сначала прежние облака выбранных блоков будут сохранены в резервные копии и проверены. Затем начнётся новый пересчёт. Прежние результаты и очереди не удаляются. Продолжить?",
             "Подтверждение пересчёта", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes) return;
 
-        Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; });
+        _stopAfterCurrentBlock = false;
+        Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; _stop.IsEnabled = true; });
         var outcomes = new List<string>();
         try
         {
@@ -309,9 +322,9 @@ public sealed class Hce600ForceRebuildWindow : Window
                 var progress = new Progress<string>(message => SetStatusOnUi(key + " — " + message));
                 try
                 {
-                    var result = await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
+                    var result = await Task.Run(async () => await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
                         selection.Inspection, selection.Queue, key, selection.Output,
-                        Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken.None, progress);
+                        Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken.None, progress).ConfigureAwait(false)).ConfigureAwait(true);
                     outcomes.Add(key + ": " + (result.RoutedLayer == "WORKING" ? "прошёл проверку" :
                         result.RoutedLayer == "OVERVIEW" ? "сохранён для просмотра" : "требует дополнительной проверки"));
                     Dispatcher.Invoke(() =>
@@ -325,6 +338,11 @@ public sealed class Hce600ForceRebuildWindow : Window
                 catch (Exception ex)
                 {
                     outcomes.Add(key + ": не удалось пересчитать; " + ex.Message);
+                }
+                if (_stopAfterCurrentBlock)
+                {
+                    outcomes.Add("Остановка запрошена: следующие блоки не запускались.");
+                    break;
                 }
             }
             string summary = "Пересчёт завершён.\n" + string.Join("\n", outcomes) +
@@ -343,6 +361,7 @@ public sealed class Hce600ForceRebuildWindow : Window
             {
                 _inspect.IsEnabled = true;
                 _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+                _stop.IsEnabled = false;
             });
         }
     }

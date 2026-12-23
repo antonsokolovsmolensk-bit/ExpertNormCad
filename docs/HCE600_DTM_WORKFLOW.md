@@ -260,3 +260,8 @@ Windows control build 51268870415 compiled the application but failed in the new
 - The new run reuses saved block definitions and validates selected source fingerprints. It uses Spatial + Sequence pair selection, staged `posFile_NE.txt` local E/N/H Cartesian pose priors, and OpenMVS CPU dense Level 1. Standard WORKING / OVERVIEW classification remains authoritative; OVERVIEW is excluded from engineering DTM.
 - This dialog path is separate from the legacy `HCE600_Stitch_Current` / `_IMAGE_TASK_GRAPH` path. Legacy queue files are not opened for writing or migrated.
 - Acceptance requires Windows CI on the exact feature commit and a field test on a copied project; do not test against or rewrite the protected live «Багратиона» data.
+
+
+## Фоновый пересчёт и остановка
+
+Окно пересчёта проблемных блоков запускает pooled-конвейер вне UI-потока и получает сообщения о ходе работы через `IProgress<string>`. Кнопка остановки устанавливает запрос на завершение после текущего блока. Она не завершает принудительно COLMAP/OpenMVS и не прерывает текущую операцию архивации. После завершения текущего блока следующий выбранный блок не запускается. Прежние облака архивируются и проверяются до начала нового расчёта; старый режим `HCE600_Stitch_Current` и его очередь остаются вне этого процесса.
