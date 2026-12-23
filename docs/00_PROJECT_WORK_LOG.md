@@ -1203,3 +1203,6 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Добавлена регрессия порогов watchdog. Изменения не меняют координаты, исходные данные, старые очереди или ночные результаты.
 
 - CI #3031 выявил конфликт имён локальных переменных outputTail (очередь последних 30 строк и итоговая строка завершения). Итоговая строка переименована в outputSummary; повторный Windows build обязателен.
+
+- Windows CI #3033 на ef8fa22defce3a2d85c5e21b8d15a3c3f9085a87 завершился успешно: приложение собрано; raster guide preservation regression, HCE600 filter/georeference regression и traffic identity/SQLite regression — PASS. Контрольная сборка не публиковалась, поскольку это был проверочный commit без [package].
+- Подготовлен отдельный [package]-commit для запуска updater-compatible prerelease. main остаётся на da4066c07ff22b5d11e88cce50d0736bd508da1f.
