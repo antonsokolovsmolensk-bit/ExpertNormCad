@@ -580,7 +580,8 @@ public static partial class Hce600BlockStitchEngine
                 bool pooledCustomPairsUsed = false;
                 string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
                 var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
-                    Directory.GetFiles(imageDir).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
+                    blockNamespace.GetStagedImagePaths(imageDir)
+                        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
                     pooledMatchList);
                 if (pooledPairList.Success)
                 {
