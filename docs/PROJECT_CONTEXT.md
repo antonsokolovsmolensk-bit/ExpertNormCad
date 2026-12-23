@@ -9204,3 +9204,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - Shared viewer now has interactive E/N/H pick, 3D ruler, snapped 3D polyline/picket capture and DXF export, plus temporary trackball and yaw-driven cardinal compass. Taj Mahal asset reuse and map-camera sync are not yet completed.
+
+
+- A plan-only ReplanPooledBlocksAsync path now reuses pooled intake and planner, preserves the previous v2 manifest, writes a report, and exits before block execution. It is explicit-only and skips COLMAP/OpenMVS startup; UI wiring remains pending.

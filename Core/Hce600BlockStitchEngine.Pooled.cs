@@ -17,6 +17,18 @@ public static partial class Hce600BlockStitchEngine
     /// Explicit pooled execution path. The legacy RunAsync path remains unchanged unless
     /// pooledMode is selected; an existing legacy queue-state.json is an unconditional stop.
     /// </summary>
+
+    /// <summary>
+    /// Explicit plan-only pooled replan. It never starts COLMAP/OpenMVS and preserves
+    /// the previous pooled manifest before replacing it. Legacy queues are fail-closed.
+    /// </summary>
+    public static Task<string> ReplanPooledBlocksAsync(
+        string sourceRoot, string outputRoot, CancellationToken token,
+        IProgress<string>? progress = null, Hce600PooledBlockPlanner.Options? pooledOptions = null) =>
+        RunPooledAsync(sourceRoot, outputRoot, matcherOverlap: 15, maxFeatures: 12000,
+            threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token, progress,
+            resumeOnly: false, pooledOptions: pooledOptions, explicitReplan: true, planOnly: true);
+
     public static async Task<string> RunPooledAsync(
         string sourceRoot,
         string outputRoot,
@@ -30,13 +42,19 @@ public static partial class Hce600BlockStitchEngine
         Hce600PooledBlockPlanner.Options? pooledOptions = null,
         int denseResolutionLevel = 0,
         IReadOnlyCollection<string>? selectedBlockKeys = null,
-        bool useOpenClPreprocessing = false)
+        bool useOpenClPreprocessing = false,
+        bool explicitReplan = false,
+        bool planOnly = false)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
         if (matcherOverlap < 1 || matcherOverlap > 30 || maxFeatures < 500 ||
             maxFeatures > 50000 || threads < 1 || threads > 64)
             throw new ArgumentOutOfRangeException(nameof(matcherOverlap));
+        if (explicitReplan && (!planOnly || resumeOnly))
+            throw new InvalidOperationException("Explicit Replan is a plan-only operation and cannot run reconstruction.");
+        if (planOnly && !explicitReplan)
+            throw new InvalidOperationException("Plan-only mode is available only through the explicit Replan command.");
 
         string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -51,11 +69,11 @@ public static partial class Hce600BlockStitchEngine
         if (resumeOnly && !File.Exists(pooledManifest))
             throw new FileNotFoundException("Pooled resume запрошен, но pooled-queue-state.v2.json отсутствует.", pooledManifest);
 
-        string colmap = ResolveColmap();
-        if (string.IsNullOrWhiteSpace(colmap))
+        string colmap = planOnly ? string.Empty : ResolveColmap();
+        if (!planOnly && string.IsNullOrWhiteSpace(colmap))
             throw new FileNotFoundException("COLMAP не найден. Укажите путь в Настройках или Tools/COLMAP.");
-        string openMvsBin = ResolveOpenMvsBin();
-        if (string.IsNullOrWhiteSpace(openMvsBin))
+        string openMvsBin = planOnly ? string.Empty : ResolveOpenMvsBin();
+        if (!planOnly && string.IsNullOrWhiteSpace(openMvsBin))
             throw new FileNotFoundException("OpenMVS runtime не найден. Укажите каталог bin в Настройках или Tools/OpenMVS.");
 
         using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
@@ -171,8 +189,16 @@ public static partial class Hce600BlockStitchEngine
         }
         else
         {
-            Hce600PooledManifestStore.ValidateNewPlanAllowed(legacyManifest, pooledManifest);
-            Hce600PooledManifestStore.SaveNew(outputRoot, intake.Plan, intake.Frames);
+            if (explicitReplan)
+            {
+                string priorPlanBackup = Hce600PooledManifestStore.ReplanExplicitly(outputRoot, intake.Plan, intake.Frames);
+                report.Add("Explicit Replan: prior pooled manifest archived and SHA-256 verified at " + priorPlanBackup);
+            }
+            else
+            {
+                Hce600PooledManifestStore.ValidateNewPlanAllowed(legacyManifest, pooledManifest);
+                Hce600PooledManifestStore.SaveNew(outputRoot, intake.Plan, intake.Frames);
+            }
             manifest = Hce600PooledManifestStore.Load(outputRoot);
         }
 
@@ -189,6 +215,19 @@ public static partial class Hce600BlockStitchEngine
         report.Add("Pooled namespace map: exact TaskName/RelativePath identity; staging names are unique and collision-free.");
         report.Add("Local controls: direct E/N/H/Yaw from each ImageTask posFile_NE.txt; no coordinate conversion or pole-height correction.");
         foreach (string warning in intake.Warnings) report.Add("WARNING: " + warning);
+
+        if (planOnly)
+        {
+            string planReportDirectory = Path.Combine(outputRoot, "_PROCESS_QUEUE");
+            Directory.CreateDirectory(planReportDirectory);
+            string planReportPath = Path.Combine(planReportDirectory,
+                "HCE600_POOLED_REPLAN_REPORT_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".txt");
+            report.Add("PLAN ONLY: no COLMAP/OpenMVS stages were started and no block workspace was modified.");
+            report.Add("Standalone BRIDGE blocks below 80 frames are folded by the planner; existing block artifacts are untouched.");
+            File.WriteAllLines(planReportPath, report, new UTF8Encoding(false));
+            progress?.Report("Replan pooled blocks завершён. План и отчёт: " + planReportPath);
+            return planReportPath;
+        }
 
         var dsmRasters = new List<string>();
         var dtmRasters = new List<string>();

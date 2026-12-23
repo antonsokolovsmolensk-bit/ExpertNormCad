@@ -968,3 +968,11 @@ SHA-256 ZIP:
 - In the shared point-cloud viewer added click-to-pick E/N/H, two-point 3D ruler, polyline and picket capture with nearest displayed cloud-vertex snapping, and DXF export using the tested 3D POLYLINE/POINT core.
 - Added non-labelled polyline/picket overlays, a translucent central trackball guide during camera drag, and a compass rose whose needle follows the current view yaw (С/Ю/З/В).
 - Limitation: the compass does not yet reuse the project Taj Mahal graphic; camera/map orientation linking and automatic WORKING/OVERVIEW/project-vector synchronization remain pending.
+
+
+## 2026-12-23 — Plan-only Replan execution path
+
+- Added Hce600BlockStitchEngine.ReplanPooledBlocksAsync as an explicit plan-only entry point. It reuses the verified pooled intake and planner, archives the previous pooled v2 manifest through ReplanExplicitly, writes a report and returns without entering block execution.
+- Plan-only mode skips COLMAP/OpenMVS runtime resolution and refuses any invocation not explicitly marked as Replan; reconstruction cannot accidentally start from this path.
+- Legacy queue-state.json presence remains a fail-closed guard; HCE600_Stitch_Current and all old block workspaces remain untouched.
+- UI confirmation/button wiring and regression/Windows CI are still pending.
