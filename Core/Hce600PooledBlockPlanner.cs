@@ -154,8 +154,10 @@ public static class Hce600PooledBlockPlanner
                     var merged=previous with
                     {
                         Primary=previous.Primary.Concat(tail.Primary).ToArray(),
-                        Context=previous.Context.Concat(tail.Context)
-                            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                        // The tail context is the overlap already owned by the previous
+                        // block's primary set; carrying it into the merged block would
+                        // duplicate those frames and falsely exceed the 550-frame cap.
+                        Context=previous.Context
                     };
                     if(merged.Primary.Count+merged.Context.Count>550) break;
                     blocks[^2]=merged;
