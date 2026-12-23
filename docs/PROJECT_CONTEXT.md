@@ -9088,15 +9088,25 @@ Physical OVERVIEW export/DTM isolation and timeout-isolated OpenCV UMat/OpenCL s
 - Pooled path больше не отправляет в инженерные surface/DTM продукты блоки только на основании прежнего мягкого QA. WORKING gate требует не менее 6 inlier camera controls, конечный RMS E/N и RMS H не более 0,10 м. Иначе геопривязанный/непривязанный PLY копируется в OVERVIEW с `engineeringDtmEligible=false` и не передаётся в `AddBlockSurfaceProducts`.
 - При неудаче georeference-only repair или финальной привязки существующий `scene_dense.ply` сохраняется в OVERVIEW как локальное COLMAP-облако; OpenMVS повторно не запускается ради этой классификации.
 - Добавлена регрессия для физической копии, sidecar и запрета инженерного DTM при менее 6 контролях / RMS H выше 0,10 м / невалидных метриках.
-- DXF/MapInfo экспорт OVERVIEW пока не подключён; UMat/OpenCL child-process smoke test 64×64 с hard timeout 500 ms и CPU fallback также остаётся незавершённым. Не заявлять эти части готовыми.
+- DXF/MapInfo экспорт OVERVIEW пока не подключён; AMD OpenCL path is deliberately disabled: pinned OpenCvSharp does not expose a verifiable Cv2.Ocl API; optional staged preprocessing reports CPU fallback only. Не заявлять эти части готовыми.
 - Изменения требуют нового Windows CI. До успешного прогона статус сборки — не подтверждён.
 
 
 ### Дополнение: включение OpenCL-прототипа в pooled/обычный pipeline и контрольный prerelease
 
-- Добавлен необязательный useOpenClPreprocessing параметр конвейера HCE600 (по умолчанию false). При явном включении он обрабатывает только staged-копии кадров до feature_extractor; исходные фотографии не изменяются. Каждый файл заменяется только после успешной записи результата, иначе staged-оригинал сохраняется. В отчёт записывается число UMat/OpenCL-путей, CPU fallback и ошибок.
+- Опциональный useOpenClPreprocessing параметр конвейера HCE600 (по умолчанию false) оставлен совместимым, но текущая реализация честно выполняет только CPU GaussianBlur на staged-копиях. OpenCL/UMat/GPU execution не заявляются; OpenClPath всегда 0. Исходные фотографии не изменяются, staged-файл заменяется только после успешной записи.
 - Добавлен feature-only workflow .github/workflows/feature-control-prerelease.yml: на commit с маркером [package] он ожидает успешный Unified Windows control build для того же SHA, затем собирает компактный пакет и публикует только GitHub prerelease с draft=false, prerelease=true, make_latest=false и ExpertNormCAD-Standard-win-x64.zip плюс SHA-256. main не изменяется и feature не сливается.
 - Релизный workflow специально не выпускает ZIP, если Windows CI для точного SHA отсутствует, ещё выполняется или завершился неуспешно.
 
 
 - Manual OVERVIEW rebind uses only DXF Ground controls. DXF Check points are excluded both from the mapping template and from the fitting set; they remain independent checks and cannot bias the fitted transform.
+
+
+## Build repair — OpenCV OpenCL compatibility and manual rebind scope (23.12.2026)
+
+- Fixed the duplicate local-variable declaration in `Hce600PooledOverviewManualRebinder` by using distinct names for the requested basename and the resolved image basename. Ground-only GCP filtering remains unchanged; independent Check points remain excluded from fitting.
+- The previous OpenCL prototype called `Cv2.Ocl` members that are not exposed by the repository's pinned OpenCvSharp 4.11.0.20250507 package. Those calls prevented compilation and could not establish that UMat work actually ran on an AMD device.
+- Removed the unsupported child-process smoke entry point and the unbuildable `Cv2.Ocl` calls. The optional staged-image preprocessing now reports CPU fallback explicitly; `OpenClPath=0`, `OpenClDeviceDetected=false`, and `UMatPathEnabled=false`. It must not be described as AMD GPU acceleration.
+- Staged originals are still replaced only after successful CPU output; failed images retain their original staged files. Original source photographs remain untouched.
+- A real AMD OpenCL implementation is deferred until a supported native/API bridge can enumerate the AMD device, enable OpenCL, synchronize a real operation and prove the selected backend. Do not infer GPU execution from UMat alone.
+- This commit requires a fresh Windows control build and regression run. No release is considered available until the exact-SHA CI gate and feature prerelease asset are verified.

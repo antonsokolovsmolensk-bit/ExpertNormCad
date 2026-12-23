@@ -18,15 +18,6 @@ namespace ExpertNormCAD
     {
         protected override void OnStartup(StartupEventArgs e)
         {
-            // Keep the 500 ms child smoke path ahead of logging, licensing and UI initialization.
-            if (e.Args.Length >= 2 &&
-                string.Equals(e.Args[0], "--hce600-opencl-smoke", StringComparison.OrdinalIgnoreCase))
-            {
-                Environment.ExitCode = Hce600OpenClPreprocessor.RunSmokeChild(e.Args[1]);
-                Shutdown(Environment.ExitCode);
-                return;
-            }
-
             // 1. Логгер инициализируется самым первым — до разбора MainWindow.xaml и статических полей
             try { SessionBlackBoxLogger.Initialize(); } catch { }
             SessionBlackBoxLogger.Log("Система", "Старт процесса App.OnStartup");

@@ -66,19 +66,19 @@ public static class Hce600PooledOverviewManualRebinder
             if (!imagePath.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
                     StringComparison.OrdinalIgnoreCase) || !File.Exists(imagePath))
             {
-                string basename = Path.GetFileName(mapping.ImageName);
-                var matches = Directory.GetFiles(root, basename, SearchOption.AllDirectories);
+                string requestedBasename = Path.GetFileName(mapping.ImageName);
+                var matches = Directory.GetFiles(root, requestedBasename, SearchOption.AllDirectories);
                 if (matches.Length != 1)
                     return new Result(false, $"Кадр '{mapping.ImageName}' не найден однозначно в выбранной папке.", null, mappings.Count, 0, double.NaN, double.NaN);
                 imagePath = matches[0];
             }
             if (!points.TryGetValue(mapping.PointId, out var point))
                 return new Result(false, $"Пикет '{mapping.PointId}' отсутствует или имеет неоднозначный ID в DXF.", null, mappings.Count, 0, double.NaN, double.NaN);
-            string basename = Path.GetFileName(imagePath);
-            if (!usedImages.Add(basename) || !usedPoints.Add(point.Id))
+            string resolvedBasename = Path.GetFileName(imagePath);
+            if (!usedImages.Add(resolvedBasename) || !usedPoints.Add(point.Id))
                 return new Result(false, "В таблице соответствий повторяется кадр или опорный пикет.", null, mappings.Count, 0, double.NaN, double.NaN);
             sourceImages.Add(imagePath);
-            sidecarRows.Add((basename, point));
+            sidecarRows.Add((resolvedBasename, point));
         }
 
         string tempRoot = Path.Combine(Path.GetTempPath(), "Hce600ManualOverviewRebind_" + Guid.NewGuid().ToString("N"));
