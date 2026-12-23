@@ -1212,3 +1212,6 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Предыдущие исправления build 97 (фоновые задачи, 10 м guard-buffer WORKING/OVERVIEW, DXF 3D-маркеры и PLY на основном холсте) сохранены в базовом commit.
 
 - Windows CI #3036: приложение собрано и raster regression PASS; HCE600 regression выявил, что sequence edges ошибочно занимали spatial degree budget в dense fixture. Исправление: уже гарантированные ±15 sequence pairs исключаются из списка дополнительных spatial candidates и не расходуют лимит 30 spatial-only соседей на кадр. Повторный HCE600 CI обязателен.
+
+- Итоговая правка по замечанию CI #3036: последовательные пары ±15 не расходуют отдельный лимит дополнительных пространственных связей; лимит 30 применяется только к дополнительным spatial-only edges. Финальный package commit запускает Unified Windows CI и prerelease workflow на одном точном SHA; prerelease workflow ожидает зелёный CI этого же SHA.
+- Сохранённая базовая сборка build 97 остаётся опубликованной; новый prerelease будет создан только после успешных тестов и сборки на package SHA. main SHA на момент запуска package: da4066c07ff22b5d11e88cce50d0736bd508da1f.
