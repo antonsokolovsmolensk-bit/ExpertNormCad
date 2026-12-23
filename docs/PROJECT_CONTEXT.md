@@ -9308,3 +9308,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 ## 24.12.2026 — Новая защита зон и DXF overlay 3D
 
 Для pooled WORKING / OVERVIEW добавлен настраиваемый защитный радиус вокруг каждой неточной камеры (10,0 м по умолчанию). Точки в этом буфере безусловно переходят в OVERVIEW. DXF-пикеты в 3D-сцене объединяются из общего импортёра и проверенного HCE600 DXF discovery, отображаются отдельными контрастными маркерами, включаются в fit bounds и показывают E/N/H при наведении/выборе. Координаты МСК-25 и исходные файлы не изменяются.
+
+
+DXF 3D anchor reader accepts POINT, CIRCLE and short LINE crosshair geometry, including marker geometry nested in INSERT blocks. The reader keeps X=E, Y=N, Z=H and resolves block base point, insertion transform and attributes without changing source files.
