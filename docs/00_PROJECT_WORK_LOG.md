@@ -855,3 +855,15 @@ SHA-256 ZIP:
 ### Статус на момент фиксации требования
 
 Это запись требований владельца. Она не является подтверждением реализации. Ранее в ветке `feature/3d-cloud-pooled-recovery-20261223` уже выполнена отдельная правка отображения DXF Ground/Check без HRMS/VRMS; общий вызов из вкладок, компас «Тадж-Махал», trackball, рулетка, оцифровка и DXF export требуют отдельной реализации и проверки.
+
+## 23.12.2026 — Pooled OVERVIEW recovery hardening (implementation stage 1)
+
+- После завершения Windows control build 51267076308 (commit 1e7d2dea56621accb1c74422c6cdd62b8d4eb9a5, success) продолжена работа в feature/3d-cloud-pooled-recovery-20261223.
+- Исправлена физическая выгрузка плотных облаков в 01_РЕЗУЛЬТАТЫ/POOLED/OVERVIEW: сохранение теперь выполняется и для валидного georeference QA manifest, не прошедшего строгий WORKING gate, включая bridge/context-only блоки; при georeference-only repair слабый результат также сохраняется независимо от участия блока в surface products.
+- Если workspace содержит готовый openmvs/scene_dense.ply, но для georeference-only repair отсутствует совместимая пара COLMAP images.txt + dense PLY либо не проходит QA manifest, исходный dense PLY дополнительно физически копируется в OVERVIEW и блок остаётся NEEDS_REVIEW. Исходный dense artifact не перезаписывается.
+- После сохранения OVERVIEW перестраивается HCE600_OVERVIEW_BACKGROUND.ply только для sidecar-файлов с одинаковым coordinateStatus; COLMAP_LOCAL_UNREGISTERED и смешанные/несовместимые статусы в сводный PLY не объединяются. Для сводного PLY пишется sidecar с источниками и engineeringDtmEligible=false.
+- Добавлена HCE600 regression-проверка объединения двух совместимых геопривязанных OVERVIEW облаков и запрета объединять локальное COLMAP-облако.
+- СДЕЛАНО В КОДЕ: stage 1 OVERVIEW physical preservation + compatible combined background.
+- ОЖИДАЕТ ПРОВЕРКИ: новый Windows CI и HCE600 regression на новом HEAD. Не заявлять собранным до зелёного CI.
+- ПЛАН: explicit force rebuild NEEDS_REVIEW (Spatial + Sequence, pose priors, OpenMVS Level 1), explicit Replan без standalone BRIDGE <80, затем единый 3D viewer и измерения/оцифровка.
+- Защищённые HCE600_Stitch_Current, HCE600_Stitch_Pooled и queue-state.json не открывались для записи, не мигрировались и не перепланировывались.
