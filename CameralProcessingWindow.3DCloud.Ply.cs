@@ -80,6 +80,7 @@ public partial class CameralProcessingWindow
     private (double E, double N, double Distance)? FindDenseCloudSnap(double e, double n, double maximumDistance)
     {
         if (_cameralDenseCloudGrid.Count == 0 || maximumDistance <= 0) return null;
+        maximumDistance = Math.Min(maximumDistance, 2.0); // Keep pointer snapping bounded on overview zooms.
         int minX = (int)Math.Floor((e - maximumDistance) / DenseCloudSnapCellMeters);
         int maxX = (int)Math.Floor((e + maximumDistance) / DenseCloudSnapCellMeters);
         int minY = (int)Math.Floor((n - maximumDistance) / DenseCloudSnapCellMeters);

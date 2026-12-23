@@ -188,6 +188,19 @@ public static class Hce600ColmapGeoreference
             var finalHeightResiduals = inliers.Select(p => HeightResidual(p, heightFit, centroid, axisU, axisV)).ToArray();
             double rmsHeight = Math.Sqrt(finalHeightResiduals.Average(x => x * x));
             double medianHeightResidual = Median(finalHeightResiduals);
+            var inlierNames = new HashSet<string>(inliers.Select(p => p.ImagePath), StringComparer.OrdinalIgnoreCase);
+            result.CameraAccuracy = pairs.Select(p =>
+            {
+                Vec3 projected = TransformPoint(p.Center, centroid, axisU, axisV, normal, fit, heightFit);
+                double deltaEn = Residual(p, fit, centroid, axisU, axisV);
+                double deltaH = HeightResidual(p, heightFit, centroid, axisU, axisV);
+                bool within = deltaEn <= accuracy.PlanToleranceMeters && deltaH <= accuracy.HeightToleranceMeters;
+                bool borderline = !within &&
+                    deltaEn <= accuracy.PlanToleranceMeters * accuracy.BorderlineMultiplier &&
+                    deltaH <= accuracy.HeightToleranceMeters * accuracy.BorderlineMultiplier;
+                return new Hce600CameraAccuracy(p.ImagePath, projected.X, projected.Y, projected.Z,
+                    deltaEn, deltaH, inlierNames.Contains(p.ImagePath), within, borderline);
+            }).ToArray();
             if (inliers.Count < 6 || !double.IsFinite(fit.Scale) || fit.Scale <= 0 ||
                 rms > 1.0 || rmsHeight > 1.0)
                 return Fail($"Привязка E/N/H неустойчива: inliers={inliers.Count}, RMS E/N={rms:F3}, RMS H={rmsHeight:F3}. Dense cloud не изменён.");
@@ -436,13 +449,21 @@ public static class Hce600ColmapGeoreference
         Hce600CameraAccuracyOptions accuracy)
     {
         var set = new HashSet<string>(inliers.Select(x => x.ImagePath), StringComparer.OrdinalIgnoreCase);
-        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Elevation_H_source,Residual_EN_units,Residual_H_units,Used\r\n");
+        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Elevation_H_source,Residual_EN_m,Residual_H_m,Projected_E,Projected_N,Projected_H,Used,Within_1_500,Borderline_10pct\r\n");
         foreach (var p in all)
         {
             double residual = Residual(p, fit, origin, u, v);
+            double heightResidual = HeightResidual(p, heightFit, origin, u, v);
+            Vec3 projected = TransformPoint(p.Center, origin, u, v, normal, fit, heightFit);
+            bool used = set.Contains(p.ImagePath);
+            bool within = residual <= accuracy.PlanToleranceMeters && heightResidual <= accuracy.HeightToleranceMeters;
+            bool borderline = !within &&
+                residual <= accuracy.PlanToleranceMeters * accuracy.BorderlineMultiplier &&
+                heightResidual <= accuracy.HeightToleranceMeters * accuracy.BorderlineMultiplier;
             csv.AppendLine(string.Join(",", Q(p.ImagePath), N(p.Center.X), N(p.Center.Y), N(p.Center.Z),
-                N(p.East), N(p.North), N(p.Height), N(residual),
-                N(HeightResidual(p, heightFit, origin, u, v)), set.Contains(p.ImagePath) ? "1" : "0"));
+                N(p.East), N(p.North), N(p.Height), N(residual), N(heightResidual),
+                N(projected.X), N(projected.Y), N(projected.Z), used ? "1" : "0",
+                within ? "1" : "0", borderline ? "1" : "0"));
         }
         File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
         var json = new

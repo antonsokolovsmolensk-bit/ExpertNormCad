@@ -45,7 +45,8 @@ public static partial class Hce600BlockStitchEngine
         bool useOpenClPreprocessing = false,
         bool explicitReplan = false,
         bool planOnly = false,
-        bool forceRebuildSelected = false)
+        bool forceRebuildSelected = false,
+        Hce600CameraAccuracyOptions? cameraAccuracyOptions = null)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -514,7 +515,7 @@ public static partial class Hce600BlockStitchEngine
                         }
                         var repair = blockNamespace.TryGeoreferenceBlock(repairImagesTxt, imageDir,
                             blockControls, existingDensePly, repairPly,
-                            Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT_REPAIR.csv"));
+                            Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT_REPAIR.csv"), cameraAccuracyOptions);
                         if (!repair.Success)
                             throw new InvalidOperationException(repair.Message);
 
@@ -723,7 +724,7 @@ public static partial class Hce600BlockStitchEngine
 
                 var georeference = blockNamespace.TryGeoreferenceBlock(imagesTxt, imageDir,
                     blockControls, dense.DensePlyPath, georeferencedPly,
-                    Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"));
+                    Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"), cameraAccuracyOptions);
                 if (!georeference.Success)
                     throw new InvalidOperationException("Pooled E/N/H georeference failed: " + georeference.Message);
 
