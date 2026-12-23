@@ -236,3 +236,7 @@ Pooled recovery requirements:
 - HCE600_OVERVIEW_BACKGROUND.ply формируется только из sidecar-источников с одинаковым coordinateStatus; COLMAP_LOCAL_UNREGISTERED запрещён к объединению. Сводный sidecar обязан фиксировать источники и engineeringDtmEligible=false.
 - Добавлены regression fixtures для совместимых геопривязанных облаков и запрета слияния локального COLMAP облака. Проверка нового CI ожидается; до неё этап не имеет статуса «СОБРАНО».
 - Не изменять существующие manifests, HCE600_Stitch_Current, HCE600_Stitch_Pooled и queue-state.json; force rebuild и Replan остаются только явными пользовательскими действиями следующих этапов.
+
+### Regression fixture correction
+
+Windows control build 51268870415 compiled the application but failed in the new HCE600 regression because the test PLY fixture contained escaped literal newline sequences and was not a valid PLY file. The fixture was corrected in commit ebcff28d48ef386ec68b79599cfe5213c635f2bf. Await a green Windows control build before marking this implementation stage validated.
