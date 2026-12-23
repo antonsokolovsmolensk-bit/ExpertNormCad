@@ -263,7 +263,7 @@ public static partial class Hce600BlockStitchEngine
                     inspection.InlierCameraControls, inspection.HorizontalRms, inspection.VerticalRms);
                 if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && restoredEngineering)
                     AddBlockSurfaceProducts(restoredPly, blockNumber);
-                else if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                else
                     Hce600PooledOverviewLayer.Save(resultsRoot, inspection.PointCloudPath, blockNumber,
                         blockPlan.Key, "Georeference passed legacy QA but vertical RMS exceeds the engineering DTM tolerance.",
                         "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", inspection.InlierCameraControls,
@@ -358,7 +358,7 @@ public static partial class Hce600BlockStitchEngine
                             repair.InlierCameraControls, repair.RmsResidual, repair.RmsHeightResidual);
                         if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && repairEngineering)
                             AddBlockSurfaceProducts(repairedResult, blockNumber);
-                        else if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                        else
                             Hce600PooledOverviewLayer.Save(resultsRoot, repairedResult, blockNumber, blockPlan.Key,
                                 "Recovered E/N/H fit is usable for visual overview but exceeds engineering DTM vertical RMS tolerance.",
                                 "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", repair.InlierCameraControls,
@@ -385,6 +385,20 @@ public static partial class Hce600BlockStitchEngine
                     }
                 }
 
+                if (File.Exists(existingDenseArtifact) && new FileInfo(existingDenseArtifact).Length >= 128)
+                {
+                    try
+                    {
+                        Hce600PooledOverviewLayer.Save(resultsRoot, existingDenseArtifact, blockNumber, blockPlan.Key,
+                            "Existing dense cloud is available, but georeference-only repair prerequisites or a valid QA manifest are missing.",
+                            "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: dense PLY physically preserved in OVERVIEW; georeference repair prerequisites unavailable.");
+                    }
+                    catch (Exception overviewError)
+                    {
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] OVERVIEW copy warning: {overviewError.Message}");
+                    }
+                }
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "NEEDS_REVIEW", inspection.Reason);
                 failed++;
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing workspace preserved. No compatible COLMAP images.txt + OpenMVS scene_dense.ply pair was available for georeference-only repair. {inspection.Reason}");
