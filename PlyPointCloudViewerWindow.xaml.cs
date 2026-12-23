@@ -824,6 +824,7 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             _yaw = 38; _pitch = 32; _zoom = 1; _panX = _panY = 0;
             TxtViewerStatus.Text = "Общий вид восстановлен по нажатию на компас.";
+            SharedOrientationChanged?.Invoke(_yaw, _pitch);
             CloudCanvas.InvalidateVisual(); e.Handled = true; return;
         }
         if (_pointPickMode || _rulerMode || _polylineMode || _picketMode)

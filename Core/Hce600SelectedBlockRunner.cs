@@ -982,7 +982,7 @@ ORDER BY c.camera_id;";
         GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
             binDirectory, colmapWorkspace, outputDirectory,
             SelectedBlockDenseAlgorithm,
-            onProgress, token, diagnosticContext);
+            onProgress, token, diagnosticContext, resolutionLevel: 1);
 
     private static async Task RunColmap(string executable, IEnumerable<string> args, string cwd,
         string logPath, CancellationToken token)

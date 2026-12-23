@@ -9225,3 +9225,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - Force-rebuild now routes completed results automatically: strict engineering QA → WORKING with SHA-256 metadata; weaker georeference or unregistered dense output → OVERVIEW and explicitly excluded from engineering DTM; no usable dense output → NEEDS_REVIEW.
+
+
+- Force-rebuild UI supports multi-select NEEDS_REVIEW blocks and processes each serially with an independent verified backup and isolated run. OpenMVS Level 1 is explicitly passed by the selected-block runner; compass reset propagates orientation to the main CAD/map camera.

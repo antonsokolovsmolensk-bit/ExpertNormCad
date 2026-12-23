@@ -102,14 +102,19 @@ static void TestHce600SelectedBlockArtifactArchive(string root)
     Hce600SelectedBlockArtifactArchive.Verify(archive, manifest);
     Require(File.Exists(Path.Combine(workspace, "openmvs", "scene_dense.ply")),
         "Creating a verified archive must not modify or delete source dense artifacts.");
+    string externalOutput = Path.Combine(root, "force-rebuild-external-output");
+    string externalWorkspace = Path.Combine(externalOutput, "_SELECTED_BLOCK_RUNS", "block_0007");
+    Directory.CreateDirectory(Path.Combine(externalWorkspace, "openmvs"));
+    File.WriteAllText(Path.Combine(externalWorkspace, "openmvs", "scene_dense.ply"),
+        "old dense artifact external", new UTF8Encoding(false));
     string externalBackupRoot = Path.Combine(root, "external-force-backups");
     string externalArchive = Hce600SelectedBlockArtifactArchive.CreateAndVerify(
-        output, "task/block_0007", workspace, externalBackupRoot);
+        externalOutput, "task/block_0007", externalWorkspace, externalBackupRoot);
     Hce600SelectedBlockArtifactArchive.Verify(externalArchive,
         Path.Combine(externalArchive, "manifest.sha256.json"));
     Require(Directory.Exists(externalBackupRoot) &&
-            File.Exists(Path.Combine(workspace, "openmvs", "scene_dense.ply")) &&
-            !Directory.Exists(Path.Combine(output, "_SELECTED_BLOCK_BACKUPS")),
+            File.Exists(Path.Combine(externalWorkspace, "openmvs", "scene_dense.ply")) &&
+            !Directory.Exists(Path.Combine(externalOutput, "_SELECTED_BLOCK_BACKUPS")),
         "Force-rebuild must support an external verified archive root without writing into the protected legacy output root.");
     string archivedDense = Path.Combine(archive, "openmvs", "scene_dense.ply");
     File.AppendAllText(archivedDense, "tamper");

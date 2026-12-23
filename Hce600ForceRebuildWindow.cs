@@ -13,13 +13,14 @@ using System.Windows.Media;
 namespace ExpertNormCAD;
 
 /// <summary>
-/// Explicit NEEDS_REVIEW force-rebuild UI. Inspection is read-only; a single selected block
-/// is archived and SHA-256 verified before its previous workspace is moved aside and rerun.
+/// Explicit NEEDS_REVIEW force-rebuild UI. Inspection is read-only; each explicitly selected
+/// block is archived and SHA-256 verified before its isolated reconstruction starts.
 /// </summary>
 public sealed class Hce600ForceRebuildWindow : Window
 {
     private readonly TextBox _root = new() { MinWidth = 520, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
-    private readonly ListBox _blocks = new() { MinHeight = 180, MaxHeight = 320, Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
+    private readonly ListBox _blocks = new() { MinHeight = 180, MaxHeight = 320, SelectionMode = SelectionMode.Extended,
+        Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
     private readonly TextBlock _status = new() { Text = "Выберите папку HCE600_Stitch_Current и выполните проверку блоков.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
     private readonly Button _inspect = new() { Content = "Проверить NEEDS_REVIEW", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
@@ -48,7 +49,7 @@ public sealed class Hce600ForceRebuildWindow : Window
         };
         DockPanel.SetDock(browse, Dock.Right); row.Children.Add(browse); row.Children.Add(_root);
         root.Children.Add(row);
-        root.Children.Add(new TextBlock { Text = "Блоки, классифицированные Resume Guard как NEEDS_REVIEW (разрешён ровно один):",
+        root.Children.Add(new TextBlock { Text = "Блоки, классифицированные Resume Guard как NEEDS_REVIEW (можно выбрать несколько; пересчёт выполняется последовательно):",
             FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4) });
         root.Children.Add(_blocks);
         root.Children.Add(new TextBlock { Text = "Порядок операции: versioned backup → manifest SHA-256 → проверка архива → сохранение прежнего workspace → изолированный Spatial/Sequence/pose-priors pipeline → OpenMVS CPU Level 1 → QA.",
@@ -59,7 +60,7 @@ public sealed class Hce600ForceRebuildWindow : Window
         _force.Click += async (_, _) => await ForceAsync();
         actions.Children.Add(_inspect); actions.Children.Add(_force); root.Children.Add(actions);
         Content = root;
-        _blocks.SelectionChanged += (_, _) => _force.IsEnabled = _blocks.SelectedItem is string;
+        _blocks.SelectionChanged += (_, _) => _force.IsEnabled = _blocks.SelectedItems.Count > 0;
     }
 
     private void ResetInspection()
@@ -105,33 +106,51 @@ public sealed class Hce600ForceRebuildWindow : Window
 
     private async Task ForceAsync()
     {
-        if (_inspection == null || _queue == null || _blocks.SelectedItem is not string selectedText) return;
-        string key = selectedText.Split(new[] { "  |  " }, StringSplitOptions.None)[0];
-        if (!_reviewBlocks.TryGetValue(key, out var block)) return;
+        if (_inspection == null || _queue == null || _blocks.SelectedItems.Count == 0) return;
+        string[] keys = _blocks.SelectedItems.Cast<string>()
+            .Select(text => text.Split(new[] { "  |  " }, StringSplitOptions.None)[0])
+            .Where(_reviewBlocks.ContainsKey).Distinct(StringComparer.Ordinal).ToArray();
+        if (keys.Length == 0) return;
         if (MessageBox.Show(this,
-            "Подтвердите Force-rebuild блока " + key + ". Сначала будет создан и проверен SHA-256 архив прежних dense/mesh/georeference artifacts во внешнем versioned каталоге. Исходный workspace и legacy queue останутся без изменений; пересчёт пойдёт в новый изолированный каталог. Продолжить?",
+            "Подтвердите Force-rebuild для " + keys.Length + " блок(а/ов): " + string.Join(", ", keys) +
+            ". Каждый блок обрабатывается отдельно: внешний versioned backup → SHA-256 verification → новый изолированный run root. Исходные workspace и legacy queues остаются без изменений. Продолжить?",
             "Подтверждение Force-rebuild", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
 
-        foreach (var item in _queue.Blocks) item.Selected = false;
-        block.Selected = true;
         _force.IsEnabled = false; _inspect.IsEnabled = false;
+        var outcomes = new List<string>();
         try
         {
-            var progress = new Progress<string>(message => _status.Text = message);
-            var result = await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
-                _inspection, _queue, key, _outputRoot, Math.Clamp(Environment.ProcessorCount, 1, 8),
-                CancellationToken.None, progress);
-            _status.Text = result.Message + Environment.NewLine + "Новый изолированный workspace: " + result.Workspace +
-                Environment.NewLine + "Dense/Georeferenced: " + result.DensePly +
-                Environment.NewLine + "Исходный workspace и legacy queue сохранены без изменений.";
-            MessageBox.Show(this, _status.Text, "Force-rebuild завершён", MessageBoxButton.OK,
-                result.GeoreferenceSucceeded ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            foreach (string key in keys)
+            {
+                foreach (var item in _queue.Blocks) item.Selected = false;
+                _reviewBlocks[key].Selected = true;
+                _status.Text = "Force-rebuild " + key + "…";
+                var progress = new Progress<string>(message => _status.Text = key + " — " + message);
+                try
+                {
+                    var result = await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
+                        _inspection, _queue, key, _outputRoot, Math.Clamp(Environment.ProcessorCount, 1, 8),
+                        CancellationToken.None, progress);
+                    outcomes.Add(key + ": " + result.RoutedLayer + " — " + result.Workspace);
+                    _blocks.Items.Remove(_blocks.Items.Cast<string>().FirstOrDefault(x =>
+                        x.StartsWith(key + "  |  ", StringComparison.Ordinal)));
+                    _reviewBlocks.Remove(key);
+                }
+                catch (Exception ex)
+                {
+                    outcomes.Add(key + ": ERROR — " + ex.Message);
+                }
+            }
+            _status.Text = "Force-rebuild завершён.\n" + string.Join("\n", outcomes) +
+                "\nИсходные workspace и legacy queues сохранены без изменений.";
+            MessageBox.Show(this, _status.Text, "Force-rebuild: результаты", MessageBoxButton.OK,
+                outcomes.Any(x => x.Contains(": ERROR", StringComparison.Ordinal))
+                    ? MessageBoxImage.Warning : MessageBoxImage.Information);
         }
-        catch (Exception ex)
+        finally
         {
-            _status.Text = "Force-rebuild остановлен. Старые артефакты и архив сохранены: " + ex.Message;
-            MessageBox.Show(this, ex.Message, "Force-rebuild", MessageBoxButton.OK, MessageBoxImage.Error);
+            _inspect.IsEnabled = true;
+            _force.IsEnabled = _blocks.SelectedItems.Count > 0;
         }
-        finally { _inspect.IsEnabled = true; _force.IsEnabled = _blocks.SelectedItem is string; }
     }
-}
+}}

@@ -1038,3 +1038,11 @@ SHA-256 ZIP:
 
 
 - Added regression coverage proving explicit Replan refuses both protected legacy output-root names (HCE600_Stitch_Current, HCE600_Stitch_Pooled) before creating either directory.
+
+
+### Force-rebuild multi-selection and explicit OpenMVS Level 1
+
+- Force-rebuild dialog now supports selecting multiple NEEDS_REVIEW blocks. It processes them serially, each with its own external versioned archive and SHA-256 verification before an isolated reconstruction; failures are reported per block without stopping later selected blocks.
+- Pinned selected-block OpenMVS invocation to resolution level 1 explicitly (rather than relying only on the engine default).
+- Fixed the external-archive regression fixture to use a separate legacy output root, so it actually proves that no backup directory is written inside that protected root.
+- Compass reset now synchronizes the restored orientation back to the main CAD/map camera.
