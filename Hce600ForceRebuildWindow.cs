@@ -30,6 +30,9 @@ public sealed class Hce600ForceRebuildWindow : Window
     private Hce600QueueState? _queue;
     private string _outputRoot = string.Empty;
     private readonly Dictionary<string, Hce600QueueBlockState> _reviewBlocks = new(StringComparer.Ordinal);
+    private bool _pooledMode;
+    private string _pooledSourceRoot = string.Empty;
+    private readonly HashSet<string> _pooledReviewKeys = new(StringComparer.Ordinal);
 
     public Hce600ForceRebuildWindow()
     {
@@ -67,13 +70,64 @@ public sealed class Hce600ForceRebuildWindow : Window
 
     private void ResetInspection()
     {
-        _inspection = null; _queue = null; _reviewBlocks.Clear(); _blocks.Items.Clear(); _force.IsEnabled = false;
+        _inspection = null; _queue = null; _reviewBlocks.Clear(); _pooledReviewKeys.Clear();
+        _pooledMode = false; _pooledSourceRoot = string.Empty; _outputRoot = string.Empty;
+        _blocks.Items.Clear(); _force.IsEnabled = false;
     }
 
     private void InvokeOnUi(Action action)
     {
         if (Dispatcher.CheckAccess()) action();
         else Dispatcher.Invoke(action);
+    }
+
+    /// <summary>
+    /// Resolves only an existing pooled manifest and its matching source ImageTask tree.
+    /// Supports the pooled folder, its *_ExpertNormCAD_Results parent, and the object root.
+    /// </summary>
+    private static (string SourceRoot, string OutputRoot)? ResolvePooledPaths(string selectedPath)
+    {
+        string selected = Path.GetFullPath(selectedPath.Trim());
+        string name = Path.GetFileName(selected.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var candidates = new List<string> { selected, Path.Combine(selected, "HCE600_Stitch_Pooled") };
+        if (name.EndsWith("_ExpertNormCAD_Results", StringComparison.OrdinalIgnoreCase))
+            candidates.Add(Path.Combine(selected, "HCE600_Stitch_Pooled"));
+        DirectoryInfo? parent = Directory.GetParent(selected);
+        if (parent != null)
+        {
+            candidates.Add(Path.Combine(parent.FullName, name + "_ExpertNormCAD_Results", "HCE600_Stitch_Pooled"));
+            if (name.EndsWith("_ExpertNormCAD_Results", StringComparison.OrdinalIgnoreCase))
+            {
+                string objectName = name[..^"_ExpertNormCAD_Results".Length];
+                candidates.Add(Path.Combine(parent.FullName, objectName + "_ExpertNormCAD_Results", "HCE600_Stitch_Pooled"));
+            }
+        }
+
+        foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            string output = Path.GetFullPath(candidate);
+            if (!Directory.Exists(output) || !File.Exists(Hce600PooledManifestStore.GetPath(output)))
+                continue;
+
+            string outputParentName = Path.GetFileName(Directory.GetParent(output)?.FullName ?? string.Empty);
+            string source = string.Empty;
+            if (outputParentName.EndsWith("_ExpertNormCAD_Results", StringComparison.OrdinalIgnoreCase))
+            {
+                string objectName = outputParentName[..^"_ExpertNormCAD_Results".Length];
+                source = Path.Combine(Directory.GetParent(output)!.Parent?.FullName ?? string.Empty, objectName);
+            }
+            if (string.IsNullOrWhiteSpace(source) || !Directory.Exists(source) ||
+                !Directory.EnumerateFiles(source, "posFile_NE.txt", SearchOption.AllDirectories).Any())
+            {
+                if (Directory.Exists(selected) &&
+                    Directory.EnumerateFiles(selected, "posFile_NE.txt", SearchOption.AllDirectories).Any())
+                    source = selected;
+            }
+            if (!string.IsNullOrWhiteSpace(source) && Directory.Exists(source) &&
+                Directory.EnumerateFiles(source, "posFile_NE.txt", SearchOption.AllDirectories).Any())
+                return (Path.GetFullPath(source), output);
+        }
+        return null;
     }
 
     private async Task InspectAsync()
@@ -90,6 +144,40 @@ public sealed class Hce600ForceRebuildWindow : Window
         Dispatcher.Invoke(() => { _inspect.IsEnabled = false; _force.IsEnabled = false; });
         try
         {
+            var pooledPaths = await Task.Run(() => ResolvePooledPaths(selectedRoot));
+            if (pooledPaths.HasValue)
+            {
+                var pooled = pooledPaths.Value;
+                var pooledInspection = await Task.Run(() =>
+                    Hce600PooledResumeInspection.Inspect(pooled.OutputRoot, SetStatusOnUi));
+                var review = pooledInspection.Queue.Blocks
+                    .Where(block => string.Equals(block.ResumeGuardLabel, "[ДОПРИВЯЗКА]", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                _outputRoot = pooled.OutputRoot;
+                _pooledSourceRoot = pooled.SourceRoot;
+                _pooledMode = true;
+                Dispatcher.Invoke(() =>
+                {
+                    _inspection = null;
+                    _queue = pooledInspection.Queue;
+                    _reviewBlocks.Clear();
+                    _pooledReviewKeys.Clear();
+                    _blocks.Items.Clear();
+                    foreach (var block in review)
+                    {
+                        _pooledReviewKeys.Add(block.Key);
+                        _blocks.Items.Add(block.Key + "  |  POOLED  |  " +
+                            (block.Error ?? block.ResumeGuardReason ?? "[ДОПРИВЯЗКА]"));
+                    }
+                    _status.Text = $"Pooled-проверка завершена. Всего блоков: {pooledInspection.Queue.Blocks.Count}; " +
+                        $"проблемных NEEDS_REVIEW / ДОПРИВЯЗКА: {_pooledReviewKeys.Count}. " +
+                        $"COLMAP: {pooledInspection.ColmapReady}; OpenMVS: {pooledInspection.OpenMvsReady}; " +
+                        $"dense: {pooledInspection.DenseReady}; геопривязка QA: {pooledInspection.GeoreferenceReady}. " +
+                        "Манифест и прежние результаты не изменялись.";
+                });
+                return;
+            }
+
             string outputRoot = await Task.Run(() => Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(selectedRoot));
             string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
             var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot, SetStatusOnUi));
@@ -143,6 +231,53 @@ public sealed class Hce600ForceRebuildWindow : Window
 
     private async Task ForceAsync()
     {
+        if (_pooledMode)
+        {
+            string[] pooledKeys = Dispatcher.Invoke(() => _blocks.SelectedItems.Cast<string>()
+                .Select(text => text.Split(new[] { "  |  " }, StringSplitOptions.None)[0])
+                .Where(_pooledReviewKeys.Contains).Distinct(StringComparer.Ordinal).ToArray());
+            if (pooledKeys.Length == 0) return;
+            if (Dispatcher.Invoke(() => MessageBox.Show(this,
+                "Выбранные pooled-блоки будут полностью пересчитаны. Существующие рабочие каталоги сначала перемещаются в отдельный версионный архив, затем проверяются SHA-256. Новый расчёт использует Spatial + Sequence, исходные E/N/H pose priors и OpenMVS Level 1. Продолжить?",
+                "Подтверждение pooled force-rebuild", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes) return;
+
+            Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; });
+            try
+            {
+                var progress = new Progress<string>(SetStatusOnUi);
+                string report = await Hce600BlockStitchEngine.RunPooledAsync(
+                    _pooledSourceRoot, _outputRoot, matcherOverlap: 15, maxFeatures: 12000,
+                    threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: CancellationToken.None,
+                    progress: progress, resumeOnly: true, denseResolutionLevel: 1,
+                    selectedBlockKeys: pooledKeys, forceRebuildSelected: true);
+                Dispatcher.Invoke(() =>
+                {
+                    _status.Text = report;
+                    MessageBox.Show(this, report, "Результаты pooled-пересчёта",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                });
+                await InspectAsync();
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    _status.Text = "Pooled-пересчёт остановлен: " + ex.Message;
+                    MessageBox.Show(this, ex.Message, "Ошибка pooled-пересчёта",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                });
+            }
+            finally
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    _inspect.IsEnabled = true;
+                    _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+                });
+            }
+            return;
+        }
+
         var selection = Dispatcher.Invoke(() =>
         {
             if (_inspection == null || _queue == null || _blocks.SelectedItems.Count == 0)
