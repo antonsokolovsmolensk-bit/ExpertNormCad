@@ -35,6 +35,16 @@ public partial class PlyPointCloudViewerWindow : Window
     private readonly List<Hce600CloudDigitizing.Point3> _digitizedPickets = new();
 
     private static PlyPointCloudViewerWindow? _sharedViewer;
+    public static event Action<double, double>? SharedOrientationChanged;
+
+    /// <summary>Synchronize the shared 3D viewer with the project/map camera without creating another scene.</summary>
+    public static void SyncSharedOrientation(double yaw, double pitch)
+    {
+        if (_sharedViewer == null || !_sharedViewer.IsVisible) return;
+        _sharedViewer._yaw = yaw;
+        _sharedViewer._pitch = Math.Clamp(pitch, -89.5, 89.5);
+        _sharedViewer.CloudCanvas.InvalidateVisual();
+    }
 
     /// <summary>Open or activate the single shared 3D cloud window from any workspace.</summary>
     public static void OpenShared(Window owner, string origin)
@@ -552,7 +562,7 @@ public partial class PlyPointCloudViewerWindow : Window
             canvas.Restore();
         }
 
-        // Cardinal compass needle follows the current view yaw.
+        // Cardinal compass and the same Taj-Mahal motif used by the main-window orbit gizmo.
         float compassX = width - 58, compassY = 58;
         using (var compass = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
             StrokeWidth = 1.5f, Color = new SKColor(190, 210, 230, 190) })
@@ -560,6 +570,10 @@ public partial class PlyPointCloudViewerWindow : Window
         using (var compassFont = new SKFont(SKTypeface.Default, 10))
         {
             canvas.DrawCircle(compassX, compassY, 29, compass);
+            canvas.Save();
+            canvas.RotateDegrees((float)-_yaw, compassX, compassY);
+            DrawTajMahalMotif(canvas, compassX, compassY, 15f);
+            canvas.Restore();
             canvas.DrawText("С", compassX - 3, compassY - 34, SKTextAlign.Center, compassFont, compassText);
             canvas.DrawText("Ю", compassX - 3, compassY + 43, SKTextAlign.Center, compassFont, compassText);
             canvas.DrawText("З", compassX - 43, compassY + 4, SKTextAlign.Center, compassFont, compassText);
@@ -658,6 +672,37 @@ public partial class PlyPointCloudViewerWindow : Window
         }
     }
 
+
+
+    private static void DrawTajMahalMotif(SKCanvas canvas, float cx, float cy, float radius)
+    {
+        using var stroke = new SKPaint { Color = new SKColor(241, 245, 249, 225), StrokeWidth = 1.1f,
+            Style = SKPaintStyle.Stroke, IsAntialias = true };
+        using var fill = new SKPaint { Color = new SKColor(226, 232, 240, 205), Style = SKPaintStyle.Fill, IsAntialias = true };
+        float m = radius * 0.43f;
+        canvas.DrawRect(new SKRect(cx - m * .66f, cy + m * .12f, cx + m * .66f, cy + m * .58f), fill);
+        canvas.DrawRect(new SKRect(cx - m * .78f, cy + m * .48f, cx + m * .78f, cy + m * .64f), fill);
+        using (var dome = new SKPath())
+        {
+            dome.MoveTo(cx - m * .40f, cy + m * .16f);
+            dome.CubicTo(cx - m * .42f, cy - m * .10f, cx - m * .17f, cy - m * .43f, cx, cy - m * .47f);
+            dome.CubicTo(cx + m * .17f, cy - m * .43f, cx + m * .42f, cy - m * .10f, cx + m * .40f, cy + m * .16f);
+            dome.Close(); canvas.DrawPath(dome, fill); canvas.DrawPath(dome, stroke);
+        }
+        canvas.DrawLine(cx, cy - m * .47f, cx, cy - m * .68f, stroke);
+        canvas.DrawCircle(cx, cy - m * .70f, m * .035f, fill);
+        foreach (float side in new[] { -1f, 1f })
+        foreach (float offset in new[] { .70f, .91f })
+        {
+            float tx = cx + side * m * offset;
+            canvas.DrawRect(new SKRect(tx - m * .045f, cy - m * .02f, tx + m * .045f, cy + m * .62f), fill);
+            canvas.DrawCircle(tx, cy - m * .06f, m * .075f, fill);
+            canvas.DrawLine(tx, cy - m * .12f, tx, cy - m * .22f, stroke);
+        }
+        canvas.DrawCircle(cx - m * .48f, cy + m * .02f, m * .15f, fill);
+        canvas.DrawCircle(cx + m * .48f, cy + m * .02f, m * .15f, fill);
+        canvas.DrawLine(cx - m * .98f, cy + m * .64f, cx + m * .98f, cy + m * .64f, stroke);
+    }
 
     private void PointPickMode_Click(object sender, RoutedEventArgs e)
     {
@@ -773,6 +818,14 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         if (e.ChangedButton != MouseButton.Left) return;
         Point click = e.GetPosition(CloudCanvas);
+        if (!_pointPickMode && !_rulerMode && !_polylineMode && !_picketMode &&
+            click.X >= CloudCanvas.ActualWidth - 90 && click.X <= CloudCanvas.ActualWidth - 26 &&
+            click.Y >= 26 && click.Y <= 90)
+        {
+            _yaw = 38; _pitch = 32; _zoom = 1; _panX = _panY = 0;
+            TxtViewerStatus.Text = "Общий вид восстановлен по нажатию на компас.";
+            CloudCanvas.InvalidateVisual(); e.Handled = true; return;
+        }
         if (_pointPickMode || _rulerMode || _polylineMode || _picketMode)
         {
             var snapped = FindNearestCloudVertex(click);
@@ -803,6 +856,8 @@ public partial class PlyPointCloudViewerWindow : Window
             _pitch = Math.Clamp(_pitch + dy * 0.35, -89.5, 89.5);
         }
         _lastMouse = current;
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+            SharedOrientationChanged?.Invoke(_yaw, _pitch);
         CloudCanvas.InvalidateVisual();
     }
 

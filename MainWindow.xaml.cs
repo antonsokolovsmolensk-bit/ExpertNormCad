@@ -187,6 +187,15 @@ namespace ExpertNormCAD
             return $"v{version}";
         }
 
+
+        private void OnShared3DOrientationChanged(double yaw, double pitch)
+        {
+            _yaw3D = yaw;
+            _pitch3D = Math.Clamp(pitch, -88.0, 88.0);
+            CadCanvas?.InvalidateVisual();
+            OrbitGizmoOverlay?.InvalidateVisual();
+        }
+
         private void SetMainWindowTitle(string? context = null)
         {
             string version = GetBuildVersionDisplay();
@@ -198,6 +207,7 @@ namespace ExpertNormCAD
         public MainWindow()
         {
             InitializeComponent();
+            PlyPointCloudViewerWindow.SharedOrientationChanged += OnShared3DOrientationChanged;
             Closing += OnMainWindowClosing;
             SetMainWindowTitle();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
@@ -233,6 +243,7 @@ namespace ExpertNormCAD
 
         private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
+            PlyPointCloudViewerWindow.SharedOrientationChanged -= OnShared3DOrientationChanged;
             if (!GroundColmapProcessSupervisor.IsBusy) return;
 
             int jobs = GroundColmapProcessSupervisor.ActiveOperationCount;
@@ -11934,6 +11945,7 @@ private async Task LaunchScanMergeCADAsync()
 
         private void Draw3DOrientationGizmo(SKCanvas canvas, float cx, float cy, float radius)
         {
+            PlyPointCloudViewerWindow.SyncSharedOrientation(_yaw3D, _pitch3D);
             // Внешний образ настраивается отдельно; оси всегда показывают фактическую камеру.
             string orbitStyle = AppSettingsManager.Current.OrbitNavigationStyle ?? "TajMahal";
             SKColor[] sphereColors = orbitStyle switch

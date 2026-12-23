@@ -9213,3 +9213,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - Main window now exposes an explicit Force-rebuild NEEDS_REVIEW dialog. It lists only blocks classified by the shared Resume Guard, requires one selected block and confirmation, then archives/version-verifies prior artifacts before moving the old workspace and running the isolated accelerated reconstruction pipeline. No legacy queue migration or pole-height correction.
+
+
+- The shared 3D viewer compass now reuses the same Taj-Mahal silhouette as the main CAD orientation gizmo. Viewer and main CAD/map camera yaw/pitch are synchronized both ways; clicking the compass restores the overall view.

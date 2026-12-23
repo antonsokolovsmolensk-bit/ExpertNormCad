@@ -1003,3 +1003,10 @@ SHA-256 ZIP:
 ### Windows CI compile correction
 
 - Corrected WPF Thickness construction in both explicit Replan and Force-rebuild dialogs to use valid four-edge overloads. This resolves the two CS7036 errors reported by Windows CI run 51299559177.
+
+
+### Shared 3D compass and map-camera synchronization
+
+- Reused the existing Taj-Mahal orientation-gizmo silhouette from the main CAD viewport inside the shared 3D viewer compass. The motif rotates with the 3D view yaw while cardinal labels remain fixed.
+- Added two-way camera orientation synchronization between the main CAD/map orbit gizmo and the shared point-cloud viewer; clicking the compass restores the overall view.
+- DXF Ground/Check points remain visible without HRMS/VRMS and without synthetic zero accuracy; only non-DXF coordinate overlays continue to require explicit coordinate confirmation.
