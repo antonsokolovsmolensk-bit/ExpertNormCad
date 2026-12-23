@@ -551,6 +551,17 @@ public static partial class Hce600BlockStitchEngine
 
                 progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
                 await Run(colmap, featureArgs, workspace, token, "POOLED", blockNumber, "pooled_feature_extractor", progress);
+
+                // Apply the pooled namespace's staged E/N/H sidecar as COLMAP local
+                // Cartesian pose priors. Names are collision-free staged basenames, so
+                // equal source basenames in different ImageTasks cannot cross-match.
+                var stagedPoseImages = blockNamespace.GetStagedImagePaths(imageDir);
+                var posePriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
+                    database, imageDir, stagedPoseImages,
+                    Path.Combine(workspace, "HCE600_POSE_PRIORS_REPORT.csv"));
+                report.Add($"  {posePriors.Summary} Report: {posePriors.ReportPath}");
+                progress?.Report($"POOLED {blockNumber}: {posePriors.Summary}");
+
                 bool pooledCustomPairsUsed = false;
                 string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
                 var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
