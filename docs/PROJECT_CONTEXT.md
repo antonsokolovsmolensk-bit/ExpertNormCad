@@ -9157,3 +9157,7 @@ Physical OVERVIEW export/DTM isolation and timeout-isolated OpenCV UMat/OpenCL s
 Добавлены HCE600 regression fixtures для совместимого объединения и запрета объединения COLMAP-local облака. Реализация ещё требует нового зелёного Windows CI; реальная производственная приёмка на пользовательском объекте не заявляется.
 
 Следующие незавершённые этапы: явный принудительный rerun выбранных NEEDS_REVIEW блоков с Spatial + Sequence matching, pose priors из posFile_NE.txt и OpenMVS Level 1; явный Replan без standalone BRIDGE менее 80 кадров; единая 3D-сцена из рабочих вкладок, синхронизация камеры/слоёв, компас «Тадж-Махал», trackball, E/N/H pick, 3D-рулетка, оцифровка и DXF export. Старые очереди HCE600_Stitch_Current, HCE600_Stitch_Pooled и queue-state.json остаются строго защищёнными.
+
+### CI status update
+
+Windows control build 51268870415 завершился FAIL не на компиляции приложения, а на новой HCE600 regression-проверке: тестовый PLY fixture имел некорректное экранирование строк. Fixture исправлен в commit ebcff28d48ef386ec68b79599cfe5213c635f2bf; зелёный CI для исправленного HEAD ещё ожидается.
