@@ -1035,3 +1035,6 @@ SHA-256 ZIP:
 
 
 - Finalized viewer lifecycle synchronization: the main-window event subscription is removed only after the window actually closes (not when a close request is canceled), and the main-view orientation is applied after the shared viewer has been created or activated.
+
+
+- Added regression coverage proving explicit Replan refuses both protected legacy output-root names (HCE600_Stitch_Current, HCE600_Stitch_Pooled) before creating either directory.

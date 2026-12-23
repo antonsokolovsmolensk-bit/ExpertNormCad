@@ -623,6 +623,24 @@ static void TestHce600PooledExecutionLegacyGuard(string root)
     }
     Require(blocked,
         "The integrated pooled executor must stop before discovery/runtime startup when a legacy queue-state.json exists.");
+
+    foreach (string protectedName in new[] { "HCE600_Stitch_Current", "HCE600_Stitch_Pooled" })
+    {
+        bool protectedRootRejected = false;
+        string protectedRoot = Path.Combine(root, protectedName);
+        try
+        {
+            Hce600BlockStitchEngine.RunPooledAsync(source, protectedRoot, matcherOverlap: 10,
+                maxFeatures: 4000, threads: 2, token: CancellationToken.None,
+                explicitReplan: true, planOnly: true).GetAwaiter().GetResult();
+        }
+        catch (InvalidOperationException ex)
+        {
+            protectedRootRejected = ex.Message.Contains("dedicated output directory", StringComparison.OrdinalIgnoreCase);
+        }
+        Require(protectedRootRejected && !Directory.Exists(protectedRoot),
+            "Explicit Replan must refuse protected legacy " + protectedName + " and must not create or modify it.");
+    }
 }
 
 static void TestHce600GeoreferencedBlockCatalog(string root)
