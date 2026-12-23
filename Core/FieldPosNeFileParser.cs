@@ -62,10 +62,15 @@ public static class FieldPosNeFileParser
             row.Roll = GetNumber(values, map, "roll", row, result);
             row.Pitch = GetNumber(values, map, "pitch", row, result);
             row.Yaw = GetNumber(values, map, "yaw", row, result);
+            row.SolutionStatus = GetValue(values, map, "solutionstatus");
 
             if (values.Count > headers.Count)
             {
                 row.ExtraValues.AddRange(values.Skip(headers.Count));
+                if (headers.Count == 7 && values.Count == 29 &&
+                    map.ContainsKey("imgname") && map.ContainsKey("northing") &&
+                    map.ContainsKey("easting") && map.ContainsKey("elevation"))
+                    row.SolutionStatus = values[20];
                 for (int i = 0; i < row.ExtraValues.Count; i++)
                     row.RawValues["Extra[" + i.ToString(CultureInfo.InvariantCulture) + "]"] = row.ExtraValues[i];
             }
@@ -94,6 +99,7 @@ public static class FieldPosNeFileParser
             "n" or "localn" or "northinglocal" => "northing",
             "e" or "locale" or "eastinglocal" => "easting",
             "el" or "z" or "h" or "height" or "localh" or "localz" or "localel" or "localheight" => "elevation",
+            "status" or "fixstatus" or "fixtype" or "rtkstatus" or "rtkfixed" or "gnssstatus" or "gnsssolution" or "positionstatus" or "rtkfix" or "solution" or "solutiontype" => "solutionstatus",
             _ => normalized
         };
     }
@@ -191,6 +197,7 @@ public sealed class FieldPosNeFileRecord
     public double? Roll { get; set; }
     public double? Pitch { get; set; }
     public double? Yaw { get; set; }
+    public string? SolutionStatus { get; set; }
     public Dictionary<string, string> RawValues { get; } = new(StringComparer.Ordinal);
     public List<string> ExtraValues { get; } = new();
 }

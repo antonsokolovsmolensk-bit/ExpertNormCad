@@ -2355,7 +2355,7 @@ static void TestSmartFrameFilter(string root)
         for (int y = 0; y < image.Rows; y++)
             for (int x = 0; x < image.Cols; x++)
                 image.Set(y, x, (byte)(((x / 32 + y / 32) % 2 == 0) ? 20 + (i % 3) * 5 : 230 - (i % 3) * 5));
-        if (i == 8) Cv2.GaussianBlur(image, image, new Size(201, 201), 0);
+        if (i == 8) Cv2.GaussianBlur(image, image, new Size(101, 101), 0);
         if (i == 9) image.SetTo(new Scalar(255));
         Cv2.ImWrite(Path.Combine(task, names[i]), image);
     }
