@@ -1102,3 +1102,11 @@ SHA-256 ZIP:
 - В pooled COLMAP pipeline после feature extraction применяются `Hce600ColmapPosePriors.ApplyLocalPositionPriors` к collision-free staged images и сгенерированному из исходных `posFile_NE.txt` sidecar. Roll/Pitch/Yaw не передаются как gravity priors. Pair matching остаётся Spatial + Sequence; OpenMVS Level 1 передаётся только для выбранного force-rebuild вызова.
 - Сохранённые определения блоков и fingerprints валидируются штатным `resumeOnly`; результаты проходят существующий WORKING/OVERVIEW gate. Legacy `HCE600_Stitch_Current` и `queue-state.json` не меняются.
 - Коммиты реализации: `20a7c8a` (архив и opt-in force path), `5d3dacf` (NEEDS_REVIEW inventory), `1c74020` (UI routing), `29e11c5` (pooled pose priors), `ff64736` (reparse-point guard). Требуется точный Windows CI и тестовый prerelease; до зелёного CI статус сборки не подтверждён.
+
+
+### Проверка pooled recovery — дополнение к реализации
+
+- Исправлен вход Spatial + Sequence matcher: ему передаются все вложенные collision-free staged image paths (`__hce600_pooled/...`), а не только файлы верхнего уровня каталога staging. Добавлена регрессия на два кадра с одинаковым исходным basename из разных ImageTask и проверка разрешения E/N/H sidecar.
+- Регрессия pooled inventory теперь переводит синтетический блок в `NEEDS_REVIEW` и проверяет `[ДОПРИВЯЗКА]` вместе с сохранённой причиной, одновременно подтверждая неизменность pooled manifest при read-only scan.
+- Дополнительные коммиты: `267f341` (staged pair enumeration), `407bff2` (NEEDS_REVIEW inventory test), `d167bc0` (namespaced Spatial + Sequence regression).
+- Следующий commit помечен `[package]` только для запуска Windows CI и feature control prerelease. Публикация допускается исключительно при успешном Windows CI на этом же SHA; stable release и `main` не задействуются.
