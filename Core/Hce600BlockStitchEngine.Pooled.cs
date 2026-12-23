@@ -308,8 +308,23 @@ public static partial class Hce600BlockStitchEngine
                 Directory.Move(workspace, archivedWorkspace);
                 try
                 {
-                    var archivedFiles = Directory.EnumerateFiles(archivedWorkspace, "*", SearchOption.AllDirectories)
-                        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+                    var archivedFiles = new List<string>();
+                    var pendingDirectories = new Stack<string>();
+                    pendingDirectories.Push(archivedWorkspace);
+                    while (pendingDirectories.Count > 0)
+                    {
+                        string currentDirectory = pendingDirectories.Pop();
+                        if ((File.GetAttributes(currentDirectory) & FileAttributes.ReparsePoint) != 0)
+                            throw new IOException("Pooled backup refuses a reparse-point directory: " + currentDirectory);
+                        archivedFiles.AddRange(Directory.EnumerateFiles(currentDirectory, "*", SearchOption.TopDirectoryOnly));
+                        foreach (string childDirectory in Directory.EnumerateDirectories(currentDirectory, "*", SearchOption.TopDirectoryOnly))
+                        {
+                            if ((File.GetAttributes(childDirectory) & FileAttributes.ReparsePoint) != 0)
+                                throw new IOException("Pooled backup refuses a reparse-point directory: " + childDirectory);
+                            pendingDirectories.Push(childDirectory);
+                        }
+                    }
+                    archivedFiles = archivedFiles.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
                     var manifestLines = new List<string>
                     {
                         "HCE600_POOLED_BLOCK_BACKUP_V1",
