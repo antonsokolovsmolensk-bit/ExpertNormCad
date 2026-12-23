@@ -65,6 +65,8 @@ public static class Hce600ColmapGeoreference
             }
 
             var cameras = ReadColmapCameraPoses(colmapImagesTxt);
+            int sourceCoordinateRows = parsed.Records.Count(x => !string.IsNullOrWhiteSpace(x.ImageName));
+            int sourceImagesCount = sourceImages.Count;
             int imagePathMatches = 0, poseNameMatches = 0, invalidPoseRows = 0, ambiguousPoseNames = 0;
             var pairs = new List<ControlPair>();
             foreach (var camera in cameras)
@@ -106,7 +108,16 @@ public static class Hce600ColmapGeoreference
                 pairs.Add(new ControlPair(sourcePath, camera.Center, camera.Up, pose.Easting.Value, pose.Northing.Value, pose.Elevation.Value));
             }
 
+            result.SourceCoordinateRows = sourceCoordinateRows;
+            result.SourceImageCount = sourceImagesCount;
+            result.RegisteredColmapCameras = cameras.Count;
+            result.RegisteredImagePathMatches = imagePathMatches;
+            result.PosFileNameMatches = poseNameMatches;
+            result.ValidEnhPairs = pairs.Count;
+            result.InvalidCoordinateRows = invalidPoseRows;
+            result.AmbiguousImageNames = ambiguousPoseNames;
             result.MatchedCameraControls = pairs.Count;
+            WriteMatchingDiagnostics(reportPath + ".matching.json", result);
             if (pairs.Count < 6)
                 return Fail($"Недостаточно опорных COLMAP-поз для геопривязки: registered={cameras.Count}; image-name matches={imagePathMatches}; posFile_NE name matches={poseNameMatches}; valid E/N/H pairs={pairs.Count}; invalid coordinate rows={invalidPoseRows}; ambiguous names={ambiguousPoseNames}; требуется минимум 6. Dense cloud не изменён.");
 
@@ -205,6 +216,25 @@ public static class Hce600ColmapGeoreference
             result.Message = message;
             return result;
         }
+    }
+
+    private static void WriteMatchingDiagnostics(string path, Hce600GeoreferenceResult result)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var report = new
+        {
+            sourceImages = result.SourceImageCount,
+            sourcePosFileCoordinateRows = result.SourceCoordinateRows,
+            registeredColmapCameraPoses = result.RegisteredColmapCameras,
+            registeredCameraToSourceImageMatches = result.RegisteredImagePathMatches,
+            registeredCameraToPosFileNameMatches = result.PosFileNameMatches,
+            validEnhPairs = result.ValidEnhPairs,
+            invalidCoordinateRows = result.InvalidCoordinateRows,
+            ambiguousImageNames = result.AmbiguousImageNames,
+            minimumRequiredValidPairs = 6,
+            note = "Source coordinate rows and registered COLMAP camera poses are independent populations; only valid matched E/N/H pairs enter georeference QA."
+        };
+        File.WriteAllText(path, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
     }
 
     private static string NormalizeImageName(string value) =>
@@ -761,6 +791,14 @@ public sealed class Hce600GeoreferenceResult
     public bool Success { get; set; }
     public string Message { get; set; } = string.Empty;
     public string GeoreferencedPlyPath { get; set; } = string.Empty;
+    public int SourceImageCount { get; set; }
+    public int SourceCoordinateRows { get; set; }
+    public int RegisteredColmapCameras { get; set; }
+    public int RegisteredImagePathMatches { get; set; }
+    public int PosFileNameMatches { get; set; }
+    public int ValidEnhPairs { get; set; }
+    public int InvalidCoordinateRows { get; set; }
+    public int AmbiguousImageNames { get; set; }
     public int MatchedCameraControls { get; set; }
     public int InlierCameraControls { get; set; }
     public double RmsResidual { get; set; }

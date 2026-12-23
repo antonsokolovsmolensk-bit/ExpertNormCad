@@ -9069,3 +9069,14 @@ YOLOX preprocessing contract note (2026-12-22): the adapter was aligned with ups
 **UI pooled:** read-only проверка при установленной галочке pooled читает `HCE600_Stitch_Pooled/_PROCESS_QUEUE/pooled-queue-state.v2.json` и `POOLED_BLOCKS/<hash>`, отображает database/COLMAP/OpenMVS/dense/georeference stage state. Запуск отмеченных блоков передаёт только выбранные stable block keys в pooled resume и повторно валидирует fingerprints. Старый `HCE600_Stitch_Current/queue-state.json` не читается для pooled inventory и не изменяется.
 
 Добавлена регрессия pooled inventory и уточнены тесты 26 ImageTask / 6 229 кадров, маленьких переходов и предела 550 кадров. Изменения ещё требуют зелёного Windows CI и полевой проверки на копии сохранённого dense workspace; 100% intake controls не следует путать с числом камер, успешно зарегистрированных COLMAP.
+
+
+## HCE600 pooled matching and source-coordinate diagnostics — 23.12.2026
+
+The short-tail invariant is `merged.Primary = previous.Primary + tail.Primary` and `merged.Context = previous.Context`. The tail context overlaps frames already owned by the previous block and must not be copied into the merged block.
+
+Pooled Spatial + Sequence matching uses ordered neighbours ±15 frames and local E/N radius 30 m with |ΔH| ≤ 4 m. Yaw/Pitch/Roll are not matching inputs. Failure to build/import custom pairs falls back to `sequential_matcher`.
+
+Georeference matching diagnostics separately count source images, `posFile_NE.txt` coordinate rows, registered COLMAP camera poses, path matches, posFile name matches, valid E/N/H pairs, invalid coordinate rows and ambiguous names. Only valid matched pairs enter georeference QA.
+
+Physical OVERVIEW export/DTM isolation and timeout-isolated OpenCV UMat/OpenCL smoke test remain pending until implementation and regression validation. Never write to legacy `HCE600_Stitch_Current/queue-state.json`.

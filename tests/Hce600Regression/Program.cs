@@ -2109,6 +2109,14 @@ static void TestGeoreference(string root)
     var result = Hce600ColmapGeoreference.TryGeoreferenceBlock(imagesTxt, sources, task, densePly, outputPly, report);
     Require(result.Success, "Synthetic EN georeference failed: " + result.Message);
     Require(result.InlierCameraControls == 12, "Synthetic control cameras were not all accepted.");
+    Require(result.SourceImageCount == 12 && result.SourceCoordinateRows == 12 &&
+            result.RegisteredColmapCameras == 12 && result.RegisteredImagePathMatches == 12 &&
+            result.PosFileNameMatches == 12 && result.ValidEnhPairs == 12,
+        "Source posFile rows, source images, registered COLMAP cameras and matched E/N/H pairs must be reported independently.");
+    Require(File.Exists(report + ".matching.json") &&
+            File.ReadAllText(report + ".matching.json").Contains("\\"registeredColmapCameraPoses\\": 12") &&
+            File.ReadAllText(report + ".matching.json").Contains("\\"sourcePosFileCoordinateRows\\": 12"),
+        "Independent source-coordinate and registered-camera diagnostic report missing.");
     Require(result.RmsResidual < 0.001, "Synthetic transform residual is too large: " + result.RmsResidual);
     Require(result.HeightApplied && result.RmsHeightResidual < 0.001,
         "Synthetic local H plane was not applied or its residual is too large: " + result.RmsHeightResidual);

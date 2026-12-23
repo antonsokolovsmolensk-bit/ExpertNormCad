@@ -400,13 +400,40 @@ public static partial class Hce600BlockStitchEngine
 
                 progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
                 await Run(colmap, featureArgs, workspace, token, "POOLED", blockNumber, "pooled_feature_extractor", progress);
-                await Run(colmap, new[]
+                bool pooledCustomPairsUsed = false;
+                string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
+                var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
+                    Directory.GetFiles(imageDir).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
+                    pooledMatchList);
+                if (pooledPairList.Success)
                 {
-                    "sequential_matcher", "--database_path", database,
-                    "--SequentialMatching.overlap", matcherOverlap.ToString(CultureInfo.InvariantCulture),
-                    "--FeatureMatching.use_gpu", "0",
-                    "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
-                }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
+                    try
+                    {
+                        progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±15 кадров, R=30 м, |ΔH|≤4 м).");
+                        await Run(colmap, new[]
+                        {
+                            "matches_importer", "--database_path", database,
+                            "--match_list_path", pooledMatchList, "--match_type", "pairs",
+                            "--FeatureMatching.use_gpu", "0",
+                            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
+                        }, workspace, token, "POOLED", blockNumber, "pooled_spatial_sequence_matches_importer", progress);
+                        pooledCustomPairsUsed = true;
+                        report.Add($"  {pooledPairList.Message} Match list: {pooledMatchList}");
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        report.Add("  Pooled Spatial + Sequence failed; fallback to sequential_matcher: " + ex.Message);
+                    }
+                }
+                else report.Add("  Pooled Spatial + Sequence fallback: " + pooledPairList.Message);
+                if (!pooledCustomPairsUsed)
+                    await Run(colmap, new[]
+                    {
+                        "sequential_matcher", "--database_path", database,
+                        "--SequentialMatching.overlap", matcherOverlap.ToString(CultureInfo.InvariantCulture),
+                        "--FeatureMatching.use_gpu", "0",
+                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
+                    }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
 
                 var mapperArgs = BuildMappingArguments(database, imageDir, sparse, threads, false);
                 await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper", progress);

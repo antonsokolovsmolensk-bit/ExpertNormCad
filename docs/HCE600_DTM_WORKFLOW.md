@@ -177,3 +177,12 @@ For each block it reports `database.db`, COLMAP sparse model / text poses, undis
 - Проверять, что DXF/MapInfo экспорт сохраняет отдельный слой ОБЗОРНЫЙ_ФОН_НЕ_ДЛЯ_РАСЧЁТА и что его объекты исключены из расчётного набора.
 - Pooled resume обязан переиспользовать сохранённый OpenMVS dense PLY и выполнять только georeference/review/export шаги, когда это возможно; COLMAP/OpenMVS с нуля не запускать без необходимости.
 - До зелёного Windows CI и проверки на копии реального проекта считать правило задокументированным требованием, а не подтверждённой реализацией.
+
+
+## Pooled block classification and recovery guardrails
+
+- Preserve dense artifacts even when georeference controls are weak. Re-georeferencing should reuse existing COLMAP sparse poses and OpenMVS `scene_dense.ply`; it must not rerun OpenMVS merely to retry E/N/H fitting.
+- The required physical overview product is `01_РЕЗУЛЬТАТЫ/POOLED/OVERVIEW` with layer name `ОБЗОРНЫЙ_ФОН_НЕ_ДЛЯ_РАСЧЁТА`. It must be excluded from engineering DTM by source enumeration, not only hidden in the viewer.
+- WORKING eligibility requires at least six accepted registered camera controls and vertical RMS within the configured engineering tolerance. Unregistered/approximate/local COLMAP coordinates must never be labelled geodetic E/N/H.
+- DXF and MapInfo exports must preserve OVERVIEW as a distinct subdued layer/table and must never feed it into DTM/elevation calculations.
+- These are acceptance requirements, not a completion claim: mark the layer implemented only after pooled execution, exporters and regression fixtures enforce the separation.
