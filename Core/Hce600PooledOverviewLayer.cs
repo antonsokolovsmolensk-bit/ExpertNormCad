@@ -1,5 +1,7 @@
 using System;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -52,7 +54,91 @@ public static class Hce600PooledOverviewLayer
         File.WriteAllText(Path.ChangeExtension(target, ".json"),
             JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }),
             new UTF8Encoding(false));
+        RebuildCombinedBackground(directory);
         return target;
+    }
+
+    /// <summary>
+    /// Rebuilds the combined overview only when every retained block declares the same
+    /// project-coordinate status. Unregistered COLMAP-local clouds are never merged.
+    /// </summary>
+    public static string? RebuildCombinedBackground(string overviewDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(overviewDirectory) || !Directory.Exists(overviewDirectory))
+            return null;
+
+        string combined = Path.Combine(overviewDirectory, "HCE600_OVERVIEW_BACKGROUND.ply");
+        string metadataPath = Path.ChangeExtension(combined, ".json");
+        var entries = Directory.GetFiles(overviewDirectory, "block_*_OVERVIEW.json")
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .Select(path =>
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(path));
+                var root = document.RootElement;
+                string status = root.TryGetProperty("coordinateStatus", out var value) ? value.GetString() ?? "" : "";
+                string ply = root.TryGetProperty("pointCloudPath", out var pointPath) ? pointPath.GetString() ?? "" : "";
+                return (Status: status, Ply: ply);
+            })
+            .Where(x => !string.IsNullOrWhiteSpace(x.Ply) && File.Exists(x.Ply))
+            .ToArray();
+
+        bool compatible = entries.Length > 0 &&
+            entries.All(x => !string.Equals(x.Status, "COLMAP_LOCAL_UNREGISTERED", StringComparison.OrdinalIgnoreCase)) &&
+            entries.Select(x => x.Status).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1;
+        if (!compatible)
+        {
+            if (File.Exists(combined)) File.Delete(combined);
+            if (File.Exists(metadataPath)) File.Delete(metadataPath);
+            return null;
+        }
+
+        long total = 0;
+        foreach (var entry in entries)
+            total = checked(total + PlyPointCloudReader.ReadVertices(entry.Ply, _ => { }));
+
+        string temporary = combined + ".tmp";
+        try
+        {
+            using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+            {
+                writer.WriteLine("ply");
+                writer.WriteLine("format ascii 1.0");
+                writer.WriteLine("comment HCE600 overview-only background; excluded from engineering DTM");
+                writer.WriteLine("element vertex " + total.ToString(CultureInfo.InvariantCulture));
+                writer.WriteLine("property double x");
+                writer.WriteLine("property double y");
+                writer.WriteLine("property double z");
+                writer.WriteLine("end_header");
+                foreach (var entry in entries)
+                    PlyPointCloudReader.ReadVertices(entry.Ply, vertex =>
+                    {
+                        if (double.IsFinite(vertex.X) && double.IsFinite(vertex.Y) && double.IsFinite(vertex.Z))
+                            writer.WriteLine(vertex.X.ToString("R", CultureInfo.InvariantCulture) + " " +
+                                vertex.Y.ToString("R", CultureInfo.InvariantCulture) + " " +
+                                vertex.Z.ToString("R", CultureInfo.InvariantCulture));
+                    });
+            }
+            File.Move(temporary, combined, overwrite: true);
+            var metadata = new
+            {
+                schemaVersion = 1,
+                layerName = LayerName,
+                coordinateStatus = entries[0].Status,
+                pointCount = total,
+                sourcePlyFiles = entries.Select(x => Path.GetFullPath(x.Ply)).ToArray(),
+                engineeringDtmEligible = false,
+                note = "Combined overview-only background. Never use as engineering DTM input.",
+                createdUtc = DateTime.UtcNow
+            };
+            File.WriteAllText(metadataPath, JsonSerializer.Serialize(metadata,
+                new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            return combined;
+        }
+        catch
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+            throw;
+        }
     }
 
     private static string Hash(string path)
