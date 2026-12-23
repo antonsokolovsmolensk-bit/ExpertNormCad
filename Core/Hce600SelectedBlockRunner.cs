@@ -1020,25 +1020,24 @@ ORDER BY c.camera_id;";
         var psi = new ProcessStartInfo
         {
             FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
-            WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true,
-            RedirectStandardError = true, CreateNoWindow = true
+            WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
         };
         if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
-        foreach (string arg in args) psi.ArgumentList.Add(arg);
-        var output = new StringBuilder();
-        using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        process.OutputDataReceived += (_, e) => { if (e.Data != null) lock (output) output.AppendLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (output) output.AppendLine(e.Data); };
-        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-        if (!process.Start()) throw new InvalidOperationException("Could not start COLMAP: " + executable);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        using var registration = token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch { } });
-        try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
-        catch (OperationCanceledException) { try { if (!process.HasExited) process.Kill(true); } catch { } throw; }
-        lock (output) File.WriteAllText(logPath, output.ToString(), new UTF8Encoding(false));
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"COLMAP exited with code {process.ExitCode}. Log: {logPath}");
+        string[] arguments = args.ToArray();
+        foreach (string arg in arguments) psi.ArgumentList.Add(arg);
+        string? activityFile = null;
+        for (int i = 0; i + 1 < arguments.Length; i++)
+            if (arguments[i] is "--database_path" or "--output_path" or "--output_dir")
+            {
+                activityFile = Path.IsPathRooted(arguments[i + 1]) ? arguments[i + 1] : Path.GetFullPath(Path.Combine(cwd, arguments[i + 1]));
+                if (arguments[i] != "--database_path" && Directory.Exists(activityFile)) activityFile = null;
+                break;
+            }
+        await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP",
+            Path.GetFileNameWithoutExtension(logPath), logPath,
+            "pipeline=HCE600 selected-block; cwd=" + cwd, token,
+            activityFilePath: activityFile).ConfigureAwait(false);
     }
 
     private static void CopyVerified(string source, string destination)

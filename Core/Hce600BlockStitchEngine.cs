@@ -2275,15 +2275,25 @@ namespace ExpertNormCAD.Core
         {
             bool batch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
             var psi = new ProcessStartInfo { FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
-                WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+                WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardInput = true,
+                RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
             if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
-            foreach (string arg in args) psi.ArgumentList.Add(arg);
+            string[] arguments = args.ToArray();
+            foreach (string arg in arguments) psi.ArgumentList.Add(arg);
             string logDirectory = Path.Combine(cwd, "logs", "COLMAP");
             Directory.CreateDirectory(logDirectory);
             string logPath = Path.Combine(logDirectory, stage + ".log");
             string context = $"pipeline=HCE600; task={taskName}; block={blockNo:D4}; stage={stage}";
+            string? activityFile = null;
+            for (int i = 0; i + 1 < arguments.Length; i++)
+                if (arguments[i] is "--database_path" or "--output_path" or "--output_dir")
+                {
+                    activityFile = Path.IsPathRooted(arguments[i + 1]) ? arguments[i + 1] : Path.GetFullPath(Path.Combine(cwd, arguments[i + 1]));
+                    if (arguments[i] != "--database_path" && Directory.Exists(activityFile)) activityFile = null;
+                    break;
+                }
             await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token,
-                message => progress?.Report($"Блок {blockNo}: {message}")).ConfigureAwait(false);
+                message => progress?.Report($"Блок {blockNo}: {message}"), activityFile).ConfigureAwait(false);
         }
         private static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
         private static string SafeName(string name) { foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }

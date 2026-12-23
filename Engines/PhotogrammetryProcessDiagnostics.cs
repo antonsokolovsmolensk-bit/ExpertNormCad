@@ -11,6 +11,15 @@ using System.Threading.Tasks;
 
 namespace ExpertNormCAD.Engines
 {
+    public static class PhotogrammetryWatchdogPolicy
+    {
+        public static readonly TimeSpan OutputAndFileIdleLimit = TimeSpan.FromMinutes(15);
+        public static readonly TimeSpan ZeroCpuLimit = TimeSpan.FromMinutes(3);
+        public static bool ShouldTerminate(TimeSpan outputAndFileIdle, TimeSpan zeroCpu, bool cpuIsZero) =>
+            outputAndFileIdle >= OutputAndFileIdleLimit ||
+            (cpuIsZero && zeroCpu >= ZeroCpuLimit);
+    }
+
     /// <summary>
     /// Единый исполнитель внешних фотограмметрических процессов с полным журналом
     /// stdout/stderr, PID, параметров запуска, длительности, ExitCode и метрик процесса.
@@ -24,15 +33,28 @@ namespace ExpertNormCAD.Engines
             string logPath,
             string context,
             CancellationToken cancellationToken,
-            Action<string>? progress = null)
+            Action<string>? progress = null,
+            string? activityFilePath = null)
         {
+            startInfo.UseShellExecute = false;
+            startInfo.RedirectStandardInput = true;
+            startInfo.RedirectStandardOutput = true;
+            startInfo.RedirectStandardError = true;
+            startInfo.CreateNoWindow = true;
+            startInfo.Environment["CUDA_VISIBLE_DEVICES"] = "-1";
+            startInfo.Environment["OPENCV_OPENCL_RUNTIME"] = "disabled";
+            startInfo.Environment["QT_QPA_PLATFORM"] = "offscreen";
             Directory.CreateDirectory(Path.GetDirectoryName(logPath) ?? AppDomain.CurrentDomain.BaseDirectory);
             string arguments = startInfo.ArgumentList.Count > 0
                 ? string.Join(" ", startInfo.ArgumentList.Select(QuoteArgument))
                 : startInfo.Arguments;
             string command = startInfo.FileName + (string.IsNullOrWhiteSpace(arguments) ? "" : " " + arguments);
             var tail = new Queue<string>();
+            var outputTail = new Queue<string>();
             var sync = new object();
+            DateTime lastExternalActivityUtc = DateTime.UtcNow;
+            string lastActivityFileSignature = GetActivityFileSignature(activityFilePath);
+            DateTime? zeroCpuSinceUtc = null;
             long stdoutLines = 0, stderrLines = 0;
             var cpuWatch = Stopwatch.StartNew();
             var previousProcessCpu = new Dictionary<int, TimeSpan>();
@@ -55,7 +77,13 @@ namespace ExpertNormCAD.Engines
                     sessionWriter.Flush();
                     if (tail.Count >= 40) tail.Dequeue();
                     tail.Enqueue("[" + stream + "] " + value);
-                    if (stream == "stdout") stdoutLines++; else stderrLines++;
+                    if (stream == "stdout" || stream == "stderr")
+                    {
+                        lastExternalActivityUtc = DateTime.UtcNow;
+                        if (outputTail.Count >= 30) outputTail.Dequeue();
+                        outputTail.Enqueue("[" + stream + "] " + value);
+                    }
+                    if (stream == "stdout") stdoutLines++; else if (stream == "stderr") stderrLines++;
                 }
 
                 if (progress != null && value.IndexOf("Processed file [", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -109,6 +137,7 @@ namespace ExpertNormCAD.Engines
             {
                 if (!process.Start())
                     throw new InvalidOperationException("Process.Start вернул false: " + command);
+                process.StandardInput.Close();
             }
             catch (Exception ex)
             {
@@ -150,8 +179,52 @@ namespace ExpertNormCAD.Engines
                     if (exitTask.IsCompleted) break;
                     try
                     {
+                        string currentFileSignature = GetActivityFileSignature(activityFilePath);
+                        if (!string.Equals(currentFileSignature, lastActivityFileSignature, StringComparison.Ordinal))
+                        {
+                            lastActivityFileSignature = currentFileSignature;
+                            lock (sync) lastExternalActivityUtc = DateTime.UtcNow;
+                        }
                         process.Refresh();
                         var tree = ReadProcessTreeMetrics(process, previousProcessCpu);
+                        DateTime nowUtc = DateTime.UtcNow;
+                        bool cpuIsZero = tree.CpuDelta.TotalMilliseconds < 1.0;
+                        if (cpuIsZero) zeroCpuSinceUtc ??= nowUtc;
+                        else zeroCpuSinceUtc = null;
+                        TimeSpan zeroCpuDuration = zeroCpuSinceUtc.HasValue ? nowUtc - zeroCpuSinceUtc.Value : TimeSpan.Zero;
+                        TimeSpan externalIdle;
+                        string outputTailText;
+                        lock (sync)
+                        {
+                            externalIdle = nowUtc - lastExternalActivityUtc;
+                            outputTailText = string.Join(Environment.NewLine, outputTail);
+                        }
+                        if (PhotogrammetryWatchdogPolicy.ShouldTerminate(externalIdle, zeroCpuDuration, cpuIsZero))
+                        {
+                            string reason = cpuIsZero && zeroCpuDuration >= PhotogrammetryWatchdogPolicy.ZeroCpuLimit
+                                ? $"CPU дочернего дерева = 0% в течение {zeroCpuDuration};"
+                                : $"нет stdout/stderr и изменения целевого файла {externalIdle};";
+                            string watchdogReport =
+                                $"WATCHDOG: {reason} Engine={engine}; Stage={stage}; PID={pid}; Command={command}; " +
+                                $"ActivityFile={activityFilePath ?? "<не задан>"}; FileSignature={lastActivityFileSignature}; " +
+                                $"CPU={tree.CpuTotal.TotalSeconds:F2}s; CPU_delta={tree.CpuDelta.TotalSeconds:F4}s; " +
+                                $"Elapsed={stopwatch.Elapsed}; Last 30 stdout/stderr lines:{Environment.NewLine}{outputTailText}";
+                            WriteLine("watchdog", watchdogReport);
+                            SessionBlackBoxLogger.LogWarning("Фотограмметрия / watchdog",
+                                $"{engine}/{stage}: watchdog завершает неактивный процесс.",
+                                new Dictionary<string, string> {
+                                    ["PID"] = pid.ToString(CultureInfo.InvariantCulture), ["Команда"] = command,
+                                    ["Причина"] = reason, ["ActivityFile"] = activityFilePath ?? "",
+                                    ["Последние_30_строк"] = outputTailText, ["Контекст"] = context, ["Журнал"] = logPath
+                                });
+                            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                            catch (Exception ex) { WriteLine("watchdog-kill-error", ex.ToString()); }
+                            try { await process.WaitForExitAsync().ConfigureAwait(false); } catch { }
+                            int watchdogExitCode = -1;
+                            try { if (process.HasExited) watchdogExitCode = process.ExitCode; } catch { }
+                            WriteLine("watchdog", $"WATCHDOG_TERMINATED; ExitCode={watchdogExitCode}; Command={command}");
+                            throw new TimeoutException($"{engine}/{stage}: watchdog остановил процесс. {reason} ExitCode={watchdogExitCode}. Command={command}. Log={logPath}");
+                        }
                         double cpuPct = Math.Clamp(tree.CpuDelta.TotalMilliseconds /
                             (3000.0 * Math.Max(1, Environment.ProcessorCount)) * 100.0, 0, 100);
                         long affinity = 0;
@@ -238,6 +311,22 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+
+        private static string GetActivityFileSignature(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "<none>";
+            var parts = new List<string>();
+            foreach (string candidate in new[] { path, path + "-wal", path + "-shm" })
+            {
+                try
+                {
+                    var info = new FileInfo(candidate);
+                    parts.Add(info.Exists ? $"{candidate}|{info.Length}|{info.LastWriteTimeUtc.Ticks}" : $"{candidate}|missing");
+                }
+                catch (Exception ex) { parts.Add($"{candidate}|error:{ex.GetType().Name}"); }
+            }
+            return string.Join(";", parts);
+        }
 
         private sealed record ProcessTreeMetrics(
             int ProcessCount, TimeSpan CpuTotal, TimeSpan CpuDelta,

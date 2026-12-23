@@ -23,6 +23,7 @@ Directory.CreateDirectory(root);
 try
 {
     TestPhotoFilter(root);
+    TestPhotogrammetryWatchdogPolicy();
     TestSmartFrameFilter(root);
     TestGeoreference(root);
     TestLocalCoordinatesIndex(root);
@@ -2307,6 +2308,15 @@ static void TestHce600OutputSourceGuard(string root)
     Require(rejected, "HCE600 must reject an output directory inside the source export tree.");
 }
 
+static void TestPhotogrammetryWatchdogPolicy()
+{
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(14.9), TimeSpan.FromMinutes(2.9), true),
+        "Watchdog must not terminate before either configured inactivity threshold.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15), TimeSpan.Zero, false),
+        "Watchdog must terminate after 15 minutes without stdout/stderr or target-file activity.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero, TimeSpan.FromMinutes(3), true),
+        "Watchdog must terminate after 3 minutes at zero CPU.");
+}
 static void TestPhotoFilter(string root)
 {
     string task = Path.Combine(root, "filter");

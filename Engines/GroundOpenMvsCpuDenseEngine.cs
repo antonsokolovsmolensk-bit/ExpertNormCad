@@ -100,7 +100,8 @@ namespace ExpertNormCAD.Engines
                         outputDirectory,
                         Path.Combine(logDirectory, "interface-colmap.log"),
                         cancellationToken,
-                        diagnosticContext + "; stage=InterfaceCOLMAP");
+                        diagnosticContext + "; stage=InterfaceCOLMAP",
+                    activityFilePath: scenePath);
 
                     if (!import.Success)
                         return Fail("InterfaceCOLMAP не смог импортировать COLMAP workspace: " + import.Message,
@@ -129,7 +130,8 @@ namespace ExpertNormCAD.Engines
                     outputDirectory,
                     Path.Combine(logDirectory, "densify-point-cloud.log"),
                     cancellationToken,
-                    diagnosticContext + "; stage=DensifyPointCloud");
+                    diagnosticContext + "; stage=DensifyPointCloud",
+                    activityFilePath: densePlyPath);
 
                 if (!densify.Success)
                     return Fail("DensifyPointCloud не завершил CPU dense reconstruction: " + densify.Message,
@@ -203,13 +205,15 @@ namespace ExpertNormCAD.Engines
             string workingDirectory,
             string logPath,
             CancellationToken cancellationToken,
-            string diagnosticContext)
+            string diagnosticContext,
+            string? activityFilePath = null)
         {
             var psi = new ProcessStartInfo
             {
                 FileName = executable,
                 WorkingDirectory = workingDirectory,
                 UseShellExecute = false,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
@@ -221,7 +225,7 @@ namespace ExpertNormCAD.Engines
             {
                 PhotogrammetryProcessDiagnostics.RunAsync(
                     psi, "OpenMVS", Path.GetFileName(executable), logPath,
-                    diagnosticContext, cancellationToken).GetAwaiter().GetResult();
+                    diagnosticContext, cancellationToken, activityFilePath: activityFilePath).GetAwaiter().GetResult();
                 return (true, "Процесс завершился с ExitCode=0; полный stdout/stderr и метрики сохранены: " + logPath);
             }
             catch (OperationCanceledException)
