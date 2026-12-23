@@ -985,3 +985,8 @@ SHA-256 ZIP:
 - При наличии legacy queue-state.json операция завершается безопасным отказом; HCE600_Stitch_Current не открывается и не изменяется.
 - Планировщик уже поглощает переходные сегменты <80 кадров и не создаёт самостоятельный BRIDGE при их успешном включении в соседние блоки.
 - Статус: UI подключён; Windows CI и ручная проверка диалога ожидаются.
+
+
+### Replan regression coverage
+
+- Added HCE600 regression assertions that explicit Replan produces a versioned previous-manifest copy plus SHA-256 sidecar, replaces the pooled v2 plan with pending states/fingerprints, and does not create or write legacy queue-state.json.

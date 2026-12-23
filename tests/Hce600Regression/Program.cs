@@ -226,6 +226,17 @@ static void TestHce600PooledPlanner(string root)
     var updated = Hce600PooledManifestStore.UpdateBlockState(output, firstPooledKey, "RUNNING");
     Require(updated.States[firstPooledKey].Status == "RUNNING",
         "Pooled block resume state must update atomically without changing the block definition.");
+    string previousPlanBackup = Hce600PooledManifestStore.ReplanExplicitly(output, plan, frames);
+    Require(File.Exists(previousPlanBackup) && File.Exists(previousPlanBackup + ".sha256"),
+        "Explicit Replan must preserve the previous pooled manifest with a SHA-256 sidecar.");
+    var replanned = Hce600PooledManifestStore.Load(output);
+    Require(replanned.Blocks.Count == plan.Blocks.Count &&
+            replanned.States.Values.All(x => x.Status == "PENDING") &&
+            replanned.States.Values.All(x => x.Fingerprint.Length == 64),
+        "Explicit Replan must replace the plan atomically and initialize new block fingerprints.");
+    string protectedLegacyQueue = Hce600ResumeQueueStore.GetDefaultPath(output);
+    Require(!File.Exists(protectedLegacyQueue),
+        "Explicit Replan must not create or rewrite the protected legacy queue-state.json.");
     string bridgeDir = Path.Combine(root, "pooled-bridge-fixtures");
     Directory.CreateDirectory(bridgeDir);
     var bridgeFrames = new List<Hce600PooledBlockPlanner.Frame>();
