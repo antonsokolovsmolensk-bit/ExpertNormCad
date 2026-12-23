@@ -1110,3 +1110,11 @@ SHA-256 ZIP:
 - Регрессия pooled inventory теперь переводит синтетический блок в `NEEDS_REVIEW` и проверяет `[ДОПРИВЯЗКА]` вместе с сохранённой причиной, одновременно подтверждая неизменность pooled manifest при read-only scan.
 - Дополнительные коммиты: `267f341` (staged pair enumeration), `407bff2` (NEEDS_REVIEW inventory test), `d167bc0` (namespaced Spatial + Sequence regression).
 - Следующий commit помечен `[package]` только для запуска Windows CI и feature control prerelease. Публикация допускается исключительно при успешном Windows CI на этом же SHA; stable release и `main` не задействуются.
+
+
+### Архивирование pooled result PLY и финальная контрольная проверка
+
+- Дополнительно к полному workspace архивируются прежние `pooled_block_XXXX_*.ply` и существующие sidecar JSON из `01_РЕЗУЛЬТАТЫ/POOLED`, чтобы последующая публикация результата не перезаписывала единственную доступную копию облака.
+- Если SHA-256 проверка архива завершается ошибкой, созданный внутри перемещённого workspace backup manifest удаляется и исходный workspace возвращается на прежний путь; ошибка останавливает force-rebuild.
+- Коммит `588e002` добавил архивирование PLY-копий и восстановление workspace при сбое проверки. Коммит `ad7da46` уточнил контракт в `docs/HCE600_DTM_WORKFLOW.md`.
+- Финальный контрольный commit помечается `[package]`; ожидаются Windows build и feature prerelease на одном SHA. Не объявлять сборку готовой до проверки обоих workflow и asset SHA-256.
