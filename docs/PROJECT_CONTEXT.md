@@ -9216,3 +9216,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - The shared 3D viewer compass now reuses the same Taj-Mahal silhouette as the main CAD orientation gizmo. Viewer and main CAD/map camera yaw/pitch are synchronized both ways; clicking the compass restores the overall view.
+
+
+- 3D digitizing snapping scans the complete PLY vertex stream in a background task (not only the display decimation sample). DXF export supports picket-only POINT files as well as combined 3D POLYLINE + POINT output.

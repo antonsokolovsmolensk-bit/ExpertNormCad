@@ -128,6 +128,12 @@ static void TestHce600CloudDigitizing(string root)
         new Hce600CloudDigitizing.Point3(100.01, 200, 10),
         new[] { a, b }, 0.1);
     Require(snapped == a, "3D snapping must select the nearest finite cloud vertex.");
+    string picketsOnly = Path.Combine(root, "digitized-pickets-only.dxf");
+    Hce600CloudDigitizing.ExportDxf(picketsOnly, Array.Empty<Hce600CloudDigitizing.Point3>(), new[] { a });
+    string picketsText = File.ReadAllText(picketsOnly);
+    Require(picketsText.Contains("POINT", StringComparison.Ordinal) &&
+            !picketsText.Contains("POLYLINE", StringComparison.Ordinal),
+        "Standalone 3D pickets must be exportable without forcing an empty polyline.");
     string dxf = Path.Combine(root, "digitized-3d.dxf");
     Hce600CloudDigitizing.ExportDxf(dxf, new[] { a, b }, new[] { a });
     string text = File.ReadAllText(dxf);

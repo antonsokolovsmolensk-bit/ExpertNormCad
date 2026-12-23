@@ -1010,3 +1010,9 @@ SHA-256 ZIP:
 - Reused the existing Taj-Mahal orientation-gizmo silhouette from the main CAD viewport inside the shared 3D viewer compass. The motif rotates with the 3D view yaw while cardinal labels remain fixed.
 - Added two-way camera orientation synchronization between the main CAD/map orbit gizmo and the shared point-cloud viewer; clicking the compass restores the overall view.
 - DXF Ground/Check points remain visible without HRMS/VRMS and without synthetic zero accuracy; only non-DXF coordinate overlays continue to require explicit coordinate confirmation.
+
+
+### 3D snapping and DXF export refinement
+
+- Digitizing snap now streams the complete PLY vertex set in a background task rather than snapping only to the renderer's display sample. The UI remains responsive while exact nearest-vertex screen-space snapping is evaluated.
+- DXF export now also supports standalone 3D POINT pickets without requiring a dummy two-vertex polyline; regression coverage added.

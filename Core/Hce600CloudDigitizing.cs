@@ -52,8 +52,9 @@ public static class Hce600CloudDigitizing
         string picketLayer = "HCE600_3D_PICKETS")
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("DXF path is required.", nameof(path));
-        if (polyline == null || polyline.Count < 2)
-            throw new ArgumentException("A 3D polyline requires at least two vertices.", nameof(polyline));
+        if (polyline == null) throw new ArgumentNullException(nameof(polyline));
+        if (polyline.Count == 1 || (polyline.Count < 2 && (pickets == null || pickets.Count == 0)))
+            throw new ArgumentException("Provide at least two polyline vertices or one standalone 3D picket.", nameof(polyline));
         ValidateLayer(polylineLayer);
         ValidateLayer(picketLayer);
         foreach (Point3 p in polyline) Validate(p);
@@ -65,13 +66,16 @@ public static class Hce600CloudDigitizing
         string F(double value) => value.ToString("R", CultureInfo.InvariantCulture);
         Pair(0,"SECTION"); Pair(2,"HEADER"); Pair(9,"$ACADVER"); Pair(1,"AC1015");
         Pair(0,"ENDSEC"); Pair(0,"SECTION"); Pair(2,"ENTITIES");
-        Pair(0,"POLYLINE"); Pair(8,polylineLayer); Pair(66,"1"); Pair(70,"8");
-        foreach (Point3 p in polyline)
+        if (polyline.Count >= 2)
         {
-            Pair(0,"VERTEX"); Pair(8,polylineLayer); Pair(70,"32");
-            Pair(10,F(p.E)); Pair(20,F(p.N)); Pair(30,F(p.H));
+            Pair(0,"POLYLINE"); Pair(8,polylineLayer); Pair(66,"1"); Pair(70,"8");
+            foreach (Point3 p in polyline)
+            {
+                Pair(0,"VERTEX"); Pair(8,polylineLayer); Pair(70,"32");
+                Pair(10,F(p.E)); Pair(20,F(p.N)); Pair(30,F(p.H));
+            }
+            Pair(0,"SEQEND"); Pair(8,polylineLayer);
         }
-        Pair(0,"SEQEND"); Pair(8,polylineLayer);
         foreach (Point3 p in pickets ?? Array.Empty<Point3>())
         {
             Pair(0,"POINT"); Pair(8,picketLayer);

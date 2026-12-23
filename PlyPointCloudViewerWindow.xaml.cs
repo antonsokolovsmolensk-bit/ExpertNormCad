@@ -734,9 +734,9 @@ public partial class PlyPointCloudViewerWindow : Window
 
     private void ExportDigitizedDxf_Click(object sender, RoutedEventArgs e)
     {
-        if (_digitizedPolyline.Count < 2)
+        if (_digitizedPolyline.Count < 2 && _digitizedPickets.Count == 0)
         {
-            MessageBox.Show(this, "Для DXF-экспорта добавьте не менее двух вершин 3D-полилинии.",
+            MessageBox.Show(this, "Для DXF-экспорта добавьте 3D-полилинию (не менее двух вершин) или хотя бы один пикет.",
                 "Оцифровка 3D", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -751,35 +751,35 @@ public partial class PlyPointCloudViewerWindow : Window
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Экспорт DXF", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
-    private Hce600CloudDigitizing.Point3? FindNearestCloudVertex(Point screen)
+    private Hce600CloudDigitizing.Point3? FindNearestCloudVertex(string cloudPath, Point screen,
+        double width, double height, double yawDegrees, double pitchDegrees, double zoom, double panX, double panY,
+        double minX, double maxX, double minY, double maxY, double minZ, double maxZ)
     {
-        if (_cloud == null) return null;
-        double width = CloudCanvas.ActualWidth, height = CloudCanvas.ActualHeight;
+        if (string.IsNullOrWhiteSpace(cloudPath)) return null;
         if (width <= 0 || height <= 0) return null;
-        double span = Math.Max(_cloud.MaxX - _cloud.MinX,
-            Math.Max(_cloud.MaxY - _cloud.MinY, _cloud.MaxZ - _cloud.MinZ));
-        double scale = Math.Min(width, height) * 0.82 / Math.Max(1e-9, span) * _zoom;
-        double cx = (_cloud.MinX + _cloud.MaxX) * .5, cy = (_cloud.MinY + _cloud.MaxY) * .5,
-            cz = (_cloud.MinZ + _cloud.MaxZ) * .5;
-        double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
+        double span = Math.Max(maxX - minX, Math.Max(maxY - minY, maxZ - minZ));
+        double scale = Math.Min(width, height) * 0.82 / Math.Max(1e-9, span) * zoom;
+        double cx = (minX + maxX) * .5, cy = (minY + maxY) * .5, cz = (minZ + maxZ) * .5;
+        double yaw = yawDegrees * Math.PI / 180.0, pitch = pitchDegrees * Math.PI / 180.0;
         double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw), cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
         double best = 14 * 14;
         Hce600CloudDigitizing.Point3? result = null;
-        foreach (var v in _cloud.DisplayVertices)
+        PlyPointCloudReader.ReadVertices(cloudPath, v =>
         {
+            if (!double.IsFinite(v.X) || !double.IsFinite(v.Y) || !double.IsFinite(v.Z)) return;
             double dx = v.X - cx, dy = v.Y - cy, dz = v.Z - cz;
             double rx = dx * cosYaw - dy * sinYaw;
             double ry = dx * sinYaw + dy * cosYaw;
             double screenY = ry * cosPitch - dz * sinPitch;
-            double sx = width * .5 + _panX + rx * scale;
-            double sy = height * .5 + _panY - screenY * scale;
+            double sx = width * .5 + panX + rx * scale;
+            double sy = height * .5 + panY - screenY * scale;
             double ddx = sx - screen.X, ddy = sy - screen.Y, distance = ddx * ddx + ddy * ddy;
             if (distance < best)
             {
                 best = distance;
                 result = new Hce600CloudDigitizing.Point3(v.X, v.Y, v.Z);
             }
-        }
+        });
         return result;
     }
 
@@ -828,7 +828,15 @@ public partial class PlyPointCloudViewerWindow : Window
         }
         if (_pointPickMode || _rulerMode || _polylineMode || _picketMode)
         {
-            var snapped = FindNearestCloudVertex(click);
+            if (_cloud == null) { e.Handled = true; return; }
+            TxtViewerStatus.Text = "Поиск ближайшей вершины во всём PLY (точная привязка)…";
+            string cloudPath = _cloud.FilePath;
+            double width = CloudCanvas.ActualWidth, height = CloudCanvas.ActualHeight;
+            double yaw = _yaw, pitch = _pitch, zoom = _zoom, panX = _panX, panY = _panY;
+            double minX = _cloud.MinX, maxX = _cloud.MaxX, minY = _cloud.MinY, maxY = _cloud.MaxY,
+                minZ = _cloud.MinZ, maxZ = _cloud.MaxZ;
+            var snapped = await Task.Run(() => FindNearestCloudVertex(cloudPath, click, width, height,
+                yaw, pitch, zoom, panX, panY, minX, maxX, minY, maxY, minZ, maxZ));
             if (snapped.HasValue) AcceptDigitizedPick(snapped.Value);
             else TxtViewerStatus.Text = "Рядом с курсором нет вершины облака в радиусе привязки.";
             e.Handled = true;
