@@ -240,3 +240,13 @@ Pooled recovery requirements:
 ### Regression fixture correction
 
 Windows control build 51268870415 compiled the application but failed in the new HCE600 regression because the test PLY fixture contained escaped literal newline sequences and was not a valid PLY file. The fixture was corrected in commit ebcff28d48ef386ec68b79599cfe5213c635f2bf. Await a green Windows control build before marking this implementation stage validated.
+
+
+## 23.12.2026 — Recovery matching pipeline (implementation stage 2)
+
+- В selected-block COLMAP pipeline добавлено чтение `posFile_NE.txt` только из проверенной директории исходной задачи и применение однозначно сопоставленных локальных E/N/H как Cartesian pose priors в изолированной базе блока. Исходный sidecar остаётся read-only; Roll/Pitch/Yaw не подаются как gravity/orientation priors.
+- Если применено не менее трёх pose priors, запускается COLMAP `spatial_matcher`. Далее запускается `sequential_matcher`, затем прежний `exhaustive_matcher` как дополнительное покрытие сохранённых descriptors/matches. Все matching stages используют CPU FeatureMatching options.
+- Если `posFile_NE.txt` отсутствует либо однозначных priors меньше трёх, spatial matcher пропускается с диагностикой; sequential и exhaustive stages сохраняются. Никаких фиктивных координат и нулевых priors не создаётся.
+- Добавлены regression assertions на команды и CPU options spatial/sequential matchers.
+- Ограничение: это изменение усиливает pipeline обычного selected-block запуска, но **не реализует ещё** явный force-rebuild NEEDS_REVIEW с архивированием старых dense artifacts и отдельным versioned workspace. До этой реализации Resume Guard продолжает блокировать перезапись существующих результатов.
+- Статус: СДЕЛАНО В КОДЕ; ожидает Windows CI и проверки точных COLMAP 4.1 CLI параметров на runtime. Не считать СОБРАНО до зелёного CI.
