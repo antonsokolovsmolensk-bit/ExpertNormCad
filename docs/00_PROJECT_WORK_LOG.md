@@ -819,3 +819,11 @@ SHA-256 ZIP:
 - Staged originals are still replaced only after successful CPU output; failed images retain their original staged files. Original source photographs remain untouched.
 - A real AMD OpenCL implementation is deferred until a supported native/API bridge can enumerate the AMD device, enable OpenCL, synchronize a real operation and prove the selected backend. Do not infer GPU execution from UMat alone.
 - This commit requires a fresh Windows control build and regression run. No release is considered available until the exact-SHA CI gate and feature prerelease asset are verified.
+
+## 23.12.2026 — DXF-пикеты в 3D и расширение pooled recovery (новая задача)
+
+- Исправлено поведение 3D-просмотрщика: DXF Ground/Check из выбранных слоёв должны отображаться сразу как визуальные опоры без обязательных HRMS/VRMS; отсутствие метрик точности нельзя трактовать как нулевую погрешность. Подтверждение совместимости E/N/H, CRS и вертикального датума остаётся обязательным для инженерного DTM и не-DXF таблиц.
+- В работе: выбор ближайшей вершины PLY по клику с выводом E/N/H в статусе и копированием; режим 3D-полилинии/пикетов с привязкой к вершинам и экспортом DXF.
+- В работе: гарантированная физическая выгрузка каждого имеющегося dense PLY, не прошедшего WORKING gate (registered controls <6 или RMS H >0,10 м), в POOLED/OVERVIEW и совместимый сводный фон; отдельный принудительный rerun выбранных NEEDS_REVIEW блоков с Spatial + Sequence matching, pose priors из posFile_NE.txt и OpenMVS Level 1.
+- В работе: отдельная явная операция Replan pooled blocks для пересборки старого pooled manifest без самостоятельных BRIDGE <80 кадров. Старый manifest и артефакты должны оставаться нетронутыми до явного пользовательского запуска replan.
+- Защищённые очереди HCE600_Stitch_Current, HCE600_Stitch_Pooled, их queue-state и queue-state.json не редактировать при разработке; не выполнять миграцию или перепланирование автоматически.

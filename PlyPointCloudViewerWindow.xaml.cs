@@ -276,7 +276,7 @@ public partial class PlyPointCloudViewerWindow : Window
             TxtViewerStatus.Text = $"Ground: {_groundPoints.Count}; Check: {_checkPoints.Count}";
             TxtCloudInfo.Text =
                 $"Пикеты: {Path.GetFileName(dialog.FileName)}. Ground: {_groundPoints.Count}; независимые Check: {_checkPoints.Count}." + Environment.NewLine +
-                "Наложение отключено до подтверждения совместимости E/N/H с координатами PLY. CSV/TXT Ground-точки проходят строгий HRMS/VRMS фильтр; DXF-точки без явных HRMS/VRMS помечены как без подтверждённых метрик точности и не получают вымышленные значения. Check-точки сохранены отдельно." + Environment.NewLine +
+                "DXF-пикеты выбранных слоёв отображаются сразу как визуальные опоры даже без HRMS/VRMS; отсутствие метрик отмечается отдельным контрастным символом и не трактуется как нулевая погрешность. Для CSV/TXT и инженерных операций по-прежнему требуется подтверждение совместимости E/N/H, CRS и вертикального датума." + Environment.NewLine +
                 "Высота H отображается без повторного вычитания высоты вехи. CRS и вертикальный датум автоматически не преобразуются.";
             CloudCanvas.InvalidateVisual();
         }
@@ -485,15 +485,24 @@ public partial class PlyPointCloudViewerWindow : Window
             }
         }
 
-        // Survey coordinates are E/N/H and are only drawn after explicit CRS/datum alignment confirmation.
-        if (ChkConfirmPointCoordinates.IsChecked == true)
+        // DXF survey points are visual reference markers immediately after layer selection.
+        // CRS/datum confirmation remains mandatory for CSV/TXT overlays and engineering DTM.
+        bool coordinatesConfirmed = ChkConfirmPointCoordinates.IsChecked == true;
+        if (ChkShowGroundPoints.IsChecked == true)
         {
-            if (ChkShowGroundPoints.IsChecked == true)
-                DrawSurveyPoints(canvas, _groundPoints, false, width, height, cx, cy, cz, scale,
-                    cosYaw, sinYaw, cosPitch, sinPitch);
-            if (ChkShowCheckPoints.IsChecked == true)
-                DrawSurveyPoints(canvas, _checkPoints, true, width, height, cx, cy, cz, scale,
-                    cosYaw, sinYaw, cosPitch, sinPitch);
+            var visibleGround = coordinatesConfirmed
+                ? _groundPoints
+                : _groundPoints.Where(p => Path.GetExtension(p.SourceFilePath).Equals(".dxf", StringComparison.OrdinalIgnoreCase)).ToArray();
+            DrawSurveyPoints(canvas, visibleGround, false, width, height, cx, cy, cz, scale,
+                cosYaw, sinYaw, cosPitch, sinPitch);
+        }
+        if (ChkShowCheckPoints.IsChecked == true)
+        {
+            var visibleChecks = coordinatesConfirmed
+                ? _checkPoints
+                : _checkPoints.Where(p => Path.GetExtension(p.SourceFilePath).Equals(".dxf", StringComparison.OrdinalIgnoreCase)).ToArray();
+            DrawSurveyPoints(canvas, visibleChecks, true, width, height, cx, cy, cz, scale,
+                cosYaw, sinYaw, cosPitch, sinPitch);
         }
 
         using var axisPaint = new SKPaint { IsAntialias = true, StrokeWidth = 2 };
@@ -522,10 +531,18 @@ public partial class PlyPointCloudViewerWindow : Window
             float sx = (float)(width * 0.5 + _panX + rx * scale);
             float sy = (float)(height * 0.5 + _panY - screenY * scale);
             if (sx < 0 || sy < 0 || sx > width || sy > height) continue;
-            double accuracy = _accuracyMetric == "HRMS" ? point.HrmsMeters : point.VrmsMeters;
-            double limit = _accuracyMetric == "HRMS" ? 0.08 : 0.10;
-            float t = (float)Math.Clamp(accuracy / limit, 0, 1);
-            markerPaint.Color = new SKColor((byte)(40 + 210 * t), (byte)(210 - 155 * t), 70);
+            if (point.QualityMetricsAvailable)
+            {
+                double accuracy = _accuracyMetric == "HRMS" ? point.HrmsMeters : point.VrmsMeters;
+                double limit = _accuracyMetric == "HRMS" ? 0.08 : 0.10;
+                float t = (float)Math.Clamp(accuracy / limit, 0, 1);
+                markerPaint.Color = new SKColor((byte)(40 + 210 * t), (byte)(210 - 155 * t), 70);
+            }
+            else
+            {
+                // Missing accuracy metadata is unknown, never a synthetic 0 m error.
+                markerPaint.Color = new SKColor(255, 190, 40);
+            }
             if (isCheck)
             {
                 var rect = new SKRect(sx - 6, sy - 6, sx + 6, sy + 6);
@@ -537,9 +554,18 @@ public partial class PlyPointCloudViewerWindow : Window
                 canvas.DrawCircle(sx, sy, 6, markerPaint);
                 canvas.DrawCircle(sx, sy, 6, outlinePaint);
             }
-            string label = point.Id;
-            canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textOutline);
-            canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textPaint);
+            if (point.QualityMetricsAvailable)
+            {
+                string label = point.Id;
+                canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textOutline);
+                canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textPaint);
+            }
+            else
+            {
+                // Crosshair makes un-rated DXF anchors visible without flooding the scene with labels.
+                canvas.DrawLine(sx - 10, sy, sx + 10, sy, outlinePaint);
+                canvas.DrawLine(sx, sy - 10, sx, sy + 10, outlinePaint);
+            }
         }
     }
 

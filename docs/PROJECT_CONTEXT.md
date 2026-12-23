@@ -9110,3 +9110,11 @@ Physical OVERVIEW export/DTM isolation and timeout-isolated OpenCV UMat/OpenCL s
 - Staged originals are still replaced only after successful CPU output; failed images retain their original staged files. Original source photographs remain untouched.
 - A real AMD OpenCL implementation is deferred until a supported native/API bridge can enumerate the AMD device, enable OpenCL, synchronize a real operation and prove the selected backend. Do not infer GPU execution from UMat alone.
 - This commit requires a fresh Windows control build and regression run. No release is considered available until the exact-SHA CI gate and feature prerelease asset are verified.
+
+## 23.12.2026 — Требования к 3D-пикетам и pooled recovery
+
+- DXF-пикеты из явно выбранных слоёв являются валидными визуальными Ground/Check опорами даже при отсутствии HRMS/VRMS. Метрики остаются unknown, а не 0; инженерный DTM по-прежнему требует явного подтверждения E/N/H, CRS и вертикального датума.
+- Запрошены click-to-read E/N/H, копирование/постановка пикета, 3D snapping-векторизация и экспорт DXF.
+- Dense artifacts, не прошедшие WORKING gate (меньше 6 зарегистрированных контрольных камер или RMS H >0,10 м), должны физически попадать в POOLED/OVERVIEW и сводный фон. Для выбранных NEEDS_REVIEW нужен отдельный принудительный rerun COLMAP/OpenMVS с Spatial + Sequence matching и pose priors из posFile_NE.txt.
+- Replan должен быть только явной пользовательской операцией; целевая новая сетка не создаёт самостоятельные BRIDGE-блоки менее 80 кадров.
+- Не изменять существующие HCE600_Stitch_Current, HCE600_Stitch_Pooled и queue-state.json в ходе разработки/проверок.

@@ -216,3 +216,15 @@ For each block it reports `database.db`, COLMAP sparse model / text poses, undis
 - Staged originals are still replaced only after successful CPU output; failed images retain their original staged files. Original source photographs remain untouched.
 - A real AMD OpenCL implementation is deferred until a supported native/API bridge can enumerate the AMD device, enable OpenCL, synchronize a real operation and prove the selected backend. Do not infer GPU execution from UMat alone.
 - This commit requires a fresh Windows control build and regression run. No release is considered available until the exact-SHA CI gate and feature prerelease asset are verified.
+
+## 23.12.2026 — DXF visual anchors, 3D digitizing and pooled recovery requirements
+
+DXF POINT/INSERT/TEXT-derived survey points on user-selected layers are valid visual anchors without HRMS/VRMS. Missing metrics must remain unknown and must not be synthesized as zero. The viewer may draw these DXF anchors immediately, while engineering DTM continues to require explicit E/N/H, CRS and vertical-datum compatibility confirmation.
+
+Requested viewer tools: nearest-cloud-vertex E/N/H readout on click, copy/place-point action, 3D polyline and point digitizing snapped to cloud vertices, and DXF export. Keep the viewport uncluttered; use the status strip rather than persistent labels.
+
+Pooled recovery requirements:
+- Every existing dense cloud that fails WORKING eligibility (<6 registered controls or RMS H >0.10 m) must be physically exported to POOLED/OVERVIEW and included in the combined background only when its coordinate frame is demonstrably compatible.
+- Selected NEEDS_REVIEW blocks need an explicit force-rebuild path for COLMAP + OpenMVS Level 1 using Spatial + Sequence matching and pose priors from posFile_NE.txt. Existing dense artifacts must not be silently overwritten; preserve them before a forced rebuild.
+- Add an explicit Replan pooled blocks action for regenerating a plan without standalone BRIDGE blocks below 80 frames. No automatic migration or replan is permitted.
+- Development and regression work must not modify HCE600_Stitch_Current, HCE600_Stitch_Pooled, or queue-state.json. Treat these as protected live data.
