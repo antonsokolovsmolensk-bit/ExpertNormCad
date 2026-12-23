@@ -9147,3 +9147,13 @@ Physical OVERVIEW export/DTM isolation and timeout-isolated OpenCV UMat/OpenCL s
 ### Статус
 
 Требования зафиксированы 23.12.2026 и не означают, что функции уже реализованы. Отдельная ранее выполненная правка DXF Ground/Check display не покрывает общий запуск сцены, компас, trackball, измерения, 3D-оцифровку или экспорт. Для каждого пункта необходимы реализация, регрессионные тесты и Windows UI verification.
+
+## 23.12.2026 — Pooled OVERVIEW recovery hardening (implementation stage 1)
+
+СДЕЛАНО В КОДЕ / ОЖИДАЕТ CI: pooled executor теперь физически сохраняет каждый найденный готовый dense PLY в 01_РЕЗУЛЬТАТЫ/POOLED/OVERVIEW, если строгий WORKING gate не пройден, в том числе в ветках reuse existing QA, georeference-only repair и NEEDS_REVIEW при отсутствующих repair prerequisites. Сохранение не зависит от того, является ли блок surface-producing или bridge/context-only. Исходный dense artifact не перезаписывается.
+
+После каждого сохранения пересобирается HCE600_OVERVIEW_BACKGROUND.ply только когда все имеющиеся sidecar metadata указывают на один и тот же coordinateStatus и ни один источник не имеет статус COLMAP_LOCAL_UNREGISTERED. Сводный файл получает отдельный sidecar, список источников и engineeringDtmEligible=false. Несовместимые/непривязанные облака не объединяются и не выдаются за МСК-25.
+
+Добавлены HCE600 regression fixtures для совместимого объединения и запрета объединения COLMAP-local облака. Реализация ещё требует нового зелёного Windows CI; реальная производственная приёмка на пользовательском объекте не заявляется.
+
+Следующие незавершённые этапы: явный принудительный rerun выбранных NEEDS_REVIEW блоков с Spatial + Sequence matching, pose priors из posFile_NE.txt и OpenMVS Level 1; явный Replan без standalone BRIDGE менее 80 кадров; единая 3D-сцена из рабочих вкладок, синхронизация камеры/слоёв, компас «Тадж-Махал», trackball, E/N/H pick, 3D-рулетка, оцифровка и DXF export. Старые очереди HCE600_Stitch_Current, HCE600_Stitch_Pooled и queue-state.json остаются строго защищёнными.
