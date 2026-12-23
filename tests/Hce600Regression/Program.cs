@@ -226,6 +226,22 @@ static void TestHce600PooledOverviewLayer(string root)
         "POOL/TEST/block_0007", "Synthetic weak block", "COLMAP_LOCAL_UNREGISTERED", 2, double.NaN, double.NaN);
     Require(File.Exists(saved) && File.Exists(Path.ChangeExtension(saved, ".json")),
         "Uncertain dense cloud must be physically saved with sidecar metadata in OVERVIEW.");
+    string compatibleRoot = Path.Combine(root, "pooled-compatible-overview");
+    string compatibleSource = Path.Combine(root, "overview-compatible-source.ply");
+    File.WriteAllText(compatibleSource, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n4 5 6\\n");
+    Hce600PooledOverviewLayer.Save(compatibleRoot, source, 1, "POOL/TEST/compatible_1",
+        "Weak but georeferenced block", "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", 6, 0.8, 0.12);
+    Hce600PooledOverviewLayer.Save(compatibleRoot, compatibleSource, 2, "POOL/TEST/compatible_2",
+        "Weak but georeferenced block", "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", 6, 0.7, 0.11);
+    string combinedOverview = Path.Combine(compatibleRoot, "OVERVIEW", "HCE600_OVERVIEW_BACKGROUND.ply");
+    Require(File.Exists(combinedOverview) && File.ReadAllText(combinedOverview).Contains("element vertex 2") &&
+            File.Exists(Path.ChangeExtension(combinedOverview, ".json")),
+        "Compatible georeferenced OVERVIEW blocks must produce a combined background PLY.");
+    string unregisteredRoot = Path.Combine(root, "pooled-unregistered-overview");
+    Hce600PooledOverviewLayer.Save(unregisteredRoot, source, 1, "POOL/TEST/local_1",
+        "Unregistered block", "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+    Require(!File.Exists(Path.Combine(unregisteredRoot, "OVERVIEW", "HCE600_OVERVIEW_BACKGROUND.ply")),
+        "COLMAP-local unregistered blocks must never be merged into a combined coordinate background.");
     using var metadataDocument = JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(saved, ".json")));
     JsonElement metadata = metadataDocument.RootElement;
     Require(metadata.GetProperty("layerName").GetString() == Hce600PooledOverviewLayer.LayerName &&
