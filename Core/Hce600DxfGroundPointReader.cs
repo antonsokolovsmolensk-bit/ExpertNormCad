@@ -9,9 +9,8 @@ namespace ExpertNormCAD.Core;
 
 /// <summary>
 /// Read-only reader for HCE600 survey points in ASCII DXF ENTITIES.
-/// POINT, CIRCLE centers, short LINE crosshair midpoints and INSERT markers are
-/// interpreted as world X=E, Y=N, Z=H. INSERT attributes supply identifiers;
-/// nearby TEXT/MTEXT can supply a missing PointId.
+/// POINT and INSERT insertion coordinates are interpreted as world X=E, Y=N, Z=H.
+/// INSERT attributes supply identifiers; nearby TEXT/MTEXT can supply a missing PointId.
 /// </summary>
 public static class Hce600DxfGroundPointReader
 {
@@ -56,17 +55,19 @@ public static class Hce600DxfGroundPointReader
         for (int i = 0; i < entities.Count; i++)
         {
             Entity entity = entities[i];
-            if (entity.Type is not ("POINT" or "CIRCLE" or "LINE" or "INSERT")) continue;
-            if (entity.Type == "POINT") pointCount++; else if (entity.Type == "INSERT") insertCount++;
+            if (entity.Type is not ("POINT" or "INSERT")) continue;
+            if (entity.Type == "POINT") pointCount++; else insertCount++;
             string layer = GetString(entity.Data, 8) ?? "0";
             if (!LayerAllowed(layer, includedLayers, excludedLayers))
             {
                 excludedCount++;
                 continue;
             }
-            if (!TryMarkerCenter(entity, out double easting, out double northing, out double height))
+            if (!TryCoordinate(entity.Data, 10, out double easting) ||
+                !TryCoordinate(entity.Data, 20, out double northing) ||
+                !TryCoordinate(entity.Data, 30, out double height))
             {
-                warnings.Add($"DXF entity #{entity.Index} ({entity.Type}) пропущена: отсутствует конечная координата или геометрия не является точечным маркером.");
+                warnings.Add($"DXF entity #{entity.Index} ({entity.Type}) пропущена: отсутствует конечная координата X/Y/Z.");
                 continue;
             }
 
@@ -75,12 +76,14 @@ public static class Hce600DxfGroundPointReader
             if (entity.Type == "INSERT" &&
                 blocks.TryGetValue(GetString(entity.Data, 2) ?? string.Empty, out var block))
             {
-                var blockPoint = block.Entities.FirstOrDefault(x => TryMarkerCenter(x, out _, out _, out _));
+                var blockPoint = block.Entities.FirstOrDefault(x => x.Type == "POINT");
                 if (blockPoint != null)
                 {
-                    if (!TryMarkerCenter(blockPoint, out double localX, out double localY, out double localZ))
+                    if (!TryCoordinate(blockPoint.Data, 10, out double localX) ||
+                        !TryCoordinate(blockPoint.Data, 20, out double localY) ||
+                        !TryCoordinate(blockPoint.Data, 30, out double localZ))
                     {
-                        warnings.Add($"DXF INSERT entity #{entity.Index}: маркер внутри блока не содержит конечных координат.");
+                        warnings.Add($"DXF INSERT entity #{entity.Index}: POINT внутри блока не содержит конечных X/Y/Z.");
                         continue;
                     }
                     double sx = OptionalNumber(entity.Data, 41, 1);
@@ -148,35 +151,6 @@ public static class Hce600DxfGroundPointReader
         }
 
         return new ReadResult(output, warnings, encodingName, pointCount, insertCount, excludedCount);
-    }
-
-    private static bool TryMarkerCenter(Entity entity, out double x, out double y, out double z)
-    {
-        x = y = z = 0;
-        if (entity.Type is "POINT" or "CIRCLE" or "INSERT")
-        {
-            if (!TryCoordinate(entity.Data, 10, out x) || !TryCoordinate(entity.Data, 20, out y))
-                return false;
-            z = OptionalNumber(entity.Data, 30, 0);
-            return entity.Type == "CIRCLE" || TryCoordinate(entity.Data, 30, out z);
-        }
-        if (entity.Type == "LINE")
-        {
-            if (!TryCoordinate(entity.Data, 10, out double x1) ||
-                !TryCoordinate(entity.Data, 20, out double y1) ||
-                !TryCoordinate(entity.Data, 11, out double x2) ||
-                !TryCoordinate(entity.Data, 21, out double y2))
-                return false;
-            double z1 = OptionalNumber(entity.Data, 30, 0);
-            double z2 = OptionalNumber(entity.Data, 31, z1);
-            double length = Math.Sqrt(Math.Pow(x2 - x1, 2) + Math.Pow(y2 - y1, 2));
-            if (!double.IsFinite(length) || length <= 1e-6 || length > 2.0) return false;
-            x = (x1 + x2) * 0.5;
-            y = (y1 + y2) * 0.5;
-            z = (z1 + z2) * 0.5;
-            return double.IsFinite(z);
-        }
-        return false;
     }
 
     private static string Decode(byte[] bytes, out string encodingName)

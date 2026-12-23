@@ -395,6 +395,11 @@ public partial class PlyPointCloudViewerWindow : Window
             });
         }
         var discovered = Hce600GroundPointDiscovery.ScanFile(path);
+        // When the dedicated DXF reader resolves labeled POINT/INSERT/CIRCLE/LINE
+        // anchors, use its block-base-point-aware world coordinates as authoritative.
+        // UniversalFileImporter remains the general CAD import path and fallback.
+        if (discovered.GroundPoints.Count + discovered.CheckPoints.Count > 0)
+            points.Clear();
         foreach (var item in discovered.GroundPoints.Select(p => (Point: p, IsCheck: false))
                      .Concat(discovered.CheckPoints.Select(p => (Point: p, IsCheck: true))))
         {
