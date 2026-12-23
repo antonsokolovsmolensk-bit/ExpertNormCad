@@ -1032,3 +1032,6 @@ SHA-256 ZIP:
 
 - After the isolated pipeline completes, its result is routed automatically: WORKING only when the georeferenced-block manifest passes and the stricter engineering gate (at least six inliers, horizontal RMS ≤1.0 m, vertical RMS ≤0.10 m) passes; otherwise a georeferenced-but-weak result or an unregistered dense cloud is preserved in OVERVIEW with DTM eligibility false.
 - Added a regression assertion that the artifact archive can be written and verified in a sibling backup root without creating a backup folder inside the protected legacy output root.
+
+
+- Finalized viewer lifecycle synchronization: the main-window event subscription is removed only after the window actually closes (not when a close request is canceled), and the main-view orientation is applied after the shared viewer has been created or activated.

@@ -4,8 +4,8 @@ public partial class MainWindow
 {
     private void BtnOpenShared3DCloud_Click(object sender, System.Windows.RoutedEventArgs e)
     {
-        PlyPointCloudViewerWindow.SyncSharedOrientation(_yaw3D, _pitch3D);
         PlyPointCloudViewerWindow.OpenShared(this, "Аудит / цифровая карта");
+        PlyPointCloudViewerWindow.SyncSharedOrientation(_yaw3D, _pitch3D);
     }
 
     private void BtnReplanPooledBlocks_Click(object sender, System.Windows.RoutedEventArgs e)

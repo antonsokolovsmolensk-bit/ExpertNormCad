@@ -208,6 +208,7 @@ namespace ExpertNormCAD
         {
             InitializeComponent();
             PlyPointCloudViewerWindow.SharedOrientationChanged += OnShared3DOrientationChanged;
+            Closed += (_, _) => PlyPointCloudViewerWindow.SharedOrientationChanged -= OnShared3DOrientationChanged;
             Closing += OnMainWindowClosing;
             SetMainWindowTitle();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
@@ -243,7 +244,6 @@ namespace ExpertNormCAD
 
         private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
-            PlyPointCloudViewerWindow.SharedOrientationChanged -= OnShared3DOrientationChanged;
             if (!GroundColmapProcessSupervisor.IsBusy) return;
 
             int jobs = GroundColmapProcessSupervisor.ActiveOperationCount;
