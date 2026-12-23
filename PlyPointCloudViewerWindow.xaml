@@ -11,7 +11,7 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+        <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8" MaxHeight="112">
             <Button Content="Открыть облако…" Click="OpenPly_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Открыть файл облака точек."/>
             <Button Content="Вписать всё" Click="FitView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Подобрать масштаб, чтобы всё облако целиком помещалось в окне."/>
             <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Переключить камеру на вид сверху."/>
@@ -41,9 +41,9 @@
                       VerticalAlignment="Center" Margin="8,0,4,0" ToolTip="Подтвердить, что координаты съёмочных точек заданы в той же системе, что и облако."/>
             <TextBlock x:Name="TxtPointLegend" Text="Высотная ошибка: зелёный ≈ 0 см → красный ≥ 10 см; круг — наземные, квадрат — контрольные."
                        Foreground="#CBD5E1" VerticalAlignment="Center" Margin="8,0,0,0"/>
-            <TextBlock x:Name="TxtViewerStatus" DockPanel.Dock="Right" Text="Откройте файл облака точек" Foreground="#93C5FD"
+            <TextBlock x:Name="TxtViewerStatus" Text="Откройте файл облака точек" Foreground="#93C5FD"
                        VerticalAlignment="Center" Margin="12,0,0,0"/>
-        </DockPanel>
+        </WrapPanel>
         <Border Grid.Row="1" BorderBrush="#334155" BorderThickness="1" Background="#050A12" CornerRadius="5">
             <skia:SKElement x:Name="CloudCanvas" PaintSurface="CloudCanvas_PaintSurface"
                             MouseDown="CloudCanvas_MouseDown" MouseMove="CloudCanvas_MouseMove"

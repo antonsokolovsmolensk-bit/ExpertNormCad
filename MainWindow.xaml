@@ -200,6 +200,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
@@ -241,7 +242,7 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnQuickLoadProject" Content="📂" Padding="5,3" Background="#252B36" Foreground="White" ToolTip="Открыть проект" Click="BtnQuickLoadProject_Click"/>
                 </StackPanel>
 
-                <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="1100">
                     <Button x:Name="BtnOpenObjectsRegistry" Content="🏢 Объекты" Background="#2563EB" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Реестр объектов и сервер" Click="BtnOpenObjectsRegistry_Click"/>
                     <Button x:Name="BtnOpenFolder" Content="+ Папка" Background="#252B36" Foreground="White" Padding="7,4" Margin="0,2,4,2" Click="BtnLoadFolder_Click"/>
                                         <Button x:Name="BtnImportPrinCe" Content="🛰 i30VR / LandStar" Background="#075985" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2" ToolTip="Найти подключённый i30VR или контроллер LandStar и безопасно скопировать GNSS/съёмочные данные в текущий проект" Click="BtnImportPrinCe_Click"/>
@@ -265,8 +266,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnExportWord" Content="📄 Отчёт" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сформировать сводный отчёт в Word и Excel; открыть окно исправлений" Click="BtnExportDocx_Click"/>
                     <Button x:Name="BtnProjectBlocks" Content="🗂 Блоки" Background="#334155" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разделить загруженные схемы на 7 логических блоков" Click="BtnProjectBlocks_Click"/>
                     <Button x:Name="BtnLicenseMenu" Content="🔐 Лицензия ▾" Background="#334155" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2" Visibility="Collapsed" ToolTip="Управление лицензией находится в Настройки → Лицензия" Click="BtnLicenseMenu_Click"/>
-                    <Button x:Name="BtnAppSettings" Content="⚙️" Background="#252B36" Foreground="White" Padding="6,4" Margin="0,2,0,2" ToolTip="Настройки" Click="BtnAppSettings_Click"/>
                 </WrapPanel>
+                <Button Grid.Column="3" x:Name="BtnAppSettings" Content="⚙️" Background="#252B36" Foreground="White"
+                        Padding="7,5" Margin="6,2,0,2" VerticalAlignment="Center" HorizontalAlignment="Right"
+                        ToolTip="Настройки" Click="BtnAppSettings_Click"/>
 
             </Grid>
         </Border>

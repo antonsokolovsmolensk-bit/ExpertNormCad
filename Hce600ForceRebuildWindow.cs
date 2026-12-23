@@ -70,26 +70,29 @@ public sealed class Hce600ForceRebuildWindow : Window
         _inspection = null; _queue = null; _reviewBlocks.Clear(); _blocks.Items.Clear(); _force.IsEnabled = false;
     }
 
+    private void InvokeOnUi(Action action)
+    {
+        if (Dispatcher.CheckAccess()) action();
+        else Dispatcher.Invoke(action);
+    }
+
     private async Task InspectAsync()
     {
         ResetInspection();
-        // WPF TextBox is read only on its owning UI thread; pass a plain string to worker tasks.
-        string selectedRoot = _root.Text.Trim();
+        // Read WPF state only on the owning dispatcher; workers receive plain immutable paths.
+        string selectedRoot = Dispatcher.Invoke(() => _root.Text.Trim());
         if (string.IsNullOrWhiteSpace(selectedRoot) || !Directory.Exists(selectedRoot))
         {
-            MessageBox.Show(this, "Выберите существующую папку с результатами фотограмметрии.",
-                "Проверка проблемных блоков", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Dispatcher.Invoke(() => MessageBox.Show(this, "Выберите существующую папку с результатами фотограмметрии.",
+                "Проверка проблемных блоков", MessageBoxButton.OK, MessageBoxImage.Warning));
             return;
         }
-        _inspect.IsEnabled = false;
-        _force.IsEnabled = false;
+        Dispatcher.Invoke(() => { _inspect.IsEnabled = false; _force.IsEnabled = false; });
         try
         {
-            _outputRoot = await Task.Run(() => Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(selectedRoot));
-            string graphRoot = Path.Combine(_outputRoot, "_IMAGE_TASK_GRAPH");
-            string outputRoot = _outputRoot;
-            var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot,
-                message => SetStatusOnUi(message)));
+            string outputRoot = await Task.Run(() => Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(selectedRoot));
+            string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
+            var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot, SetStatusOnUi));
             var scan = await Task.Run(() =>
             {
                 var queue = Hce600ResumeArtifactRecovery.CreateFreshBlockQueue(inspection, 475, 119);
@@ -105,84 +108,107 @@ public sealed class Hce600ForceRebuildWindow : Window
                 }
                 return (Queue: queue, Blocks: blocks, Labels: labels);
             });
-            _inspection = inspection;
-            _queue = scan.Queue;
-            _reviewBlocks.Clear();
-            foreach (var pair in scan.Blocks) _reviewBlocks.Add(pair.Key, pair.Value);
-            _blocks.Items.Clear();
-            foreach (string label in scan.Labels) _blocks.Items.Add(label);
-            _status.Text = $"Проверка завершена. Найдено проблемных блоков: {_reviewBlocks.Count}. Прежние очереди и результаты не изменялись.";
-            if (_reviewBlocks.Count == 0) _status.Text += " Проблемные блоки, допущенные к пересчёту, не найдены.";
+            _outputRoot = outputRoot;
+            Dispatcher.Invoke(() =>
+            {
+                _inspection = inspection;
+                _queue = scan.Queue;
+                _reviewBlocks.Clear();
+                foreach (var pair in scan.Blocks) _reviewBlocks.Add(pair.Key, pair.Value);
+                _blocks.Items.Clear();
+                foreach (string label in scan.Labels) _blocks.Items.Add(label);
+                _status.Text = $"Проверка завершена. Найдено проблемных блоков: {_reviewBlocks.Count}. Прежние очереди и результаты не изменялись.";
+                if (_reviewBlocks.Count == 0) _status.Text += " Проблемные блоки, допущенные к пересчёту, не найдены.";
+            });
         }
         catch (Exception ex)
         {
-            _status.Text = "Проверка остановлена без изменений: " + ex.Message;
-            MessageBox.Show(this, ex.Message, "Проверка фотограмметрии", MessageBoxButton.OK, MessageBoxImage.Error);
+            Dispatcher.Invoke(() =>
+            {
+                _status.Text = "Проверка остановлена без изменений: " + ex.Message;
+                MessageBox.Show(this, ex.Message, "Проверка фотограмметрии", MessageBoxButton.OK, MessageBoxImage.Error);
+            });
         }
         finally
         {
-            _inspect.IsEnabled = true;
-            _force.IsEnabled = _blocks.Items.Count > 0;
+            Dispatcher.Invoke(() =>
+            {
+                _inspect.IsEnabled = true;
+                _force.IsEnabled = _blocks.Items.Count > 0;
+            });
         }
     }
 
-    private void SetStatusOnUi(string message)
-    {
-        if (Dispatcher.CheckAccess()) _status.Text = message;
-        else Dispatcher.Invoke(() => _status.Text = message);
-    }
-
+    private void SetStatusOnUi(string message) => InvokeOnUi(() => _status.Text = message);
 
     private async Task ForceAsync()
     {
-        if (_inspection == null || _queue == null || _blocks.SelectedItems.Count == 0) return;
-        string[] keys = _blocks.SelectedItems.Cast<string>()
-            .Select(text => text.Split(new[] { "  |  " }, StringSplitOptions.None)[0])
-            .Where(_reviewBlocks.ContainsKey).Distinct(StringComparer.Ordinal).ToArray();
-        if (keys.Length == 0) return;
-        if (MessageBox.Show(this,
+        var selection = Dispatcher.Invoke(() =>
+        {
+            if (_inspection == null || _queue == null || _blocks.SelectedItems.Count == 0)
+                return (Inspection: (Hce600ResumeArtifactRecovery.InspectionResult?)null,
+                    Queue: (Hce600QueueState?)null, Keys: Array.Empty<string>(), Output: string.Empty);
+            string[] keys = _blocks.SelectedItems.Cast<string>()
+                .Select(text => text.Split(new[] { "  |  " }, StringSplitOptions.None)[0])
+                .Where(_reviewBlocks.ContainsKey).Distinct(StringComparer.Ordinal).ToArray();
+            return (Inspection: _inspection, Queue: _queue, Keys: keys, Output: _outputRoot);
+        });
+        if (selection.Inspection == null || selection.Queue == null || selection.Keys.Length == 0) return;
+        if (Dispatcher.Invoke(() => MessageBox.Show(this,
             "Сначала прежние облака выбранных блоков будут сохранены в резервные копии и проверены. Затем начнётся новый пересчёт. Прежние результаты и очереди не удаляются. Продолжить?",
-            "Подтверждение пересчёта", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            "Подтверждение пересчёта", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes) return;
 
-        _force.IsEnabled = false;
-        _inspect.IsEnabled = false;
+        Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; });
         var outcomes = new List<string>();
         try
         {
-            foreach (string key in keys)
+            foreach (string key in selection.Keys)
             {
-                foreach (var item in _queue.Blocks) item.Selected = false;
-                _reviewBlocks[key].Selected = true;
-                SetStatusOnUi("Пересчитывается блок " + key + "…");
+                Hce600QueueBlockState block = Dispatcher.Invoke(() =>
+                {
+                    foreach (var item in selection.Queue.Blocks) item.Selected = false;
+                    _reviewBlocks[key].Selected = true;
+                    _status.Text = "Пересчитывается блок " + key + "…";
+                    return _reviewBlocks[key];
+                });
                 var progress = new Progress<string>(message => SetStatusOnUi(key + " — " + message));
                 try
                 {
                     var result = await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
-                        _inspection, _queue, key, _outputRoot, Math.Clamp(Environment.ProcessorCount, 1, 8),
-                        CancellationToken.None, progress);
+                        selection.Inspection, selection.Queue, key, selection.Output,
+                        Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken.None, progress);
                     outcomes.Add(key + ": " + (result.RoutedLayer == "WORKING" ? "прошёл проверку" :
                         result.RoutedLayer == "OVERVIEW" ? "сохранён для просмотра" : "требует дополнительной проверки"));
-                    string? item = _blocks.Items.Cast<string>().FirstOrDefault(value =>
-                        value.StartsWith(key + "  |  ", StringComparison.Ordinal));
-                    if (item != null) _blocks.Items.Remove(item);
-                    _reviewBlocks.Remove(key);
+                    Dispatcher.Invoke(() =>
+                    {
+                        string? item = _blocks.Items.Cast<string>().FirstOrDefault(value =>
+                            value.StartsWith(key + "  |  ", StringComparison.Ordinal));
+                        if (item != null) _blocks.Items.Remove(item);
+                        _reviewBlocks.Remove(key);
+                    });
                 }
                 catch (Exception ex)
                 {
                     outcomes.Add(key + ": не удалось пересчитать; " + ex.Message);
                 }
             }
-            _status.Text = "Пересчёт завершён.\n" + string.Join("\n", outcomes) +
+            string summary = "Пересчёт завершён.\n" + string.Join("\n", outcomes) +
                 "\nПрежние результаты и очереди сохранены.";
-            MessageBox.Show(this, _status.Text, "Результаты пересчёта", MessageBoxButton.OK,
-                outcomes.Any(value => value.Contains("не удалось пересчитать", StringComparison.Ordinal))
-                    ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            Dispatcher.Invoke(() =>
+            {
+                _status.Text = summary;
+                MessageBox.Show(this, summary, "Результаты пересчёта", MessageBoxButton.OK,
+                    outcomes.Any(value => value.Contains("не удалось пересчитать", StringComparison.Ordinal))
+                        ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            });
         }
         finally
         {
-            _inspect.IsEnabled = true;
-            _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+            Dispatcher.Invoke(() =>
+            {
+                _inspect.IsEnabled = true;
+                _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+            });
         }
     }
-
 }
