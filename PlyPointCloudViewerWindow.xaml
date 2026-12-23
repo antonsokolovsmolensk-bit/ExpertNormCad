@@ -16,29 +16,29 @@
             <Button Content="Вписать всё" Click="FitView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Подобрать масштаб, чтобы всё облако целиком помещалось в окне."/>
             <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Переключить камеру на вид сверху."/>
             <Button Content="Изометрия" Click="IsoView_Click" Padding="12,6" ToolTip="Переключить камеру на изометрический 3D-вид."/>
-            <Button Content="Загрузить съёмочные точки…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0" ToolTip="Импортировать наземные и контрольные точки из DXF, CSV, TXT или TSV; DXF поддерживает POINT/INSERT и координаты E/N/H."/>
-            <Button Content="Загрузить обзорные облака…" Click="LoadOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Загрузить один или несколько сохранённых PLY обзорных блоков. Локальные системы разных блоков не считаются совместимыми автоматически."/>
-            <Button Content="Экспорт обзора в DXF…" Click="ExportOverviewDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Экспортировать загруженный обзорный PLY в отдельный DXF-слой ОБЗОРНЫЙ_ФОН_НЕ_ДЛЯ_РАСЧЁТА; не использовать для DTM."/>
-            <Button Content="Экспорт обзора в MIF/MID…" Click="ExportOverviewMapInfo_Click" Padding="10,6" Margin="4,0" ToolTip="Экспортировать загруженный обзорный PLY в отдельные MIF/MID-файлы с признаком DTM_ELIGIBLE=NO."/>
-            <Button Content="Уточнить привязку по чертежу…" Click="ManualRebindOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Вручную сопоставить зарегистрированные кадры COLMAP с опорными пикетами DXF. Результат перейдёт в отдельный WORKING слой, но не попадёт в инженерный DTM автоматически."/>
-            <Button Content="Координаты по щелчку" Click="PointPickMode_Click" Padding="10,6" Margin="4,0" ToolTip="Выбрать ближайшую вершину облака и показать её координаты E/N/H."/>
-            <Button Content="Измерить расстояние" Click="RulerMode_Click" Padding="10,6" Margin="4,0" ToolTip="Выбрать две вершины облака; показать 3D-длину, горизонтальное dS, ΔH и уклон ‰."/>
-            <Button Content="Нарисовать линию" Click="PolylineMode_Click" Padding="10,6" Margin="4,0" ToolTip="Включить/завершить оцифровку 3D-полилинии со snapping к вершинам облака."/>
-            <Button Content="Добавить точку" Click="PicketMode_Click" Padding="10,6" Margin="4,0" ToolTip="Добавить ближайшую вершину облака как отдельный 3D-пикет."/>
-            <Button Content="Сохранить чертёж DXF" Click="ExportDigitizedDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Выгрузить 3D-полилинию и отдельные POINT-пикеты в DXF с координатами E/N/H."/>
+            <Button Content="Загрузить съёмочные точки…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0" ToolTip="Импортировать наземные и контрольные точки из DXF, CSV, TXT или TSV; DXF поддерживает отдельные точки и блоки с координатами E/N/H."/>
+            <Button Content="Загрузить обзорные облака…" Click="LoadOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Загрузить один или несколько сохранённых PLY обзорных блоков. Совместимость координат разных блоков не предполагается автоматически."/>
+            <Button Content="Экспорт обзора в DXF…" Click="ExportOverviewDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Сохранить обзорное облако в отдельный слой чертежа; он не участвует в построении модели рельефа."/>
+            <Button Content="Экспорт обзора в MIF/MID…" Click="ExportOverviewMapInfo_Click" Padding="10,6" Margin="4,0" ToolTip="Сохранить обзорное облако в отдельные файлы карты; оно не участвует в построении модели рельефа."/>
+            <Button Content="Уточнить привязку по чертежу…" Click="ManualRebindOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Сопоставить снимки с опорными точками чертежа. Результат сохранится отдельно и не попадёт в инженерную модель рельефа без проверки."/>
+            <Button Content="Координаты по щелчку" Click="PointPickMode_Click" Padding="10,6" Margin="4,0" ToolTip="Щёлкните по облаку, чтобы увидеть координаты восток, север и высота."/>
+            <Button Content="Измерить расстояние" Click="RulerMode_Click" Padding="10,6" Margin="4,0" ToolTip="Выберите две точки: будут показаны пространственное и горизонтальное расстояния, разность высот и уклон в промилле."/>
+            <Button Content="Нарисовать линию" Click="PolylineMode_Click" Padding="10,6" Margin="4,0" ToolTip="Нарисовать пространственную линию с привязкой к ближайшим вершинам облака."/>
+            <Button Content="Добавить точку" Click="PicketMode_Click" Padding="10,6" Margin="4,0" ToolTip="Добавить ближайшую вершину облака как отдельную съёмочную точку."/>
+            <Button Content="Сохранить чертёж DXF" Click="ExportDigitizedDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Сохранить пространственные линии и отдельные точки в чертёж с координатами E/N/H."/>
             <CheckBox x:Name="ChkShowOverviewLayer" Content="Показать обзорный слой" IsChecked="False" Checked="OverviewLayerChanged" Unchecked="OverviewLayerChanged"
-                      VerticalAlignment="Center" Margin="6,0" ToolTip="Показать обзорные облака приглушённым фоном. Включайте только если координатная система выбранных PLY совместима с основным облаком."/>
-            <Button Content="Очистить облако и построить рельеф…" Click="OpenDtmWorkflow_Click" Padding="12,6" Margin="4,0,6,0" ToolTip="Открыть параметры фильтрации облака, построения очищенного DTM и проверки VRMS."/>
+                      VerticalAlignment="Center" Margin="6,0" ToolTip="Показать обзорные облака приглушённым фоном. Включайте слой только при подтверждённой совместимости координат с основным облаком."/>
+            <Button Content="Очистить облако и построить рельеф…" Click="OpenDtmWorkflow_Click" Padding="12,6" Margin="4,0,6,0" ToolTip="Открыть настройки очистки облака, построения модели рельефа и проверки высотной точности."/>
             <ComboBox x:Name="CmbPointAccuracy" Width="92" SelectedIndex="1" SelectionChanged="PointAccuracy_SelectionChanged"
                       VerticalAlignment="Center" Margin="0,0,6,0">
                 <ComboBoxItem Content="Плановая"/><ComboBoxItem Content="Высотная"/>
             </ComboBox>
             <CheckBox x:Name="ChkShowGroundPoints" Content="Наземные" IsChecked="True" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
-                      VerticalAlignment="Center" Margin="4,0" ToolTip="Показать или скрыть слой наземных Ground-пикетов."/>
+                      VerticalAlignment="Center" Margin="4,0" ToolTip="Показать или скрыть наземные съёмочные точки."/>
             <CheckBox x:Name="ChkShowCheckPoints" Content="Контрольные" IsChecked="True" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
-                      VerticalAlignment="Center" Margin="4,0" ToolTip="Показать или скрыть независимые контрольные Check-пикеты."/>
+                      VerticalAlignment="Center" Margin="4,0" ToolTip="Показать или скрыть независимые контрольные точки."/>
             <CheckBox x:Name="ChkConfirmPointCoordinates" Content="Координаты совпадают" Checked="PointLayerChanged" Unchecked="PointLayerChanged"
-                      VerticalAlignment="Center" Margin="8,0,4,0" ToolTip="Подтвердить совпадение координат пикетов с системой координат облака PLY."/>
+                      VerticalAlignment="Center" Margin="8,0,4,0" ToolTip="Подтвердить, что координаты съёмочных точек заданы в той же системе, что и облако."/>
             <TextBlock x:Name="TxtPointLegend" Text="Высотная ошибка: зелёный ≈ 0 см → красный ≥ 10 см; круг — наземные, квадрат — контрольные."
                        Foreground="#CBD5E1" VerticalAlignment="Center" Margin="8,0,0,0"/>
             <TextBlock x:Name="TxtViewerStatus" DockPanel.Dock="Right" Text="Откройте файл облака точек" Foreground="#93C5FD"

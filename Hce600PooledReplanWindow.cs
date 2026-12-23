@@ -14,7 +14,7 @@ public sealed class Hce600PooledReplanWindow : Window
 {
     private readonly TextBox _source = new() { MinWidth = 540, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
     private readonly TextBox _output = new() { MinWidth = 540, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
-    private readonly TextBlock _status = new() { Text = "Выберите исходную папку HCE600 и каталог результатов.",
+    private readonly TextBlock _status = new() { Text = "Выберите папку исходных снимков и папку для новой сетки блоков.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
     private readonly Button _run = new() { Content = "Пересобрать сетку блоков", Padding = new Thickness(12, 7, 12, 7),
         Background = new SolidColorBrush(Color.FromRgb(124, 45, 18)), Foreground = Brushes.White };
@@ -35,6 +35,7 @@ public sealed class Hce600PooledReplanWindow : Window
         root.Children.Add(new TextBlock { Text = "Заново разбить объект на крупные блоки по новым правилам. Прежние очереди и результаты не удаляются.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 4, 0, 6) });
         root.Children.Add(_status);
         _run.Click += async (_, _) => await RunReplanAsync();
+        _run.ToolTip = "Заново разбить объект на крупные блоки по новым правилам. Прежние очереди и результаты не удаляются.";
         root.Children.Add(_run);
         Content = root;
     }

@@ -222,7 +222,7 @@ public partial class PlyPointCloudViewerWindow : Window
             _overviewClouds.AddRange(loaded);
             ChkShowOverviewLayer.IsChecked = true;
             TxtViewerStatus.Text = $"Обзорный слой: {_overviewClouds.Count} блок(ов)";
-            TxtCloudInfo.Text = "OVERVIEW отображается приглушённым фоном только после явного подтверждения совместимости координат с основным облаком. Локальные системы COLMAP разных блоков нельзя совмещать как геодезически согласованные.";
+            TxtCloudInfo.Text = "Обзорный слой отображается приглушённым фоном только после подтверждения совместимости координат с основным облаком. Облака из разных локальных систем координат нельзя считать согласованными.";
             CloudCanvas.InvalidateVisual();
         }
         catch (Exception ex)
@@ -265,12 +265,12 @@ public partial class PlyPointCloudViewerWindow : Window
             if (mapInfo)
             {
                 var result = Hce600PooledOverviewExporter.ExportMapInfo(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
-                MessageBox.Show(this, $"Обзорный слой сохранён:\n{result.MifPath}\n{result.MidPath}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерный DTM не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, $"Обзорный слой сохранён:\n{result.MifPath}\n{result.MidPath}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерную модель рельефа не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             else
             {
                 string result = Hce600PooledOverviewExporter.ExportDxf(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
-                MessageBox.Show(this, $"DXF OVERVIEW сохранён:\n{result}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерный DTM не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, $"Обзорный слой сохранён в чертёж:\n{result}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерную модель рельефа не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
         catch (Exception ex)
@@ -392,17 +392,17 @@ public partial class PlyPointCloudViewerWindow : Window
     {
         if (_cloud == null)
         {
-            MessageBox.Show(this, "Сначала откройте геопривязанное облако PLY.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "Сначала откройте облако точек с подтверждёнными координатами.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         if (_groundPoints.Count < 3)
         {
-            MessageBox.Show(this, "Сначала загрузите таблицу с минимум тремя Ground-пикетами, прошедшими строгий фильтр точности.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Сначала загрузите не менее трёх наземных точек, прошедших проверку точности.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         if (ChkConfirmPointCoordinates.IsChecked != true)
         {
-            MessageBox.Show(this, "Перед построением DTM подтвердите совместимость E/N/H, CRS и вертикального датума пикетов и PLY.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Перед построением модели рельефа подтвердите совпадение координатной системы и высотной основы точек и облака.", "Модель рельефа HCE600", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         var window = new Hce600DtmWorkflowWindow(_cloud.FilePath, _groundPoints, _checkPoints) { Owner = this };
@@ -709,7 +709,7 @@ public partial class PlyPointCloudViewerWindow : Window
     private void PointPickMode_Click(object sender, RoutedEventArgs e)
     {
         _pointPickMode = true; _rulerMode = _polylineMode = _picketMode = false;
-        TxtViewerStatus.Text = "Кликните по облаку для выбора E/N/H.";
+        TxtViewerStatus.Text = "Щёлкните по облаку, чтобы увидеть координаты.";
     }
 
     private void RulerMode_Click(object sender, RoutedEventArgs e)
@@ -731,7 +731,7 @@ public partial class PlyPointCloudViewerWindow : Window
     private void PicketMode_Click(object sender, RoutedEventArgs e)
     {
         _picketMode = true; _pointPickMode = _rulerMode = _polylineMode = false;
-        TxtViewerStatus.Text = "Кликните по вершине облака для добавления пикета.";
+        TxtViewerStatus.Text = "Щёлкните по вершине облака, чтобы добавить съёмочную точку.";
     }
 
     private void ExportDigitizedDxf_Click(object sender, RoutedEventArgs e)
@@ -801,12 +801,12 @@ public partial class PlyPointCloudViewerWindow : Window
                 TxtCloudInfo.Text = $"3D={m.Distance3D:F3} м; dS={m.HorizontalDistance:F3} м; ΔH={m.DeltaH:F3} м; уклон={(m.SlopePerMille.HasValue ? m.SlopePerMille.Value.ToString("F1", CultureInfo.InvariantCulture) + "‰" : "не определён (dS=0)")}.";
                 _rulerMode = false; _rulerPoints.Clear();
             }
-            else TxtViewerStatus.Text = "Выберите вторую вершину для 3D-рулетки.";
+            else TxtViewerStatus.Text = "Выберите вторую точку для измерения расстояния.";
         }
         else if (_polylineMode)
         {
             _digitizedPolyline.Add(point);
-            TxtViewerStatus.Text = "В 3D-полилинии вершин: " + _digitizedPolyline.Count;
+            TxtViewerStatus.Text = "В линии точек: " + _digitizedPolyline.Count;
         }
         else if (_picketMode)
         {
@@ -825,7 +825,7 @@ public partial class PlyPointCloudViewerWindow : Window
             click.Y >= 26 && click.Y <= 90)
         {
             _yaw = 38; _pitch = 32; _zoom = 1; _panX = _panY = 0;
-            TxtViewerStatus.Text = "Общий вид восстановлен по нажатию на компас.";
+            TxtViewerStatus.Text = "Общий вид восстановлен нажатием на компас.";
             SharedOrientationChanged?.Invoke(_yaw, _pitch);
             CloudCanvas.InvalidateVisual(); e.Handled = true; return;
         }

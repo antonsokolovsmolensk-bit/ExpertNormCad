@@ -21,7 +21,7 @@ public sealed class Hce600ForceRebuildWindow : Window
     private readonly TextBox _root = new() { MinWidth = 520, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
     private readonly ListBox _blocks = new() { MinHeight = 180, MaxHeight = 320, SelectionMode = SelectionMode.Extended,
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
-    private readonly TextBlock _status = new() { Text = "Выберите папку HCE600_Stitch_Current и выполните проверку блоков.",
+    private readonly TextBlock _status = new() { Text = "Выберите папку с результатами фотограмметрии и проверьте проблемные блоки.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
     private readonly Button _inspect = new() { Content = "Проверить проблемные блоки", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button _force = new() { Content = "Сохранить в архив и пересчитать выбранные", Padding = new Thickness(12, 7, 12, 7),
@@ -131,4 +131,58 @@ public sealed class Hce600ForceRebuildWindow : Window
         if (Dispatcher.CheckAccess()) _status.Text = message;
         else Dispatcher.Invoke(() => _status.Text = message);
     }
+
+
+    private async Task ForceAsync()
+    {
+        if (_inspection == null || _queue == null || _blocks.SelectedItems.Count == 0) return;
+        string[] keys = _blocks.SelectedItems.Cast<string>()
+            .Select(text => text.Split(new[] { "  |  " }, StringSplitOptions.None)[0])
+            .Where(_reviewBlocks.ContainsKey).Distinct(StringComparer.Ordinal).ToArray();
+        if (keys.Length == 0) return;
+        if (MessageBox.Show(this,
+            "Сначала прежние облака выбранных блоков будут сохранены в резервные копии и проверены. Затем начнётся новый пересчёт. Прежние результаты и очереди не удаляются. Продолжить?",
+            "Подтверждение пересчёта", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+
+        _force.IsEnabled = false;
+        _inspect.IsEnabled = false;
+        var outcomes = new List<string>();
+        try
+        {
+            foreach (string key in keys)
+            {
+                foreach (var item in _queue.Blocks) item.Selected = false;
+                _reviewBlocks[key].Selected = true;
+                SetStatusOnUi("Пересчитывается блок " + key + "…");
+                var progress = new Progress<string>(message => SetStatusOnUi(key + " — " + message));
+                try
+                {
+                    var result = await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
+                        _inspection, _queue, key, _outputRoot, Math.Clamp(Environment.ProcessorCount, 1, 8),
+                        CancellationToken.None, progress);
+                    outcomes.Add(key + ": " + (result.RoutedLayer == "WORKING" ? "прошёл проверку" :
+                        result.RoutedLayer == "OVERVIEW" ? "сохранён для просмотра" : "требует дополнительной проверки"));
+                    string? item = _blocks.Items.Cast<string>().FirstOrDefault(value =>
+                        value.StartsWith(key + "  |  ", StringComparison.Ordinal));
+                    if (item != null) _blocks.Items.Remove(item);
+                    _reviewBlocks.Remove(key);
+                }
+                catch (Exception ex)
+                {
+                    outcomes.Add(key + ": не удалось пересчитать; " + ex.Message);
+                }
+            }
+            _status.Text = "Пересчёт завершён.\n" + string.Join("\n", outcomes) +
+                "\nПрежние результаты и очереди сохранены.";
+            MessageBox.Show(this, _status.Text, "Результаты пересчёта", MessageBoxButton.OK,
+                outcomes.Any(value => value.Contains("не удалось пересчитать", StringComparison.Ordinal))
+                    ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+        finally
+        {
+            _inspect.IsEnabled = true;
+            _force.IsEnabled = _blocks.SelectedItems.Count > 0;
+        }
+    }
+
 }
