@@ -867,3 +867,9 @@ SHA-256 ZIP:
 - ОЖИДАЕТ ПРОВЕРКИ: новый Windows CI и HCE600 regression на новом HEAD. Не заявлять собранным до зелёного CI.
 - ПЛАН: explicit force rebuild NEEDS_REVIEW (Spatial + Sequence, pose priors, OpenMVS Level 1), explicit Replan без standalone BRIDGE <80, затем единый 3D viewer и измерения/оцифровка.
 - Защищённые HCE600_Stitch_Current, HCE600_Stitch_Pooled и queue-state.json не открывались для записи, не мигрировались и не перепланировывались.
+
+### CI feedback / correction
+
+- Windows control build 51268870415 компилировал приложение, но завершился FAIL на HCE600 regression: тестовый ASCII PLY fixture был записан с двойным экранированием newline и передавался в overview exporter как некорректный PLY.
+- Исправлен fixture: валидный PLY с реальными строковыми разделителями; оба совместимых блока теперь используют один и тот же корректный источник. Исправление коммитом ebcff28d48ef386ec68b79599cfe5213c635f2bf.
+- Ожидается повторный Windows CI. OVERVIEW stage не объявлять прошедшим до зелёного тестового прогона.
