@@ -405,6 +405,11 @@ static void TestHce600PooledFrameNamespace(string root)
     Require(stagedControls.Records.Any(x => x.Easting == 100 && x.Northing == 200 && x.Elevation == 10) &&
         stagedControls.Records.Any(x => x.Easting == 800 && x.Northing == 900 && x.Elevation == 20),
         "Pooled sidecar must preserve task-specific E/N/H values exactly.");
+    var stagedPairs = Hce600SpatialSequenceMatcher.WriteMatchList(staging,
+        map.GetStagedImagePaths(staging), Path.Combine(root, "pooled-ns-pairs.txt"));
+    Require(stagedPairs.Success && stagedPairs.ImageCount == 2 && stagedPairs.PositionedImages == 2 &&
+        stagedPairs.TotalPairs == 1,
+        "Spatial + Sequence matching must receive all nested namespaced staged images and resolve their E/N/H sidecar rows.");
     string imagesTxt = Path.Combine(root, "pooled-ns-images.txt");
     var cameraRows = new List<string>();
     int cameraId = 1;
