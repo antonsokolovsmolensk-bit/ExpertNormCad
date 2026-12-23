@@ -6,16 +6,22 @@ using System.Text;
 
 namespace ExpertNormCAD.Core;
 
-/// <summary>Builds COLMAP custom image pairs from pass order and local E/N/H only.</summary>
+/// <summary>Builds bounded COLMAP custom image pairs from pass order and local E/N/H only.</summary>
 public static class Hce600SpatialSequenceMatcher
 {
     public const int SequenceWindow = 15;
     public const double SpatialRadiusMeters = 30.0;
     public const double MaximumHeightDifferenceMeters = 4.0;
+    public const int MaximumSpatialNeighborsPerFrame = 30;
 
     public sealed record Result(bool Success, int ImageCount, int PositionedImages,
-        int SequencePairs, int SpatialPairs, int TotalPairs, string Message);
-    private sealed record Position(double E, double N, double H);
+        int SequencePairs, int SpatialPairs, int TotalPairs, string Message)
+    {
+        public int MaxSpatialNeighborsPerFrameObserved { get; init; }
+    }
+
+    private sealed record Position(double E, double N, double H, double? Yaw);
+    private sealed record SpatialCandidate(int A, int B, double DistanceSquared, double YawDifference);
 
     public static Result WriteMatchList(string taskDirectory, IReadOnlyList<string> images, string matchListPath)
     {
@@ -47,7 +53,7 @@ public static class Hce600SpatialSequenceMatcher
                 return new(false, images.Count, i, 0, 0, 0,
                     "Нет однозначных конечных E/N/H для " + Path.GetFileName(full) +
                     "; стандартный COLMAP matching сохранён.");
-            positions[i] = new(row.Easting.Value, row.Northing.Value, row.Elevation.Value);
+            positions[i] = new(row.Easting.Value, row.Northing.Value, row.Elevation.Value, row.Yaw);
         }
 
         var pairs = new HashSet<long>();
@@ -57,27 +63,65 @@ public static class Hce600SpatialSequenceMatcher
                 if (pairs.Add(PairKey(i, j))) sequencePairs++;
 
         var grid = new Dictionary<(int E, int N), List<int>>();
+        var candidates = new List<SpatialCandidate>(Math.Min(images.Count * MaximumSpatialNeighborsPerFrame, 250_000));
+        var candidateKeys = new HashSet<long>();
         for (int i = 0; i < positions.Length; i++)
         {
             Position p = positions[i];
             int ce = (int)Math.Floor(p.E / SpatialRadiusMeters);
             int cn = (int)Math.Floor(p.N / SpatialRadiusMeters);
+            var nearest = new List<SpatialCandidate>();
             for (int de = -1; de <= 1; de++)
             for (int dn = -1; dn <= 1; dn++)
             {
-                if (!grid.TryGetValue((ce + de, cn + dn), out var candidates)) continue;
-                foreach (int j in candidates)
+                if (!grid.TryGetValue((ce + de, cn + dn), out var bucket)) continue;
+                foreach (int j in bucket)
                 {
                     Position q = positions[j];
                     double e = p.E - q.E, n = p.N - q.N;
-                    if (Math.Abs(p.H - q.H) <= MaximumHeightDifferenceMeters &&
-                        e * e + n * n <= SpatialRadiusMeters * SpatialRadiusMeters &&
-                        pairs.Add(PairKey(j, i))) spatialPairs++;
+                    double distanceSquared = e * e + n * n;
+                    if (Math.Abs(p.H - q.H) > MaximumHeightDifferenceMeters ||
+                        distanceSquared > SpatialRadiusMeters * SpatialRadiusMeters)
+                        continue;
+                    nearest.Add(new SpatialCandidate(j, i, distanceSquared, YawDifference(p.Yaw, q.Yaw)));
                 }
             }
-            if (!grid.TryGetValue((ce, cn), out var bucket)) grid[(ce, cn)] = bucket = new();
-            bucket.Add(i);
+
+            foreach (SpatialCandidate candidate in nearest
+                .OrderBy(x => x.DistanceSquared)
+                .ThenBy(x => x.YawDifference)
+                .ThenBy(x => x.A)
+                .Take(MaximumSpatialNeighborsPerFrame))
+            {
+                long key = PairKey(candidate.A, candidate.B);
+                if (candidateKeys.Add(key)) candidates.Add(candidate);
+            }
+
+            if (!grid.TryGetValue((ce, cn), out var cell)) grid[(ce, cn)] = cell = new();
+            cell.Add(i);
         }
+
+        candidates.Sort((a, b) =>
+        {
+            int byDistance = a.DistanceSquared.CompareTo(b.DistanceSquared);
+            if (byDistance != 0) return byDistance;
+            int byYaw = a.YawDifference.CompareTo(b.YawDifference);
+            if (byYaw != 0) return byYaw;
+            int byA = a.A.CompareTo(b.A);
+            return byA != 0 ? byA : a.B.CompareTo(b.B);
+        });
+
+        var spatialDegree = new int[images.Count];
+        foreach (SpatialCandidate candidate in candidates)
+        {
+            if (spatialDegree[candidate.A] >= MaximumSpatialNeighborsPerFrame ||
+                spatialDegree[candidate.B] >= MaximumSpatialNeighborsPerFrame)
+                continue;
+            spatialDegree[candidate.A]++;
+            spatialDegree[candidate.B]++;
+            if (pairs.Add(PairKey(candidate.A, candidate.B))) spatialPairs++;
+        }
+
         if (pairs.Count == 0) return new(false, images.Count, positions.Length, sequencePairs,
             spatialPairs, 0, "Список пар пуст; стандартный COLMAP matching сохранён.");
 
@@ -89,8 +133,18 @@ public static class Hce600SpatialSequenceMatcher
             int a = (int)(key >> 32), b = (int)(key & 0xffffffff);
             writer.Write(names[a]); writer.Write(' '); writer.WriteLine(names[b]);
         }
+        int maxSpatialDegree = spatialDegree.Length == 0 ? 0 : spatialDegree.Max();
         return new(true, images.Count, positions.Length, sequencePairs, spatialPairs, pairs.Count,
-            $"Spatial + Sequence: sequence={sequencePairs}; spatial={spatialPairs}; total={pairs.Count}.");
+            $"Spatial + Sequence: sequence={sequencePairs}; spatial={spatialPairs}; maxSpatialNeighborsPerFrame={maxSpatialDegree}/{MaximumSpatialNeighborsPerFrame}; candidates={candidates.Count}.")
+        { MaxSpatialNeighborsPerFrameObserved = maxSpatialDegree };
+    }
+
+    private static double YawDifference(double? a, double? b)
+    {
+        if (!a.HasValue || !b.HasValue || !double.IsFinite(a.Value) || !double.IsFinite(b.Value))
+            return 0;
+        double delta = Math.Abs((a.Value - b.Value) % 360.0);
+        return Math.Min(delta, 360.0 - delta);
     }
 
     private static long PairKey(int a, int b) => ((long)a << 32) | (uint)b;

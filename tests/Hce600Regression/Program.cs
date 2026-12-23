@@ -2310,12 +2310,24 @@ static void TestHce600OutputSourceGuard(string root)
 
 static void TestPhotogrammetryWatchdogPolicy()
 {
-    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(14.9), TimeSpan.FromMinutes(2.9), true),
-        "Watchdog must not terminate before either configured inactivity threshold.");
-    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15), TimeSpan.Zero, false),
-        "Watchdog must terminate after 15 minutes without stdout/stderr or target-file activity.");
-    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero, TimeSpan.FromMinutes(3), true),
-        "Watchdog must terminate after 3 minutes at zero CPU.");
+    TimeSpan total = PhotogrammetryWatchdogPolicy.DefaultStageTimeout;
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(9.9),
+            TimeSpan.FromMinutes(9.9), true, TimeSpan.FromMinutes(10), total),
+        "Watchdog must not terminate before the 10-minute combined idle + near-zero-CPU threshold.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(10),
+            TimeSpan.FromMinutes(10), false, TimeSpan.FromMinutes(11), total),
+        "Output/file inactivity alone must not terminate a process that is still consuming CPU.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(10),
+            TimeSpan.FromMinutes(9.9), true, TimeSpan.FromMinutes(11), total),
+        "Near-zero CPU without the full 10-minute interval must not terminate the process.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(10),
+            TimeSpan.FromMinutes(10), true, TimeSpan.FromMinutes(11), total),
+        "Watchdog must terminate after 10 minutes with no output, no target-file changes and near-zero CPU.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
+            TimeSpan.Zero, false, total, total),
+        "Watchdog must enforce the overall per-stage timeout even when the process remains active.");
+    Require(PhotogrammetryWatchdogPolicy.MatchesImporterTimeout == TimeSpan.FromMinutes(30),
+        "matches_importer must have a bounded 30-minute stage timeout.");
 }
 static void TestPhotoFilter(string root)
 {
@@ -3264,11 +3276,32 @@ static void TestHce600SpatialSequenceMatcher(string root)
     Require(result.SequencePairs == 150, "Sequence matcher must include all neighbors within ±15 frames.");
     Require(result.SpatialPairs == 1, "Spatial matcher must add only the distant same-height pair and reject |ΔH| > 4 m.");
     Require(result.TotalPairs == 151, "Duplicate sequence/spatial pairs must be deduplicated.");
+    Require(result.MaxSpatialNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumSpatialNeighborsPerFrame,
+        "Spatial matcher must enforce the configured per-frame neighbor cap.");
     string[] lines = File.ReadAllLines(list);
     Require(lines.Length == result.TotalPairs, "match_list.txt line count differs from the reported pair count.");
     Require(lines.Any(x => x.Contains("frame_00.jpg", StringComparison.Ordinal) &&
                            x.Contains("frame_17.jpg", StringComparison.Ordinal)),
         "Spatially close first/last frames must be included despite a large sequence gap.");
+
+    string denseDir = Path.Combine(root, "spatial-sequence-dense-fixture");
+    Directory.CreateDirectory(denseDir);
+    var denseImages = new List<string>();
+    var denseCsv = new StringBuilder("ImgName,Northing,Easting,Elevation,Yaw\\n");
+    for (int i = 0; i < 120; i++)
+    {
+        string name = "dense_" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg";
+        string path = Path.Combine(denseDir, name);
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+        denseImages.Add(path);
+        denseCsv.AppendLine($"{name},0,{(i * 0.1).ToString(CultureInfo.InvariantCulture)},0,{(i * 3).ToString(CultureInfo.InvariantCulture)}");
+    }
+    File.WriteAllText(Path.Combine(denseDir, "posFile_NE.txt"), denseCsv.ToString(), new UTF8Encoding(false));
+    var dense = Hce600SpatialSequenceMatcher.WriteMatchList(denseDir, denseImages,
+        Path.Combine(denseDir, "match_list.txt"));
+    Require(dense.Success && dense.SpatialPairs > 0 &&
+            dense.MaxSpatialNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumSpatialNeighborsPerFrame,
+        "Dense spatial matching must cap every frame to at most 30 spatial neighbors while retaining sequence pairs.");
 }
 
 sealed class DisposableRaySet : IDisposable

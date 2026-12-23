@@ -13,11 +13,17 @@ namespace ExpertNormCAD.Engines
 {
     public static class PhotogrammetryWatchdogPolicy
     {
-        public static readonly TimeSpan OutputAndFileIdleLimit = TimeSpan.FromMinutes(15);
-        public static readonly TimeSpan ZeroCpuLimit = TimeSpan.FromMinutes(3);
-        public static bool ShouldTerminate(TimeSpan outputAndFileIdle, TimeSpan zeroCpu, bool cpuIsZero) =>
-            outputAndFileIdle >= OutputAndFileIdleLimit ||
-            (cpuIsZero && zeroCpu >= ZeroCpuLimit);
+        public static readonly TimeSpan OutputAndFileIdleLimit = TimeSpan.FromMinutes(10);
+        public static readonly TimeSpan ZeroCpuLimit = TimeSpan.FromMinutes(10);
+        public static readonly TimeSpan DefaultStageTimeout = TimeSpan.FromHours(8);
+        public static readonly TimeSpan MatchesImporterTimeout = TimeSpan.FromMinutes(30);
+        public const double NearZeroCpuPercentAllCores = 0.1;
+
+        public static bool ShouldTerminate(TimeSpan outputAndFileIdle, TimeSpan zeroCpu,
+            bool cpuIsNearZero, TimeSpan elapsed, TimeSpan totalTimeout) =>
+            elapsed >= totalTimeout ||
+            (outputAndFileIdle >= OutputAndFileIdleLimit &&
+             cpuIsNearZero && zeroCpu >= ZeroCpuLimit);
     }
 
     /// <summary>
@@ -34,7 +40,8 @@ namespace ExpertNormCAD.Engines
             string context,
             CancellationToken cancellationToken,
             Action<string>? progress = null,
-            string? activityFilePath = null)
+            string? activityFilePath = null,
+            TimeSpan? overallTimeout = null)
         {
             startInfo.UseShellExecute = false;
             startInfo.RedirectStandardInput = true;
@@ -49,6 +56,9 @@ namespace ExpertNormCAD.Engines
                 ? string.Join(" ", startInfo.ArgumentList.Select(QuoteArgument))
                 : startInfo.Arguments;
             string command = startInfo.FileName + (string.IsNullOrWhiteSpace(arguments) ? "" : " " + arguments);
+            TimeSpan effectiveOverallTimeout = overallTimeout ?? PhotogrammetryWatchdogPolicy.DefaultStageTimeout;
+            if (effectiveOverallTimeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(overallTimeout), "Общий таймаут этапа должен быть положительным.");
             var tail = new Queue<string>();
             var outputTail = new Queue<string>();
             var sync = new object();
@@ -80,7 +90,7 @@ namespace ExpertNormCAD.Engines
                     if (stream == "stdout" || stream == "stderr")
                     {
                         lastExternalActivityUtc = DateTime.UtcNow;
-                        if (outputTail.Count >= 30) outputTail.Dequeue();
+                        if (outputTail.Count >= 50) outputTail.Dequeue();
                         outputTail.Enqueue("[" + stream + "] " + value);
                     }
                     if (stream == "stdout") stdoutLines++; else if (stream == "stderr") stderrLines++;
@@ -188,8 +198,10 @@ namespace ExpertNormCAD.Engines
                         process.Refresh();
                         var tree = ReadProcessTreeMetrics(process, previousProcessCpu);
                         DateTime nowUtc = DateTime.UtcNow;
-                        bool cpuIsZero = tree.CpuDelta.TotalMilliseconds < 1.0;
-                        if (cpuIsZero) zeroCpuSinceUtc ??= nowUtc;
+                        double cpuPct = Math.Clamp(tree.CpuDelta.TotalMilliseconds /
+                            (3000.0 * Math.Max(1, Environment.ProcessorCount)) * 100.0, 0, 100);
+                        bool cpuIsNearZero = cpuPct <= PhotogrammetryWatchdogPolicy.NearZeroCpuPercentAllCores;
+                        if (cpuIsNearZero) zeroCpuSinceUtc ??= nowUtc;
                         else zeroCpuSinceUtc = null;
                         TimeSpan zeroCpuDuration = zeroCpuSinceUtc.HasValue ? nowUtc - zeroCpuSinceUtc.Value : TimeSpan.Zero;
                         TimeSpan externalIdle;
@@ -199,23 +211,30 @@ namespace ExpertNormCAD.Engines
                             externalIdle = nowUtc - lastExternalActivityUtc;
                             outputTailText = string.Join(Environment.NewLine, outputTail);
                         }
-                        if (PhotogrammetryWatchdogPolicy.ShouldTerminate(externalIdle, zeroCpuDuration, cpuIsZero))
+                        bool totalTimeoutExceeded = stopwatch.Elapsed >= effectiveOverallTimeout;
+                        if (PhotogrammetryWatchdogPolicy.ShouldTerminate(externalIdle, zeroCpuDuration,
+                            cpuIsNearZero, stopwatch.Elapsed, effectiveOverallTimeout))
                         {
-                            string reason = cpuIsZero && zeroCpuDuration >= PhotogrammetryWatchdogPolicy.ZeroCpuLimit
-                                ? $"CPU дочернего дерева = 0% в течение {zeroCpuDuration};"
-                                : $"нет stdout/stderr и изменения целевого файла {externalIdle};";
+                            string reason = totalTimeoutExceeded
+                                ? $"превышен общий таймаут этапа {effectiveOverallTimeout};"
+                                : $"нет новых строк stdout/stderr и изменения целевого файла {externalIdle}, CPU дерева <= {PhotogrammetryWatchdogPolicy.NearZeroCpuPercentAllCores:F1}% в течение {zeroCpuDuration};";
                             string watchdogReport =
                                 $"WATCHDOG: {reason} Engine={engine}; Stage={stage}; PID={pid}; Command={command}; " +
                                 $"ActivityFile={activityFilePath ?? "<не задан>"}; FileSignature={lastActivityFileSignature}; " +
-                                $"CPU={tree.CpuTotal.TotalSeconds:F2}s; CPU_delta={tree.CpuDelta.TotalSeconds:F4}s; " +
-                                $"Elapsed={stopwatch.Elapsed}; Last 30 stdout/stderr lines:{Environment.NewLine}{outputTailText}";
+                                $"CPU_total={tree.CpuTotal.TotalSeconds:F2}s; CPU_delta={tree.CpuDelta.TotalSeconds:F4}s; CPU_pct_all_cores={cpuPct:F3}%; " +
+                                $"RAM_working_set={tree.WorkingSetMb:F1}MB; RAM_private={tree.PrivateMb:F1}MB; RAM_peak={tree.PeakWorkingSetMb:F1}MB; " +
+                                $"Elapsed={stopwatch.Elapsed}; TotalTimeout={effectiveOverallTimeout}; Last 50 stdout/stderr lines:{Environment.NewLine}{outputTailText}";
                             WriteLine("watchdog", watchdogReport);
-                            SessionBlackBoxLogger.LogWarning("Фотограмметрия / watchdog",
-                                $"{engine}/{stage}: watchdog завершает неактивный процесс.",
+                            SessionBlackBoxLogger.LogError("Фотограмметрия / watchdog",
+                                $"{engine}/{stage}: watchdog завершает зависший или превысивший таймаут процесс.",
+                                new TimeoutException(watchdogReport),
                                 new Dictionary<string, string> {
                                     ["PID"] = pid.ToString(CultureInfo.InvariantCulture), ["Команда"] = command,
                                     ["Причина"] = reason, ["ActivityFile"] = activityFilePath ?? "",
-                                    ["Последние_30_строк"] = outputTailText, ["Контекст"] = context, ["Журнал"] = logPath
+                                    ["Последние_50_строк"] = outputTailText, ["CPU_процент_всех_ядер"] = cpuPct.ToString("F3", CultureInfo.InvariantCulture),
+                                    ["RAM_WorkingSet_МБ"] = tree.WorkingSetMb.ToString("F1", CultureInfo.InvariantCulture),
+                                    ["RAM_Private_МБ"] = tree.PrivateMb.ToString("F1", CultureInfo.InvariantCulture),
+                                    ["Контекст"] = context, ["Журнал"] = logPath, ["Общий_таймаут"] = effectiveOverallTimeout.ToString()
                                 });
                             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
                             catch (Exception ex) { WriteLine("watchdog-kill-error", ex.ToString()); }
@@ -234,8 +253,6 @@ namespace ExpertNormCAD.Engines
                             WriteLine("watchdog", $"WATCHDOG_TERMINATED; ExitCode={watchdogExitCode}; Command={command}");
                             throw new TimeoutException($"{engine}/{stage}: watchdog остановил процесс. {reason} ExitCode={watchdogExitCode}. Command={command}. Log={logPath}");
                         }
-                        double cpuPct = Math.Clamp(tree.CpuDelta.TotalMilliseconds /
-                            (3000.0 * Math.Max(1, Environment.ProcessorCount)) * 100.0, 0, 100);
                         long affinity = 0;
                         try { affinity = process.ProcessorAffinity.ToInt64(); } catch { }
                         string sample = $"elapsed_s={stopwatch.Elapsed.TotalSeconds:F1}; process_tree_count={tree.ProcessCount}; cpu_pct_all_cores={cpuPct:F2}; cpu_total_s={tree.CpuTotal.TotalSeconds:F2}; working_set_mb={tree.WorkingSetMb:F1}; peak_working_set_mb={tree.PeakWorkingSetMb:F1}; private_mb={tree.PrivateMb:F1}; virtual_mb={tree.VirtualMb:F1}; threads={tree.ThreadCount}; handles={tree.HandleCount}; affinity_mask={affinity}; io_read_bytes={(tree.IoAvailable ? tree.ReadBytes : 0)}; io_write_bytes={(tree.IoAvailable ? tree.WriteBytes : 0)}";

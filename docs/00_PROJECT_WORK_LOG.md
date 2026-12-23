@@ -1206,3 +1206,7 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 
 - Windows CI #3033 на ef8fa22defce3a2d85c5e21b8d15a3c3f9085a87 завершился успешно: приложение собрано; raster guide preservation regression, HCE600 filter/georeference regression и traffic identity/SQLite regression — PASS. Контрольная сборка не публиковалась, поскольку это был проверочный commit без [package].
 - Подготовлен отдельный [package]-commit для запуска updater-compatible prerelease. main остаётся на da4066c07ff22b5d11e88cce50d0736bd508da1f.
+
+- 2026-12-24: усилен watchdog COLMAP/OpenMVS: совместный критерий 10 минут без новых stdout/stderr, без изменения целевого файла и CPU дерева ≤0,1% от всех ядер; независимый общий таймаут этапа (по умолчанию 8 часов, для matches_importer 30 минут). При остановке сохраняются точная команда, PID, CPU/RAM процесса, последние 50 строк, ExitCode; событие передаётся как ошибка в SessionBlackBoxLogger и остаётся в отдельном логе шага. StandardInput закрывается сразу после Process.Start.
+- Spatial + Sequence ограничен до 30 пространственных соседей на кадр: локальный поиск по сетке R=30 м, |ΔH|≤4 м, ранжирование по дистанции и разнице Yaw, затем симметричный лимит степени графа. Последовательные связи ±15 кадров сохраняются; исходные фото и E/N/H не меняются. Добавлен dense fixture на 120 кадров.
+- Предыдущие исправления build 97 (фоновые задачи, 10 м guard-buffer WORKING/OVERVIEW, DXF 3D-маркеры и PLY на основном холсте) сохранены в базовом commit.

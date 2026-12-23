@@ -2291,8 +2291,11 @@ namespace ExpertNormCAD.Core
                     activityFile = Path.IsPathRooted(arguments[i + 1]) ? arguments[i + 1] : Path.GetFullPath(Path.Combine(cwd, arguments[i + 1]));
                     break;
                 }
+            TimeSpan? stageTimeout = stage.Contains("matches_importer", StringComparison.OrdinalIgnoreCase)
+                ? PhotogrammetryWatchdogPolicy.MatchesImporterTimeout
+                : PhotogrammetryWatchdogPolicy.DefaultStageTimeout;
             await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token,
-                message => progress?.Report($"Блок {blockNo}: {message}"), activityFile).ConfigureAwait(false);
+                message => progress?.Report($"Блок {blockNo}: {message}"), activityFile, stageTimeout).ConfigureAwait(false);
         }
         private static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
         private static string SafeName(string name) { foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_'); return string.IsNullOrWhiteSpace(name) ? "task" : name; }

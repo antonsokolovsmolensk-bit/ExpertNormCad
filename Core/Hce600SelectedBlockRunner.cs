@@ -1033,10 +1033,13 @@ ORDER BY c.camera_id;";
                 activityFile = Path.IsPathRooted(arguments[i + 1]) ? arguments[i + 1] : Path.GetFullPath(Path.Combine(cwd, arguments[i + 1]));
                 break;
             }
-        await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP",
-            Path.GetFileNameWithoutExtension(logPath), logPath,
+        string stage = Path.GetFileNameWithoutExtension(logPath);
+        TimeSpan stageTimeout = stage.Contains("matches_importer", StringComparison.OrdinalIgnoreCase)
+            ? PhotogrammetryWatchdogPolicy.MatchesImporterTimeout
+            : PhotogrammetryWatchdogPolicy.DefaultStageTimeout;
+        await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath,
             "pipeline=HCE600 selected-block; cwd=" + cwd, token,
-            activityFilePath: activityFile).ConfigureAwait(false);
+            activityFilePath: activityFile, overallTimeout: stageTimeout).ConfigureAwait(false);
     }
 
     private static void CopyVerified(string source, string destination)
