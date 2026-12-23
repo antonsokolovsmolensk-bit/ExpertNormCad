@@ -383,7 +383,43 @@ public static class Hce600SelectedBlockRunner
             string logs = Path.Combine(workspace, "logs");
             Directory.CreateDirectory(logs);
 
-            progress?.Report("COLMAP Matching: используем сохранённые keypoints/descriptors; Feature Extraction пропущен.");
+            // Recovery matching is deliberately additive: verified local E/N/H pose priors
+            // enable spatial matching, sequence matching adds temporal neighbors, and the
+            // existing exhaustive matcher remains as a coverage fallback. Source sidecars stay read-only.
+            string posePriorReport = Path.Combine(workspace, "HCE600_POSE_PRIORS_REPORT.csv");
+            string posePriorSidecar = Path.Combine(task.SourceDirectory, "posFile_NE.txt");
+            bool spatialPriorsUsable = false;
+            if (File.Exists(posePriorSidecar))
+            {
+                var priors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
+                    database, task.SourceDirectory, block.ImagePaths, posePriorReport);
+                spatialPriorsUsable = priors.Usable;
+                progress?.Report("COLMAP pose priors: " + priors.Summary);
+            }
+            else
+            {
+                File.WriteAllText(posePriorReport,
+                    "Status,Message\\r\\nMISSING,posFile_NE.txt not found; spatial matcher skipped.\\r\\n",
+                    new UTF8Encoding(false));
+                progress?.Report("COLMAP spatial matching пропущен: нет posFile_NE.txt; sequence/exhaustive matching остаются доступны.");
+            }
+
+            if (spatialPriorsUsable)
+            {
+                progress?.Report("COLMAP Spatial Matching: использую подтверждённые локальные E/N/H priors.");
+                await colmapRunner(colmap, BuildSpatialMatcherArguments(database, threads),
+                    workspace, Path.Combine(logs, "spatial-matching.log"), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                progress?.Report("COLMAP Spatial Matching пропущен: недостаточно однозначных локальных pose priors.");
+            }
+
+            progress?.Report("COLMAP Sequential Matching: добавляю связи соседних кадров.");
+            await colmapRunner(colmap, BuildSequentialMatcherArguments(database, threads),
+                workspace, Path.Combine(logs, "sequential-matching.log"), cancellationToken).ConfigureAwait(false);
+
+            progress?.Report("COLMAP Exhaustive Matching: дополняю покрытие сохранёнными keypoints/descriptors.");
             await colmapRunner(colmap, BuildMatcherArguments(database, threads),
                 workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
 
@@ -774,6 +810,30 @@ ORDER BY c.camera_id;";
             matchedCameras++;
         }
         return matchedCameras > 0;
+    }
+
+    public static IReadOnlyList<string> BuildSpatialMatcherArguments(string databasePath, int threads)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath)) throw new ArgumentException("Database path is required.", nameof(databasePath));
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "spatial_matcher", "--database_path", databasePath,
+            "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
+        };
+    }
+
+    public static IReadOnlyList<string> BuildSequentialMatcherArguments(string databasePath, int threads)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath)) throw new ArgumentException("Database path is required.", nameof(databasePath));
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "sequential_matcher", "--database_path", databasePath,
+            "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
+        };
     }
 
     public static IReadOnlyList<string> BuildMatcherArguments(string databasePath, int threads)
