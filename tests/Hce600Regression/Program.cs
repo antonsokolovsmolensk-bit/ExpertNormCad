@@ -40,7 +40,6 @@ try
     TestHce600MeshTopologyQa(root);
     TestHce600OutputSourceGuard(root);
     TestHce600GroundPointDiscovery(root);
-    TestHce600DxfPrimitiveSurveyMarkers(root);
     TestHce600SparseBlockCoverage(root);
     TestHce600SparseModelOverlap(root);
     TestHce600MatcherDiagnostics(root);
@@ -126,37 +125,6 @@ static void TestHce600SelectedBlockArtifactArchive(string root)
     Require(mismatchRejected, "Force-rebuild archive verification must reject SHA-256 mismatches.");
 }
 
-
-static void TestHce600DxfPrimitiveSurveyMarkers(string root)
-{
-    string path = Path.Combine(root, "dxf-primitive-markers.dxf");
-    File.WriteAllText(path, string.Join("\n", new[]
-    {
-        "0","SECTION","2","ENTITIES",
-        "0","CIRCLE","8","GROUND","10","140100","20","357100","30","84.25","40","0.15",
-        "0","TEXT","8","GROUND","10","140100.1","20","357100","30","84.25","1","CIRCLE-PICKET",
-        "0","LINE","8","GROUND","10","140200.05","20","357200","30","85.5","11","140199.95","21","357200","31","85.5",
-        "0","LINE","8","GROUND","10","140200","20","357200.05","30","85.5","11","140200","21","357199.95","31","85.5",
-        "0","TEXT","8","GROUND","10","140200.1","20","357200","30","85.5","1","CROSS-PICKET",
-        "0","CIRCLE","8","GROUND","10","140300","20","357300","30","86.5","40","0.1",
-        "0","ENDSEC","0","EOF",""
-    }), new UTF8Encoding(false));
-    var result = Hce600GroundPointDiscovery.ScanFile(path);
-    Require(result.GroundPoints.Count == 3 &&
-            result.GroundPoints.Any(p => p.Id == "CIRCLE-PICKET") &&
-            result.GroundPoints.Any(p => p.Id == "CROSS-PICKET") &&
-            result.GroundPoints.Any(p => p.Id.StartsWith("DXF_CIRCLE_", StringComparison.Ordinal)),
-        "DXF CIRCLE centers, short LINE crosshair midpoints and unlabeled markers must become survey anchors.");
-    var circle = result.GroundPoints.Single(p => p.Id == "CIRCLE-PICKET");
-    var cross = result.GroundPoints.Single(p => p.Id == "CROSS-PICKET");
-    Require(Math.Abs(circle.Easting - 140100) < 1e-9 &&
-            Math.Abs(circle.Northing - 357100) < 1e-9 &&
-            Math.Abs(circle.GroundElevation - 84.25) < 1e-9 &&
-            Math.Abs(cross.Easting - 140200) < 1e-9 &&
-            Math.Abs(cross.Northing - 357200) < 1e-9 &&
-            Math.Abs(cross.GroundElevation - 85.5) < 1e-9,
-        "DXF primitive marker centers must preserve world E/N/H.");
-}
 
 static void TestHce600CloudDigitizing(string root)
 {

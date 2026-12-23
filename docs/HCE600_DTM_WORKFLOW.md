@@ -294,6 +294,3 @@ Windows control build 51268870415 compiled the application but failed in the new
 ### Съёмочные DXF-пикеты в 3D
 
 DXF anchors строятся из геометрии UniversalFileImporter и дополняются Hce600GroundPointDiscovery для INSERT/ATTRIB идентификаторов и блоковых POINT. Блоковые трансформации сохраняют мировые E/N/H. Общий fit диапазон включает облако и пикеты. Пикеты отображаются контрастными маркерами/крестиками поверх облака; hover и выбор показывают E/N/H. CRS и вертикальный датум не предполагаются автоматически.
-
-
-DXF primitive support includes POINT, CIRCLE centers, short LINE crosshair midpoints and these marker geometries nested in INSERT. INSERT transform uses the block base point, insertion scale, rotation and translation; unlabelled anchors receive a stable coordinate-derived visual ID. Regression coverage includes CIRCLE, two-stroke LINE crosshair and an unlabelled primitive.
