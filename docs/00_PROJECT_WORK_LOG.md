@@ -1092,3 +1092,13 @@ SHA-256 ZIP:
 - Импорт DXF в 3D-окне переключён на тот же UniversalFileImporter / ACadSharp, что используется основной цифровой картой. Используются разобранные POINT и точки внутри вложенных INSERT, а также ближайшие подписи TEXT/MTEXT; координаты X=E, Y=N, Z=H сохраняются без дополнительных преобразований.
 - Верхняя панель 3D-окна переведена на WrapPanel для переноса команд на две строки; подписи слоя обзора отображаются по-русски.
 - Математика, оси и преобразования координат МСК-25 не менялись.
+
+
+## 2026-12-23 — Pooled recovery в окне «Пересчёт проблемных блоков»
+
+- `Hce600ForceRebuildWindow` различает pooled manifest v2 и legacy `_IMAGE_TASK_GRAPH`. Для pooled режима разрешён выбор самого `HCE600_Stitch_Pooled`, родительского `*_ExpertNormCAD_Results` либо исходного каталога объекта с соседним каталогом результатов.
+- `Hce600PooledResumeInspection` включает состояния manifest `NEEDS_REVIEW` / `FAILED` и dense-блоки без QA-привязки в список `[ДОПРИВЯЗКА]`; инвентаризация остаётся read-only.
+- Для выбранных блоков `RunPooledAsync` получил отдельный opt-in `forceRebuildSelected`. Перед новым запуском прежний полный workspace переносится в `_PROCESS_QUEUE/POOLED_BLOCK_BACKUPS/<block-hash>/<timestamp>/`; вложенные reparse points запрещены, SHA-256/размер каждого файла записываются и проверяются. При сбое архивации workspace возвращается на прежнее место.
+- В pooled COLMAP pipeline после feature extraction применяются `Hce600ColmapPosePriors.ApplyLocalPositionPriors` к collision-free staged images и сгенерированному из исходных `posFile_NE.txt` sidecar. Roll/Pitch/Yaw не передаются как gravity priors. Pair matching остаётся Spatial + Sequence; OpenMVS Level 1 передаётся только для выбранного force-rebuild вызова.
+- Сохранённые определения блоков и fingerprints валидируются штатным `resumeOnly`; результаты проходят существующий WORKING/OVERVIEW gate. Legacy `HCE600_Stitch_Current` и `queue-state.json` не меняются.
+- Коммиты реализации: `20a7c8a` (архив и opt-in force path), `5d3dacf` (NEEDS_REVIEW inventory), `1c74020` (UI routing), `29e11c5` (pooled pose priors), `ff64736` (reparse-point guard). Требуется точный Windows CI и тестовый prerelease; до зелёного CI статус сборки не подтверждён.
