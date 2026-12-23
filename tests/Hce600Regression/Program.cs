@@ -433,10 +433,22 @@ static void TestHce600PooledFrameNamespace(string root)
 static void TestHce600PooledZoneSplitter(string root)
 {
     string source = Path.Combine(root, "zone-source.ply");
-    File.WriteAllText(source,
-        "ply\\nformat ascii 1.0\\nelement vertex 4\\nproperty double x\\nproperty double y\\nproperty double z\\nproperty uchar red\\nproperty uchar green\\nproperty uchar blue\\nend_header\\n" +
-        "0 0 10 255 0 0\\n1 0 11 255 0 0\\n99 0 12 0 0 255\\n100 0 13 0 0 255\\n",
-        new UTF8Encoding(false));
+    File.WriteAllText(source, """
+ply
+format ascii 1.0
+element vertex 4
+property double x
+property double y
+property double z
+property uchar red
+property uchar green
+property uchar blue
+end_header
+0 0 10 255 0 0
+1 0 11 255 0 0
+99 0 12 0 0 255
+100 0 13 0 0 255
+""", new UTF8Encoding(false));
     var cameras = new[]
     {
         new Hce600CameraAccuracy("good.jpg", 0, 0, 10, 0.02, 0.03, true, true, false),
