@@ -434,22 +434,34 @@ public static partial class Hce600BlockStitchEngine
             var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockPlan.Key, sourceImages);
             if (inspection.IsReady)
             {
-                string restoredPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
-                File.Copy(inspection.PointCloudPath, restoredPly, overwrite: true);
-                bool restoredEngineering = Hce600PooledOverviewLayer.IsEngineeringEligible(
-                    inspection.InlierCameraControls, inspection.HorizontalRms, inspection.VerticalRms);
-                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && restoredEngineering)
-                    AddBlockSurfaceProducts(restoredPly, blockNumber);
+                string cameraQaReport = Path.Combine(workspace, "HCE600_CAMERA_ACCURACY_RECHECK.csv");
+                string cameraQaOutput = Path.Combine(openMvsOutput, "camera_accuracy_only.no-write.ply");
+                var cameraQa = blockNamespace.TryGeoreferenceBlock(
+                    Path.Combine(txt, "images.txt"), imageDir, blockControls,
+                    Path.Combine(openMvsOutput, "scene_dense.ply"), cameraQaOutput,
+                    cameraQaReport, cameraAccuracyOptions, writeGeoreferencedPly: false);
+                if (cameraQa.Success && cameraQa.CameraAccuracy.Count > 0)
+                {
+                    var zones = SaveCameraZonedProducts(inspection.PointCloudPath, blockNumber,
+                        blockPlan.Key, cameraQa, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan));
+                    bool hasWorking = zones.WorkingPoints > 0;
+                    Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
+                        hasWorking ? "COMPLETED" : "OVERVIEW",
+                        "Существующее облако повторно проверено по индивидуальным невязкам камер и разделено на зоны.");
+                    completed++;
+                    report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: zonal QA recheck; WORKING={zones.WorkingPoints:N0}; OVERVIEW={zones.OverviewPoints:N0}; camera controls={cameraQa.CameraAccuracy.Count}.");
+                }
                 else
+                {
                     Hce600PooledOverviewLayer.Save(resultsRoot, inspection.PointCloudPath, blockNumber,
-                        blockPlan.Key, "Georeference passed legacy QA but vertical RMS exceeds the engineering DTM tolerance.",
-                        "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", inspection.InlierCameraControls,
+                        blockPlan.Key, "Не удалось получить индивидуальную оценку всех камер; сохранено только для обзора.",
+                        "LOCAL_ENH_CAMERA_QA_UNAVAILABLE", inspection.InlierCameraControls,
                         inspection.HorizontalRms, inspection.VerticalRms);
-                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
-                    restoredEngineering ? "COMPLETED" : "OVERVIEW",
-                    restoredEngineering ? null : "Saved as OVERVIEW; excluded from engineering DTM.");
-                completed++;
-                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(restoredEngineering ? "WORKING" : "OVERVIEW")}; validated georeferenced block reused.");
+                    Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "OVERVIEW",
+                        "Индивидуальная оценка камер недоступна; инженерный DTM не формировался.");
+                    completed++;
+                    report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: camera QA unavailable; preserved in OVERVIEW. {cameraQa.Message}");
+                }
                 continue;
             }
             if (Directory.Exists(workspace))

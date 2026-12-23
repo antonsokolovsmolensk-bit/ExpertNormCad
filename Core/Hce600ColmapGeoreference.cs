@@ -44,7 +44,8 @@ public static class Hce600ColmapGeoreference
         string densePlyPath,
         string outputPlyPath,
         string reportPath,
-        Hce600CameraAccuracyOptions? accuracyOptions = null)
+        Hce600CameraAccuracyOptions? accuracyOptions = null,
+        bool writeGeoreferencedPly = true)
     {
         var accuracy = accuracyOptions ?? Hce600CameraAccuracyOptions.Default;
         accuracy.Validate();
@@ -210,12 +211,15 @@ public static class Hce600ColmapGeoreference
             if (!File.Exists(densePlyPath))
                 return Fail("Dense PLY не найден; параметры привязки рассчитаны, но облако не преобразовано.");
 
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPlyPath))!);
-            TransformPly(densePlyPath, outputPlyPath,
-                point => TransformPoint(point, centroid, axisU, axisV, normal, fit, heightFit),
-                direction => TransformDirection(direction, axisU, axisV, normal, fit, heightFit));
+            if (writeGeoreferencedPly)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPlyPath))!);
+                TransformPly(densePlyPath, outputPlyPath,
+                    point => TransformPoint(point, centroid, axisU, axisV, normal, fit, heightFit),
+                    direction => TransformDirection(direction, axisU, axisV, normal, fit, heightFit));
+                result.GeoreferencedPlyPath = outputPlyPath;
+            }
             result.Success = true;
-            result.GeoreferencedPlyPath = outputPlyPath;
             result.InlierCameraControls = inliers.Count;
             result.RmsResidual = rms;
             result.MedianResidual = medianResidual;

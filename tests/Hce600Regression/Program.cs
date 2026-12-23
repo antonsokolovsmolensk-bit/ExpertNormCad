@@ -529,6 +529,12 @@ static void TestHce600PooledGeoreferenceEndToEnd(string root)
     string cameraCsv = File.ReadAllText(Path.Combine(root, "pooled-georef-report.csv"));
     Require(cameraCsv.Contains("Projected_E") && cameraCsv.Contains("Within_1_500") && cameraCsv.Contains("Borderline_10pct"),
         "Per-camera georeference report must export project E/N/H, strict tolerance and borderline status.");
+    string noWriteOutput = Path.Combine(root, "pooled-georef-no-write.ply");
+    var qaOnly = map.TryGeoreferenceBlock(imagesTxt, staging, controls, dense, noWriteOutput,
+        Path.Combine(root, "pooled-georef-qa-only.csv"),
+        new Hce600CameraAccuracyOptions(0.05, 0.08), writeGeoreferencedPly: false);
+    Require(qaOnly.Success && qaOnly.CameraAccuracy.Count == 20 && !File.Exists(noWriteOutput),
+        "Existing georeferenced blocks must support per-camera QA re-evaluation without rewriting their dense PLY.");
 }
 
 static void TestHce600PooledFrameIntake(string root)

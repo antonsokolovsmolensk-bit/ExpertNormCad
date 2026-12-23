@@ -8,11 +8,6 @@ using System.Threading;
 
 namespace ExpertNormCAD.Core;
 
-/// <summary>
-/// Разделяет геопривязанное облако по ближайшему зарегистрированному центру камеры.
-/// OpenMVS PLY не содержит точного идентификатора камеры-наблюдателя для каждой вершины;
-/// поэтому это явная пространственная оценка зон, а не пиксельная видимость.
-/// </summary>
 public static class Hce600PooledZoneSplitter
 {
     public sealed record Result(string WorkingPath, string OverviewPath, long WorkingPoints, long OverviewPoints);
@@ -27,6 +22,11 @@ public static class Hce600PooledZoneSplitter
         { Camera = camera; Left = left; Right = right; Axis = axis; }
     }
 
+    /// <summary>
+    /// Разделение по ближайшему зарегистрированному центру камеры.
+    /// OpenMVS PLY не содержит точного идентификатора камеры-наблюдателя для каждой вершины;
+    /// метод формирует пространственную оценку зон, а не пиксельную карту видимости.
+    /// </summary>
     public static Result Split(string sourcePly, string workingPath, string overviewPath,
         IReadOnlyList<Hce600CameraAccuracy> cameras, CancellationToken token = default)
     {
@@ -35,20 +35,23 @@ public static class Hce600PooledZoneSplitter
             throw new InvalidDataException("Нет индивидуальных оценок зарегистрированных камер; зональное разделение запрещено.");
         if (cameras.Any(c => !double.IsFinite(c.Easting) || !double.IsFinite(c.Northing)))
             throw new InvalidDataException("В отчёте камер есть некорректные координаты E/N.");
-        var cameraTree = Build(cameras.ToArray(), 0);
-        var goodCount = cameras.Count(c => c.WithinEngineeringTolerance);
+        var tree = Build(cameras.ToArray(), 0);
+        int goodCount = cameras.Count(c => c.WithinEngineeringTolerance);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(workingPath))!);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(overviewPath))!);
+
         if (goodCount == 0)
         {
-            WriteSubset(sourcePly, workingPath, _ => false, token);
+            TryDelete(workingPath);
+            TryDelete(Path.ChangeExtension(workingPath, ".json"));
             long overviewCount = WriteSubset(sourcePly, overviewPath, _ => true, token);
             return new Result(workingPath, overviewPath, 0, overviewCount);
         }
         if (goodCount == cameras.Count)
         {
+            TryDelete(overviewPath);
+            TryDelete(Path.ChangeExtension(overviewPath, ".json"));
             long workingCount = WriteSubset(sourcePly, workingPath, _ => true, token);
-            WriteSubset(sourcePly, overviewPath, _ => false, token);
             return new Result(workingPath, overviewPath, workingCount, 0);
         }
 
@@ -63,7 +66,7 @@ public static class Hce600PooledZoneSplitter
                 PlyPointCloudReader.ReadVertices(sourcePly, vertex =>
                 {
                     if (!double.IsFinite(vertex.X) || !double.IsFinite(vertex.Y) || !double.IsFinite(vertex.Z)) return;
-                    var nearest = Nearest(cameraTree, vertex.X, vertex.Y, null, double.PositiveInfinity);
+                    var nearest = Nearest(tree, vertex.X, vertex.Y, null, double.PositiveInfinity);
                     bool isWorking = nearest?.WithinEngineeringTolerance == true;
                     WriteVertex(isWorking ? w : o, vertex);
                     if (isWorking) working++; else overview++;
