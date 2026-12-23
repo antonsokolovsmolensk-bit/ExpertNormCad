@@ -9186,3 +9186,9 @@ Windows control build 51268870415 завершился FAIL не на компи
 - A versioned _SELECTED_BLOCK_BACKUPS archive with SHA-256 manifest and verification is now part of the feature branch implementation. It traverses only approved artifact roots and rejects reparse points/path escapes.
 - The explicit force-rebuild API is single-selection and NEEDS_REVIEW-only. It archives and verifies before preserving the complete old workspace and starting a fresh selected-block workspace. It does not touch legacy queues.
 - This is not a completion claim for the end-to-end feature: WORKING/OVERVIEW routing and UI integration still need implementation and CI verification.
+
+
+## Explicit pooled Replan API — 2026-12-23
+- Pooled v2 plan replacement is exposed only through ReplanExplicitly. It preserves the previous manifest in a versioned SHA-256 verified history copy before replacing the current v2 plan.
+- If protected legacy queue-state.json exists, operation fails closed. HCE600_Stitch_Current and all block workspaces are not written, migrated, removed or re-planned by this API.
+- UI confirmation/button wiring remains pending; do not call this method automatically.

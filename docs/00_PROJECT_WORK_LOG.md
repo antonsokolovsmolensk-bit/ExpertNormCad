@@ -928,3 +928,10 @@ SHA-256 ZIP:
 - Added explicit single-selected ForceRebuildNeedsReviewWithAdaptersAsync: only NEEDS_REVIEW is accepted; archive and SHA verification run first; then the complete previous workspace is moved to a versioned backup and a fresh selected-block pipeline is started.
 - Existing OpenMVS CPU dense engine defaults to resolutionLevel=1 and restricts supported values to 0/1; force-rebuild uses that Level 1 path.
 - Status: force-rebuild code stage started; automatic WORKING/OVERVIEW routing, UI command, CI and manual Windows verification remain outstanding. Replan UI and shared 3D scene remain subsequent tasks.
+
+
+## 2026-12-23 — Explicit pooled-plan replacement API
+
+- Added Hce600PooledManifestStore.ReplanExplicitly for an explicit user-triggered plan replacement: the prior pooled v2 manifest is copied to a versioned history folder and its SHA-256 is written and verified before the new plan is atomically saved.
+- The operation refuses when legacy queue-state.json exists, does not open or modify HCE600_Stitch_Current, queue-state.json or any pooled block workspace, and does not launch reconstruction. Short bridge segments remain folded by the existing planner (<80 frames never become standalone BRIDGE blocks).
+- Status: storage API only; a visible Replan button with confirmation and wiring to current pooled intake remains to be connected and tested.

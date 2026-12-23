@@ -272,6 +272,55 @@ public static class Hce600PooledManifestStore
         WriteAtomic(path,manifest);
     }
 
+
+    /// <summary>
+    /// Explicitly replaces only the pooled v2 planning manifest. The prior manifest is
+    /// copied to a versioned SHA-256 verified history folder first; legacy queues and block
+    /// workspaces are never opened for writing or deleted by this planning operation.
+    /// </summary>
+    public static string ReplanExplicitly(string root, Hce600PooledBlockPlanner.Plan plan,
+        IEnumerable<Hce600PooledBlockPlanner.Frame>? frames = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        string fullRoot = Path.GetFullPath(root);
+        string legacyPath = Hce600ResumeQueueStore.GetDefaultPath(fullRoot);
+        if (File.Exists(legacyPath))
+            throw new InvalidOperationException("Replan запрещён: обнаружен защищённый legacy queue-state.json.");
+        string path = GetPath(fullRoot);
+        if (!File.Exists(path))
+            throw new FileNotFoundException("Replan требует существующий pooled v2 manifest.", path);
+
+        string historyRoot = Path.Combine(fullRoot, "_PROCESS_QUEUE", "POOLED_PLAN_HISTORY");
+        Directory.CreateDirectory(historyRoot);
+        string version = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
+            + "_" + Guid.NewGuid().ToString("N")[..8];
+        string backup = Path.Combine(historyRoot, "pooled-queue-state.v2." + version + ".json");
+        File.Copy(path, backup, overwrite: false);
+        string hash;
+        using (var stream = File.OpenRead(backup))
+            hash = Convert.ToHexString(SHA256.HashData(stream));
+        string hashPath = backup + ".sha256";
+        File.WriteAllText(hashPath, hash + "  " + Path.GetFileName(backup) + Environment.NewLine,
+            new UTF8Encoding(false));
+        using (var verify = File.OpenRead(backup))
+        {
+            string actual = Convert.ToHexString(SHA256.HashData(verify));
+            if (!string.Equals(actual, hash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Previous pooled plan backup SHA-256 verification failed.");
+        }
+
+        var frameMap = (frames ?? Array.Empty<Hce600PooledBlockPlanner.Frame>())
+            .ToDictionary(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase);
+        var states = plan.Blocks.ToDictionary(x => x.Key,
+            x => new BlockState("PENDING",
+                frameMap.Count == 0 ? ComputeBlockFingerprint(x) : ComputeBlockFingerprint(x, frameMap),
+                "Explicit replan " + version, DateTime.UtcNow), StringComparer.Ordinal);
+        var manifest = new ManifestFile(Hce600PooledBlockPlanner.ManifestSchemaVersion,
+            "HCE600_POOLED_V2", DateTime.UtcNow, plan.Blocks, plan.PrimaryOwners, states);
+        WriteAtomic(path, manifest);
+        return backup;
+    }
+
     public static Snapshot Load(string root)
     {
         string path=GetPath(root);
