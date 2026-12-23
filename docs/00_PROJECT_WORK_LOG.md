@@ -891,3 +891,30 @@ SHA-256 ZIP:
 - Запущен Windows CI на коммите `561dde3d4f00d2ecd372287548cf9589e381b427` (run 51290441565). Для сборки exact HEAD ожидалось завершение; trigger-коммит ниже запускает полный повторный build и feature prerelease workflow.
 - Контракт контрольной публикации: только GitHub prerelease (`draft=false`, `prerelease=true`, `make_latest=false`), asset `ExpertNormCAD-Standard-win-x64.zip` и checksum sidecar; target — exact feature commit. Стабильный `main` не изменять.
 - Никакой package/release не считать готовым, пока feature prerelease workflow не завершится успешно и не будут проверены release flags, tag target, asset name, размер и SHA-256.
+
+
+## 2026-12-23 — Контрольная сборка #24 и продолжение pooled recovery / 3D
+
+### Контракт владельца (актуальный, имеет приоритет над более ранними общими записями)
+- Работать только в `feature/3d-cloud-pooled-recovery-20261223`; `main` и стабильные релизы не трогать без отдельной прямой команды.
+- Для всех feature-веток публиковать только контрольные Release: `prerelease=true`, `draft=false`, `make_latest=false`, asset `ExpertNormCAD-Standard-win-x64.zip` + SHA-256 sidecar.
+- Старые очереди `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` не изменять. Replan не автоматический, только явная команда.
+- Force-rebuild должен сначала архивировать прежние dense/mesh/georeference artifacts в отдельный versioned backup и проверить SHA-256; широкое рекурсивное удаление запрещено.
+
+### Контрольная сборка #24 — подтверждено на GitHub
+- Commit: `28fa01a014de32465c7620a0a147e74a775f15b0`.
+- Windows control build run `51290727124` (#2961): `completed/success`; все перечисленные build/regression/package steps успешны.
+- Feature control prerelease run `51290727103` (#24): `completed/success`; ожидание Windows CI на том же SHA и публикация прошли успешно.
+- Release: [control-feature-24](https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-24), `prerelease=true`, `draft=false`, target commit совпадает.
+- Asset: `ExpertNormCAD-Standard-win-x64.zip`, 140044155 bytes, GitHub asset digest `sha256:21db9324d123c26e26c85ad8b0f70909555fa03e00e69b60db8ad053473c578f`; SHA-256 sidecar также загружен.
+- `main` остался на `da4066c07ff22b5d11e88cce50d0736bd508da1f`; latest stable Release остался `v1.10.56`. Stable updater workflow не запускался.
+- Проверены metadata/asset GitHub API. ZIP не скачивался и не распаковывался локально, поэтому содержимое архива отдельно не инспектировалось; состав package workflow заявляет ExpertNormCAD-only и исключение COLMAP/OpenMVS.
+
+### Состояние оставшихся задач — не объявлять завершёнными
+- **Force-rebuild NEEDS_REVIEW:** текущий `Hce600SelectedBlockRunner` включает Spatial Matching при пригодных pose priors из `posFile_NE.txt`, затем Sequential и Exhaustive, Mapper и OpenMVS CPU dense. Однако Resume Guard не допускает перезапись существующего dense workspace; текущая очистка неполного workspace использует recursive delete. Требуется отдельный безопасный force-rebuild path: backup/versioning, reparse-point checks, SHA manifest + verification, запуск нового workspace, OpenMVS Level 1, затем QA маршрутизация в WORKING/OVERVIEW.
+- **Replan pooled blocks:** `Hce600PooledBlockPlanner.Build` уже поглощает короткие переходные сегменты и не создаёт самостоятельный BRIDGE при менее чем 80 кадрах, если контекст удаётся встроить в соседние блоки. Отдельная явная UI-команда Replan, подтверждение пользователем и запись новой версии плана ещё не подтверждены.
+- **3D:** `PlyPointCloudViewerWindow` уже показывает DXF survey points как визуальные Ground/Check ориентиры без синтетической нулевой точности; это не равнозначно полной общей 3D-сцене. Не завершены общий вызов из камералки/аудита/цифровой карты, компас «Тадж-Махал», MeshLab-like центральный trackball sphere, измерение E/N/H и 3D-рулетка, рисование полилиний/пикетов и DXF export.
+- Никаких изменений старых очередей не производилось.
+
+### Следующий шаг
+Сначала реализовать и покрыть regression tests безопасное versioned backup/force-rebuild для одного явно выбранного NEEDS_REVIEW блока, затем подключить явную Replan-команду к действующему pooled planner. После этого продолжить общую 3D-сцену и измерительные инструменты. После каждого логического этапа — CI на exact feature SHA и только feature prerelease по контракту владельца.
