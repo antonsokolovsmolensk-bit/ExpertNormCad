@@ -1019,3 +1019,10 @@ SHA-256 ZIP:
 
 
 - Corrected the cloud-canvas click handler to await the background full-PLY vertex scan asynchronously; the WPF dispatcher is not blocked during exact snapping.
+
+
+### Legacy queue isolation hardening
+
+- Force-rebuild now writes its verified archive to a sibling versioned backup root and starts reconstruction in a fresh sibling run root. The original selected-block workspace and its containing legacy HCE600_Stitch_Current directory remain unchanged; no legacy queue-state.json is opened for writing or moved.
+- Explicit pooled Replan now rejects output roots named HCE600_Stitch_Current or HCE600_Stitch_Pooled. It must use a separate dedicated output directory; the legacy folders and queue-state.json remain read-only.
+- Backup creation now rejects reparse-point backup roots, block folders and version folders, including when the backup root is outside the source output directory.

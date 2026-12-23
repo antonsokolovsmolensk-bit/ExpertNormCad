@@ -27,7 +27,8 @@ public static class Hce600SelectedBlockArtifactArchive
           "HCE600_SPARSE_MODEL_QA.json", "HCE600_GEOREFERENCE_QA.json",
           "HCE600_GEOREFERENCE_MANIFEST.json" };
 
-    public static string CreateAndVerify(string outputRoot, string blockKey, string workspace)
+    public static string CreateAndVerify(string outputRoot, string blockKey, string workspace,
+        string? backupBaseDirectory = null)
     {
         if (string.IsNullOrWhiteSpace(blockKey)) throw new ArgumentException("Block key is required.", nameof(blockKey));
         string root = Path.GetFullPath(outputRoot);
@@ -37,16 +38,19 @@ public static class Hce600SelectedBlockArtifactArchive
         RejectReparsePath(source, runsRoot);
         if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
 
-        string backupRoot = Path.GetFullPath(Path.Combine(root, "_SELECTED_BLOCK_BACKUPS"));
+        string backupRoot = Path.GetFullPath(backupBaseDirectory ??
+            Path.Combine(root, "_SELECTED_BLOCK_BACKUPS"));
         EnsureOutside(backupRoot, runsRoot);
         Directory.CreateDirectory(backupRoot);
-        RejectReparsePath(backupRoot, root);
+        RejectReparsePath(backupRoot, Path.GetPathRoot(backupRoot)!);
         string blockFolder = Path.Combine(backupRoot, SafeName(blockKey));
         Directory.CreateDirectory(blockFolder);
+        RejectReparsePath(blockFolder, backupRoot);
         string version = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
             + "_" + Guid.NewGuid().ToString("N")[..8];
         string destination = Path.Combine(blockFolder, version);
         Directory.CreateDirectory(destination);
+        RejectReparsePath(destination, blockFolder);
 
         var entries = new List<Entry>();
         foreach (string directory in ApprovedDirectories)

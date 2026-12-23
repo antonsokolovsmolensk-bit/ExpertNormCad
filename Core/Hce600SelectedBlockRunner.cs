@@ -182,20 +182,21 @@ public static class Hce600SelectedBlockRunner
         if (!string.Equals(guard.Status, "NeedsReview", StringComparison.Ordinal))
             throw new InvalidOperationException("Force-rebuild разрешён только для блока, который Resume Guard классифицировал как NEEDS_REVIEW: " + guard.Message);
         string workspace = GetBlockWorkspacePath(root, blockKey);
-        string archive = Hce600SelectedBlockArtifactArchive.CreateAndVerify(root, blockKey, workspace);
-        // Keep the entire old workspace as a second recovery copy; do not recursively delete it.
-        string archiveParent = Directory.GetParent(archive)!.FullName;
-        string preservedWorkspace = Path.Combine(archiveParent,
-            Path.GetFileName(archive) + "_previous-workspace");
-        if (Directory.Exists(preservedWorkspace) || File.Exists(preservedWorkspace))
-            throw new IOException("Versioned previous-workspace destination already exists.");
-        Directory.Move(workspace, preservedWorkspace);
+        string parent = Directory.GetParent(root)?.FullName
+            ?? throw new InvalidOperationException("Force-rebuild requires an output root with a parent directory.");
+        string backupBase = Path.Combine(parent, Path.GetFileName(root) + "_SELECTED_BLOCK_BACKUPS");
+        string archive = Hce600SelectedBlockArtifactArchive.CreateAndVerify(root, blockKey, workspace, backupBase);
         Hce600SelectedBlockArtifactArchive.Verify(archive,
             Path.Combine(archive, "manifest.sha256.json"));
-        progress?.Report("Предыдущие dense/mesh/georeference artifacts архивированы и SHA-256 проверен: " + archive);
-        progress?.Report("Запускаю изолированную повторную реконструкцию. Старый workspace сохранён: " + preservedWorkspace);
+        progress?.Report("Предыдущие dense/mesh/georeference artifacts архивированы и SHA-256 проверены: " + archive);
+        progress?.Report("Старый workspace и legacy queue оставлены без изменений. Запускаю пересчёт в новом изолированном каталоге.");
+        string newRunRoot = Path.Combine(parent, Path.GetFileName(root) + "_FORCE_REBUILD_" +
+            DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "_" +
+            Guid.NewGuid().ToString("N")[..8]);
+        if (Directory.Exists(newRunRoot) || File.Exists(newRunRoot))
+            throw new IOException("Force-rebuild run workspace already exists; refusing to overwrite it.");
         var singleQueue = CreateSingleBlockQueue(queue, blockKey);
-        return await RunCoreAsync(inspection, singleQueue, blockKey, root, threads,
+        return await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
             cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
             colmapRunner, openMvsRunner, validateToolchain).ConfigureAwait(false);
     }

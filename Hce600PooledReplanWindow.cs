@@ -65,7 +65,7 @@ public sealed class Hce600PooledReplanWindow : Window
             return;
         }
         if (MessageBox.Show(this,
-            "Подтвердите явную пересборку pooled-плана. Предыдущий pooled v2 manifest будет скопирован в versioned history с SHA-256. Legacy queue-state.json и HCE600_Stitch_Current не изменяются; существующие block workspaces не запускаются и не удаляются. Продолжить?",
+            "Подтвердите явную пересборку pooled-плана в указанном отдельном каталоге. Предыдущий pooled v2 manifest будет скопирован в versioned history с SHA-256. HCE600_Stitch_Current, HCE600_Stitch_Pooled, legacy queue-state.json и существующие block workspaces не изменяются. Продолжить?",
             "Подтверждение Replan", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 

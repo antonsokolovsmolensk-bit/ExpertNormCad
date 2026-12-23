@@ -109,7 +109,7 @@ public sealed class Hce600ForceRebuildWindow : Window
         string key = selectedText.Split(new[] { "  |  " }, StringSplitOptions.None)[0];
         if (!_reviewBlocks.TryGetValue(key, out var block)) return;
         if (MessageBox.Show(this,
-            "Подтвердите Force-rebuild блока " + key + ". Сначала будет создан и проверен SHA-256 архив прежних dense/mesh/georeference artifacts; старый workspace сохранится отдельно. Только после этого запустится новый изолированный pipeline. Продолжить?",
+            "Подтвердите Force-rebuild блока " + key + ". Сначала будет создан и проверен SHA-256 архив прежних dense/mesh/georeference artifacts во внешнем versioned каталоге. Исходный workspace и legacy queue останутся без изменений; пересчёт пойдёт в новый изолированный каталог. Продолжить?",
             "Подтверждение Force-rebuild", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
 
         foreach (var item in _queue.Blocks) item.Selected = false;
@@ -121,11 +121,11 @@ public sealed class Hce600ForceRebuildWindow : Window
             var result = await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
                 _inspection, _queue, key, _outputRoot, Math.Clamp(Environment.ProcessorCount, 1, 8),
                 CancellationToken.None, progress);
-            _status.Text = result.Message + Environment.NewLine + "Workspace: " + result.Workspace +
-                Environment.NewLine + "Dense/Georeferenced: " + result.DensePly;
+            _status.Text = result.Message + Environment.NewLine + "Новый изолированный workspace: " + result.Workspace +
+                Environment.NewLine + "Dense/Georeferenced: " + result.DensePly +
+                Environment.NewLine + "Исходный workspace и legacy queue сохранены без изменений.";
             MessageBox.Show(this, _status.Text, "Force-rebuild завершён", MessageBoxButton.OK,
                 result.GeoreferenceSucceeded ? MessageBoxImage.Information : MessageBoxImage.Warning);
-            await InspectAsync();
         }
         catch (Exception ex)
         {

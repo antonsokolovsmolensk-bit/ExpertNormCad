@@ -9219,3 +9219,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - 3D digitizing snapping scans the complete PLY vertex stream in a background task (not only the display decimation sample). DXF export supports picket-only POINT files as well as combined 3D POLYLINE + POINT output.
+
+
+- Legacy queue protection is enforced at runtime: Force-rebuild writes the SHA-256 verified artifact archive and new reconstruction workspace to separate sibling directories, preserving the original workspace and HCE600_Stitch_Current. Explicit Replan rejects HCE600_Stitch_Current and HCE600_Stitch_Pooled as output targets and requires a separate directory.

@@ -58,6 +58,13 @@ public static partial class Hce600BlockStitchEngine
 
         string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (explicitReplan)
+        {
+            string outputLeaf = Path.GetFileName(output);
+            if (outputLeaf.Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
+                outputLeaf.Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Explicit Replan must write to a new dedicated output directory; protected legacy HCE600_Stitch_Current/HCE600_Stitch_Pooled folders are read-only.");
+        }
         if (string.Equals(source, output, StringComparison.OrdinalIgnoreCase) ||
             output.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Каталог результатов не может находиться внутри исходного дерева HCE600.");
