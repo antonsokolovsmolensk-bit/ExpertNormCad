@@ -221,14 +221,14 @@ static void TestHce600PooledOverviewLayer(string root)
             !Hce600PooledOverviewLayer.IsEngineeringEligible(8, double.NaN, 0.01),
         "Insufficient controls, excessive vertical RMS or invalid metrics must be excluded from engineering DTM.");
     string source = Path.Combine(root, "overview-source.ply");
-    File.WriteAllText(source, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n1 2 3\\n");
+    File.WriteAllText(source, "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n1 2 3\n");
     string saved = Hce600PooledOverviewLayer.Save(Path.Combine(root, "pooled-results"), source, 7,
         "POOL/TEST/block_0007", "Synthetic weak block", "COLMAP_LOCAL_UNREGISTERED", 2, double.NaN, double.NaN);
     Require(File.Exists(saved) && File.Exists(Path.ChangeExtension(saved, ".json")),
         "Uncertain dense cloud must be physically saved with sidecar metadata in OVERVIEW.");
     string metadata = File.ReadAllText(Path.ChangeExtension(saved, ".json"));
     Require(metadata.Contains(Hce600PooledOverviewLayer.LayerName) &&
-            metadata.Contains("\\"engineeringDtmEligible\\": false") &&
+            metadata.Contains("\"engineeringDtmEligible\": false") &&
             metadata.Contains("COLMAP_LOCAL_UNREGISTERED"),
         "Overview metadata must explicitly prohibit engineering DTM use and disclose local coordinate status.");
 }
@@ -1145,7 +1145,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(outputDirectory);
         string ply = Path.Combine(outputDirectory, "scene_dense.ply");
-        File.WriteAllText(ply, "ply\\nformat ascii 1.0\\ncomment synthetic regression fixture padded beyond readiness threshold\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\n");
+        File.WriteAllText(ply, "ply\nformat ascii 1.0\ncomment synthetic regression fixture padded beyond readiness threshold\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n");
         return new ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.Result(
             true, "fake CPU dense pass", Path.Combine(outputDirectory, "scene.mvs"), ply,
             1, false, Path.Combine(outputDirectory, "logs"), "test adapter");
@@ -1179,7 +1179,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
         "Selected-block workspace must contain only the selected block's copied images.");
     string protectedPly = Path.Combine(incompleteWorkspace, "openmvs", "scene_dense.ply");
     Directory.CreateDirectory(Path.GetDirectoryName(protectedPly)!);
-    File.WriteAllText(protectedPly, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n0 0 0\n" + new string(' ', 160));
+    File.WriteAllText(protectedPly, "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n" + new string(' ', 160));
     bool completedWorkspaceProtected = false;
     try
     {
@@ -2137,8 +2137,8 @@ static void TestGeoreference(string root)
             result.PosFileNameMatches == 12 && result.ValidEnhPairs == 12,
         "Source posFile rows, source images, registered COLMAP cameras and matched E/N/H pairs must be reported independently.");
     Require(File.Exists(report + ".matching.json") &&
-            File.ReadAllText(report + ".matching.json").Contains("\\"registeredColmapCameraPoses\\": 12") &&
-            File.ReadAllText(report + ".matching.json").Contains("\\"sourcePosFileCoordinateRows\\": 12"),
+            File.ReadAllText(report + ".matching.json").Contains("\"registeredColmapCameraPoses\": 12") &&
+            File.ReadAllText(report + ".matching.json").Contains("\"sourcePosFileCoordinateRows\": 12"),
         "Independent source-coordinate and registered-camera diagnostic report missing.");
     Require(result.RmsResidual < 0.001, "Synthetic transform residual is too large: " + result.RmsResidual);
     Require(result.HeightApplied && result.RmsHeightResidual < 0.001,
