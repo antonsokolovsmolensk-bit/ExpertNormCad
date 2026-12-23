@@ -60,10 +60,12 @@ public static partial class Hce600BlockStitchEngine
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (explicitReplan)
         {
-            string outputLeaf = Path.GetFileName(output);
-            if (outputLeaf.Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
-                outputLeaf.Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Explicit Replan must write to a new dedicated output directory; protected legacy HCE600_Stitch_Current/HCE600_Stitch_Pooled folders are read-only.");
+            for (DirectoryInfo? ancestor = new DirectoryInfo(output); ancestor != null; ancestor = ancestor.Parent)
+            {
+                if (ancestor.Name.Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
+                    ancestor.Name.Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Explicit Replan must write to a new dedicated output directory outside protected legacy HCE600_Stitch_Current/HCE600_Stitch_Pooled folders.");
+            }
         }
         if (string.Equals(source, output, StringComparison.OrdinalIgnoreCase) ||
             output.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))

@@ -197,9 +197,38 @@ public static class Hce600SelectedBlockRunner
         if (Directory.Exists(newRunRoot) || File.Exists(newRunRoot))
             throw new IOException("Force-rebuild run workspace already exists; refusing to overwrite it.");
         var singleQueue = CreateSingleBlockQueue(queue, blockKey);
-        Result run = await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
-            cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
-            colmapRunner, openMvsRunner, validateToolchain).ConfigureAwait(false);
+        Result run;
+        try
+        {
+            run = await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
+                cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
+                colmapRunner, openMvsRunner, validateToolchain).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception pipelineError)
+        {
+            string partialWorkspace = GetBlockWorkspacePath(newRunRoot, blockKey);
+            string partialDense = Path.Combine(partialWorkspace, "openmvs", "scene_dense.ply");
+            if (File.Exists(partialDense) && new FileInfo(partialDense).Length >= 128)
+            {
+                try
+                {
+                    string partialResults = Path.Combine(newRunRoot, "01_РЕЗУЛЬТАТЫ", "POOLED");
+                    string overview = Hce600PooledOverviewLayer.Save(partialResults, partialDense, 1,
+                        blockKey, "Force-rebuild pipeline did not complete all QA stages; partial dense output is retained as context only.",
+                        "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                    progress?.Report("Force-rebuild pipeline завершился с ошибкой; частичное dense-облако сохранено в OVERVIEW: " + overview);
+                    throw new InvalidOperationException("Force-rebuild pipeline failed after producing dense output; partial cloud was preserved in OVERVIEW: " + overview, pipelineError);
+                }
+                catch (InvalidOperationException) { throw; }
+                catch (Exception overviewError)
+                {
+                    throw new AggregateException("Force-rebuild pipeline failed; partial dense PLY remains at " +
+                        partialDense + ", but OVERVIEW routing also failed.", pipelineError, overviewError);
+                }
+            }
+            throw;
+        }
         string pooledResults = Path.Combine(newRunRoot, "01_РЕЗУЛЬТАТЫ", "POOLED");
         Directory.CreateDirectory(pooledResults);
         if (run.GeoreferenceSucceeded)

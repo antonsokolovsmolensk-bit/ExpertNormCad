@@ -41,14 +41,17 @@ public static class Hce600SelectedBlockArtifactArchive
         string backupRoot = Path.GetFullPath(backupBaseDirectory ??
             Path.Combine(root, "_SELECTED_BLOCK_BACKUPS"));
         EnsureOutside(backupRoot, runsRoot);
+        RejectReparsePath(backupRoot, Path.GetPathRoot(backupRoot)!);
         Directory.CreateDirectory(backupRoot);
         RejectReparsePath(backupRoot, Path.GetPathRoot(backupRoot)!);
         string blockFolder = Path.Combine(backupRoot, SafeName(blockKey));
+        RejectReparsePath(blockFolder, backupRoot);
         Directory.CreateDirectory(blockFolder);
         RejectReparsePath(blockFolder, backupRoot);
         string version = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
             + "_" + Guid.NewGuid().ToString("N")[..8];
         string destination = Path.Combine(blockFolder, version);
+        RejectReparsePath(destination, blockFolder);
         Directory.CreateDirectory(destination);
         RejectReparsePath(destination, blockFolder);
 

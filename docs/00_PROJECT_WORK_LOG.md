@@ -1046,3 +1046,12 @@ SHA-256 ZIP:
 - Pinned selected-block OpenMVS invocation to resolution level 1 explicitly (rather than relying only on the engine default).
 - Fixed the external-archive regression fixture to use a separate legacy output root, so it actually proves that no backup directory is written inside that protected root.
 - Compass reset now synchronizes the restored orientation back to the main CAD/map camera.
+
+
+### Final safety hardening and package validation
+
+- Backup-root, block-folder and version-folder reparse-point checks now run before directory creation and again immediately after creation.
+- Explicit Replan rejects any output directory whose ancestor is HCE600_Stitch_Current or HCE600_Stitch_Pooled, not only exact-name output paths; regression coverage includes nested output paths.
+- If Force-rebuild fails after OpenMVS has already produced a dense PLY, that partial cloud is automatically preserved in OVERVIEW as unregistered/context-only instead of being lost or mistaken for WORKING.
+- Top and isometric view presets propagate camera orientation back to the main CAD/map view; compass reset and drag synchronization are bidirectional.
+- Windows build and all three regression suites passed on the immediately preceding implementation commit; this packaging commit carries the final safety/test refinements and will be validated on its exact SHA before publication.

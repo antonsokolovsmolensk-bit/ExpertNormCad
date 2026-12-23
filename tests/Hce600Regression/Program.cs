@@ -630,9 +630,13 @@ static void TestHce600PooledExecutionLegacyGuard(string root)
         "The integrated pooled executor must stop before discovery/runtime startup when a legacy queue-state.json exists.");
 
     foreach (string protectedName in new[] { "HCE600_Stitch_Current", "HCE600_Stitch_Pooled" })
+    foreach (string protectedRoot in new[]
+    {
+        Path.Combine(root, protectedName),
+        Path.Combine(root, protectedName, "nested-output")
+    })
     {
         bool protectedRootRejected = false;
-        string protectedRoot = Path.Combine(root, protectedName);
         try
         {
             Hce600BlockStitchEngine.RunPooledAsync(source, protectedRoot, matcherOverlap: 10,
@@ -641,10 +645,10 @@ static void TestHce600PooledExecutionLegacyGuard(string root)
         }
         catch (InvalidOperationException ex)
         {
-            protectedRootRejected = ex.Message.Contains("dedicated output directory", StringComparison.OrdinalIgnoreCase);
+            protectedRootRejected = ex.Message.Contains("protected legacy", StringComparison.OrdinalIgnoreCase);
         }
         Require(protectedRootRejected && !Directory.Exists(protectedRoot),
-            "Explicit Replan must refuse protected legacy " + protectedName + " and must not create or modify it.");
+            "Explicit Replan must refuse protected legacy roots and every nested output path without creating or modifying them: " + protectedRoot);
     }
 }
 

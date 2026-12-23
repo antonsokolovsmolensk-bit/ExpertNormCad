@@ -9228,3 +9228,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - Force-rebuild UI supports multi-select NEEDS_REVIEW blocks and processes each serially with an independent verified backup and isolated run. OpenMVS Level 1 is explicitly passed by the selected-block runner; compass reset propagates orientation to the main CAD/map camera.
+
+
+- Final hardening: Replan refuses nested output paths anywhere under protected legacy queue roots; archive creation validates reparse-point ancestry before and after creating backup directories; partial dense output after a failed Force-rebuild is routed to OVERVIEW; top/isometric presets synchronize with the main map camera.

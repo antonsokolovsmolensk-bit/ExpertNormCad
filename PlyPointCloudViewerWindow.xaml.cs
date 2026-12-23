@@ -435,6 +435,7 @@ public partial class PlyPointCloudViewerWindow : Window
         _pitch = 0;
         _zoom = 1;
         _panX = _panY = 0;
+        SharedOrientationChanged?.Invoke(_yaw, _pitch);
         CloudCanvas.InvalidateVisual();
     }
 
@@ -444,6 +445,7 @@ public partial class PlyPointCloudViewerWindow : Window
         _pitch = 32;
         _zoom = 1;
         _panX = _panY = 0;
+        SharedOrientationChanged?.Invoke(_yaw, _pitch);
         CloudCanvas.InvalidateVisual();
     }
 
