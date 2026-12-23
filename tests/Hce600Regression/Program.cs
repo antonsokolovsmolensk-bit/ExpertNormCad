@@ -65,6 +65,7 @@ try
     TestHce600ResumeQueueStore(root);
     TestHce600SpatialSequenceMatcher(root);
     TestHce600PooledPlanner(root);
+    TestHce600PooledOverviewLayer(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600PooledFrameIntake(root);
@@ -208,6 +209,28 @@ static void TestHce600PooledPlanner(string root)
         largeBridgePlan.Blocks.Where(b => b.IsBridge).All(b => !Hce600PooledBlockPlanner.ContributesSurfaceProducts(b)),
         "A substantial vertical overlap remains a context-only bridge and never owns DSM/DTM samples.");
 
+}
+
+
+static void TestHce600PooledOverviewLayer(string root)
+{
+    Require(Hce600PooledOverviewLayer.IsEngineeringEligible(6, 0.5, 0.099),
+        "A six-control block within the vertical engineering tolerance should be eligible.");
+    Require(!Hce600PooledOverviewLayer.IsEngineeringEligible(5, 0.01, 0.01) &&
+            !Hce600PooledOverviewLayer.IsEngineeringEligible(8, 0.5, 0.101) &&
+            !Hce600PooledOverviewLayer.IsEngineeringEligible(8, double.NaN, 0.01),
+        "Insufficient controls, excessive vertical RMS or invalid metrics must be excluded from engineering DTM.");
+    string source = Path.Combine(root, "overview-source.ply");
+    File.WriteAllText(source, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n1 2 3\\n");
+    string saved = Hce600PooledOverviewLayer.Save(Path.Combine(root, "pooled-results"), source, 7,
+        "POOL/TEST/block_0007", "Synthetic weak block", "COLMAP_LOCAL_UNREGISTERED", 2, double.NaN, double.NaN);
+    Require(File.Exists(saved) && File.Exists(Path.ChangeExtension(saved, ".json")),
+        "Uncertain dense cloud must be physically saved with sidecar metadata in OVERVIEW.");
+    string metadata = File.ReadAllText(Path.ChangeExtension(saved, ".json"));
+    Require(metadata.Contains(Hce600PooledOverviewLayer.LayerName) &&
+            metadata.Contains("\\"engineeringDtmEligible\\": false") &&
+            metadata.Contains("COLMAP_LOCAL_UNREGISTERED"),
+        "Overview metadata must explicitly prohibit engineering DTM use and disclose local coordinate status.");
 }
 
 static void TestHce600PooledFrameNamespace(string root)

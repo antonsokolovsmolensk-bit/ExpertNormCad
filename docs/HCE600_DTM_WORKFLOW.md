@@ -186,3 +186,13 @@ For each block it reports `database.db`, COLMAP sparse model / text poses, undis
 - WORKING eligibility requires at least six accepted registered camera controls and vertical RMS within the configured engineering tolerance. Unregistered/approximate/local COLMAP coordinates must never be labelled geodetic E/N/H.
 - DXF and MapInfo exports must preserve OVERVIEW as a distinct subdued layer/table and must never feed it into DTM/elevation calculations.
 - These are acceptance requirements, not a completion claim: mark the layer implemented only after pooled execution, exporters and regression fixtures enforce the separation.
+
+
+## OVERVIEW physical preservation and engineering gate — 23.12.2026
+
+- Добавлен отдельный физический каталог `01_РЕЗУЛЬТАТЫ/POOLED/OVERVIEW` и sidecar JSON с исходным PLY, SHA-256, статусом координат, причиной помещения в OVERVIEW и метриками геопривязки. Для облака без подтверждённой привязки координатный статус явно `COLMAP_LOCAL_UNREGISTERED`; локальная система COLMAP не выдаётся за МСК-25.
+- Pooled path больше не отправляет в инженерные surface/DTM продукты блоки только на основании прежнего мягкого QA. WORKING gate требует не менее 6 inlier camera controls, конечный RMS E/N и RMS H не более 0,10 м. Иначе геопривязанный/непривязанный PLY копируется в OVERVIEW с `engineeringDtmEligible=false` и не передаётся в `AddBlockSurfaceProducts`.
+- При неудаче georeference-only repair или финальной привязки существующий `scene_dense.ply` сохраняется в OVERVIEW как локальное COLMAP-облако; OpenMVS повторно не запускается ради этой классификации.
+- Добавлена регрессия для физической копии, sidecar и запрета инженерного DTM при менее 6 контролях / RMS H выше 0,10 м / невалидных метриках.
+- DXF/MapInfo экспорт OVERVIEW пока не подключён; UMat/OpenCL child-process smoke test 64×64 с hard timeout 500 ms и CPU fallback также остаётся незавершённым. Не заявлять эти части готовыми.
+- Изменения требуют нового Windows CI. До успешного прогона статус сборки — не подтверждён.

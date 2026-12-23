@@ -258,11 +258,20 @@ public static partial class Hce600BlockStitchEngine
             {
                 string restoredPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
                 File.Copy(inspection.PointCloudPath, restoredPly, overwrite: true);
-                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                bool restoredEngineering = Hce600PooledOverviewLayer.IsEngineeringEligible(
+                    inspection.InlierCameraControls, inspection.HorizontalRms, inspection.VerticalRms);
+                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && restoredEngineering)
                     AddBlockSurfaceProducts(restoredPly, blockNumber);
-                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
+                else if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                    Hce600PooledOverviewLayer.Save(resultsRoot, inspection.PointCloudPath, blockNumber,
+                        blockPlan.Key, "Georeference passed legacy QA but vertical RMS exceeds the engineering DTM tolerance.",
+                        "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", inspection.InlierCameraControls,
+                        inspection.HorizontalRms, inspection.VerticalRms);
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
+                    restoredEngineering ? "COMPLETED" : "OVERVIEW",
+                    restoredEngineering ? null : "Saved as OVERVIEW; excluded from engineering DTM.");
                 completed++;
-                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: READY; validated georeferenced block reused.");
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(restoredEngineering ? "WORKING" : "OVERVIEW")}; validated georeferenced block reused.");
                 continue;
             }
             if (Directory.Exists(workspace))
@@ -344,19 +353,31 @@ public static partial class Hce600BlockStitchEngine
                         string repairedResult = Path.Combine(resultsRoot,
                             $"pooled_block_{blockNumber:D4}_ENH_local.ply");
                         File.Copy(georeferencedPly, repairedResult, overwrite: true);
-                        if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                        bool repairEngineering = Hce600PooledOverviewLayer.IsEngineeringEligible(
+                            repair.InlierCameraControls, repair.RmsResidual, repair.RmsHeightResidual);
+                        if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && repairEngineering)
                             AddBlockSurfaceProducts(repairedResult, blockNumber);
-                        Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED",
-                            "Recovered E/N/H georeferencing from preserved COLMAP/OpenMVS artifacts; dense reconstruction was not rerun.");
+                        else if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                            Hce600PooledOverviewLayer.Save(resultsRoot, repairedResult, blockNumber, blockPlan.Key,
+                                "Recovered E/N/H fit is usable for visual overview but exceeds engineering DTM vertical RMS tolerance.",
+                                "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", repair.InlierCameraControls,
+                                repair.RmsResidual, repair.RmsHeightResidual);
+                        Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
+                            repairEngineering ? "COMPLETED" : "OVERVIEW",
+                            "Recovered E/N/H georeferencing from preserved COLMAP/OpenMVS artifacts; OpenMVS was not rerun.");
                         completed++;
-                        report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: COMPLETE; E/N/H repaired from existing dense PLY; OpenMVS not rerun; controls={repair.InlierCameraControls}/{repair.MatchedCameraControls}; RMS EN={repair.RmsResidual:F3}; RMS H={repair.RmsHeightResidual:F3}.");
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(repairEngineering ? "WORKING" : "OVERVIEW")}; georeference-only repair; OpenMVS not rerun; controls={repair.InlierCameraControls}/{repair.MatchedCameraControls}; RMS EN={repair.RmsResidual:F3}; RMS H={repair.RmsHeightResidual:F3}.");
                         continue;
                     }
                     catch (Exception repairError)
                     {
                         try { if (File.Exists(repairPly)) File.Delete(repairPly); } catch { }
+                        if (File.Exists(existingDensePly))
+                            Hce600PooledOverviewLayer.Save(resultsRoot, existingDensePly, blockNumber, blockPlan.Key,
+                                "Georeference-only repair failed; preserved dense cloud is unregistered/local COLMAP geometry.",
+                                "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
-                            "NEEDS_REVIEW", "Dense artifacts preserved; georeference-only repair failed: " + repairError.Message);
+                            "NEEDS_REVIEW", "Dense artifacts preserved in OVERVIEW; georeference-only repair failed: " + repairError.Message);
                         failed++;
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing dense artifacts preserved; georeference-only repair failed. {repairError.Message}");
                         continue;
@@ -510,12 +531,21 @@ public static partial class Hce600BlockStitchEngine
                     sourceImages.Length, georeference, sourceImages);
                 string resultPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
                 File.Copy(georeferencedPly, resultPly, overwrite: true);
-                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                bool engineeringEligible = Hce600PooledOverviewLayer.IsEngineeringEligible(
+                    georeference.InlierCameraControls, georeference.RmsResidual, georeference.RmsHeightResidual);
+                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && engineeringEligible)
                     AddBlockSurfaceProducts(resultPly, blockNumber);
+                else if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
+                    Hce600PooledOverviewLayer.Save(resultsRoot, resultPly, blockNumber, blockPlan.Key,
+                        "Georeference does not meet the stricter engineering DTM vertical RMS tolerance.",
+                        "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", georeference.InlierCameraControls,
+                        georeference.RmsResidual, georeference.RmsHeightResidual);
 
-                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "COMPLETED");
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
+                    engineeringEligible ? "COMPLETED" : "OVERVIEW",
+                    engineeringEligible ? null : "Saved to OVERVIEW; excluded from engineering DTM.");
                 completed++;
-                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: COMPLETE; kind={(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(engineeringEligible ? "WORKING" : "OVERVIEW")}; kind={(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
             }
             catch (OperationCanceledException)
             {
@@ -525,6 +555,20 @@ public static partial class Hce600BlockStitchEngine
             }
             catch (Exception ex)
             {
+                string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
+                if (File.Exists(preservedDense))
+                {
+                    try
+                    {
+                        Hce600PooledOverviewLayer.Save(resultsRoot, preservedDense, blockNumber, blockPlan.Key,
+                            "Dense reconstruction preserved but E/N/H georeference/engineering QA did not pass.",
+                            "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                    }
+                    catch (Exception overviewError)
+                    {
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] OVERVIEW copy warning: {overviewError.Message}");
+                    }
+                }
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "FAILED", ex.ToString());
                 failed++;
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: FAILED; artifacts preserved. {ex.Message}");

@@ -9080,3 +9080,13 @@ Pooled Spatial + Sequence matching uses ordered neighbours ±15 frames and local
 Georeference matching diagnostics separately count source images, `posFile_NE.txt` coordinate rows, registered COLMAP camera poses, path matches, posFile name matches, valid E/N/H pairs, invalid coordinate rows and ambiguous names. Only valid matched pairs enter georeference QA.
 
 Physical OVERVIEW export/DTM isolation and timeout-isolated OpenCV UMat/OpenCL smoke test remain pending until implementation and regression validation. Never write to legacy `HCE600_Stitch_Current/queue-state.json`.
+
+
+## OVERVIEW physical preservation and engineering gate — 23.12.2026
+
+- Добавлен отдельный физический каталог `01_РЕЗУЛЬТАТЫ/POOLED/OVERVIEW` и sidecar JSON с исходным PLY, SHA-256, статусом координат, причиной помещения в OVERVIEW и метриками геопривязки. Для облака без подтверждённой привязки координатный статус явно `COLMAP_LOCAL_UNREGISTERED`; локальная система COLMAP не выдаётся за МСК-25.
+- Pooled path больше не отправляет в инженерные surface/DTM продукты блоки только на основании прежнего мягкого QA. WORKING gate требует не менее 6 inlier camera controls, конечный RMS E/N и RMS H не более 0,10 м. Иначе геопривязанный/непривязанный PLY копируется в OVERVIEW с `engineeringDtmEligible=false` и не передаётся в `AddBlockSurfaceProducts`.
+- При неудаче georeference-only repair или финальной привязки существующий `scene_dense.ply` сохраняется в OVERVIEW как локальное COLMAP-облако; OpenMVS повторно не запускается ради этой классификации.
+- Добавлена регрессия для физической копии, sidecar и запрета инженерного DTM при менее 6 контролях / RMS H выше 0,10 м / невалидных метриках.
+- DXF/MapInfo экспорт OVERVIEW пока не подключён; UMat/OpenCL child-process smoke test 64×64 с hard timeout 500 ms и CPU fallback также остаётся незавершённым. Не заявлять эти части готовыми.
+- Изменения требуют нового Windows CI. До успешного прогона статус сборки — не подтверждён.
