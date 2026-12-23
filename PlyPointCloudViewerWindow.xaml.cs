@@ -814,7 +814,7 @@ public partial class PlyPointCloudViewerWindow : Window
         CloudCanvas.InvalidateVisual();
     }
 
-    private void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
+    private async void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
         Point click = e.GetPosition(CloudCanvas);

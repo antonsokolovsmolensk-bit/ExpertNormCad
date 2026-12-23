@@ -1016,3 +1016,6 @@ SHA-256 ZIP:
 
 - Digitizing snap now streams the complete PLY vertex set in a background task rather than snapping only to the renderer's display sample. The UI remains responsive while exact nearest-vertex screen-space snapping is evaluated.
 - DXF export now also supports standalone 3D POINT pickets without requiring a dummy two-vertex polyline; regression coverage added.
+
+
+- Corrected the cloud-canvas click handler to await the background full-PLY vertex scan asynchronously; the WPF dispatcher is not blocked during exact snapping.
