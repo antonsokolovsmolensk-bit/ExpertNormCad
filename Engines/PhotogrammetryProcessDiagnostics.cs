@@ -219,7 +219,16 @@ namespace ExpertNormCAD.Engines
                                 });
                             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
                             catch (Exception ex) { WriteLine("watchdog-kill-error", ex.ToString()); }
-                            try { await process.WaitForExitAsync().ConfigureAwait(false); } catch { }
+                            try
+                            {
+                                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                                process.WaitForExit();
+                            }
+                            catch (Exception waitEx)
+                            {
+                                WriteLine("watchdog-wait-error", waitEx.ToString());
+                                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                            }
                             int watchdogExitCode = -1;
                             try { if (process.HasExited) watchdogExitCode = process.ExitCode; } catch { }
                             WriteLine("watchdog", $"WATCHDOG_TERMINATED; ExitCode={watchdogExitCode}; Command={command}");
@@ -320,8 +329,23 @@ namespace ExpertNormCAD.Engines
             {
                 try
                 {
-                    var info = new FileInfo(candidate);
-                    parts.Add(info.Exists ? $"{candidate}|{info.Length}|{info.LastWriteTimeUtc.Ticks}" : $"{candidate}|missing");
+                    if (Directory.Exists(candidate))
+                    {
+                        var directory = new DirectoryInfo(candidate);
+                        long newestWrite = directory.LastWriteTimeUtc.Ticks;
+                        int directoryCount = 1;
+                        foreach (string childPath in Directory.EnumerateDirectories(candidate, "*", SearchOption.AllDirectories))
+                        {
+                            directoryCount++;
+                            try { newestWrite = Math.Max(newestWrite, Directory.GetLastWriteTimeUtc(childPath).Ticks); } catch { }
+                        }
+                        parts.Add($"{candidate}|directory|{newestWrite}|{directoryCount}");
+                    }
+                    else
+                    {
+                        var info = new FileInfo(candidate);
+                        parts.Add(info.Exists ? $"{candidate}|{info.Length}|{info.LastWriteTimeUtc.Ticks}" : $"{candidate}|missing");
+                    }
                 }
                 catch (Exception ex) { parts.Add($"{candidate}|error:{ex.GetType().Name}"); }
             }

@@ -2289,7 +2289,6 @@ namespace ExpertNormCAD.Core
                 if (arguments[i] is "--database_path" or "--output_path" or "--output_dir")
                 {
                     activityFile = Path.IsPathRooted(arguments[i + 1]) ? arguments[i + 1] : Path.GetFullPath(Path.Combine(cwd, arguments[i + 1]));
-                    if (arguments[i] != "--database_path" && Directory.Exists(activityFile)) activityFile = null;
                     break;
                 }
             await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token,
