@@ -228,8 +228,8 @@ static void TestHce600PooledOverviewLayer(string root)
         "Uncertain dense cloud must be physically saved with sidecar metadata in OVERVIEW.");
     string compatibleRoot = Path.Combine(root, "pooled-compatible-overview");
     string compatibleSource = Path.Combine(root, "overview-compatible-source.ply");
-    File.WriteAllText(compatibleSource, "ply\\nformat ascii 1.0\\nelement vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n4 5 6\\n");
-    Hce600PooledOverviewLayer.Save(compatibleRoot, source, 1, "POOL/TEST/compatible_1",
+    File.WriteAllText(compatibleSource, "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n4 5 6\n");
+    Hce600PooledOverviewLayer.Save(compatibleRoot, compatibleSource, 1, "POOL/TEST/compatible_1",
         "Weak but georeferenced block", "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", 6, 0.8, 0.12);
     Hce600PooledOverviewLayer.Save(compatibleRoot, compatibleSource, 2, "POOL/TEST/compatible_2",
         "Weak but georeferenced block", "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", 6, 0.7, 0.11);
