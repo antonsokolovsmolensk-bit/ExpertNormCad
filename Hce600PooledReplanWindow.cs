@@ -16,7 +16,7 @@ public sealed class Hce600PooledReplanWindow : Window
     private readonly TextBox _output = new() { MinWidth = 540, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
     private readonly TextBlock _status = new() { Text = "Выберите исходную папку HCE600 и каталог результатов.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
-    private readonly Button _run = new() { Content = "Пересобрать сетку блоков", Padding = new Thickness(12, 7),
+    private readonly Button _run = new() { Content = "Пересобрать сетку блоков", Padding = new Thickness(12, 7, 12, 7),
         Background = new SolidColorBrush(Color.FromRgb(124, 45, 18)), Foreground = Brushes.White };
     private CancellationTokenSource? _cancellation;
 
@@ -42,7 +42,7 @@ public sealed class Hce600PooledReplanWindow : Window
     private UIElement BuildFolderRow(TextBox target, string title)
     {
         var row = new DockPanel();
-        var browse = new Button { Content = "Обзор…", Padding = new Thickness(10, 4), Margin = new Thickness(8, 4, 0, 8),
+        var browse = new Button { Content = "Обзор…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 4, 0, 8),
             ToolTip = title };
         browse.Click += (_, _) =>
         {

@@ -998,3 +998,8 @@ SHA-256 ZIP:
 - The confirmed action uses the existing safe sequence: versioned allowlist backup → SHA-256 manifest verification → move the previous complete workspace into the archive history → create a fresh isolated block workspace → Spatial (only with usable local pose priors) + Sequential + Exhaustive matching → Mapper QA → OpenMVS CPU Level 1 → E/N/H georeference QA.
 - Source task databases and posFile_NE.txt remain read-only; no pole-height correction is applied. The force path is explicit and never invoked by Replan.
 - Result routing remains QA-driven: accepted georeferenced output is WORKING-ready; failed/weak QA is retained for review. Pooled OVERVIEW export remains a separate context-only layer and does not contribute samples to DSM/DTM.
+
+
+### Windows CI compile correction
+
+- Corrected WPF Thickness construction in both explicit Replan and Force-rebuild dialogs to use valid four-edge overloads. This resolves the two CS7036 errors reported by Windows CI run 51299559177.

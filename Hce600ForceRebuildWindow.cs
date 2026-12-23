@@ -22,8 +22,8 @@ public sealed class Hce600ForceRebuildWindow : Window
     private readonly ListBox _blocks = new() { MinHeight = 180, MaxHeight = 320, Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
     private readonly TextBlock _status = new() { Text = "Выберите папку HCE600_Stitch_Current и выполните проверку блоков.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
-    private readonly Button _inspect = new() { Content = "Проверить NEEDS_REVIEW", Padding = new Thickness(12, 7), Margin = new Thickness(0, 0, 8, 0) };
-    private readonly Button _force = new() { Content = "Архивировать и пересчитать выбранный блок", Padding = new Thickness(12, 7),
+    private readonly Button _inspect = new() { Content = "Проверить NEEDS_REVIEW", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button _force = new() { Content = "Архивировать и пересчитать выбранный блок", Padding = new Thickness(12, 7, 12, 7),
         Background = new SolidColorBrush(Color.FromRgb(127, 29, 29)), Foreground = Brushes.White, IsEnabled = false };
     private Hce600ResumeArtifactRecovery.InspectionResult? _inspection;
     private Hce600QueueState? _queue;
@@ -39,7 +39,7 @@ public sealed class Hce600ForceRebuildWindow : Window
         var root = new StackPanel { Margin = new Thickness(16) };
         root.Children.Add(new TextBlock { Text = "Папка HCE600_Stitch_Current / папка результатов", FontWeight = FontWeights.SemiBold });
         var row = new DockPanel();
-        var browse = new Button { Content = "Обзор…", Padding = new Thickness(10, 4), Margin = new Thickness(8, 4, 0, 8),
+        var browse = new Button { Content = "Обзор…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 4, 0, 8),
             ToolTip = "Выбрать существующую папку HCE600_Stitch_Current или папку результатов." };
         browse.Click += (_, _) =>
         {
