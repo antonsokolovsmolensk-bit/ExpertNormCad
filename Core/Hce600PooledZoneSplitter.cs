@@ -9,9 +9,9 @@ using System.Threading;
 namespace ExpertNormCAD.Core;
 
 /// <summary>
-/// Разделяет уже геопривязанное облако по ближайшему зарегистрированному центру камеры.
-/// Это зональная оценка поддержки по камерам, а не восстановление пиксельной видимости:
-/// OpenMVS PLY не содержит идентификаторов камер-источников для каждой вершины.
+/// Разделяет геопривязанное облако по ближайшему зарегистрированному центру камеры.
+/// OpenMVS PLY не содержит точного идентификатора камеры-наблюдателя для каждой вершины;
+/// поэтому это явная пространственная оценка зон, а не пиксельная видимость.
 /// </summary>
 public static class Hce600PooledZoneSplitter
 {
@@ -35,16 +35,17 @@ public static class Hce600PooledZoneSplitter
             throw new InvalidDataException("Нет индивидуальных оценок зарегистрированных камер; зональное разделение запрещено.");
         if (cameras.Any(c => !double.IsFinite(c.Easting) || !double.IsFinite(c.Northing)))
             throw new InvalidDataException("В отчёте камер есть некорректные координаты E/N.");
-        var allTree = Build(cameras.ToArray(), 0);
-        var good = cameras.Where(c => c.WithinEngineeringTolerance).ToArray();
-        Node? goodTree = good.Length == 0 ? null : Build(good, 0);
-        if (good.Length == 0)
+        var cameraTree = Build(cameras.ToArray(), 0);
+        var goodCount = cameras.Count(c => c.WithinEngineeringTolerance);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(workingPath))!);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(overviewPath))!);
+        if (goodCount == 0)
         {
             WriteSubset(sourcePly, workingPath, _ => false, token);
             long overviewCount = WriteSubset(sourcePly, overviewPath, _ => true, token);
             return new Result(workingPath, overviewPath, 0, overviewCount);
         }
-        if (good.Length == cameras.Count)
+        if (goodCount == cameras.Count)
         {
             long workingCount = WriteSubset(sourcePly, workingPath, _ => true, token);
             WriteSubset(sourcePly, overviewPath, _ => false, token);
@@ -53,8 +54,6 @@ public static class Hce600PooledZoneSplitter
 
         string workingBody = workingPath + ".body.tmp";
         string overviewBody = overviewPath + ".body.tmp";
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(workingPath))!);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(overviewPath))!);
         long working = 0, overview = 0;
         try
         {
@@ -64,8 +63,8 @@ public static class Hce600PooledZoneSplitter
                 PlyPointCloudReader.ReadVertices(sourcePly, vertex =>
                 {
                     if (!double.IsFinite(vertex.X) || !double.IsFinite(vertex.Y) || !double.IsFinite(vertex.Z)) return;
-                    var nearest = Nearest(allTree, vertex.X, vertex.Y, null, double.PositiveInfinity);
-                    bool isWorking = nearest != null && nearest.WithinEngineeringTolerance;
+                    var nearest = Nearest(cameraTree, vertex.X, vertex.Y, null, double.PositiveInfinity);
+                    bool isWorking = nearest?.WithinEngineeringTolerance == true;
                     WriteVertex(isWorking ? w : o, vertex);
                     if (isWorking) working++; else overview++;
                 }, token);
@@ -81,10 +80,10 @@ public static class Hce600PooledZoneSplitter
         }
     }
 
-    private static long WriteSubset(string source, string destination, Func<PlyPointCloudReader.Vertex, bool> predicate, CancellationToken token)
+    private static long WriteSubset(string source, string destination,
+        Func<PlyPointCloudReader.Vertex, bool> predicate, CancellationToken token)
     {
         string body = destination + ".body.tmp";
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination))!);
         long count = 0;
         try
         {
@@ -143,8 +142,7 @@ public static class Hce600PooledZoneSplitter
         if (node == null) return best;
         double dx = x - node.Camera.Easting, dy = y - node.Camera.Northing;
         double distance = dx * dx + dy * dy;
-        if (distance < bestDistance)
-        { best = node.Camera; bestDistance = distance; }
+        if (distance < bestDistance) { best = node.Camera; bestDistance = distance; }
         double delta = node.Axis == 0 ? dx : dy;
         Node? near = delta <= 0 ? node.Left : node.Right;
         Node? far = delta <= 0 ? node.Right : node.Left;

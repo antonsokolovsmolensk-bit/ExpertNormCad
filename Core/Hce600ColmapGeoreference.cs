@@ -799,8 +799,33 @@ public static class Hce600ColmapGeoreference
     }
 }
 
+public sealed record Hce600CameraAccuracyOptions(
+    double PlanToleranceMeters = 0.05,
+    double HeightToleranceMeters = 0.08,
+    double BorderlineMultiplier = 1.10)
+{
+    public static Hce600CameraAccuracyOptions Default { get; } = new();
+    public void Validate()
+    {
+        if (!double.IsFinite(PlanToleranceMeters) || PlanToleranceMeters <= 0 ||
+            !double.IsFinite(HeightToleranceMeters) || HeightToleranceMeters <= 0 ||
+            !double.IsFinite(BorderlineMultiplier) || BorderlineMultiplier < 1 || BorderlineMultiplier > 2)
+            throw new ArgumentOutOfRangeException(nameof(PlanToleranceMeters),
+                "Допуски камер должны быть положительными; множитель пограничной зоны — от 1 до 2.");
+    }
+}
+
+public sealed record Hce600CameraAccuracy(
+    string ImagePath, double Easting, double Northing, double Height,
+    double DeltaEnMeters, double DeltaHMeters, bool RobustFitInlier,
+    bool WithinEngineeringTolerance, bool Borderline);
+
 public sealed class Hce600GeoreferenceResult
 {
+    public IReadOnlyList<Hce600CameraAccuracy> CameraAccuracy { get; set; } = Array.Empty<Hce600CameraAccuracy>();
+    public double PlanToleranceMeters { get; set; } = 0.05;
+    public double HeightToleranceMeters { get; set; } = 0.08;
+    public double BorderlineMultiplier { get; set; } = 1.10;
     public bool Success { get; set; }
     public string Message { get; set; } = string.Empty;
     public string GeoreferencedPlyPath { get; set; } = string.Empty;
