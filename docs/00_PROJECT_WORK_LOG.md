@@ -935,3 +935,9 @@ SHA-256 ZIP:
 - Added Hce600PooledManifestStore.ReplanExplicitly for an explicit user-triggered plan replacement: the prior pooled v2 manifest is copied to a versioned history folder and its SHA-256 is written and verified before the new plan is atomically saved.
 - The operation refuses when legacy queue-state.json exists, does not open or modify HCE600_Stitch_Current, queue-state.json or any pooled block workspace, and does not launch reconstruction. Short bridge segments remain folded by the existing planner (<80 frames never become standalone BRIDGE blocks).
 - Status: storage API only; a visible Replan button with confirmation and wiring to current pooled intake remains to be connected and tested.
+
+
+### CI correction — archive/force-rebuild compile
+
+- Первый Windows build на 3d136990d7f329b1f998021fbce6baaa59ed7434 выявил отсутствующие System usings в новом archive class и ошибочное предположение, что NEEDS_REVIEW является enum-статусом очереди.
+- Исправлено: добавлены явные System usings; допуск Force-rebuild теперь определяется фактическим read-only Resume Guard (NeedsReview), а не несуществующим значением Hce600QueueBlockStatus. Повторный Windows CI требуется.

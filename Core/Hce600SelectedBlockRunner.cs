@@ -159,11 +159,10 @@ public static class Hce600SelectedBlockRunner
         var selected = queue.Blocks.Where(x => x.Selected).ToArray();
         if (selected.Length != 1 || !string.Equals(selected[0].Key, blockKey, StringComparison.Ordinal))
             throw new InvalidOperationException("Force-rebuild требует ровно один явно выбранный NEEDS_REVIEW-блок.");
-        string status = (selected[0].Status ?? string.Empty).Replace("_", string.Empty).Replace(" ", string.Empty);
-        if (!status.Equals("NEEDSREVIEW", StringComparison.OrdinalIgnoreCase) &&
-            !status.Equals("NeedsReview", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Force-rebuild разрешён только для блока со статусом NEEDS_REVIEW.");
         string root = Path.GetFullPath(outputRoot);
+        var guard = EvaluateResumeGuard(root, selected[0]);
+        if (!string.Equals(guard.Status, "NeedsReview", StringComparison.Ordinal))
+            throw new InvalidOperationException("Force-rebuild разрешён только для блока, который Resume Guard классифицировал как NEEDS_REVIEW: " + guard.Message);
         string workspace = GetBlockWorkspacePath(root, blockKey);
         string archive = Hce600SelectedBlockArtifactArchive.CreateAndVerify(root, blockKey, workspace);
         // Keep the entire old workspace as a second recovery copy; do not recursively delete it.
