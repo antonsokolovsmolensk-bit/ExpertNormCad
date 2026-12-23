@@ -3287,7 +3287,7 @@ static void TestHce600SpatialSequenceMatcher(string root)
     string denseDir = Path.Combine(root, "spatial-sequence-dense-fixture");
     Directory.CreateDirectory(denseDir);
     var denseImages = new List<string>();
-    var denseCsv = new StringBuilder("ImgName,Northing,Easting,Elevation,Yaw\\n");
+    var denseCsv = new StringBuilder("ImgName,Northing,Easting,Elevation,Yaw\n");
     for (int i = 0; i < 120; i++)
     {
         string name = "dense_" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg";
