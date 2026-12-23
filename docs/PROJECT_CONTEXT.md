@@ -9198,3 +9198,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - 3D digitizing core now exposes project-coordinate E/N/H measurement, 3D ruler, finite-coordinate snapping and 3D POLYLINE/POINT DXF serialization. Viewer controls and cross-tab scene integration remain pending.
+
+
+- The point-cloud viewer now has a single-window OpenShared lifecycle and entry buttons in the main workspace (audit/digital map) and cameral processing. This avoids duplicate viewer instances; source-layer synchronization and interactive viewer tools remain pending.

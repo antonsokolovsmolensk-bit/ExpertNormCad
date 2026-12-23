@@ -114,6 +114,9 @@
                                 ToolTip="Сохранить карту в AutoCAD (DWG / DXF) или MapInfo (MIF/MID) со слоями ГОСТ"
                                 Click="BtnExportGostDirect_Click"/>
                     <Button x:Name="BtnApplyToMain" Content="💾 Передать в окно 1" Click="BtnApplyToMain_Click" Background="#D97706" Foreground="White" FontWeight="Bold" FontSize="11" Padding="6,2" ToolTip="Передать подтверждённые камеральные результаты в главное окно проекта."/>
+                    <Button x:Name="BtnOpenShared3DCloud" Content="◉ 3D-облако" Click="BtnOpenShared3DCloud_Click"
+                            Background="#155E75" Foreground="White" FontWeight="SemiBold" FontSize="11" Padding="6,2"
+                            ToolTip="Открыть или активировать единое окно 3D-облака; повторный вызов не создаёт вторую сцену."/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="Направление:" Foreground="#CBD5E1" FontSize="11"

@@ -27,6 +27,26 @@ public partial class PlyPointCloudViewerWindow : Window
     private double _panX;
     private double _panY;
 
+    private static PlyPointCloudViewerWindow? _sharedViewer;
+
+    /// <summary>Open or activate the single shared 3D cloud window from any workspace.</summary>
+    public static void OpenShared(Window owner, string origin)
+    {
+        if (_sharedViewer == null)
+        {
+            _sharedViewer = new PlyPointCloudViewerWindow();
+            _sharedViewer.Closed += (_, _) => _sharedViewer = null;
+            _sharedViewer.Owner = owner;
+            _sharedViewer.Show();
+        }
+        else
+        {
+            if (!_sharedViewer.IsVisible) _sharedViewer.Show();
+            _sharedViewer.Activate();
+        }
+        _sharedViewer.TxtViewerStatus.Text = "3D-облако · вызов: " + (origin ?? "рабочее окно");
+    }
+
     public PlyPointCloudViewerWindow(string? initialPath = null)
     {
         InitializeComponent();

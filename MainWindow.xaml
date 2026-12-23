@@ -258,6 +258,8 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     <Button x:Name="BtnTrainingGuide" Content="🎓 Обучение" Background="#155E75" Foreground="White" FontWeight="SemiBold" Padding="7,4" Margin="0,2,4,2"
                             Click="BtnTrainingGuide_Click" ToolTip="Ознакомительный курс: назначение инструментов, пошаговая работа, схемы и контроль результата"/>
                     <Button x:Name="BtnRunAudit" Content="Аудит" Background="#1D4ED8" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" Click="BtnRunAudit_Click"/>
+                    <Button x:Name="BtnOpenShared3DCloud" Content="◉ 3D-облако" Background="#155E75" Foreground="White" FontWeight="SemiBold" Padding="8,4" Margin="0,2,4,2"
+                            Click="BtnOpenShared3DCloud_Click" ToolTip="Открыть или активировать единое окно 3D-облака. Доступно из аудита и цифровой карты; уже открытая сцена не дублируется."/>
                     <Button x:Name="BtnObjectWizard" Content="🧾 По ТЗ" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Разобрать ТЗ и посчитать смету ПИР" Click="BtnObjectWizard_Click"/>
                     <Button x:Name="BtnNormLibrary" Content="📚 Нормативы" Background="#0E7490" Foreground="White" FontWeight="Bold" Padding="7,4" Margin="0,2,4,2" ToolTip="Справочник СП и ГОСТ + пакет ПД" Click="BtnNormLibrary_Click"/>
                     <Button x:Name="BtnExportWord" Content="📄 Отчёт" Background="#0D9488" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,2,4,2" ToolTip="Сформировать сводный отчёт в Word и Excel; открыть окно исправлений" Click="BtnExportDocx_Click"/>

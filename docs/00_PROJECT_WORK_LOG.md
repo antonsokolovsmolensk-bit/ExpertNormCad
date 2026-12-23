@@ -954,3 +954,10 @@ SHA-256 ZIP:
 - Added Hce600CloudDigitizing primitives for E/N/H point validation, 3D ruler (slope ‰ is null for zero horizontal distance), nearest-vertex snapping and AutoCAD 3D POLYLINE/POINT DXF export with separate layers.
 - Added regression coverage for 3-4-12 geometry (5 m horizontal / 13 m spatial / 2400‰), vertical-only slope handling, snapping and 3D DXF serialization.
 - UI mode controls, scene overlay drawing, compass/trackball and common viewer invocation remain pending; this is a tested geometry core, not a claim that the full 3D workflow is complete.
+
+
+## 2026-12-23 — Единый экземпляр окна 3D-облака: первый UI этап
+
+- Добавлен статический lifecycle единственного PlyPointCloudViewerWindow: повторный вызов активирует уже открытое окно, а не создаёт отдельную сцену.
+- Добавлена кнопка с ToolTip в главное окно (доступна в аудите и цифровой карте) и в окно камеральной работы.
+- Ограничение текущего этапа: единый жизненный цикл окна подключён, но автоматическая синхронизация WORKING/OVERVIEW и проектных векторов, компас/trackball, режимы рулетки/оцифровки в UI ещё не реализованы.
