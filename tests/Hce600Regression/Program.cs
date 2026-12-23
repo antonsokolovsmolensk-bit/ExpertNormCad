@@ -1200,7 +1200,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
     Require(!File.Exists(staleMarker),
         "An incomplete selected-block workspace without a ready scene_dense.ply must be replaced before retry.");
     Require(sparseCompletenessRejected &&
-        stageNames.SequenceEqual(new[] { "exhaustive_matcher", "mapper" }) && openMvsCalls == 0,
+        stageNames.SequenceEqual(new[] { "sequential_matcher", "exhaustive_matcher", "mapper" }) && openMvsCalls == 0,
         "A sparse model below the 15-image minimum must stop before model conversion, undistortion and OpenMVS.");
     Require(File.Exists(Path.Combine(incompleteWorkspace, "HCE600_SPARSE_MODEL_QA.json")),
         "Sparse completeness rejection must persist a machine-readable QA report.");
