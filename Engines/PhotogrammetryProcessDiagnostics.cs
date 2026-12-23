@@ -293,7 +293,7 @@ namespace ExpertNormCAD.Engines
                         ["Хвост_вывода"] = outputSummary.Length > 3500 ? outputSummary[^3500..] : outputSummary
                     });
                 if (exitCode != 0)
-                    throw new InvalidOperationException($"{engine}/{stage} завершился с ExitCode={exitCode}. {outputTail}");
+                    throw new InvalidOperationException($"{engine}/{stage} завершился с ExitCode={exitCode}. {outputSummary}");
                 return exitCode;
             }
             catch (OperationCanceledException)
