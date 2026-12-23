@@ -228,3 +228,11 @@ Pooled recovery requirements:
 - Selected NEEDS_REVIEW blocks need an explicit force-rebuild path for COLMAP + OpenMVS Level 1 using Spatial + Sequence matching and pose priors from posFile_NE.txt. Existing dense artifacts must not be silently overwritten; preserve them before a forced rebuild.
 - Add an explicit Replan pooled blocks action for regenerating a plan without standalone BRIDGE blocks below 80 frames. No automatic migration or replan is permitted.
 - Development and regression work must not modify HCE600_Stitch_Current, HCE600_Stitch_Pooled, or queue-state.json. Treat these as protected live data.
+
+## 23.12.2026 — OVERVIEW recovery hardening (implementation stage 1)
+
+- Любой существующий scene_dense.ply, обнаруженный в pooled workspace и не прошедший строгий WORKING gate, должен быть физически сохранён в 01_РЕЗУЛЬТАТЫ/POOLED/OVERVIEW, включая ветви reuse QA, georeference-only repair и NEEDS_REVIEW без пригодных repair prerequisites.
+- OVERVIEW сохранение не зависит от ContributesSurfaceProducts: bridge/context-only dense artifacts также сохраняются как визуальный контекст, но не участвуют в DSM/DTM.
+- HCE600_OVERVIEW_BACKGROUND.ply формируется только из sidecar-источников с одинаковым coordinateStatus; COLMAP_LOCAL_UNREGISTERED запрещён к объединению. Сводный sidecar обязан фиксировать источники и engineeringDtmEligible=false.
+- Добавлены regression fixtures для совместимых геопривязанных облаков и запрета слияния локального COLMAP облака. Проверка нового CI ожидается; до неё этап не имеет статуса «СОБРАНО».
+- Не изменять существующие manifests, HCE600_Stitch_Current, HCE600_Stitch_Pooled и queue-state.json; force rebuild и Replan остаются только явными пользовательскими действиями следующих этапов.
