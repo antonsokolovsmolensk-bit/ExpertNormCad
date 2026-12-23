@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using ExpertNormCAD.Core;
 using Microsoft.Win32;
 using System.Collections.Generic;
@@ -124,7 +125,7 @@ public partial class PlyPointCloudViewerWindow : Window
         }
     }
 
-    private void ManualRebindОбзорный слой_Click(object sender, RoutedEventArgs e)
+    private void ManualRebindOverview_Click(object sender, RoutedEventArgs e)
     {
         var overview = _overviewClouds.FirstOrDefault();
         if (overview == null)
@@ -156,7 +157,7 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             try
             {
-                Hce600PooledОбзорный слойManualRebinder.CreateMappingTemplate(imagesDialog.FileName, gcpDialog.FileName, mappingTemplate);
+                Hce600PooledOverviewManualRebinder.CreateMappingTemplate(imagesDialog.FileName, gcpDialog.FileName, mappingTemplate);
                 MessageBox.Show(this,
                     "Создан шаблон соответствий ImageName → PointId:\n" + mappingTemplate +
                     "\n\nОткройте CSV, для каждого кадра укажите ID соответствующего пикета из DXF (не менее 6 уникальных пар), сохраните файл и повторите команду. " +
@@ -182,7 +183,7 @@ public partial class PlyPointCloudViewerWindow : Window
         try
         {
             string resultsRoot = Directory.GetParent(Directory.GetParent(overviewDirectory)!.FullName)!.FullName;
-            var result = Hce600PooledОбзорный слойManualRebinder.Rebind(overview.FilePath,
+            var result = Hce600PooledOverviewManualRebinder.Rebind(overview.FilePath,
                 imagesDialog.FileName, sourceDialog.FolderName, gcpDialog.FileName,
                 mappingDialog.FileName, resultsRoot, Path.GetFileNameWithoutExtension(overview.FilePath));
             if (!result.Success)
@@ -192,7 +193,7 @@ public partial class PlyPointCloudViewerWindow : Window
             }
             var rebound = PlyPointCloudReader.Load(result.WorkingPlyPath!);
             _overviewClouds.Add(rebound);
-            ChkShowОбзорный слойLayer.IsChecked = true;
+            ChkShowOverviewLayer.IsChecked = true;
             TxtViewerStatus.Text = "Рабочий слой (ручная привязка; в модель рельефа не включён)";
             TxtCloudInfo.Text = result.Message + Environment.NewLine +
                 $"Контроли: {result.InlierControls}/{result.MatchedControls}; RMS E/N={result.HorizontalRms:F3} м; RMS H={result.VerticalRms:F3} м." +
@@ -205,7 +206,7 @@ public partial class PlyPointCloudViewerWindow : Window
         }
     }
 
-    private async void LoadОбзорный слой_Click(object sender, RoutedEventArgs e)
+    private async void LoadOverview_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
@@ -220,7 +221,7 @@ public partial class PlyPointCloudViewerWindow : Window
             var loaded = await Task.Run(() => dialog.FileNames.Select(path => PlyPointCloudReader.Load(path)).ToArray());
             _overviewClouds.Clear();
             _overviewClouds.AddRange(loaded);
-            ChkShowОбзорный слойLayer.IsChecked = true;
+            ChkShowOverviewLayer.IsChecked = true;
             TxtViewerStatus.Text = $"Обзорный слой: {_overviewClouds.Count} блок(ов)";
             TxtCloudInfo.Text = "Обзорный слой отображается приглушённым фоном только после подтверждения совместимости координат с основным облаком. Облака из разных локальных систем координат нельзя считать согласованными.";
             CloudCanvas.InvalidateVisual();
@@ -231,10 +232,10 @@ public partial class PlyPointCloudViewerWindow : Window
         }
     }
 
-    private void ExportОбзорный слойDxf_Click(object sender, RoutedEventArgs e) => ExportОбзорный слой(false);
-    private void ExportОбзорный слойMapInfo_Click(object sender, RoutedEventArgs e) => ExportОбзорный слой(true);
+    private void ExportOverviewDxf_Click(object sender, RoutedEventArgs e) => ExportOverview(false);
+    private void ExportOverviewMapInfo_Click(object sender, RoutedEventArgs e) => ExportOverview(true);
 
-    private void ExportОбзорный слой(bool mapInfo)
+    private void ExportOverview(bool mapInfo)
     {
         var cloud = _overviewClouds.FirstOrDefault();
         if (cloud == null)
@@ -247,7 +248,7 @@ public partial class PlyPointCloudViewerWindow : Window
             Title = mapInfo ? "Экспорт обзорного слоя в MIF/MID" : "Экспорт обзорного слоя DXF",
             Filter = mapInfo ? "Файлы карты MIF (*.mif)|*.mif" : "DXF (*.dxf)|*.dxf",
             DefaultExt = mapInfo ? ".mif" : ".dxf",
-            FileName = Path.GetFileNameWithoutExtension(cloud.FilePath) + (mapInfo ? "_обзорный слой.mif" : "_обзорный слой.dxf")
+            FileName = Path.GetFileNameWithoutExtension(cloud.FilePath) + (mapInfo ? "_OVERVIEW.mif" : "_OVERVIEW.dxf")
         };
         if (dialog.ShowDialog(this) != true) return;
         try
@@ -264,13 +265,13 @@ public partial class PlyPointCloudViewerWindow : Window
             }
             if (mapInfo)
             {
-                var result = Hce600PooledОбзорный слойExporter.ExportMapInfo(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
-                MessageBox.Show(this, $"Обзорный слой сохранён:\n{result.MifPath}\n{result.MidPath}\nСлой: {Hce600PooledОбзорный слойExporter.LayerName}\nВ инженерную модель рельефа не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+                var result = Hce600PooledOverviewExporter.ExportMapInfo(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
+                MessageBox.Show(this, $"Обзорный слой сохранён:\n{result.MifPath}\n{result.MidPath}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерную модель рельефа не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             else
             {
-                string result = Hce600PooledОбзорный слойExporter.ExportDxf(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
-                MessageBox.Show(this, $"Обзорный слой сохранён в чертёж:\n{result}\nСлой: {Hce600PooledОбзорный слойExporter.LayerName}\nВ инженерную модель рельефа не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
+                string result = Hce600PooledOverviewExporter.ExportDxf(cloud.FilePath, dialog.FileName, blockKey, coordinateStatus);
+                MessageBox.Show(this, $"Обзорный слой сохранён в чертёж:\n{result}\nСлой: {Hce600PooledOverviewExporter.LayerName}\nВ инженерную модель рельефа не включается.", "Экспорт завершён", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
         catch (Exception ex)
@@ -279,7 +280,7 @@ public partial class PlyPointCloudViewerWindow : Window
         }
     }
 
-    private void Обзорный слойLayerChanged(object sender, RoutedEventArgs e) => CloudCanvas.InvalidateVisual();
+    private void OverviewLayerChanged(object sender, RoutedEventArgs e) => CloudCanvas.InvalidateVisual();
 
     private async void LoadSurveyPoints_Click(object sender, RoutedEventArgs e)
     {
@@ -294,9 +295,6 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             if (Path.GetExtension(dialog.FileName).Equals(".dxf", StringComparison.OrdinalIgnoreCase))
             {
-                // Use the same ACadSharp-based import pipeline as the main digital map:
-                // nested INSERT blocks, POINT entities, transformed block geometry and TEXT/MTEXT
-                // labels are read identically. No coordinate conversion is applied here.
                 TxtViewerStatus.Text = "Чтение геодезических объектов чертежа…";
                 var parsed = await Task.Run(() => ReadSurveyPointsWithProjectDxfParser(dialog.FileName));
                 var selectedLayers = ChooseDxfLayers(parsed.Layers);
@@ -576,7 +574,7 @@ public partial class PlyPointCloudViewerWindow : Window
             canvas.DrawPoints(SKPointMode.Points, points.ToArray(), paint);
         }
 
-        if (ChkShowОбзорный слойLayer.IsChecked == true && _overviewClouds.Count > 0)
+        if (ChkShowOverviewLayer.IsChecked == true && _overviewClouds.Count > 0)
         {
             using var overviewPaint = new SKPaint { IsAntialias = false, StrokeWidth = 1.5f, StrokeCap = SKStrokeCap.Round, Color = new SKColor(125, 135, 150, 100) };
             foreach (var overview in _overviewClouds)
@@ -740,7 +738,6 @@ public partial class PlyPointCloudViewerWindow : Window
             }
             else
             {
-                // Accuracy is unknown: use a distinct marker, never a synthetic zero-accuracy color.
                 canvas.DrawLine(sx - 10, sy, sx + 10, sy, outlinePaint);
                 canvas.DrawLine(sx, sy - 10, sx, sy + 10, outlinePaint);
             }
