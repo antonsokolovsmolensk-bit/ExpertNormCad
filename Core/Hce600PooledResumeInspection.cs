@@ -77,6 +77,8 @@ public static class Hce600PooledResumeInspection
                 : "[ОЖИДАЕТ] " + detail;
 
             manifest.States.TryGetValue(block.Key, out var savedState);
+            bool needsReview = string.Equals(savedState?.Status, "NEEDS_REVIEW", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(savedState?.Status, "FAILED", StringComparison.OrdinalIgnoreCase);
             var item = new Hce600QueueBlockState
             {
                 Key = block.Key,
@@ -85,8 +87,10 @@ public static class Hce600PooledResumeInspection
                 Selected = false,
                 Fingerprint = savedState?.Fingerprint ?? string.Empty,
                 Error = string.IsNullOrWhiteSpace(savedState?.Error) ? null : savedState.Error,
-                ResumeGuardLabel = georef.IsReady ? "[ГОТОВ]" : hasDense ? "[ДОПРИВЯЗКА]" : "[ПРОДОЛЖИТЬ]",
-                ResumeGuardReason = status
+                ResumeGuardLabel = georef.IsReady ? "[ГОТОВ]" : hasDense || needsReview ? "[ДОПРИВЯЗКА]" : "[ПРОДОЛЖИТЬ]",
+                ResumeGuardReason = needsReview
+                    ? status + " Saved pooled state=" + savedState!.Status + ". " + (savedState.Error ?? string.Empty)
+                    : status
             };
             queue.Blocks.Add(item);
             progress?.Invoke($"Pooled read-only: {block.Key}: {status}");
