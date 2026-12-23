@@ -583,6 +583,8 @@ static void TestHce600PooledResumeInspection(string root)
     var plan = Hce600PooledBlockPlanner.Build(frames);
     Hce600PooledManifestStore.SaveNew(output, plan, frames);
     string key = plan.Blocks.Single().Key;
+    Hce600PooledManifestStore.UpdateBlockState(output, key, "NEEDS_REVIEW",
+        "Synthetic regression: pooled dense block requires explicit recovery.");
     string blockId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16];
     string workspace = Path.Combine(output, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
     Directory.CreateDirectory(Path.Combine(workspace, "openmvs"));
@@ -602,8 +604,10 @@ static void TestHce600PooledResumeInspection(string root)
         inspection.OpenMvsReady == 1 && inspection.DenseReady == 1 && inspection.GeoreferenceReady == 0,
         "Pooled read-only inspection must report COLMAP, OpenMVS scene and dense PLY stage readiness independently.");
     Require(inspection.Queue.Blocks[0].Key == key &&
-        inspection.Queue.Blocks[0].ResumeGuardReason.Contains("DENSE ГОТОВ", StringComparison.Ordinal),
-        "Pooled inspection must expose block identity and a georeference-only recovery status.");
+        inspection.Queue.Blocks[0].ResumeGuardReason.Contains("DENSE ГОТОВ", StringComparison.Ordinal) &&
+        inspection.Queue.Blocks[0].ResumeGuardLabel == "[ДОПРИВЯЗКА]" &&
+        inspection.Queue.Blocks[0].Error!.Contains("Synthetic regression", StringComparison.Ordinal),
+        "Pooled inspection must expose saved NEEDS_REVIEW blocks as [ДОПРИВЯЗКА] with the stored reason.");
     Require(string.Equals(before, after, StringComparison.Ordinal),
         "Pooled read-only inspection must not mutate pooled-queue-state.v2.json.");
 }
