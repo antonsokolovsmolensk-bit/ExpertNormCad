@@ -23,6 +23,7 @@ Directory.CreateDirectory(root);
 try
 {
     TestPhotoFilter(root);
+    TestSmartFrameFilter(root);
     TestGeoreference(root);
     TestLocalCoordinatesIndex(root);
     TestColmapPosePriors(root);
@@ -2327,7 +2328,7 @@ static void TestPhotoFilter(string root)
     string sidecar = "ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw\n" +
         "same-a.jpg,357000.00,140000.00,10,0,0,0\n" +
         "same-b.jpg,357000.10,140000.10,10,0,0,0\n" +
-        "different-near.jpg,357000.20,140000.20,10,0,0,0\n" +
+        "different-near.jpg,357000.20,140000.20,10,0,0,30\n" +
         "far-duplicate.jpg,357010.00,140010.00,10,0,0,0\n";
     File.WriteAllText(Path.Combine(task, "posFile_NE.txt"), sidecar);
     string[] images = names.Select(n => Path.Combine(task, n)).ToArray();
@@ -2340,6 +2341,61 @@ static void TestPhotoFilter(string root)
     Require(result.SelectedImages.Any(p => p.EndsWith("far-duplicate.jpg", StringComparison.OrdinalIgnoreCase)),
         "A spatially distant frame must be retained.");
     Require(result.ElapsedMilliseconds >= 0 && File.Exists(report), "Filter timing/report missing.");
+}
+
+static void TestSmartFrameFilter(string root)
+{
+    string task = Path.Combine(root, "smart-filter");
+    Directory.CreateDirectory(task);
+    string[] names = { "base.jpg", "duplicate.jpg", "turn.jpg", "tilt.jpg", "float.jpg",
+        "spike-before.jpg", "spike.jpg", "spike-after.jpg", "blur.jpg", "overexposed.jpg" };
+    for (int i = 0; i < names.Length; i++)
+    {
+        using var image = new Mat(240, 320, MatType.CV_8UC1);
+        for (int y = 0; y < image.Rows; y++)
+            for (int x = 0; x < image.Cols; x++)
+                image.Set(y, x, (byte)(((x / 4 + y / 4) % 2 == 0) ? 20 + (i % 3) * 5 : 230 - (i % 3) * 5));
+        if (i == 8) Cv2.GaussianBlur(image, image, new Size(41, 41), 0);
+        if (i == 9) image.SetTo(new Scalar(255));
+        Cv2.ImWrite(Path.Combine(task, names[i]), image);
+    }
+    string[] rows =
+    {
+        "ImgName,Northing,Easting,Elevation,Roll,Pitch,Yaw,SolutionStatus",
+        "base.jpg,200,100,10,0,0,0,Fixed",
+        "duplicate.jpg,200,100.10,10,0,0,0,Fixed",
+        "turn.jpg,200,100.20,10,0,0,45,Fixed",
+        "tilt.jpg,200,100.70,10,26,0,45,Fixed",
+        "float.jpg,200,101.00,10,0,0,45,Float",
+        "spike-before.jpg,200,102.00,10,0,0,45,Fixed",
+        "spike.jpg,200,102.10,10.50,0,0,45,Fixed",
+        "spike-after.jpg,200,102.20,10,0,0,45,Fixed",
+        "blur.jpg,200,103.00,10,0,0,45,Fixed",
+        "overexposed.jpg,200,104.00,10,0,0,45,Fixed"
+    };
+    File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), rows);
+    string[] images = names.Select(n => Path.Combine(task, n)).ToArray();
+    string csv = Path.Combine(root, "smart-filter.csv");
+    var result = Hce600SmartFrameFilter.Filter(task, images, csv);
+    Require(result.InputCount == 10 && result.SelectedImages.Count == 4,
+        "Smart filter must retain the base, in-place yaw turn and the two valid GNSS neighbours.");
+    Require(result.ExcludedByReason.GetValueOrDefault("duplicate_stationary") == 1,
+        "A same-position/same-yaw stationary duplicate must be excluded.");
+    Require(result.ExcludedByReason.GetValueOrDefault("pole_tilt") == 1,
+        "A pole tilt above 25 degrees must be excluded.");
+    Require(result.ExcludedByReason.GetValueOrDefault("gnss_non_fixed") == 1,
+        "A non-Fixed GNSS solution must be excluded from exact pooled calculation.");
+    Require(result.ExcludedByReason.GetValueOrDefault("gnss_spike") == 1,
+        "An isolated GNSS height spike above 0.30 m must be excluded.");
+    Require(result.ExcludedByReason.GetValueOrDefault("blur") == 1,
+        "A visibly blurred frame must be excluded.");
+    Require(result.ExcludedByReason.GetValueOrDefault("exposure") == 1,
+        "A critically overexposed frame must be excluded.");
+    Require(result.SelectedImages.Any(p => p.EndsWith("turn.jpg", StringComparison.OrdinalIgnoreCase)),
+        "An in-place camera rotation must be retained for tie coverage.");
+    Require(File.Exists(csv) && File.Exists(Path.ChangeExtension(csv, ".json")) &&
+            File.Exists(Path.ChangeExtension(csv, ".txt")),
+        "Smart frame filter must write CSV, JSON and text reports.");
 }
 
 static void TestGeoreference(string root)

@@ -113,6 +113,14 @@ public static partial class Hce600BlockStitchEngine
         var taskDirectories = tasks.ToDictionary(x => x.Name, x => Path.GetFullPath(x.Directory),
             StringComparer.OrdinalIgnoreCase);
         var taskInputs = new List<Hce600PooledFrameIntake.TaskInput>();
+        var frameFilterReports = new List<object>();
+        var filterSettings = ExpertNormCAD.Core.AppSettingsManager.Current;
+        var filterOptions = new Hce600SmartFrameFilter.Options(
+            filterSettings.Hce600SmartFrameFilteringEnabled,
+            filterSettings.Hce600DuplicateStepMeters,
+            filterSettings.Hce600DuplicateYawDegrees,
+            filterSettings.Hce600MaxPoleTiltDegrees);
+        filterOptions.Validate();
         var report = new List<string>
         {
             "HCE600 — POOLED BLOCK PROCESSING",
@@ -130,14 +138,30 @@ public static partial class Hce600BlockStitchEngine
             token.ThrowIfCancellationRequested();
             string filterRoot = Path.Combine(outputRoot, "_POOLED_INTAKE", SafeName(task.Name));
             Directory.CreateDirectory(filterRoot);
-            var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
-                Path.Combine(filterRoot, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
-                message => progress?.Report("Pooled photo filter " + task.Name + ": " + message));
+            var filter = Hce600SmartFrameFilter.Filter(task.Directory, task.Images,
+                Path.Combine(filterRoot, "HCE600_SMART_FRAME_FILTER_REPORT.csv"), filterOptions, token,
+                message => progress?.Report("Pooled smart frame filter " + task.Name + ": " + message));
             if (filter.SelectedImages.Count < 3)
-                throw new InvalidDataException("ImageTask " + task.Name + " содержит менее трёх кадров после отбора.");
+                throw new InvalidDataException("ImageTask " + task.Name + " содержит менее трёх кадров после предварительной фильтрации.");
             taskInputs.Add(new Hce600PooledFrameIntake.TaskInput(task.Name, task.Directory,
                 filter.SelectedImages, task.BaseId, task.CoordinateShiftId));
-            report.Add($"ImageTask {task.Name}: input={filter.InputCount}; selected={filter.SelectedImages.Count}; BaseId={task.BaseId}; CoordinateShiftId={task.CoordinateShiftId}.");
+            frameFilterReports.Add(new
+            {
+                taskName = task.Name,
+                inputCount = filter.InputCount,
+                acceptedCount = filter.SelectedImages.Count,
+                excludedCount = filter.ExcludedCount,
+                excludedByReason = filter.ExcludedByReason,
+                unreadableImageCount = filter.UnreadableImageCount,
+                elapsedMilliseconds = filter.ElapsedMilliseconds,
+                excludedFiles = filter.Exclusions,
+                csvReport = filter.ReportCsvPath,
+                jsonReport = filter.ReportJsonPath,
+                textReport = filter.ReportTextPath
+            });
+            report.Add($"ImageTask {task.Name}: input={filter.InputCount}; accepted={filter.SelectedImages.Count}; excluded={filter.ExcludedCount}; reasons={string.Join(", ", filter.ExcludedByReason.Select(x => x.Key + "=" + x.Value))}; BaseId={task.BaseId}; CoordinateShiftId={task.CoordinateShiftId}.");
+            foreach (var excluded in filter.Exclusions)
+                report.Add($"  EXCLUDED [{excluded.Reason}] {excluded.ImagePath}: {excluded.Details}");
         }
 
         var intake = Hce600PooledFrameIntake.Build(taskInputs, pooledOptions);
@@ -236,7 +260,19 @@ public static partial class Hce600BlockStitchEngine
             report.Add("PLAN ONLY: no COLMAP/OpenMVS stages were started and no block workspace was modified.");
             report.Add("Standalone BRIDGE blocks below 80 frames are folded by the planner; existing block artifacts are untouched.");
             File.WriteAllLines(planReportPath, report, new UTF8Encoding(false));
-            progress?.Report("Replan pooled blocks завершён. План и отчёт: " + planReportPath);
+            string planJsonPath = Path.ChangeExtension(planReportPath, ".json");
+            File.WriteAllText(planJsonPath, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                createdUtc = DateTime.UtcNow,
+                sourceRoot = source,
+                outputRoot = output,
+                frameFiltering = frameFilterReports,
+                blockCount = executionBlocks.Count,
+                blocks = executionBlocks,
+                warnings = intake.Warnings,
+                reportTextPath = planReportPath
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            progress?.Report("Replan pooled blocks завершён. План и отчёты: " + planReportPath + "; " + planJsonPath);
             return planReportPath;
         }
 
@@ -831,6 +867,19 @@ public static partial class Hce600BlockStitchEngine
         report.Add("Legacy queue-state.json was not created or modified by pooled execution.");
         string reportPath = Path.Combine(outputRoot, "HCE600_POOLED_BLOCK_STITCH_REPORT.txt");
         await File.WriteAllLinesAsync(reportPath, report, token);
+        string reportJsonPath = Path.ChangeExtension(reportPath, ".json");
+        await File.WriteAllTextAsync(reportJsonPath, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            createdUtc = DateTime.UtcNow,
+            sourceRoot = source,
+            outputRoot = output,
+            frameFiltering = frameFilterReports,
+            completedBlocks = completed,
+            skippedBlocks = skipped,
+            failedBlocks = failed,
+            plannedBlocks = executionBlocks.Count,
+            reportLines = report
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false), token);
         progress?.Report($"Pooled processing finished: {completed} completed, {skipped} skipped, {failed} failed/needs-review.");
         return string.Join(Environment.NewLine, report) + Environment.NewLine + "Report: " + reportPath;
     }

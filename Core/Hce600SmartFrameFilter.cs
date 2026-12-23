@@ -169,10 +169,7 @@ public static class Hce600SmartFrameFilter
         }
 
         if (!settings.Enabled)
-        {
             result.Notes.Add("Умная фильтрация отключена настройкой; все исходные кадры оставлены в pooled intake.");
-            result.SelectedImages.AddRange(imagePaths);
-        }
         result.ExcludedCount = result.ExcludedImages.Count;
         result.ElapsedMilliseconds = timer.ElapsedMilliseconds;
         result.Notes.Add($"Фильтр {AlgorithmVersion}: вход={result.InputCount}; принято={result.SelectedImages.Count}; исключено={result.ExcludedCount}; время={result.ElapsedMilliseconds} мс.");
@@ -276,10 +273,11 @@ public static class Hce600SmartFrameFilter
         var byPath = result.Exclusions.ToDictionary(x => x.ImagePath, StringComparer.OrdinalIgnoreCase);
         var csv = new StringBuilder();
         csv.AppendLine("ImagePath,Decision,Reason,Details,Northing,Easting,Elevation,Roll,Pitch,Yaw,SolutionStatus");
-        foreach (string image in images)
+        for (int imageIndex = 0; imageIndex < images.Count; imageIndex++)
         {
+            string image = images[imageIndex];
             byPath.TryGetValue(image, out var exclusion);
-            var pose = poses[Array.IndexOf(images.ToArray(), image)];
+            var pose = poses[imageIndex];
             csv.AppendLine(string.Join(",", new[]
             {
                 Q(image), Q(exclusion is null ? "KEEP" : "EXCLUDE"), Q(exclusion?.Reason), Q(exclusion?.Details),
