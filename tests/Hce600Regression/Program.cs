@@ -1984,6 +1984,20 @@ static void TestHce600SelectedBlockRunnerArguments()
         "Selected-block SfM must use COLMAP 4.1.1 FeatureMatching CPU options.");
     Require(!matcher.Any(x => x.Contains("SiftMatching", StringComparison.OrdinalIgnoreCase)),
         "Selected-block matching must not pass legacy SiftMatching options.");
+    var spatialMatcher = Hce600SelectedBlockRunner.BuildSpatialMatcherArguments(@"C:\\isolated\\database.db", 3);
+    Require(spatialMatcher[0] == "spatial_matcher" &&
+        spatialMatcher.Contains("--database_path") &&
+        spatialMatcher.Contains("--FeatureMatching.use_gpu") &&
+        spatialMatcher.Contains("--FeatureMatching.num_threads") &&
+        spatialMatcher.Contains("0"),
+        "Recovery spatial matching must use COLMAP's spatial_matcher with CPU feature matching.");
+    var sequentialMatcher = Hce600SelectedBlockRunner.BuildSequentialMatcherArguments(@"C:\\isolated\\database.db", 2);
+    Require(sequentialMatcher[0] == "sequential_matcher" &&
+        sequentialMatcher.Contains("--database_path") &&
+        sequentialMatcher.Contains("--FeatureMatching.use_gpu") &&
+        sequentialMatcher.Contains("--FeatureMatching.num_threads") &&
+        sequentialMatcher.Contains("0"),
+        "Recovery sequence matching must use COLMAP's sequential_matcher with CPU feature matching.");
     var mapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
         "database.db", "images", "sparse", 4, calibratedCamera: true);
     Require(mapper[0] == "mapper" &&
