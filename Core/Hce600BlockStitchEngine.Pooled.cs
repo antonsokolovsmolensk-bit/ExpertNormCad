@@ -308,6 +308,22 @@ public static partial class Hce600BlockStitchEngine
                 Directory.Move(workspace, archivedWorkspace);
                 try
                 {
+                    // Preserve the published per-block PLY copies as well as the workspace
+                    // dense/georeference artifacts; those result copies may be replaced later.
+                    string resultPattern = $"pooled_block_{blockNumber:D4}_*.ply";
+                    string previousResults = Path.Combine(archivedWorkspace, "previous_results");
+                    foreach (string resultFile in Directory.EnumerateFiles(resultsRoot, resultPattern, SearchOption.TopDirectoryOnly))
+                    {
+                        if ((File.GetAttributes(resultFile) & FileAttributes.ReparsePoint) != 0)
+                            throw new IOException("Pooled backup refuses a reparse-point result file: " + resultFile);
+                        Directory.CreateDirectory(previousResults);
+                        string archivedResult = Path.Combine(previousResults, Path.GetFileName(resultFile));
+                        File.Copy(resultFile, archivedResult, overwrite: false);
+                        string sidecar = resultFile + ".json";
+                        if (File.Exists(sidecar))
+                            File.Copy(sidecar, archivedResult + ".json", overwrite: false);
+                    }
+
                     var archivedFiles = new List<string>();
                     var pendingDirectories = new Stack<string>();
                     pendingDirectories.Push(archivedWorkspace);
@@ -360,6 +376,8 @@ public static partial class Hce600BlockStitchEngine
                 catch
                 {
                     // Fail closed: restore the original workspace if archive verification failed.
+                    string failedManifest = Path.Combine(archivedWorkspace, "HCE600_POOLED_BLOCK_BACKUP.sha256.txt");
+                    if (File.Exists(failedManifest)) File.Delete(failedManifest);
                     if (!Directory.Exists(workspace) && Directory.Exists(archivedWorkspace))
                         Directory.Move(archivedWorkspace, workspace);
                     throw;
