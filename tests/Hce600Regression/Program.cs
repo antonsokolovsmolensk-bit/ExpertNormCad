@@ -226,10 +226,11 @@ static void TestHce600PooledOverviewLayer(string root)
         "POOL/TEST/block_0007", "Synthetic weak block", "COLMAP_LOCAL_UNREGISTERED", 2, double.NaN, double.NaN);
     Require(File.Exists(saved) && File.Exists(Path.ChangeExtension(saved, ".json")),
         "Uncertain dense cloud must be physically saved with sidecar metadata in OVERVIEW.");
-    string metadata = File.ReadAllText(Path.ChangeExtension(saved, ".json"));
-    Require(metadata.Contains(Hce600PooledOverviewLayer.LayerName) &&
-            metadata.Contains("\"engineeringDtmEligible\": false") &&
-            metadata.Contains("COLMAP_LOCAL_UNREGISTERED"),
+    using var metadataDocument = JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(saved, ".json")));
+    JsonElement metadata = metadataDocument.RootElement;
+    Require(metadata.GetProperty("layerName").GetString() == Hce600PooledOverviewLayer.LayerName &&
+            !metadata.GetProperty("engineeringDtmEligible").GetBoolean() &&
+            metadata.GetProperty("coordinateStatus").GetString() == "COLMAP_LOCAL_UNREGISTERED",
         "Overview metadata must explicitly prohibit engineering DTM use and disclose local coordinate status.");
 }
 
