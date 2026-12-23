@@ -9207,3 +9207,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - A plan-only ReplanPooledBlocksAsync path now reuses pooled intake and planner, preserves the previous v2 manifest, writes a report, and exits before block execution. It is explicit-only and skips COLMAP/OpenMVS startup; UI wiring remains pending.
+
+
+- Explicit Replan pooled blocks UI is now wired in the main window. It asks for source/output folders and confirmation, then invokes plan-only intake/planning without COLMAP/OpenMVS reconstruction. Previous pooled v2 manifest is archived with SHA-256; legacy queues and block workspaces remain protected.

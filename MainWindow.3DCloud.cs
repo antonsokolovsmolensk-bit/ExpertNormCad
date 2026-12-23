@@ -6,4 +6,10 @@ public partial class MainWindow
     {
         PlyPointCloudViewerWindow.OpenShared(this, "Аудит / цифровая карта");
     }
+
+    private void BtnReplanPooledBlocks_Click(object sender, System.Windows.RoutedEventArgs e)
+    {
+        var window = new Hce600PooledReplanWindow { Owner = this };
+        window.ShowDialog();
+    }
 }

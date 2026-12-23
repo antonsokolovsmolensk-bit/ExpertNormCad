@@ -976,3 +976,12 @@ SHA-256 ZIP:
 - Plan-only mode skips COLMAP/OpenMVS runtime resolution and refuses any invocation not explicitly marked as Replan; reconstruction cannot accidentally start from this path.
 - Legacy queue-state.json presence remains a fail-closed guard; HCE600_Stitch_Current and all old block workspaces remain untouched.
 - UI confirmation/button wiring and regression/Windows CI are still pending.
+
+
+## 2026-12-23 — Replan pooled blocks UI
+
+- Добавлена явная кнопка Replan pooled blocks в главном окне и отдельный диалог с выбором исходного HCE600 root и каталога результатов.
+- Перед выполнением требуется подтверждение. Команда вызывает plan-only ReplanPooledBlocksAsync: COLMAP/OpenMVS не запускаются, старый pooled v2 manifest архивируется с SHA-256, старые block workspaces остаются нетронутыми.
+- При наличии legacy queue-state.json операция завершается безопасным отказом; HCE600_Stitch_Current не открывается и не изменяется.
+- Планировщик уже поглощает переходные сегменты <80 кадров и не создаёт самостоятельный BRIDGE при их успешном включении в соседние блоки.
+- Статус: UI подключён; Windows CI и ручная проверка диалога ожидаются.
