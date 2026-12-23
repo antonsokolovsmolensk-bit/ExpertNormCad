@@ -16,11 +16,6 @@ namespace ExpertNormCAD.Core
         public int Hce600DenseResolutionLevel { get; set; } = 1;
         /// <summary>Use custom COLMAP image pairs from ±15 pass neighbors and local E/N/H spatial neighbors.</summary>
         public bool Hce600UseSpatialSequenceMatching { get; set; } = false;
-        /// <summary>Enable conservative HCE600 pooled pre-filtering before COLMAP.</summary>
-        public bool Hce600SmartFrameFilteringEnabled { get; set; } = true;
-        public double Hce600DuplicateStepMeters { get; set; } = 0.45;
-        public double Hce600DuplicateYawDegrees { get; set; } = 10.0;
-        public double Hce600MaxPoleTiltDegrees { get; set; } = 25.0;
         public string AdminTabletsRootFolder { get; set; } = string.Empty;
         public string FieldMediaRootFolder { get; set; } = string.Empty;
         public string ServerProjectsFolder { get; set; } = string.Empty;

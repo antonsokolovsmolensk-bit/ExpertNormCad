@@ -1,7 +1,6 @@
 using ExpertNormCAD.Core;
 using Microsoft.Win32;
 using System;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -15,10 +14,6 @@ public sealed class Hce600PooledReplanWindow : Window
 {
     private readonly TextBox _source = new() { MinWidth = 540, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
     private readonly TextBox _output = new() { MinWidth = 540, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
-    private readonly CheckBox _smartFilter = new() { Content = "Умная фильтрация дублей и завала вешки перед расчётом", Margin = new Thickness(0, 8, 0, 6), IsChecked = true };
-    private readonly TextBox _duplicateStep = new() { Width = 70, Height = 26, Text = "0.45", Margin = new Thickness(6, 0, 18, 0) };
-    private readonly TextBox _duplicateYaw = new() { Width = 70, Height = 26, Text = "10", Margin = new Thickness(6, 0, 18, 0) };
-    private readonly TextBox _maxTilt = new() { Width = 70, Height = 26, Text = "25", Margin = new Thickness(6, 0, 0, 0) };
     private readonly TextBlock _status = new() { Text = "Выберите папку исходных снимков и папку для новой сетки блоков.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
     private readonly Button _run = new() { Content = "Пересобрать сетку блоков", Padding = new Thickness(12, 7, 12, 7),
@@ -28,7 +23,7 @@ public sealed class Hce600PooledReplanWindow : Window
     public Hce600PooledReplanWindow()
     {
         Title = "Пересборка сетки блоков";
-        Width = 780; Height = 440; MinWidth = 700; MinHeight = 400;
+        Width = 760; Height = 310; MinWidth = 680; MinHeight = 280;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42));
         Foreground = Brushes.White;
@@ -37,22 +32,6 @@ public sealed class Hce600PooledReplanWindow : Window
         root.Children.Add(BuildFolderRow(_source, "Выбрать папку исходных снимков"));
         root.Children.Add(new TextBlock { Text = "Папка для новой сетки блоков", FontWeight = FontWeights.SemiBold });
         root.Children.Add(BuildFolderRow(_output, "Выбрать папку для новой сетки"));
-        var saved = AppSettingsManager.Current;
-        _smartFilter.IsChecked = saved.Hce600SmartFrameFilteringEnabled;
-        _duplicateStep.Text = saved.Hce600DuplicateStepMeters.ToString(CultureInfo.InvariantCulture);
-        _duplicateYaw.Text = saved.Hce600DuplicateYawDegrees.ToString(CultureInfo.InvariantCulture);
-        _maxTilt.Text = saved.Hce600MaxPoleTiltDegrees.ToString(CultureInfo.InvariantCulture);
-        root.Children.Add(new TextBlock { Text = "ПРЕДВАРИТЕЛЬНАЯ ФИЛЬТРАЦИЯ HCE600", FontWeight = FontWeights.SemiBold, Foreground = Brushes.LightSkyBlue, Margin = new Thickness(0, 8, 0, 2) });
-        root.Children.Add(_smartFilter);
-        var thresholds = new WrapPanel { Margin = new Thickness(0, 2, 0, 6) };
-        thresholds.Children.Add(new TextBlock { Text = "Шаг дубля (м):", VerticalAlignment = VerticalAlignment.Center });
-        thresholds.Children.Add(_duplicateStep);
-        thresholds.Children.Add(new TextBlock { Text = "Поворот (°):", VerticalAlignment = VerticalAlignment.Center });
-        thresholds.Children.Add(_duplicateYaw);
-        thresholds.Children.Add(new TextBlock { Text = "Наклон вешки (°):", VerticalAlignment = VerticalAlignment.Center });
-        thresholds.Children.Add(_maxTilt);
-        root.Children.Add(thresholds);
-        root.Children.Add(new TextBlock { Text = "Фильтр проверяет стояночные дубли, наклон, GNSS и резкость/экспозицию. Исходные файлы не удаляются; параметры сохраняются в настройках HCE600.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 4, 0, 6) });
         root.Children.Add(new TextBlock { Text = "Заново разбить объект на крупные блоки по новым правилам. Прежние очереди и результаты не удаляются.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 4, 0, 6) });
         root.Children.Add(_status);
         _run.Click += async (_, _) => await RunReplanAsync();
@@ -92,30 +71,12 @@ public sealed class Hce600PooledReplanWindow : Window
                 "Пересборка сетки блоков", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        if (!double.TryParse(_duplicateStep.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double duplicateStep) ||
-            !double.TryParse(_duplicateYaw.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double duplicateYaw) ||
-            !double.TryParse(_maxTilt.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double maxTilt))
-        {
-            MessageBox.Show(this, "Пороги фильтра должны быть числами (десятичный разделитель — точка).", "Параметры фильтра", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        try { new Hce600SmartFrameFilter.Options(_smartFilter.IsChecked == true, duplicateStep, duplicateYaw, maxTilt).Validate(); }
-        catch (ArgumentOutOfRangeException ex)
-        {
-            MessageBox.Show(this, ex.Message, "Параметры фильтра", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
         if (MessageBox.Show(this,
             "Подтвердите пересборку сетки блоков. Прежние очереди и результаты останутся на месте; новая сетка будет записана в выбранную отдельную папку. Продолжить?",
             "Подтверждение пересборки", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
         string sourcePath = _source.Text.Trim();
         string outputPath = _output.Text.Trim();
-        AppSettingsManager.Current.Hce600SmartFrameFilteringEnabled = _smartFilter.IsChecked == true;
-        AppSettingsManager.Current.Hce600DuplicateStepMeters = duplicateStep;
-        AppSettingsManager.Current.Hce600DuplicateYawDegrees = duplicateYaw;
-        AppSettingsManager.Current.Hce600MaxPoleTiltDegrees = maxTilt;
-        AppSettingsManager.Save();
         _run.IsEnabled = false;
         _cancellation = new CancellationTokenSource();
         try

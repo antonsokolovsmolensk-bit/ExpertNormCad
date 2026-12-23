@@ -2351,11 +2351,11 @@ static void TestSmartFrameFilter(string root)
         "spike-before.jpg", "spike.jpg", "spike-after.jpg", "blur.jpg", "overexposed.jpg" };
     for (int i = 0; i < names.Length; i++)
     {
-        using var image = new Mat(240, 320, MatType.CV_8UC1);
+        using var image = new Mat(960, 1280, MatType.CV_8UC1);
         for (int y = 0; y < image.Rows; y++)
             for (int x = 0; x < image.Cols; x++)
-                image.Set(y, x, (byte)(((x / 4 + y / 4) % 2 == 0) ? 20 + (i % 3) * 5 : 230 - (i % 3) * 5));
-        if (i == 8) Cv2.GaussianBlur(image, image, new Size(41, 41), 0);
+                image.Set(y, x, (byte)(((x / 32 + y / 32) % 2 == 0) ? 20 + (i % 3) * 5 : 230 - (i % 3) * 5));
+        if (i == 8) Cv2.GaussianBlur(image, image, new Size(101, 101), 0);
         if (i == 9) image.SetTo(new Scalar(255));
         Cv2.ImWrite(Path.Combine(task, names[i]), image);
     }
@@ -2368,10 +2368,10 @@ static void TestSmartFrameFilter(string root)
         "tilt.jpg,200,100.70,10,26,0,45,Fixed",
         "float.jpg,200,101.00,10,0,0,45,Float",
         "spike-before.jpg,200,102.00,10,0,0,45,Fixed",
-        "spike.jpg,200,102.10,10.50,0,0,45,Fixed",
-        "spike-after.jpg,200,102.20,10,0,0,45,Fixed",
-        "blur.jpg,200,103.00,10,0,0,45,Fixed",
-        "overexposed.jpg,200,104.00,10,0,0,45,Fixed"
+        "spike.jpg,200,102.60,10.50,0,0,45,Fixed",
+        "spike-after.jpg,200,103.20,10,0,0,45,Fixed",
+        "blur.jpg,200,105.00,10,0,0,45,Fixed",
+        "overexposed.jpg,200,106.00,10,0,0,45,Fixed"
     };
     File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), rows);
     string[] images = names.Select(n => Path.Combine(task, n)).ToArray();
