@@ -20,7 +20,7 @@ public static class Hce600PooledOverviewManualRebinder
     public static string CreateMappingTemplate(string colmapImagesTxt, string gcpDxf, string targetCsv)
     {
         var images = Hce600ColmapGeoreference.ReadRegisteredImageNames(colmapImagesTxt);
-        var points = Hce600DxfGroundPointReader.Read(gcpDxf).Points;
+        var points = Hce600DxfGroundPointReader.Read(gcpDxf).Points.Where(p => !p.IsCheckPoint).ToArray();
         var ids = points.Where(p => !string.IsNullOrWhiteSpace(p.Id))
             .GroupBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() == 1).Select(g => g.Key)
@@ -47,7 +47,7 @@ public static class Hce600PooledOverviewManualRebinder
         if (string.IsNullOrWhiteSpace(blockKey)) throw new ArgumentException("Block key is required.", nameof(blockKey));
 
         var points = Hce600DxfGroundPointReader.Read(gcpDxf).Points
-            .Where(p => !string.IsNullOrWhiteSpace(p.Id) && double.IsFinite(p.Easting) &&
+            .Where(p => !p.IsCheckPoint && !string.IsNullOrWhiteSpace(p.Id) && double.IsFinite(p.Easting) &&
                         double.IsFinite(p.Northing) && double.IsFinite(p.Height))
             .GroupBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single(), StringComparer.OrdinalIgnoreCase);
