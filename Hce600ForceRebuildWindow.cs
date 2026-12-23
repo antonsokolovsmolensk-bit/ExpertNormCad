@@ -153,4 +153,4 @@ public sealed class Hce600ForceRebuildWindow : Window
             _force.IsEnabled = _blocks.SelectedItems.Count > 0;
         }
     }
-}}
+}
