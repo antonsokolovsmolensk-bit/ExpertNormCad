@@ -44,7 +44,8 @@ public static partial class Hce600BlockStitchEngine
         IReadOnlyCollection<string>? selectedBlockKeys = null,
         bool useOpenClPreprocessing = false,
         bool explicitReplan = false,
-        bool planOnly = false)
+        bool planOnly = false,
+        bool forceRebuildSelected = false)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -289,6 +290,66 @@ public static partial class Hce600BlockStitchEngine
             string openMvsOutput = Path.Combine(workspace, "openmvs");
             string georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
             string[] sourceImages = blockFrames.Select(x => x.FullPath).ToArray();
+
+            // Explicit force-rebuild is opt-in and applies only to selected pooled keys.
+            // Move the complete previous workspace to a versioned archive on the same volume,
+            // then hash every archived file before allowing a fresh COLMAP/OpenMVS workspace.
+            if (forceRebuildSelected && selectedKeys is not null && selectedKeys.Contains(blockPlan.Key) &&
+                Directory.Exists(workspace))
+            {
+                string backupRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCK_BACKUPS", blockId);
+                Directory.CreateDirectory(backupRoot);
+                if ((File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0 ||
+                    (File.GetAttributes(backupRoot) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Pooled force-rebuild refuses a reparse-point workspace or backup directory.");
+                string backupName = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
+                    + "_" + Guid.NewGuid().ToString("N")[..8];
+                string archivedWorkspace = Path.Combine(backupRoot, backupName);
+                Directory.Move(workspace, archivedWorkspace);
+                try
+                {
+                    var archivedFiles = Directory.EnumerateFiles(archivedWorkspace, "*", SearchOption.AllDirectories)
+                        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+                    var manifestLines = new List<string>
+                    {
+                        "HCE600_POOLED_BLOCK_BACKUP_V1",
+                        "BlockKey=" + blockPlan.Key,
+                        "ArchivedUtc=" + DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)
+                    };
+                    foreach (string file in archivedFiles)
+                    {
+                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                            throw new IOException("Pooled backup refuses a reparse-point file: " + file);
+                        using var stream = File.OpenRead(file);
+                        string hash = Convert.ToHexString(SHA256.HashData(stream));
+                        manifestLines.Add(Path.GetRelativePath(archivedWorkspace, file).Replace('\\', '/') +
+                            "|" + new FileInfo(file).Length.ToString(CultureInfo.InvariantCulture) + "|" + hash);
+                    }
+                    string archiveManifest = Path.Combine(archivedWorkspace, "HCE600_POOLED_BLOCK_BACKUP.sha256.txt");
+                    File.WriteAllLines(archiveManifest, manifestLines, new UTF8Encoding(false));
+                    foreach (string line in manifestLines.Skip(3))
+                    {
+                        string[] fields = line.Split('|');
+                        string archivedFile = Path.GetFullPath(Path.Combine(archivedWorkspace,
+                            fields[0].Replace('/', Path.DirectorySeparatorChar)));
+                        if (!archivedFile.StartsWith(Path.GetFullPath(archivedWorkspace).TrimEnd(Path.DirectorySeparatorChar)
+                            + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Pooled backup manifest path escaped its archive.");
+                        using var verify = File.OpenRead(archivedFile);
+                        if (verify.Length != long.Parse(fields[1], CultureInfo.InvariantCulture) ||
+                            !string.Equals(Convert.ToHexString(SHA256.HashData(verify)), fields[2], StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Pooled backup SHA-256 verification failed: " + fields[0]);
+                    }
+                    progress?.Report("Прежние pooled-артефакты сохранены и проверены SHA-256: " + archivedWorkspace);
+                }
+                catch
+                {
+                    // Fail closed: restore the original workspace if archive verification failed.
+                    if (!Directory.Exists(workspace) && Directory.Exists(archivedWorkspace))
+                        Directory.Move(archivedWorkspace, workspace);
+                    throw;
+                }
+            }
 
             string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
             if (blockPlan.IsBridge && keys.Length < 80 &&
