@@ -113,10 +113,11 @@ static void TestHce600PooledPlanner(string root)
     }
     var trajectoryPlan=Hce600PooledBlockPlanner.Build(trajectoryFrames);
     var trajectoryBlocks=trajectoryPlan.Blocks.Where(b=>!b.IsBridge).ToArray();
+    string trajectoryDebug = $"owners={trajectoryPlan.PrimaryOwners.Count}; primarySum={trajectoryBlocks.Sum(x=>x.Primary.Count)}; blocks={string.Join(",", trajectoryBlocks.Select(x => x.Primary.Count + "+" + x.Context.Count))}; bridges={trajectoryPlan.Blocks.Count(x => x.IsBridge)}";
     Require(trajectoryPlan.PrimaryOwners.Count==540 && trajectoryBlocks.Length>=1 &&
             trajectoryBlocks.Sum(x=>x.Primary.Count)==540 && trajectoryBlocks.All(x=>x.Primary.Count>=80) &&
             trajectoryBlocks.All(x=>x.Primary.Count+x.Context.Count<=550),
-        "A 40-frame vertical transition must be absorbed before ordinary windowing; no small primary tail may remain.");
+        "A 40-frame vertical transition must be absorbed before ordinary windowing; no small primary tail may remain. " + trajectoryDebug);
     Require(!trajectoryPlan.Blocks.Any(b=>b.IsBridge),
         "A transition segment below 80 frames must not create a standalone BRIDGE reconstruction.");
 
