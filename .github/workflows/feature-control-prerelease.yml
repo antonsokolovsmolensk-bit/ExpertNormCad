@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/hce600-cpu-amd-speedup
+      - feature/3d-cloud-pooled-recovery-20261223
 
 permissions:
   contents: write
@@ -30,7 +31,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?branch=feature/hce600-cpu-amd-speedup&per_page=50"
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?branch=feature/3d-cloud-pooled-recovery-20261223&per_page=50"
           $deadline = (Get-Date).AddMinutes(25)
           $ci = $null
           while ((Get-Date) -lt $deadline) {

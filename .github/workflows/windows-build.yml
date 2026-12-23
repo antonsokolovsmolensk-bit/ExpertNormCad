@@ -8,6 +8,7 @@ on:
       - integration/full-control-build-2026-12
       - pooled/namespaced-georeference
       - feature/hce600-cpu-amd-speedup
+      - feature/3d-cloud-pooled-recovery-20261223
   workflow_dispatch:
 
 permissions:
