@@ -9180,3 +9180,9 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Добавлены regression assertions на команды и CPU options spatial/sequential matchers.
 - Ограничение: это изменение усиливает pipeline обычного selected-block запуска, но **не реализует ещё** явный force-rebuild NEEDS_REVIEW с архивированием старых dense artifacts и отдельным versioned workspace. До этой реализации Resume Guard продолжает блокировать перезапись существующих результатов.
 - Статус: СДЕЛАНО В КОДЕ; ожидает Windows CI и проверки точных COLMAP 4.1 CLI параметров на runtime. Не считать СОБРАНО до зелёного CI.
+
+
+## Force-rebuild safety implementation note — 2026-12-23
+- A versioned _SELECTED_BLOCK_BACKUPS archive with SHA-256 manifest and verification is now part of the feature branch implementation. It traverses only approved artifact roots and rejects reparse points/path escapes.
+- The explicit force-rebuild API is single-selection and NEEDS_REVIEW-only. It archives and verifies before preserving the complete old workspace and starting a fresh selected-block workspace. It does not touch legacy queues.
+- This is not a completion claim for the end-to-end feature: WORKING/OVERVIEW routing and UI integration still need implementation and CI verification.

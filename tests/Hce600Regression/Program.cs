@@ -54,6 +54,7 @@ try
     TestGroundOpenMvsNestedUndistortedImages(root);
     TestGroundOpenMvsCpuArguments();
     TestHce600SelectedBlockRunnerArguments();
+    TestHce600SelectedBlockArtifactArchive(root);
     TestHce600SparseModelSelection(root);
     TestPlyPointCloudReader(root);
     TestHce600GeoreferencedBlockCatalog(root);
@@ -82,6 +83,31 @@ finally
 }
 
 
+
+
+static void TestHce600SelectedBlockArtifactArchive(string root)
+{
+    string output = Path.Combine(root, "force-rebuild-archive");
+    string workspace = Path.Combine(output, "_SELECTED_BLOCK_RUNS", "block_0007");
+    Directory.CreateDirectory(Path.Combine(workspace, "openmvs"));
+    Directory.CreateDirectory(Path.Combine(workspace, "mesh"));
+    File.WriteAllText(Path.Combine(workspace, "openmvs", "scene_dense.ply"),
+        "old dense artifact", new UTF8Encoding(false));
+    File.WriteAllText(Path.Combine(workspace, "mesh", "scene_mesh.ply"),
+        "old mesh artifact", new UTF8Encoding(false));
+    string archive = Hce600SelectedBlockArtifactArchive.CreateAndVerify(output, "task/block_0007", workspace);
+    string manifest = Path.Combine(archive, "manifest.sha256.json");
+    Require(File.Exists(manifest), "Force-rebuild archive must write a versioned SHA-256 manifest.");
+    Hce600SelectedBlockArtifactArchive.Verify(archive, manifest);
+    Require(File.Exists(Path.Combine(workspace, "openmvs", "scene_dense.ply")),
+        "Creating a verified archive must not modify or delete source dense artifacts.");
+    string archivedDense = Path.Combine(archive, "openmvs", "scene_dense.ply");
+    File.AppendAllText(archivedDense, "tamper");
+    bool mismatchRejected = false;
+    try { Hce600SelectedBlockArtifactArchive.Verify(archive, manifest); }
+    catch (InvalidDataException) { mismatchRejected = true; }
+    Require(mismatchRejected, "Force-rebuild archive verification must reject SHA-256 mismatches.");
+}
 
 static void TestHce600PooledPlanner(string root)
 {

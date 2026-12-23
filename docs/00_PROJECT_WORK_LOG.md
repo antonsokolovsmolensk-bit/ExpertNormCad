@@ -918,3 +918,13 @@ SHA-256 ZIP:
 
 ### Следующий шаг
 Сначала реализовать и покрыть regression tests безопасное versioned backup/force-rebuild для одного явно выбранного NEEDS_REVIEW блока, затем подключить явную Replan-команду к действующему pooled planner. После этого продолжить общую 3D-сцену и измерительные инструменты. После каждого логического этапа — CI на exact feature SHA и только feature prerelease по контракту владельца.
+
+
+## 2026-12-23 — Force-rebuild archive foundation
+
+- Added Hce600SelectedBlockArtifactArchive: versioned backup in _SELECTED_BLOCK_BACKUPS, SHA-256 manifest and mandatory verification.
+- Archive traverses only approved dense/mesh/georeference directories and QA sidecars, checks path containment and reparse points, and never deletes or modifies source files.
+- Added regression coverage: archive creation preserves the source dense PLY, writes a manifest, and detects tampering of the archived copy.
+- Added explicit single-selected ForceRebuildNeedsReviewWithAdaptersAsync: only NEEDS_REVIEW is accepted; archive and SHA verification run first; then the complete previous workspace is moved to a versioned backup and a fresh selected-block pipeline is started.
+- Existing OpenMVS CPU dense engine defaults to resolutionLevel=1 and restricts supported values to 0/1; force-rebuild uses that Level 1 path.
+- Status: force-rebuild code stage started; automatic WORKING/OVERVIEW routing, UI command, CI and manual Windows verification remain outstanding. Replan UI and shared 3D scene remain subsequent tasks.

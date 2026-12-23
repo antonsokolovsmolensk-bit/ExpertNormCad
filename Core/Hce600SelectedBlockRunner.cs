@@ -143,6 +143,46 @@ public static class Hce600SelectedBlockRunner
         RunSelectedBlocksCoreAsync(inspection, queue, outputRoot, threads, cancellationToken, progress,
             colmapExecutable, openMvsBinDirectory, colmapRunner, openMvsRunner, validateToolchain: false);
 
+
+    /// <summary>
+    /// Explicit, single-block NEEDS_REVIEW force rebuild. A SHA-256 verified versioned
+    /// archive is completed before the previous workspace is moved aside or a new run starts.
+    /// </summary>
+    public static async Task<Result> ForceRebuildNeedsReviewWithAdaptersAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
+        string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
+        IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner)
+    {
+        if (inspection == null) throw new ArgumentNullException(nameof(inspection));
+        if (queue == null) throw new ArgumentNullException(nameof(queue));
+        var selected = queue.Blocks.Where(x => x.Selected).ToArray();
+        if (selected.Length != 1 || !string.Equals(selected[0].Key, blockKey, StringComparison.Ordinal))
+            throw new InvalidOperationException("Force-rebuild требует ровно один явно выбранный NEEDS_REVIEW-блок.");
+        string status = (selected[0].Status ?? string.Empty).Replace("_", string.Empty).Replace(" ", string.Empty);
+        if (!status.Equals("NEEDSREVIEW", StringComparison.OrdinalIgnoreCase) &&
+            !status.Equals("NeedsReview", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Force-rebuild разрешён только для блока со статусом NEEDS_REVIEW.");
+        string root = Path.GetFullPath(outputRoot);
+        string workspace = GetBlockWorkspacePath(root, blockKey);
+        string archive = Hce600SelectedBlockArtifactArchive.CreateAndVerify(root, blockKey, workspace);
+        // Keep the entire old workspace as a second recovery copy; do not recursively delete it.
+        string archiveParent = Directory.GetParent(archive)!.FullName;
+        string preservedWorkspace = Path.Combine(archiveParent,
+            Path.GetFileName(archive) + "_previous-workspace");
+        if (Directory.Exists(preservedWorkspace) || File.Exists(preservedWorkspace))
+            throw new IOException("Versioned previous-workspace destination already exists.");
+        Directory.Move(workspace, preservedWorkspace);
+        Hce600SelectedBlockArtifactArchive.Verify(archive,
+            Path.Combine(archive, "manifest.sha256.json"));
+        progress?.Report("Предыдущие dense/mesh/georeference artifacts архивированы и SHA-256 проверен: " + archive);
+        progress?.Report("Запускаю изолированную повторную реконструкцию. Старый workspace сохранён: " + preservedWorkspace);
+        var singleQueue = CreateSingleBlockQueue(queue, blockKey);
+        return await RunCoreAsync(inspection, singleQueue, blockKey, root, threads,
+            cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
+            colmapRunner, openMvsRunner, validateToolchain: false).ConfigureAwait(false);
+    }
+
     private static async Task<IReadOnlyList<BatchItemResult>> RunSelectedBlocksCoreAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string outputRoot, int threads, CancellationToken cancellationToken, IProgress<string>? progress,
