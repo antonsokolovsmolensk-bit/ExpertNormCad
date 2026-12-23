@@ -187,7 +187,7 @@ public partial class PlyPointCloudViewerWindow : Window
                 mappingDialog.FileName, resultsRoot, Path.GetFileNameWithoutExtension(overview.FilePath));
             if (!result.Success)
             {
-                MessageBox.Show(this, result.Message, "Ручная привязка не прошла QA", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, result.Message, "Ручная привязка не прошла проверку", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             var rebound = PlyPointCloudReader.Load(result.WorkingPlyPath!);

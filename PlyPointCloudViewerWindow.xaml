@@ -17,7 +17,7 @@
             <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Переключить камеру на вид сверху."/>
             <Button Content="Изометрия" Click="IsoView_Click" Padding="12,6" ToolTip="Переключить камеру на изометрический 3D-вид."/>
             <Button Content="Загрузить съёмочные точки…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0" ToolTip="Импортировать наземные и контрольные точки из DXF, CSV, TXT или TSV; DXF поддерживает отдельные точки и блоки с координатами E/N/H."/>
-            <Button Content="Загрузить обзорные облака…" Click="LoadOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Загрузить один или несколько сохранённых PLY обзорных блоков. Совместимость координат разных блоков не предполагается автоматически."/>
+            <Button Content="Загрузить обзорные облака…" Click="LoadOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Загрузить сохранённые обзорные облака. Совместимость координат разных блоков не предполагается автоматически."/>
             <Button Content="Экспорт обзора в DXF…" Click="ExportOverviewDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Сохранить обзорное облако в отдельный слой чертежа; он не участвует в построении модели рельефа."/>
             <Button Content="Экспорт обзора в MIF/MID…" Click="ExportOverviewMapInfo_Click" Padding="10,6" Margin="4,0" ToolTip="Сохранить обзорное облако в отдельные файлы карты; оно не участвует в построении модели рельефа."/>
             <Button Content="Уточнить привязку по чертежу…" Click="ManualRebindOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Сопоставить снимки с опорными точками чертежа. Результат сохранится отдельно и не попадёт в инженерную модель рельефа без проверки."/>
