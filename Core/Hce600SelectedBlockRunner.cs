@@ -148,14 +148,32 @@ public static class Hce600SelectedBlockRunner
     /// Explicit, single-block NEEDS_REVIEW force rebuild. A SHA-256 verified versioned
     /// archive is completed before the previous workspace is moved aside or a new run starts.
     /// </summary>
-    public static async Task<Result> ForceRebuildNeedsReviewWithAdaptersAsync(
+    public static Task<Result> ForceRebuildNeedsReviewAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
+        string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
+        IProgress<string>? progress = null) =>
+        ForceRebuildNeedsReviewCoreAsync(inspection, queue, blockKey, outputRoot, threads,
+            cancellationToken, progress, ResolveColmap(), ResolveOpenMvsBin(),
+            RunColmap, RunOpenMvs, validateToolchain: true);
+
+    public static Task<Result> ForceRebuildNeedsReviewWithAdaptersAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
         IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
-        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner)
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner) =>
+        ForceRebuildNeedsReviewCoreAsync(inspection, queue, blockKey, outputRoot, threads,
+            cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
+            colmapRunner, openMvsRunner, validateToolchain: false);
+
+    private static async Task<Result> ForceRebuildNeedsReviewCoreAsync(
+        Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
+        string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
+        IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, bool validateToolchain)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
         var selected = queue.Blocks.Where(x => x.Selected).ToArray();
         if (selected.Length != 1 || !string.Equals(selected[0].Key, blockKey, StringComparison.Ordinal))
             throw new InvalidOperationException("Force-rebuild требует ровно один явно выбранный NEEDS_REVIEW-блок.");
@@ -179,7 +197,7 @@ public static class Hce600SelectedBlockRunner
         var singleQueue = CreateSingleBlockQueue(queue, blockKey);
         return await RunCoreAsync(inspection, singleQueue, blockKey, root, threads,
             cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
-            colmapRunner, openMvsRunner, validateToolchain: false).ConfigureAwait(false);
+            colmapRunner, openMvsRunner, validateToolchain).ConfigureAwait(false);
     }
 
     private static async Task<IReadOnlyList<BatchItemResult>> RunSelectedBlocksCoreAsync(

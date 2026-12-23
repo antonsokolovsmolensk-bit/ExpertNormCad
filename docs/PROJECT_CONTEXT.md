@@ -9192,3 +9192,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Pooled v2 plan replacement is exposed only through ReplanExplicitly. It preserves the previous manifest in a versioned SHA-256 verified history copy before replacing the current v2 plan.
 - If protected legacy queue-state.json exists, operation fails closed. HCE600_Stitch_Current and all block workspaces are not written, migrated, removed or re-planned by this API.
 - UI confirmation/button wiring remains pending; do not call this method automatically.
+
+
+- Force-rebuild now has a production entry point using the configured COLMAP/OpenMVS runtime and the same verified NEEDS_REVIEW-only archive gate; adapter entry point remains available for regression tests.

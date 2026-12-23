@@ -8,6 +8,8 @@ using System.Text;
 using System.Text.Json;
 
 
+namespace ExpertNormCAD.Core;
+
 /// <summary>
 /// Creates a verified, versioned snapshot of selected-block dense products before a forced rerun.
 /// Only explicitly approved artifact roots are traversed; reparse points and path escapes fail closed.

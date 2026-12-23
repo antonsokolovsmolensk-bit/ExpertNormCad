@@ -941,3 +941,9 @@ SHA-256 ZIP:
 
 - Первый Windows build на 3d136990d7f329b1f998021fbce6baaa59ed7434 выявил отсутствующие System usings в новом archive class и ошибочное предположение, что NEEDS_REVIEW является enum-статусом очереди.
 - Исправлено: добавлены явные System usings; допуск Force-rebuild теперь определяется фактическим read-only Resume Guard (NeedsReview), а не несуществующим значением Hce600QueueBlockStatus. Повторный Windows CI требуется.
+
+
+### Force-rebuild production entry point
+
+- Добавлен production-вызов ForceRebuildNeedsReviewAsync, использующий настроенные COLMAP/OpenMVS executables и штатные stage runners; тестовый adapter entry point сохранён отдельно.
+- Перед архивированием проверяется диапазон потоков и read-only Resume Guard; новый запуск использует штатную проверку toolchain. Старый workspace перемещается только после подтверждения архива.
