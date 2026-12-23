@@ -883,3 +883,11 @@ SHA-256 ZIP:
 - Добавлены regression assertions на команды и CPU options spatial/sequential matchers.
 - Ограничение: это изменение усиливает pipeline обычного selected-block запуска, но **не реализует ещё** явный force-rebuild NEEDS_REVIEW с архивированием старых dense artifacts и отдельным versioned workspace. До этой реализации Resume Guard продолжает блокировать перезапись существующих результатов.
 - Статус: СДЕЛАНО В КОДЕ; ожидает Windows CI и проверки точных COLMAP 4.1 CLI параметров на runtime. Не считать СОБРАНО до зелёного CI.
+
+
+## 23.12.2026 — Recovery matching regression correction and control-package trigger
+
+- Исправлено ожидание `Hce600SelectedBlockRunner` regression: selected-block run теперь всегда включает `sequential_matcher` `before exhaustive_matcher`; spatial matcher вызывается только при наличии не менее трёх пригодных локальных pose priors. Тест sparse completeness gate теперь проверяет последовательность `sequential_matcher → exhaustive_matcher → mapper`.
+- Запущен Windows CI на коммите `561dde3d4f00d2ecd372287548cf9589e381b427` (run 51290441565). Для сборки exact HEAD ожидалось завершение; trigger-коммит ниже запускает полный повторный build и feature prerelease workflow.
+- Контракт контрольной публикации: только GitHub prerelease (`draft=false`, `prerelease=true`, `make_latest=false`), asset `ExpertNormCAD-Standard-win-x64.zip` и checksum sidecar; target — exact feature commit. Стабильный `main` не изменять.
+- Никакой package/release не считать готовым, пока feature prerelease workflow не завершится успешно и не будут проверены release flags, tag target, asset name, размер и SHA-256.
