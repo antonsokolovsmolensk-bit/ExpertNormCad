@@ -26,7 +26,7 @@ public static partial class Hce600BlockStitchEngine
         string sourceRoot, string outputRoot, CancellationToken token,
         IProgress<string>? progress = null, Hce600PooledBlockPlanner.Options? pooledOptions = null) =>
         RunPooledAsync(sourceRoot, outputRoot, matcherOverlap: 15, maxFeatures: 12000,
-            threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token, progress,
+            threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: token, progress: progress,
             resumeOnly: false, pooledOptions: pooledOptions, explicitReplan: true, planOnly: true);
 
     public static async Task<string> RunPooledAsync(
