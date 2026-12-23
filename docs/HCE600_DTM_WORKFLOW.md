@@ -250,3 +250,13 @@ Windows control build 51268870415 compiled the application but failed in the new
 - Добавлены regression assertions на команды и CPU options spatial/sequential matchers.
 - Ограничение: это изменение усиливает pipeline обычного selected-block запуска, но **не реализует ещё** явный force-rebuild NEEDS_REVIEW с архивированием старых dense artifacts и отдельным versioned workspace. До этой реализации Resume Guard продолжает блокировать перезапись существующих результатов.
 - Статус: СДЕЛАНО В КОДЕ; ожидает Windows CI и проверки точных COLMAP 4.1 CLI параметров на runtime. Не считать СОБРАНО до зелёного CI.
+
+
+## Pooled NEEDS_REVIEW recovery from the HCE600 dialog (23.12.2026)
+
+- The «Пересчёт проблемных блоков» dialog detects an existing `HCE600_Stitch_Pooled` manifest when the user selects the pooled directory, its `*_ExpertNormCAD_Results` parent, or the source object directory with the sibling results folder.
+- Inspection is read-only and uses `_PROCESS_QUEUE/POOLED_BLOCKS` plus `pooled-queue-state.v2.json`. Saved `NEEDS_REVIEW` / `FAILED` states and dense artifacts that still need georeferencing are listed as `[ДОПРИВЯЗКА]`.
+- A confirmed selected-block force rebuild moves the old pooled workspace into a versioned `_PROCESS_QUEUE/POOLED_BLOCK_BACKUPS` directory and verifies a SHA-256 inventory before starting a fresh run. The old workspace is restored if archive verification fails. No broad delete or automatic replan is used.
+- The new run reuses saved block definitions and validates selected source fingerprints. It uses Spatial + Sequence pair selection, staged `posFile_NE.txt` local E/N/H Cartesian pose priors, and OpenMVS CPU dense Level 1. Standard WORKING / OVERVIEW classification remains authoritative; OVERVIEW is excluded from engineering DTM.
+- This dialog path is separate from the legacy `HCE600_Stitch_Current` / `_IMAGE_TASK_GRAPH` path. Legacy queue files are not opened for writing or migrated.
+- Acceptance requires Windows CI on the exact feature commit and a field test on a copied project; do not test against or rewrite the protected live «Багратиона» data.
