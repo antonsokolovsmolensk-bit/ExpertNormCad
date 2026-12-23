@@ -54,6 +54,7 @@ try
     TestGroundOpenMvsNestedUndistortedImages(root);
     TestGroundOpenMvsCpuArguments();
     TestHce600SelectedBlockRunnerArguments();
+    TestHce600CloudDigitizing(root);
     TestHce600SelectedBlockArtifactArchive(root);
     TestHce600SparseModelSelection(root);
     TestPlyPointCloudReader(root);
@@ -107,6 +108,34 @@ static void TestHce600SelectedBlockArtifactArchive(string root)
     try { Hce600SelectedBlockArtifactArchive.Verify(archive, manifest); }
     catch (InvalidDataException) { mismatchRejected = true; }
     Require(mismatchRejected, "Force-rebuild archive verification must reject SHA-256 mismatches.");
+}
+
+
+static void TestHce600CloudDigitizing(string root)
+{
+    var a = new Hce600CloudDigitizing.Point3(100, 200, 10);
+    var b = new Hce600CloudDigitizing.Point3(103, 204, 22);
+    var ruler = Hce600CloudDigitizing.Measure(a, b);
+    Require(Math.Abs(ruler.HorizontalDistance - 5) < 1e-9 &&
+            Math.Abs(ruler.DeltaH - 12) < 1e-9 &&
+            Math.Abs(ruler.Distance3D - 13) < 1e-9 &&
+            Math.Abs(ruler.SlopePerMille!.Value - 2400) < 1e-8,
+        "3D ruler must return 3D distance, horizontal distance, height delta and slope per mille.");
+    var vertical = Hce600CloudDigitizing.Measure(a, new Hce600CloudDigitizing.Point3(100, 200, 15));
+    Require(vertical.HorizontalDistance == 0 && vertical.SlopePerMille == null,
+        "Vertical-only ruler must report undefined slope instead of dividing by zero.");
+    var snapped = Hce600CloudDigitizing.SnapNearest(
+        new Hce600CloudDigitizing.Point3(100.01, 200, 10),
+        new[] { a, b }, 0.1);
+    Require(snapped == a, "3D snapping must select the nearest finite cloud vertex.");
+    string dxf = Path.Combine(root, "digitized-3d.dxf");
+    Hce600CloudDigitizing.ExportDxf(dxf, new[] { a, b }, new[] { a });
+    string text = File.ReadAllText(dxf);
+    Require(text.Contains("POLYLINE", StringComparison.Ordinal) &&
+            text.Contains("VERTEX", StringComparison.Ordinal) &&
+            text.Contains("HCE600_3D_POLYLINE", StringComparison.Ordinal) &&
+            text.Contains("HCE600_3D_PICKETS", StringComparison.Ordinal),
+        "3D DXF export must preserve a 3D POLYLINE and separate POINT picket layer.");
 }
 
 static void TestHce600PooledPlanner(string root)

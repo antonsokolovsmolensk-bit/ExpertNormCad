@@ -9195,3 +9195,6 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 
 - Force-rebuild now has a production entry point using the configured COLMAP/OpenMVS runtime and the same verified NEEDS_REVIEW-only archive gate; adapter entry point remains available for regression tests.
+
+
+- 3D digitizing core now exposes project-coordinate E/N/H measurement, 3D ruler, finite-coordinate snapping and 3D POLYLINE/POINT DXF serialization. Viewer controls and cross-tab scene integration remain pending.

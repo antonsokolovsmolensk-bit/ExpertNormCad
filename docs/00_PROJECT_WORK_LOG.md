@@ -947,3 +947,10 @@ SHA-256 ZIP:
 
 - Добавлен production-вызов ForceRebuildNeedsReviewAsync, использующий настроенные COLMAP/OpenMVS executables и штатные stage runners; тестовый adapter entry point сохранён отдельно.
 - Перед архивированием проверяется диапазон потоков и read-only Resume Guard; новый запуск использует штатную проверку toolchain. Старый workspace перемещается только после подтверждения архива.
+
+
+## 2026-12-23 — 3D measurement and DXF geometry core
+
+- Added Hce600CloudDigitizing primitives for E/N/H point validation, 3D ruler (slope ‰ is null for zero horizontal distance), nearest-vertex snapping and AutoCAD 3D POLYLINE/POINT DXF export with separate layers.
+- Added regression coverage for 3-4-12 geometry (5 m horizontal / 13 m spatial / 2400‰), vertical-only slope handling, snapping and 3D DXF serialization.
+- UI mode controls, scene overlay drawing, compass/trackball and common viewer invocation remain pending; this is a tested geometry core, not a claim that the full 3D workflow is complete.
