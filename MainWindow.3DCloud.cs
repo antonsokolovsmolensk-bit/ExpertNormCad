@@ -12,4 +12,10 @@ public partial class MainWindow
         var window = new Hce600PooledReplanWindow { Owner = this };
         window.ShowDialog();
     }
+
+    private void BtnForceRebuildNeedsReview_Click(object sender, System.Windows.RoutedEventArgs e)
+    {
+        var window = new Hce600ForceRebuildWindow { Owner = this };
+        window.ShowDialog();
+    }
 }

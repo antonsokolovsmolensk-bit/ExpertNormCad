@@ -990,3 +990,11 @@ SHA-256 ZIP:
 ### Replan regression coverage
 
 - Added HCE600 regression assertions that explicit Replan produces a versioned previous-manifest copy plus SHA-256 sidecar, replaces the pooled v2 plan with pending states/fingerprints, and does not create or write legacy queue-state.json.
+
+
+## 2026-12-23 — NEEDS_REVIEW Force-rebuild UI and guarded sequence
+
+- Added a dedicated Force-rebuild dialog to the main HCE600 workspace controls. It performs read-only recovery inspection, evaluates the authoritative Resume Guard, lists only NEEDS_REVIEW blocks, and allows exactly one explicit selection.
+- The confirmed action uses the existing safe sequence: versioned allowlist backup → SHA-256 manifest verification → move the previous complete workspace into the archive history → create a fresh isolated block workspace → Spatial (only with usable local pose priors) + Sequential + Exhaustive matching → Mapper QA → OpenMVS CPU Level 1 → E/N/H georeference QA.
+- Source task databases and posFile_NE.txt remain read-only; no pole-height correction is applied. The force path is explicit and never invoked by Replan.
+- Result routing remains QA-driven: accepted georeferenced output is WORKING-ready; failed/weak QA is retained for review. Pooled OVERVIEW export remains a separate context-only layer and does not contribute samples to DSM/DTM.
