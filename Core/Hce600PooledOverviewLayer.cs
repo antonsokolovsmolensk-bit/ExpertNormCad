@@ -94,7 +94,15 @@ public static class Hce600PooledOverviewLayer
 
         long total = 0;
         foreach (var entry in entries)
-            total = checked(total + PlyPointCloudReader.ReadVertices(entry.Ply, _ => { }));
+        {
+            long finite = 0;
+            PlyPointCloudReader.ReadVertices(entry.Ply, vertex =>
+            {
+                if (double.IsFinite(vertex.X) && double.IsFinite(vertex.Y) && double.IsFinite(vertex.Z))
+                    finite++;
+            });
+            total = checked(total + finite);
+        }
 
         string temporary = combined + ".tmp";
         try
