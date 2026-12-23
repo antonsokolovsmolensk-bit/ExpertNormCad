@@ -48,8 +48,6 @@ public static partial class Hce600BlockStitchEngine
         bool forceRebuildSelected = false,
         Hce600CameraAccuracyOptions? cameraAccuracyOptions = null)
     {
-        cameraAccuracyOptions ??= Hce600CameraAccuracyOptions.Default;
-        cameraAccuracyOptions.Validate();
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
         if (matcherOverlap < 1 || matcherOverlap > 30 || maxFeatures < 500 ||

@@ -153,7 +153,7 @@ public static class Hce600DxfGroundPointReader
     private static bool TryMarkerCenter(Entity entity, out double x, out double y, out double z)
     {
         x = y = z = 0;
-        if (entity.Type is "POINT" or "CIRCLE")
+        if (entity.Type is "POINT" or "CIRCLE" or "INSERT")
         {
             if (!TryCoordinate(entity.Data, 10, out x) || !TryCoordinate(entity.Data, 20, out y))
                 return false;
