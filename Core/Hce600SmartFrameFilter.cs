@@ -97,7 +97,7 @@ public static class Hce600SmartFrameFilter
 
             if (settings.Enabled && pose is not null)
             {
-                if (!string.IsNullOrWhiteSpace(pose.SolutionStatus) && !IsFixed(pose.SolutionStatus))
+                if (!string.IsNullOrWhiteSpace(pose.SolutionStatus) && IsExplicitlyNonFixed(pose.SolutionStatus))
                 {
                     reason = "gnss_non_fixed";
                     details = "GNSS status=" + pose.SolutionStatus + "; для точного WORKING допускается только Fixed.";
@@ -130,19 +130,19 @@ public static class Hce600SmartFrameFilter
             if (settings.Enabled && reason is null)
             {
                 quality = TryMeasureQuality(path);
-                if (quality.HasValue)
+                if (quality is not null)
                 {
-                    if (quality.Value.MeanLuminance < settings.MinMeanLuminance ||
-                        quality.Value.MeanLuminance > settings.MaxMeanLuminance ||
-                        quality.Value.ClippedFraction > settings.MaxClippedPixelFraction)
+                    if (quality.MeanLuminance < settings.MinMeanLuminance ||
+                        quality.MeanLuminance > settings.MaxMeanLuminance ||
+                        quality.ClippedFraction > settings.MaxClippedPixelFraction)
                     {
                         reason = "exposure";
-                        details = $"Средняя яркость={quality.Value.MeanLuminance:F1}/255; клиппинг={quality.Value.ClippedFraction:P1}.";
+                        details = $"Средняя яркость={quality.MeanLuminance:F1}/255; клиппинг={quality.ClippedFraction:P1}.";
                     }
-                    else if (quality.Value.LaplacianVariance < settings.MinLaplacianVariance)
+                    else if (quality.LaplacianVariance < settings.MinLaplacianVariance)
                     {
                         reason = "blur";
-                        details = $"Дисперсия Лапласиана={quality.Value.LaplacianVariance:F2} < {settings.MinLaplacianVariance:F2}.";
+                        details = $"Дисперсия Лапласиана={quality.LaplacianVariance:F2} < {settings.MinLaplacianVariance:F2}.";
                     }
                 }
                 else result.UnreadableImageCount++;
@@ -174,6 +174,7 @@ public static class Hce600SmartFrameFilter
         result.ElapsedMilliseconds = timer.ElapsedMilliseconds;
         result.Notes.Add($"Фильтр {AlgorithmVersion}: вход={result.InputCount}; принято={result.SelectedImages.Count}; исключено={result.ExcludedCount}; время={result.ElapsedMilliseconds} мс.");
         result.Notes.Add("ΔYaw вычисляется по кратчайшей дуге в градусах; поворот на месте ≥ заданного порога сохраняется. Roll/Pitch читаются только из явно именованных столбцов.");
+        result.Notes.Add("Явные FLOAT/DGPS/SINGLE/INVALID GNSS статусы исключаются; неизвестные коды статуса не интерпретируются и сохраняются.");
         result.Notes.Add("GNSS-плановый выброс определяется только как изолированный скачок: соседние позиции близки, а текущая точка заметно отклоняется от их середины. При недостатке данных кадр сохраняется.");
 
         WriteReports(reportCsvPath, imagePaths, poses, result, settings);
@@ -190,14 +191,13 @@ public static class Hce600SmartFrameFilter
         result.ExcludedByReason[reason] = count + 1;
     }
 
-    private static bool IsFixed(string status)
+    private static bool IsExplicitlyNonFixed(string status)
     {
         string normalized = new string(status.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
-        if (normalized.Contains("FLOAT") || normalized.Contains("DGPS") ||
+        return normalized.Contains("FLOAT") || normalized.Contains("DGPS") ||
             normalized.Contains("SINGLE") || normalized.Contains("INVALID") ||
-            normalized.Contains("UNFIX") || normalized.Contains("NOFIX"))
-            return false;
-        return normalized == "FIX" || normalized.Contains("FIXED") || normalized.StartsWith("RTKFIX");
+            normalized.Contains("UNFIX") || normalized.Contains("NOFIX") ||
+            normalized.Contains("AUTONOMOUS") || normalized.Contains("STANDALONE");
     }
 
     private static bool IsIsolatedGnssSpike(int index, IReadOnlyList<FieldPosNeFileRecord?> poses,
