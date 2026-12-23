@@ -255,6 +255,40 @@ public static partial class Hce600BlockStitchEngine
                 if (File.Exists(estimate)) dtmEstimateRasters.Add(estimate);
             }
         }
+
+        Hce600PooledZoneSplitter.Result SaveCameraZonedProducts(
+            string georeferencedPly, int number, string blockKey,
+            Hce600GeoreferenceResult georeference, bool contributesSurface)
+        {
+            string workingDirectory = Path.Combine(resultsRoot, "WORKING");
+            Directory.CreateDirectory(workingDirectory);
+            string workingPly = Path.Combine(workingDirectory, $"pooled_block_{number:D4}_WORKING.ply");
+            string overviewPly = Path.Combine(resultsRoot, "OVERVIEW", $"block_{number:D4}_OVERVIEW.ply");
+            var split = Hce600PooledZoneSplitter.Split(georeferencedPly, workingPly, overviewPly,
+                georeference.CameraAccuracy, token);
+            if (split.WorkingPoints > 0 && contributesSurface)
+                AddBlockSurfaceProducts(split.WorkingPath, number);
+            if (split.OverviewPoints > 0)
+                Hce600PooledOverviewLayer.Save(resultsRoot, split.OverviewPath, number, blockKey,
+                    "Точки отнесены к зонам камер, не прошедших индивидуальные допуски 1:500.",
+                    "LOCAL_ENH_CAMERA_ZONED_OVERVIEW", georeference.InlierCameraControls,
+                    georeference.RmsResidual, georeference.RmsHeightResidual);
+            File.WriteAllText(Path.ChangeExtension(workingPly, ".json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    blockKey,
+                    layerName = "WORKING",
+                    pointCount = split.WorkingPoints,
+                    engineeringDtmEligible = contributesSurface && split.WorkingPoints > 0,
+                    planToleranceMeters = georeference.PlanToleranceMeters,
+                    heightToleranceMeters = georeference.HeightToleranceMeters,
+                    cameraAssignment = "nearest registered camera centre in project E/N; OpenMVS does not expose per-point source-camera provenance",
+                    createdUtc = DateTime.UtcNow
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
+                new UTF8Encoding(false));
+            report.Add($"  Зональное разделение: WORKING={split.WorkingPoints:N0}; OVERVIEW={split.OverviewPoints:N0}; камеры в допуске={georeference.CameraAccuracy.Count(c => c.WithinEngineeringTolerance)}/{georeference.CameraAccuracy.Count}; пороги ΔEN≤{georeference.PlanToleranceMeters:F3} м, |ΔH|≤{georeference.HeightToleranceMeters:F3} м.");
+            return split;
+        }
         foreach (var blockPlan in executionBlocks)
         {
             token.ThrowIfCancellationRequested();
@@ -493,21 +527,12 @@ public static partial class Hce600BlockStitchEngine
                         File.Move(repairPly, georeferencedPly, overwrite: true);
                         Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
                             sourceImages.Length, repair, sourceImages);
-                        string repairedResult = Path.Combine(resultsRoot,
-                            $"pooled_block_{blockNumber:D4}_ENH_local.ply");
-                        File.Copy(georeferencedPly, repairedResult, overwrite: true);
-                        bool repairEngineering = Hce600PooledOverviewLayer.IsEngineeringEligible(
-                            repair.InlierCameraControls, repair.RmsResidual, repair.RmsHeightResidual);
-                        if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && repairEngineering)
-                            AddBlockSurfaceProducts(repairedResult, blockNumber);
-                        else
-                            Hce600PooledOverviewLayer.Save(resultsRoot, repairedResult, blockNumber, blockPlan.Key,
-                                "Recovered E/N/H fit is usable for visual overview but exceeds engineering DTM vertical RMS tolerance.",
-                                "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", repair.InlierCameraControls,
-                                repair.RmsResidual, repair.RmsHeightResidual);
+                        var repairZones = SaveCameraZonedProducts(georeferencedPly, blockNumber, blockPlan.Key,
+                            repair, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan));
+                        bool repairEngineering = repairZones.WorkingPoints > 0;
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                             repairEngineering ? "COMPLETED" : "OVERVIEW",
-                            "Recovered E/N/H georeferencing from preserved COLMAP/OpenMVS artifacts; OpenMVS was not rerun.");
+                            "Recovered E/N/H georeferencing from preserved COLMAP/OpenMVS artifacts; point zones split by individual camera residuals; OpenMVS was not rerun.");
                         completed++;
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(repairEngineering ? "WORKING" : "OVERVIEW")}; georeference-only repair; OpenMVS not rerun; controls={repair.InlierCameraControls}/{repair.MatchedCameraControls}; RMS EN={repair.RmsResidual:F3}; RMS H={repair.RmsHeightResidual:F3}.");
                         continue;
@@ -704,21 +729,13 @@ public static partial class Hce600BlockStitchEngine
 
                 Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
                     sourceImages.Length, georeference, sourceImages);
-                string resultPly = Path.Combine(resultsRoot, $"pooled_block_{blockNumber:D4}_ENH_local.ply");
-                File.Copy(georeferencedPly, resultPly, overwrite: true);
-                bool engineeringEligible = Hce600PooledOverviewLayer.IsEngineeringEligible(
-                    georeference.InlierCameraControls, georeference.RmsResidual, georeference.RmsHeightResidual);
-                if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan) && engineeringEligible)
-                    AddBlockSurfaceProducts(resultPly, blockNumber);
-                else if (Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan))
-                    Hce600PooledOverviewLayer.Save(resultsRoot, resultPly, blockNumber, blockPlan.Key,
-                        "Georeference does not meet the stricter engineering DTM vertical RMS tolerance.",
-                        "LOCAL_ENH_APPROXIMATE_NOT_FOR_ENGINEERING", georeference.InlierCameraControls,
-                        georeference.RmsResidual, georeference.RmsHeightResidual);
-
+                var zones = SaveCameraZonedProducts(georeferencedPly, blockNumber, blockPlan.Key,
+                    georeference, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan));
+                bool engineeringEligible = zones.WorkingPoints > 0;
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                     engineeringEligible ? "COMPLETED" : "OVERVIEW",
-                    engineeringEligible ? null : "Saved to OVERVIEW; excluded from engineering DTM.");
+                    engineeringEligible ? "Камеры и точки разделены по индивидуальным допускам 1:500." :
+                        "Ни одна зарегистрированная камера не прошла индивидуальные допуски; весь блок сохранён в обзорном слое.");
                 completed++;
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(engineeringEligible ? "WORKING" : "OVERVIEW")}; kind={(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
             }

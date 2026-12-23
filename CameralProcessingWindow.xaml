@@ -117,6 +117,9 @@
                     <Button x:Name="BtnOpenShared3DCloud" Content="◉ 3D-облако" Click="BtnOpenShared3DCloud_Click"
                             Background="#155E75" Foreground="White" FontWeight="SemiBold" FontSize="11" Padding="6,2"
                             ToolTip="Открыть или активировать единое окно 3D-облака; повторный вызов не создаёт вторую сцену."/>
+                    <Button x:Name="BtnLoadDenseCloud2D" Content="Загрузить PLY на карту" Click="BtnLoadDenseCloud2D_Click"
+                            Background="#164E63" Foreground="White" FontWeight="SemiBold" FontSize="11" Padding="6,2"
+                            ToolTip="Показать прореженное плотное облако на основном холсте в исходных координатах МСК-25; привязка вершин добавляет высоту в создаваемую геометрию."/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="Направление:" Foreground="#CBD5E1" FontSize="11"

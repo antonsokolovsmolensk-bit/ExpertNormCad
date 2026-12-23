@@ -43,9 +43,17 @@ public static class Hce600ColmapGeoreference
         string taskDirectory,
         string densePlyPath,
         string outputPlyPath,
-        string reportPath)
+        string reportPath,
+        Hce600CameraAccuracyOptions? accuracyOptions = null)
     {
-        var result = new Hce600GeoreferenceResult();
+        var accuracy = accuracyOptions ?? Hce600CameraAccuracyOptions.Default;
+        accuracy.Validate();
+        var result = new Hce600GeoreferenceResult
+        {
+            PlanToleranceMeters = accuracy.PlanToleranceMeters,
+            HeightToleranceMeters = accuracy.HeightToleranceMeters,
+            BorderlineMultiplier = accuracy.BorderlineMultiplier
+        };
         try
         {
             string nePath = Path.Combine(taskDirectory, "posFile_NE.txt");
@@ -204,7 +212,7 @@ public static class Hce600ColmapGeoreference
             result.RmsHeightResidual = rmsHeight;
             result.MedianHeightResidual = medianHeightResidual;
             result.Message = $"Локальная привязка E/N/H выполнена: кадров {inliers.Count}/{pairs.Count}; RMS E/N={rms:F3}; RMS H={rmsHeight:F3}; масштаб={fit.Scale:G8}.";
-            WriteReports(reportPath, reportPath + ".json", pairs, inliers, centroid, axisU, axisV, normal, fit, heightFit, rms, medianResidual, rmsHeight, medianHeightResidual, verticalSignKnown, outputPlyPath);
+            WriteReports(reportPath, reportPath + ".json", pairs, inliers, centroid, axisU, axisV, normal, fit, heightFit, rms, medianResidual, rmsHeight, medianHeightResidual, verticalSignKnown, outputPlyPath, accuracy);
             return result;
         }
         catch (Exception ex)
@@ -424,7 +432,8 @@ public static class Hce600ColmapGeoreference
 
     private static void WriteReports(string csvPath, string jsonPath, List<ControlPair> all, List<ControlPair> inliers,
         Vec3 origin, Vec3 u, Vec3 v, Vec3 normal, Similarity2D fit, HeightPlane heightFit,
-        double rms, double median, double rmsHeight, double medianHeight, bool verticalSignKnown, string outputPly)
+        double rms, double median, double rmsHeight, double medianHeight, bool verticalSignKnown, string outputPly,
+        Hce600CameraAccuracyOptions accuracy)
     {
         var set = new HashSet<string>(inliers.Select(x => x.ImagePath), StringComparer.OrdinalIgnoreCase);
         var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Elevation_H_source,Residual_EN_units,Residual_H_units,Used\r\n");
@@ -447,7 +456,8 @@ public static class Hce600ColmapGeoreference
             inliers = inliers.Count,
             rmsResidualENUnits = rms,
             medianResidualENUnits = median,
-            outputPly
+            outputPly,
+            cameraAccuracy = new { accuracy.PlanToleranceMeters, accuracy.HeightToleranceMeters, accuracy.BorderlineMultiplier }
         };
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
     }

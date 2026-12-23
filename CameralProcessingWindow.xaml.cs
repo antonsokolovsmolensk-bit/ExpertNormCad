@@ -1536,6 +1536,7 @@ namespace ExpertNormCAD
                 using var bmpPaint = new SKPaint { IsAntialias = true, Color = new SKColor(255, 255, 255, 230) };
                 canvas.DrawBitmap(PhotogrammetryEngine.HighResTerrainTexture, new SKRect(topLeft.SX, topLeft.SY, botRight.SX, botRight.SY), bmpPaint);
             }
+            DrawCameralDenseCloud(canvas, visMinX, visMinY, visMaxX, visMaxY);
             using var blkPaint = new SKPaint { StrokeWidth = 1.6f, Style = SKPaintStyle.Stroke, PathEffect = SKPathEffect.CreateDash(new[] { 8f, 4f }, 0f) };
             foreach (var blk in PhotogrammetryEngine.PolygonBlocks)
             {
@@ -2778,6 +2779,10 @@ namespace ExpertNormCAD
             if ((_selectedObjItem.GeomKind == ObjGeometryKind.Polygon || _selectedObjItem.GeomKind == ObjGeometryKind.Rect90) &&
                 ent.Points.Count >= 3 && ent.Points[0] != ent.Points[^1])
                 ent.Points.Add(ent.Points[0]);
+            var denseHeights = ent.Points.Select(point =>
+                TryGetDenseCloudHeight(point.X, point.Y, 0.08, out double h) ? (double?)h : null).ToArray();
+            if (denseHeights.All(h => h.HasValue))
+                ent.PointZ.AddRange(denseHeights.Select(h => h!.Value));
 
             _project.CadEntities.Add(ent);
             _selectedEnt = ent;
@@ -2809,6 +2814,10 @@ namespace ExpertNormCAD
             ent.Points.AddRange(pts);
             if (_activePreset.IsClosedPolygon && ent.Points.Count >= 3 && ent.Points.First() != ent.Points.Last())
                 ent.Points.Add(ent.Points.First());
+            var denseHeights = ent.Points.Select(point =>
+                TryGetDenseCloudHeight(point.X, point.Y, 0.08, out double h) ? (double?)h : null).ToArray();
+            if (denseHeights.All(h => h.HasValue))
+                ent.PointZ.AddRange(denseHeights.Select(h => h!.Value));
             _project.CadEntities.Add(ent);
             _selectedEnt = ent;
             CameralClassifierEngine.RegisterHotItem(_activeObjItem);
@@ -2836,6 +2845,12 @@ namespace ExpertNormCAD
                 double pdx = pt.X - wx, pdy = pt.Y - wy;
                 double d = Math.Sqrt(pdx * pdx + pdy * pdy);
                 if (d < best) { best = d; res = (pt.X, pt.Y); }
+            }
+            var cloudSnap = FindDenseCloudSnap(wx, wy, best);
+            if (cloudSnap.HasValue)
+            {
+                best = cloudSnap.Value.Distance;
+                res = (cloudSnap.Value.E, cloudSnap.Value.N);
             }
 
             foreach (var ent in _project.CadEntities)

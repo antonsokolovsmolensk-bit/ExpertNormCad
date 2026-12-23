@@ -134,7 +134,8 @@ public sealed class Hce600PooledFrameNamespace
         IReadOnlyDictionary<string, LocalControl> localControls,
         string densePlyPath,
         string outputPlyPath,
-        string reportPath)
+        string reportPath,
+        Hce600CameraAccuracyOptions? accuracyOptions = null)
     {
         ArgumentNullException.ThrowIfNull(localControls);
         if (localControls.Count != _byFrameKey.Count ||
@@ -154,7 +155,7 @@ public sealed class Hce600PooledFrameNamespace
 
         return Hce600ColmapGeoreference.TryGeoreferenceBlock(
             colmapImagesTxt, stagedImages, stagingImageRoot,
-            densePlyPath, outputPlyPath, reportPath);
+            densePlyPath, outputPlyPath, reportPath, accuracyOptions);
     }
 
     public int WriteLocalNeSidecar(

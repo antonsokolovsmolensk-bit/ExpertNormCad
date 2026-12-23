@@ -70,6 +70,7 @@ try
     TestHce600PooledOverviewLayer(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
+    TestHce600PooledZoneSplitter(root);
     TestHce600PooledFrameIntake(root);
     TestHce600Pooled26TaskIntake(root);
     TestHce600PooledResumeInspection(root);
@@ -428,6 +429,41 @@ static void TestHce600PooledFrameNamespace(string root)
         "COLMAP images.txt must resolve duplicate source basenames through exact staged names and task-specific E/N/H.");
 }
 
+
+static void TestHce600PooledZoneSplitter(string root)
+{
+    string source = Path.Combine(root, "zone-source.ply");
+    File.WriteAllText(source,
+        "ply\\nformat ascii 1.0\\nelement vertex 4\\nproperty double x\\nproperty double y\\nproperty double z\\nproperty uchar red\\nproperty uchar green\\nproperty uchar blue\\nend_header\\n" +
+        "0 0 10 255 0 0\\n1 0 11 255 0 0\\n99 0 12 0 0 255\\n100 0 13 0 0 255\\n",
+        new UTF8Encoding(false));
+    var cameras = new[]
+    {
+        new Hce600CameraAccuracy("good.jpg", 0, 0, 10, 0.02, 0.03, true, true, false),
+        new Hce600CameraAccuracy("bad.jpg", 100, 0, 10, 0.08, 0.12, false, false, false)
+    };
+    string working = Path.Combine(root, "zone-results", "WORKING", "working.ply");
+    string overview = Path.Combine(root, "zone-results", "OVERVIEW", "overview.ply");
+    var split = Hce600PooledZoneSplitter.Split(source, working, overview, cameras);
+    Require(split.WorkingPoints == 2 && split.OverviewPoints == 2,
+        "Dense points must be partitioned by nearest camera zone and strict per-camera accuracy.");
+    Require(File.ReadAllText(working).Contains("element vertex 2") &&
+            File.ReadAllText(overview).Contains("element vertex 2"),
+        "Both zonal PLY outputs must have correct vertex counts.");
+    var noGood = Hce600PooledZoneSplitter.Split(source,
+        Path.Combine(root, "zone-results", "none", "working.ply"),
+        Path.Combine(root, "zone-results", "none", "overview.ply"),
+        cameras.Select(c => c with { WithinEngineeringTolerance = false }).ToArray());
+    Require(noGood.WorkingPoints == 0 && noGood.OverviewPoints == 4,
+        "If no registered camera meets both tolerances, the entire cloud must be overview-only.");
+    var allGood = Hce600PooledZoneSplitter.Split(source,
+        Path.Combine(root, "zone-results", "all", "working.ply"),
+        Path.Combine(root, "zone-results", "all", "overview.ply"),
+        cameras.Select(c => c with { WithinEngineeringTolerance = true }).ToArray());
+    Require(allGood.WorkingPoints == 4 && allGood.OverviewPoints == 0,
+        "If every registered camera meets both tolerances, the entire cloud must be working.");
+}
+
 static void TestHce600PooledGeoreferenceEndToEnd(string root)
 {
     string taskA = Path.Combine(root, "pooled-georef-task-a");
@@ -486,6 +522,13 @@ static void TestHce600PooledGeoreferenceEndToEnd(string root)
     Require(result.Success && result.MatchedCameraControls == 20 &&
         result.InlierCameraControls >= 6 && result.HeightApplied && File.Exists(output),
         "Pooled COLMAP namespaced image IDs must georeference successfully against task-specific E/N/H despite duplicate source basenames.");
+    Require(result.CameraAccuracy.Count == 20 &&
+        result.CameraAccuracy.All(camera => camera.WithinEngineeringTolerance) &&
+        result.CameraAccuracy.All(camera => camera.DeltaEnMeters <= 0.05 && camera.DeltaHMeters <= 0.08),
+        "Every registered camera must receive independent E/N/H residuals and strict 5 cm / 8 cm accuracy classification.");
+    string cameraCsv = File.ReadAllText(Path.Combine(root, "pooled-georef-report.csv"));
+    Require(cameraCsv.Contains("Projected_E") && cameraCsv.Contains("Within_1_500") && cameraCsv.Contains("Borderline_10pct"),
+        "Per-camera georeference report must export project E/N/H, strict tolerance and borderline status.");
 }
 
 static void TestHce600PooledFrameIntake(string root)
