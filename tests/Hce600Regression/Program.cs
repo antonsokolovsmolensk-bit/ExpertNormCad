@@ -2218,8 +2218,13 @@ static void TestHce600SelectedBlockRunnerArguments()
         "Pooled mapper must use COLMAP pose_prior_mapper, the ground-scene thresholds, one model, and explicit finite prior covariance.");
     Require(Hce600BlockStitchEngine.MinimumPooledRegisteredImages(40) == 10 &&
         Hce600BlockStitchEngine.MinimumPooledRegisteredImages(161) == 33 &&
-        Hce600BlockStitchEngine.MinimumPooledRegisteredImages(500) == 100,
-        "Pooled sparse QA must enforce at least 10 registered images and at least 20 percent of input frames.");
+        Hce600BlockStitchEngine.MinimumPooledRegisteredImages(500) == 100 &&
+        !Hce600BlockStitchEngine.IsPooledSparseModelUsable(2, 161) &&
+        !Hce600BlockStitchEngine.IsPooledSparseModelUsable(32, 161) &&
+        Hce600BlockStitchEngine.IsPooledSparseModelUsable(33, 161) &&
+        !Hce600BlockStitchEngine.IsPooledSparseModelUsable(9, 20) &&
+        Hce600BlockStitchEngine.IsPooledSparseModelUsable(10, 20),
+        "Pooled sparse QA must enforce at least 10 registered images and at least 20 percent of input frames, and reject 2/161 before OpenMVS.");
 
     var mapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
         "database.db", "images", "sparse", 4, calibratedCamera: true);

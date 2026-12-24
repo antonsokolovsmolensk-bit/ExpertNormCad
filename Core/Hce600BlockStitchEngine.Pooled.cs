@@ -748,6 +748,8 @@ public static partial class Hce600BlockStitchEngine
                     Path.Combine(workspace, "HCE600_POSE_PRIORS_REPORT.csv"));
                 report.Add($"  {posePriors.Summary} Report: {posePriors.ReportPath}");
                 progress?.Report($"POOLED {blockNumber}: {posePriors.Summary}");
+                if (!posePriors.Usable)
+                    throw new InvalidDataException("Pooled pose-prior mapper requires at least three unambiguous E/N/H priors from posFile_NE.txt. " + posePriors.Summary);
 
                 string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
                 var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
@@ -828,7 +830,7 @@ public static partial class Hce600BlockStitchEngine
 
                 int registeredImages = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
                 int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
-                bool sparseRegistrationAccepted = registeredImages >= minimumRegisteredImages;
+                bool sparseRegistrationAccepted = Hce600BlockStitchEngine.IsPooledSparseModelUsable(registeredImages, keys.Length);
                 string sparseQaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
                 File.WriteAllText(sparseQaPath, System.Text.Json.JsonSerializer.Serialize(new
                 {

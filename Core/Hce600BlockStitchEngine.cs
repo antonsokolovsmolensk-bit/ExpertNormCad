@@ -2077,6 +2077,9 @@ namespace ExpertNormCAD.Core
             return Math.Max(10, (int)Math.Ceiling(inputImages * 0.20));
         }
 
+        public static bool IsPooledSparseModelUsable(int registeredImages, int inputImages) =>
+            inputImages > 0 && registeredImages >= MinimumPooledRegisteredImages(inputImages);
+
         public static IReadOnlyList<string> BuildPooledPosePriorMappingArguments(
             string databasePath, string imagePath, string outputPath, int threads)
         {
