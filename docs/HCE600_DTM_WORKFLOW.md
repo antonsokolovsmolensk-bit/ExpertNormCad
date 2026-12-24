@@ -582,3 +582,8 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 - Регрессия обновлена: `posFile_NE.txt` лежит только в корне тестового `_RUN_...`, вызов передаёт явный путь, проверяются отсутствие файла в `images`, непустой match list, capture order и границы ImageTask. Resume-recovery fixture теперь пишет декодируемые JPEG через OpenCV: произвольные три байта больше не считаются пригодным изображением в default-OFF intake; production-валидация повреждённых JPG остаётся включённой.
 - Для PrinCe i30VR строгая фильтрация остаётся выключенной по умолчанию: Roll около ±160° и Pitch около -75° при горизонтальной съёмке вешкой не являются основанием автоматически применять порог наклона 25°. Ручной opt-in сохраняется для иных сценариев.
 - Контрольная сборка должна пройти Windows CI на точном package SHA, затем feature prerelease (`draft=false`, `prerelease=true`, `make_latest=false`). `main` v1.10.56 и пользовательские данные не затрагиваются.
+
+
+### 24.12.2026 — resume recovery fixture и обязательные координаты при default-OFF
+
+Для регрессионного сценария `TestHce600ResumeArtifactRecovery` добавлен корректный `posFile_NE.txt` с конечными ненулевыми E/N/H для всех четырёх тестовых JPEG. Без sidecar фильтр default-OFF правомерно исключал изображения как `invalid_coordinates`; это было несоответствие fixture контракту intake, а не дефект производственного фильтра. Проверка сохранения JPG и строгого правила валидности координат остаётся активной.
