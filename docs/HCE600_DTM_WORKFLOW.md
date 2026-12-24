@@ -848,3 +848,29 @@ COLMAP may be started through a `cmd.exe` batch wrapper. Immediately after assig
 ### Visual retrieval tie-bias (24.12.2026)
 
 The 48,375 visual-pair CSV rows show eight frames with 5,140–5,751 candidate incidences each while the median frame degree is 8. The cause was deterministic order bias in top-8 selection: equal pHash Hamming distances never replaced the current worst item, so early frames repeatedly won ties. The retrieval now uses a stable pair-specific tie-break derived from both frame IDs. No geographic radius cutoff is applied; remote proposals remain available for COLMAP verification and may be retained as OVERVIEW if they fail WORKING tolerances. A 128-identical-image regression fixture checks that tied hashes do not create an extreme hub. Exact-HEAD CI is pending.
+
+
+## COLMAP global-graph recovery after completed RANSAC (25.12.2026)
+
+### Nullable SQLite geometry blobs
+
+COLMAP two_view_geometries can contain SQL NULL in data (inlier matches), E, F and H, especially for uncalibrated or degenerate configurations. Read every BLOB with a reader.IsDBNull(ordinal) guard. A NULL E matrix must not be sent to RecoverPose; retain config/inlier counts and report UNCALIBRATED / NO_INLIERS as appropriate, with no triangulation angle.
+
+Regression: create a real SQLite two_view_geometries row with config=1 and NULL data/E/F/H, read all four fields through the production helper and assert empty arrays/no exception.
+
+### Reuse of a completed COLMAP database
+
+A prior run can be reused only when all checks pass:
+1. Prior hce600_global_graph.sqlite frame inventory matches the current input exactly by FrameId and FileHash.
+2. Every expected virtual image exists in the common database.db.
+3. Every expected image has a keypoints row.
+4. Every persisted CandidateEdge maps to a two_view_geometries row in that same database.
+5. The graph and COLMAP databases are opened read-only; no old file, queue, pointer, or source image is rewritten.
+
+The current run creates a fresh timestamped Global Graph workspace and SQLite store, restores CandidateEdges from the matching prior graph DB, reads the prior COLMAP geometry, then runs the normal Gate Check and Primary/Context partition. It does not rerun SIFT or RANSAC when the checks pass. If validation fails, the old run is left untouched and is not considered reusable. This recovery scope does not claim that pooled mapping/OpenMVS has resumed.
+
+### Visual retrieval and laptop profile
+
+- PriorityQueue is a min-heap by default. KeepNearest must invert its priority comparer so TryPeek returns the worst retained neighbour; otherwise the best neighbour is accidentally dequeued.
+- No hard 80–100 m cutoff is permitted for VISUAL_RETRIEVAL. Remote loop closures and repeated views of extended structures remain candidates for COLMAP verification. Invalid/non-finite coordinates are excluded from spatial candidate generation, not from visual retrieval solely due to distance.
+- Laptop Safe policy remains CPU-only (use_gpu=0), with bounded COLMAP/OpenMVS threads, affinity/priority supervision and Job Object CPU-rate control. Affinity is a processor-set limit, not a guarantee of a fixed whole-machine utilization percentage; confirm actual utilization on the target laptop after the current run.
