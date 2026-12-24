@@ -600,3 +600,92 @@ Windows CI #3146 выявил падение capture-order теста: три т
 ## 24.12.2026 — Yaw необязателен для pooled intake и primary ownership
 
 Pooled planning требует конечные E/N/H для каждого кадра. Отсутствующий/неконечный Yaw не исключает кадр и не должен прерывать планирование: он остаётся `null`. При поиске межуровневых bridge-связей yaw tolerance применяется только когда оба кадра имеют конечный Yaw; если хотя бы один Yaw отсутствует, связь определяется пространственным расстоянием и высотным уровнем без yaw-фильтра. Это сохраняет все кадры с валидными координатами, как в режиме «русский3» (smart filtering OFF). Regression `TestHce600PooledFrameIntake` проверяет ImageTask с пустым Yaw.
+
+
+## HCE600 global observation graph and graph-based block reconstruction
+
+### Purpose and separation of concerns
+
+The HCE600 photogrammetry input is modelled as one global observation graph across ImageTasks, passes, height levels and camera orientations. Route order is retained as provenance, but route segments, fixed yaw sectors, individual ImageTasks and height bands are not semantic reconstruction boundaries.
+
+The global graph has four separate layers:
+
+1. **Frame registry** — one stable identity per source frame, including source ImageTask/capture index, source path, E/N/H, nullable orientation, derived track azimuth, technical status and exclusion reason.
+2. **Candidate graph** — possible image relationships and their discovery channel. Candidate existence or retrieval similarity is not geometric proof.
+3. **Verified geometric graph** — COLMAP verification result, original config, inlier statistics, baseline, triangulation angle and reprojection error. 3D eligibility, interpass eligibility and mapper-initial-pair eligibility are separate flags.
+4. **Compute partition** — Primary/Context membership derived from verified graph connectivity, not from route windows.
+
+### SQLite global manifest
+
+The logical manifest is stored in \`hce600_global_graph.sqlite\`, SQLite WAL mode, schema v1. The five tables are:
+
+- \`Frames\`: stable SHA-256 ID; ImageTask and capture index; file identity/path/hash; E/N/H; nullable Yaw/Pitch/Roll; TrackAzimuth/TrackDistance/source; capture time and dimensions; technical status and exclusion reason.
+- \`CandidateEdges\`: normalized frame pair; channel and algorithm version; d_EN, ΔH, circular ΔYaw and ΔTrackAzimuth; retrieval/candidate scores; protection group; candidate status and rejection reason.
+- \`VerifiedEdges\`: candidate ID and verification run; COLMAP config; inliers/matches/ratio; baseline; triangulation angle; reprojection error; geometry status; independent 3D/interpass/initial-pair eligibility.
+- \`BlockAssignments\`: exactly one Primary per frame per assignment run; optional repeated Context; reason; anchor frame; supporting boundary edge.
+- \`ProcessingRecords\`: run/entity/stage/status, timestamps, CPU/RAM counters, input/output counts, details and error.
+
+Foreign keys, check constraints and indexes are mandatory. Enable foreign keys and WAL; use bounded batches and short transactions. Keep the existing pooled queue JSON as its own recovery contract until a separately reviewed migration/integration; never overwrite or migrate a legacy queue as part of graph creation.
+
+### Frame orientation and track direction
+
+Yaw, Pitch and Roll are nullable. Missing orientation does not reject a frame. Circular angle difference is normalized to the shortest signed interval; +179° and -179° differ by 2°, not 358°.
+
+TrackAzimuth is derived from E/N in source capture order, using the nearest earlier valid observation with horizontal displacement ≥0.3 m, or the next valid observation when no earlier anchor exists. It is an estimate of travel direction, not camera optical axis. During an in-place turn it can remain constant; camera Yaw samples and accumulated turn events are stored separately. Do not infer a 360° turn from equal start/end Yaw; accumulate normalized intermediate increments.
+
+### Candidate channels and height handling
+
+- \`SEQUENTIAL\`: ±8 within one ImageTask only, preserving original capture order.
+- \`SPATIAL\`: bounded spatial grid search. Same/near-level candidates use |ΔH|≤2.5 m. For |ΔH|>2.5 m and ≤5 m, a visual-retrieval candidate is required before spatial verification is attempted. For close plan positions d_EN≤15 m and |ΔH|≤2.5 m, candidate priority is higher. The existing 30 m spatial search envelope remains a candidate-search bound, not proof of common visual scene.
+- \`RETURN_LOOP\`: nearby observations from the same ImageTask with |Δidx|>20.
+- \`TURNING\`: anchor-to-observation candidate links from an in-place rotation event. Accumulated normalized ΔYaw detects full rotations. Turning event thresholds are explicit algorithm inputs and must be calibrated; no unreviewed threshold is hard-coded as a universal field truth.
+- \`VISUAL_RETRIEVAL\`: externally produced visual candidates, including remote loops and portal/height-level candidates. Similarity only ranks verification; it never makes an edge geometrically valid by itself.
+
+Yaw and TrackAzimuth are ranking/context features, not hard pair vetoes. A large heading difference is allowed to reach visual/geometric verification. A 3 m height difference is a search/grouping prior, not a hard wall between the upper/lower channel levels. Winter snow can reduce texture and create repeated/feature-poor surfaces; retrieval and inlier count must therefore be checked against calibrated geometry and parallax.
+
+### Geometric eligibility and start pairs
+
+Track the following denominators independently:
+
+- config=2 edges divided by all candidate edges;
+- config=2 edges divided by verified pairs with inliers>0;
+- config=2 verified edges with triangulation angle ≥3° divided by config=2 verified edges.
+
+A pair with many inliers is not necessarily a 3D pair. A pair with config=2 is not necessarily a useful triangulation pair. 3D eligibility requires config=2 and sufficient triangulation angle. Initial-pair and interpass-pair eligibility additionally require a baseline in the 2–15 m interval and angle ≥3°. The gate count for interpass links uses the more restrictive measured baseline band 2.5–15 m. These are initial engineering rules for controlled validation; other geometry thresholds remain uncalibrated until multiple representative Bagration blocks have been measured.
+
+### Gate check before mapper
+
+The initial global and per-block gate thresholds are:
+
+| Metric | Initial requirement |
+|---|---:|
+| Frames with at least two independent 3D links (different ImageTask or |Δidx|>20) | ≥50% |
+| config=2 / verified pairs with inliers>0 | ≥55% |
+| Interpass config=2 pairs, baseline 2.5–15 m, angle ≥3° | ≥50 |
+| Largest 3D-connected component | ≥98% of frames |
+
+Always report config=2/all candidates separately from config=2/verified. Report angle sufficiency as a third independent ratio. List every isolated frame with a reason (no verified inlier link, no 3D-eligible link, or no independent link) and a disposition: retry visual/spatial search, assign a separate block, or explicitly justify exclusion. A failed gate must stop mapper launch for that graph/block and request more candidate search or operator review.
+
+### Primary / Context block assignment
+
+- A frame has one Primary owner in an assignment run. Context copies can appear in neighbouring blocks.
+- Context participates in camera registration and graph support; it does not gain duplicate surface ownership in final DTM/DSM fusion.
+- 475 is the hard total input budget: Primary + Context ≤475.
+- Partition by weighted, geometrically eligible graph edges. High-value cross-pass, portal and turn-event links are expensive to cut. Protected turn/portal groups are collapsed into must-link units before partitioning.
+- The implemented graph-growing partitioner is deterministic and bounded; it is a practical approximation, not a claim of mathematically exact global minimum cut. Edge weights are explicit inputs and require calibration on representative blocks.
+- Context is selected from actual cut boundary edges, not a fixed chronological overlap percentage. Context is added only when the total frame budget allows it; every boundary edge that cannot be mirrored is reported and must be evaluated by the block gate.
+- Short bridge-only blocks are not used as a substitute for robust cross-pass links. A bridge must have enough geometrically useful observations and may connect same-height, cross-pass, side/rear and upper/lower channel surfaces.
+
+### First implementation stage and current activation status
+
+The following new components are implemented in the feature branch:
+- \`Hce600GlobalGraphStore\` — SQLite WAL schema v1 and data access for the five tables, stable IDs, TrackAzimuth, status history and geometric eligibility checks.
+- \`Hce600GlobalGraphCandidateBuilder\` — bounded sequential/spatial/return-loop/turning candidate generation and ingestion of external visual-retrieval results.
+- \`Hce600GlobalGraphPartitioner\` — Primary/Context graph partitioning, protected groups, cut-weight reporting and gate metrics.
+- \`Hce600GlobalGraphRegression\` — regression coverage for schema/WAL, frame identity, angle wrap, full-turn accumulation, height retrieval gate, Primary/Context and metric denominators.
+
+**This first stage is not yet wired into \`Hce600BlockStitchEngine.Pooled.cs\`.** The existing pooled planner and JSON queue remain active and unchanged. The new SQLite database is not created inside or written into existing user queues. Mapper gate enforcement and replacement of the current block planner are the next integration stage, only after exact-SHA Windows CI passes. Do not describe the current field run as using the global graph until that integration is implemented and verified on a separate project copy.
+
+### Resource and recovery rules
+
+Use SQLite batches and bounded spatial candidate lists; do not load source images, all descriptors and all matches into RAM simultaneously. Keep visual retrieval as a separate bounded stage. Persist candidate/verification/partition run IDs and processing records so interrupted stages can resume without recomputing completed work. Do not delete previous sparse/dense artifacts or run broad recursive cleanup. New graph runs must use an isolated, versioned workspace and must not mutate \`HCE600_Stitch_Current\`, \`HCE600_Stitch_Pooled\`, \`queue-state.json\`, old pooled manifests, night-run outputs, source images, DXF or sidecar files.
