@@ -384,3 +384,24 @@ The already-published modeless-window baseline is prerelease #113 (CI #3050, exa
 - Переход на этап 4 привязан к фактическому COLMAP Mapper, а не к раннему вызову Pose Priors; это сохраняет корректный порядок этапов 1 → 6 при pooled execution.
 - Основное окно HCE600 завершает активный таймер и показывает время очереди при событии завершения расчёта. Таймер общей очереди не сбрасывается между блоками; длительность каждого блока записывается в историю панели.
 - Кодовый HEAD: `273b8fd3a4abfac5a019a6714d370f5f21049bb6`. Контрольный prerelease запускается только отдельным коммитом `[package]`; workflow feature prerelease ожидает зелёный Windows CI именно на SHA этого package-коммита и публикует только `prerelease=true`, `draft=false`, `make_latest=false`.
+
+
+## Pooled matching single-pass and long-stage watchdog (24.12.2026)
+
+### Matching control flow
+- spatial_sequence_match_list.txt is already the complete candidate graph: temporal neighbours and spatial neighbours are combined under the current ±8 + up to 18 / total degree ≤26 policy.
+- If the list is generated, the pooled block runs colmap matches_importer --match_list_path spatial_sequence_match_list.txt exactly once. On successful exit it advances directly to colmap mapper; it must not invoke colmap sequential_matcher afterward.
+- If importer exits unsuccessfully or is stopped by watchdog, the block fails and retains the importer log / database state for diagnosis or explicit recovery. It must not silently launch sequential matching against a potentially partially populated database.
+- sequential_matcher is a pre-import fallback only when the combined match-list builder cannot produce a valid list. It is not a fallback for importer timeout/failure.
+
+### Watchdog policy
+- Near-zero CPU threshold remains ≤0.1% of total logical-core capacity. A process is treated as CPU-stalled after 3 continuous minutes at/below that threshold, regardless of recent output.
+- Independent no-progress condition: terminate after 15 continuous minutes with no stdout/stderr and no change in the monitored activity target. This checks database file + SQLite -wal / -shm, and OpenMVS target PLY; directory targets are fingerprinted from contained file timestamps/count/total bytes.
+- Emergency hard timeout: matches_importer = 02:00:00; default COLMAP / Mapper and OpenMVS = 08:00:00. These are final safety ceilings, not normal expected durations.
+- Therefore, an importer continuing to consume CPU or update its database beyond 30 minutes is allowed to continue; an actually stalled process is still stopped by the independent idle rules.
+- Regression coverage verifies each independent idle condition, the 2-hour importer allowance and final timeout boundary.
+
+### Acceptance and safety
+- Do not interpret the configured 2-hour importer timeout as a performance guarantee. Measure CPU time, wall-clock time, imported pair counts, sparse registered-image ratio and reprojection QA on a copy of the user's Ryzen 5 5000U block before claiming successful real-project completion.
+- No changes to main, night-run outputs, legacy queues, queue-state.json, source images, source coordinate sidecars or existing project outputs.
+- Publish only a feature prerelease after exact-SHA Windows CI is green; require prerelease=true, draft=false, make_latest=false, exact ZIP asset ExpertNormCAD-Standard-win-x64.zip and SHA-256 sidecar.

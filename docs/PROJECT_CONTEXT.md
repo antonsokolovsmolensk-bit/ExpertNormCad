@@ -9330,3 +9330,15 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Exact package SHA `709875ccba875df125a31d58270c3c7adb033ce3`, Windows CI #3050 PASS; feature prerelease #113 PASS.
 - Release `control-feature-113`: prerelease=true, draft=false, make_latest=false; ZIP `ExpertNormCAD-Standard-win-x64.zip` 140114252 bytes, SHA-256 `f28a32f93420ccda869b58e0c0c075ddbf4f74f0b8ec38fdefdc2d9fc6b9151e`, sidecar present.
 - Release URL: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-113. Manual visual UX validation remains pending on the owner's Windows workstation.
+
+
+## 24.12.2026 — Pooled matching single-pass and COLMAP/OpenMVS watchdog correction
+
+- Owner-provided block_0003 log excerpt at local 11:26:02 reports pooled_spatial_sequence_matches_importer killed at the previous 00:30:00 total timeout despite sustained CPU use; the exception handler then launched pooled_sequential_matcher, repeating SIFT matching. This is a confirmed control-flow defect from the supplied log evidence.
+- Pooled path now treats spatial_sequence_match_list.txt as the complete combined sequence + spatial pair plan. When the list is available, matches_importer runs once and, on success, proceeds directly to Mapper. It never follows with sequential_matcher. If importer fails or times out, the block fails with its importer diagnostics preserved; it does not run a second matcher over a possibly partially populated database. Sequential fallback remains only when a valid combined match list cannot be generated before importer launch.
+- Watchdog idle termination is now: process-tree CPU near zero (≤0.1% of all logical cores) continuously for 3 minutes, OR no stdout/stderr and no target-file changes for 15 minutes. Activity signatures now inspect files inside output directories as well as direct files and SQLite WAL/SHM sidecars.
+- matches_importer emergency ceiling is 2 hours. Other COLMAP stages and OpenMVS retain an 8-hour final emergency ceiling (therefore ≥2 hours). Active CPU or file/output progress alone no longer triggers the 30-minute kill.
+- Regression tests cover both idle-stop branches, the 2-hour importer ceiling and overall emergency timeout.
+- The diagnostic repository was checked through its README and recursive main tree. Its latest visible upload remains uploads/20261224_085618_11c131df; it contains a media manifest but no 11:26:02 COLMAP log. The 11:26:02 evidence in this entry is the excerpt supplied directly by the owner; no unprovided diagnostic archive is claimed as read.
+- Protected state unchanged: no writes to main, night-run outputs, HCE600_Stitch_Current, HCE600_Stitch_Pooled, old queue-state.json, source photos, posFile_NE.txt, or project results.
+- Release remains a feature prerelease only: prerelease=true, draft=false, make_latest=false, exact asset ExpertNormCAD-Standard-win-x64.zip plus SHA-256 sidecar. Verify green Windows CI on this exact [package] commit and confirm release metadata/asset/hash before calling it delivered.

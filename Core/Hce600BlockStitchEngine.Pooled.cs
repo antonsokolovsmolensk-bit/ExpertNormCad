@@ -743,7 +743,6 @@ public static partial class Hce600BlockStitchEngine
                 report.Add($"  {posePriors.Summary} Report: {posePriors.ReportPath}");
                 progress?.Report($"POOLED {blockNumber}: {posePriors.Summary}");
 
-                bool pooledCustomPairsUsed = false;
                 string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
                 var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
                     blockNamespace.GetStagedImagePaths(imageDir)
@@ -751,27 +750,24 @@ public static partial class Hce600BlockStitchEngine
                     pooledMatchList);
                 if (pooledPairList.Success)
                 {
-                    try
+                    progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±8 последовательных + до 18 пространственных (не более 26 соседей/кадр), R=30 м, |ΔH|≤4 м).");
+                    // This list already includes temporal and spatial pairs. Never launch
+                    // sequential_matcher after importer was attempted: it would repeat SIFT work
+                    // and can hide a partial database after importer timeout/failure.
+                    await Run(colmap, new[]
                     {
-                        progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±8 последовательных + до 18 пространственных (не более 26 соседей/кадр), R=30 м, |ΔH|≤4 м).");
-                        await Run(colmap, new[]
-                        {
-                            "matches_importer", "--database_path", database,
-                            "--match_list_path", pooledMatchList, "--match_type", "pairs",
-                            "--FeatureMatching.use_gpu", "0",
-                            "--FeatureMatching.max_num_matches", "8192",
-                            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
-                        }, workspace, token, "POOLED", blockNumber, "pooled_spatial_sequence_matches_importer", progress);
-                        pooledCustomPairsUsed = true;
-                        report.Add($"  {pooledPairList.Message} Match list: {pooledMatchList}");
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        report.Add("  Pooled Spatial + Sequence failed; fallback to sequential_matcher: " + ex.Message);
-                    }
+                        "matches_importer", "--database_path", database,
+                        "--match_list_path", pooledMatchList, "--match_type", "pairs",
+                        "--FeatureMatching.use_gpu", "0",
+                        "--FeatureMatching.max_num_matches", "8192",
+                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
+                    }, workspace, token, "POOLED", blockNumber, "pooled_spatial_sequence_matches_importer", progress);
+                    report.Add($"  {pooledPairList.Message} Match list: {pooledMatchList}");
+                    progress?.Report($"POOLED {blockNumber}: Spatial + Sequence importer завершён; перехожу непосредственно к Mapper без повторного sequential_matcher.");
                 }
-                else report.Add("  Pooled Spatial + Sequence fallback: " + pooledPairList.Message);
-                if (!pooledCustomPairsUsed)
+                else
+                {
+                    report.Add("  Pooled Spatial + Sequence match list unavailable; using sequential_matcher fallback: " + pooledPairList.Message);
                     await Run(colmap, new[]
                     {
                         "sequential_matcher", "--database_path", database,
@@ -779,6 +775,7 @@ public static partial class Hce600BlockStitchEngine
                         "--FeatureMatching.use_gpu", "0",
                         "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
                     }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
+                }
 
                 var mapperArgs = BuildMappingArguments(database, imageDir, sparse, threads, false);
                 await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper", progress);

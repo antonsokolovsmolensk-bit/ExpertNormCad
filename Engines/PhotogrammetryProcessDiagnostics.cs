@@ -13,17 +13,17 @@ namespace ExpertNormCAD.Engines
 {
     public static class PhotogrammetryWatchdogPolicy
     {
-        public static readonly TimeSpan OutputAndFileIdleLimit = TimeSpan.FromMinutes(10);
-        public static readonly TimeSpan ZeroCpuLimit = TimeSpan.FromMinutes(10);
+        public static readonly TimeSpan OutputAndFileIdleLimit = TimeSpan.FromMinutes(15);
+        public static readonly TimeSpan ZeroCpuLimit = TimeSpan.FromMinutes(3);
         public static readonly TimeSpan DefaultStageTimeout = TimeSpan.FromHours(8);
-        public static readonly TimeSpan MatchesImporterTimeout = TimeSpan.FromMinutes(30);
+        public static readonly TimeSpan MatchesImporterTimeout = TimeSpan.FromHours(2);
         public const double NearZeroCpuPercentAllCores = 0.1;
 
         public static bool ShouldTerminate(TimeSpan outputAndFileIdle, TimeSpan zeroCpu,
             bool cpuIsNearZero, TimeSpan elapsed, TimeSpan totalTimeout) =>
             elapsed >= totalTimeout ||
-            (outputAndFileIdle >= OutputAndFileIdleLimit &&
-             cpuIsNearZero && zeroCpu >= ZeroCpuLimit);
+            (cpuIsNearZero && zeroCpu >= ZeroCpuLimit) ||
+            outputAndFileIdle >= OutputAndFileIdleLimit;
     }
 
     /// <summary>
@@ -350,13 +350,20 @@ namespace ExpertNormCAD.Engines
                     {
                         var directory = new DirectoryInfo(candidate);
                         long newestWrite = directory.LastWriteTimeUtc.Ticks;
-                        int directoryCount = 1;
-                        foreach (string childPath in Directory.EnumerateDirectories(candidate, "*", SearchOption.AllDirectories))
+                        long totalLength = 0;
+                        int fileCount = 0;
+                        foreach (string childPath in Directory.EnumerateFiles(candidate, "*", SearchOption.AllDirectories))
                         {
-                            directoryCount++;
-                            try { newestWrite = Math.Max(newestWrite, Directory.GetLastWriteTimeUtc(childPath).Ticks); } catch { }
+                            try
+                            {
+                                var child = new FileInfo(childPath);
+                                newestWrite = Math.Max(newestWrite, child.LastWriteTimeUtc.Ticks);
+                                totalLength += child.Length;
+                                fileCount++;
+                            }
+                            catch { }
                         }
-                        parts.Add($"{candidate}|directory|{newestWrite}|{directoryCount}");
+                        parts.Add($"{candidate}|directory|{newestWrite}|{fileCount}|{totalLength}");
                     }
                     else
                     {

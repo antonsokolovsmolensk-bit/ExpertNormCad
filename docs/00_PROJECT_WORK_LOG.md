@@ -1311,3 +1311,28 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Stage 4 timer begins on the actual COLMAP Mapper event. Pose-prior application is shown as context within the same conceptual stage but does not advance the panel early, because pooled execution applies local pose priors before Spatial + Sequence matching.
 - Main HCE600 stage panel now finalizes the active stage and elapsed queue display when the engine reports queue completion. Per-block durations are retained in the panel history while the total queue stopwatch spans blocks.
 - Final code HEAD before packaging: `273b8fd3a4abfac5a019a6714d370f5f21049bb6`. The next `[package]` commit is intentionally gated by the feature prerelease workflow, which waits for a successful Windows CI run on that exact package commit before publishing.
+
+
+### 24.12.2026 — Исправление повторного matching и watchdog для долгих этапов
+
+**Причина по свежему пользовательскому логу block_0003 (11:26:02):**
+- pooled_spatial_sequence_matches_importer работал на CPU, но был остановлен watchdog по старому TotalTimeout=00:30:00.
+- Catch-обработчик воспринимал таймаут как повод запустить pooled_sequential_matcher --SequentialMatching.overlap 15, хотя combined spatial_sequence_match_list.txt уже содержал последовательные и пространственные пары. Это приводило к повторному CPU SIFT matching и повторной обработке той же базы.
+
+**Изменения кода:**
+- В Core/Hce600BlockStitchEngine.Pooled.cs удалён fallback на sequential_matcher после попытки matches_importer. Если список пар успешно сформирован, выполняется один matches_importer; при ExitCode=0 конвейер сразу переходит к pooled_mapper. Если importer аварийно завершился/таймаутился, исключение сохраняется как ошибка блока — второй matcher не запускается поверх частично заполненной database.db.
+- sequential_matcher оставлен только для случая, когда combined match list не удалось сформировать до запуска importer. В прогресс добавлено явное сообщение о переходе importer → Mapper без повторного sequential matcher.
+- В Engines/PhotogrammetryProcessDiagnostics.cs пороги зависания изменены на два независимых условия: CPU дерева ≤0,1% от всех логических ядер непрерывно 3 минуты ИЛИ 15 минут одновременно без новых stdout/stderr и без изменения целевого файла/каталога. Срабатывание любого условия завершает действительно зависший процесс.
+- Мониторинг каталога теперь учитывает изменения файлов внутри дерева (последнюю дату изменения, число файлов и суммарный размер), а не только timestamp самих директорий. Для database.db учитываются также -wal и -shm; для OpenMVS контролируется целевой PLY.
+- Аварийный matches_importer timeout увеличен с 30 минут до 2 часов. Остальные COLMAP стадии и OpenMVS используют 8-часовой общий аварийный предел, то есть не менее требуемых 2 часов. CPU-активный importer больше не завершается только из-за достижения 30 минут.
+- tests/Hce600Regression/Program.cs: обновлены проверки watchdog для 3-минутного нулевого CPU, 15-минутного отсутствия вывода/изменения файлов, разрешённого времени importer до 2 часов и аварийного предела.
+
+**Диагностический источник и ограничения:**
+- Перед изменениями повторно прочитаны docs/PROJECT_CONTEXT.md, docs/00_PROJECT_WORK_LOG.md, docs/HCE600_DTM_WORKFLOW.md, сверена ветка и HEAD.
+- Проверены README и recursive tree приватного ExpertNormCAD-Diagnostics. Последняя доступная загрузка в дереве — uploads/20261224_085618_11c131df; она содержит media manifest, но отдельного лога block_0003 с отметкой 11:26:02 в видимых файлах нет. Поэтому описание события 11:26:02 основано на переданном владельцем фрагменте, а не на заявлении о распакованном архиве.
+- Ветка main, ночные результаты, HCE600_Stitch_Current, HCE600_Stitch_Pooled, старый queue-state.json и пользовательские данные не изменялись.
+
+**Статус сдачи:**
+- СДЕЛАНО В КОДЕ: single-pass matching, отсутствие sequential fallback после запуска importer, новый watchdog и regression tests.
+- СОБРАНО / ПРОВЕРЕНО: ожидать Windows CI на точном package SHA; до успешного результата не объявлять сборку зелёной.
+- ПЛАН: проверить package workflow, Windows CI, prerelease metadata (prerelease=true, draft=false, make_latest=false), ZIP ExpertNormCAD-Standard-win-x64.zip, sidecar и SHA-256.

@@ -2311,23 +2311,29 @@ static void TestHce600OutputSourceGuard(string root)
 static void TestPhotogrammetryWatchdogPolicy()
 {
     TimeSpan total = PhotogrammetryWatchdogPolicy.DefaultStageTimeout;
-    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(9.9),
-            TimeSpan.FromMinutes(9.9), true, TimeSpan.FromMinutes(10), total),
-        "Watchdog must not terminate before the 10-minute combined idle + near-zero-CPU threshold.");
-    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(10),
-            TimeSpan.FromMinutes(10), false, TimeSpan.FromMinutes(11), total),
-        "Output/file inactivity alone must not terminate a process that is still consuming CPU.");
-    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(10),
-            TimeSpan.FromMinutes(9.9), true, TimeSpan.FromMinutes(11), total),
-        "Near-zero CPU without the full 10-minute interval must not terminate the process.");
-    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(10),
-            TimeSpan.FromMinutes(10), true, TimeSpan.FromMinutes(11), total),
-        "Watchdog must terminate after 10 minutes with no output, no target-file changes and near-zero CPU.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(14.9),
+            TimeSpan.FromMinutes(2.9), true, TimeSpan.FromMinutes(20), total),
+        "Watchdog must not terminate before either idle threshold.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(14.9),
+            TimeSpan.FromMinutes(20), false, TimeSpan.FromMinutes(20), total),
+        "Sustained CPU activity must protect a process from the no-output watchdog before 15 minutes.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
+            TimeSpan.FromMinutes(3), true, TimeSpan.FromMinutes(20), total),
+        "Watchdog must terminate a genuinely idle process after 3 minutes of near-zero CPU.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
+            TimeSpan.Zero, false, TimeSpan.FromMinutes(20), total),
+        "Watchdog must terminate after 15 minutes with no output and no database/PLY activity.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
+            TimeSpan.Zero, false, TimeSpan.FromHours(1).Add(TimeSpan.FromMinutes(59)), PhotogrammetryWatchdogPolicy.MatchesImporterTimeout),
+        "A live matches_importer must be allowed to run for at least two hours.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
+            TimeSpan.Zero, false, PhotogrammetryWatchdogPolicy.MatchesImporterTimeout, PhotogrammetryWatchdogPolicy.MatchesImporterTimeout),
+        "The two-hour importer timeout must remain a final emergency ceiling.");
     Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
             TimeSpan.Zero, false, total, total),
-        "Watchdog must enforce the overall per-stage timeout even when the process remains active.");
-    Require(PhotogrammetryWatchdogPolicy.MatchesImporterTimeout == TimeSpan.FromMinutes(30),
-        "matches_importer must have a bounded 30-minute stage timeout.");
+        "Watchdog must enforce the overall per-stage emergency timeout.");
+    Require(PhotogrammetryWatchdogPolicy.MatchesImporterTimeout == TimeSpan.FromHours(2),
+        "matches_importer must have a two-hour emergency timeout.");
 }
 static void TestPhotoFilter(string root)
 {
