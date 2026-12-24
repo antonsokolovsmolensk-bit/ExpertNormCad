@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 30
+Версия документа: 31
 Последнее обновление: 24.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
@@ -9502,3 +9502,42 @@ Yaw/Pitch/Roll остаются nullable. Yaw и TrackAzimuth — ранжиру
 ### Границы и безопасность
 
 Изменения выполняются только в \`feature/3d-cloud-pooled-recovery-20261223\`. \`main\` остаётся \`da4066c07ff22b5d11e88cce50d0736bd508da1f\` (v1.10.56). Не открывать на запись, не мигрировать и не перепланировать \`HCE600_Stitch_Current\`, \`HCE600_Stitch_Pooled\`, \`queue-state.json\`, существующий pooled manifest, ночные результаты, исходные фото, DXF, sidecar и пользовательские данные. Новая SQLite должна создаваться только в отдельном новом run workspace при последующей явной интеграции; не размещать её внутри защищённой старой очереди. Никаких заявлений о полевой проверке до запуска на отдельной копии данных.
+
+
+## 24.12.2026 — уточнение диагностики block_0004 и результат control-feature-221
+
+### Уточнение по полным mapper-логам
+
+После чтения полного содержимого \`003_pooled_pose_prior_mapper.log\` из upload \`uploads/20261224_181231_d578d7e7\` установлено:
+- mapper неоднократно пытался добавлять изображения, но в сообщениях оставалось \`num_reg_frames=2\`;
+- повторялись сообщения \`Could not register, trying another image\`;
+- завершение содержало \`Keeping successful reconstruction\`, но также \`Not enough valid pose priors for alignment\` и отказ финального alignment;
+- \`002_pooled_image_registrator.log\` для перечисленных изображений показывал \`Image sees 0 / ... points\`.
+
+Следовательно, ExitCode=0 не означал успешной регистрации блока. В этой диагностической сессии mapper сохранил минимальную reconstruction с двумя зарегистрированными кадрами и не смог расширить её до пригодной модели. Это усиливает необходимость gate check до mapper. Ранее записанное замечание «в доступных логах нет достаточной сводки registered camera count» уточняется этой полной проверкой.
+
+### Исправление регрессионной проверки
+
+Первый пакетный CI #3157 прошёл сборку, но HCE600 regression обнаружил ошибку в тесте: утверждение о protected-статусе было применено ко всему списку кандидатов, включая SEQUENTIAL/SPATIAL, вместо фильтрации только TURNING edges. Реализация корректно маркировала TURNING edges как protected. Тест исправлен: проверяет все TURNING edges и отдельно подтверждает, что обычные SEQUENTIAL edges не наследуют защиту.
+
+### Подтверждённый результат контрольной сборки
+
+- Feature branch HEAD: \`cf181484747413e3c600c20285031646c36732ae\`.
+- Windows CI run #3158: \`51552345922\`, conclusion \`success\`.
+- Feature prerelease run #221: \`51552345782\`, conclusion \`success\`.
+- Release: \`control-feature-221\`, draft=false, prerelease=true, make_latest=false; target commit совпадает с feature HEAD.
+- Asset: \`ExpertNormCAD-Standard-win-x64.zip\`, 140,189,688 bytes.
+- SHA-256 ZIP из GitHub asset metadata: \`24a3a0fe24824e29f71a69cfff933e020b0da97dd5d178381b1bc610fbfc4041\`.
+- Sidecar asset \`ExpertNormCAD-Standard-win-x64.zip.sha256\` также опубликован.
+- Windows build прошёл OpenMVS CPU-only и COLMAP 4.1.1 CPU-only smoke tests, сборку приложения, raster guide regression, HCE600 filter/georeference regression и traffic identity/SQLite regression.
+
+Ссылки:
+- Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-221
+- ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-221/ExpertNormCAD-Standard-win-x64.zip
+- SHA sidecar: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-221/ExpertNormCAD-Standard-win-x64.zip.sha256
+
+### Важное ограничение функционального статуса
+
+Control-feature-221 содержит новую инфраструктуру глобального графа и её regression tests, но действующий pooled runner ещё не переключён на SQLite/global graph. Текущий \`Hce600BlockStitchEngine.Pooled.cs\`, существующая очередь и текущие результаты не были переписаны. Не использовать эту сборку для продолжения существующей очереди с ожиданием, что она уже запускает новый gate. Интеграция глобального preflight и mapper gate — следующий отдельный этап с отдельным новым run workspace и проверкой на копии «Багратиона».
+
+\`main\` остаётся стабильным v1.10.56 и не изменён. Все защищённые пользовательские данные и ночной прогон оставлены без изменений.
