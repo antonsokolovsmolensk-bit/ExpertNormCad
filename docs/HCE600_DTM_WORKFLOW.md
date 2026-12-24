@@ -418,3 +418,32 @@ The modeless-window baseline and six-stage / CPU-budget changes are included in 
 ### Дополнение 24.12.2026 — лимит 8192 для CPU fallback matching
 
 Для единообразия `--FeatureMatching.max_num_matches 8192` передаётся всем matching-маршрутам: custom `matches_importer`, pooled sequential fallback (только когда combined match list нельзя построить), selected-block sequential/exhaustive fallback и legacy sequential fallback. Pooled `feature_extractor` жёстко ограничен сверху 6000 SIFT features на изображение даже при прямом вызове API с большим параметром. Контрольная регрессия проверяет selected-block sequential/exhaustive argument builders.
+
+
+## 24.12.2026 — explicit stage events, pose-prior mapper and sparse-registration gate
+
+### Six-stage progress state machine
+The six-stage panel is now driven by explicit `SetActiveStage(int)` callbacks from the pipeline, not by parsing COLMAP/OpenMVS log text. The actual stage-start events are: (1) frame filter, (2) feature extraction, (3) matching/importer, (4) Mapper, (5) OpenMVS, (6) georeference QA and WORKING/OVERVIEW routing. Backward/duplicate stage events are ignored. `SkipStage(int)` is an explicit pipeline event; future stages remain waiting. Stage timers start/stop on stage transitions. `[РЕСУРСЫ]` messages are kept outside the stage rows. Status colors are green completed, amber active, grey waiting/skipped.
+
+### Pooled COLMAP pose priors
+The pooled namespace writes local Cartesian E/N/H priors from `posFile_NE.txt` into the per-block COLMAP 4.1+ database. The pooled run now requires at least three unambiguous priors; otherwise it stops before mapping rather than silently running a prior-free reconstruction.
+
+COLMAP 4.1.1 is invoked with `pose_prior_mapper`, which enables position priors in the incremental mapper. Ground/mobile options:
+- `--Mapper.init_min_num_inliers 30`
+- `--Mapper.abs_pose_min_num_inliers 12`
+- `--Mapper.abs_pose_min_inlier_ratio 0.15`
+- `--Mapper.multiple_models 0`
+- `--Mapper.init_min_tri_angle 5.0`
+- `--Mapper.abs_pose_max_error 12.0`
+- `--Mapper.filter_max_reproj_error 4.0`
+- `--overwrite_priors_covariance 1` and `--prior_position_std_x/y/z 1.0`
+
+The 1 m prior standard deviations are explicit mapper uncertainty fallbacks, not a claim about survey accuracy. Windows CI checks that the installed COLMAP 4.1.1 CLI exposes the command and all required options.
+
+Before OpenMVS, the engine counts registered image records in the selected sparse model. The acceptance floor is `max(10, ceil(0.20 × inputFrames))`. A 161-frame block therefore requires at least 33 registered images. Below the threshold the block is marked `NEEDS_REVIEW`, writes `HCE600_SPARSE_MODEL_QA.json`, preserves sparse diagnostics, and does not launch model conversion for dense reconstruction, image undistortion or OpenMVS. The user-facing reason is «Не удалось связать снимки блока (зарегистрировано X из N кадров)».
+
+### 3D cloud interaction and HCE600 layout
+The 3D viewer no longer draws permanent labels over every DXF point; only the hovered/selected marker receives a label. Default fit bounds use the PLY cloud only, while «Вписать всё (с DXF)» includes survey points. Point hover/click/context actions, pivot-centered MeshLab-style orbit, middle/Shift+left pan, cursor-centered wheel zoom, visible rotation trackball, Esc tool cancellation, light top-panel text and HCE600 vertical scrolling are implemented. Scene-local point edits/exclusions do not rewrite source DXF/PLY files or project coordinates.
+
+### Verification boundary
+The 2/161 and 209 sparse-point figures for block `0332756F038D1768 / block_0004` are owner-provided diagnostics; no separate copy of the exact 11:26:02 log was visible in the diagnostic repository tree at implementation time. The actual block has not yet been rerun with the new package. CI must pass on the exact `[package]` SHA before prerelease publication; real-world reconstruction/coordinate QA remains separate.

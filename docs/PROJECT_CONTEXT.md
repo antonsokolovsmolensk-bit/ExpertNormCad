@@ -9357,3 +9357,13 @@ Windows control build 51268870415 завершился FAIL не на компи
 - `FeatureMatching.max_num_matches=8192` теперь применяется ко всем CPU fallback matcher routes, а не только custom importer.
 - Pooled SIFT feature count clamped to 6000 even if a direct caller supplies a higher value.
 - Follow-up package requires exact-SHA Windows CI and feature prerelease; control-feature-122 remains the preceding published package until the follow-up release is verified.
+
+
+## 24.12.2026 — HCE600 stage progress, 3D cloud interaction and pose-prior sparse gate
+- Active branch: `feature/3d-cloud-pooled-recovery-20261223`; package commit for this batch is the latest `[package]` commit after the code/documentation changes.
+- Stage progress no longer parses raw logs for stage selection. Explicit stage events drive monotonic 1→6 transitions and timers; resource telemetry is separate; future stages remain waiting and only explicit bypasses show skipped.
+- Pooled reconstruction uses COLMAP 4.1.1 `pose_prior_mapper` with local Cartesian E/N/H priors from `posFile_NE.txt`; require >=3 valid priors; ground-scene thresholds are 30 / 12 / 0.15, `multiple_models=0`, and explicit 1 m standard-deviation covariance fallback.
+- Pooled sparse QA rejects fewer than `max(10, ceil(20% × inputFrames))` registered images before OpenMVS. For 161 input frames, minimum is 33; a 2/161 result is preserved as NEEDS_REVIEW with JSON QA and no dense run.
+- 3D cloud viewer: compact unlabeled DXF markers except hover/selection, cloud-only default fit, explicit fit-all, click/context actions, pivot-centered orbit/trackball, middle/Shift+left pan, cursor zoom, Esc exits tools. HCE600 main window now scrolls vertically to keep spatial products reachable.
+- The exact block_0004 log file and the named DXF/PLY pair were not present in the accessible diagnostic/project file set during this implementation; their reported results and desired appearance came from the owner’s message. Real project verification remains pending.
+- Windows CI and feature prerelease for this new `[package]` SHA must be checked before release is called complete. No stable/main release is authorized; `main` v1.10.56, night results, legacy queues and user data remain protected.
