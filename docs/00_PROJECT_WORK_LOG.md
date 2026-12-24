@@ -1399,7 +1399,7 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Pooled path: `pose_prior_mapper` остаётся основной командой после применения локальных E/N/H priors. Если именно этот процесс завершился ошибкой (кроме отмены пользователем), блок один раз повторяется через обычный `mapper`; перед fallback частичная папка sparse удаляется и создаётся заново. В отчёт добавляется причина fallback. Успешный prior mapper не вызывает обычный mapper.
 - Selected-block recovery: после попытки записи priors основной командой теперь также является `pose_prior_mapper`; при её ошибке используется обычный `mapper` в отдельной `sparse_mapper_fallback`, чтобы не смешивать артефакты. Отмена операции не запускает fallback.
 - Для обоих профилей заданы наземные пороги: `init_min_num_inliers=30`, `abs_pose_min_num_inliers=12`, `abs_pose_min_inlier_ratio=0.15`, `multiple_models=0`, угол триангуляции 5°, max pose error 12 px и reprojection filter 4 px. Для prior mapper заданы конечные stddev X/Y/Z=1.0 м и overwrite covariance; prior-only параметры не передаются обычному fallback mapper.
-- Pooled SIFT extraction использует точный COLMAP флаг `--SiftExtraction.max_image_size 2400` вместо `--FeatureExtraction.max_image_size`. Selected-block recovery не пересчитывает SIFT: он использует descriptors/keypoints из изолированной копии базы.
+- Pooled feature extraction использует принятый COLMAP 4.1.1 параметр `--FeatureExtraction.max_image_size 2400`; SIFT-лимит задаётся отдельно через `--SiftExtraction.max_num_features 6000`. Selected-block recovery не пересчитывает SIFT: он использует descriptors/keypoints из изолированной копии базы.
 - Regression tests проверяют, что оба основных профиля начинаются с `pose_prior_mapper`, fallback builder создаёт `mapper` без prior-only covariance options, а pooled sparse QA сохраняет порог не менее 10 зарегистрированных кадров и 20% входа (для 161 — 33). OpenMVS остаётся заблокированным при недостижении порога.
 
 ### Проверка и границы
@@ -1413,7 +1413,7 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 
 ### Дополнение после разбора полного диагностического ZIP «Багратион» (12:41)
 - Внутри `ExpertNormCAD_Diagnostics.zip` обнаружен и разобран raw log `SessionLogs/PhotogrammetryProcesses/20261224_121713_900_COLMAP_pooled_mapper_1c878bc229e64de1923a7d1e46796a5d.log`. Он однозначно подтверждает команду `COLMAP.bat mapper` с единственным параметром `--Mapper.num_threads 8`, а не `pose_prior_mapper`, на block_0004. COLMAP сообщал `Loading pose priors...`, но после инициализации пары зарегистрировать следующие кадры не смог и завершил попытки с `No good initial image pair found`; результат остался 2 зарегистрированных кадра из 161.
-- В этом же ZIP найдено, что `matches_importer` успешно завершился за 14.818 мин, а SIFT extraction занял 2.573 мин. Его command line использовал `--FeatureExtraction.max_image_size 2400`; это заменено на целевой `--SiftExtraction.max_image_size 2400`.
+- В этом же ZIP найдено, что `matches_importer` успешно завершился за 14.818 мин, а SIFT extraction занял 2.573 мин. Его command line использовал `--FeatureExtraction.max_image_size 2400`; это корректный namespace COLMAP 4.1.1 и сохранено. SIFT-лимит числа признаков задаётся параметром `--SiftExtraction.max_num_features`.
 - Выявлена дополнительная причина, почему post-mapper repair не помог: `image_registrator` завершился с ExitCode=1 и сообщением `output_path is not a directory`, так как `sparse_registered` не была создана перед запуском. Pooled pipeline теперь создаёт эту директорию перед вызовом. Это не первопричина 2/161, но блокировало попытку расширить набор registered images.
 - Raw diagnostic report также зафиксировал геопривязку с 2 valid E/N/H pairs при требуемом минимуме 6; OpenMVS к этому моменту уже был запущен старым кодом, но в новом pooled sparse gate OpenMVS будет остановлен до dense stages при недостижении `max(10, ceil(20% × N))`.
 
@@ -1450,15 +1450,26 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 
 - Исправлены все runtime-вызовы `feature_extractor`: `--SiftExtraction.max_image_size` заменён на `--FeatureExtraction.max_image_size`; SIFT-specific `--SiftExtraction.max_num_features` сохранён. Это включает pooled, legacy per-ImageTask и media/InterTaskGraph preparation paths. Pooled max feature count по-прежнему ограничен 6000.
 - Все matching CLI-команды используют актуальный `--FeatureMatching.*`; устаревшие `--SiftMatching.*` параметры в runtime-командах отсутствуют. Алгоритмические SIFT options `--SiftExtraction.estimate_affine_shape` и `--SiftExtraction.domain_size_pooling` сохранены: это отдельные параметры самого SIFT extractor, а не переименованные max-size/count options.
-- Добавлен regression для pooled feature argument builder и media argument builder. Windows CI проверяет help именно COLMAP 4.1.1: feature_extractor должен объявлять оба `FeatureExtraction.max_*`, matches_importer — `FeatureMatching.max_num_matches`; feature_extractor smoke test запускается с этими параметрами, runtime source сканируется на старые CLI-префиксы.
+- Добавлен regression для pooled feature argument builder и media argument builder. Windows CI проверяет help именно COLMAP 4.1.1: feature_extractor должен объявлять `FeatureExtraction.max_image_size` и `SiftExtraction.max_num_features`, matches_importer — `FeatureMatching.max_num_matches`; feature_extractor smoke test запускается с этими параметрами, runtime source сканируется на старые CLI-префиксы.
 - В `Hce600StageProgressPanel` добавлено отдельное красное состояние `✖ Ошибка за мм:сс`. Pooled block catch передаёт явное событие `stageFailed(stageIndex, message)`; этап останавливает таймер и не становится зелёным при переходе к следующему блоку или финализации очереди. История и заголовок блока показывают «завершился с ошибкой», а не «завершён».
 - Существующие явные события старта этапов 1→6, отдельная строка ресурсов, цветные состояния, MeshLab-подобная навигация/выбор в 3D-сцене, скрытые массовые DXF-подписи и фоновая автоотправка диагностик сохранены в этой ветке.
-- Контрольная сборка должна быть проверена на точном package SHA. Реальный повторный запуск block_0004/block_0005 на исходных данных не выполнялся; успешную реконструкцию заранее не заявлять. `main` v1.10.56, ночные результаты, `HCE600_Stitch_Current` и `HCE600_Stitch_Pooled` не изменялись.
+- Реальный повторный запуск block_0004/block_0005 на исходных данных после исправления не выполнялся; успешную реконструкцию заранее не заявлять. `main` v1.10.56, ночные результаты, `HCE600_Stitch_Current` и `HCE600_Stitch_Pooled` не изменялись.
 
 
 ### Уточнение по пространству имён COLMAP 4.1.1 (проверка Windows CI)
 
 - Реальный smoke-test официального COLMAP 4.1.1 CPU archive завершился сообщением `unrecognised option '--FeatureExtraction.max_num_features'`. Это опровергает предположение, что лимит SIFT-признаков переехал в общий FeatureExtraction namespace.
 - Итоговая комбинация для SIFT: `--FeatureExtraction.max_image_size 2400` + `--SiftExtraction.max_num_features 6000`. Документация COLMAP для SIFT также задаёт `SiftExtraction.max_num_features`; общий `FeatureExtraction` namespace содержит тип и параметры общего экстрактора, но не эту SIFT-специфичную настройку.
-- Runtime builders и regression обновлены в соответствии с фактическим парсером. Windows CI выполняет feature_extractor smoke test с точной комбинацией и проверяет `feature_extractor -h`: присутствуют оба правильных параметра и отсутствует `FeatureExtraction.max_num_features`.
+- Runtime builders и regression обновлены в соответствии с фактическим парсером. Windows CI выполняет feature_extractor smoke test с точной комбинацией и проверяет `feature_extractor -h`: присутствуют `FeatureExtraction.max_image_size` и `SiftExtraction.max_num_features`, отсутствует `FeatureExtraction.max_num_features`.
 - Проверка matching остаётся отдельной: `matches_importer -h` обязан объявлять `FeatureMatching.max_num_matches`; runtime source запрещает именно устаревший `SiftMatching.max_num_matches`, но не удаляет корректные SIFT-specific options (например `SiftMatching.max_ratio`).
+
+
+### Итог контрольной сборки feature #157 (24.12.2026)
+
+- Package commit: `4b56851ddb3fe58b8eeae2125b7aab0781533e19`.
+- Windows CI #3094 / run `51501861666`: success на точном package SHA. Успешны COLMAP 4.1.1 CLI capability + feature extraction smoke tests, сборка приложения, raster preservation regression, HCE600 regression и traffic/SQLite regression.
+- Feature prerelease #157 / run `51501861718`: success; release `control-feature-157` опубликован с `draft=false`, `prerelease=true`, `make_latest=false`.
+- Asset `ExpertNormCAD-Standard-win-x64.zip`: 140,139,016 bytes; GitHub SHA-256 `fd8f7bb112b822276c226dbe737881c94b9f15ac652f30c5e5ce5197b12e00d7`. Sidecar `.zip.sha256` присутствует (102 bytes).
+- ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-157/ExpertNormCAD-Standard-win-x64.zip
+- SHA sidecar: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-157/ExpertNormCAD-Standard-win-x64.zip.sha256
+- В первом smoke-проходе CI #3093 фактический COLMAP 4.1.1 отверг `FeatureExtraction.max_num_features`; после возврата SIFT-specific `SiftExtraction.max_num_features` exact CLI smoke и весь CI #3094 прошли. Эта проверка закрывает ошибку parser options, но не заменяет повторный полевой запуск блоков 0004/0005.
