@@ -417,9 +417,11 @@ static void TestHce600PooledFrameNamespace(string root)
     map.Materialize(staging);
     Require(map.Bindings.All(x => File.Exists(Path.Combine(staging, x.ColmapImageName.Replace('/', Path.DirectorySeparatorChar)))),
         "Every namespaced source frame must be materialized in COLMAP staging.");
-    Require(map.GetStagedImagePaths(staging).Count == 2 &&
-        map.GetStagedImagePaths(staging).All(File.Exists),
-        "The pooled map must expose the exact staged paths in deterministic order.");
+    var orderedStaged = map.GetStagedImagePaths(staging);
+    Require(orderedStaged.Count == 2 && orderedStaged.All(File.Exists) &&
+        Path.GetFileName(orderedStaged[0]).StartsWith("000000_", StringComparison.Ordinal) &&
+        Path.GetFileName(orderedStaged[1]).StartsWith("000001_", StringComparison.Ordinal),
+        "The pooled map must expose staged paths in original source order, not a secondary filename sort.");
     string manifest = Path.Combine(root, "pooled-ns-map.json");
     map.WriteManifest(manifest);
     Require(File.Exists(manifest), "Pooled staging namespace manifest must be persisted.");
@@ -3514,6 +3516,11 @@ static void TestHce600SpatialSequenceMatcher(string root)
     string firstCapturePair = File.ReadAllLines(captureList)[0];
     Require(firstCapturePair.StartsWith("z_first.jpg a_second.jpg", StringComparison.Ordinal),
         "The ±8 sequence window must preserve supplied ImageTask order, not filename or Easting order.");
+    string groupedList = Path.Combine(orderDir, "grouped-match-list.txt");
+    var groupedResult = Hce600SpatialSequenceMatcher.WriteMatchList(orderDir, captureImages,
+        groupedList, new[] { "ImageTask_A", "ImageTask_A", "ImageTask_B" });
+    Require(groupedResult.Success && groupedResult.SequencePairs == 1 && groupedResult.TotalPairs == 1,
+        "The ±8 sequential window must restart at each ImageTask boundary and must not bridge separate tasks.");
 
     string runWorkspace = Path.Combine(root, "pooled-block_RUN_order-fixture");
     string runImages = Path.Combine(runWorkspace, "images");
