@@ -1922,3 +1922,36 @@ Next implementation sequence:
 3. Import only absent `two_view_geometries` pairs via CPU-only `matches_importer` into the copied DB. Do not run SIFT extraction, sequential matcher, or a full RANSAC pass.
 4. Re-read merged geometry and run Gate. Abort safely if inventory, image mapping, DB snapshot or pair delta cannot be validated.
 5. Add geometric baseline-direction independence tests, update all three docs, run exact-HEAD Windows CI, then publish only a feature prerelease with the required ZIP and SHA-256 after CI passes.
+
+
+## 2026-12-25 — Direction-diversity calibration and density pipeline audit
+
+### New evidence and frame/task graph
+
+The 183619 edge export was paired with the available 6,229-row frame-coordinate export by FrameId. The frame CSV upload 20261225_030746_f4e9fc0b carries a Gate report for earlier run 20261224_161119_253_5e08bef9; it is not the same-run frame report for 183619. However, every one of its 6,229 FrameIds occurs in the 183619 edge CSV, with no missing/extra IDs. Treat this as a matched coordinate lookup, and retain the provenance caveat if metadata sidecars could have changed.
+
+Task-level components from unique config=2 pairs in 183619:
+- {7..15,26..28} — 12 tasks
+- {16..25} — 10 tasks
+- {30..32} — 3 tasks
+- {29} — isolated
+
+Using only config=2 edges with angle >=3 degrees, the task components are {7,8,9,10}, {11,12,13,14,15,28}, {16}, {17,18,19}, {20,21,22,23,24,25}, {26,27}, {29}, {30,31,32}. The candidate top-up must explicitly target bridges between these components.
+
+### Bearing-diversity calibration
+
+The current independence provenance condition was retained (cross-task OR same-task CaptureIndex gap >20), then each qualifying edge was represented as an undirected plan bearing from the frame's E/N coordinate to its linked camera. Bearings are compared modulo 180 degrees so opposite directions on one line remain collinear. With config=2, inliers>0, angle >=3 degrees:
+- Existing Gate: 119 frames with at least two links.
+- Coordinate join: 117 before applying an angular separation (two degenerate/near-zero plan baselines excluded).
+- At least two links separated by 3°: 67 frames; 5°: 52; 10°: 34; 15°: 28; 20°: 23; 25°: 18; 30°: 16.
+The initial 25° idea is rejected as too strict for the current graph. 5° is only a configurable test candidate, not an approved production Gate value. Re-run the calibration after fresh candidate Top-Up; add regressions for collinear, opposite-on-same-line and crossing branches.
+
+### OpenMVS / orthophoto status
+
+- HCE600 pooled Stage 5 currently calls CPU PatchMatch DensifyPointCloud only. There are no ReconstructMesh.exe or TextureMesh.exe calls in the audited pooled path; do not describe the pipeline as Densify → Mesh → Texture.
+- Current PatchMatch arguments are --max-threads and --resolution-level; other OpenMVS quality/fusion settings remain defaults. Thread formula is max(1,min(2,Environment.ProcessorCount/4)), i.e. 2 threads on a 12-logical-processor Ryzen 5 5000U.
+- denseResolutionLevel defaults to 0 in both pooled and high-level engine APIs. Level 1 is supported but only active when the caller passes 1. COLMAP image_undistorter uses --max_image_size 2400.
+- Stage 6 transforms dense PLY into local E/N/H and performs WORKING/OVERVIEW camera-accuracy zoning. It does not emit TIFF/TFW.
+- Separate orthophoto code: textured mesh rasterization defaults 0.5 m/px and 4,000 max dimension; colored point-cloud rasterization defaults 0.02 m/px and 12,000 max dimension, capped at 16 million pixels. The point-cloud route fills only isolated one-pixel holes with at least five valid neighbours. Broad 25 cm stripes are not filled; mesh rasterization inherits mesh holes. Effective pixel size can be coarsened by dimension/pixel caps.
+- No pooled DTM workflow call to the orthophoto engine was found. No explicit RAM cap exists in the OpenMVS densification argument builder. CPU thread limits alone do not guarantee the full pipeline remains under 16 GB.
+- Striping fix status: NOT FIXED / NOT DEMONSTRATED. Do not add unbounded meshing or broad interpolation to the laptop profile. Next work must add coverage QA, memory-bounded meshing/texture only if required, and a representative Level 1 CPU test before claiming the issue resolved.
