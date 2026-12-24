@@ -1031,7 +1031,8 @@ namespace ExpertNormCAD
                             TargetBlockSize: 475, OverlapFraction: 0.25, HeightLayerMeters: 3.0),
                         denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
                         useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
-                        selectedPooledBlockKeys: selected.Select(x => x.Key).ToArray()));
+                        selectedPooledBlockKeys: selected.Select(x => x.Key).ToArray(),
+                        stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage))));
                     TxtResumeStatus.Text = "Pooled выбранные блоки обработаны; проверка и отчёт завершены.";
                     TxtInventory.AppendText("HCE600 POOLED SELECTED-BLOCK RUN" + Environment.NewLine +
                         pooledReport + Environment.NewLine);
@@ -1415,7 +1416,7 @@ namespace ExpertNormCAD
                 // Progress callbacks still return to the UI through Progress<string>.
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(taskDirectory, output,
                     blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
-                    () => true), CancellationToken.None);
+                    () => true, stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage))), CancellationToken.None);
                 string[] extensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" };
                 string[] images = Directory.EnumerateFiles(taskDirectory, "*", SearchOption.AllDirectories)
                     .Where(path => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
@@ -1502,7 +1503,8 @@ namespace ExpertNormCAD
                     () => _hce600StopAfterCurrentBlock, resumeOnly: resumePooled,
                     pooledMode: pooledMode, pooledOptions: pooledOptions,
                     denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
-                    useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching), CancellationToken.None);
+                    useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
+                    stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage))), CancellationToken.None);
                 TxtInventory.Text = report;
                 AppendGroundPointDiscovery(fullRoot);
                 bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);
