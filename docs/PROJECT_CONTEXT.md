@@ -1,6 +1,6 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 28
-Последнее обновление: 23.12.2026
+Версия документа: 29
+Последнее обновление: 24.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
 > Это основной документ проекта DOCS. Здесь ведутся требования владельца, архитектурные решения, состояние веток, изменения, проверки, открытые задачи и точка продолжения. Перед работой прочитать документ и сверить актуальную голову ветки на GitHub. Не создавать параллельный `docs/PROJECT_WORKLOG.md` или другие дублирующие документы.
@@ -9308,3 +9308,12 @@ Windows control build 51268870415 завершился FAIL не на компи
 ## 24.12.2026 — Новая защита зон и DXF overlay 3D
 
 Для pooled WORKING / OVERVIEW добавлен настраиваемый защитный радиус вокруг каждой неточной камеры (10,0 м по умолчанию). Точки в этом буфере безусловно переходят в OVERVIEW. DXF-пикеты в 3D-сцене объединяются из общего импортёра и проверенного HCE600 DXF discovery, отображаются отдельными контрастными маркерами, включаются в fit bounds и показывают E/N/H при наведении/выборе. Координаты МСК-25 и исходные файлы не изменяются.
+
+
+## 24.12.2026 — HCE600 modeless workflow windows and safe close
+
+- The main window already opened `FieldProcessingWindow` with `Show()`; it now retains a single instance and restores/activates it on repeated module selection.
+- HCE600's long-running «Пересчёт проблемных блоков» and pooled plan-rebuild windows now use modeless `Show()`, with one live instance per tool and restore/activate behavior. File/folder pickers and short parameter prompts remain modal.
+- A force-rebuild window cannot be closed during an active block without an explicit safe-stop choice. Accepting the choice finishes the current block, prevents subsequent selected blocks from starting, and closes the window afterward. The main window also remains open and offers the same safe-stop request if the user attempts to exit during HCE600 recovery.
+- Pooled plan rebuild prevents closing its window while the plan operation is active, while allowing normal interaction with other application windows.
+- Code commits: `276f7528c74247aefad06ba5444d584c3eb8af67`, `ffdfe5ea54c6fbc579de7e2d1d9a9c8e63a15f53`. Windows CI and exact-SHA prerelease verification are pending; visual UX acceptance on the target Windows workstation is not yet claimed.

@@ -1238,3 +1238,25 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Saved-block filter input is ordered by the original ImageTask capture order for stationary-duplicate and isolated GNSS-spike checks, not by the E/N/H spatial sorting used for block namespace construction.
 - Windows control CI #3044 passed on pre-package commit 739fc5509dfba0b5f06b7598e087d8ced3d68f89: application build, raster regression, HCE600 filter/georeference regression (including the 80-frame floor and selected-block importer assertions), and traffic/SQLite regression all PASS. The package commit below must be validated again on its exact SHA.
 - main remains da4066c07ff22b5d11e88cce50d0736bd508da1f; no main merge or stable-release workflow was requested or performed.
+
+
+## 24.12.2026 — Немодальные окна HCE600 и безопасное закрытие пересчёта
+
+**Запрос владельца:** во время фонового пересчёта проблемных блоков пользователь должен свободно переключаться между HCE600, главным окном, 3D-облаком и цифровой картой; повторное открытие не должно создавать дубликаты; закрытие во время расчёта должно предлагать безопасную остановку на границе блока.
+
+**Проверка исходного состояния на feature HEAD `1eebb36e1820d8c2ff5f87bf6bf145eff221337c`:**
+- `MainWindow` уже открывал `FieldProcessingWindow` через `Show()`; HCE600 не блокировал главное окно модально, но повторный выбор модуля создавал новый экземпляр окна.
+- `FieldProcessingWindow.BtnForceRebuildNeedsReview_Click` открывал `Hce600ForceRebuildWindow` через `ShowDialog()`. Это и было непосредственной причиной системного сигнала блокировки и недоступности родительского HCE600.
+- `BtnReplanPooledBlocks_Click` также открывал отдельное рабочее окно через `ShowDialog()`.
+- Диалоги выбора папок, файлов и краткие окна ввода параметров оставлены модальными намеренно: это синхронные запросы выбора, а не длительные рабочие окна.
+
+**Изменения кода:**
+- `MainWindow.xaml.cs`: добавлено повторное использование единственного `FieldProcessingWindow`; повторный вызов восстанавливает свёрнутое окно, показывает скрытое, вызывает `Activate()/Focus()`. Ссылка очищается при `Closed`. Главное окно при попытке закрытия во время активного HCE600 force-rebuild предлагает запросить остановку после текущего блока и остаётся открытым.
+- `FieldProcessingWindow.xaml.cs`: окна «Пересчёт проблемных блоков» и «Пересборка сетки блоков» открываются через `Show()`; для каждого хранится один экземпляр. Повторный вызов восстанавливает/активирует уже открытое окно. Ссылки очищаются при закрытии.
+- `Hce600ForceRebuildWindow.cs`: добавлен контроль активного пересчёта. Попытка закрытия во время работы отменяется и показывает выбор: безопасно остановить очередь после текущего блока и закрыть окно после завершения либо оставить расчёт открытым. Текущий блок не прерывается; следующие блоки не запускаются. При запросе закрытия итоговые модальные MessageBox не перекрывают безопасное завершение.
+- `Hce600PooledReplanWindow.cs`: окно переведено в немодальный режим; при активной пересборке плана закрытие блокируется с пояснением, само окно и прогресс остаются доступны, другие окна программы не блокируются.
+- Модальность системных OpenFileDialog/OpenFolderDialog и коротких подтверждений/ввода параметров не менялась.
+
+**Диагностический протокол:** проверено дерево приватного `ExpertNormCAD-Diagnostics`, README и актуальная загрузка `uploads/20261224_085618_11c131df`. Найден ZIP `ExpertNormCAD_Diagnostics.zip` размером 5 373 893 байта и media manifest; отдельного корневого `manifest.json`/ `session.md` в дереве нет. ZIP был доступен только как base64 blob; текущие GitHub-инструменты вернули текстовую base64-строку, но не предоставили способ декодировать/распаковать бинарный архив в этом сеансе. Поэтому его внутренние логи не считаются прочитанными. В media manifest подтверждён файл резервного inventory `HCE600_POOLED_BLOCK_BACKUP.sha256.txt` размером 63 155 байт, SHA-256 `91a4daae8b110bfedab86a038f6a4169065b935d9845f5c04ac0166cf0232054`; к данным проекта обращений на запись не выполнялось. Эта диагностика не относится непосредственно к WPF-модальности.
+
+**Статус:** СДЕЛАНО В КОДЕ на feature-коммитах `276f7528c74247aefad06ba5444d584c3eb8af67` и `ffdfe5ea54c6fbc579de7e2d1d9a9c8e63a15f53). Windows CI для точного текущего HEAD и контрольная сборка ещё не подтверждены. Визуальная проверка взаимодействия окон на пользовательском Windows ПК остаётся отдельным пунктом приёмки. `main`, ночные результаты, старые очереди и `queue-state.json` не изменялись.
