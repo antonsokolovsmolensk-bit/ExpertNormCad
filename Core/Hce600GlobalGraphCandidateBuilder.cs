@@ -28,8 +28,7 @@ public static class Hce600GlobalGraphCandidateBuilder
         double ClosePlanRadiusMeters = 15.0,
         double PriorityHeightDifferenceMeters = 2.5,
         double MaxVisualHeightDifferenceMeters = 5.0,
-        int MaxSpatialNeighborsPerFrame = 18,
-        double MaxVisualRetrievalDistanceMeters = 100.0);
+        int MaxSpatialNeighborsPerFrame = 18);
 
     private sealed record SpatialPair(Frame A, Frame B, double Distance,
         double HeightDifference, double YawDifference);
@@ -49,8 +48,7 @@ public static class Hce600GlobalGraphCandidateBuilder
             o.ClosePlanRadiusMeters <= 0 || o.ClosePlanRadiusMeters > o.SpatialSearchRadiusMeters ||
             o.PriorityHeightDifferenceMeters <= 0 ||
             o.MaxVisualHeightDifferenceMeters < o.PriorityHeightDifferenceMeters ||
-            o.MaxSpatialNeighborsPerFrame < 1 ||
-            !double.IsFinite(o.MaxVisualRetrievalDistanceMeters) || o.MaxVisualRetrievalDistanceMeters <= 0)
+            o.MaxSpatialNeighborsPerFrame < 1)
             throw new ArgumentOutOfRangeException(nameof(options));
 
         Frame[] frames = sourceFrames.ToArray();
@@ -179,10 +177,7 @@ public static class Hce600GlobalGraphCandidateBuilder
             if (!byId.TryGetValue(item.FrameA, out Frame? a) ||
                 !byId.TryGetValue(item.FrameB, out Frame? b) ||
                 !double.IsFinite(item.SimilarityScore)) continue;
-            double? visualDistance = PositionDistance(a, b);
-            if (!visualDistance.HasValue || visualDistance.Value > o.MaxVisualRetrievalDistanceMeters)
-                continue;
-            Add(a, b, "VISUAL_RETRIEVAL", visualDistance,
+            Add(a, b, "VISUAL_RETRIEVAL", PositionDistance(a, b),
                 HeightDifference(a, b), item.SimilarityScore, item.SimilarityScore,
                 item.ProtectionGroupId, item.IsProtected);
         }
