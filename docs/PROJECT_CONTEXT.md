@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 31
+Версия документа: 32
 Последнее обновление: 24.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
@@ -9721,3 +9721,32 @@ This entry supersedes earlier same-day statements in this document that FULL_OPE
 ### Follow-up fixture payload received (64 sampled correspondences)
 
 On 2026-12-25 the user supplied an expanded compact payload for the same real COLMAP pair `pair_id=2147483649`: 64 actual match-index pairs and their source keypoint XY coordinates, from the original 411 verified inliers. It retains the same config=2, 72-byte E matrix and FULL_OPENCV model 6 camera parameters. This is additional evidence beyond the original 16-point compact fixture. The committed automated regression `TestRealColmap411Fixture` currently embeds the original 16-point subset; do not describe the 64-point subset as already embedded or CI-tested. The 64-point payload has been received in conversation; the full 411-row match/keypoint sample and the all-411 median are still not available/established. Preserve the 16-point deterministic regression unless the 64-point extension is explicitly incorporated and passes Windows CI.
+
+
+
+## 2026-12-25 — HCE600 Global Graph Gate 183619: confirmed diagnostics and incremental top-up plan
+
+Owner-provided run data was cross-checked against the private diagnostics repository:
+- Gate report: `ExpertNormCAD-Diagnostics/uploads/20261225_092555_296d569c/media/originals/001_HCE600_GLOBAL_GRAPH_GATE.txt`.
+- Pair-level edge export: `ExpertNormCAD-Diagnostics/uploads/20261225_093641_583df50c/media/originals/001_HCE600_GLOBAL_GRAPH_EDGES.csv` (30,163,154 bytes; uploaded without recompression).
+- Exact run: `20261224_183619_795_9080b5b5`; 6,229 valid frames; 155,282 channel records; 107,718 unique candidate pairs; 35,046 verified pairs; 28,346 config=2; 17,299 config=2 with angle >=3 degrees; 110 interpass pairs; 225 components; largest component 595 (9.55%); 119 frames with >=2 independent links (1.91%); 217 Primary/Context blocks; Gate FAIL. Mapper was correctly blocked.
+- The report points to the immutable source COLMAP DB in the protected Bagrationa_2412 result tree and the separate timestamped run workspace. No user data or queue was modified by this review.
+
+### Source audit and required correction
+
+- Active feature branch HEAD at review: `8104a1d78b5623b2ce502d91b1fbcca201c22a43` (control prerelease 303).
+- `Hce600GlobalGraphPreflight.TryLoadReusableRun` is a strict same-candidate-set resume path. It validates the saved frame hashes, keypoints and geometry rows, then reuses the saved CandidateEdges. It does not generate a corrected fresh candidate set and does not import only the missing pairs. Therefore it cannot solve the stale VISUAL_RETRIEVAL candidate inventory by itself.
+- `Hce600GlobalVisualRetrieval` contains the corrected deterministic PriorityQueue comparator/tie-break logic, but the prior persisted candidate set was created before that fix. A new top-up must run the corrected retrieval and candidate builders rather than reusing the stale candidate records.
+- Current `EvaluateGate` already regards a sufficient-angle edge as independent when it crosses ImageTask OR when the same-task CaptureIndex gap exceeds 20. The observed 119 count therefore must not be described as counting only cross-task links. The current rule still does not test whether two supporting baselines at a frame represent genuinely different geometric directions.
+- Proposed independent-support rule: use the frame camera E/N positions to calculate undirected baseline bearings from the frame to each qualifying neighbour. Count two links as independent only when their baselines are geometrically separated by a configurable minimum angle (initial proposal 25 degrees), while retaining cross-task / capture-gap as provenance and diagnostic attributes, not as a substitute for geometric independence. Add explicit regressions for same-line distant links (must not count twice), crossing branches (must count), and cross-task collinear links (must not count twice). Calibrate threshold against the actual edge/frame CSV before treating it as a production acceptance criterion.
+
+### Incremental Candidate Top-Up — implementation requirements (not yet implemented at this entry)
+
+1. Select the known protected source DB only after verifying the exact frame inventory and source database identity. Open source read-only and create a transactionally consistent SQLite snapshot into a new timestamped run; never write into the original run or protected object folder.
+2. Build the corrected candidate set from current frames using VISUAL_RETRIEVAL, SPATIAL, RETURN_LOOP and existing required channels. Preserve channel provenance, candidate algorithm version and deterministic ordering.
+3. Resolve virtual COLMAP image IDs/names from the copied DB. Deduplicate unordered image pairs and compare requested pairs with `two_view_geometries`/matches. Existing verified or previously attempted geometry rows must not be re-run without an explicit retry policy; missing pairs alone enter the new pair list.
+4. Invoke CPU-only COLMAP `matches_importer --match_type pairs` against the copied database for missing pairs only, under the existing Laptop Safe supervisor, thread cap, BelowNormal priority and watchdog. Do not run feature_extractor or sequential_matcher in top-up mode.
+5. Re-read geometry from the merged copied database, recompute triangulation-angle metrics and Gate, and write all artifacts under the new timestamped run. Preserve the old database, graph DB, queue-state and all existing products.
+6. If source DB snapshot, frame inventory, image-name mapping, or missing-pair import cannot be proven complete, abort before RANSAC and report the exact validation failure. No fallback to full SIFT extraction is allowed in top-up mode.
+
+This entry records the diagnostic evidence and implementation contract only. It does not claim that top-up, the revised independence metric, a new Gate result, or a new prerelease has been implemented or tested.

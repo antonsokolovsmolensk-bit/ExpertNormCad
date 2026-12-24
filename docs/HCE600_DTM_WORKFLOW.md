@@ -933,3 +933,39 @@ Windows CI for `54594556157f7c13d5e88f68279cf8317fceaffb` failed compilation due
 ### Follow-up fixture payload received (64 sampled correspondences)
 
 On 2026-12-25 the user supplied an expanded compact payload for the same real COLMAP pair `pair_id=2147483649`: 64 actual match-index pairs and their source keypoint XY coordinates, from the original 411 verified inliers. It retains the same config=2, 72-byte E matrix and FULL_OPENCV model 6 camera parameters. This is additional evidence beyond the original 16-point compact fixture. The committed automated regression `TestRealColmap411Fixture` currently embeds the original 16-point subset; do not describe the 64-point subset as already embedded or CI-tested. The 64-point payload has been received in conversation; the full 411-row match/keypoint sample and the all-411 median are still not available/established. Preserve the 16-point deterministic regression unless the 64-point extension is explicitly incorporated and passes Windows CI.
+
+
+
+## Global Graph Gate run 20261224_183619_795_9080b5b5 — 25.12.2026
+
+The run is confirmed by the private diagnostics upload and exact pair-level CSV:
+- 6,229 valid frames across 26 ImageTask folders.
+- 155,282 candidate channel records / 107,718 unique pairs.
+- 35,046 verified pairs (inliers > 0), 28,346 config=2 pairs.
+- 17,299 config=2 pairs have triangulation angle >=3° (61.03%).
+- 110 interpass config=2 pairs pass baseline 2.5–15 m and angle >=3°.
+- 225 connected components; largest 595 frames (9.55%).
+- 119 frames with at least two links under the then-current independence rule (1.91%).
+- 217 Primary/Context blocks. Gate FAIL on INDEPENDENT_FRAME_SHARE and MAIN_COMPONENT_SHARE; mapper was not launched.
+
+Evidence:
+- Gate report: `ExpertNormCAD-Diagnostics/uploads/20261225_092555_296d569c/media/originals/001_HCE600_GLOBAL_GRAPH_GATE.txt`.
+- Edge CSV: `ExpertNormCAD-Diagnostics/uploads/20261225_093641_583df50c/media/originals/001_HCE600_GLOBAL_GRAPH_EDGES.csv`, 30,163,154 bytes, SHA-256 `ae7aba480bfb7072535702869c002cd6dc450c0c3a4dd1f8264d98a72936c2aa`.
+- The original COLMAP DB remains at the protected source path recorded in the report. It is not a writable workspace.
+
+### Independence metric audit
+
+The current code already counts same-ImageTask edges when `abs(CaptureIndexA-CaptureIndexB) > 20`, in addition to cross-ImageTask edges. It does not currently compare the geometric directions of two baselines incident to a frame. A new metric should compute the undirected bearing of each qualifying camera-to-camera baseline in local E/N and count two supports only when their directions are sufficiently distinct. Collinear links, including links from different tasks, must not be double-counted as independent. Add deterministic regressions for collinear, opposite-direction-on-the-same-line, and crossing-branch cases. The initial 25° separation is a calibration candidate, not yet an accepted field threshold.
+
+### Incremental Candidate Top-Up design — pending implementation
+
+The existing strict resume mechanism reuses persisted CandidateEdges only when every stored candidate has geometry. It cannot replace the stale VISUAL_RETRIEVAL plan with a corrected plan. The required top-up mode must:
+1. Validate exact FrameId/FileHash inventory and image-name mapping against the protected source database.
+2. Create a transactionally consistent SQLite backup into a new timestamped run; open source read-only and never mutate source DB/WAL/SHM.
+3. Generate fresh candidates using the corrected VISUAL_RETRIEVAL PriorityQueue plus SPATIAL and RETURN_LOOP (and preserve all other required channels).
+4. Convert candidate FrameIds to existing COLMAP image names/IDs; deduplicate unordered pairs; identify only pairs without a `two_view_geometries` row in the copied database.
+5. Run CPU-only `matches_importer --match_type pairs` only for that missing-pair list. Do not run feature_extractor, sequential_matcher or full matching. Retain the established laptop-safe thread/priority/supervisor/watchdog profile.
+6. Re-read merged geometry, recompute angles, Gate and partition in the new run. If snapshot integrity, frame inventory, image mapping or delta accounting fails, abort before import.
+7. Keep all old runs, queues, DBs and products untouched.
+
+This is a design/acceptance contract, not a claim that the top-up implementation or a successful Gate has already been delivered.

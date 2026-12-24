@@ -1899,3 +1899,26 @@ This addendum supersedes earlier same-day work-log wording that described model 
 ### Follow-up fixture payload received (64 sampled correspondences)
 
 On 2026-12-25 the user supplied an expanded compact payload for the same real COLMAP pair `pair_id=2147483649`: 64 actual match-index pairs and their source keypoint XY coordinates, from the original 411 verified inliers. It retains the same config=2, 72-byte E matrix and FULL_OPENCV model 6 camera parameters. This is additional evidence beyond the original 16-point compact fixture. The committed automated regression `TestRealColmap411Fixture` currently embeds the original 16-point subset; do not describe the 64-point subset as already embedded or CI-tested. The 64-point payload has been received in conversation; the full 411-row match/keypoint sample and the all-411 median are still not available/established. Preserve the 16-point deterministic regression unless the 64-point extension is explicitly incorporated and passes Windows CI.
+
+
+
+## 25.12.2026 — HCE600 Gate 183619 audit and incremental top-up requirements
+
+Verified private diagnostic evidence:
+- Run `20261224_183619_795_9080b5b5`: 6,229/6,229 VALID; 155,282 candidate channel records; 107,718 unique pairs; 35,046 verified; 28,346 config=2; 17,299 with triangulation angle >=3° (61.03%); 110 interpass pairs; 225 components; largest component 595 (9.55%); independent-frame metric 119 (1.91%); 217 Primary/Context blocks; Gate FAIL; mapper blocked.
+- Gate report upload: `uploads/20261225_092555_296d569c`.
+- 30.16 MB edge CSV upload: `uploads/20261225_093641_583df50c`.
+- Protected source COLMAP database path is reported in the Gate report; it remains read-only. No laptop-side processing was started by this code review.
+
+Code audit at feature HEAD `8104a1d78b5623b2ce502d91b1fbcca201c22a43`:
+- Existing resume reuses the exact persisted candidate inventory; it does not refresh stale VISUAL_RETRIEVAL candidates or RANSAC only the delta.
+- Existing PriorityQueue correction is present in source, but must be applied to a newly generated candidate inventory to recover missed inter-task bridges.
+- `EvaluateGate` currently counts a sufficient-angle edge as independent when it is cross-task OR same-task CaptureIndex gap >20. Thus the current code does not restrict independent edges exclusively to different ImageTask. It also lacks a geometric test that the two supporting baselines at one frame are distinct directions. Replace the simplistic degree count with a baseline-bearing diversity calculation, and regression-test collinear versus crossing branches before choosing the threshold.
+- No code changes, new Gate, CI run, or prerelease are claimed in this entry.
+
+Next implementation sequence:
+1. Add isolated, timestamped SQLite snapshot/top-up mode. Source database read-only; snapshot consistency must include WAL state. Never overwrite or mutate the source.
+2. Generate corrected candidate pairs (VISUAL_RETRIEVAL + SPATIAL + RETURN_LOOP and existing channels), resolve virtual image IDs from the DB, and deduplicate unordered pairs.
+3. Import only absent `two_view_geometries` pairs via CPU-only `matches_importer` into the copied DB. Do not run SIFT extraction, sequential matcher, or a full RANSAC pass.
+4. Re-read merged geometry and run Gate. Abort safely if inventory, image mapping, DB snapshot or pair delta cannot be validated.
+5. Add geometric baseline-direction independence tests, update all three docs, run exact-HEAD Windows CI, then publish only a feature prerelease with the required ZIP and SHA-256 after CI passes.
