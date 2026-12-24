@@ -374,7 +374,9 @@ public static class Hce600GlobalGraphPreflight
                 while (reader.Read()) matchCounts[reader.GetInt64(0)] = reader.GetInt32(1);
             command.CommandText = "SELECT pair_id,rows,data,config,E,F,H FROM two_view_geometries WHERE pair_id IN (" + list + ")";
             using (var reader = command.ExecuteReader())
+            {
                 while (reader.Read())
+                {
                     geometryRows[reader.GetInt64(0)] = (
                         reader.GetInt32(1), ReadNullableBlob(reader, 2), reader.GetInt32(3),
                         ReadNullableBlob(reader, 4));
@@ -383,6 +385,8 @@ public static class Hce600GlobalGraphPreflight
                     // triangulation currently consumes only E.
                     _ = ReadNullableBlob(reader, 5);
                     _ = ReadNullableBlob(reader, 6);
+                }
+            }
         }
 
         var requiredKeypoints = geometryRows.Where(x => x.Value.Config == 2 && x.Value.Rows > 0 && x.Value.E.Length == 9 * sizeof(double))
