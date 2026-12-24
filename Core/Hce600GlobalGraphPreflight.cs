@@ -385,7 +385,7 @@ public static class Hce600GlobalGraphPreflight
                     _ = ReadNullableBlob(reader, 6);
         }
 
-        var requiredKeypoints = geometryRows.Where(x => x.Value.Config == 2 && x.Value.Rows > 0)
+        var requiredKeypoints = geometryRows.Where(x => x.Value.Config == 2 && x.Value.Rows > 0 && x.Value.E.Length == 9 * sizeof(double))
             .SelectMany(x => new[] { pairToIds[x.Key].A, pairToIds[x.Key].B })
             .Distinct().ToArray();
         var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>();
