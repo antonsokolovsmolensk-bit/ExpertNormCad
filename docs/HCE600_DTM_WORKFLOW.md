@@ -547,3 +547,26 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 - SHA sidecar: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-162/ExpertNormCAD-Standard-win-x64.zip.sha256
 - HCE600 CaptureProfileResolver enforced inside both pooled engine and selected-block runner; HCE600 markers override persisted UAV profile. No real reconstruction rerun of 0E57D2316CCBB55C has been confirmed yet; validate this package on a copy of the user's source project.
 - main remains da4066c07ff22b5d11e88cce50d0736bd508da1f (v1.10.56). Night results, HCE600_Stitch_Current, HCE600_Stitch_Pooled and source photos were not modified.
+
+
+## 24.12.2026 — профиль «русский3»: все пригодные кадры и capture-order matching
+
+Для наземного PrinCe i30VR эталон — существующие в журнале проекта ImageTask «русский3» (Задача18, Задача1, Задача8). Пользователь подтвердил разбор свежего block_0004 за 15:09–15:15; повторная загрузка бинарных диагностических архивов не выполнялась.
+
+### Intake / frame filtering
+- `Hce600SmartFrameFilteringEnabled` и `Hce600SmartFrameFilter.Options.Enabled` по умолчанию выключены.
+- Добавлен маркер `Hce600SmartFrameFilteringConfigured`: если в старом `app_settings.json` сохранено прежнее значение `true`, но владелец ещё не выбирал режим явно, загрузка мигрирует настройку в OFF. Ручной выбор в любом из двух UI-флажков сохраняется как явный opt-in.
+- Флажок доступен и в основном окне полевой обработки HCE600, и в «Пересчёте проблемных блоков»; оба используют одну настройку.
+- В режиме OFF не выполняются пороги дублей, наклона, GNSS-статуса/выбросов, blur и экспозиции. Проверяется только декодирование изображения и наличие конечных E/N/H, не равных одновременно нулю. Плохое изображение получает `invalid_jpg`, отсутствующие/NaN/полностью нулевые E/N/H — `invalid_coordinates`. Остальные кадры сохраняются в intake.
+- В режиме ON остаётся прежняя строгая четырёхступенчатая фильтрация с настраиваемыми порогами.
+
+### Sequence / spatial matching
+- В pooled engine кадры первичного и повторно отфильтрованного блока сортируются только по индексу `frameOrder`, сформированному из порядка поступления `intake.Frames`; сортировки по E/N/H/Yaw удалены.
+- В matcher передаётся список staged images напрямую, без сортировки по имени. Staged namespace кодирует индекс исходной последовательности в числовом префиксе имени, поэтому последовательное окно ±8 соответствует порядку съёмки, а не лексикографическому имени и не Easting.
+- Spatial-связи до 18 соседей на кадр и действующие геометрические ограничения остаются дополнительными связями между проходами; параметры matcher не менялись.
+- Путь `spatial_sequence_match_list.txt` строится в текущем workspace после переключения на новый `_RUN_...`. Перед `matches_importer` проверяются наличие и размер файла; в отчёт пишутся актуальный путь, число изображений и количество sequence/spatial пар. Это исключает незаметное использование старого списка из предыдущего workspace.
+
+### Регрессии и границы проверки
+- HCE600 regression suite дополнен проверками default-off, ручного strict opt-in, отсева повреждённого JPG и полностью нулевых координат, последовательных пар на специально переставленных именах/Easting, а также непустого match list внутри отдельного `_RUN_...`.
+- ZIP snapshot старого workspace и SHA-256 verification сохранены; `Directory.Move` исходной pooled-папки не применяется.
+- Windows CI и prerelease должны быть проверены на одном и том же финальном `[package]` SHA. До этого сборка/публикация не считается завершённой. Реальный полевой повтор block_0004 после установки пакета остаётся отдельной проверкой.
