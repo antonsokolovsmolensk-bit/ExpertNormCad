@@ -393,8 +393,7 @@ public static partial class Hce600BlockStitchEngine
 
             progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: начало обработки блока {blockPlan.Key} ({keys.Length} кадров).");
             var blockFrames = keys.Select(key => frameMap[key])
-                .OrderBy(x => x.E).ThenBy(x => x.N).ThenBy(x => x.H)
-                .ThenBy(x => x.Yaw).ThenBy(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => frameOrder[Hce600PooledBlockPlanner.FrameKey(x)])
                 .ToList();
             var blockControls = keys.Where(intake.LocalControls.Controls.ContainsKey)
                 .ToDictionary(key => key, key => intake.LocalControls.Controls[key],
@@ -532,8 +531,7 @@ public static partial class Hce600BlockStitchEngine
                         throw new InvalidDataException($"Saved pooled block {blockPlan.Key}: filtering left {filteredKeys.Count} frames, below the protected minimum {Math.Min(80, keys.Length)}.");
                     keys = filteredKeys.ToArray();
                     blockFrames = keys.Select(key => frameMap[key])
-                        .OrderBy(x => x.E).ThenBy(x => x.N).ThenBy(x => x.H)
-                        .ThenBy(x => x.Yaw).ThenBy(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(x => frameOrder[Hce600PooledBlockPlanner.FrameKey(x)])
                         .ToList();
                     blockControls = keys.Where(intake.LocalControls.Controls.ContainsKey)
                         .ToDictionary(key => key, key => intake.LocalControls.Controls[key], StringComparer.OrdinalIgnoreCase);
@@ -719,8 +717,7 @@ public static partial class Hce600BlockStitchEngine
 
                 string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
                 var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
-                    blockNamespace.GetStagedImagePaths(imageDir)
-                        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
+                    blockNamespace.GetStagedImagePaths(imageDir),
                     pooledMatchList);
                 if (pooledPairList.Success)
                 {
