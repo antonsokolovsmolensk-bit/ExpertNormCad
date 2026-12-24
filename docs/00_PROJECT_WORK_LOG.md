@@ -1227,3 +1227,14 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 
 
 - Дополнение по pooled resume: при продолжении выбранных сохранённых блоков intake временно строит карту исходных кадров без применения отсева к manifest keys; это позволяет сохранить исходные определения блока и fingerprints. Если COLMAP ещё не сформировал sparse-модель и OpenMVS ещё не создал scene, неполный workspace сначала архивируется, затем четырёхступенчатый фильтр применяется к исходному списку конкретного блока непосредственно перед новым COLMAP. Отчёты и исходный список сохраняются в _PROCESS_QUEUE/FRAME_FILTER_REPORTS/<blockId>. Готовые и dense/recovery блоки не перезапускаются и не фильтруются задним числом.
+
+
+## 24.12.2026 — Selected-block and saved pooled resume frame filtering; CI acceptance
+
+- Four-stage HCE600 frame filtering is applied not only during new pooled intake but also immediately before COLMAP for Selected-block recovery and selected saved pooled blocks whose COLMAP sparse stage has not completed.
+- Saved pooled manifest block definitions and fingerprints are preserved: resume intake reconstructs the original frame map, then filters only the selected block's frames in original capture order. If an incomplete COLMAP workspace exists without sparse model or OpenMVS scene, the whole workspace is moved to a timestamped backup before the filtered restart; completed sparse/dense products are not automatically restarted.
+- Selected-block recovery also archives incomplete prior workspaces, saves the original image list, and writes block-local CSV/JSON/TXT filter reports. The filter attempts a relaxed second pass when the accepted set would fall below 80, then applies a documented priority-based floor restoration only as a last resort. No source photo or posFile_NE.txt is modified.
+- Selected-block Spatial + Sequence matching now uses the same bounded match-list/importer as pooled execution: ±15 sequence pairs are independent; up to 30 additional spatial-only neighbors per frame are ranked by plan distance, |ΔH| and available yaw; CPU-only matches_importer is used, with exhaustive matching retained afterward.
+- Saved-block filter input is ordered by the original ImageTask capture order for stationary-duplicate and isolated GNSS-spike checks, not by the E/N/H spatial sorting used for block namespace construction.
+- Windows control CI #3044 passed on pre-package commit 739fc5509dfba0b5f06b7598e087d8ced3d68f89: application build, raster regression, HCE600 filter/georeference regression (including the 80-frame floor and selected-block importer assertions), and traffic/SQLite regression all PASS. The package commit below must be validated again on its exact SHA.
+- main remains da4066c07ff22b5d11e88cce50d0736bd508da1f; no main merge or stable-release workflow was requested or performed.
