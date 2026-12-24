@@ -90,7 +90,7 @@ public static class Hce600GlobalGraphPreflight
 
         progress?.Report($"Global Graph: визуальный поиск для {graphFrames.Length:N0} пригодных кадров.");
         var frameIdByVirtual = BuildVirtualImageMap(featureTasks, frameSourceMap);
-        var reusable = TryLoadReusableRun(outputRoot, allFrameRecords, frameIdByVirtual, candidates: null, progress);
+        var reusable = TryLoadReusableRun(outputRoot, allFrameRecords, frameIdByVirtual, progress);
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates;
         IReadOnlyList<Hce600GlobalGraphCandidateBuilder.VisualCandidate> visualCandidates;
         if (reusable is not null)
