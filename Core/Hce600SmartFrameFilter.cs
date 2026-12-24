@@ -20,7 +20,7 @@ public static class Hce600SmartFrameFilter
 {
     public const string AlgorithmVersion = "hce600-smart-prefilter-v1";
     public sealed record Options(
-        bool Enabled = true,
+        bool Enabled = false,
         double DuplicateStepMeters = 0.45,
         double DuplicateYawDegrees = 10.0,
         double MaxPoleTiltDegrees = 25.0,
