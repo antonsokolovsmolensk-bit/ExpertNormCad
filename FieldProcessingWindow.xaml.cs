@@ -33,6 +33,7 @@ namespace ExpertNormCAD
         private Hce600PooledReplanWindow? _pooledReplanWindow;
 
         public bool IsHce600ReconstructionRunning => _forceRebuildWindow?.IsReconstructionRunning == true;
+        public bool IsHce600ReplanRunning => _pooledReplanWindow?.IsReplanning == true;
 
         public void RequestSafeStopAfterCurrentBlock() =>
             _forceRebuildWindow?.RequestStopAfterCurrentBlock();
@@ -40,6 +41,7 @@ namespace ExpertNormCAD
         public FieldProcessingWindow(UnifiedProjectModel? project = null, Action? projectUpdated = null)
         {
             InitializeComponent();
+            Closing += OnFieldProcessingWindowClosing;
             _project = project;
             _projectUpdated = projectUpdated;
             int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
@@ -48,6 +50,30 @@ namespace ExpertNormCAD
             RefreshSpatialProducts();
         }
 
+
+        private void OnFieldProcessingWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (_forceRebuildWindow?.IsReconstructionRunning == true)
+            {
+                e.Cancel = true;
+                var answer = MessageBox.Show(this,
+                    "В окне «Пересчёт проблемных блоков» выполняется обработка.\n\n" +
+                    "ДА — остановить очередь после текущего блока. Окно HCE600 останется открытым до завершения.\n" +
+                    "НЕТ — продолжить расчёт без изменений.",
+                    "HCE600 — активный пересчёт", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (answer == MessageBoxResult.Yes)
+                    RequestSafeStopAfterCurrentBlock();
+                return;
+            }
+
+            if (_pooledReplanWindow?.IsReplanning == true)
+            {
+                e.Cancel = true;
+                MessageBox.Show(this,
+                    "Пересборка pooled-сетки ещё выполняется. Дождитесь завершения операции; окно HCE600 останется открытым.",
+                    "HCE600 — пересборка сетки", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
 
         private void ChkHce600SpatialSequenceMatching_Changed(object sender, RoutedEventArgs e)
         {

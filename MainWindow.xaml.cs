@@ -259,6 +259,16 @@ namespace ExpertNormCAD
                 return;
             }
 
+            if (_fieldProcessingWindow?.IsHce600ReplanRunning == true)
+            {
+                e.Cancel = true;
+                MessageBox.Show(this,
+                    "В окне HCE600 ещё выполняется пересборка pooled-сетки. Дождитесь завершения операции перед выходом из программы.",
+                    "ExpertNormCAD — активная пересборка HCE600",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             if (!GroundColmapProcessSupervisor.IsBusy) return;
 
             int jobs = GroundColmapProcessSupervisor.ActiveOperationCount;
