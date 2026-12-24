@@ -1,0 +1,194 @@
+using System;
+using System.IO;
+using System.Linq;
+using ExpertNormCAD.Core;
+using Microsoft.Data.Sqlite;
+
+public static class Hce600GlobalGraphRegression
+{
+    public static void Run(string root)
+    {
+        string database = Path.Combine(root, "hce600-global-graph.sqlite");
+        using var store = new Hce600GlobalGraphStore(database);
+        Require(string.Equals(store.JournalMode, "wal", StringComparison.OrdinalIgnoreCase),
+            "Global graph database must use WAL mode.");
+
+        string a = Hce600GlobalGraphStore.CreateStableFrameId("task-a", "images/a.jpg");
+        string b = Hce600GlobalGraphStore.CreateStableFrameId("task-b", "images/b.jpg");
+        var now = DateTime.UtcNow;
+        var frames = new[]
+        {
+            new Hce600GlobalGraphStore.FrameRecord(a, "task-a", 0, "a.jpg", @"C:\fixture\a.jpg",
+                null, 100, 200, 30, null, null, null, null, null, null, null,
+                1600, 1200, 1000, "hash-a", "VALID", null, now),
+            new Hce600GlobalGraphStore.FrameRecord(b, "task-b", 21, "b.jpg", @"C:\fixture\b.jpg",
+                null, 101, 203, 30.2, null, null, null, null, null, null, null,
+                1600, 1200, 1000, "hash-b", "VALID", null, now)
+        };
+        Require(store.UpsertFrames(frames) == 2, "Frame upsert count mismatch.");
+        Require(store.CountRows("Frames") == 2, "Frame registry row count mismatch.");
+
+        var candidate = new Hce600GlobalGraphStore.CandidateEdgeRecord(
+            b, a, "SPATIAL", "test-v1", 3.16, 0.2, null, null, 0.9, 0.9);
+        Require(store.InsertCandidateEdges(new[] { candidate }) == 1,
+            "Candidate edge insert failed.");
+        Require(store.InsertCandidateEdges(new[] { candidate }) == 0,
+            "Candidate edge uniqueness was not enforced.");
+        long edgeId = store.FindCandidateEdgeId(a, b, "SPATIAL", "test-v1")
+            ?? throw new InvalidOperationException("Candidate edge ID was not persisted.");
+
+        var verified = new Hce600GlobalGraphStore.VerifiedEdgeRecord(
+            edgeId, "verify-1", 2, 100, 120, 0.83, 3.16, 4.2, 0.8,
+            "GEOMETRY_VALID", true, true, true);
+        Require(store.InsertVerifiedEdges(new[] { verified }) == 1,
+            "Verified edge insert failed.");
+        Require(store.CountRows("VerifiedEdges") == 1, "Verified edge row count mismatch.");
+
+        var assignments = new[]
+        {
+            new Hce600GlobalGraphStore.BlockAssignmentRecord(a, "block-a", "PRIMARY",
+                "GRAPH_CLUSTER", null, null, "assign-1"),
+            new Hce600GlobalGraphStore.BlockAssignmentRecord(b, "block-a", "CONTEXT",
+                "GRAPH_BOUNDARY_LINK", a, null, "assign-1")
+        };
+        Require(store.ReplaceBlockAssignments("assign-1", assignments) == 2,
+            "Block assignment insert failed.");
+        Require(store.CountRows("BlockAssignments") == 2, "Block assignment count mismatch.");
+
+        store.InsertProcessingRecord(new Hce600GlobalGraphStore.ProcessingRecord(
+            "run-1", "GRAPH", null, "SCHEMA_INIT", "SUCCESS",
+            now, DateTime.UtcNow, 0.1, 1024, 2, 2));
+        Require(store.CountRows("ProcessingRecords") == 1,
+            "Processing record was not persisted.");
+
+        var track = Hce600GlobalGraphStore.CalculateTrackDirections(new[]
+        {
+            new Hce600GlobalGraphStore.TrackInput("t0", "task-a", 0, 200, 100, 30),
+            new Hce600GlobalGraphStore.TrackInput("t1", "task-a", 1, 200.4, 100, 30),
+            new Hce600GlobalGraphStore.TrackInput("t2", "task-a", 2, 200.4, 100, 30),
+            new Hce600GlobalGraphStore.TrackInput("s0", "stationary-task", 0, 10, 10, 5),
+            new Hce600GlobalGraphStore.TrackInput("s1", "stationary-task", 1, 10, 10, 5),
+            new Hce600GlobalGraphStore.TrackInput("s2", "stationary-task", 2, 10, 10, 5)
+        });
+        Require(track.Count == 6 && track.Single(x => x.FrameId == "t1").AzimuthDeg.HasValue &&
+            Math.Abs(track.Single(x => x.FrameId == "t1").AzimuthDeg!.Value - 90.0) < 1e-6,
+            "Track azimuth must be clockwise from grid north.");
+        Require(!track.Single(x => x.FrameId == "s2").AzimuthDeg.HasValue,
+            "A stationary-only track must not invent a track azimuth.");
+
+        TestCandidateBuilder();
+        TestGraphPartitioning();
+        TestGateMetrics();
+    }
+
+    private static void TestCandidateBuilder()
+    {
+        var crossLevelFrames = new[]
+        {
+            new Hce600GlobalGraphCandidateBuilder.Frame("low-a", "lower", 0, 100, 200, 30, 179, 90),
+            new Hce600GlobalGraphCandidateBuilder.Frame("low-b", "lower", 1, 100.5, 200, 30, -179, 90),
+            new Hce600GlobalGraphCandidateBuilder.Frame("upper-a", "upper", 0, 101, 200, 33, null, null)
+        };
+        var withoutRetrieval = Hce600GlobalGraphCandidateBuilder.Build(crossLevelFrames);
+        Require(!withoutRetrieval.Any(x => x.Channel == "SPATIAL" &&
+            x.FrameIdA.Contains("low-a") && x.FrameIdB.Contains("upper-a")),
+            "Cross-level spatial candidates above 2.5 m require visual retrieval.");
+        var withRetrieval = Hce600GlobalGraphCandidateBuilder.Build(crossLevelFrames,
+            new[] { new Hce600GlobalGraphCandidateBuilder.VisualCandidate("low-a", "upper-a", 0.92) });
+        var crossLevel = withRetrieval.Single(x => x.Channel == "SPATIAL" &&
+            x.FrameIdA == "low-a" && x.FrameIdB == "upper-a");
+        Require(crossLevel.RetrievalScore == 0.92,
+            "Cross-level spatial candidate must retain the retrieval score.");
+        var wrap = withRetrieval.Single(x => x.Channel == "SEQUENTIAL" &&
+            x.FrameIdA == "low-a" && x.FrameIdB == "low-b");
+        Require(wrap.YawDifferenceDeg.HasValue &&
+            Math.Abs(wrap.YawDifferenceDeg.Value - 2.0) < 1e-6,
+            "Yaw wrap at +179/-179 degrees must produce a 2-degree circular difference.");
+
+        var turnFrames = new[]
+        {
+            new Hce600GlobalGraphCandidateBuilder.Frame("turn-0", "turn-task", 0, 10, 10, 5, 0, null),
+            new Hce600GlobalGraphCandidateBuilder.Frame("turn-1", "turn-task", 1, 10.1, 10, 5, 90, null),
+            new Hce600GlobalGraphCandidateBuilder.Frame("turn-2", "turn-task", 2, 10.1, 10.1, 5, 180, null),
+            new Hce600GlobalGraphCandidateBuilder.Frame("turn-3", "turn-task", 3, 10, 10.1, 5, -90, null),
+            new Hce600GlobalGraphCandidateBuilder.Frame("turn-4", "turn-task", 4, 10, 10, 5, 0, null)
+        };
+        var turns = Hce600GlobalGraphCandidateBuilder.DetectInPlaceTurningEvents(
+            turnFrames, maxDisplacementMeters: 1.0, minimumAccumulatedYawDegrees: 300, maxEventFrames: 10);
+        Require(turns.Count == 1 && Math.Abs(Math.Abs(turns[0].AccumulatedYawDegrees) - 360) < 1e-6,
+            "In-place full rotation must accumulate normalized intermediate yaw increments.");
+        var turnEdges = Hce600GlobalGraphCandidateBuilder.Build(turnFrames, turningEvents: turns);
+        Require(turnEdges.Count(x => x.Channel == "TURNING") == 4 &&
+            turnEdges.All(x => x.IsProtected && x.ProtectionGroupId == turns[0].EventId),
+            "Turning event must create protected anchor links to every intermediate view.");
+    }
+
+    private static void TestGraphPartitioning()
+    {
+        var frames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GraphFrame("A", "T1", 0, "portal-upper"),
+            new Hce600GlobalGraphPartitioner.GraphFrame("B", "T1", 1, "portal-upper"),
+            new Hce600GlobalGraphPartitioner.GraphFrame("C", "T2", 30, "portal-lower"),
+            new Hce600GlobalGraphPartitioner.GraphFrame("D", "T2", 31, "portal-lower"),
+            new Hce600GlobalGraphPartitioner.GraphFrame("E", "T3", 0)
+        };
+        var edges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GraphEdge("A", "C", 10, "VISUAL_RETRIEVAL", true)
+        };
+        var plan = Hce600GlobalGraphPartitioner.Build(frames, edges, 3);
+        Require(plan.PrimaryOwners.Count == frames.Length,
+            "Every graph frame must have exactly one Primary owner.");
+        Require(plan.PrimaryOwners["A"] == plan.PrimaryOwners["B"],
+            "A protected portal group must never be split.");
+        Require(plan.PrimaryOwners["C"] == plan.PrimaryOwners["D"],
+            "A protected lower-level group must never be split.");
+        Require(plan.Blocks.All(x => x.TotalFrames <= 3),
+            "Primary plus Context must respect the hard block budget.");
+        Require(plan.Assignments.Any(x => x.Role == "CONTEXT"),
+            "A boundary edge should be mirrored with Context when capacity permits.");
+        Require(plan.CutWeight == 10,
+            "Graph partitioner must report the weight of the cut boundary.");
+    }
+
+    private static void TestGateMetrics()
+    {
+        var frames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("A", "T1", 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("B", "T2", 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "T3", 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("D", "T4", 0)
+        };
+        var edges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("A", "B", 100, 2, 3.0, 4.0),
+            new Hce600GlobalGraphPartitioner.GateEdge("A", "C", 100, 2, 4.0, 5.0),
+            new Hce600GlobalGraphPartitioner.GateEdge("B", "C", 100, 2, 3.5, 4.5),
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "D", 100, 2, 4.0, 4.0)
+        };
+        var options = new Hce600GlobalGraphPartitioner.GateOptions(
+            MinIndependentFrameShare: 0.50,
+            MinConfig2VerifiedShare: 0.55,
+            MinInterpassConfig2Pairs: 3,
+            MinMainComponentShare: 0.98);
+        var metrics = Hce600GlobalGraphPartitioner.EvaluateGate(frames, edges, 8, options);
+        Require(metrics.Passed, "A graph meeting the explicit gate fixture must pass.");
+        Require(Math.Abs(metrics.Config2ShareOfAllCandidates - 0.5) < 1e-9,
+            "config=2 share of all candidate pairs must use candidate count denominator.");
+        Require(Math.Abs(metrics.Config2ShareOfVerifiedPairs - 1.0) < 1e-9,
+            "config=2 share of verified pairs must use inliers>0 denominator.");
+        Require(Math.Abs(metrics.SufficientAngleShareOfConfig2 - 1.0) < 1e-9,
+            "Sufficient triangulation-angle share must be reported separately.");
+        Require(metrics.InterpassConfig2Pairs == 4,
+            "Interpass pair count must apply the baseline and triangulation gates.");
+        Require(metrics.LargestComponentShare == 1.0,
+            "All 3D-connected frames must form one main component.");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}

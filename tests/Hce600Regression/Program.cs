@@ -22,6 +22,7 @@ string root = Path.Combine(Path.GetTempPath(), "Hce600Regression_" + Guid.NewGui
 Directory.CreateDirectory(root);
 try
 {
+    Hce600GlobalGraphRegression.Run(root);
     TestPhotoFilter(root);
     TestPhotogrammetryWatchdogPolicy();
     TestSmartFrameFilter(root);
