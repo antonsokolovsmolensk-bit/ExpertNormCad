@@ -571,3 +571,14 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 - HCE600 regression suite дополнен проверками default-off, ручного strict opt-in, отсева повреждённого JPG и полностью нулевых координат, последовательных пар на специально переставленных именах/Easting, а также непустого match list внутри отдельного `_RUN_...`. Проверено отсутствие sequence edges между разными ImageTask при сохранении межзадачных spatial edges. Существующий тест минимального числа кадров теперь явно включает строгий режим, чтобы не трактовать default-OFF как включённую фильтрацию.
 - ZIP snapshot старого workspace и SHA-256 verification сохранены; `Directory.Move` исходной pooled-папки не применяется.
 - Windows CI и prerelease должны быть проверены на одном и том же финальном `[package]` SHA. До этого сборка/публикация не считается завершённой. Реальный полевой повтор block_0004 после установки пакета остаётся отдельной проверкой.
+
+
+## 24.12.2026 — pooled matcher читает root-level posFile_NE.txt (block_0004, 15:35)
+
+- Исправлен контракт `Hce600SpatialSequenceMatcher.WriteMatchList`: добавлен необязательный `sidecarFilePath`. Если он не задан, обычный режим ImageTask как и раньше ищет `posFile_NE.txt` в taskDirectory; pooled caller задаёт явный путь.
+- В pooled блоке sidecar остаётся в корне workspace: `<workspace>/posFile_NE.txt`. Этот же `posePriorSidecarPath` теперь передаётся и в `Hce600ColmapPosePriors.ApplyLocalPositionPriors`, и в `WriteMatchList`. Matcher использует `imageDir` только для разрешения staged image paths и формирования относительных имён пар.
+- В `<blockId>_RUN_...` актуальный `spatial_sequence_match_list.txt` создаётся в корне run workspace, используя sidecar из того же корня. Возврат sidecar в `images` не выполняется; COLMAP feature extraction по-прежнему получает только фотографии.
+- Сохранены sequence-пары ±8 в естественном порядке и только внутри одного ImageTask, плюс пространственные связи между проходами (до 18 соседей на кадр, прежние R/ΔH/общие лимиты). При успешной генерации запускается быстрый `matches_importer`; fallback на `sequential_matcher` из-за отсутствующего sidecar больше не ожидается.
+- Регрессия обновлена: `posFile_NE.txt` лежит только в корне тестового `_RUN_...`, вызов передаёт явный путь, проверяются отсутствие файла в `images`, непустой match list, capture order и границы ImageTask.
+- Для PrinCe i30VR строгая фильтрация остаётся выключенной по умолчанию: Roll около ±160° и Pitch около -75° при горизонтальной съёмке вешкой не являются основанием автоматически применять порог наклона 25°. Ручной opt-in сохраняется для иных сценариев.
+- Контрольная сборка должна пройти Windows CI на точном package SHA, затем feature prerelease (`draft=false`, `prerelease=true`, `make_latest=false`). `main` v1.10.56 и пользовательские данные не затрагиваются.
