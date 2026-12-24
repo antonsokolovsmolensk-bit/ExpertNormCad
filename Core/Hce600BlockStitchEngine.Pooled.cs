@@ -27,7 +27,7 @@ public static partial class Hce600BlockStitchEngine
             "--FeatureExtraction.use_gpu", "0",
             "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
             "--FeatureExtraction.max_image_size", "2400",
-            "--FeatureExtraction.max_num_features", Math.Min(maxFeatures, 6000).ToString(CultureInfo.InvariantCulture)
+            "--SiftExtraction.max_num_features", Math.Min(maxFeatures, 6000).ToString(CultureInfo.InvariantCulture)
         };
     }
 

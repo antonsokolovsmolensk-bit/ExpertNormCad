@@ -1914,9 +1914,9 @@ static void TestHce600MediaFeatureExtractionArguments()
             args[args.ToList().IndexOf("--FeatureExtraction.use_gpu") + 1] == "0",
         "Media feature extraction must stay CPU-only in the control profile.");
     Require(args.Contains("--FeatureExtraction.max_image_size") &&
-            args.Contains("--FeatureExtraction.max_num_features") &&
-            !args.Any(x => x.StartsWith("--SiftExtraction.max_", StringComparison.OrdinalIgnoreCase)),
-        "Media feature extraction must use COLMAP 4.1.1 FeatureExtraction max-size/count option names.");
+            args.Contains("--SiftExtraction.max_num_features") &&
+            !args.Contains("--FeatureExtraction.max_num_features"),
+        "Media feature extraction must use COLMAP 4.1.1 FeatureExtraction image-size and SIFT-specific feature-count options.");
 }
 
 
@@ -1927,13 +1927,14 @@ static void TestHce600PooledFeatureExtractionArguments()
     string Value(string option) => args[Array.IndexOf(args.ToArray(), option) + 1];
     Require(args[0] == "feature_extractor" &&
         Value("--FeatureExtraction.max_image_size") == "2400" &&
-        Value("--FeatureExtraction.max_num_features") == "2500",
-        "Pooled feature extraction must use COLMAP 4.1.1 FeatureExtraction option names.");
-    Require(!args.Any(x => x.StartsWith("--SiftExtraction.max_", StringComparison.OrdinalIgnoreCase)),
-        "Pooled feature extraction must not pass legacy SiftExtraction.max_* CLI options.");
+        Value("--SiftExtraction.max_num_features") == "2500",
+        "Pooled feature extraction must use COLMAP 4.1.1 FeatureExtraction image-size and SIFT feature-count options.");
+    Require(!args.Contains("--SiftExtraction.max_image_size") &&
+        !args.Contains("--FeatureExtraction.max_num_features"),
+        "Pooled feature extraction must not pass unrecognised/legacy max-size or SIFT-count options.");
     var capped = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
         "pooled.db", "images", 6, 12000);
-    Require(capped[Array.IndexOf(capped.ToArray(), "--FeatureExtraction.max_num_features") + 1] == "6000",
+    Require(capped[Array.IndexOf(capped.ToArray(), "--SiftExtraction.max_num_features") + 1] == "6000",
         "Pooled feature extraction must cap max_num_features at 6000.");
 }
 

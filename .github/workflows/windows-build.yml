@@ -135,7 +135,7 @@ jobs:
             "--FeatureExtraction.use_gpu", "0",
             "--FeatureExtraction.num_threads", "1",
             "--FeatureExtraction.max_image_size", "2400",
-            "--FeatureExtraction.max_num_features", "6000"
+            "--SiftExtraction.max_num_features", "6000"
           )
           $sphereProbe = Start-Process -FilePath $cli.FullName -ArgumentList $sphereArgs -WorkingDirectory $cli.DirectoryName -PassThru -Wait -NoNewWindow
           if ($sphereProbe.ExitCode -ne 0 -or -not (Test-Path $sphereDb)) {
@@ -161,12 +161,13 @@ jobs:
           if ($featureHelp -notmatch "ImageReader.single_camera_per_folder" -or
               $featureHelp -notmatch "image_list_path" -or
               $featureHelp -notmatch "FeatureExtraction.max_image_size" -or
-              $featureHelp -notmatch "FeatureExtraction.max_num_features" -or
+              $featureHelp -notmatch "SiftExtraction.max_num_features" -or
+              $featureHelp -match "FeatureExtraction.max_num_features" -or
               $featureHelp -notmatch "SiftExtraction.estimate_affine_shape" -or
               $featureHelp -notmatch "SiftExtraction.domain_size_pooling" -or
               $featureHelp -match "SiftExtraction.max_image_size" -or
-              $featureHelp -match "SiftExtraction.max_num_features") {
-            throw "COLMAP 4.1.1 feature_extractor lacks current FeatureExtraction size/count options or retains obsolete max_* names."
+              $featureHelp -match "SiftExtraction.max_image_size") {
+            throw "COLMAP 4.1.1 feature_extractor must expose FeatureExtraction.max_image_size and SiftExtraction.max_num_features, and reject obsolete SiftExtraction.max_image_size."
           }
           $mergeHelp = (& $wrapper.FullName database_merger -h 2>&1 | Out-String)
           if ($mergeHelp -notmatch "database_path1" -or
@@ -189,12 +190,12 @@ jobs:
           Write-Host "COLMAP 4.1.1 pose_prior_mapper and ground-scene prior options passed CLI capability check."
           Write-Host "COLMAP 4.1.1 custom pairs, FeatureMatching.max_num_matches, FeatureExtraction max-size/count, per-folder camera, database merger, per-pair RANSAC, and Media affine-SIFT CLI options passed."
 
-          # Keep obsolete COLMAP 3.x max-size/count and SiftMatching CLI flags out of runtime code.
+          # Keep obsolete COLMAP 3.x image-size and matcher max-count flags out of runtime code; SIFT feature count remains SiftExtraction-specific.
           $legacyCliFlags = Get-ChildItem -Path Core,Engines -Recurse -Filter "*.cs" |
-            Select-String -Pattern '--SiftExtraction\.max_image_size|--SiftExtraction\.max_num_features|--SiftMatching\.'
+            Select-String -Pattern '--SiftExtraction\.max_image_size|--SiftMatching\.max_num_matches'
           if ($legacyCliFlags) {
             $legacyCliFlags | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
-            throw "Obsolete COLMAP 3.x CLI flags were found in runtime source."
+            throw "Obsolete COLMAP CLI flags were found in runtime source."
           }
 
           # Exercise the exact staging-database -> common database -> custom-pair matcher

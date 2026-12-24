@@ -539,7 +539,7 @@ namespace ExpertNormCAD.Core
                                             var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
                                                 "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
                                                 "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                                                "--FeatureExtraction.max_image_size", "2400", "--FeatureExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture) };
+                                                "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture) };
                                             if (calibration.IsUsable)
                                             {
                                                 featureArgs.Add("--ImageReader.camera_model");
@@ -2125,7 +2125,7 @@ namespace ExpertNormCAD.Core
                 "--FeatureExtraction.use_gpu", "0",
                 "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
                 "--FeatureExtraction.max_image_size", "2400",
-                "--FeatureExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
+                "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
             };
         }
 
