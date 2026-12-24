@@ -1569,3 +1569,12 @@ Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` пос�
 - Причина подтверждена исходником теста: три CSV-заголовка создавались с C#-строкой `Elevation\\\\n` (два обратных слеша), поэтому в файл записывались буквальные символы `\\n`, а не перевод строки. Исправление sidecar root-level в производственном matcher здесь ни при чём; менять production-код matcher не требуется.
 - Исправлены все три ошибочных CSV-заголовка в `tests/Hce600Regression/Program.cs` на корректный escape `Elevation\\n`: fixture resume recovery, capture-order и pooled root-sidecar. Структура тестов и проверяемые требования не ослаблялись.
 - Изменение теста: commit `5f12c71b0fc2f6c318fc724ba7d000d117cc3eff`. Обязательное продолжение — Windows CI на итоговом package commit; prerelease не считать выпущенным до зелёного CI и проверки release assets/SHA-256.
+
+
+## 24.12.2026 — pooled planner не должен исключать кадр из-за отсутствующего Yaw
+
+- Windows CI #3153 на SHA `feb25eb9fed132bb986deaddc6c9deeb5e6df27c` прошёл сборку и дошёл до HCE600 regression, затем упал в `TestHce600PooledFrameIntake`: один ImageTask содержал корректные E/N/H, но пустой Yaw.
+- Тест уже фиксировал контракт: кадр с конечными ненулевыми E/N/H сохраняется, даже если Yaw отсутствует. Intake корректно сохранял такой кадр с `Yaw=null`, однако `Hce600PooledBlockPlanner.Valid` ошибочно требовал также Yaw и аварийно останавливал весь pooled planning. Это противоречило правилу возврата поведения «русский3» и default-OFF smart filtering.
+- Исправлен planner: обязательны конечные E/N/H; Yaw является необязательным атрибутом и не влияет на включение кадра/primary ownership. При построении межуровневых bridge links, если Yaw отсутствует или неконечен у любой стороны, сравнение направления не ограничивает пространственную пару; дистанционный критерий E/N остаётся обязательным. При наличии обоих Yaw сохраняется прежний yaw tolerance.
+- Обновлено диагностическое сообщение planner: отсутствие конечных E/N/H. Существующий regression `TestHce600PooledFrameIntake` прямо проверяет кадр с пустым Yaw и совместимость двух ImageTask.
+- Production fix commit: `89f0f9032b314bbaa62a487ebb89f0f860da4545`. Требуется новый package commit, зелёный Windows CI и только затем prerelease; прежний prerelease workflow не считать выпуском.
