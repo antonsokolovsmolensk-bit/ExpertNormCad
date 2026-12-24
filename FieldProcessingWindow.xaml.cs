@@ -50,6 +50,7 @@ namespace ExpertNormCAD
             int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
             CmbHce600DenseResolution.SelectedIndex = savedResolution;
             ChkHce600SpatialSequenceMatching.IsChecked = AppSettingsManager.Current.Hce600UseSpatialSequenceMatching;
+            ChkHce600SmartFrameFiltering.IsChecked = AppSettingsManager.Current.Hce600SmartFrameFilteringEnabled;
             ChkHce600AutoDiagnostics.IsChecked = AppSettingsManager.Current.Hce600AutoUploadDiagnostics;
             RefreshSpatialProducts();
         }
@@ -83,6 +84,13 @@ namespace ExpertNormCAD
         {
             if (ChkHce600SpatialSequenceMatching == null) return;
             AppSettingsManager.Current.Hce600UseSpatialSequenceMatching = ChkHce600SpatialSequenceMatching.IsChecked == true;
+            AppSettingsManager.Save();
+        }
+
+        private void ChkHce600SmartFrameFiltering_Changed(object sender, RoutedEventArgs e)
+        {
+            if (ChkHce600SmartFrameFiltering == null) return;
+            AppSettingsManager.Current.Hce600SmartFrameFilteringEnabled = ChkHce600SmartFrameFiltering.IsChecked == true;
             AppSettingsManager.Save();
         }
 
