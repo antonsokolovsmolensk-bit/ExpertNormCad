@@ -127,6 +127,7 @@
                             Background="#92400E" Foreground="White" BorderThickness="0"
                             DockPanel.Dock="Right" Margin="8,0,0,0" ToolTip="Остановить обработку после завершения текущего блока, сохранив безопасное состояние очереди."/>
                 </DockPanel>
+                <StackPanel x:Name="Hce600StageProgressHost" Margin="0,8,0,0"/>
                 <WrapPanel Margin="0,10,0,0" Visibility="Collapsed">
                     <Button x:Name="BtnDiscoverMtp" Content="Обнаружить HCE600 / MTP…" Click="BtnDiscoverMtp_Click"
                             Background="#0E7490" Foreground="White" Padding="14,8" BorderThickness="0" ToolTip="Найти подключённый контроллер HCE600 через Windows Portable Devices."/>

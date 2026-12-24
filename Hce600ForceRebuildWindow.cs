@@ -22,6 +22,7 @@ public sealed class Hce600ForceRebuildWindow : Window
     private readonly TextBox _root = new() { MinWidth = 520, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
     private readonly ListBox _blocks = new() { MinHeight = 180, MaxHeight = 320, SelectionMode = SelectionMode.Extended,
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
+    private readonly Hce600StageProgressPanel _stages = new();
     private readonly TextBlock _status = new() { Text = "Выберите папку с результатами фотограмметрии и проверьте проблемные блоки.",
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 8) };
     private readonly Button _inspect = new() { Content = "Проверить проблемные блоки", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
@@ -55,7 +56,7 @@ public sealed class Hce600ForceRebuildWindow : Window
     public Hce600ForceRebuildWindow()
     {
         Title = "Пересчёт проблемных блоков";
-        Width = 820; Height = 590; MinWidth = 700; MinHeight = 480;
+        Width = 900; Height = 760; MinWidth = 760; MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)); Foreground = Brushes.White;
         var root = new StackPanel { Margin = new Thickness(16) };
@@ -76,6 +77,7 @@ public sealed class Hce600ForceRebuildWindow : Window
         root.Children.Add(new TextBlock { Text = "Сначала прежние облака выбранных блоков сохраняются в резервную копию и проверяются. Затем блоки пересчитываются ускоренным способом; исходные материалы остаются нетронутыми.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, Margin = new Thickness(0, 8, 0, 4) });
         root.Children.Add(_status);
+        root.Children.Add(_stages);
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
         _inspect.Click += async (_, _) => await InspectAsync();
         _force.Click += async (_, _) => await ForceAsync();
@@ -276,7 +278,7 @@ public sealed class Hce600ForceRebuildWindow : Window
         }
     }
 
-    private void SetStatusOnUi(string message) => InvokeOnUi(() => _status.Text = message);
+    private void SetStatusOnUi(string message) => InvokeOnUi(() => { _stages.Report(message); _status.Text = message; });
 
     private async Task ForceAsync()
     {

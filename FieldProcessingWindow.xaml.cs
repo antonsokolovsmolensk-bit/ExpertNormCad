@@ -31,6 +31,7 @@ namespace ExpertNormCAD
         private bool _resumeIsPooled;
         private Hce600ForceRebuildWindow? _forceRebuildWindow;
         private Hce600PooledReplanWindow? _pooledReplanWindow;
+        private Hce600StageProgressPanel? _hce600Stages;
 
         public bool IsHce600ReconstructionRunning => _forceRebuildWindow?.IsReconstructionRunning == true;
         public bool IsHce600ReplanRunning => _pooledReplanWindow?.IsReplanning == true;
@@ -41,6 +42,8 @@ namespace ExpertNormCAD
         public FieldProcessingWindow(UnifiedProjectModel? project = null, Action? projectUpdated = null)
         {
             InitializeComponent();
+            _hce600Stages = new Hce600StageProgressPanel();
+            Hce600StageProgressHost.Children.Add(_hce600Stages);
             Closing += OnFieldProcessingWindowClosing;
             _project = project;
             _projectUpdated = projectUpdated;
@@ -1538,6 +1541,7 @@ namespace ExpertNormCAD
 
         private void UpdateHce600Progress(string message)
         {
+            _hce600Stages?.Report(message);
             if (message.StartsWith("План готов:", StringComparison.Ordinal))
             {
                 string? blockPart = message.Split(',').FirstOrDefault(s => s.Contains("блоков", StringComparison.Ordinal));
