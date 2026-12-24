@@ -60,7 +60,30 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
                 return null;
             }
 
-            status = $"Windows Job Object hard CPU cap active: {rate / 100.0:F2}% of total machine capacity; applies to the complete child-process tree.";
+            // A batch launcher can spawn COLMAP just before it is assigned to the job.
+            // Attach all descendants already visible in the process snapshot; future
+            // descendants inherit job membership from the now-assigned root process.
+            int assignedDescendants = 0;
+            int failedDescendants = 0;
+            foreach (int processId in ProcessTreeResourceLimiter.GetProcessTreeIds(process.Id))
+            {
+                if (processId == process.Id)
+                    continue;
+                try
+                {
+                    using Process child = Process.GetProcessById(processId);
+                    if (AssignProcessToJobObject(job, child.Handle))
+                        assignedDescendants++;
+                    else
+                        failedDescendants++;
+                }
+                catch
+                {
+                    failedDescendants++;
+                }
+            }
+
+            status = $"Windows Job Object hard CPU cap active: {rate / 100.0:F2}% of total machine capacity; existing descendants assigned={assignedDescendants}, assignment failures={failedDescendants}; future descendants inherit job membership.";
             return new PhotogrammetryJobCpuLimiter(job);
         }
         catch (Exception ex)
