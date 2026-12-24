@@ -9629,3 +9629,8 @@ Follow-up changes in the active feature branch:
 This limits CPU consumption without deleting frames, reducing graph channels, weakening geometric verification, or lowering reconstruction quality. It can lengthen processing time. It applies only to new processes started by a build containing this change; it does not alter a process already running in an older installed build.
 
 Status: **CODE CHANGES COMMITTED; CI PENDING**. Real-laptop verification remains pending. Do not install or restart anything while the owner's current pooled Task 15 is running. Preserve all protected folders and queues; do not modify `main`.
+
+
+### Laptop Safe race-condition correction
+
+The Job Object is assigned to the launcher immediately after process start. Because a `cmd.exe` batch wrapper may have spawned COLMAP just before that assignment, the limiter also snapshots and explicitly assigns every already-existing descendant to the same Job Object. Descendants created after the root assignment inherit membership. Any descendant assignment failures are counted in the diagnostic status; affinity/priority enforcement remains the fallback. This closes the startup race rather than assuming all descendants were created after the job assignment.
