@@ -3299,6 +3299,13 @@ static void TestHce600SpatialSequenceMatcher(string root)
             importerArgs.Contains("--FeatureMatching.use_gpu") && importerArgs.Contains("0") &&
             importerArgs.Contains("--FeatureMatching.max_num_matches") && importerArgs.Contains("8192"),
         "Selected-block recovery must use bounded custom pair import in CPU mode.");
+    var sequentialArgs = Hce600SelectedBlockRunner.BuildSequentialMatcherArguments("database.db", 4);
+    var exhaustiveArgs = Hce600SelectedBlockRunner.BuildMatcherArguments("database.db", 4);
+    Require(sequentialArgs.Contains("--FeatureMatching.max_num_matches") &&
+            sequentialArgs[sequentialArgs.ToList().IndexOf("--FeatureMatching.max_num_matches") + 1] == "8192" &&
+            exhaustiveArgs.Contains("--FeatureMatching.max_num_matches") &&
+            exhaustiveArgs[exhaustiveArgs.ToList().IndexOf("--FeatureMatching.max_num_matches") + 1] == "8192",
+        "Sequential and exhaustive CPU fallback matchers must share the 8192 match cap.");
     string[] lines = File.ReadAllLines(list);
     Require(lines.Length == result.TotalPairs, "match_list.txt line count differs from the reported pair count.");
     Require(lines.Any(x => x.Contains("frame_00.jpg", StringComparison.Ordinal) &&

@@ -9350,3 +9350,10 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Windows CI #3059 (`51484344003`) and Feature prerelease #122 (`51484343954`) passed on exact package SHA. Release `control-feature-122`: prerelease=true, draft=false, make_latest=false; ZIP size 140118424 bytes; SHA-256 `2d275c3e5c87c5c9007d8c130b43dcd4aa60dfe4902f202fc0791fb580c9f267`; sidecar present.
 - Реальный прогон на копии блока 450–500 кадров Ryzen 5 5000U ещё не подтверждён; измеренную производительность/качество геопривязки не заявлять до такого теста.
 - `main` v1.10.56, ночные результаты, `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и пользовательские данные не изменялись.
+
+
+## 24.12.2026 — общий лимит CPU matching fallback
+
+- `FeatureMatching.max_num_matches=8192` теперь применяется ко всем CPU fallback matcher routes, а не только custom importer.
+- Pooled SIFT feature count clamped to 6000 even if a direct caller supplies a higher value.
+- Follow-up package requires exact-SHA Windows CI and feature prerelease; control-feature-122 remains the preceding published package until the follow-up release is verified.

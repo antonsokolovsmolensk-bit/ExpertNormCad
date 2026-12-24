@@ -720,7 +720,7 @@ public static partial class Hce600BlockStitchEngine
                     "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
                     "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
                     "--FeatureExtraction.max_image_size", "2400",
-                    "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
+                    "--SiftExtraction.max_num_features", Math.Min(maxFeatures, 6000).ToString(CultureInfo.InvariantCulture)
                 };
                 if (calibration.IsUsable)
                 {
@@ -773,6 +773,7 @@ public static partial class Hce600BlockStitchEngine
                         "sequential_matcher", "--database_path", database,
                         "--SequentialMatching.overlap", matcherOverlap.ToString(CultureInfo.InvariantCulture),
                         "--FeatureMatching.use_gpu", "0",
+                        "--FeatureMatching.max_num_matches", "8192",
                         "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
                     }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
                 }

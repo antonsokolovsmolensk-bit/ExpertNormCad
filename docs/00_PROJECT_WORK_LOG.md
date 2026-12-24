@@ -1340,3 +1340,11 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 
 
 **Результат выпуска — 24.12.2026:** Windows CI #3059 (`51484344003`) и Feature prerelease #122 (`51484343954`) завершились success на package SHA `8f653c4524049709385af385a1ce28199c51eeff`. Release `control-feature-122` имеет `prerelease=true`, `draft=false`, `make_latest=false`; asset `ExpertNormCAD-Standard-win-x64.zip` (140118424 bytes), SHA-256 `2d275c3e5c87c5c9007d8c130b43dcd4aa60dfe4902f202fc0791fb580c9f267`, sidecar `.sha256` присутствует. URL: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-122. Реальный тест блока 450–500 кадров остаётся отдельной проверкой.
+
+
+### Дополнение 24.12.2026 — единый лимит matches для всех CPU fallback
+
+- `--FeatureMatching.max_num_matches 8192` теперь передаётся pooled sequential fallback, selected-block sequential и exhaustive fallback, а также legacy sequential fallback; custom `matches_importer` сохраняет тот же предел.
+- Pooled Feature Extraction дополнительно ограничивает caller-provided `maxFeatures` сверху значением 6000, а не только полагается на значение из UI.
+- Добавлена regression-проверка аргументов selected-block sequential/exhaustive matcher.
+- Это дополнительная правка поверх опубликованного `control-feature-122`; ей требуется отдельный exact-SHA Windows CI и следующий feature prerelease. Полевой замер 450–500 кадров на Ryzen 5 5000U по-прежнему не выполнен.

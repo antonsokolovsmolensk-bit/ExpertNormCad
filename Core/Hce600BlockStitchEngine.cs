@@ -592,6 +592,7 @@ namespace ExpertNormCAD.Core
                                                 await Run(colmap, new[] { "sequential_matcher", "--database_path", db,
                                                     "--SequentialMatching.overlap", effectiveMatcherOverlap.ToString(CultureInfo.InvariantCulture),
                                                     "--FeatureMatching.use_gpu", "0",
+                                                    "--FeatureMatching.max_num_matches", "8192",
                                                     "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) },
                                                     block, token, task.Name, blockNo, matcherStage, progress);
                         durableBlock.LastCompletedStage = Hce600ResumeStage.Matching;

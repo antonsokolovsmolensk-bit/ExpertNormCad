@@ -413,3 +413,8 @@ The modeless-window baseline and six-stage / CPU-budget changes are included in 
 - `ExpertNormCAD-Standard-win-x64.zip`: 140 118 424 bytes; GitHub SHA-256 `2d275c3e5c87c5c9007d8c130b43dcd4aa60dfe4902f202fc0791fb580c9f267`. SHA-256 sidecar присутствует (102 bytes).
 - Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-122
 - Это контрольная сборка feature-ветки. `main` v1.10.56 и пользовательские очереди/данные не изменялись. Реальный прогон 450–500 кадров на Ryzen 5 5000U ещё не подтверждён.
+
+
+### Дополнение 24.12.2026 — лимит 8192 для CPU fallback matching
+
+Для единообразия `--FeatureMatching.max_num_matches 8192` передаётся всем matching-маршрутам: custom `matches_importer`, pooled sequential fallback (только когда combined match list нельзя построить), selected-block sequential/exhaustive fallback и legacy sequential fallback. Pooled `feature_extractor` жёстко ограничен сверху 6000 SIFT features на изображение даже при прямом вызове API с большим параметром. Контрольная регрессия проверяет selected-block sequential/exhaustive argument builders.
