@@ -876,3 +876,14 @@ The current run creates a fresh timestamped Global Graph workspace and SQLite st
 - Laptop Safe policy remains CPU-only (use_gpu=0), with bounded COLMAP/OpenMVS threads, affinity/priority supervision and Job Object CPU-rate control. Affinity is a processor-set limit, not a guarantee of a fixed whole-machine utilization percentage; confirm actual utilization on the target laptop after the current run.
 
 Resume discovery also scans timestamped sibling output roots sharing the selected pooled folder base name (for example HCE600_Stitch_Pooled_GLOBAL_*). This matches the protected-output isolation behaviour: a fresh run may be placed beside the selected folder, while its completed COLMAP database is stored in the earlier sibling. The source database remains read-only.
+
+
+## 2026-12-25 — повторное использование RANSAC и состояние сборки
+
+Уточнена последовательность: все фотообработки уже выполнялись ранее; первая группа pooled-блоков многократно не смогла собраться в единую модель. Текущий Global Graph — вторая архитектурная попытка, не новая первичная партия фотографий.
+
+Результат второго межзадачного прохода: 6 229 кадров, 26 ImageTask, SIFT по всем задачам; COLMAP RANSAC 187 718 пар, 88/88 batch, 147,3 мин, ExitCode=0. Ошибка DBNull→byte[] появилась на чтении двухвидовой геометрии SQLite после RANSAC. NULL BLOB следует обрабатывать без вызова RecoverPose на отсутствующей матрице E.
+
+На commit e68f8db1ad9feff98e5a3a12d07eef000900f53d Windows build #3219 (run 51611133570) упал на CS0103 для трёх локальных переменных preflight; feature prerelease #282 (run 51611133571) остановлен зависимым gate. После восстановления построения turningEvents, featureTasks, pipelineSourceMap создан commit dc189fa939003c07e2de7fc82760b7ad23ee1b19. Новая проверка exact HEAD ещё не подтверждена. Не публиковать ZIP до зелёного Windows CI и проверки asset/SHA-256.
+
+Resume scope: повторно использовать только совпадающие frame inventory/FileHash, virtual images, keypoints и все сохранённые two_view_geometries для persisted CandidateEdges. Старые SQLite открываются read-only; создаётся новый timestamped run. Это повторное использование Global Graph SIFT/RANSAC, не обещание автоматического resume pooled mapper/OpenMVS.
