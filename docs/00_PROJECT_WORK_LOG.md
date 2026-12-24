@@ -1641,3 +1641,70 @@ Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` пос�
 - **ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ:** нет; новые классы не подключены к текущему pooled run и не проверялись на полевой копии.
 - **ПРИНЯТО ВЛАДЕЛЬЦЕМ:** архитектура и правила утверждены.
 - **НЕ ИЗМЕНЯЛОСЬ:** \`main\`, \`HCE600_Stitch_Current\`, \`HCE600_Stitch_Pooled\`, \`queue-state.json\`, существующий pooled manifest, ночные результаты, фото, DXF, sidecar и пользовательские данные.
+
+
+## 24.12.2026 — завершение первой стадии Global Graph и публикация control-feature-221
+
+### Уточнение диагностики block_0004
+
+Полное чтение \`003_pooled_pose_prior_mapper.log\` и \`002_pooled_image_registrator.log\` upload \`uploads/20261224_181231_d578d7e7\` показало:
+- mapper repeatedly оставался на \`num_reg_frames=2\`, новые изображения не регистрировались (\`Could not register, trying another image\`);
+- \`Keeping successful reconstruction\` не означало успешное расширение модели;
+- \`Not enough valid pose priors for alignment\`, финальный alignment завершился отказом;
+- image_registrator сообщал \`Image sees 0 / ... points\` для перечисленных изображений.
+
+Таким образом, эта диагностическая сессия block_0004 не создала пригодную расширенную sparse-модель, хотя отдельные процессы завершились с ExitCode=0. Важность graph gate подтверждена реальными логами.
+
+### История CI и исправление теста
+
+- Первый package commit \`1af96c8c35e2d344b8664225d477dbb67489505d\` и follow-up \`75cda771366a941eacf18dd550e18b18731f2ec8\` собрали приложение, но HCE600 regression выявил некорректную область одного assertion: \`All(...IsProtected...)\` проверял также обычные SEQUENTIAL/SPATIAL кандидаты.
+- Анализ исходника подтвердил, что \`Hce600GlobalGraphCandidateBuilder\` корректно задаёт \`IsProtected=true\` только для TURNING edges и сохраняет ProtectionGroupId.
+- Исправлен тест: сначала выбираются только \`Channel == TURNING\`, затем проверяется protected flag и event ID; отдельное утверждение гарантирует, что SEQUENTIAL edges не получают protected flag.
+- Исправление: commit \`cf181484747413e3c600c20285031646c36732ae\`.
+
+### Итоговая проверка
+
+<badge color="success">CI #3158 — SUCCESS</badge>
+
+Windows CI run \`51552345922\` завершился success:
+- OpenMVS CPU-only smoke test — success;
+- COLMAP 4.1.1 CPU-only smoke test — success;
+- Restore/build ExpertNormCAD — success;
+- raster guide preservation regression — success;
+- HCE600 filter/georeference regression, включая новые Global Graph tests — success;
+- traffic identity/SQLite regression — success;
+- Publish ExpertNormCAD — success;
+- Assemble ExpertNormCAD-only package — success;
+- Upload full control build — success.
+
+Feature prerelease run \`51552345782\` завершился success и создал:
+- Release tag \`control-feature-221\`;
+- \`draft=false\`;
+- \`prerelease=true\`;
+- \`make_latest=false\`;
+- target commit \`cf181484747413e3c600c20285031646c36732ae\`;
+- asset \`ExpertNormCAD-Standard-win-x64.zip\`, 140,189,688 bytes;
+- ZIP SHA-256 по GitHub asset metadata: \`24a3a0fe24824e29f71a69cfff933e020b0da97dd5d178381b1bc610fbfc4041\`;
+- sidecar \`ExpertNormCAD-Standard-win-x64.zip.sha256\`.
+
+Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-221
+
+ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-221/ExpertNormCAD-Standard-win-x64.zip
+
+SHA sidecar: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-221/ExpertNormCAD-Standard-win-x64.zip.sha256
+
+### Что фактически реализовано и что ещё впереди
+
+В этой контрольной сборке присутствуют SQLite WAL store schema v1, CandidateBuilder, graph partitioner, gate metrics и regression tests. **Новый глобальный граф пока не подключён к активному pooled runner и не блокирует его mapper.** Это первая изолированная стадия архитектуры, а не готовая замена всего pooled pipeline.
+
+Следующий этап:
+1. Встроить создание global graph manifest в новый изолированный run lifecycle.
+2. Реализовать фактический bounded visual retrieval backend и межпроходные candidate pair batches.
+3. Извлекать VerifiedEdges из COLMAP database и считать реальные углы триангуляции, а не подменять их baseline.
+4. Выполнять global и per-block gate check до mapper.
+5. Интегрировать Primary/Context в новый block planner и только после этого подключать global pose reconciliation.
+6. Провести контроль на отдельной копии «Багратиона»; не мигрировать существующую очередь.
+
+### Защита данных
+
+Во время этой работы не открывались на запись и не менялись \`HCE600_Stitch_Current\`, \`HCE600_Stitch_Pooled\`, \`queue-state.json\`, существующие pooled manifests, исходные фото, DXF, sidecar и результаты ночного прогона. \`main\` не изменялся.
