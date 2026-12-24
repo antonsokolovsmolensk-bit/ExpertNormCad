@@ -830,3 +830,8 @@ The resource policy changes concurrency only. It does not remove source frames, 
 The current user's Task 15 is running on an older installed build and must not be interrupted. These changes apply only to a later build and a newly started isolated processing run. Current results, queues and protected directories remain untouched.
 
 Status: follow-up code committed; exact-HEAD CI and prerelease publication pending; real laptop verification pending.
+
+
+### Job Object assignment race handling
+
+COLMAP may be started through a `cmd.exe` batch wrapper. Immediately after assigning the launcher to the CPU-limited Job Object, the runtime now enumerates and explicitly assigns descendants that already exist; descendants spawned later inherit membership. The status log includes assigned/failed descendant counts. A partial assignment must not be reported as a fully covered tree; affinity/priority enforcement remains active as fallback.
