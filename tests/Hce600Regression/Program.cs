@@ -2527,6 +2527,30 @@ static void TestSmartFrameFilter(string root)
     var defaultResult = Hce600SmartFrameFilter.Filter(task, images, defaultCsv, defaultOptions);
     Require(defaultResult.SelectedImages.Count == images.Length && defaultResult.ExcludedImages.Count == 0,
         "Default-off filtering must preserve every valid ImageTask frame.");
+
+    string intakeTask = Path.Combine(root, "smart-filter-default-validation");
+    Directory.CreateDirectory(intakeTask);
+    string validJpg = Path.Combine(intakeTask, "valid.jpg");
+    File.Copy(images[0], validJpg);
+    string corruptJpg = Path.Combine(intakeTask, "corrupt.jpg");
+    File.WriteAllBytes(corruptJpg, new byte[] { 1, 2, 3, 4, 5 });
+    string zeroJpg = Path.Combine(intakeTask, "zero.jpg");
+    File.Copy(images[0], zeroJpg);
+    File.WriteAllLines(Path.Combine(intakeTask, "posFile_NE.txt"), new[]
+    {
+        "ImgName,Northing,Easting,Elevation,Yaw",
+        "valid.jpg,200,100,10,0",
+        "corrupt.jpg,201,101,11,0",
+        "zero.jpg,0,0,0,0"
+    });
+    var defaultValidation = Hce600SmartFrameFilter.Filter(intakeTask,
+        new[] { validJpg, corruptJpg, zeroJpg },
+        Path.Combine(root, "smart-filter-default-validation.csv"), defaultOptions);
+    Require(defaultValidation.SelectedImages.Count == 1 &&
+            defaultValidation.SelectedImages[0] == validJpg &&
+            defaultValidation.ExcludedByReason.GetValueOrDefault("invalid_jpg") == 1 &&
+            defaultValidation.ExcludedByReason.GetValueOrDefault("invalid_coordinates") == 1,
+        "Default-off mode must exclude only undecodable JPGs and zero/NaN E/N/H, not apply strict quality/pose thresholds.");
     string csv = Path.Combine(root, "smart-filter.csv");
     var result = Hce600SmartFrameFilter.Filter(task, images, csv,
         new Hce600SmartFrameFilter.Options(Enabled: true));
