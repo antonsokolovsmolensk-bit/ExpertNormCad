@@ -1818,3 +1818,18 @@ Laptop Safe изменён с двух до шести worker threads, affinity 
 ## 2026-12-24 — исправлен корень веера VISUAL_RETRIEVAL
 
 Измерение CSV: 48,375 визуальных пар, 6,229 уникальных кадров; восемь кадров имели 5,140–5,751 входящих/общих связей, медиана степени — 8. В старом KeepNearest равные pHash Hamming distances не заменяли текущий худший элемент, поэтому исходный порядок кадров давал первым кадрам систематическое преимущество. Исправлено стабильным pair-specific tie-break от пары FrameId. Дальние кандидаты не удаляются; радиусного cutoff нет. Добавлен regression fixture из 128 идентичных изображений, проверяющий отсутствие чрезмерного hub-degree при равных хешах. Требуется exact-HEAD Windows CI.
+
+
+## 2026-12-25 — исправление NULL BLOB, resume COLMAP и pHash top-k
+
+Проверена диагностика от 25.12.2026 00:50:57. Она указывает на общий COLMAP файл ..._GLOBAL_GRAPH_RUNS/<run>/_IMAGE_TASK_GRAPH/database.db в каталоге Багратиона_2412_ExpertNormCAD_Results; база содержит результаты большого межзадачного прохода. Повторный запуск SIFT/RANSAC недопустим, если база соответствует исходному набору кадров и полному набору candidate pairs.
+
+В код внесены изменения:
+- Hce600GlobalGraphPreflight.ReadVerifiedGeometry: все BLOB-поля data, E, F, H читаются через NULL-safe reader helper. Для NULL E triangulation angle не вычисляется.
+- Hce600GlobalGraphRegression: добавлен fixture с SQLite-строкой two_view_geometries, в которой config=1 и все четыре BLOB имеют SQL NULL.
+- Hce600GlobalVisualRetrieval: исправлен компаратор PriorityQueue. Предыдущий default min-heap ошибочно принимал лучший элемент за худший; обратный порядок обеспечивает вытеснение действительно худшего элемента и устраняет концентрацию top-k.
+- Hce600GlobalGraphPreflight: добавлен поиск ранее сохранённой Global Graph базы и общей COLMAP базы. Сопоставляются все FrameId/FileHash, keypoints для каждого ожидаемого изображения и наличие geometry row для каждой сохранённой пары. Источник открывается read-only; кандидаты копируются в новую SQLite текущего запуска. При успешной проверке COLMAP SIFT и RANSAC пропускаются.
+- Resume намеренно не использует свежесгенерированный набор кандидатов: он загружает исходный список CandidateEdges из соответствующей старой hce600_global_graph.sqlite, чтобы не требовать геометрии для новых пар и не подменять исторический RANSAC результат.
+- Радиусный cutoff для VISUAL_RETRIEVAL не вводится; дальние кандидаты сохраняются. Валидность координат остаётся обязательной для пространственных кандидатов, но не должна служить запретом на визуальную удалённую связь.
+
+CI на предыдущем HEAD 795a475 выявил регрессию в тесте Hce600GlobalGraphRegression.TestVisualRetrieval: причина — неверная семантика min-heap. Новые изменения должны пройти exact-HEAD Windows CI до выпуска ZIP. До зелёного CI контрольный prerelease не публиковать.
