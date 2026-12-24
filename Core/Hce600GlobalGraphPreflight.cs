@@ -88,6 +88,23 @@ public static class Hce600GlobalGraphPreflight
                 frame.E, frame.N, frame.H, frame.Yaw, track?.AzimuthDeg);
         }).ToArray();
 
+        // Build the deterministic COLMAP task namespace before either fresh processing
+        // or resume validation. The same mapping is required to resolve stored geometry.
+        var turningEvents = Hce600GlobalGraphCandidateBuilder.DetectInPlaceTurningEvents(
+            graphFrames, maxDisplacementMeters: 1.5,
+            minimumAccumulatedYawDegrees: 300.0, maxEventFrames: 48);
+        var taskMap = taskInputs.ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+        var featureTasks = validFrames.GroupBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                TaskInput task = taskMap[g.Key];
+                string[] images = g.OrderBy(x => task.Images.IndexOfPath(x.FullPath))
+                    .Select(x => x.FullPath).ToArray();
+                return new Hce600InterTaskGraphPipeline.TaskInput(
+                    task.Name, task.Directory, images, task.BaseId, task.CoordinateShiftId);
+            }).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        var pipelineSourceMap = frameSourceMap;
+
         progress?.Report($"Global Graph: визуальный поиск для {graphFrames.Length:N0} пригодных кадров.");
         var frameIdByVirtual = BuildVirtualImageMap(featureTasks, frameSourceMap);
         var reusable = TryLoadReusableRun(outputRoot, allFrameRecords, frameIdByVirtual, progress);
