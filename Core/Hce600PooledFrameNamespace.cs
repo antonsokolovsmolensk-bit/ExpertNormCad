@@ -39,12 +39,14 @@ public sealed class Hce600PooledFrameNamespace
 
     private readonly Dictionary<string, Binding> _byColmapName;
     private readonly Dictionary<string, Binding> _byFrameKey;
+    private readonly Binding[] _orderedBindings;
 
     private Hce600PooledFrameNamespace(IEnumerable<Binding> bindings)
     {
         _byColmapName = new Dictionary<string, Binding>(StringComparer.OrdinalIgnoreCase);
         _byFrameKey = new Dictionary<string, Binding>(StringComparer.OrdinalIgnoreCase);
-        foreach (Binding binding in bindings)
+        _orderedBindings = bindings.ToArray();
+        foreach (Binding binding in _orderedBindings)
         {
             if (!_byColmapName.TryAdd(Normalize(binding.ColmapImageName), binding))
                 throw new InvalidDataException("COLMAP image-name collision: " + binding.ColmapImageName);
@@ -53,7 +55,7 @@ public sealed class Hce600PooledFrameNamespace
         }
     }
 
-    public IReadOnlyCollection<Binding> Bindings => _byFrameKey.Values;
+    public IReadOnlyList<Binding> Bindings => _orderedBindings;
 
     public static Hce600PooledFrameNamespace Create(IEnumerable<Hce600PooledBlockPlanner.Frame> frames)
     {
@@ -89,8 +91,7 @@ public sealed class Hce600PooledFrameNamespace
     public IReadOnlyList<string> GetStagedImagePaths(string stagingImageRoot)
     {
         string root = Path.GetFullPath(stagingImageRoot);
-        return _byFrameKey.Values.OrderBy(x => x.ColmapImageName, StringComparer.Ordinal)
-            .Select(binding => Path.GetFullPath(Path.Combine(root,
+        return _orderedBindings.Select(binding => Path.GetFullPath(Path.Combine(root,
                 binding.ColmapImageName.Replace('/', Path.DirectorySeparatorChar))))
             .ToArray();
     }
