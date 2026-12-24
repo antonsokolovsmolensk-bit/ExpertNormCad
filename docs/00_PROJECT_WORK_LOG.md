@@ -1772,3 +1772,30 @@ No command in this stage targets the existing HCE600_Stitch_Current, legacy HCE6
 Ограничение: два logical CPU и BelowNormal priority — это консервативный лимит вычислительных потоков, но не гарантированный процентный CPU hard-cap. Фактическую системную загрузку и температуру надо проверить на контрольном запуске; при необходимости отдельным этапом добавить Windows Job Object CPU-rate hard cap после подтверждения совместимости с процессным деревом COLMAP.
 
 Статус этой записи: **СДЕЛАНО В КОДЕ** после commit и CI; **СОБРАНО** только после успешного Windows CI; **ПРОВЕРЕНО НА РЕАЛЬНОМ НОУТБУКЕ** — не подтверждено до следующего изолированного запуска. Текущие `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, очереди, исходные фото, sidecar и результаты не изменять. `main` не менять.
+
+
+## 2026-12-24 — Laptop Safe follow-up: whole process-tree limits
+
+**Owner requirement:** normalize CPU use so ExpertNormCAD photogrammetry does not monopolize the Ryzen 5 5000U laptop; do not interrupt the current Task 15 run.
+
+**What was checked**
+- Active branch: `feature/3d-cloud-pooled-recovery-20261223`.
+- Base Laptop Safe commit `7b3e48c4ce77529df3c3821e610381f0ceb21354`: both Windows control CI `51568616994` and feature prerelease CI `51568616919` completed successfully. The control build executed build, CPU-only OpenMVS/COLMAP smoke tests, ExpertNormCAD build, HCE600 regressions, traffic SQLite regressions and package upload; the feature workflow published its control prerelease.
+- Code review found a gap: `PhotogrammetryProcessDiagnostics` measured the whole process tree, while `ComputerPerformanceMonitor.ApplyChildLimits` previously set affinity/priority only on the registered root PID. A COLMAP descendant of a `cmd.exe` wrapper could therefore retain its previous affinity after adaptive high-load changes.
+
+**Changes committed after that CI**
+- Added `Engines/ProcessTreeResourceLimiter.cs`: reapplies affinity and priority to all current descendants on the existing monitor cycle.
+- Added `Engines/PhotogrammetryJobCpuLimiter.cs`: creates a Windows Job Object, enables CPU-rate hard-cap control and assigns the launcher process. Child processes inherit the Job Object. The cap is calculated from the two-logical-CPU policy (16.66% total machine capacity on a 12-logical-processor CPU).
+- Updated `Engines/Hce600LaptopComputePolicy.cs` with tested CPU-rate conversion.
+- Updated `Engines/PhotogrammetryProcessDiagnostics.cs` to assign the Job Object immediately after process start, log whether hard-cap is active or fallback is used, and release the Job Object handle after the process ends.
+- Updated `Engines/ComputerPerformanceMonitor.cs` to apply adaptive limits to the complete live process tree.
+- Added regression assertions for 12-, 8- and 1-logical-processor CPU-rate budgets.
+- No frames, graph edges, geometry checks, mapper settings, or surface-quality rules are reduced.
+
+**Status**
+- **CODE:** follow-up changes committed in this branch.
+- **CI:** pending for the follow-up commits; the earlier base Laptop Safe CI is green but does not validate these additional changes.
+- **REAL LAPTOP:** not tested. The currently running Task 15 uses the already-installed build and is intentionally left untouched.
+- **RELEASE:** do not call the follow-up package ready until the new exact HEAD passes Windows CI and the feature prerelease asset/SHA are verified.
+
+**Next step:** run/inspect CI for the new package commit. After the owner finishes the current pooled run, use a separate isolated test run to confirm Job Object activation, whole-tree affinity changes under high load, total CPU and RAM behavior. Never use the protected live output or queue for this test.
