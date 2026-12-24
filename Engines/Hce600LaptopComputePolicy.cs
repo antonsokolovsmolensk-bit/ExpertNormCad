@@ -8,8 +8,8 @@ namespace ExpertNormCAD.Engines;
 /// </summary>
 public static class Hce600LaptopComputePolicy
 {
-    public const int MaxColmapWorkerThreads = 2;
-    public const int MaxOpenMvsWorkerThreads = 2;
+    public const int MaxColmapWorkerThreads = 6;
+    public const int MaxOpenMvsWorkerThreads = 6;
 
     public static int ClampColmapThreads(int requested)
         => Math.Clamp(requested, 1, MaxColmapWorkerThreads);
@@ -17,7 +17,7 @@ public static class Hce600LaptopComputePolicy
     public static int GetAllowedLogicalProcessors(int logicalProcessors, bool highLoad)
     {
         int logical = Math.Max(1, logicalProcessors);
-        int target = highLoad ? 1 : MaxColmapWorkerThreads;
+        int target = highLoad ? 3 : MaxColmapWorkerThreads;
         return Math.Min(logical, target);
     }
 
@@ -29,13 +29,12 @@ public static class Hce600LaptopComputePolicy
 
     /// <summary>
     /// Windows Job Object CPU rate uses 1/100th of one percent of total machine capacity.
-    /// The hard cap is equivalent to the normal two-logical-CPU budget.
+    /// The hard cap is 55% of total machine CPU capacity; process affinity independently limits the tree to six logical CPUs (three under high load).
     /// Adaptive high-load mode further narrows affinity to one CPU for the whole process tree.
     /// </summary>
     public static int GetJobCpuRateLimit(int logicalProcessors)
     {
         int logical = Math.Max(1, logicalProcessors);
-        int allowed = Math.Min(logical, MaxColmapWorkerThreads);
-        return Math.Clamp((int)((long)allowed * 10000 / logical), 1, 10000);
+        return 5500;
     }
 }
