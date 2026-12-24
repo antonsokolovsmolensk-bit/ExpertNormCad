@@ -17,7 +17,7 @@ public static class Hce600GlobalVisualRetrieval
 {
     public sealed record ImageInput(string FrameId, string ImagePath, double? Elevation);
     private readonly record struct HashPair(ulong Gray, ulong Edge);
-    private static readonly IComparer<(int Distance, ulong TieBreak)> RetrievalPriorityComparer = Comparer<(int Distance, ulong TieBreak)>.Default;
+    private static readonly IComparer<(int Distance, ulong TieBreak)> RetrievalPriorityComparer = Comparer<(int Distance, ulong TieBreak)>.Create((left, right) => right.CompareTo(left));
 
     public static IReadOnlyList<Hce600GlobalGraphCandidateBuilder.VisualCandidate> BuildCandidates(
         IEnumerable<ImageInput> source, int neighborsPerImage = 8)
