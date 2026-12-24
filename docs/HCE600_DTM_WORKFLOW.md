@@ -790,3 +790,5 @@ Context frames participate in sparse registration. Dense point ownership is then
 - Starting from a folder named HCE600_Stitch_Current or HCE600_Stitch_Pooled creates a timestamped sibling output root. The protected original folder is not used as a write target.
 - Resume is allowed only if the saved graph pointer says gatePassed=true and its database exists. Legacy pooled queues without a Global Graph pointer are not silently upgraded; use explicit replan into a new output directory.
 - The preflight is CPU-only. On 6,229 frames it includes feature extraction and pair verification, so it is expected to take materially longer than metadata-only planning but less than the subsequent full mapper/dense pipeline. Measure real elapsed time and peak memory on the isolated Bagration copy.
+
+Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windows build and regression workflow 51555893943. The final package commit must still pass its own workflow and publish the control prerelease before field testing.

@@ -1746,4 +1746,4 @@ Isolated/non-main frames are written individually with a reason and a decision t
 
 ### Protected data
 
-No command in this stage targets the existing HCE600_Stitch_Current, legacy HCE600_Stitch_Pooled, queue-state.json, source photos, DXF, sidecar or overnight run. All Global Graph work is written to a new run workspace. main remains unchanged. Do not mark Stage 2 as released until Windows CI succeeds and the ZIP asset/hash are verified.
+No command in this stage targets the existing HCE600_Stitch_Current, legacy HCE600_Stitch_Pooled, queue-state.json, source photos, DXF, sidecar or overnight run. All Global Graph work is written to a new run workspace. main remains unchanged. Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windows build and regression workflow 51555893943; feature prerelease was skipped because this was not yet a [package] commit. A follow-up [package] commit is required to trigger the final control ZIP workflow. Do not mark Stage 2 as released until that package workflow succeeds and the ZIP asset/hash are verified.

@@ -82,13 +82,21 @@ public static partial class Hce600BlockStitchEngine
 
         string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (!resumeOnly && !explicitReplan &&
-            (Path.GetFileName(output).Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
-             Path.GetFileName(output).Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase)))
+        DirectoryInfo? protectedAncestor = null;
+        for (DirectoryInfo? current = new DirectoryInfo(output); current is not null; current = current.Parent)
         {
-            string parent = Directory.GetParent(output)?.FullName
+            if (current.Name.Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
+                current.Name.Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
+            {
+                protectedAncestor = current;
+                break;
+            }
+        }
+        if (!resumeOnly && !explicitReplan && protectedAncestor is not null)
+        {
+            string parent = protectedAncestor.Parent?.FullName
                 ?? throw new InvalidOperationException("Protected HCE600 output has no safe parent directory.");
-            string isolatedName = Path.GetFileName(output) + "_GLOBAL_" +
+            string isolatedName = protectedAncestor.Name + "_GLOBAL_" +
                 DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
             outputRoot = Path.Combine(parent, isolatedName);
             output = Path.GetFullPath(outputRoot);
@@ -358,6 +366,18 @@ public static partial class Hce600BlockStitchEngine
                 Hce600PooledManifestStore.SaveNew(outputRoot, selectedPlan, intake.Frames);
             }
             manifest = Hce600PooledManifestStore.Load(outputRoot);
+            if (globalGraph is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(globalGraphPointer)!);
+                File.WriteAllText(globalGraphPointer, System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    runId = globalGraph.RunId,
+                    databasePath = Path.GetRelativePath(outputRoot, globalGraph.DatabasePath),
+                    reportPath = Path.GetRelativePath(outputRoot, globalGraph.ReportPath),
+                    gatePassed = globalGraph.Gate.Passed,
+                    createdUtc = DateTime.UtcNow
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            }
         }
 
         if (selectedKeys is not null)

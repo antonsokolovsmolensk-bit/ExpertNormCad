@@ -38,8 +38,8 @@ public static class Hce600GlobalVisualRetrieval
                 hashes.Add(ComputeHash(image.ImagePath));
                 valid.Add(image);
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
-                ex is NotSupportedException || ex is InvalidOperationException)
+            catch (Exception ex) when (ex is not OutOfMemoryException &&
+                ex is not OperationCanceledException)
             {
                 // A failed decode is reported by the technical intake; retrieval is best-effort.
             }

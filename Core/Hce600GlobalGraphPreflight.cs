@@ -583,6 +583,12 @@ public static class Hce600GlobalGraphPreflight
         }
         File.WriteAllText(isolatedPath, isolatedCsv.ToString(), new UTF8Encoding(false));
 
+        var channelCounts = candidates.GroupBy(x => x.Channel, StringComparer.Ordinal)
+            .OrderBy(x => x.Key, StringComparer.Ordinal)
+            .Select(x => x.Key + "=" + x.Count().ToString(CultureInfo.InvariantCulture)).ToArray();
+        var frameStatusCounts = frames.GroupBy(x => x.FrameStatus, StringComparer.Ordinal)
+            .OrderBy(x => x.Key, StringComparer.Ordinal)
+            .Select(x => x.Key + "=" + x.Count().ToString(CultureInfo.InvariantCulture)).ToArray();
         var report = new StringBuilder();
         report.AppendLine("HCE600 GLOBAL GRAPH PREFLIGHT");
         report.AppendLine("Run: " + runId);
@@ -590,7 +596,10 @@ public static class Hce600GlobalGraphPreflight
         report.AppendLine("Valid graph frames: " + gate.FrameCount.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Excluded/review frames: " + (frames.Count - gate.FrameCount).ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Candidate channel records: " + candidates.Count.ToString("N0", CultureInfo.InvariantCulture));
-        report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Candidate records by channel: " + string.Join("; ", channelCounts));
+        report.AppendLine("Source frame statuses: " + string.Join("; ", frameStatusCounts));
+        report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture) +
+            " (denominator for config=2 / all candidates; channel duplicates are not counted twice)");
         report.AppendLine("Verified pairs (inliers > 0): " + gate.VerifiedPairCount.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 pairs: " + gate.Config2PairCount.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 / all candidate pairs: " + gate.Config2ShareOfAllCandidates.ToString("P2", CultureInfo.InvariantCulture));

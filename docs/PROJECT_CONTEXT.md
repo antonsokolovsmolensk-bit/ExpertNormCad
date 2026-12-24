@@ -9597,4 +9597,4 @@ The preflight writes:
 - HCE600_GLOBAL_GRAPH_EDGES.csv — candidate channels with COLMAP inliers/config/baseline/triangulation angle;
 - HCE600_GLOBAL_GRAPH_ISOLATED_FRAMES.csv — reason and explicit separate-block/skip decision.
 
-The integrated Stage 2 must pass its Windows CI before its control ZIP is treated as downloadable/validated. The first field validation remains a separate run on a copy of Bagration; CI success does not prove field accuracy.
+Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windows build and regression workflow 51555893943. Its feature-prerelease workflow was intentionally skipped because the commit was not a package commit. The final package commit must run its own CI and publish the updater-visible control prerelease before the ZIP is treated as downloadable/validated. The first field validation remains a separate run on a copy of Bagration; CI success does not prove field accuracy.
