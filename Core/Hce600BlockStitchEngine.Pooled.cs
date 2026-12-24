@@ -114,6 +114,7 @@ public static partial class Hce600BlockStitchEngine
             StringComparer.OrdinalIgnoreCase);
         var taskInputs = new List<Hce600PooledFrameIntake.TaskInput>();
         var frameFilterReports = new List<object>();
+        bool deferFilterToSavedBlock = resumeOnly && selectedBlockKeys is not null;
         var filterSettings = ExpertNormCAD.Core.AppSettingsManager.Current;
         var filterOptions = new Hce600SmartFrameFilter.Options(
             filterSettings.Hce600SmartFrameFilteringEnabled,
@@ -143,8 +144,10 @@ public static partial class Hce600BlockStitchEngine
                 message => progress?.Report("Pooled smart frame filter " + task.Name + ": " + message));
             if (filter.SelectedImages.Count < 3)
                 throw new InvalidDataException("ImageTask " + task.Name + " содержит менее трёх кадров после предварительной фильтрации.");
+            // A saved-block resume must first reconstruct its immutable original frame map.
+            // Its selected incomplete blocks are filtered below, immediately before COLMAP.
             taskInputs.Add(new Hce600PooledFrameIntake.TaskInput(task.Name, task.Directory,
-                filter.SelectedImages, task.BaseId, task.CoordinateShiftId));
+                deferFilterToSavedBlock ? task.Images : filter.SelectedImages, task.BaseId, task.CoordinateShiftId));
             frameFilterReports.Add(new
             {
                 taskName = task.Name,
@@ -158,9 +161,10 @@ public static partial class Hce600BlockStitchEngine
                 excludedFiles = filter.Exclusions,
                 csvReport = filter.ReportCsvPath,
                 jsonReport = filter.ReportJsonPath,
-                textReport = filter.ReportTextPath
+                textReport = filter.ReportTextPath,
+                filterDeferredToSelectedSavedBlock = deferFilterToSavedBlock
             });
-            report.Add($"ImageTask {task.Name}: input={filter.InputCount}; accepted={filter.SelectedImages.Count}; excluded={filter.ExcludedCount}; reasons={string.Join(", ", filter.ExcludedByReason.Select(x => x.Key + "=" + x.Value))}; BaseId={task.BaseId}; CoordinateShiftId={task.CoordinateShiftId}.");
+            report.Add($"ImageTask {task.Name}: input={filter.InputCount}; intakeAccepted={(deferFilterToSavedBlock ? task.Images.Count : filter.SelectedImages.Count)}; prefilterAccepted={filter.SelectedImages.Count}; excluded={filter.ExcludedCount}; deferredToBlock={deferFilterToSavedBlock}; reasons={string.Join(", ", filter.ExcludedByReason.Select(x => x.Key + "=" + x.Value))}; BaseId={task.BaseId}; CoordinateShiftId={task.CoordinateShiftId}.");
             foreach (var excluded in filter.Exclusions)
                 report.Add($"  EXCLUDED [{excluded.Reason}] {excluded.ImagePath}: {excluded.Details}");
         }
@@ -502,6 +506,69 @@ public static partial class Hce600BlockStitchEngine
                 }
                 continue;
             }
+            bool selectedSavedResume = deferFilterToSavedBlock && selectedKeys!.Contains(blockPlan.Key);
+            if (selectedSavedResume)
+            {
+                bool hasDenseArtifact = File.Exists(existingDenseArtifact) && new FileInfo(existingDenseArtifact).Length >= 128;
+                bool hasSparseModel = Directory.Exists(sparse) && Directory.GetDirectories(sparse).Any(d =>
+                    File.Exists(Path.Combine(d, "images.bin")) &&
+                    File.Exists(Path.Combine(d, "cameras.bin")) &&
+                    File.Exists(Path.Combine(d, "points3D.bin")));
+                bool hasOpenMvsScene = File.Exists(Path.Combine(openMvsOutput, "scene.mvs"));
+                // Only a genuinely incomplete COLMAP workspace (no sparse model and no OpenMVS output)
+                // is eligible for a filtered restart. Preserve it in a timestamped backup first.
+                if (Directory.Exists(workspace) && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
+                {
+                    string backupRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCK_BACKUPS", blockId);
+                    Directory.CreateDirectory(backupRoot);
+                    if ((File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0 ||
+                        (File.GetAttributes(backupRoot) & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("Saved pooled resume refuses a reparse-point workspace or backup directory.");
+                    string archived = Path.Combine(backupRoot,
+                        DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) +
+                        "_INCOMPLETE_COLMAP_" + Guid.NewGuid().ToString("N")[..8]);
+                    Directory.Move(workspace, archived);
+                    report.Add($"  Incomplete COLMAP workspace archived before filtered restart: {archived}");
+                }
+
+                if (!Directory.Exists(workspace))
+                {
+                    string filterReportRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "FRAME_FILTER_REPORTS", blockId);
+                    Directory.CreateDirectory(filterReportRoot);
+                    File.WriteAllLines(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ORIGINAL.txt"),
+                        sourceImages, new UTF8Encoding(false));
+                    var filteredKeys = new List<string>();
+                    foreach (var taskGroup in blockFrames.GroupBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase))
+                    {
+                        string[] taskImages = taskGroup.Select(x => x.FullPath).ToArray();
+                        var blockFilter = Hce600SmartFrameFilter.Filter(taskDirectories[taskGroup.Key], taskImages,
+                            Path.Combine(filterReportRoot, SafeName(taskGroup.Key) + "_HCE600_FRAME_FILTER.csv"),
+                            filterOptions, token, message => progress?.Report($"Saved pooled block {blockPlan.Key}: {message}"),
+                            minimumAcceptedCount: Math.Min(80, taskImages.Length));
+                        var accepted = new HashSet<string>(blockFilter.SelectedImages.Select(Path.GetFullPath),
+                            StringComparer.OrdinalIgnoreCase);
+                        foreach (var frame in taskGroup)
+                            if (accepted.Contains(Path.GetFullPath(frame.FullPath)))
+                                filteredKeys.Add(Hce600PooledBlockPlanner.FrameKey(frame));
+                        report.Add($"  Saved-block filter {taskGroup.Key}: input={blockFilter.InputCount}; accepted={blockFilter.SelectedImages.Count}; excluded={blockFilter.ExcludedCount}; reasons={string.Join(", ", blockFilter.ExcludedByReason.Select(x => x.Key + "=" + x.Value))}; reports={blockFilter.ReportCsvPath}");
+                    }
+                    if (filteredKeys.Count < Math.Min(80, keys.Length))
+                        throw new InvalidDataException($"Saved pooled block {blockPlan.Key}: filtering left {filteredKeys.Count} frames, below the protected minimum {Math.Min(80, keys.Length)}.");
+                    keys = filteredKeys.ToArray();
+                    blockFrames = keys.Select(key => frameMap[key])
+                        .OrderBy(x => x.E).ThenBy(x => x.N).ThenBy(x => x.H)
+                        .ThenBy(x => x.Yaw).ThenBy(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    blockControls = keys.Where(intake.LocalControls.Controls.ContainsKey)
+                        .ToDictionary(key => key, key => intake.LocalControls.Controls[key], StringComparer.OrdinalIgnoreCase);
+                    blockNamespace = Hce600PooledFrameNamespace.Create(blockFrames);
+                    sourceImages = blockFrames.Select(x => x.FullPath).ToArray();
+                    File.WriteAllLines(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ACCEPTED.txt"),
+                        sourceImages, new UTF8Encoding(false));
+                    report.Add($"  Saved-block filter result: original={sourceImages.Length + (File.Exists(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ORIGINAL.txt")) ? 0 : 0)}; calculation={sourceImages.Length}; minimum={Math.Min(80, keys.Length)}.");
+                }
+            }
+
             if (Directory.Exists(workspace))
             {
                 // Recovery path: if COLMAP sparse poses and OpenMVS dense PLY already
