@@ -38,7 +38,7 @@ internal static class ProcessTreeResourceLimiter
         return applied;
     }
 
-    private static int[] GetProcessTreeIds(int rootProcessId)
+    internal static int[] GetProcessTreeIds(int rootProcessId)
     {
         IntPtr snapshot = CreateToolhelp32Snapshot(0x00000002, 0);
         if (snapshot == new IntPtr(-1))
