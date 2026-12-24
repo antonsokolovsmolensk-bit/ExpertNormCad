@@ -9,6 +9,12 @@ public static class Hce600GlobalGraphRegression
 {
     public static void Run(string root)
     {
+        byte[] essentialBlob = Enumerable.Range(1, 9)
+            .SelectMany(value => BitConverter.GetBytes((double)value)).ToArray();
+        double[] decodedEssential = Hce600GlobalGraphPreflight.DecodeEssentialMatrixValues(essentialBlob);
+        Require(decodedEssential.SequenceEqual(Enumerable.Range(1, 9).Select(value => (double)value)),
+            "COLMAP Essential matrix decoding must copy all nine doubles, not nine bytes.");
+
         string database = Path.Combine(root, "hce600-global-graph.sqlite");
         using var store = new Hce600GlobalGraphStore(database);
         Require(string.Equals(store.JournalMode, "wal", StringComparison.OrdinalIgnoreCase),

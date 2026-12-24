@@ -1747,3 +1747,12 @@ Isolated/non-main frames are written individually with a reason and a decision t
 ### Protected data
 
 No command in this stage targets the existing HCE600_Stitch_Current, legacy HCE600_Stitch_Pooled, queue-state.json, source photos, DXF, sidecar or overnight run. All Global Graph work is written to a new run workspace. main remains unchanged. Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windows build and regression workflow 51555893943; feature prerelease was skipped because this was not yet a [package] commit. A follow-up [package] commit is required to trigger the final control ZIP workflow. Do not mark Stage 2 as released until that package workflow succeeds and the ZIP asset/hash are verified.
+
+
+## 2026-12-24 — исправление бинарного чтения Essential matrix в Global Graph
+
+При независимом review Stage 2 обнаружено, что вызов Marshal.Copy(byte[], ..., length: 9) переносил только девять байтов в CV_64F матрицу вместо девяти double (72 байта). Это могло сделать RecoverPose и median triangulation angle недостоверными, а значит затрагивало config=2 angle gate и рёбра разбиения.
+
+Исправлено: COLMAP blob теперь строго проверяется на 72 байта, декодируется в девять конечных IEEE-754 double через Buffer.BlockCopy и копируется в OpenCV матрицу перегрузкой Marshal.Copy(double[], ..., 9). Добавлен регрессионный тест на точное восстановление всех значений 1..9. Это обязательный геометрический regression, не косметическая правка.
+
+Пакетный CI для исправленного commit должен пройти заново. До его зелёного результата и контрольного запуска на изолированной копии «Багратиона» углы/прохождение gate не считаются подтверждёнными полевыми данными.

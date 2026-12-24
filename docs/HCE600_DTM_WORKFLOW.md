@@ -792,3 +792,8 @@ Context frames participate in sparse registration. Dense point ownership is then
 - The preflight is CPU-only. On 6,229 frames it includes feature extraction and pair verification, so it is expected to take materially longer than metadata-only planning but less than the subsequent full mapper/dense pipeline. Measure real elapsed time and peak memory on the isolated Bagration copy.
 
 Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windows build and regression workflow 51555893943. The final package commit must still pass its own workflow and publish the control prerelease before field testing.
+
+
+## 2026-12-24 — геометрический review Stage 2: Essential matrix blob
+
+Исправлена критичная ошибка бинарного копирования COLMAP Essential matrix: длина 9 в byte[] overload Marshal.Copy означала 9 байтов, не 9 double. Теперь blob валидируется как 72 байта, декодируется в 9 конечных double и передаётся в CV_64F матрицу правильной перегрузкой Marshal.Copy(double[], ...). Регрессионный тест проверяет точное декодирование девяти значений. Углы триангуляции и gate остаются неподтверждёнными до успешного CI исправленного commit и изолированного контрольного прогона на «Багратионе».

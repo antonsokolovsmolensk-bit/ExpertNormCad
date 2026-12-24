@@ -442,7 +442,8 @@ public static class Hce600GlobalGraphPreflight
         if (points1.Count < 8) return null;
 
         using var e = new Mat(3, 3, MatType.CV_64FC1);
-        Marshal.Copy(essential, 0, e.Data, 9);
+        double[] essentialValues = DecodeEssentialMatrixValues(essential);
+        Marshal.Copy(essentialValues, 0, e.Data, essentialValues.Length);
         using var p1 = new Mat(points1.Count, 1, MatType.CV_32FC2);
         using var p2 = new Mat(points2.Count, 1, MatType.CV_32FC2);
         for (int i = 0; i < points1.Count; i++)
@@ -481,6 +482,22 @@ public static class Hce600GlobalGraphPreflight
         int middle = angles.Count / 2;
         return angles.Count % 2 == 0
             ? (angles[middle - 1] + angles[middle]) / 2.0 : angles[middle];
+    }
+
+    /// <summary>
+    /// Decodes COLMAP's row-major 3x3 Essential matrix blob (nine IEEE-754 doubles).
+    /// Kept public so the binary layout is covered by the regression suite.
+    /// </summary>
+    public static double[] DecodeEssentialMatrixValues(byte[] essential)
+    {
+        if (essential is null) throw new ArgumentNullException(nameof(essential));
+        if (essential.Length != 9 * sizeof(double))
+            throw new InvalidDataException("COLMAP Essential matrix must contain exactly nine doubles.");
+        var values = new double[9];
+        Buffer.BlockCopy(essential, 0, values, 0, essential.Length);
+        if (values.Any(value => !double.IsFinite(value)))
+            throw new InvalidDataException("COLMAP Essential matrix contains a non-finite value.");
+        return values;
     }
 
     private static CameraInfo ParseCamera(int model, byte[] bytes)
