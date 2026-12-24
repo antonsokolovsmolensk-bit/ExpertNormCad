@@ -167,6 +167,19 @@ jobs:
               $mergeHelp -notmatch "merged_database_path") {
             throw "COLMAP 4.1.1 database_merger does not expose the expected database merge options."
           }
+          # The installed 4.1.1 Windows wrapper must expose pose_prior_mapper and
+          # the exact Mapper options used by pooled ground-camera reconstruction.
+          $posePriorHelp = (& $wrapper.FullName pose_prior_mapper -h 2>&1 | Out-String)
+          if ($LASTEXITCODE -notin @(0, 1) -or
+              $posePriorHelp -notmatch "Mapper.init_min_num_inliers" -or
+              $posePriorHelp -notmatch "Mapper.abs_pose_min_num_inliers" -or
+              $posePriorHelp -notmatch "Mapper.abs_pose_min_inlier_ratio" -or
+              $posePriorHelp -notmatch "Mapper.multiple_models" -or
+              $posePriorHelp -notmatch "overwrite_priors_covariance" -or
+              $posePriorHelp -notmatch "prior_position_std_x") {
+            throw "COLMAP 4.1.1 pose_prior_mapper or required ground-scene/prior covariance options are unavailable."
+          }
+          Write-Host "COLMAP 4.1.1 pose_prior_mapper and ground-scene prior options passed CLI capability check."
           Write-Host "COLMAP 4.1.1 custom pairs, per-folder camera, database merger, per-pair RANSAC, and Media affine-SIFT CLI options passed."
 
           # Exercise the exact staging-database -> common database -> custom-pair matcher

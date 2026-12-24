@@ -2071,6 +2071,12 @@ namespace ExpertNormCAD.Core
         /// (the supported alias for mapper with prior positions enabled) and local E/N/H
         /// priors already written into this block's disposable database.
         /// </summary>
+        public static int MinimumPooledRegisteredImages(int inputImages)
+        {
+            if (inputImages < 1) throw new ArgumentOutOfRangeException(nameof(inputImages));
+            return Math.Max(10, (int)Math.Ceiling(inputImages * 0.20));
+        }
+
         public static IReadOnlyList<string> BuildPooledPosePriorMappingArguments(
             string databasePath, string imagePath, string outputPath, int threads)
         {

@@ -825,7 +825,7 @@ public static partial class Hce600BlockStitchEngine
                 }
 
                 int registeredImages = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
-                int minimumRegisteredImages = Math.Max(10, (int)Math.Ceiling(keys.Length * 0.20));
+                int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
                 bool sparseRegistrationAccepted = registeredImages >= minimumRegisteredImages;
                 string sparseQaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
                 File.WriteAllText(sparseQaPath, System.Text.Json.JsonSerializer.Serialize(new

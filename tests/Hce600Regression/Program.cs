@@ -2202,6 +2202,25 @@ static void TestHce600SelectedBlockRunnerArguments()
         sequentialMatcher.Contains("--FeatureMatching.num_threads") &&
         sequentialMatcher.Contains("0"),
         "Recovery sequence matching must use COLMAP's sequential_matcher with CPU feature matching.");
+    var pooledMapper = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
+        "database.db", "images", "sparse", 4);
+    string PooledArg(string name) => pooledMapper[Array.IndexOf(pooledMapper.ToArray(), name) + 1];
+    Require(pooledMapper[0] == "pose_prior_mapper" &&
+        PooledArg("--Mapper.init_min_num_inliers") == "30" &&
+        PooledArg("--Mapper.abs_pose_min_num_inliers") == "12" &&
+        PooledArg("--Mapper.abs_pose_min_inlier_ratio") == "0.15" &&
+        PooledArg("--Mapper.multiple_models") == "0" &&
+        PooledArg("--Mapper.init_min_tri_angle") == "5.0" &&
+        PooledArg("--overwrite_priors_covariance") == "1" &&
+        PooledArg("--prior_position_std_x") == "1.0" &&
+        PooledArg("--prior_position_std_y") == "1.0" &&
+        PooledArg("--prior_position_std_z") == "1.0",
+        "Pooled mapper must use COLMAP pose_prior_mapper, the ground-scene thresholds, one model, and explicit finite prior covariance.");
+    Require(Hce600BlockStitchEngine.MinimumPooledRegisteredImages(40) == 10 &&
+        Hce600BlockStitchEngine.MinimumPooledRegisteredImages(161) == 33 &&
+        Hce600BlockStitchEngine.MinimumPooledRegisteredImages(500) == 100,
+        "Pooled sparse QA must enforce at least 10 registered images and at least 20 percent of input frames.");
+
     var mapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
         "database.db", "images", "sparse", 4, calibratedCamera: true);
     Require(mapper[0] == "mapper" &&
