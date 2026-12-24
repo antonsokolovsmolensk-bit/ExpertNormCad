@@ -1278,6 +1278,16 @@ static void TestHce600ResumeArtifactRecovery(string root)
             "Resume artifact fixture must create decodable JPGs now that default intake rejects corrupt images.");
     }
 
+    // Default-OFF intake still requires valid, non-zero E/N/H for every source frame.
+    // Supply a realistic sidecar so this recovery integration fixture tests resume orchestration,
+    // not the separate invalid-coordinate rejection path.
+    File.WriteAllText(Path.Combine(graph, "posFile_NE.txt"),
+        "ImgName,Northing,Easting,Elevation,Yaw\\n" +
+        "frame 01.jpg,200,100,10,5\\n" +
+        "frame_02.jpg,200.5,100.5,10,5\\n" +
+        "frame_03.jpg,201,101,10,5\\n" +
+        "frame_04.jpg,201.5,101.5,10,5\\n", new UTF8Encoding(false));
+
     string taskId = "task_01";
     string[] virtualNames = { "task_01/frame%2001.jpg", "task_01/nested/frame_02.jpg", "task_01/frame_03.jpg", "task_01/frame_04.jpg" };
     File.WriteAllLines(Path.Combine(graph, taskId + "-images.txt"), virtualNames);
