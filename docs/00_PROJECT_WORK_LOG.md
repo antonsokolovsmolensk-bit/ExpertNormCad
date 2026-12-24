@@ -1578,3 +1578,66 @@ Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` пос�
 - Исправлен planner: обязательны конечные E/N/H; Yaw является необязательным атрибутом и не влияет на включение кадра/primary ownership. При построении межуровневых bridge links, если Yaw отсутствует или неконечен у любой стороны, сравнение направления не ограничивает пространственную пару; дистанционный критерий E/N остаётся обязательным. При наличии обоих Yaw сохраняется прежний yaw tolerance.
 - Обновлено диагностическое сообщение planner: отсутствие конечных E/N/H. Существующий regression `TestHce600PooledFrameIntake` прямо проверяет кадр с пустым Yaw и совместимость двух ImageTask.
 - Production fix commit: `89f0f9032b314bbaa62a487ebb89f0f860da4545`. Требуется новый package commit, зелёный Windows CI и только затем prerelease; прежний prerelease workflow не считать выпуском.
+
+
+## 24.12.2026 — HCE600 Global Observation Graph: первая реализация SQLite / candidates / partition / gate
+
+**Основание:** владелец утвердил глобальный граф наблюдений, пять таблиц SQLite WAL, раздельные candidate/verified edges, контрольные метрики перед mapper и разбиение Primary/Context с защитой порталов/разворотов. Реализация начата только в \`feature/3d-cloud-pooled-recovery-20261223\`.
+
+### Диагностика перед изменениями
+
+Проверен Diagnostics repo \`antonsokolovsmolensk-bit/ExpertNormCAD-Diagnostics\`, ветка \`main\`, upload \`uploads/20261224_181231_d578d7e7\`. Прочитаны четыре зеркалированных файла:
+- \`001_pooled_feature_extractor.log\`: 475/475, ExitCode=0, 930987 ms.
+- \`004_pooled_spatial_sequence_matches_importer.log\`: ExitCode=0, 45.540 min.
+- \`003_pooled_pose_prior_mapper.log\`: ExitCode=0, 0.023 min.
+- \`002_pooled_image_registrator.log\`: ExitCode=0, 0.015 min.
+
+Из этих логов подтверждается завершение extraction и matching. ExitCode=0 коротких mapper/registrator процессов не подтверждает наличие зарегистрированной sparse-модели. Количество registered cameras и качество триангуляции в доступных логах не показаны; проверка sparse/database QA остаётся обязательной. ZIP upload не распаковывался: для текущего вывода были доступны отдельные зеркалированные логи.
+
+### Код первой стадии
+
+Добавлены новые изолированные классы:
+- \`Core/Hce600GlobalGraphStore.cs\`
+  - SQLite WAL schema v1 с таблицами Frames, CandidateEdges, VerifiedEdges, BlockAssignments, ProcessingRecords.
+  - Foreign keys, CHECK constraints, индексы по source task/order, координатам, статусам, каналам, run IDs, config, inliers, baseline, triangulation angle, 3D/interpass/initial eligibility и block assignments.
+  - SHA-256 stable frame ID от ImageTask ID + normalized relative path.
+  - Nullable E/N/H для реестра технически непригодных/неполных кадров; VALID требует конечные координаты.
+  - Nullable Yaw/Pitch/Roll и расчёт TrackAzimuth в исходной последовательности по ближайшей опорной точке со смещением ≥0,3 м; stationary-only участок не получает выдуманный азимут.
+  - Отдельные признаки \`is_3d_eligible\`, \`is_interpass_pair_eligible\`, \`is_initial_pair_eligible\`; eligibility проверяет config=2, угол ≥3°, а для initial/interpass — базис 2–15 м.
+  - Candidate status transitions и ProcessingRecords для восстановления/диагностики.
+- \`Core/Hce600GlobalGraphCandidateBuilder.cs\`
+  - Sequential ±8 только внутри одного ImageTask.
+  - Spatial grid search, относительный приоритет d_EN≤15 м и ΔH≤2,5 м; межуровневые кандидаты с 2,5–5 м допускаются только при внешнем visual retrieval result.
+  - Return-loop для пространственно близких кадров того же ImageTask при |Δidx|>20.
+  - Накопление нормализованных ΔYaw для in-place turn events; полный оборот не теряется из-за совпадения начального/конечного угла.
+  - Внешний visual retrieval передаёт пары и score; retrieval сам по себе не подтверждает геометрию.
+  - Protected group metadata сохраняется в CandidateEdges.
+- \`Core/Hce600GlobalGraphPartitioner.cs\`
+  - Один Primary owner на кадр; Context может повторяться.
+  - Лимит блока относится к сумме Primary + Context.
+  - Детерминированное graph-growing разбиение по весам геометрически пригодных рёбер; protected groups/edges не разрезаются.
+  - Context зеркалит boundary edges только при наличии места; непомещённые связи формируют warnings.
+  - Gate metrics считают config=2/all candidates, config=2/verified inliers>0 и долю достаточного угла отдельно; проверяют независимые связи, межпроходные пары, connected components и изолированные кадры с причинами.
+- \`tests/Hce600Regression/Hce600GlobalGraphRegression.cs\`; добавлен вызов в \`tests/Hce600Regression/Program.cs\`.
+  - WAL/schema и таблицы;
+  - stable frame IDs, candidate uniqueness, verified edge eligibility, Primary/Context assignments, processing records;
+  - азимут движения и stationary-only track;
+  - мягкая высотная шкала и обязательный visual retrieval для межуровневой связи;
+  - Yaw wrap +179°/-179°;
+  - полный 360° поворот по накопленным промежуточным углам;
+  - protected portal groups, context budget, graph cut weight;
+  - разные знаменатели config=2 и отдельная метрика triangulation angle.
+
+### Ограничение интеграции
+
+Эта стадия добавляет хранилище и алгоритмические компоненты, но **не переключает действующий pooled runner**. \`Core/Hce600BlockStitchEngine.Pooled.cs\`, текущий \`Hce600PooledManifestStore\`/JSON queue и действующий \`Hce600PooledBlockPlanner\` в этом этапе не изменяются. Gate check ещё не блокирует текущий mapper. Не заявлять, что текущий процесс уже использует SQLite или global graph.
+
+Следующий этап после зелёного CI точного package SHA: интегрировать построение global graph в новый изолированный run lifecycle, получить VerifiedEdges из COLMAP database до mapper, выполнить global и per-block gate check, затем передавать только прошедшие блоки в mapper. Старые очереди и текущий ночной прогон не мигрировать.
+
+### Статусы
+
+- **СДЕЛАНО В КОДЕ:** новая SQLite schema/store, candidate builder, graph partitioner, gate metrics, regression fixture.
+- **СОБРАНО:** ожидает Windows CI на точном package SHA после package commit.
+- **ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ:** нет; новые классы не подключены к текущему pooled run и не проверялись на полевой копии.
+- **ПРИНЯТО ВЛАДЕЛЬЦЕМ:** архитектура и правила утверждены.
+- **НЕ ИЗМЕНЯЛОСЬ:** \`main\`, \`HCE600_Stitch_Current\`, \`HCE600_Stitch_Pooled\`, \`queue-state.json\`, существующий pooled manifest, ночные результаты, фото, DXF, sidecar и пользовательские данные.
