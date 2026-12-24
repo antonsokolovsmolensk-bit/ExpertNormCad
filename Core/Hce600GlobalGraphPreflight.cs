@@ -92,7 +92,7 @@ public static class Hce600GlobalGraphPreflight
         var visualCandidates = Hce600GlobalVisualRetrieval.BuildCandidates(
             validFrames.Select(frame => new Hce600GlobalVisualRetrieval.ImageInput(
                 Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath),
-                frame.FullPath, frame.H)), neighborsPerImage: 8);
+                frame.FullPath, frame.H, frame.E, frame.N)), neighborsPerImage: 8, maxDistanceMeters: 100.0);
         var turningEvents = Hce600GlobalGraphCandidateBuilder.DetectInPlaceTurningEvents(
             graphFrames, maxDisplacementMeters: 1.5,
             minimumAccumulatedYawDegrees: 300.0, maxEventFrames: 48);
