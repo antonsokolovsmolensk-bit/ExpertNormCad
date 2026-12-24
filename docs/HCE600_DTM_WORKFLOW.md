@@ -689,3 +689,34 @@ The following new components are implemented in the feature branch:
 ### Resource and recovery rules
 
 Use SQLite batches and bounded spatial candidate lists; do not load source images, all descriptors and all matches into RAM simultaneously. Keep visual retrieval as a separate bounded stage. Persist candidate/verification/partition run IDs and processing records so interrupted stages can resume without recomputing completed work. Do not delete previous sparse/dense artifacts or run broad recursive cleanup. New graph runs must use an isolated, versioned workspace and must not mutate \`HCE600_Stitch_Current\`, \`HCE600_Stitch_Pooled\`, \`queue-state.json\`, old pooled manifests, night-run outputs, source images, DXF or sidecar files.
+
+
+## Control build 221 — первая стадия Global Graph (24.12.2026)
+
+В feature branch \`feature/3d-cloud-pooled-recovery-20261223\` опубликован контрольный пакет \`control-feature-221\` для commit \`cf181484747413e3c600c20285031646c36732ae\`.
+
+- Windows CI #3158 / run \`51552345922\`: success.
+- Feature prerelease #221 / run \`51552345782\`: success.
+- Release \`draft=false\`, \`prerelease=true\`, \`make_latest=false\`.
+- ZIP \`ExpertNormCAD-Standard-win-x64.zip\`, 140,189,688 bytes.
+- SHA-256 по GitHub asset metadata: \`24a3a0fe24824e29f71a69cfff933e020b0da97dd5d178381b1bc610fbfc4041\`.
+- Release URL: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-221
+
+Все Windows CI regression steps прошли: raster guide, HCE600 filter/georeference (включая Global Graph regression) и traffic identity/SQLite. CPU-only smoke tests OpenMVS и COLMAP 4.1.1 прошли.
+
+### Точная интерпретация block_0004 диагностики
+
+Полный mapper log upload \`uploads/20261224_181231_d578d7e7\` показывает, что число зарегистрированных кадров оставалось \`num_reg_frames=2\`, новые изображения повторно отклонялись, а финальное выравнивание завершилось сообщениями \`Not enough valid pose priors for alignment\`. Image registrator показывал ноль видимых 3D points для рассматриваемых изображений. Следовательно, ExitCode=0 не является критерием успешной sparse reconstruction. Gate должен опираться на фактическую связность и пригодную геометрию.
+
+### Функциональная граница этой сборки
+
+Control-feature-221 содержит:
+- SQLite WAL store schema v1 и пять таблиц global manifest;
+- CandidateBuilder для sequential/spatial/return-loop/turning и ingestion external visual retrieval;
+- graph partitioner Primary/Context с protected groups и hard limit Primary+Context;
+- gate metrics и изолированные component reporting;
+- regression tests.
+
+Но **действующий pooled runner ещё не использует эти компоненты**. Текущий JSON queue и planner не заменены; gate пока не блокирует действующий mapper. Не использовать эту сборку для ожидания автоматического global graph preflight в текущей старой очереди.
+
+Следующий этап — интеграция в отдельный новый run workspace: создание реестра, bounded visual retrieval, COLMAP cross-pass verification, расчёт реальных triangulation angles, global/per-block gate, graph partition и mapper launch только после прохождения gate. Затем — global pose reconciliation. Существующие очереди и ночные результаты не мигрировать и не изменять.
