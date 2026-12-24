@@ -928,3 +928,8 @@ Every verified config=2 edge (`inliers > 0`) contributes to graph connectivity a
 ### Verification and release status
 
 Windows CI for `54594556157f7c13d5e88f68279cf8317fceaffb` failed compilation due to CS0136 (nested local name collision) in the keypoint query. The variable is now named `keypointQuery` in commit `2a2f3d3a501f3e6cb12c5477d7293f99a617426a`. Exact-HEAD Windows CI and feature prerelease are still pending. Do not publish the control ZIP or start the mapper until the full CI succeeds and the corrected build produces a new Gate report. The full 411-match angle median and a real rerun of Gate have not yet been confirmed.
+
+
+### Follow-up fixture payload received (64 sampled correspondences)
+
+On 2026-12-25 the user supplied an expanded compact payload for the same real COLMAP pair `pair_id=2147483649`: 64 actual match-index pairs and their source keypoint XY coordinates, from the original 411 verified inliers. It retains the same config=2, 72-byte E matrix and FULL_OPENCV model 6 camera parameters. This is additional evidence beyond the original 16-point compact fixture. The committed automated regression `TestRealColmap411Fixture` currently embeds the original 16-point subset; do not describe the 64-point subset as already embedded or CI-tested. The 64-point payload has been received in conversation; the full 411-row match/keypoint sample and the all-411 median are still not available/established. Preserve the 16-point deterministic regression unless the 64-point extension is explicitly incorporated and passes Windows CI.
