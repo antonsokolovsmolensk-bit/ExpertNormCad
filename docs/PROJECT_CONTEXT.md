@@ -9410,3 +9410,10 @@ Windows control build 51268870415 завершился FAIL не на компи
 - UI selector persists Auto/GroundHce600/UavDrone. Detection of posFile_NE.txt forces GroundHce600 regardless of persisted UAV setting.
 - Pooled pose sidecar is generated at workspace root, outside images. Pooled force-rebuild backup is a read-shared ZIP + SHA-256 manifest; source workspace is never Directory.Move'd. New runs use timestamped sibling workspaces and resolver selects the latest run.
 - Need run Windows CI on the package commit, inspect build/test results, then publish only feature prerelease (draft=false, prerelease=true, make_latest=false). Main remains da4066c07ff22b5d11e88cce50d0736bd508da1f; no user/night folders were touched.
+
+
+## Current feature package — control-feature-162 (24.12.2026)
+- Current package commit: de5d7ff428adec605bbc3f73b166c6b9daa74dd3; Windows CI #3099 success; feature prerelease #162 success, draft=false, prerelease=true, make_latest=false.
+- ZIP SHA-256: a8887b86f7c412250d33b4198c52461ea09320e57c68061cd673e074816bd573; ZIP and .sha256 sidecar are attached to release control-feature-162.
+- GroundHce600/UavDrone profile separation, in-engine source detection, read-shared ZIP pooled backup and sidecar-outside-images are included. Real block_0003 field rerun remains unverified.
+- main remains da4066c07ff22b5d11e88cce50d0736bd508da1f (v1.10.56); no night-result or user-data directories changed.

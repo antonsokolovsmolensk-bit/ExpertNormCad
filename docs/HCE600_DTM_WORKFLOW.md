@@ -535,3 +535,15 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 - Force-rebuild pooled workspace больше не перемещается через Directory.Move. Hce600PooledBlockArchive формирует ZIP-снимок чтением файлов с FileShare.ReadWrite, включает предыдущие опубликованные PLY/JSON, создаёт SHA-256 manifest и проверяет архив. Исходная папка остаётся на месте. Новый запуск получает отдельный <blockId>_RUN_<timestamp> workspace; следующий запуск находит последний run workspace.
 - Regression обновлён на оба mapper-профиля, приоритет автоматического GroundHce600 и отсутствие воздушного reprojection clamp в наземной команде. СК МСК-25, E/N/H, фотографии, main, ночные результаты, HCE600_Stitch_Current и HCE600_Stitch_Pooled не изменялись.
 - CI и feature prerelease выполняются после package commit; реальная повторная сборка 80-кадрового block_0003 остаётся полевой проверкой.
+
+
+## 24.12.2026 — итог контрольной сборки feature #162
+
+- Package commit: de5d7ff428adec605bbc3f73b166c6b9daa74dd3.
+- Windows CI #3099 / run 51512736567: success на точном package SHA. Успешны сборка ExpertNormCAD, raster preservation regression, HCE600 filter/georeference regression, capture-profile/pooled ZIP regression и traffic identity/SQLite regression.
+- Feature prerelease #162 / run 51512736566: success; release control-feature-162 опубликован с draft=false, prerelease=true, make_latest=false.
+- Asset ExpertNormCAD-Standard-win-x64.zip: 140143126 bytes; GitHub SHA-256 a8887b86f7c412250d33b4198c52461ea09320e57c68061cd673e074816bd573. Sidecar ExpertNormCAD-Standard-win-x64.zip.sha256: 102 bytes, присутствует.
+- ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-162/ExpertNormCAD-Standard-win-x64.zip
+- SHA sidecar: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-162/ExpertNormCAD-Standard-win-x64.zip.sha256
+- HCE600 CaptureProfileResolver enforced inside both pooled engine and selected-block runner; HCE600 markers override persisted UAV profile. No real reconstruction rerun of 0E57D2316CCBB55C has been confirmed yet; validate this package on a copy of the user's source project.
+- main remains da4066c07ff22b5d11e88cce50d0736bd508da1f (v1.10.56). Night results, HCE600_Stitch_Current, HCE600_Stitch_Pooled and source photos were not modified.
