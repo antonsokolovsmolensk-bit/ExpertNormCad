@@ -91,6 +91,7 @@ namespace ExpertNormCAD
         {
             if (ChkHce600SmartFrameFiltering == null) return;
             AppSettingsManager.Current.Hce600SmartFrameFilteringEnabled = ChkHce600SmartFrameFiltering.IsChecked == true;
+            AppSettingsManager.Current.Hce600SmartFrameFilteringConfigured = true;
             AppSettingsManager.Save();
         }
 
