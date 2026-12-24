@@ -1838,3 +1838,6 @@ CI на предыдущем HEAD 795a475 выявил регрессию в т�
 Контрольная сборка после изменений 25.12.2026: запускать только после прохождения exact-HEAD Windows CI. [package]
 
 Уточнение по фактическому пути диагностики: предыдущий run лежит в timestamped sibling HCE600_Stitch_Pooled_GLOBAL_*, а не обязательно внутри выбранного HCE600_Stitch_Pooled. Поиск resume расширен на sibling output roots с тем же базовым именем; все старые базы остаются read-only.
+
+
+Исправление области видимости SQLite reader внесено после анализа exact-HEAD CI; обязательная полная Windows проверка требуется на текущем HEAD до публикации prerelease. [package]
