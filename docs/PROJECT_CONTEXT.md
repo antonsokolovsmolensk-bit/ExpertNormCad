@@ -9614,3 +9614,18 @@ Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windo
 Ограничение: два logical CPU и BelowNormal priority — это консервативный лимит вычислительных потоков, но не гарантированный процентный CPU hard-cap. Фактическую системную загрузку и температуру надо проверить на контрольном запуске; при необходимости отдельным этапом добавить Windows Job Object CPU-rate hard cap после подтверждения совместимости с процессным деревом COLMAP.
 
 Статус этой записи: **СДЕЛАНО В КОДЕ** после commit и CI; **СОБРАНО** только после успешного Windows CI; **ПРОВЕРЕНО НА РЕАЛЬНОМ НОУТБУКЕ** — не подтверждено до следующего изолированного запуска. Текущие `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, очереди, исходные фото, sidecar и результаты не изменять. `main` не менять.
+
+
+## 2026-12-24 — Laptop Safe follow-up: hard CPU cap and descendant enforcement
+
+The first Laptop Safe CI passed on commit `7b3e48c4ce77529df3c3821e610381f0ceb21354` (Windows run `51568616994`, feature prerelease run `51568616919`). A subsequent code review found that process-tree CPU metrics were collected, but adaptive affinity/priority could be applied only to the tracked launcher PID. If the launcher is `cmd.exe`, an already-running COLMAP descendant could retain its earlier affinity.
+
+Follow-up changes in the active feature branch:
+- `ProcessTreeResourceLimiter` enumerates the current process tree with the Windows Toolhelp snapshot and reapplies affinity + priority to every live descendant during the existing 3-second resource-monitor cycle.
+- `PhotogrammetryJobCpuLimiter` assigns each external photogrammetry launcher to a Windows Job Object with CPU hard-cap control. Descendants inherit job membership. The cap equals the normal two-logical-CPU budget: on 12 logical processors, 16.66% of total machine CPU capacity. Adaptive high-load mode further narrows the process tree to one logical CPU.
+- If Windows refuses Job Object assignment (for example, due to host job restrictions), the application logs the reason and retains worker-thread + process-tree affinity/priority fallback; the code must not claim that a hard cap was active.
+- Regression coverage checks the CPU-rate conversion for 12, 8 and 1 logical processors.
+
+This limits CPU consumption without deleting frames, reducing graph channels, weakening geometric verification, or lowering reconstruction quality. It can lengthen processing time. It applies only to new processes started by a build containing this change; it does not alter a process already running in an older installed build.
+
+Status: **CODE CHANGES COMMITTED; CI PENDING**. Real-laptop verification remains pending. Do not install or restart anything while the owner's current pooled Task 15 is running. Preserve all protected folders and queues; do not modify `main`.
