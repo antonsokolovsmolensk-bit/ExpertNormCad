@@ -44,12 +44,13 @@ namespace ExpertNormCAD.Core
             bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null,
             int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false,
             IReadOnlyCollection<string>? selectedPooledBlockKeys = null,
-            bool useOpenClPreprocessing = false)
+            bool useOpenClPreprocessing = false,
+            Action<int>? stageChanged = null)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
                     token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel,
-                    selectedPooledBlockKeys, useOpenClPreprocessing).ConfigureAwait(false);
+                    selectedPooledBlockKeys, useOpenClPreprocessing, stageChanged: stageChanged).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -186,6 +187,7 @@ namespace ExpertNormCAD.Core
                         string rawPrecision = File.ReadAllText(precisionPath).Trim();
                         prefilterSummary.Add("  precisionCoefficient.txt raw (meaning/units unconfirmed): " + rawPrecision);
                     }
+                    stageChanged?.Invoke(1);
                     var filter = Hce600PhotoPreFilter.Filter(task.Directory, task.Images,
                         Path.Combine(filterDirectory, "HCE600_PHOTO_FILTER_REPORT.csv"), token,
                         message => progress?.Report($"Предварительный отбор {task.Name}: {message}"));
@@ -530,6 +532,7 @@ namespace ExpertNormCAD.Core
                                                     message => progress?.Report($"Блок {attempted}/{plannedBlocks}: OpenCV UMat — {message}"));
                                                 report.Add($"  OpenCV UMat preprocessing: processed={prep.Processed}; OpenCL path={prep.OpenClPath}; CPU fallback={prep.CpuFallback}; failed={prep.Failed}.");
                                             }
+                                            stageChanged?.Invoke(2);
                                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — извлечение признаков COLMAP");
                                             var calibration = Hce600CameraCalibration.Read(Path.Combine(task.Directory, "camera.txt"));
                                             var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
@@ -553,6 +556,7 @@ namespace ExpertNormCAD.Core
                     await Run(colmap, featureArgs, block, token, task.Name, blockNo, "feature_extractor", progress);
                     durableBlock.LastCompletedStage = Hce600ResumeStage.FeatureExtraction;
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
+                                            stageChanged?.Invoke(3);
                                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — сопоставление соседних кадров");
                                             durableBlock.CurrentStage = Hce600ResumeStage.Matching;
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
@@ -630,6 +634,7 @@ namespace ExpertNormCAD.Core
                                                 report.Add($"  MATCHER AUTO-EXPANSION: крупнейшая связная компонента {matcherQa.LargestComponentImages}/{matcherQa.ImageCount}; расширяем overlap {effectiveMatcherOverlap} -> {nextOverlap}.");
                                                 effectiveMatcherOverlap = nextOverlap;
                                             }
+                                            stageChanged?.Invoke(4);
                                             progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — построение sparse-модели");
                                             durableBlock.CurrentStage = Hce600ResumeStage.Mapper;
                     Hce600ResumeQueueStore.SaveAtomic(queueManifestPath, durableQueue);
@@ -695,6 +700,7 @@ namespace ExpertNormCAD.Core
                                                         ["Sparse_output"] = Directory.Exists(undistortedSparse).ToString(),
                                                         ["Workspace"] = denseWorkspace });
                         
+                                                stageChanged?.Invoke(5);
                                                 progress?.Report($"Блок {attempted}/{plannedBlocks}: {task.Name} / {blockNo} — плотная реконструкция OpenMVS CPU");
                                                 dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                                                     openMvsBin, denseWorkspace, Path.Combine(block, "openmvs"),
@@ -726,6 +732,7 @@ namespace ExpertNormCAD.Core
                         SessionBlackBoxLogger.Log("HCE600 / OpenMVS dense", "Плотное облако OpenMVS проверено.", new Dictionary<string, string> { ["Задача"] = task.Name, ["Блок"] = blockNo.ToString(CultureInfo.InvariantCulture), ["Вершин"] = dense.VertexCount.ToString(CultureInfo.InvariantCulture), ["RGB"] = dense.HasRgb.ToString(), ["Backend"] = dense.Backend, ["PLY"] = dense.DensePlyPath, ["PLY_байт"] = denseInfo.Exists ? denseInfo.Length.ToString(CultureInfo.InvariantCulture) : "0", ["Scene_MVS"] = dense.ScenePath, ["Логи"] = dense.LogDirectory });
                         string checkpointDensePath = dense.DensePlyPath;
                         string georeferencedPly = Path.Combine(block, "openmvs", "dense_georeferenced_ENH.ply");
+                        stageChanged?.Invoke(6);
                         var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
                             Path.Combine(txt, "images.txt"), images, task.Directory, dense.DensePlyPath,
                             georeferencedPly, Path.Combine(block, "HCE600_GEOREFERENCING_REPORT.csv"));
@@ -2056,6 +2063,39 @@ namespace ExpertNormCAD.Core
                 "--database_path", databasePath, "--image_path", imagePath,
                 "--output_path", outputPath, "--Mapper.num_threads",
                 mapperThreads.ToString(CultureInfo.InvariantCulture)
+            };
+        }
+
+        /// <summary>
+        /// Ground-scene pooled mapper profile. Uses COLMAP 4.1.1 pose_prior_mapper
+        /// (the supported alias for mapper with prior positions enabled) and local E/N/H
+        /// priors already written into this block's disposable database.
+        /// </summary>
+        public static IReadOnlyList<string> BuildPooledPosePriorMappingArguments(
+            string databasePath, string imagePath, string outputPath, int threads)
+        {
+            if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
+                string.IsNullOrWhiteSpace(outputPath))
+                throw new ArgumentException("Pooled pose-prior mapper paths are required.");
+            if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+            return new[]
+            {
+                "pose_prior_mapper",
+                "--database_path", databasePath,
+                "--image_path", imagePath,
+                "--output_path", outputPath,
+                "--Mapper.num_threads", Math.Min(8, threads).ToString(CultureInfo.InvariantCulture),
+                "--Mapper.init_min_num_inliers", "30",
+                "--Mapper.abs_pose_min_num_inliers", "12",
+                "--Mapper.abs_pose_min_inlier_ratio", "0.15",
+                "--Mapper.abs_pose_max_error", "12.0",
+                "--Mapper.init_min_tri_angle", "5.0",
+                "--Mapper.filter_max_reproj_error", "4.0",
+                "--Mapper.multiple_models", "0",
+                "--overwrite_priors_covariance", "1",
+                "--prior_position_std_x", "1.0",
+                "--prior_position_std_y", "1.0",
+                "--prior_position_std_z", "1.0"
             };
         }
 
