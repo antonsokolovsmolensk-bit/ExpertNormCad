@@ -126,8 +126,9 @@ public static class Hce600GlobalGraphRegression
             "Cross-level spatial candidate must retain the retrieval score.");
         var remoteRetrieval = Hce600GlobalGraphCandidateBuilder.Build(crossLevelFrames,
             new[] { new Hce600GlobalGraphCandidateBuilder.VisualCandidate("low-a", "remote-a", 0.99) });
-        Require(!remoteRetrieval.Any(x => x.Channel == "VISUAL_RETRIEVAL"),
-            "Visual retrieval candidates beyond the 100 m limit must not enter the graph.");
+        Require(remoteRetrieval.Any(x => x.Channel == "VISUAL_RETRIEVAL" &&
+            x.FrameIdA == "low-a" && x.FrameIdB == "remote-a"),
+            "Distant visual retrieval candidates must remain available for global loop closure.");
         var wrap = withRetrieval.Single(x => x.Channel == "SEQUENTIAL" &&
             x.FrameIdA == "low-a" && x.FrameIdB == "low-b");
         Require(wrap.YawDifferenceDeg.HasValue &&
@@ -171,16 +172,16 @@ public static class Hce600GlobalGraphRegression
 
         var candidates = Hce600GlobalVisualRetrieval.BuildCandidates(new[]
         {
-            new Hce600GlobalVisualRetrieval.ImageInput("a", aPath, 30, 100, 200),
-            new Hce600GlobalVisualRetrieval.ImageInput("b", bPath, 30, 100.5, 200),
-            new Hce600GlobalVisualRetrieval.ImageInput("c", cPath, 33, 300, 200)
-        }, neighborsPerImage: 1, maxDistanceMeters: 100.0);
+            new Hce600GlobalVisualRetrieval.ImageInput("a", aPath, 30),
+            new Hce600GlobalVisualRetrieval.ImageInput("b", bPath, 30),
+            new Hce600GlobalVisualRetrieval.ImageInput("c", cPath, 33)
+        }, neighborsPerImage: 1);
         Require(candidates.Count > 0 && candidates.All(x =>
             double.IsFinite(x.SimilarityScore) && x.FrameA != x.FrameB),
             "Perceptual visual retrieval must return finite, distinct frame proposals.");
-        Require(candidates.Count == 1 && candidates.Any(x =>
-            (x.FrameA == "a" && x.FrameB == "b") || (x.FrameA == "b" && x.FrameB == "a")),
-            "Visually identical nearby frames should rank as neighbours while remote lookalikes are excluded.");
+        Require(candidates.Any(x => (x.FrameA == "a" && x.FrameB == "b") ||
+            (x.FrameA == "b" && x.FrameB == "a")),
+            "Visually identical frames should rank as retrieval neighbours.");
     }
 
     private static void TestPrimarySurfaceOwnership(string root)
