@@ -96,6 +96,23 @@ public static class Hce600SmartFrameFilter
             ImageQuality? quality = null;
             FieldPosNeFileRecord? pose = poses[i];
 
+            if (!settings.Enabled)
+            {
+                if (!File.Exists(path) || !IsReadableImage(path))
+                {
+                    reason = "invalid_jpg";
+                    details = "Файл отсутствует или не декодируется как изображение.";
+                }
+                else if (pose is null || !pose.Easting.HasValue || !pose.Northing.HasValue ||
+                         !pose.Elevation.HasValue || !double.IsFinite(pose.Easting.Value) ||
+                         !double.IsFinite(pose.Northing.Value) || !double.IsFinite(pose.Elevation.Value) ||
+                         (pose.Easting.Value == 0 && pose.Northing.Value == 0 && pose.Elevation.Value == 0))
+                {
+                    reason = "invalid_coordinates";
+                    details = "Нет конечных ненулевых E/N/H для кадра.";
+                }
+            }
+
             if (settings.Enabled && pose is not null)
             {
                 if (!string.IsNullOrWhiteSpace(pose.SolutionStatus) && IsExplicitlyNonFixed(pose.SolutionStatus))
@@ -306,6 +323,16 @@ public static class Hce600SmartFrameFilter
     {
         double delta = Math.Abs(a - b) % 360.0;
         return Math.Min(delta, 360.0 - delta);
+    }
+
+    private static bool IsReadableImage(string path)
+    {
+        try
+        {
+            using var image = Cv2.ImRead(path, ImreadModes.ReducedGrayscale8);
+            return !image.Empty();
+        }
+        catch { return false; }
     }
 
     private static ImageQuality? TryMeasureQuality(string path)
