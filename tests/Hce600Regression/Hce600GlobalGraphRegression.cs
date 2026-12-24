@@ -185,6 +185,21 @@ public static class Hce600GlobalGraphRegression
             "Interpass pair count must apply the baseline and triangulation gates.");
         Require(metrics.LargestComponentShare == 1.0,
             "All 3D-connected frames must form one main component.");
+
+        var disconnectedFrames = frames.Concat(new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("E", "T5", 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("F", "T6", 0)
+        }).ToArray();
+        var disconnectedEdges = edges.Concat(new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("E", "F", 80, 2, 3.0, 4.0)
+        }).ToArray();
+        var disconnected = Hce600GlobalGraphPartitioner.EvaluateGate(
+            disconnectedFrames, disconnectedEdges, 9, options);
+        Require(!disconnected.Passed && disconnected.IsolatedFrames.Count == 2 &&
+            disconnected.IsolatedFrames.All(x => x.Reason == "OUTSIDE_MAIN_COMPONENT"),
+            "Gate must report every frame in a secondary component, not only degree-zero vertices.");
     }
 
     private static void Require(bool condition, string message)

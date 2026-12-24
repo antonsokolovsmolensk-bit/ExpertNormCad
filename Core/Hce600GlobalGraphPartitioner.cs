@@ -307,16 +307,24 @@ public static class Hce600GlobalGraphPartitioner
         double angleShare = config2.Length == 0 ? 0 : sufficientAngle.Length / (double)config2.Length;
 
         var componentGroups = frames.GroupBy(x => union.Find(x.FrameId)).ToArray();
-        int largest = componentGroups.Length == 0 ? 0 : componentGroups.Max(x => x.Count());
+        var mainComponent = componentGroups.OrderByDescending(x => x.Count())
+            .ThenBy(x => x.Key, StringComparer.Ordinal).FirstOrDefault();
+        string? mainComponentRoot = mainComponent?.Key;
+        int largest = mainComponent?.Count() ?? 0;
         double largestShare = frames.Length == 0 ? 0 : largest / (double)frames.Length;
 
+        // Report every frame outside the dominant component, not only degree-zero
+        // vertices. A small disconnected component can contain internally linked frames.
         var isolated = new List<IsolatedFrame>();
         foreach (GateFrame frame in frames)
         {
-            if (graphDegree[frame.FrameId] > 0) continue;
-            string reason = verified.Any(e => e.FrameA == frame.FrameId || e.FrameB == frame.FrameId)
-                ? "NO_3D_ELIGIBLE_LINK"
-                : "NO_VERIFIED_INLIER_LINK";
+            if (mainComponentRoot is not null &&
+                string.Equals(union.Find(frame.FrameId), mainComponentRoot, StringComparison.Ordinal))
+                continue;
+            string reason = graphDegree[frame.FrameId] == 0
+                ? (verified.Any(e => e.FrameA == frame.FrameId || e.FrameB == frame.FrameId)
+                    ? "NO_3D_ELIGIBLE_LINK" : "NO_VERIFIED_INLIER_LINK")
+                : "OUTSIDE_MAIN_COMPONENT";
             isolated.Add(new IsolatedFrame(frame.FrameId, reason));
         }
 
