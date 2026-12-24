@@ -352,6 +352,7 @@ public static partial class Hce600BlockStitchEngine
                 continue;
             }
 
+            progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: начало обработки блока {blockPlan.Key} ({keys.Length} кадров).");
             var blockFrames = keys.Select(key => frameMap[key])
                 .OrderBy(x => x.E).ThenBy(x => x.N).ThenBy(x => x.H)
                 .ThenBy(x => x.Yaw).ThenBy(Hce600PooledBlockPlanner.FrameKey, StringComparer.OrdinalIgnoreCase)
