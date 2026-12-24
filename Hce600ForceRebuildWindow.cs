@@ -279,7 +279,12 @@ public sealed class Hce600ForceRebuildWindow : Window
         }
     }
 
-    private void SetStatusOnUi(string message) => InvokeOnUi(() => { _stages.Report(message); _status.Text = message; });
+    private void SetStatusOnUi(string message) => InvokeOnUi(() =>
+    {
+        _stages.Report(message);
+        if (!message.StartsWith("[РЕСУРСЫ]", StringComparison.OrdinalIgnoreCase))
+            _status.Text = message;
+    });
 
     private async Task ForceAsync()
     {
@@ -305,7 +310,8 @@ public sealed class Hce600ForceRebuildWindow : Window
                     threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: CancellationToken.None,
                     progress: progress, stopAfterCurrentBlock: () => _stopAfterCurrentBlock,
                     resumeOnly: true, denseResolutionLevel: 1,
-                    selectedBlockKeys: pooledKeys, forceRebuildSelected: true).ConfigureAwait(false)).ConfigureAwait(true);
+                    selectedBlockKeys: pooledKeys, forceRebuildSelected: true,
+                    stageChanged: stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
                 Dispatcher.Invoke(() =>
                 {
                     _status.Text = report;
@@ -373,7 +379,8 @@ public sealed class Hce600ForceRebuildWindow : Window
                 {
                     var result = await Task.Run(async () => await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
                         selection.Inspection, selection.Queue, key, selection.Output,
-                        Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken.None, progress).ConfigureAwait(false)).ConfigureAwait(true);
+                        Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken.None, progress,
+                        stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
                     outcomes.Add(key + ": " + (result.RoutedLayer == "WORKING" ? "прошёл проверку" :
                         result.RoutedLayer == "OVERVIEW" ? "сохранён для просмотра" : "требует дополнительной проверки"));
                     Dispatcher.Invoke(() =>

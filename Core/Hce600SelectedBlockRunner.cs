@@ -153,25 +153,26 @@ public static class Hce600SelectedBlockRunner
     public static Task<Result> ForceRebuildNeedsReviewAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
-        IProgress<string>? progress = null) =>
+        IProgress<string>? progress = null, Action<int>? stageChanged = null) =>
         ForceRebuildNeedsReviewCoreAsync(inspection, queue, blockKey, outputRoot, threads,
             cancellationToken, progress, ResolveColmap(), ResolveOpenMvsBin(),
-            RunColmap, RunOpenMvs, validateToolchain: true);
+            RunColmap, RunOpenMvs, validateToolchain: true, stageChanged: stageChanged);
 
     public static Task<Result> ForceRebuildNeedsReviewWithAdaptersAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
         IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
-        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner) =>
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, Action<int>? stageChanged = null) =>
         ForceRebuildNeedsReviewCoreAsync(inspection, queue, blockKey, outputRoot, threads,
             cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
-            colmapRunner, openMvsRunner, validateToolchain: false);
+            colmapRunner, openMvsRunner, validateToolchain: false, stageChanged: stageChanged);
 
     private static async Task<Result> ForceRebuildNeedsReviewCoreAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
         IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
-        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, bool validateToolchain)
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, bool validateToolchain,
+        Action<int>? stageChanged = null)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
@@ -203,7 +204,7 @@ public static class Hce600SelectedBlockRunner
         {
             run = await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
                 cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
-                colmapRunner, openMvsRunner, validateToolchain).ConfigureAwait(false);
+                colmapRunner, openMvsRunner, validateToolchain, stageChanged).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception pipelineError)
@@ -442,7 +443,8 @@ public static class Hce600SelectedBlockRunner
         string openMvs,
         ColmapStageRunner colmapRunner,
         OpenMvsStageRunner openMvsRunner,
-        bool validateToolchain)
+        bool validateToolchain,
+        Action<int>? stageChanged = null)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
@@ -511,6 +513,7 @@ public static class Hce600SelectedBlockRunner
                 filterSettings.Hce600DuplicateYawDegrees,
                 filterSettings.Hce600MaxPoleTiltDegrees);
             string filterCsv = Path.Combine(workspace, "HCE600_SELECTED_BLOCK_FRAME_FILTER_REPORT.csv");
+            stageChanged?.Invoke(1);
             var frameFilter = Hce600SmartFrameFilter.Filter(task.SourceDirectory, originalBlockImages,
                 filterCsv, filterOptions, cancellationToken,
                 message => progress?.Report("Selected-block smart filter: " + message),
@@ -591,6 +594,7 @@ public static class Hce600SelectedBlockRunner
                 if (boundedPairs.Success)
                 {
                     progress?.Report("COLMAP Spatial + Sequence: " + boundedPairs.Message);
+                    stageChanged?.Invoke(3);
                     await colmapRunner(colmap, BuildMatchesImporterArguments(database, boundedMatchList, threads),
                         workspace, Path.Combine(logs, "spatial-sequence-matches-importer.log"), cancellationToken).ConfigureAwait(false);
                     boundedSpatialSequenceUsed = true;
@@ -602,6 +606,7 @@ public static class Hce600SelectedBlockRunner
             }
             if (!boundedSpatialSequenceUsed)
             {
+                stageChanged?.Invoke(3);
                 progress?.Report("COLMAP Sequential Matching: использую CPU sequence fallback.");
                 await colmapRunner(colmap, BuildSequentialMatcherArguments(database, threads),
                     workspace, Path.Combine(logs, "sequential-matching.log"), cancellationToken).ConfigureAwait(false);
@@ -611,6 +616,7 @@ public static class Hce600SelectedBlockRunner
             await colmapRunner(colmap, BuildMatcherArguments(database, threads),
                 workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
 
+            stageChanged?.Invoke(4);
             progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
             Hce600CameraCalibration calibration = Hce600CameraCalibration.Read(
                 Path.Combine(task.SourceDirectory, "camera.txt"));
@@ -691,6 +697,7 @@ public static class Hce600SelectedBlockRunner
                 throw new InvalidDataException($"Undistorted image count mismatch: selected sparse model registered {quality.RegisteredImages}, but undistorter produced {undistorted}.");
 
             cancellationToken.ThrowIfCancellationRequested();
+            stageChanged?.Invoke(5);
             progress?.Report("OpenMVS: CPU-only InterfaceCOLMAP + DensifyPointCloud; CUDA options are not passed.");
             string openMvsOutput = Path.Combine(workspace, "openmvs");
             var dense = openMvsRunner(
@@ -703,6 +710,7 @@ public static class Hce600SelectedBlockRunner
             cancellationToken.ThrowIfCancellationRequested();
             string georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
             string georeferenceReport = Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv");
+            stageChanged?.Invoke(6);
             var georeference = Hce600ColmapGeoreference.TryGeoreferenceBlock(
                 colmapImagesText, block.ImagePaths, task.SourceDirectory, dense.DensePlyPath,
                 georeferencedPly, georeferenceReport);
