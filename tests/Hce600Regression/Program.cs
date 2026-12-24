@@ -3370,19 +3370,6 @@ static void TestHce600SpatialSequenceMatcher(string root)
         "Dense spatial matching must cap every frame to at most 18 spatial neighbors and 26 total neighbors per frame.");
 }
 
-sealed class DisposableRaySet : IDisposable
-{
-    public void Dispose() { }
-}
-
-
-
-
-
-
-
-
-
 static void TestHce600BlockDiagnosticsArtifactWhitelist()
 {
     Require(Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("logs/COLMAP/pooled_feature_extractor.log"),
@@ -3406,3 +3393,18 @@ static void TestHce600BlockDiagnosticsArtifactWhitelist()
     Require(!Hce600BlockDiagnosticsAutoUploadEngine.IsFilterReportArtifactAllowed("frame_0001.ply"),
         "Frame-filter artifacts must remain text-only.");
 }
+
+sealed class DisposableRaySet : IDisposable
+{
+    public void Dispose() { }
+}
+
+
+
+
+
+
+
+
+
+

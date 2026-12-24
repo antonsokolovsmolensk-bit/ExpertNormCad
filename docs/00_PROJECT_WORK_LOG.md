@@ -1442,3 +1442,5 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - `main` v1.10.56, ночные результаты «Багратиона», `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и исходные данные не изменялись.
 
 - Дополнение по безопасности автоотправки: перед включением файлов в ZIP текстовые артефакты проходят redaction секретов и GitHub token patterns. Исправлена инициализация чекбокса: значение берётся из сохранённых настроек, XAML не переопределяет ранее выключенное состояние.
+
+- CI #3090 на package SHA `56263232b76b6bfe1c1f565379fef348ccf222ad`: приложение успешно собралось, raster preservation regression прошёл. HCE600 regression остановился на `CS8803`: новый top-level test function был ошибочно добавлен после `DisposableRaySet` type declaration. Перемещён в блок локальных top-level test functions до объявления типа; runtime код не менялся.

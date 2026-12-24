@@ -484,3 +484,5 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 ### Уточнение безопасности автоматической отправки
 - Текстовые логи и отчёты перед упаковкой проходят redaction для Authorization/Bearer, password/secret/API-key и GitHub token patterns. Сам Fine-grained token читается только в памяти после DPAPI unprotect и не копируется в архив.
 - Чекбокс получает значение из `AppSettingsManager` при открытии окна; XAML не задаёт жёсткое `IsChecked=True`, чтобы не перезаписывать сохранённый выбор пользователя при инициализации окна.
+
+- CI #3090: application build and raster preservation regression passed; HCE600 regression found only a test source-order issue (`CS8803`). The whitelist test function is now placed before the file's type declaration, preserving the top-level statement/local-function structure.
