@@ -182,6 +182,20 @@ public static class Hce600GlobalGraphRegression
         Require(candidates.Any(x => (x.FrameA == "a" && x.FrameB == "b") ||
             (x.FrameA == "b" && x.FrameB == "a")),
             "Visually identical frames should rank as retrieval neighbours.");
+
+        var tiedInputs = Enumerable.Range(0, 128)
+            .Select(i => new Hce600GlobalVisualRetrieval.ImageInput(
+                "tie-frame-" + i.ToString("D3"), aPath, 30))
+            .ToArray();
+        var tiedCandidates = Hce600GlobalVisualRetrieval.BuildCandidates(tiedInputs, neighborsPerImage: 8);
+        var tiedDegrees = tiedInputs.ToDictionary(x => x.FrameId, _ => 0, StringComparer.Ordinal);
+        foreach (var pair in tiedCandidates)
+        {
+            tiedDegrees[pair.FrameA]++;
+            tiedDegrees[pair.FrameB]++;
+        }
+        Require(tiedDegrees.Values.Max() <= 40,
+            "Equal pHash distances must not create early-frame visual hubs through index-order tie bias.");
     }
 
     private static void TestPrimarySurfaceOwnership(string root)
