@@ -364,12 +364,17 @@ public static class Hce600GlobalGraphPreflight
             command.CommandText = "SELECT pair_id,rows FROM matches WHERE pair_id IN (" + list + ")";
             using (var reader = command.ExecuteReader())
                 while (reader.Read()) matchCounts[reader.GetInt64(0)] = reader.GetInt32(1);
-            command.CommandText = "SELECT pair_id,rows,data,config,E FROM two_view_geometries WHERE pair_id IN (" + list + ")";
+            command.CommandText = "SELECT pair_id,rows,data,config,E,F,H FROM two_view_geometries WHERE pair_id IN (" + list + ")";
             using (var reader = command.ExecuteReader())
                 while (reader.Read())
                     geometryRows[reader.GetInt64(0)] = (
-                        reader.GetInt32(1), (byte[])reader[2], reader.GetInt32(3),
-                        reader.IsDBNull(4) ? Array.Empty<byte>() : (byte[])reader[4]);
+                        reader.GetInt32(1), ReadNullableBlob(reader, 2), reader.GetInt32(3),
+                        ReadNullableBlob(reader, 4));
+                    // COLMAP may leave F/H NULL for uncalibrated or degenerate pairs.
+                    // Read them explicitly through the same DBNull-safe path even though
+                    // triangulation currently consumes only E.
+                    _ = ReadNullableBlob(reader, 5);
+                    _ = ReadNullableBlob(reader, 6);
         }
 
         var requiredKeypoints = geometryRows.Where(x => x.Value.Config == 2 && x.Value.Rows > 0)
@@ -418,6 +423,15 @@ public static class Hce600GlobalGraphPreflight
                 matchCounts.TryGetValue(pair.Key, out int raw) ? raw : 0, angle);
         }
         return result;
+    }
+
+    /// <summary>Reads a nullable SQLite BLOB without casting DBNull to byte[].</summary>
+    public static byte[] ReadNullableBlob(SqliteDataReader reader, int ordinal)
+    {
+        if (reader is null) throw new ArgumentNullException(nameof(reader));
+        if (ordinal < 0 || ordinal >= reader.FieldCount) throw new ArgumentOutOfRangeException(nameof(ordinal));
+        return reader.IsDBNull(ordinal) ? Array.Empty<byte>() :
+            reader.GetValue(ordinal) as byte[] ?? Array.Empty<byte>();
     }
 
     private static double? ComputeMedianTriangulationAngle(byte[] essential, byte[] matches, int rows,
