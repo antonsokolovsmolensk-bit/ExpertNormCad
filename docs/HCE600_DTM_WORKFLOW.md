@@ -595,3 +595,8 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 ## 24.12.2026 — CSV newline в регрессионных фикстурах Spatial + Sequence
 
 Windows CI #3146 выявил падение capture-order теста: три тестовых `posFile_NE.txt` содержали буквальный текст `\\n` в заголовке из-за двойного экранирования C#-строки. Исправлены все три заголовка в `tests/Hce600Regression/Program.cs` на реальный перевод строки. Производственный `Hce600SpatialSequenceMatcher` и его правила sequence/spatial matching не менялись. Проверка остаётся незавершённой до успешного Windows CI точного package SHA.
+
+
+## 24.12.2026 — Yaw необязателен для pooled intake и primary ownership
+
+Pooled planning требует конечные E/N/H для каждого кадра. Отсутствующий/неконечный Yaw не исключает кадр и не должен прерывать планирование: он остаётся `null`. При поиске межуровневых bridge-связей yaw tolerance применяется только когда оба кадра имеют конечный Yaw; если хотя бы один Yaw отсутствует, связь определяется пространственным расстоянием и высотным уровнем без yaw-фильтра. Это сохраняет все кадры с валидными координатами, как в режиме «русский3» (smart filtering OFF). Regression `TestHce600PooledFrameIntake` проверяет ImageTask с пустым Yaw.
