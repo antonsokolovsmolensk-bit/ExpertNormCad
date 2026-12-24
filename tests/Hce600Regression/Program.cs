@@ -3513,6 +3513,26 @@ static void TestHce600SpatialSequenceMatcher(string root)
     Require(firstCapturePair.StartsWith("z_first.jpg a_second.jpg", StringComparison.Ordinal),
         "The ±8 sequence window must preserve supplied ImageTask order, not filename or Easting order.");
 
+    string runWorkspace = Path.Combine(root, "pooled-block_RUN_order-fixture");
+    string runImages = Path.Combine(runWorkspace, "images");
+    Directory.CreateDirectory(runImages);
+    var runStaged = new List<string>();
+    var runSidecar = new StringBuilder("ImgName,Northing,Easting,Elevation\\n");
+    for (int i = 0; i < captureNames.Length; i++)
+    {
+        string stagedName = i.ToString("D6", CultureInfo.InvariantCulture) + "_" + captureNames[i];
+        string stagedPath = Path.Combine(runImages, stagedName);
+        File.Copy(captureImages[i], stagedPath);
+        runStaged.Add(stagedPath);
+        runSidecar.AppendLine($"{stagedName},0,{captureEastings[i].ToString(CultureInfo.InvariantCulture)},0");
+    }
+    File.WriteAllText(Path.Combine(runImages, "posFile_NE.txt"), runSidecar.ToString(), new UTF8Encoding(false));
+    string runMatchList = Path.Combine(runWorkspace, "spatial_sequence_match_list.txt");
+    var runResult = Hce600SpatialSequenceMatcher.WriteMatchList(runImages, runStaged, runMatchList);
+    Require(runResult.Success && File.Exists(runMatchList) && new FileInfo(runMatchList).Length > 0 &&
+            File.ReadAllLines(runMatchList)[0].StartsWith("000000_z_first.jpg 000001_a_second.jpg", StringComparison.Ordinal),
+        "A fresh _RUN_ workspace must contain a non-empty current match list with staged names in capture order.");
+
     string denseDir = Path.Combine(root, "spatial-sequence-dense-fixture");
     Directory.CreateDirectory(denseDir);
     var denseImages = new List<string>();
