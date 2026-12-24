@@ -16,8 +16,15 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
     private const uint JobObjectCpuRateControlEnable = 0x1;
     private const uint JobObjectCpuRateControlHardCap = 0x4;
     private readonly SafeFileHandle _job;
+    public int AssignedDescendants { get; }
+    public int FailedDescendantAssignments { get; }
 
-    private PhotogrammetryJobCpuLimiter(SafeFileHandle job) => _job = job;
+    private PhotogrammetryJobCpuLimiter(SafeFileHandle job, int assignedDescendants, int failedDescendantAssignments)
+    {
+        _job = job;
+        AssignedDescendants = assignedDescendants;
+        FailedDescendantAssignments = failedDescendantAssignments;
+    }
 
     public static PhotogrammetryJobCpuLimiter? TryAssign(Process process, out string status)
     {
@@ -84,7 +91,7 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
             }
 
             status = $"Windows Job Object hard CPU cap active: {rate / 100.0:F2}% of total machine capacity; existing descendants assigned={assignedDescendants}, assignment failures={failedDescendants}; future descendants inherit job membership.";
-            return new PhotogrammetryJobCpuLimiter(job);
+            return new PhotogrammetryJobCpuLimiter(job, assignedDescendants, failedDescendants);
         }
         catch (Exception ex)
         {
