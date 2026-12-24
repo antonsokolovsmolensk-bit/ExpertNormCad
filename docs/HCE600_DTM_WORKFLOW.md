@@ -590,3 +590,8 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 
 
 Уточнение fixture resume recovery: `posFile_NE.txt` должен лежать в каталоге ImageTask (`task.SourceDirectory`), рядом с исходными изображениями. Размещение в корне графа не является допустимым расположением для `Hce600SmartFrameFilter`. Регрессионный fixture исправлен на `source-task/posFile_NE.txt`; production-код не изменён.
+
+
+## 24.12.2026 — CSV newline в регрессионных фикстурах Spatial + Sequence
+
+Windows CI #3146 выявил падение capture-order теста: три тестовых `posFile_NE.txt` содержали буквальный текст `\\n` в заголовке из-за двойного экранирования C#-строки. Исправлены все три заголовка в `tests/Hce600Regression/Program.cs` на реальный перевод строки. Производственный `Hce600SpatialSequenceMatcher` и его правила sequence/spatial matching не менялись. Проверка остаётся незавершённой до успешного Windows CI точного package SHA.
