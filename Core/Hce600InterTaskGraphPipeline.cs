@@ -207,7 +207,7 @@ public static class Hce600InterTaskGraphPipeline
                 "--FeatureExtraction.use_gpu", "0",
                 "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
                 "--FeatureExtraction.max_image_size", "2400",
-                "--SiftExtraction.max_num_features", Math.Clamp(maxFeatures, 500, 50000).ToString(CultureInfo.InvariantCulture)
+                "--FeatureExtraction.max_num_features", Math.Clamp(maxFeatures, 500, 50000).ToString(CultureInfo.InvariantCulture)
             };
             var taskInput = sortedTasks.First(t => t.Name.Equals(task.TaskName, StringComparison.OrdinalIgnoreCase));
             var calibration = taskInput.IsMedia ? Hce600CameraCalibration.Read("") :

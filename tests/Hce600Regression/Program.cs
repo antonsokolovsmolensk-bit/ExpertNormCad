@@ -48,6 +48,7 @@ try
     TestHce600MediaAuditAndOverlayMask(root);
     TestHce600PackedExifGpsParsing();
     TestHce600MediaFeatureExtractionArguments();
+    TestHce600PooledFeatureExtractionArguments();
     TestHce600TaskLinkGraph();
     TestHce600TaskPairCandidateBuilder();
     TestHce600MediaGraphNamespaceAndCameras(root);
@@ -1912,8 +1913,29 @@ static void TestHce600MediaFeatureExtractionArguments()
     Require(args.Contains("--FeatureExtraction.use_gpu") &&
             args[args.ToList().IndexOf("--FeatureExtraction.use_gpu") + 1] == "0",
         "Media feature extraction must stay CPU-only in the control profile.");
+    Require(args.Contains("--FeatureExtraction.max_image_size") &&
+            args.Contains("--FeatureExtraction.max_num_features") &&
+            !args.Any(x => x.StartsWith("--SiftExtraction.max_", StringComparison.OrdinalIgnoreCase)),
+        "Media feature extraction must use COLMAP 4.1.1 FeatureExtraction max-size/count option names.");
 }
 
+
+static void TestHce600PooledFeatureExtractionArguments()
+{
+    var args = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
+        "pooled.db", "images", 6, 2500);
+    string Value(string option) => args[Array.IndexOf(args.ToArray(), option) + 1];
+    Require(args[0] == "feature_extractor" &&
+        Value("--FeatureExtraction.max_image_size") == "2400" &&
+        Value("--FeatureExtraction.max_num_features") == "2500",
+        "Pooled feature extraction must use COLMAP 4.1.1 FeatureExtraction option names.");
+    Require(!args.Any(x => x.StartsWith("--SiftExtraction.max_", StringComparison.OrdinalIgnoreCase)),
+        "Pooled feature extraction must not pass legacy SiftExtraction.max_* CLI options.");
+    var capped = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
+        "pooled.db", "images", 6, 12000);
+    Require(capped[Array.IndexOf(capped.ToArray(), "--FeatureExtraction.max_num_features") + 1] == "6000",
+        "Pooled feature extraction must cap max_num_features at 6000.");
+}
 
 static void TestHce600TaskLinkGraph()
 {

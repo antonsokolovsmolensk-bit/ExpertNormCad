@@ -13,6 +13,24 @@ namespace ExpertNormCAD.Core;
 
 public static partial class Hce600BlockStitchEngine
 {
+    public static IReadOnlyList<string> BuildPooledFeatureExtractionArguments(
+        string databasePath, string imagePath, int threads, int maxFeatures)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath))
+            throw new ArgumentException("Pooled feature extraction paths must be non-empty.");
+        if (threads < 1 || maxFeatures < 500)
+            throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "feature_extractor", "--database_path", databasePath, "--image_path", imagePath,
+            "--ImageReader.single_camera", "1",
+            "--FeatureExtraction.use_gpu", "0",
+            "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+            "--FeatureExtraction.max_image_size", "2400",
+            "--FeatureExtraction.max_num_features", Math.Min(maxFeatures, 6000).ToString(CultureInfo.InvariantCulture)
+        };
+    }
+
     /// <summary>
     /// Explicit pooled execution path. The legacy RunAsync path remains unchanged unless
     /// pooledMode is selected; an existing legacy queue-state.json is an unconditional stop.
@@ -48,7 +66,8 @@ public static partial class Hce600BlockStitchEngine
         bool forceRebuildSelected = false,
         Hce600CameraAccuracyOptions? cameraAccuracyOptions = null,
         Action<int>? stageChanged = null,
-        Action<int>? stageSkipped = null)
+        Action<int>? stageSkipped = null,
+        Action<int, string>? stageFailed = null)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -343,6 +362,12 @@ public static partial class Hce600BlockStitchEngine
             if (selectedKeys is not null && !selectedKeys.Contains(blockPlan.Key))
                 continue;
             DateTime blockStartedUtc = DateTime.UtcNow;
+            int activeStage = 0;
+            void StartStage(int stage)
+            {
+                activeStage = stage;
+                stageChanged?.Invoke(stage);
+            }
             string blockId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(blockPlan.Key)))[..16];
             string workspace = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
             string filterReportRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "FRAME_FILTER_REPORTS", blockId);
@@ -550,7 +575,7 @@ public static partial class Hce600BlockStitchEngine
 
                 if (!Directory.Exists(workspace))
                 {
-                    stageChanged?.Invoke(1);
+                    StartStage(1);
                     int originalBlockFrameCount = sourceImages.Length;
                     Directory.CreateDirectory(filterReportRoot);
                     File.WriteAllLines(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ORIGINAL.txt"),
@@ -650,7 +675,7 @@ public static partial class Hce600BlockStitchEngine
                                 if (File.Exists(candidateImagesTxt)) repairImagesTxt = candidateImagesTxt;
                             }
                         }
-                        stageChanged?.Invoke(6);
+                        StartStage(6);
                         var repair = blockNamespace.TryGeoreferenceBlock(repairImagesTxt, imageDir,
                             blockControls, existingDensePly, repairPly,
                             Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT_REPAIR.csv"), cameraAccuracyOptions);
@@ -734,14 +759,7 @@ public static partial class Hce600BlockStitchEngine
                 var firstBinding = blockNamespace.Bindings.First();
                 string cameraPath = Path.Combine(taskDirectories[firstBinding.TaskName], "camera.txt");
                 var calibration = Hce600CameraCalibration.Read(cameraPath);
-                var featureArgs = new List<string>
-                {
-                    "feature_extractor", "--database_path", database, "--image_path", imageDir,
-                    "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
-                    "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                    "--SiftExtraction.max_image_size", "2400",
-                    "--SiftExtraction.max_num_features", Math.Min(maxFeatures, 6000).ToString(CultureInfo.InvariantCulture)
-                };
+                var featureArgs = BuildPooledFeatureExtractionArguments(database, imageDir, threads, maxFeatures).ToList();
                 if (calibration.IsUsable)
                 {
                     featureArgs.Add("--ImageReader.camera_model");
@@ -750,7 +768,7 @@ public static partial class Hce600BlockStitchEngine
                     featureArgs.Add(calibration.ToColmapParameters());
                 }
 
-                stageChanged?.Invoke(2);
+                StartStage(2);
                 progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
                 await Run(colmap, featureArgs, workspace, token, "POOLED", blockNumber, "pooled_feature_extractor", progress);
 
@@ -773,7 +791,7 @@ public static partial class Hce600BlockStitchEngine
                     pooledMatchList);
                 if (pooledPairList.Success)
                 {
-                    stageChanged?.Invoke(3);
+                    StartStage(3);
                     progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±8 последовательных + до 18 пространственных (не более 26 соседей/кадр), R=30 м, |ΔH|≤4 м).");
                     // This list already includes temporal and spatial pairs. Never launch
                     // sequential_matcher after importer was attempted: it would repeat SIFT work
@@ -791,7 +809,7 @@ public static partial class Hce600BlockStitchEngine
                 }
                 else
                 {
-                    stageChanged?.Invoke(3);
+                    StartStage(3);
                     report.Add("  Pooled Spatial + Sequence match list unavailable; using sequential_matcher fallback: " + pooledPairList.Message);
                     await Run(colmap, new[]
                     {
@@ -803,7 +821,7 @@ public static partial class Hce600BlockStitchEngine
                     }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
                 }
 
-                stageChanged?.Invoke(4);
+                StartStage(4);
                 var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads);
                 try
                 {
@@ -909,7 +927,7 @@ public static partial class Hce600BlockStitchEngine
                 if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace) == 0)
                     throw new InvalidDataException("COLMAP image_undistorter не создал undistorted images.");
 
-                stageChanged?.Invoke(5);
+                StartStage(5);
                 var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                     openMvsBin, denseWorkspace, openMvsOutput,
                     GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
@@ -918,7 +936,7 @@ public static partial class Hce600BlockStitchEngine
                 if (!dense.Success)
                     throw new InvalidOperationException("OpenMVS pooled dense reconstruction failed: " + dense.Message);
 
-                stageChanged?.Invoke(6);
+                StartStage(6);
                 var georeference = blockNamespace.TryGeoreferenceBlock(imagesTxt, imageDir,
                     blockControls, dense.DensePlyPath, georeferencedPly,
                     Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"), cameraAccuracyOptions);
@@ -948,6 +966,7 @@ public static partial class Hce600BlockStitchEngine
             }
             catch (Exception ex)
             {
+                if (activeStage > 0) stageFailed?.Invoke(activeStage, ex.Message);
                 string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
                 if (File.Exists(preservedDense))
                 {

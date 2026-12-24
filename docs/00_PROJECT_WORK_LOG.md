@@ -1444,3 +1444,13 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Дополнение по безопасности автоотправки: перед включением файлов в ZIP текстовые артефакты проходят redaction секретов и GitHub token patterns. Исправлена инициализация чекбокса: значение берётся из сохранённых настроек, XAML не переопределяет ранее выключенное состояние.
 
 - CI #3090 на package SHA `56263232b76b6bfe1c1f565379fef348ccf222ad`: приложение успешно собралось, raster preservation regression прошёл. HCE600 regression остановился на `CS8803`: новый top-level test function был ошибочно добавлен после `DisposableRaySet` type declaration. Перемещён в блок локальных top-level test functions до объявления типа; runtime код не менялся.
+
+
+## 24.12.2026 — COLMAP 4.1.1 feature option namespace and explicit stage failure state
+
+- Исправлены все runtime-вызовы `feature_extractor`: `--SiftExtraction.max_image_size` и `--SiftExtraction.max_num_features` заменены на `--FeatureExtraction.max_image_size` и `--FeatureExtraction.max_num_features`. Это включает pooled, legacy per-ImageTask и media/InterTaskGraph preparation paths. Pooled max feature count по-прежнему ограничен 6000.
+- Все matching CLI-команды используют актуальный `--FeatureMatching.*`; устаревшие `--SiftMatching.*` параметры в runtime-командах отсутствуют. Алгоритмические SIFT options `--SiftExtraction.estimate_affine_shape` и `--SiftExtraction.domain_size_pooling` сохранены: это отдельные параметры самого SIFT extractor, а не переименованные max-size/count options.
+- Добавлен regression для pooled feature argument builder и media argument builder. Windows CI проверяет help именно COLMAP 4.1.1: feature_extractor должен объявлять оба `FeatureExtraction.max_*`, matches_importer — `FeatureMatching.max_num_matches`; feature_extractor smoke test запускается с этими параметрами, runtime source сканируется на старые CLI-префиксы.
+- В `Hce600StageProgressPanel` добавлено отдельное красное состояние `✖ Ошибка за мм:сс`. Pooled block catch передаёт явное событие `stageFailed(stageIndex, message)`; этап останавливает таймер и не становится зелёным при переходе к следующему блоку или финализации очереди. История и заголовок блока показывают «завершился с ошибкой», а не «завершён».
+- Существующие явные события старта этапов 1→6, отдельная строка ресурсов, цветные состояния, MeshLab-подобная навигация/выбор в 3D-сцене, скрытые массовые DXF-подписи и фоновая автоотправка диагностик сохранены в этой ветке.
+- Контрольная сборка должна быть проверена на точном package SHA. Реальный повторный запуск block_0004/block_0005 на исходных данных не выполнялся; успешную реконструкцию заранее не заявлять. `main` v1.10.56, ночные результаты, `HCE600_Stitch_Current` и `HCE600_Stitch_Pooled` не изменялись.

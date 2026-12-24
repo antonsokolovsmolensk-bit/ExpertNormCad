@@ -45,12 +45,13 @@ namespace ExpertNormCAD.Core
             int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false,
             IReadOnlyCollection<string>? selectedPooledBlockKeys = null,
             bool useOpenClPreprocessing = false,
-            Action<int>? stageChanged = null, Action<int>? stageSkipped = null)
+            Action<int>? stageChanged = null, Action<int>? stageSkipped = null,
+            Action<int, string>? stageFailed = null)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
                     token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel,
-                    selectedPooledBlockKeys, useOpenClPreprocessing, stageChanged: stageChanged, stageSkipped: stageSkipped).ConfigureAwait(false);
+                    selectedPooledBlockKeys, useOpenClPreprocessing, stageChanged: stageChanged, stageSkipped: stageSkipped, stageFailed: stageFailed).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -538,7 +539,7 @@ namespace ExpertNormCAD.Core
                                             var featureArgs = new List<string> { "feature_extractor", "--database_path", db, "--image_path", imageDir,
                                                 "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
                                                 "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                                                "--FeatureExtraction.max_image_size", "2400", "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture) };
+                                                "--FeatureExtraction.max_image_size", "2400", "--FeatureExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture) };
                                             if (calibration.IsUsable)
                                             {
                                                 featureArgs.Add("--ImageReader.camera_model");
@@ -2124,7 +2125,7 @@ namespace ExpertNormCAD.Core
                 "--FeatureExtraction.use_gpu", "0",
                 "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
                 "--FeatureExtraction.max_image_size", "2400",
-                "--SiftExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
+                "--FeatureExtraction.max_num_features", maxFeatures.ToString(CultureInfo.InvariantCulture)
             };
         }
 

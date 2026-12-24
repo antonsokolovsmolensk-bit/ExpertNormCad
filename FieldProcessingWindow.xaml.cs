@@ -1558,7 +1558,8 @@ namespace ExpertNormCAD
                     denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
                     useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
                     stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
-                    stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage))), CancellationToken.None);
+                    stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
+                    stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))), CancellationToken.None);
                 TxtInventory.Text = report;
                 AppendGroundPointDiscovery(fullRoot);
                 bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);

@@ -13,7 +13,7 @@ namespace ExpertNormCAD;
 /// <summary>Six-stage HCE600 progress driven only by explicit pipeline stage-start events.</summary>
 public sealed class Hce600StageProgressPanel : Border
 {
-    private enum StageState { Waiting, Active, Completed, Skipped }
+    private enum StageState { Waiting, Active, Completed, Failed, Skipped }
 
     private static readonly string[] Titles =
     {
@@ -27,6 +27,7 @@ public sealed class Hce600StageProgressPanel : Border
 
     private static readonly Brush CompletedBrush = new SolidColorBrush(Color.FromRgb(76, 175, 80));
     private static readonly Brush ActiveBrush = new SolidColorBrush(Color.FromRgb(255, 183, 77));
+    private static readonly Brush FailedBrush = new SolidColorBrush(Color.FromRgb(239, 83, 80));
     private static readonly Brush WaitingBrush = new SolidColorBrush(Color.FromRgb(144, 164, 174));
     private readonly TextBlock[] _rows = new TextBlock[6];
     private readonly StageState[] _states = new StageState[6];
@@ -43,6 +44,7 @@ public sealed class Hce600StageProgressPanel : Border
     private int _block;
     private int _blocks;
     private string _detail = string.Empty;
+    private bool _blockFailed;
 
     public Hce600StageProgressPanel()
     {
@@ -148,17 +150,37 @@ public sealed class Hce600StageProgressPanel : Border
         RenderRow(index);
     }
 
+    public void FailActiveStage(int stageIndex, string message)
+    {
+        if (stageIndex < 1 || stageIndex > 6) return;
+        int index = stageIndex - 1;
+        if (_active != index || _stage == null) return;
+        _stage.Stop();
+        _durations[index] = _stage.Elapsed;
+        _states[index] = StageState.Failed;
+        _stage = null;
+        _blockFailed = true;
+        _detail = "Ошибка этапа: " + (message.Length > 150 ? message[..150] + "…" : message);
+        _detailLine.Text = _detail;
+        _timer.Stop();
+        RenderRow(index);
+        RefreshHeader();
+    }
+
     public void Complete()
     {
         CompleteActiveStage();
         _blockWatch.Stop();
         if (_block > 0 && _blockWatch.Elapsed > TimeSpan.Zero)
             _history.Text += (_history.Text.Length == 0 ? string.Empty : "  •  ") +
-                $"Блок {_block} завершён за {Format(_blockWatch.Elapsed)}";
+                (_blockFailed
+                    ? $"Блок {_block} завершился с ошибкой за {Format(_blockWatch.Elapsed)}"
+                    : $"Блок {_block} завершён за {Format(_blockWatch.Elapsed)}");
         _timer.Stop();
         if (_overall.IsRunning) _overall.Stop();
         RefreshHeader();
-        _header.Text = (_blocks > 0 ? $"Блок {_block} из {_blocks}" : "Блок завершён") +
+        _header.Text = (_blocks > 0 ? $"Блок {_block} из {_blocks}" : "Блок") +
+            (_blockFailed ? " завершился с ошибкой" : " завершён") +
             " · время блока " + Format(_blockWatch.Elapsed) + " · общее время " + Format(_overall.Elapsed);
     }
 
@@ -179,10 +201,13 @@ public sealed class Hce600StageProgressPanel : Border
         {
             _blockWatch.Stop();
             if (_block > 0) _history.Text += (_history.Text.Length == 0 ? string.Empty : "  •  ") +
-                $"Блок {_block} завершён за {Format(_blockWatch.Elapsed)}";
+                (_blockFailed
+                    ? $"Блок {_block} завершился с ошибкой за {Format(_blockWatch.Elapsed)}"
+                    : $"Блок {_block} завершён за {Format(_blockWatch.Elapsed)}");
         }
         _block = block;
         _blocks = blocks;
+        _blockFailed = false;
         _active = -1;
         _detail = string.Empty;
         _detailLine.Text = string.Empty;
@@ -228,6 +253,10 @@ public sealed class Hce600StageProgressPanel : Border
             case StageState.Active:
                 status = "  ▶ Выполняется… " + Format(_durations[index]);
                 color = ActiveBrush;
+                break;
+            case StageState.Failed:
+                status = "  ✖ Ошибка за " + Format(_durations[index]);
+                color = FailedBrush;
                 break;
             case StageState.Skipped:
                 status = "  ↷ Пропущен";
