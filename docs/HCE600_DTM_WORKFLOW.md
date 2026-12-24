@@ -906,3 +906,25 @@ ReadVerifiedGeometry выполняет bulk sequential reads и in-memory filte
 Коррекция прежней диагностики: FULL_OPENCV model 6 уже поддерживался в ParseCamera; предыдущая запись документации об отсутствии поддержки была ошибочной. Причина 6 229 singleton components в Gate сборки 59f1ae5 — union-find использовал только config=2 с angle>=3°. Текущая исправленная логика соединяет все verified config=2/inliers>0 рёбра, а угол >=3° оставляет отдельным условием сильных независимых связей и interpass/init eligibility. Это согласуется с независимым подсчётом 225 компонент по диагностическому CSV.
 
 Добавлен real-fixture regression на переданных 16 парах (commit a778d7f879f6fcda448eae37d4f96cfb8847e9c9). Адресное чтение COLMAP BLOB через TEMP-таблицы pair/image IDs внесено в f08b5e6c8ee35d783b60494895afe70d78f74f53; исходная database.db остаётся read-only. CI пока не подтверждён; контрольный mapper не запускать, ZIP не выпускать до зелёного exact-HEAD Windows CI и повторного Gate Check.
+
+
+
+## 2026-12-25 — COLMAP 4.1.1 fixture and corrected Global Graph gates
+
+This section supersedes earlier workflow notes claiming that FULL_OPENCV model 6 was unsupported or that the real row fixture had not been supplied.
+
+### Camera / triangulation regression
+
+COLMAP camera model ID 6 (`FULL_OPENCV`) is supported. Parse all 12 intrinsics/distortion values in COLMAP order: fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6. A regression now uses the real COLMAP 4.1.1 pair `pair_id=2147483649` (image IDs 1 and 2, config=2, original row count 411), including 16 actual match index pairs and the corresponding source keypoint XY coordinates, camera parameters and 72-byte E BLOB. It calls the production C# triangulation routine. The expected angle is finite and non-zero in the low-parallax interval 0.1–2.0°; independent calculation for the 16 selected correspondences is approximately 0.438°. This sample does not establish the median across all 411 inliers.
+
+### Gate topology rule
+
+Every verified config=2 edge (`inliers > 0`) contributes to graph connectivity and Primary/Context partitioning regardless of triangulation angle. The ≥3° angle remains a separate quality criterion and may be required for strict init/interpass locks; it must not be used to disconnect the graph. The old installed build `59f1ae5` incorrectly unioned only sufficient-angle edges, producing 6,229 singleton components when the angle field was empty. The independent edge CSV union produced 225 components and is compatible with the corrected rule.
+
+### SQLite read-path optimization
+
+`ReadVerifiedGeometry` inserts only required `pair_id` / `image_id` values into connection-local TEMP tables and uses indexed lookups for the requested `matches`, `two_view_geometries` and `keypoints` records. Unrelated BLOB rows are not materialized. Batched writes remain transactional. The source COLMAP database is read-only; no schema or row is changed. CPU-safe worker settings are unchanged.
+
+### Verification and release status
+
+Windows CI for `54594556157f7c13d5e88f68279cf8317fceaffb` failed compilation due to CS0136 (nested local name collision) in the keypoint query. The variable is now named `keypointQuery` in commit `2a2f3d3a501f3e6cb12c5477d7293f99a617426a`. Exact-HEAD Windows CI and feature prerelease are still pending. Do not publish the control ZIP or start the mapper until the full CI succeeds and the corrected build produces a new Gate report. The full 411-match angle median and a real rerun of Gate have not yet been confirmed.
