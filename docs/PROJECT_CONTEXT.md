@@ -9680,3 +9680,5 @@ The Job Object is assigned to the launcher immediately after process start. Beca
 Исправление внесено в Core/Hce600GlobalGraphPreflight.cs: восстановлены turningEvents через DetectInPlaceTurningEvents (1,5 м; 300°; максимум 48 кадров), featureTasks из validFrames с сохранением порядка изображений исходного ImageTask, pipelineSourceMap=frameSourceMap. Переменные создаются до resume/fresh ветвления, чтобы одна и та же виртуальная COLMAP namespace использовалась для проверки сохранённой базы и нового прохода. Commit: dc189fa939003c07e2de7fc82760b7ad23ee1b19.
 
 Статус после исправления: кодовая правка внесена; exact-HEAD Windows CI для dc189fa ещё не подтверждён; контрольный ZIP и prerelease не опубликованы. Следующий шаг — проверить оба workflow на точном HEAD, разобрать логи; только при зелёном полном Windows CI разрешена упаковка и проверка Release metadata/asset/SHA-256. Никаких изменений пользовательских очередей, текущих результатов и исходных снимков не выполнять.
+
+[package]
