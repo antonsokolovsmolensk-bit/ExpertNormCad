@@ -314,7 +314,7 @@ Watchdog прекращает дерево процесса при отсутс�
 ## COLMAP / OpenMVS watchdog and bounded spatial matching
 
 - Every external stage runs with redirected stdout/stderr, immediately closed stdin, CPU-only environment and a per-stage log.
-- The watchdog terminates the complete process tree if there are no new stdout/stderr lines, no target-file changes, and process-tree CPU stays at or below 0.1% of all logical cores for 10 continuous minutes. The independent overall stage timeout is 8 hours by default; `matches_importer` is capped at 30 minutes. On termination, the stage log and session diagnostics include command line, PID, CPU/RAM metrics, last 50 output lines and exit status.
+- The watchdog terminates the complete process tree on either of two independent idle conditions: process-tree CPU at or below 0.1% of total logical-core capacity for 3 continuous minutes, OR 15 continuous minutes with no new stdout/stderr and no monitored target-file changes. The independent emergency timeout is 8 hours by default; `matches_importer` has a 2-hour ceiling. SQLite database/WAL/SHM files and files contained in monitored output directories are included in activity detection. On termination, the stage log and session diagnostics include command line, PID, CPU/RAM metrics, last 50 output lines and exit status.
 - Pooled Spatial + Sequence retains the ±15-frame sequence graph. Additional spatial pairs use E/N/H with R=30 m and |ΔH|≤4 m; candidate ranking uses plan distance, |ΔH|, and available Yaw, and a symmetric degree cap limits additional spatial-only edges to 30 per frame; pairs already guaranteed by the ±15 sequence graph do not consume this separate spatial budget. This bounds dense-scene match-list growth without changing coordinates or source images. The 30-minute importer timeout is a safety ceiling, not a guarantee of 3–5-minute completion; actual runtime depends on CPU, image features and SQLite I/O.
 
 
@@ -377,7 +377,7 @@ The active stage has a live HH:MM:SS timer; on stage transition its elapsed dura
 The intended 3–4× speed-up is a target, not a measured result. CPU wall-clock, feature counts, match import time, sparse registration quality and camera residuals must be compared on the same Ryzen 5 5000U test block before accepting a speed-up claim. The stricter graph may change reconstruction connectivity; the existing QA and WORKING / OVERVIEW gates remain mandatory.
 
 ### Release / data safety
-The already-published modeless-window baseline is prerelease #113 (CI #3050, exact package SHA recorded in the preceding section). The new six-stage / CPU-budget changes are not yet packaged. Keep all work on `feature/3d-cloud-pooled-recovery-20261223`; do not touch `main`, nightly results, legacy queues or queue state. Do not publish a stable release. Await green Windows CI on the exact new HEAD before creating a `[package]` commit and test-channel prerelease.
+The modeless-window baseline and six-stage / CPU-budget changes are included in feature prerelease #122 (Windows CI #3059, package SHA `8f653c4524049709385af385a1ce28199c51eeff`). The pooled single-pass matcher and long-stage watchdog correction is included in the same prerelease. Keep all work on `feature/3d-cloud-pooled-recovery-20261223`; do not touch `main`, nightly results, legacy queues or queue state. Do not publish a stable release.
 
 
 ### Финальная интеграция панели и выпуск — 24.12.2026
@@ -405,3 +405,11 @@ The already-published modeless-window baseline is prerelease #113 (CI #3050, exa
 - Do not interpret the configured 2-hour importer timeout as a performance guarantee. Measure CPU time, wall-clock time, imported pair counts, sparse registered-image ratio and reprojection QA on a copy of the user's Ryzen 5 5000U block before claiming successful real-project completion.
 - No changes to main, night-run outputs, legacy queues, queue-state.json, source images, source coordinate sidecars or existing project outputs.
 - Publish only a feature prerelease after exact-SHA Windows CI is green; require prerelease=true, draft=false, make_latest=false, exact ZIP asset ExpertNormCAD-Standard-win-x64.zip and SHA-256 sidecar.
+
+
+### Контрольная сборка pooled watchdog — 24.12.2026
+- Windows CI #3059 / run `51484344003` — success на package SHA `8f653c4524049709385af385a1ce28199c51eeff`; build, raster preservation, HCE600 filter/georeference и traffic identity/SQLite regressions прошли.
+- Feature prerelease #122 / run `51484343954` — success; release `control-feature-122` опубликован на том же SHA с `prerelease=true`, `draft=false`, `make_latest=false`.
+- `ExpertNormCAD-Standard-win-x64.zip`: 140 118 424 bytes; GitHub SHA-256 `2d275c3e5c87c5c9007d8c130b43dcd4aa60dfe4902f202fc0791fb580c9f267`. SHA-256 sidecar присутствует (102 bytes).
+- Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-122
+- Это контрольная сборка feature-ветки. `main` v1.10.56 и пользовательские очереди/данные не изменялись. Реальный прогон 450–500 кадров на Ryzen 5 5000U ещё не подтверждён.

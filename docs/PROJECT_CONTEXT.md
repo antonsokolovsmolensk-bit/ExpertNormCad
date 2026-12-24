@@ -9342,3 +9342,11 @@ Windows control build 51268870415 завершился FAIL не на компи
 - The diagnostic repository was checked through its README and recursive main tree. Its latest visible upload remains uploads/20261224_085618_11c131df; it contains a media manifest but no 11:26:02 COLMAP log. The 11:26:02 evidence in this entry is the excerpt supplied directly by the owner; no unprovided diagnostic archive is claimed as read.
 - Protected state unchanged: no writes to main, night-run outputs, HCE600_Stitch_Current, HCE600_Stitch_Pooled, old queue-state.json, source photos, posFile_NE.txt, or project results.
 - Release remains a feature prerelease only: prerelease=true, draft=false, make_latest=false, exact asset ExpertNormCAD-Standard-win-x64.zip plus SHA-256 sidecar. Verify green Windows CI on this exact [package] commit and confirm release metadata/asset/hash before calling it delivered.
+
+
+## Точка продолжения — pooled watchdog package #122 (24.12.2026)
+- Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`; кодовый/package SHA `8f653c4524049709385af385a1ce28199c51eeff`.
+- Исправлено: watchdog idle criteria (CPU ≤0.1% total logical-core capacity for 3 min OR 15 min without stdout/stderr and target-file changes); emergency ceilings: `matches_importer` 2 h, other COLMAP/Mapper/OpenMVS 8 h. Combined pooled match list is imported once; after successful importer the pipeline proceeds directly to Mapper, with no second `sequential_matcher`.
+- Windows CI #3059 (`51484344003`) and Feature prerelease #122 (`51484343954`) passed on exact package SHA. Release `control-feature-122`: prerelease=true, draft=false, make_latest=false; ZIP size 140118424 bytes; SHA-256 `2d275c3e5c87c5c9007d8c130b43dcd4aa60dfe4902f202fc0791fb580c9f267`; sidecar present.
+- Реальный прогон на копии блока 450–500 кадров Ryzen 5 5000U ещё не подтверждён; измеренную производительность/качество геопривязки не заявлять до такого теста.
+- `main` v1.10.56, ночные результаты, `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и пользовательские данные не изменялись.

@@ -1334,5 +1334,9 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 
 **Статус сдачи:**
 - СДЕЛАНО В КОДЕ: single-pass matching, отсутствие sequential fallback после запуска importer, новый watchdog и regression tests.
-- СОБРАНО / ПРОВЕРЕНО: ожидать Windows CI на точном package SHA; до успешного результата не объявлять сборку зелёной.
-- ПЛАН: проверить package workflow, Windows CI, prerelease metadata (prerelease=true, draft=false, make_latest=false), ZIP ExpertNormCAD-Standard-win-x64.zip, sidecar и SHA-256.
+- СОБРАНО / ПРОВЕРЕНО: Windows CI #3059 / run `51484344003` прошёл на exact package SHA `8f653c4524049709385af385a1ce28199c51eeff`; Feature prerelease #122 / run `51484343954` опубликован на том же SHA.
+- Release `control-feature-122`: `prerelease=true`, `draft=false`, `make_latest=false`; ZIP `ExpertNormCAD-Standard-win-x64.zip` — 140 118 424 bytes, SHA-256 `2d275c3e5c87c5c9007d8c130b43dcd4aa60dfe4902f202fc0791fb580c9f267`; sidecar `.sha256` присутствует (102 bytes).
+- ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ: фактический перерасчёт большого блока 450–500 кадров на Ryzen 5 5000U ещё не выполнен; CI не заменяет полевой прогон.
+
+
+**Результат выпуска — 24.12.2026:** Windows CI #3059 (`51484344003`) и Feature prerelease #122 (`51484343954`) завершились success на package SHA `8f653c4524049709385af385a1ce28199c51eeff`. Release `control-feature-122` имеет `prerelease=true`, `draft=false`, `make_latest=false`; asset `ExpertNormCAD-Standard-win-x64.zip` (140118424 bytes), SHA-256 `2d275c3e5c87c5c9007d8c130b43dcd4aa60dfe4902f202fc0791fb580c9f267`, sidecar `.sha256` присутствует. URL: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-122. Реальный тест блока 450–500 кадров остаётся отдельной проверкой.
