@@ -1032,7 +1032,8 @@ namespace ExpertNormCAD
                         denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
                         useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
                         selectedPooledBlockKeys: selected.Select(x => x.Key).ToArray(),
-                        stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage))));
+                        stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
+                        stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage))));
                     TxtResumeStatus.Text = "Pooled выбранные блоки обработаны; проверка и отчёт завершены.";
                     TxtInventory.AppendText("HCE600 POOLED SELECTED-BLOCK RUN" + Environment.NewLine +
                         pooledReport + Environment.NewLine);
@@ -1416,7 +1417,8 @@ namespace ExpertNormCAD
                 // Progress callbacks still return to the UI through Progress<string>.
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(taskDirectory, output,
                     blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
-                    () => true, stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage))), CancellationToken.None);
+                    () => true, stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
+                    stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage))), CancellationToken.None);
                 string[] extensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" };
                 string[] images = Directory.EnumerateFiles(taskDirectory, "*", SearchOption.AllDirectories)
                     .Where(path => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))

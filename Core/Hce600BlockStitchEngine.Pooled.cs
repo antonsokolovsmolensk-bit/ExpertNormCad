@@ -47,7 +47,8 @@ public static partial class Hce600BlockStitchEngine
         bool planOnly = false,
         bool forceRebuildSelected = false,
         Hce600CameraAccuracyOptions? cameraAccuracyOptions = null,
-        Action<int>? stageChanged = null)
+        Action<int>? stageChanged = null,
+        Action<int>? stageSkipped = null)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -847,6 +848,8 @@ public static partial class Hce600BlockStitchEngine
                     report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; {reason} Minimum={minimumRegisteredImages}; sparse model and QA were preserved at {sparseQaPath}. OpenMVS and georeferencing were not started.");
                     progress?.Report($"POOLED {blockNumber}: {reason} OpenMVS пропущен; sparse-модель сохранена для диагностики.");
                     failed++;
+                    stageSkipped?.Invoke(5);
+                    stageSkipped?.Invoke(6);
                     continue;
                 }
 

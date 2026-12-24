@@ -311,7 +311,8 @@ public sealed class Hce600ForceRebuildWindow : Window
                     progress: progress, stopAfterCurrentBlock: () => _stopAfterCurrentBlock,
                     resumeOnly: true, denseResolutionLevel: 1,
                     selectedBlockKeys: pooledKeys, forceRebuildSelected: true,
-                    stageChanged: stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
+                    stageChanged: stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage)),
+                    stageSkipped: stage => Dispatcher.Invoke(() => _stages.SkipStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
                 Dispatcher.Invoke(() =>
                 {
                     _status.Text = report;
@@ -380,7 +381,8 @@ public sealed class Hce600ForceRebuildWindow : Window
                     var result = await Task.Run(async () => await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
                         selection.Inspection, selection.Queue, key, selection.Output,
                         Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken.None, progress,
-                        stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
+                        stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage)),
+                        stage => Dispatcher.Invoke(() => _stages.SkipStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
                     outcomes.Add(key + ": " + (result.RoutedLayer == "WORKING" ? "прошёл проверку" :
                         result.RoutedLayer == "OVERVIEW" ? "сохранён для просмотра" : "требует дополнительной проверки"));
                     Dispatcher.Invoke(() =>

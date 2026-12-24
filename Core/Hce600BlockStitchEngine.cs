@@ -45,12 +45,12 @@ namespace ExpertNormCAD.Core
             int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false,
             IReadOnlyCollection<string>? selectedPooledBlockKeys = null,
             bool useOpenClPreprocessing = false,
-            Action<int>? stageChanged = null)
+            Action<int>? stageChanged = null, Action<int>? stageSkipped = null)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
                     token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel,
-                    selectedPooledBlockKeys, useOpenClPreprocessing, stageChanged: stageChanged).ConfigureAwait(false);
+                    selectedPooledBlockKeys, useOpenClPreprocessing, stageChanged: stageChanged, stageSkipped: stageSkipped).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

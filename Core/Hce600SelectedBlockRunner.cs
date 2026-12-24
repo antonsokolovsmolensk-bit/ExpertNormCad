@@ -153,26 +153,26 @@ public static class Hce600SelectedBlockRunner
     public static Task<Result> ForceRebuildNeedsReviewAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
-        IProgress<string>? progress = null, Action<int>? stageChanged = null) =>
+        IProgress<string>? progress = null, Action<int>? stageChanged = null, Action<int>? stageSkipped = null) =>
         ForceRebuildNeedsReviewCoreAsync(inspection, queue, blockKey, outputRoot, threads,
             cancellationToken, progress, ResolveColmap(), ResolveOpenMvsBin(),
-            RunColmap, RunOpenMvs, validateToolchain: true, stageChanged: stageChanged);
+            RunColmap, RunOpenMvs, validateToolchain: true, stageChanged: stageChanged, stageSkipped: stageSkipped);
 
     public static Task<Result> ForceRebuildNeedsReviewWithAdaptersAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
         IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
-        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, Action<int>? stageChanged = null) =>
+        ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, Action<int>? stageChanged = null, Action<int>? stageSkipped = null) =>
         ForceRebuildNeedsReviewCoreAsync(inspection, queue, blockKey, outputRoot, threads,
             cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
-            colmapRunner, openMvsRunner, validateToolchain: false, stageChanged: stageChanged);
+            colmapRunner, openMvsRunner, validateToolchain: false, stageChanged: stageChanged, stageSkipped: stageSkipped);
 
     private static async Task<Result> ForceRebuildNeedsReviewCoreAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
         IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
         ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, bool validateToolchain,
-        Action<int>? stageChanged = null)
+        Action<int>? stageChanged = null, Action<int>? stageSkipped = null)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
@@ -204,7 +204,7 @@ public static class Hce600SelectedBlockRunner
         {
             run = await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
                 cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
-                colmapRunner, openMvsRunner, validateToolchain, stageChanged).ConfigureAwait(false);
+                colmapRunner, openMvsRunner, validateToolchain, stageChanged, stageSkipped).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception pipelineError)
@@ -444,7 +444,7 @@ public static class Hce600SelectedBlockRunner
         ColmapStageRunner colmapRunner,
         OpenMvsStageRunner openMvsRunner,
         bool validateToolchain,
-        Action<int>? stageChanged = null)
+        Action<int>? stageChanged = null, Action<int>? stageSkipped = null)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
@@ -668,7 +668,11 @@ public static class Hce600SelectedBlockRunner
             File.WriteAllText(qaPath, System.Text.Json.JsonSerializer.Serialize(qa,
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             if (quality.RegisteredImages < minimumRegistered)
+            {
+                stageSkipped?.Invoke(5);
+                stageSkipped?.Invoke(6);
                 throw new InvalidDataException($"COLMAP sparse QA rejected all models: best model registered {quality.RegisteredImages}/{block.ImagePaths.Count} images; required at least {minimumRegistered} (75% and minimum 15). QA: {qaPath}");
+            }
             if (!double.IsFinite(quality.MeanReprojectionError) || quality.MeanReprojectionError > 2.0 ||
                 !double.IsFinite(quality.P95ReprojectionError) || quality.P95ReprojectionError > 4.0)
                 throw new InvalidDataException($"COLMAP sparse QA rejected model: mean reprojection error {quality.MeanReprojectionError:F3}px (limit 2.0), P95 {quality.P95ReprojectionError:F3}px (limit 4.0). QA: {qaPath}");
