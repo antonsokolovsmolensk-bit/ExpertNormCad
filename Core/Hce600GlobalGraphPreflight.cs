@@ -456,10 +456,10 @@ public static class Hce600GlobalGraphPreflight
                 }
                 tx.Commit();
             }
-            using var command = connection.CreateCommand();
-            command.CommandText = @"SELECT k.image_id,k.rows,k.cols,k.data FROM keypoints AS k
+            using var keypointQuery = connection.CreateCommand();
+            keypointQuery.CommandText = @"SELECT k.image_id,k.rows,k.cols,k.data FROM keypoints AS k
  WHERE k.image_id IN (SELECT image_id FROM RequestedImages);";
-            using var reader = command.ExecuteReader();
+            using var reader = keypointQuery.ExecuteReader();
             while (reader.Read())
             {
                 token.ThrowIfCancellationRequested();
