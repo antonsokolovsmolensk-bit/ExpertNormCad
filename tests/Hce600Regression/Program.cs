@@ -2520,8 +2520,16 @@ static void TestSmartFrameFilter(string root)
     };
     File.WriteAllLines(Path.Combine(task, "posFile_NE.txt"), rows);
     string[] images = names.Select(n => Path.Combine(task, n)).ToArray();
+    var defaultOptions = new Hce600SmartFrameFilter.Options();
+    Require(!defaultOptions.Enabled,
+        "Strict HCE600 smart filtering must be disabled by default.");
+    string defaultCsv = Path.Combine(root, "smart-filter-default-off.csv");
+    var defaultResult = Hce600SmartFrameFilter.Filter(task, images, defaultCsv, defaultOptions);
+    Require(defaultResult.SelectedImages.Count == images.Length && defaultResult.ExcludedImages.Count == 0,
+        "Default-off filtering must preserve every valid ImageTask frame.");
     string csv = Path.Combine(root, "smart-filter.csv");
-    var result = Hce600SmartFrameFilter.Filter(task, images, csv);
+    var result = Hce600SmartFrameFilter.Filter(task, images, csv,
+        new Hce600SmartFrameFilter.Options(Enabled: true));
     Require(result.InputCount == 10 && result.SelectedImages.Count == 4,
         "Smart filter must retain the base, in-place yaw turn and the two valid GNSS neighbours.");
     Require(result.ExcludedByReason.GetValueOrDefault("duplicate_stationary") == 1,
@@ -3456,6 +3464,30 @@ static void TestHce600SpatialSequenceMatcher(string root)
     Require(lines.Any(x => x.Contains("frame_00.jpg", StringComparison.Ordinal) &&
                            x.Contains("frame_17.jpg", StringComparison.Ordinal)),
         "Spatially close first/last frames must be included despite a large sequence gap.");
+
+
+    // The input order is the ImageTask capture order, even when filenames and E coordinates disagree.
+    string orderDir = Path.Combine(root, "spatial-sequence-capture-order");
+    Directory.CreateDirectory(orderDir);
+    string[] captureNames = { "z_first.jpg", "a_second.jpg", "m_third.jpg" };
+    double[] captureEastings = { 300, 100, 200 };
+    var captureImages = new List<string>();
+    var captureCsv = new StringBuilder("ImgName,Northing,Easting,Elevation\\n");
+    for (int i = 0; i < captureNames.Length; i++)
+    {
+        string image = Path.Combine(orderDir, captureNames[i]);
+        File.WriteAllBytes(image, new byte[] { 1, 2, 3 });
+        captureImages.Add(image);
+        captureCsv.AppendLine($"{captureNames[i]},0,{captureEastings[i].ToString(CultureInfo.InvariantCulture)},0");
+    }
+    File.WriteAllText(Path.Combine(orderDir, "posFile_NE.txt"), captureCsv.ToString(), new UTF8Encoding(false));
+    string captureList = Path.Combine(orderDir, "capture-order-match-list.txt");
+    var captureResult = Hce600SpatialSequenceMatcher.WriteMatchList(orderDir, captureImages, captureList);
+    Require(captureResult.Success && captureResult.SequencePairs == 3,
+        "Capture-order fixture must produce all three sequential pairs.");
+    string firstCapturePair = File.ReadAllLines(captureList)[0];
+    Require(firstCapturePair.StartsWith("z_first.jpg a_second.jpg", StringComparison.Ordinal),
+        "The ±8 sequence window must preserve supplied ImageTask order, not filename or Easting order.");
 
     string denseDir = Path.Combine(root, "spatial-sequence-dense-fixture");
     Directory.CreateDirectory(denseDir);
