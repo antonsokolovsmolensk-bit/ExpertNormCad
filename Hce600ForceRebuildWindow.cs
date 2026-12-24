@@ -124,6 +124,7 @@ public sealed class Hce600ForceRebuildWindow : Window
     private void SaveSmartFrameFilteringSetting()
     {
         AppSettingsManager.Current.Hce600SmartFrameFilteringEnabled = _smartFrameFiltering.IsChecked == true;
+        AppSettingsManager.Current.Hce600SmartFrameFilteringConfigured = true;
         AppSettingsManager.Save();
     }
 
