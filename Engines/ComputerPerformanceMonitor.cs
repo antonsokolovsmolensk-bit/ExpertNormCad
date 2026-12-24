@@ -46,9 +46,7 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (process.HasExited) { ChildProcesses.TryRemove(process.Id, out _); return; }
-                int logical = Math.Max(1, Environment.ProcessorCount);
-                int allowed = logical <= 2 ? logical : (highLoad ? Math.Min(2, logical) : Math.Min(4, logical));
-                long mask = allowed >= 63 ? long.MaxValue : ((1L << allowed) - 1L);
+                long mask = Hce600LaptopComputePolicy.GetAffinityMask(Environment.ProcessorCount, highLoad);
                 process.ProcessorAffinity = new IntPtr(mask);
                 process.PriorityClass = highLoad ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
             }
@@ -107,8 +105,8 @@ namespace ExpertNormCAD.Engines
             catch { }
 
             int logical = Math.Max(1, Environment.ProcessorCount);
-            int threads = Math.Max(1, Math.Min(2, logical / 6));
-            return $"CPU {logical} логических потоков; COLMAP/OpenMVS до {threads} рабочих потоков; {ram}; {disk}; GPU backend: CPU-only, CUDA отключён.";
+            int threads = Hce600LaptopComputePolicy.ClampColmapThreads(logical);
+            return $"CPU {logical} логических потоков; профиль Laptop Safe: COLMAP/OpenMVS до {threads} рабочих потоков, максимум {threads} логических CPU; {ram}; {disk}; GPU backend: CPU-only, CUDA отключён.";
         }
 
         public static ComputerPerformanceMonitor Start(string operation, Action<string>? snapshotCallback = null)
@@ -194,7 +192,7 @@ namespace ExpertNormCAD.Engines
                             ["ОЗУ_процесса_private_МБ"] = (_process.PrivateMemorySize64 / 1048576.0).ToString("F0", CultureInfo.InvariantCulture),
                             ["Потоки_процесса"] = _process.Threads.Count.ToString(CultureInfo.InvariantCulture),
                             ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
-                            ["Адаптивное_ограничение_дочерних_процессов"] = "BelowNormal; 2 CPU при загрузке >=82% или свободной RAM <3 ГБ, иначе до 4 CPU"
+                            ["Адаптивное_ограничение_дочерних_процессов"] = "Laptop Safe: максимум 2 логических CPU; при загрузке >=82% или свободной RAM <3 ГБ — 1 CPU и Idle priority"
                         });
 
                     _snapshotCallback?.Invoke($"CPU системы {systemCpu}; CPU ExpertNormCAD {processCpuPct:F1}%; RAM {ram}; память процесса {_process.WorkingSet64 / 1048576.0:F0} МБ; COLMAP/OpenMVS CPU-only.");

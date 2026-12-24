@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using ExpertNormCAD.Core;
 using Microsoft.Data.Sqlite;
 using OpenCvSharp;
+using ExpertNormCAD.Engines;
 
 namespace ExpertNormCAD.Core;
 
@@ -50,6 +51,9 @@ public static class Hce600GlobalGraphPreflight
     {
         ArgumentNullException.ThrowIfNull(allFrameRecords);
         ArgumentNullException.ThrowIfNull(validFrames);
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
+        // pHash/edge retrieval runs in-process, so constrain OpenCV's own worker pool too.
+        Cv2.SetNumThreads(Hce600LaptopComputePolicy.MaxColmapWorkerThreads);
         ArgumentNullException.ThrowIfNull(taskInputs);
         ArgumentNullException.ThrowIfNull(frameSourceMap);
         if (allFrameRecords.Count == 0 || validFrames.Count == 0)
@@ -114,7 +118,7 @@ public static class Hce600GlobalGraphPreflight
         var colmapRun = await Hce600InterTaskGraphPipeline.RunAsync(
             colmap, runRoot, featureTasks,
             Array.Empty<Hce600TaskPairCandidateBuilder.ImagePosition>(),
-            maxFeatures, Math.Clamp(threads, 1, 8), token, progress, runRoot,
+            maxFeatures, threads, token, progress, runRoot,
             candidates, pipelineSourceMap).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(colmapRun.CommonDatabasePath) ||
             !File.Exists(colmapRun.CommonDatabasePath))

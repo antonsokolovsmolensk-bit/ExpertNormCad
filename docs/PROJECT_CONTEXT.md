@@ -9598,3 +9598,19 @@ The preflight writes:
 - HCE600_GLOBAL_GRAPH_ISOLATED_FRAMES.csv — reason and explicit separate-block/skip decision.
 
 Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windows build and regression workflow 51555893943. Its feature-prerelease workflow was intentionally skipped because the commit was not a package commit. The final package commit must run its own CI and publish the updater-visible control prerelease before the ZIP is treated as downloadable/validated. The first field validation remains a separate run on a copy of Bagration; CI success does not prove field accuracy.
+
+
+## 2026-12-24 — Laptop Safe: единый лимит CPU для HCE600 pooled
+
+Владелец повторно подтвердил постоянное требование не перегружать ноутбук. Разбор свежих логов `uploads/20261224_181231_d578d7e7` показал, что pooled COLMAP запускался с `--FeatureExtraction.num_threads 8` и `--FeatureMatching.num_threads 8`, mapper — с `--Mapper.num_threads 8` на машине с 12 логическими процессорами. При этом старый адаптивный супервизор допускал до четырёх логических CPU в обычном режиме, а Global Graph `Hce600InterTaskGraphPipeline.RunColmap` вообще обходил общий супервизор, приоритет, affinity и process-tree метрики. Это конкретный архитектурный пробел, а не повод сокращать число кадров или связи графа.
+
+Принято инженерное исправление:
+- единый `Hce600LaptopComputePolicy`: максимум 2 worker threads для COLMAP/OpenMVS; при системной загрузке >=82% или свободной RAM <3 GB — максимум 1 logical CPU и Idle priority;
+- pooled runner, Global Graph preflight и inter-task pipeline принудительно ограничивают COLMAP thread arguments до 2, даже если вызывающий код передал 8;
+- Global Graph COLMAP launcher переведён на `PhotogrammetryProcessDiagnostics`, поэтому получает общий supervisor, BelowNormal/Idle priority, CPU affinity, cancellation/watchdog и метрики дерева процессов;
+- OpenCV retrieval ограничивает собственный worker pool двумя потоками; внешние native math runtimes получают OMP=2, OpenBLAS/MKL=1;
+- геометрия, пять каналов связей, число кадров, параметры верификации и gate не ослабляются. Ограничивается только параллелизм; тяжёлые стадии остаются последовательными.
+
+Ограничение: два logical CPU и BelowNormal priority — это консервативный лимит вычислительных потоков, но не гарантированный процентный CPU hard-cap. Фактическую системную загрузку и температуру надо проверить на контрольном запуске; при необходимости отдельным этапом добавить Windows Job Object CPU-rate hard cap после подтверждения совместимости с процессным деревом COLMAP.
+
+Статус этой записи: **СДЕЛАНО В КОДЕ** после commit и CI; **СОБРАНО** только после успешного Windows CI; **ПРОВЕРЕНО НА РЕАЛЬНОМ НОУТБУКЕ** — не подтверждено до следующего изолированного запуска. Текущие `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, очереди, исходные фото, sidecar и результаты не изменять. `main` не менять.

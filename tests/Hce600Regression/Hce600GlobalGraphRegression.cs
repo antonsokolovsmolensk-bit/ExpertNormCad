@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using ExpertNormCAD.Core;
+using ExpertNormCAD.Engines;
 using Microsoft.Data.Sqlite;
 using OpenCvSharp;
 
@@ -9,6 +10,15 @@ public static class Hce600GlobalGraphRegression
 {
     public static void Run(string root)
     {
+        Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 2,
+            "Laptop Safe must cap COLMAP worker threads at two even when callers request eight.");
+        Require(Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(12, highLoad: false) == 2 &&
+            Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(12, highLoad: true) == 1,
+            "Laptop Safe must use at most two logical CPUs, dropping to one under high system load.");
+        Require(Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: false) == 3 &&
+            Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: true) == 1,
+            "Laptop Safe affinity masks must match the selected CPU budget.");
+
         byte[] essentialBlob = Enumerable.Range(1, 9)
             .SelectMany(value => BitConverter.GetBytes((double)value)).ToArray();
         double[] decodedEssential = Hce600GlobalGraphPreflight.DecodeEssentialMatrixValues(essentialBlob);

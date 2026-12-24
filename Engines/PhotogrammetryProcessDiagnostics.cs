@@ -51,6 +51,11 @@ namespace ExpertNormCAD.Engines
             startInfo.Environment["CUDA_VISIBLE_DEVICES"] = "-1";
             startInfo.Environment["OPENCV_OPENCL_RUNTIME"] = "disabled";
             startInfo.Environment["QT_QPA_PLATFORM"] = "offscreen";
+            // Keep nested native math runtimes from silently creating wider worker pools.
+            startInfo.Environment["OMP_NUM_THREADS"] = Hce600LaptopComputePolicy.MaxColmapWorkerThreads.ToString(CultureInfo.InvariantCulture);
+            startInfo.Environment["OMP_THREAD_LIMIT"] = Hce600LaptopComputePolicy.MaxColmapWorkerThreads.ToString(CultureInfo.InvariantCulture);
+            startInfo.Environment["OPENBLAS_NUM_THREADS"] = "1";
+            startInfo.Environment["MKL_NUM_THREADS"] = "1";
             Directory.CreateDirectory(Path.GetDirectoryName(logPath) ?? AppDomain.CurrentDomain.BaseDirectory);
             string arguments = startInfo.ArgumentList.Count > 0
                 ? string.Join(" ", startInfo.ArgumentList.Select(QuoteArgument))

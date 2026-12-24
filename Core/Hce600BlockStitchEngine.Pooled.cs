@@ -20,6 +20,7 @@ public static partial class Hce600BlockStitchEngine
             throw new ArgumentException("Pooled feature extraction paths must be non-empty.");
         if (threads < 1 || maxFeatures < 500)
             throw new ArgumentOutOfRangeException(nameof(threads));
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
         return new[]
         {
             "feature_extractor", "--database_path", databasePath, "--image_path", imagePath,
@@ -104,6 +105,8 @@ public static partial class Hce600BlockStitchEngine
         }
         // Enforce profile detection inside the engine too; direct API callers cannot force UAV settings onto HCE600 inputs.
         captureProfile = Hce600CaptureProfileResolver.Resolve(source, captureProfile);
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
+        progress?.Report($"Профиль Laptop Safe: COLMAP до {threads} рабочих потоков; OpenMVS до {Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads}; геометрия и набор кадров не сокращаются.");
         if (explicitReplan)
         {
             for (DirectoryInfo? ancestor = new DirectoryInfo(output); ancestor != null; ancestor = ancestor.Parent)

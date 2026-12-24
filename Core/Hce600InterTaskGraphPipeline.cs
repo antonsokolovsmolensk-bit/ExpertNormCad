@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
+using ExpertNormCAD.Engines;
 
 namespace ExpertNormCAD.Core;
 
@@ -83,6 +84,7 @@ public static class Hce600InterTaskGraphPipeline
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord>? frameCandidates = null,
         IReadOnlyDictionary<string, (string TaskName, string RelativePath)>? frameSourceMap = null)
     {
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
         // Keep the user profile in the established 01_РЕЗУЛЬТАТЫ location while
         // allowing the QA workspace itself to live at the top level of the run folder.
         string workspace = Path.Combine(workspaceRoot ?? resultsRoot, "_IMAGE_TASK_GRAPH");
@@ -1020,6 +1022,7 @@ public static class Hce600InterTaskGraphPipeline
         string workingDirectory, string logPath, CancellationToken token)
     {
         bool batch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+        string[] arguments = args.ToArray();
         var psi = new ProcessStartInfo
         {
             FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : executable,
@@ -1027,29 +1030,16 @@ public static class Hce600InterTaskGraphPipeline
             RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
         };
         if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
-        foreach (string arg in args) psi.ArgumentList.Add(arg);
-        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-        using var process = new Process { StartInfo = psi };
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-        process.OutputDataReceived += (_, e) => { if (e.Data != null) lock (stdout) stdout.AppendLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (stderr) stderr.AppendLine(e.Data); };
-        if (!process.Start()) throw new InvalidOperationException("Не удалось запустить COLMAP: " + executable);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        try { await process.WaitForExitAsync(token).ConfigureAwait(false); }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(entireProcessTree: true); } catch { }
-            throw;
-        }
-        string output;
-        string error;
-        lock (stdout) output = stdout.ToString();
-        lock (stderr) error = stderr.ToString();
-        File.WriteAllText(logPath, output + Environment.NewLine + error, new UTF8Encoding(false));
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"COLMAP завершился с кодом {process.ExitCode}; журнал: {logPath}\n{error}");
+        foreach (string arg in arguments) psi.ArgumentList.Add(arg);
+        string? databasePath = null;
+        for (int i = 0; i + 1 < arguments.Length; i++)
+            if (arguments[i].Equals("--database_path", StringComparison.OrdinalIgnoreCase))
+            { databasePath = arguments[i + 1]; break; }
+        // Global Graph previously bypassed the shared supervisor and resource policy.
+        await PhotogrammetryProcessDiagnostics.RunAsync(
+            psi, "COLMAP", arguments.FirstOrDefault() ?? "global_graph",
+            logPath, "pipeline=HCE600-GlobalGraph", token,
+            activityFilePath: databasePath).ConfigureAwait(false);
     }
 
     private static double Median(IReadOnlyCollection<double> values)
