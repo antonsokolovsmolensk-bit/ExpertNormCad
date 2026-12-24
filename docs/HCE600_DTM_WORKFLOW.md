@@ -353,3 +353,28 @@ Selected-block recovery использует ограниченный Spatial + 
 - ZIP `ExpertNormCAD-Standard-win-x64.zip`: 140 114 252 bytes; SHA-256: `f28a32f93420ccda869b58e0c0c075ddbf4f74f0b8ec38fdefdc2d9fc6b9151e`; SHA-256 sidecar присутствует (102 bytes).
 - Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-113
 - Ручная проверка переключения окон и безопасного закрытия во время реального пересчёта на пользовательском ПК ещё не заявляется как выполненная.
+
+
+## 24.12.2026 — Six-stage HCE600 progress and bounded CPU matching
+
+### User-facing progress
+The force-rebuild window and the primary HCE600 window now share a six-stage progress panel:
+1. Frame filtering / quality screening (the latest filter message is shown, including before/kept counts when emitted by the filter).
+2. COLMAP Feature Extraction.
+3. Spatial + Sequence matching (including match-list / pair count details when emitted).
+4. COLMAP Mapper and local E/N/H pose priors for МСК-25.
+5. OpenMVS dense colored cloud (Level 1 / Level 0).
+6. Accuracy QA and WORKING / OVERVIEW routing.
+
+The active stage has a live HH:MM:SS timer; on stage transition its elapsed duration is frozen as «Завершён за …». The panel reports the current block when a `Блок n/N` or `POOLED n/N` progress token is available, preserves completed block elapsed times in the panel history, and displays elapsed block / overall queue time. Stage detail values are taken from actual engine messages; no frame counts or pair counts are inferred when absent. A stage for which no engine progress event exists can remain «Ожидает» / «Пропущен» rather than being falsely marked completed.
+
+### CPU workload profile
+- Pooled recovery now requests 6,000 SIFT features per image instead of 12,000.
+- COLMAP `FeatureMatching.max_num_matches=8192` is applied to custom `matches_importer` and fallback / selected matching argument builders.
+- Spatial + Sequence candidate graph uses ±8 sequential neighbors, up to 18 spatial neighbors, and a symmetric maximum of 26 combined neighbors per frame. The total cap includes sequence edges (unlike the previous independent 30-spatial cap).
+- Regression fixture now checks the expected 108 sequence edges for 18 images, deduplication of the extra spatial edge, and the total-degree ceiling of 26.
+
+The intended 3–4× speed-up is a target, not a measured result. CPU wall-clock, feature counts, match import time, sparse registration quality and camera residuals must be compared on the same Ryzen 5 5000U test block before accepting a speed-up claim. The stricter graph may change reconstruction connectivity; the existing QA and WORKING / OVERVIEW gates remain mandatory.
+
+### Release / data safety
+The already-published modeless-window baseline is prerelease #113 (CI #3050, exact package SHA recorded in the preceding section). The new six-stage / CPU-budget changes are not yet packaged. Keep all work on `feature/3d-cloud-pooled-recovery-20261223`; do not touch `main`, nightly results, legacy queues or queue state. Do not publish a stable release. Await green Windows CI on the exact new HEAD before creating a `[package]` commit and test-channel prerelease.

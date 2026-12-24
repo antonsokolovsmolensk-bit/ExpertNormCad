@@ -1278,3 +1278,30 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-113
 - Ветка feature на package SHA; `main` не изменён и остаётся `da4066c07ff22b5d11e88cce50d0736bd508da1f`.
 - СДЕЛАНО В КОДЕ и СОБРАНО. Визуальная проверка modeless UX на пользовательском Windows ПК остаётся за владельцем; автоматический CI подтверждает сборку и регрессии, но не реальное взаимодействие окон на его рабочем столе.
+
+
+## 24.12.2026 — HCE600 six-stage progress UI and CPU matching budget
+
+**Branch:** `feature/3d-cloud-pooled-recovery-20261223`  
+**Implementation HEAD:** `6e41b8b8a47bf3227dfdecff47a24cb68e7ab5fa` (Windows CI run #3056 pending at the time of this note).
+
+### Сделано в коде
+- Added `Hce600StageProgressPanel` to both the «Пересчёт проблемных блоков» window and the main HCE600 processing window. It displays the six Russian stages requested by the owner, highlights the active stage with a live elapsed timer, records completed stage durations, shows block/queue progress when the engine reports a `Блок n/N` or `POOLED n/N` token, and tracks block and overall elapsed time. The most recent stage message is retained as contextual detail (including available frame-filter counts / pair counts); unavailable values are not fabricated.
+- The existing modeless HCE600 / selected-block windows and safe stop-after-current-block behavior are retained. The modeless-window baseline was already validated by Windows CI #3050 and feature prerelease #113; this new work does not replace that baseline.
+- Pooled recovery CPU profile changed from 12,000 to 6,000 SIFT features per image. `FeatureMatching.max_num_matches` is capped at 8,192 in pooled importer and standard/selected matching argument builders.
+- `Hce600SpatialSequenceMatcher` now uses a sequence neighborhood of ±8, allows at most 18 spatial neighbors per frame, and enforces a symmetric combined degree cap of 26 neighbors per frame (sequence + spatial). The builder reports observed total degree. The selected recovery path uses the 6,000-feature profile.
+- Updated HCE600 regression expectations for 108 sequence pairs in the 18-image fixture, the extra spatial pair, the 18 spatial / 26 total degree caps, and the 8,192 match limit.
+
+### Диагностика, проверенная перед изменениями
+- Opened diagnostics repository README and recursive `main` tree. Latest upload found: `uploads/20261224_085618_11c131df`.
+- The upload contains `ExpertNormCAD_Diagnostics.zip` (5,373,893 bytes) and `media/media-manifest.json`; the manifest records `HCE600_POOLED_BLOCK_BACKUP.sha256.txt` (63,155 bytes; SHA-256 `91a4daae8b110bfedab86a038f6a4169065b935d9845f5c04ac0166cf0232054`). The directory listing does not expose a root `manifest.json`, `session.md`, or multipart parts. The ZIP is binary and the available text fetch cannot decode/extract it, so its contents are explicitly **not** claimed as read. No user data or runtime queues were modified.
+
+### Неизменные условия
+- `main`, nightly «Багратиона» outputs, `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json`, source photos, DXF and `posFile_NE.txt` were not written, migrated, rebuilt or replanned.
+- No stable release workflow was started; COLMAP/OpenMVS remain external runtimes and are not added to the package.
+
+### Статус / следующий шаг
+- **СДЕЛАНО В КОДЕ:** six-stage UI and CPU matching limits above.
+- **СОБРАНО / ПРОВЕРЕНО:** pending exact-HEAD Windows CI; do not describe the new commit as green until run #3056 (or the latest exact-HEAD run) succeeds.
+- **ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ:** not yet; Ryzen 5 timing and georeference quality must be measured on a copy of the owner's project.
+- **ПЛАН:** inspect exact-HEAD Windows CI, fix any compile/regression issue, append final run and package metadata, then create a `[package]` commit and publish only a `prerelease=true`, `draft=false`, `make_latest=false` release with `ExpertNormCAD-Standard-win-x64.zip` and SHA-256 sidecar.
