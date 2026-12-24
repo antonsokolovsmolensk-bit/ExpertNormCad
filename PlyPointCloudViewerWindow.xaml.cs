@@ -634,6 +634,19 @@ public partial class PlyPointCloudViewerWindow : Window
             canvas.DrawPoints(SKPointMode.Points, points.ToArray(), paint);
         }
 
+        if (_selectedCloudPoint is Hce600CloudDigitizing.Point3 selectedCloud)
+        {
+            double dx = selectedCloud.E - cx, dy = selectedCloud.N - cy, dz = selectedCloud.H - cz;
+            double rx = dx * cosYaw - dy * sinYaw, ry = dx * sinYaw + dy * cosYaw;
+            float sx = (float)(width * .5 + _panX + rx * scale);
+            float sy = (float)(height * .5 + _panY - (ry * cosPitch - dz * sinPitch) * scale);
+            using var selectedPaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
+                StrokeWidth = 2.5f, Color = new SKColor(255, 183, 77, 245) };
+            canvas.DrawCircle(sx, sy, 10, selectedPaint);
+            canvas.DrawLine(sx - 14, sy, sx + 14, sy, selectedPaint);
+            canvas.DrawLine(sx, sy - 14, sx, sy + 14, selectedPaint);
+        }
+
         if (ChkShowOverviewLayer.IsChecked == true && _overviewClouds.Count > 0)
         {
             using var overviewPaint = new SKPaint { IsAntialias = false, StrokeWidth = 1.5f, StrokeCap = SKStrokeCap.Round, Color = new SKColor(125, 135, 150, 100) };
@@ -681,7 +694,7 @@ public partial class PlyPointCloudViewerWindow : Window
         axisPaint.Color = new SKColor(110, 160, 245); canvas.DrawText("Y", ax + 5, ay + 18, SKTextAlign.Left, axisFont, axisPaint);
 
         // MeshLab-like translucent trackball guide, visible only during camera rotation.
-        if (_dragging && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        if (_dragging && !_panDragging)
         {
             float tx = (float)(width * .5 + _panX), ty = (float)(height * .5 + _panY);
             using var track = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke,
@@ -1312,8 +1325,8 @@ public partial class PlyPointCloudViewerWindow : Window
         _groundPoints = _groundPoints.Select(p => ReferenceEquals(p, point) ? updated : p).ToArray();
         _checkPoints = _checkPoints.Select(p => ReferenceEquals(p, point) ? updated : p).ToArray();
         _selectedSurveyPoint = updated;
-        SelectPointAt(new Point(-10000, -10000));
-        _selectedSurveyPoint = updated;
+        _selectedCloudPoint = null;
+        _hoveredSurveyPoint = updated;
         TxtCloudInfo.Text = $"Пикет {updated.Id} перемещён: E={e:F3}; N={n:F3}; H={h:F3} м.";
         CloudCanvas.InvalidateVisual();
     }

@@ -4,7 +4,15 @@
         xmlns:skia="clr-namespace:SkiaSharp.Views.WPF;assembly=SkiaSharp.Views.WPF"
         Title="Просмотр 3D-облака точек" Width="1180" Height="780"
         MinWidth="760" MinHeight="520" WindowStartupLocation="CenterOwner"
-        Background="#0B1220" Foreground="#E5E7EB">
+        Background="#0B1220" Foreground="#E5E7EB" PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style TargetType="{x:Type Button}">
+            <Setter Property="Foreground" Value="#E6EDF3"/>
+        </Style>
+        <Style TargetType="{x:Type CheckBox}">
+            <Setter Property="Foreground" Value="#E6EDF3"/>
+        </Style>
+    </Window.Resources>
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -13,7 +21,8 @@
         </Grid.RowDefinitions>
         <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8" MaxHeight="112">
             <Button Content="Открыть облако…" Click="OpenPly_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Открыть файл облака точек."/>
-            <Button Content="Вписать всё" Click="FitView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Подобрать масштаб, чтобы всё облако целиком помещалось в окне."/>
+            <Button Content="Вписать облако" Click="FitCloud_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Центрировать и масштабировать только по границам PLY; DXF-пикеты за пределами облака не влияют на масштаб."/>
+            <Button Content="Вписать всё (с DXF)" Click="FitAll_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Вписать облако и все загруженные DXF/съёмочные точки."/>
             <Button Content="Сверху" Click="TopView_Click" Padding="12,6" Margin="0,0,8,0" ToolTip="Переключить камеру на вид сверху."/>
             <Button Content="Изометрия" Click="IsoView_Click" Padding="12,6" ToolTip="Переключить камеру на изометрический 3D-вид."/>
             <Button Content="Загрузить съёмочные точки…" Click="LoadSurveyPoints_Click" Padding="12,6" Margin="12,0,6,0" ToolTip="Импортировать наземные и контрольные точки из DXF, CSV, TXT или TSV; DXF поддерживает отдельные точки и блоки с координатами E/N/H."/>
@@ -21,7 +30,6 @@
             <Button Content="Экспорт обзора в DXF…" Click="ExportOverviewDxf_Click" Padding="10,6" Margin="4,0" ToolTip="Сохранить обзорное облако в отдельный слой чертежа; он не участвует в построении модели рельефа."/>
             <Button Content="Экспорт обзора в MIF/MID…" Click="ExportOverviewMapInfo_Click" Padding="10,6" Margin="4,0" ToolTip="Сохранить обзорное облако в отдельные файлы карты; оно не участвует в построении модели рельефа."/>
             <Button Content="Уточнить привязку по чертежу…" Click="ManualRebindOverview_Click" Padding="10,6" Margin="4,0" ToolTip="Сопоставить снимки с опорными точками чертежа. Результат сохранится отдельно и не попадёт в инженерную модель рельефа без проверки."/>
-            <Button Content="Координаты по щелчку" Click="PointPickMode_Click" Padding="10,6" Margin="4,0" ToolTip="Щёлкните по облаку, чтобы увидеть координаты восток, север и высота."/>
             <Button Content="Измерить расстояние" Click="RulerMode_Click" Padding="10,6" Margin="4,0" ToolTip="Выберите две точки: будут показаны пространственное и горизонтальное расстояния, разность высот и уклон в промилле."/>
             <Button Content="Нарисовать линию" Click="PolylineMode_Click" Padding="10,6" Margin="4,0" ToolTip="Нарисовать пространственную линию с привязкой к ближайшим вершинам облака."/>
             <Button Content="Добавить точку" Click="PicketMode_Click" Padding="10,6" Margin="4,0" ToolTip="Добавить ближайшую вершину облака как отдельную съёмочную точку."/>
@@ -50,7 +58,7 @@
                             MouseUp="CloudCanvas_MouseUp" MouseWheel="CloudCanvas_MouseWheel"
                             Focusable="True"/>
         </Border>
-        <TextBlock Grid.Row="2" x:Name="TxtCloudInfo" Text="Левая кнопка мыши — вращение; Shift + левая кнопка — перемещение; колесо — масштаб."
+        <TextBlock Grid.Row="2" x:Name="TxtCloudInfo" Text="Наведение показывает E/N/H; щелчок выбирает точку, двойной щелчок задаёт pivot. ЛКМ — вращение; СКМ или Shift+ЛКМ — панорамирование; колесо — плавный зум к курсору; ПКМ — действия."
                    Foreground="#CBD5E1" TextWrapping="Wrap" Margin="2,8,2,0"/>
     </Grid>
 </Window>
