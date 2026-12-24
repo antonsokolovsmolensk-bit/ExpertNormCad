@@ -1305,3 +1305,9 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - **СОБРАНО / ПРОВЕРЕНО:** pending exact-HEAD Windows CI; do not describe the new commit as green until run #3056 (or the latest exact-HEAD run) succeeds.
 - **ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ:** not yet; Ryzen 5 timing and georeference quality must be measured on a copy of the owner's project.
 - **ПЛАН:** inspect exact-HEAD Windows CI, fix any compile/regression issue, append final run and package metadata, then create a `[package]` commit and publish only a `prerelease=true`, `draft=false`, `make_latest=false` release with `ExpertNormCAD-Standard-win-x64.zip` and SHA-256 sidecar.
+
+
+### Уточнение финальной интеграции — 24.12.2026
+- Stage 4 timer begins on the actual COLMAP Mapper event. Pose-prior application is shown as context within the same conceptual stage but does not advance the panel early, because pooled execution applies local pose priors before Spatial + Sequence matching.
+- Main HCE600 stage panel now finalizes the active stage and elapsed queue display when the engine reports queue completion. Per-block durations are retained in the panel history while the total queue stopwatch spans blocks.
+- Final code HEAD before packaging: `273b8fd3a4abfac5a019a6714d370f5f21049bb6`. The next `[package]` commit is intentionally gated by the feature prerelease workflow, which waits for a successful Windows CI run on that exact package commit before publishing.

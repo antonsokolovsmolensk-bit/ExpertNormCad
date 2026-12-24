@@ -378,3 +378,9 @@ The intended 3–4× speed-up is a target, not a measured result. CPU wall-clock
 
 ### Release / data safety
 The already-published modeless-window baseline is prerelease #113 (CI #3050, exact package SHA recorded in the preceding section). The new six-stage / CPU-budget changes are not yet packaged. Keep all work on `feature/3d-cloud-pooled-recovery-20261223`; do not touch `main`, nightly results, legacy queues or queue state. Do not publish a stable release. Await green Windows CI on the exact new HEAD before creating a `[package]` commit and test-channel prerelease.
+
+
+### Финальная интеграция панели и выпуск — 24.12.2026
+- Переход на этап 4 привязан к фактическому COLMAP Mapper, а не к раннему вызову Pose Priors; это сохраняет корректный порядок этапов 1 → 6 при pooled execution.
+- Основное окно HCE600 завершает активный таймер и показывает время очереди при событии завершения расчёта. Таймер общей очереди не сбрасывается между блоками; длительность каждого блока записывается в историю панели.
+- Кодовый HEAD: `273b8fd3a4abfac5a019a6714d370f5f21049bb6`. Контрольный prerelease запускается только отдельным коммитом `[package]`; workflow feature prerelease ожидает зелёный Windows CI именно на SHA этого package-коммита и публикует только `prerelease=true`, `draft=false`, `make_latest=false`.
