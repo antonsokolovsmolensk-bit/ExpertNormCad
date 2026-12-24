@@ -721,6 +721,10 @@ public static partial class Hce600BlockStitchEngine
                     pooledMatchList);
                 if (pooledPairList.Success)
                 {
+                    var matchListInfo = new FileInfo(pooledMatchList);
+                    if (!matchListInfo.Exists || matchListInfo.Length == 0)
+                        throw new InvalidDataException("Spatial/sequence matcher reported success but the current run workspace has no usable spatial_sequence_match_list.txt.");
+                    report.Add($"  Match list: {pooledMatchList}; bytes={matchListInfo.Length}; images={pooledPairList.ImageCount}; sequencePairs={pooledPairList.SequencePairs}; spatialPairs={pooledPairList.SpatialPairs}.");
                     StartStage(3);
                     progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±8 последовательных + до 18 пространственных (не более 26 соседей/кадр), R=30 м, |ΔH|≤4 м).");
                     // This list already includes temporal and spatial pairs. Never launch
