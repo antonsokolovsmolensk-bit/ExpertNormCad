@@ -1813,3 +1813,8 @@ A batch launcher can create COLMAP immediately after `Process.Start`, potentiall
 Причина потенциального веера установлена в текущей реализации retrieval: для каждого кадра обязательно выбираются top-8 хеш-соседей по всему набору, абсолютный минимальный similarity score не задан; затем пары объединяются симметрично. Поэтому один кадр может стать соседом для большого числа других кадров (высокий incoming fan-in). Повторяющиеся снег/текстуры способны создавать ложные кандидаты. Следующая проверка — score distribution, per-frame degree/fan-in, координаты и геометрический статус IMG0000–IMG0007; без этих измерений не вводить hard distance/score veto.
 
 Laptop Safe изменён с двух до шести worker threads, affinity 6/12 normally и 3/12 при high load, BelowNormal/Idle priority и Windows Job Object hard cap 55% total machine capacity. Исправлено конфликтующее имя Job Object information class, вызывавшее CS0102. Эти изменения не сокращают кадры, каналы или геометрическую проверку. Текущий ноутбучный RANSAC не трогать. Статус этой записи: внесено в feature branch; exact-HEAD CI и package verification ожидаются.
+
+
+## 2026-12-24 — исправлен корень веера VISUAL_RETRIEVAL
+
+Измерение CSV: 48,375 визуальных пар, 6,229 уникальных кадров; восемь кадров имели 5,140–5,751 входящих/общих связей, медиана степени — 8. В старом KeepNearest равные pHash Hamming distances не заменяли текущий худший элемент, поэтому исходный порядок кадров давал первым кадрам систематическое преимущество. Исправлено стабильным pair-specific tie-break от пары FrameId. Дальние кандидаты не удаляются; радиусного cutoff нет. Добавлен regression fixture из 128 идентичных изображений, проверяющий отсутствие чрезмерного hub-degree при равных хешах. Требуется exact-HEAD Windows CI.
