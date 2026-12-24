@@ -11,7 +11,7 @@ namespace ExpertNormCAD.Engines
     /// <summary>
     /// Samples whole-machine and ExpertNormCAD process load during long-running photogrammetry.
     /// Uses Windows kernel counters and GlobalMemoryStatusEx; sampling is lightweight.
-    /// Heavy registered child processes receive below-normal priority, or idle priority under high system load / low free RAM, plus adaptive CPU affinity;
+    /// Heavy registered process trees receive below-normal priority, or idle priority under high system load / low free RAM, plus adaptive CPU affinity;
     /// the user's power plan and sleep settings are never changed.
     /// </summary>
     internal sealed class ComputerPerformanceMonitor : IDisposable
@@ -47,8 +47,15 @@ namespace ExpertNormCAD.Engines
             {
                 if (process.HasExited) { ChildProcesses.TryRemove(process.Id, out _); return; }
                 long mask = Hce600LaptopComputePolicy.GetAffinityMask(Environment.ProcessorCount, highLoad);
-                process.ProcessorAffinity = new IntPtr(mask);
-                process.PriorityClass = highLoad ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
+                ProcessPriorityClass priority = highLoad ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
+                // The tracked process can be cmd.exe; COLMAP itself may be its descendant.
+                // Re-apply limits to every current descendant, not only the launcher wrapper.
+                int applied = ProcessTreeResourceLimiter.Apply(process, mask, priority);
+                if (applied == 0)
+                {
+                    process.ProcessorAffinity = new IntPtr(mask);
+                    process.PriorityClass = priority;
+                }
             }
             catch { }
         }
