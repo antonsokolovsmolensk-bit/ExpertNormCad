@@ -675,7 +675,11 @@ public static class Hce600SelectedBlockRunner
             }
             if (!double.IsFinite(quality.MeanReprojectionError) || quality.MeanReprojectionError > 2.0 ||
                 !double.IsFinite(quality.P95ReprojectionError) || quality.P95ReprojectionError > 4.0)
+            {
+                stageSkipped?.Invoke(5);
+                stageSkipped?.Invoke(6);
                 throw new InvalidDataException($"COLMAP sparse QA rejected model: mean reprojection error {quality.MeanReprojectionError:F3}px (limit 2.0), P95 {quality.P95ReprojectionError:F3}px (limit 4.0). QA: {qaPath}");
+            }
             string model = quality.Directory;
             progress?.Report($"COLMAP sparse QA: {quality.RegisteredImages}/{block.ImagePaths.Count} registered, {quality.PointCount} 3D points, reprojection mean {quality.MeanReprojectionError:F3}px / P95 {quality.P95ReprojectionError:F3}px.");
 
