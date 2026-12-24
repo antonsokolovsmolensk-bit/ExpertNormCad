@@ -142,7 +142,7 @@ public static partial class Hce600BlockStitchEngine
             var filter = Hce600SmartFrameFilter.Filter(task.Directory, task.Images,
                 Path.Combine(filterRoot, "HCE600_SMART_FRAME_FILTER_REPORT.csv"), filterOptions, token,
                 message => progress?.Report("Pooled smart frame filter " + task.Name + ": " + message));
-            if (filter.SelectedImages.Count < 3)
+            if (!deferFilterToSavedBlock && filter.SelectedImages.Count < 3)
                 throw new InvalidDataException("ImageTask " + task.Name + " содержит менее трёх кадров после предварительной фильтрации.");
             // A saved-block resume must first reconstruct its immutable original frame map.
             // Its selected incomplete blocks are filtered below, immediately before COLMAP.
