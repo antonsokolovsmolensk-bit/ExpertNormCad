@@ -461,6 +461,7 @@ public static partial class Hce600BlockStitchEngine
                 }
             }
 
+            string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
             if (blockPlan.IsBridge && keys.Length < 80 &&
                 (!File.Exists(existingDenseArtifact) || new FileInfo(existingDenseArtifact).Length < 128))
             {
@@ -472,7 +473,6 @@ public static partial class Hce600BlockStitchEngine
                 continue;
             }
 
-            string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
             var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockPlan.Key, sourceImages);
             if (inspection.IsReady)
             {
