@@ -1418,3 +1418,5 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Raw diagnostic report также зафиксировал геопривязку с 2 valid E/N/H pairs при требуемом минимуме 6; OpenMVS к этому моменту уже был запущен старым кодом, но в новом pooled sparse gate OpenMVS будет остановлен до dense stages при недостижении `max(10, ceil(20% × N))`.
 
 - CI #3084 на промежуточном package SHA выявил единственную ошибку компиляции: дублирующееся поле `absPoseMinInlierRatio` в анонимном объекте `HCE600_MAPPER_PROFILE.json`. Повторное поле удалено; значения профиля сохранены: 30 / 12 / 0.15. Полный Windows CI перезапущен на новом точном package SHA.
+
+- CI #3086: компиляция и raster-guide regression прошли. HCE600 regression обнаружил устаревший fake COLMAP adapter в `TestHce600ResumeArtifactRecovery`: он создавал sparse-модель только при команде `mapper`, тогда как корректный primary теперь `pose_prior_mapper`. Адаптер обновлён для обеих команд, а ожидаемая последовательность явно проверяет `pose_prior_mapper`; это тестовая фикстура, не runtime fallback.

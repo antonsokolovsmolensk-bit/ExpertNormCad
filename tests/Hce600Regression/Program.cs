@@ -1343,7 +1343,7 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
             Require(Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture) == 4,
                 "Matcher adapter must receive the four-image isolated database.");
         }
-        else if (stage == "mapper")
+        else if (stage is "pose_prior_mapper" or "mapper")
         {
             string outputPath = values[Array.IndexOf(values, "--output_path") + 1];
             string modelPath = Path.Combine(outputPath, "0");
@@ -1404,8 +1404,8 @@ INSERT INTO pose_priors(pose_prior_id,corr_data_id,corr_sensor_id,corr_sensor_ty
     Require(!File.Exists(staleMarker),
         "An incomplete selected-block workspace without a ready scene_dense.ply must be replaced before retry.");
     Require(sparseCompletenessRejected &&
-        stageNames.SequenceEqual(new[] { "sequential_matcher", "exhaustive_matcher", "mapper" }) && openMvsCalls == 0,
-        "A sparse model below the 15-image minimum must stop before model conversion, undistortion and OpenMVS.");
+        stageNames.SequenceEqual(new[] { "sequential_matcher", "exhaustive_matcher", "pose_prior_mapper" }) && openMvsCalls == 0,
+        "Selected-block recovery must run pose_prior_mapper first, and a sparse model below the 15-image minimum must stop before model conversion, undistortion and OpenMVS.");
     Require(File.Exists(Path.Combine(incompleteWorkspace, "HCE600_SPARSE_MODEL_QA.json")),
         "Sparse completeness rejection must persist a machine-readable QA report.");
     Require(Directory.GetFiles(Path.Combine(incompleteWorkspace, "images"), "*", SearchOption.AllDirectories).Length == 4,
