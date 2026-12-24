@@ -160,7 +160,13 @@ namespace ExpertNormCAD.Engines
                     new Dictionary<string, string> {
                         ["PID"] = process.Id.ToString(CultureInfo.InvariantCulture),
                         ["Логических_CPU"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
-                        ["Job_Object_Hard_Cap"] = cpuJobLimiter != null ? "ACTIVE" : "FALLBACK_AFFINITY_AND_THREADS"
+                        ["Job_Object_Hard_Cap"] = cpuJobLimiter is PhotogrammetryJobCpuLimiter limiter
+                            ? (limiter.FailedDescendantAssignments == 0 ? "ACTIVE_COMPLETE_TREE" : "ACTIVE_PARTIAL_TREE")
+                            : "FALLBACK_AFFINITY_AND_THREADS",
+                        ["Job_Object_Assigned_Descendants"] = cpuJobLimiter is PhotogrammetryJobCpuLimiter assignedLimiter
+                            ? assignedLimiter.AssignedDescendants.ToString(CultureInfo.InvariantCulture) : "0",
+                        ["Job_Object_Failed_Descendants"] = cpuJobLimiter is PhotogrammetryJobCpuLimiter failedLimiter
+                            ? failedLimiter.FailedDescendantAssignments.ToString(CultureInfo.InvariantCulture) : "0"
                     });
                 process.StandardInput.Close();
             }
