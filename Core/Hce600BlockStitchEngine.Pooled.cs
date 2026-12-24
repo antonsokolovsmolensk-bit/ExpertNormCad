@@ -342,14 +342,24 @@ public static partial class Hce600BlockStitchEngine
             blockNumber++;
             if (selectedKeys is not null && !selectedKeys.Contains(blockPlan.Key))
                 continue;
+            DateTime blockStartedUtc = DateTime.UtcNow;
+            string blockId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(blockPlan.Key)))[..16];
+            string workspace = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
+            string filterReportRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "FRAME_FILTER_REPORTS", blockId);
             string[] keys = blockPlan.Primary.Concat(blockPlan.Context)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            int diagnosticFrameCount = keys.Length;
+            void QueueBlockDiagnostics(string status, string message) =>
+                Hce600BlockDiagnosticsAutoUploadEngine.Enqueue(outputRoot, workspace, filterReportRoot,
+                    resultsRoot, blockId, blockPlan.Key, blockNumber, diagnosticFrameCount,
+                    status, message, progress, blockStartedUtc);
             if (keys.Length < 6)
             {
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                     "SKIPPED_INSUFFICIENT_CONTROLS", "Block has fewer than six source frames; SfM/georeference was not started.");
                 skipped++;
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: skipped, only {keys.Length} frames.");
+                QueueBlockDiagnostics("SKIPPED_INSUFFICIENT_CONTROLS", $"Only {keys.Length} source frames; SfM/georeference was not started.");
                 continue;
             }
 
@@ -362,8 +372,6 @@ public static partial class Hce600BlockStitchEngine
                 .ToDictionary(key => key, key => intake.LocalControls.Controls[key],
                     StringComparer.OrdinalIgnoreCase);
             var blockNamespace = Hce600PooledFrameNamespace.Create(blockFrames);
-            string blockId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(blockPlan.Key)))[..16];
-            string workspace = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
             string imageDir = Path.Combine(workspace, "images");
             string database = Path.Combine(workspace, "database.db");
             string sparse = Path.Combine(workspace, "sparse");
@@ -475,6 +483,7 @@ public static partial class Hce600BlockStitchEngine
                     "Legacy saved BRIDGE contains fewer than 80 frames and has no reusable dense PLY. It is not relaunched as a standalone COLMAP/OpenMVS block.");
                 skipped++;
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: skipped small legacy BRIDGE ({keys.Length} frames); no dense artifact to recover.");
+                QueueBlockDiagnostics("SKIPPED_SMALL_LEGACY_BRIDGE", "Small legacy BRIDGE block was not relaunched.");
                 continue;
             }
 
@@ -509,6 +518,9 @@ public static partial class Hce600BlockStitchEngine
                     completed++;
                     report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: camera QA unavailable; preserved in OVERVIEW. {cameraQa.Message}");
                 }
+                QueueBlockDiagnostics(cameraQa.Success && cameraQa.CameraAccuracy.Count > 0
+                    ? (File.Exists(Path.Combine(resultsRoot, "WORKING", $"pooled_block_{blockNumber:D4}_WORKING.json")) ? "COMPLETED" : "OVERVIEW")
+                    : "OVERVIEW", "Existing georeferenced block received a camera QA recheck.");
                 continue;
             }
             bool selectedSavedResume = deferFilterToSavedBlock && selectedKeys!.Contains(blockPlan.Key);
@@ -540,7 +552,6 @@ public static partial class Hce600BlockStitchEngine
                 {
                     stageChanged?.Invoke(1);
                     int originalBlockFrameCount = sourceImages.Length;
-                    string filterReportRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "FRAME_FILTER_REPORTS", blockId);
                     Directory.CreateDirectory(filterReportRoot);
                     File.WriteAllLines(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ORIGINAL.txt"),
                         sourceImages, new UTF8Encoding(false));
@@ -663,6 +674,8 @@ public static partial class Hce600BlockStitchEngine
                             "Recovered E/N/H georeferencing from preserved COLMAP/OpenMVS artifacts; point zones split by individual camera residuals; OpenMVS was not rerun.");
                         completed++;
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(repairEngineering ? "WORKING" : "OVERVIEW")}; georeference-only repair; OpenMVS not rerun; controls={repair.InlierCameraControls}/{repair.MatchedCameraControls}; RMS EN={repair.RmsResidual:F3}; RMS H={repair.RmsHeightResidual:F3}.");
+                        QueueBlockDiagnostics(repairEngineering ? "COMPLETED" : "OVERVIEW",
+                            "Georeference-only repair completed; OpenMVS was not rerun.");
                         continue;
                     }
                     catch (Exception repairError)
@@ -676,6 +689,7 @@ public static partial class Hce600BlockStitchEngine
                             "NEEDS_REVIEW", "Dense artifacts preserved in OVERVIEW; georeference-only repair failed: " + repairError.Message);
                         failed++;
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing dense artifacts preserved; georeference-only repair failed. {repairError.Message}");
+                        QueueBlockDiagnostics("NEEDS_REVIEW", "Georeference-only repair failed: " + repairError.Message);
                         continue;
                     }
                 }
@@ -697,6 +711,7 @@ public static partial class Hce600BlockStitchEngine
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "NEEDS_REVIEW", inspection.Reason);
                 failed++;
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing workspace preserved. No compatible COLMAP images.txt + OpenMVS scene_dense.ply pair was available for georeference-only repair. {inspection.Reason}");
+                QueueBlockDiagnostics("NEEDS_REVIEW", inspection.Reason);
                 continue;
             }
 
@@ -871,6 +886,7 @@ public static partial class Hce600BlockStitchEngine
                     failed++;
                     stageSkipped?.Invoke(5);
                     stageSkipped?.Invoke(6);
+                    QueueBlockDiagnostics("NEEDS_REVIEW", reason);
                     continue;
                 }
 
@@ -919,12 +935,15 @@ public static partial class Hce600BlockStitchEngine
                     engineeringEligible ? "Камеры и точки разделены по индивидуальным допускам 1:500." :
                         "Ни одна зарегистрированная камера не прошла индивидуальные допуски; весь блок сохранён в обзорном слое.");
                 completed++;
-                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(engineeringEligible ? "WORKING" : "OVERVIEW")}; kind={(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; frames={keys.Length}; primary={blockPlan.Primary.Count}; context={blockPlan.Context.Count}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.");
+                string completionMessage = $"{(engineeringEligible ? "WORKING" : "OVERVIEW")}; frames={keys.Length}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.";
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; {completionMessage}");
+                QueueBlockDiagnostics(engineeringEligible ? "COMPLETED" : "OVERVIEW", completionMessage);
             }
             catch (OperationCanceledException)
             {
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "INTERRUPTED",
                     "Cancelled by user; existing workspace and artifacts were preserved.");
+                QueueBlockDiagnostics("INTERRUPTED", "Queue cancellation/stop requested while this block was running; existing artifacts were preserved.");
                 throw;
             }
             catch (Exception ex)
@@ -949,6 +968,7 @@ public static partial class Hce600BlockStitchEngine
                 SessionBlackBoxLogger.LogError("HCE600 / pooled block",
                     "Ошибка изолирована в pooled-блоке; существующие артефакты сохранены.", ex,
                     new Dictionary<string, string> { ["BlockKey"] = blockPlan.Key, ["Workspace"] = workspace });
+                QueueBlockDiagnostics("FAILED", ex.Message);
             }
 
             if (stopAfterCurrentBlock?.Invoke() == true)

@@ -50,6 +50,7 @@ namespace ExpertNormCAD
             int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
             CmbHce600DenseResolution.SelectedIndex = savedResolution;
             ChkHce600SpatialSequenceMatching.IsChecked = AppSettingsManager.Current.Hce600UseSpatialSequenceMatching;
+            ChkHce600AutoDiagnostics.IsChecked = AppSettingsManager.Current.Hce600AutoUploadDiagnostics;
             RefreshSpatialProducts();
         }
 
@@ -83,6 +84,56 @@ namespace ExpertNormCAD
             if (ChkHce600SpatialSequenceMatching == null) return;
             AppSettingsManager.Current.Hce600UseSpatialSequenceMatching = ChkHce600SpatialSequenceMatching.IsChecked == true;
             AppSettingsManager.Save();
+        }
+
+        private void ChkHce600AutoDiagnostics_Changed(object sender, RoutedEventArgs e)
+        {
+            if (ChkHce600AutoDiagnostics == null) return;
+            AppSettingsManager.Current.Hce600AutoUploadDiagnostics = ChkHce600AutoDiagnostics.IsChecked == true;
+            AppSettingsManager.Save();
+        }
+
+        private void BtnConfigureHce600DiagnosticsToken_Click(object sender, RoutedEventArgs e)
+        {
+            var password = new System.Windows.Controls.PasswordBox
+            {
+                Width = 390, Padding = new Thickness(7), Margin = new Thickness(0, 8, 0, 12)
+            };
+            var ok = new System.Windows.Controls.Button
+            {
+                Content = "Сохранить защищённо", IsDefault = true,
+                Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Right
+            };
+            var panel = new System.Windows.Controls.StackPanel { Margin = new Thickness(16), Width = 430 };
+            panel.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = "Fine-grained GitHub token (github_pat_…). Разрешите только репозиторий antonsokolovsmolensk-bit/ExpertNormCAD-Diagnostics и Contents: Read and write.",
+                TextWrapping = TextWrapping.Wrap
+            });
+            panel.Children.Add(password);
+            panel.Children.Add(ok);
+            var dialog = new Window
+            {
+                Title = "HCE600 — защищённый токен диагностики", Owner = this, Content = panel,
+                SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize
+            };
+            ok.Click += (_, _) =>
+            {
+                try
+                {
+                    Hce600DiagnosticsTokenStore.Save(password.Password);
+                    dialog.DialogResult = true;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(dialog, ex.Message, "Не удалось сохранить token",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            if (dialog.ShowDialog() == true)
+                MessageBox.Show(this, "GitHub token сохранён в Windows DPAPI для текущего пользователя. Открытый текст не записывается в app_settings.json.",
+                    "Автоотправка диагностики", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         private void CmbHce600DenseResolution_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)

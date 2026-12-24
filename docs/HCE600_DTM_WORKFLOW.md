@@ -466,3 +466,16 @@ Regression coverage verifies both primary command builders, the ordinary fallbac
 The full `ExpertNormCAD_Diagnostics.zip` in upload `20261224_124136_2c004c4b` contains the raw block_0004 COLMAP logs. The mapper process log records the exact command `COLMAP.bat mapper ... --Mapper.num_threads 8`, followed by `Loading pose priors...`, failed registrations after the initial pair, and `No good initial image pair found`; only two images were registered from 161. The matching importer itself exited 0 after 14.818 minutes; feature extraction took 2.573 minutes. The feature extractor command used `--FeatureExtraction.max_image_size 2400`, now replaced by `--SiftExtraction.max_image_size 2400`.
 
 The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrator` failed with `output_path is not a directory` because `sparse_registered` was not created before launch. The pooled pipeline now creates this output directory before invoking COLMAP. The report also records only two valid E/N/H pose matches (minimum six) for georeferencing. This confirms why the previous run did not recover the block; the next package has not yet been rerun on the user's data.
+
+
+## Автоматическая отправка диагностики HCE600 по блокам (24.12.2026)
+
+- В pooled-конвейере после каждого обработанного/пропущенного/ошибочного блока и при отмене текущего блока ставится независимая фоновая задача отправки. Отправка не ожидается конвейером и не задерживает переход к следующему блоку; ошибка сети, GitHub или отсутствие токена только записываются в журнал.
+- Включение хранится как `Hce600AutoUploadDiagnostics` в пользовательских настройках, по умолчанию `true`. Чекбокс находится в окне полевой обработки HCE600. Отдельная кнопка позволяет один раз задать Fine-grained token с доступом только к приватному `ExpertNormCAD-Diagnostics` и Contents: Read and write.
+- Токен шифруется Windows DPAPI для текущего пользователя и хранится в LocalAppData; открытый token не попадает в `app_settings.json`, ZIP или журналы. Без настроенного token автоотправка тихо пропускается.
+- В пакет попадают только актуальные файлы текущего block workspace: COLMAP/OpenMVS `.log`, фильтрационные CSV/JSON/TXT, `posFile_NE.txt`, pose-prior/sparse/georeference QA отчёты, WORKING/OVERVIEW JSON sidecars, краткий статус, версия сборки и лёгкие системные метрики. Файлы старше начала текущего блока исключаются.
+- Жёсткие исключения: `.ply`, `.mvs`, `.obj`, SQLite `.db` / WAL / SHM, исходные изображения и видео. Сборщик применяет whitelist по относительному пути, лимит 4 MiB на файл и 16 MiB на пакет.
+- Успешная отправка пишет одну короткую строку `📡 Диагностика блока отправлена в ExpertNormCAD-Diagnostics: uploads/...` в общий журнал и текущий progress log. Модальные окна в фоновой задаче отсутствуют.
+- Regression test проверяет включение COLMAP/OpenMVS logs и отчётов и запрет на PLY, SQLite и фото.
+
+**Граница проверки:** автоматическая отправка использует текущий fine-grained token, введённый пользователем в отдельном окне настройки. При отсутствии сети/token расчёт продолжает работу; реальная отправка из установленного Windows клиента проверяется после выпуска на копии проекта.

@@ -49,6 +49,19 @@
                            Foreground="#A7F3D0" FontWeight="SemiBold"
                            ToolTip="Формирует match_list.txt: все последовательные пары в окне ±15 и пространственные соседи в радиусе 30 м при разнице высот не более 4 м. Углы камеры не используются. Если E/N/H отсутствуют или неоднозначны, автоматически применяется стандартный COLMAP matching."
                            Checked="ChkHce600SpatialSequenceMatching_Changed" Unchecked="ChkHce600SpatialSequenceMatching_Changed"/>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
+                    <CheckBox x:Name="ChkHce600AutoDiagnostics" IsChecked="True"
+                              Content="Автоматически отправлять диагностику после каждого блока"
+                              Foreground="#A7F3D0" FontWeight="SemiBold"
+                              Checked="ChkHce600AutoDiagnostics_Changed" Unchecked="ChkHce600AutoDiagnostics_Changed"
+                              ToolTip="В фоне отправляются только лёгкие логи и QA-отчёты текущего блока. PLY, базы COLMAP и исходные фотографии не загружаются."/>
+                    <Button Content="Настроить GitHub token…"
+                            Click="BtnConfigureHce600DiagnosticsToken_Click"
+                            Margin="12,0,0,0" Padding="9,4" Background="#334155" Foreground="White"
+                            BorderThickness="0" ToolTip="Fine-grained token с Contents: Read and write только для приватного ExpertNormCAD-Diagnostics. Токен хранится под DPAPI текущего пользователя Windows."/>
+                </StackPanel>
+                <TextBlock Text="Для автоотправки нужен Fine-grained GitHub token (Contents: Read and write) для приватного ExpertNormCAD-Diagnostics. Токен хранится отдельно в Windows DPAPI; без токена и сети расчёт продолжается без окон."
+                           Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="11"/>
                 <TextBlock x:Name="TxtScanStatus" Text="Порядок работы: 1) автоматическая проверка папки; 2) первая поверхность DSM; 3) остальные блоки и 3D-продукты в фоне. Отдельно выбирать ImageTask, движки и параметры не нужно."
                            Foreground="#CBD5E1" Margin="0,10,0,0" TextWrapping="Wrap"/>
                 <TextBlock Text="Щадящий режим: низкий приоритет фоновых процессов, ограничение CPU-потоков, контроль свободной оперативной памяти. Исходные фото не изменяются."

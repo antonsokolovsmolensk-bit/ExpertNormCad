@@ -1420,3 +1420,23 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - CI #3084 на промежуточном package SHA выявил единственную ошибку компиляции: дублирующееся поле `absPoseMinInlierRatio` в анонимном объекте `HCE600_MAPPER_PROFILE.json`. Повторное поле удалено; значения профиля сохранены: 30 / 12 / 0.15. Полный Windows CI перезапущен на новом точном package SHA.
 
 - CI #3086: компиляция и raster-guide regression прошли. HCE600 regression обнаружил устаревший fake COLMAP adapter в `TestHce600ResumeArtifactRecovery`: он создавал sparse-модель только при команде `mapper`, тогда как корректный primary теперь `pose_prior_mapper`. Адаптер обновлён для обеих команд, а ожидаемая последовательность явно проверяет `pose_prior_mapper`; это тестовая фикстура, не runtime fallback.
+
+
+## 24.12.2026 — фоновая диагностика HCE600 по каждому блоку
+
+**Ветка:** `feature/3d-cloud-pooled-recovery-20261223`; исходный HEAD: `4d1d839002930a144be6abd67edf4a383d5a598c`.
+
+### Изменения в коде
+- Добавлен `Hce600BlockDiagnosticsAutoUploadEngine`: сборка отдельного лёгкого ZIP текущего блока, сериализованная фоновая отправка в приватный `antonsokolovsmolensk-bit/ExpertNormCAD-Diagnostics` через существующий multipart uploader. Enqueue не ожидается расчётным потоком; upload exceptions не распространяются в HCE600 очередь.
+- Pooled execution ставит upload-задачу после обычного завершения, sparse QA отказа, существующего/recovery пути, раннего skip, ошибки этапа и отмены активного блока. Безопасная остановка очереди после блока не мешает уже поставленной отправке.
+- Whitelist пакета: свежие COLMAP/OpenMVS `.log`, отчёты frame filter, `posFile_NE.txt`, pose-prior/sparse/georeference QA CSV/JSON и WORKING/OVERVIEW JSON sidecars. Добавлены статус блока, версия сборки и системные метрики. Учитывается время начала текущего блока; старые логи повторно не подмешиваются.
+- Запрет на отправку `.ply`, `.mvs`, `.obj`, SQLite DB/WAL/SHM, исходных фото/видео. Ограничения: 4 MiB на файл, 16 MiB на пакет.
+- Добавлена настройка `Hce600AutoUploadDiagnostics` (по умолчанию true) и чекбокс HCE600. Fine-grained token вводится отдельным действием и шифруется Windows DPAPI для текущего пользователя; секрет не записывается в `app_settings.json`.
+- Успешная отправка пишет одну короткую строку с путём `uploads/...` в общий session log и progress. Сеть/токен/GitHub failure фиксируются warning без UI и без влияния на расчёт.
+- Regression tests проверяют whitelist/исключения тяжёлых и пользовательских файлов.
+
+### Проверка и ограничения
+- Сверены актуальные `docs/PROJECT_CONTEXT.md`, `docs/HCE600_DTM_WORKFLOW.md`, HEAD feature ветки. HEAD `main` оставался `da4066c07ff22b5d11e88cce50d0736bd508da1f`.
+- README диагностики подтверждает, что репозиторий приватный, Fine-grained token ограничивается Contents: Read and write и пакеты считаются конфиденциальными. Последняя доступная загрузка дерева на момент проверки — `uploads/20261224_124136_2c004c4b/ExpertNormCAD_Diagnostics.zip` (5 111 049 bytes); отдельного manifest.json в каталоге этой загрузки нет. ZIP не скачивался и не распаковывался в рамках этой задачи, поскольку текущая работа не требует анализа его содержимого.
+- Windows CI, проверка фактического DPAPI roundtrip и реальная загрузка тестового пакета ещё должны быть подтверждены на точном package SHA. Реальный расчёт пользователя не запускался.
+- `main` v1.10.56, ночные результаты «Багратиона», `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и исходные данные не изменялись.

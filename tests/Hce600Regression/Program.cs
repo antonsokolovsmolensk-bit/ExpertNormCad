@@ -77,6 +77,7 @@ try
     TestHce600Pooled26TaskIntake(root);
     TestHce600PooledResumeInspection(root);
     TestHce600PooledExecutionLegacyGuard(root);
+    TestHce600BlockDiagnosticsArtifactWhitelist();
     TestHce600StereoIntersection(root);
     TestSpatialPointAccuracy();
     Console.WriteLine("HCE600 photo filter, EN georeference and stereo regression: PASS");
@@ -3380,3 +3381,28 @@ sealed class DisposableRaySet : IDisposable
 
 
 
+
+
+static void TestHce600BlockDiagnosticsArtifactWhitelist()
+{
+    Require(Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("logs/COLMAP/pooled_feature_extractor.log"),
+        "Per-block COLMAP logs must be included in automatic diagnostics.");
+    Require(Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("logs/OpenMVS/DensifyPointCloud.log"),
+        "Per-block OpenMVS logs must be included in automatic diagnostics.");
+    Require(Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("HCE600_POSE_PRIORS_REPORT.csv"),
+        "Pose-prior report must be included in automatic diagnostics.");
+    Require(Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("HCE600_SPARSE_MODEL_QA.json"),
+        "Sparse QA report must be included in automatic diagnostics.");
+    Require(Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("images/posFile_NE.txt"),
+        "The block-local E/N/H pose-prior sidecar must be included.");
+    Require(!Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("database.db"),
+        "SQLite database must never be included in automatic diagnostics.");
+    Require(!Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("openmvs/scene_dense.ply"),
+        "Dense point clouds must never be included in automatic diagnostics.");
+    Require(!Hce600BlockDiagnosticsAutoUploadEngine.IsWorkspaceArtifactAllowed("images/frame_0001.jpg"),
+        "Source photographs must never be included in automatic diagnostics.");
+    Require(Hce600BlockDiagnosticsAutoUploadEngine.IsFilterReportArtifactAllowed("Task18_HCE600_FRAME_FILTER.csv"),
+        "Per-block frame-filter reports must be included.");
+    Require(!Hce600BlockDiagnosticsAutoUploadEngine.IsFilterReportArtifactAllowed("frame_0001.ply"),
+        "Frame-filter artifacts must remain text-only.");
+}

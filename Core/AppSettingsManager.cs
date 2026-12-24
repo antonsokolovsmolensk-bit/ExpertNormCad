@@ -18,6 +18,8 @@ namespace ExpertNormCAD.Core
         public bool Hce600UseSpatialSequenceMatching { get; set; } = false;
         /// <summary>Enable conservative HCE600 pooled pre-filtering before COLMAP.</summary>
         public bool Hce600SmartFrameFilteringEnabled { get; set; } = true;
+        /// <summary>Automatically upload small block-scoped HCE600 diagnostics after each block.</summary>
+        public bool Hce600AutoUploadDiagnostics { get; set; } = true;
         public double Hce600DuplicateStepMeters { get; set; } = 0.45;
         public double Hce600DuplicateYawDegrees { get; set; } = 10.0;
         public double Hce600MaxPoleTiltDegrees { get; set; } = 25.0;
