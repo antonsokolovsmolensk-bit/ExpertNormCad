@@ -624,7 +624,7 @@ static void TestHce600PooledFrameIntake(string root)
     File.WriteAllText(Path.Combine(taskA, "posFile_NE.txt"),
         "ImgName,Northing,Easting,Elevation,Yaw\na.jpg,200,100,10,5\n");
     File.WriteAllText(Path.Combine(taskB, "posFile_NE.txt"),
-        "ImgName,Northing,Easting,Elevation,Yaw\nb.jpg,201,101,10.2,5.2\n");
+        "ImgName,Northing,Easting,Elevation,Yaw\nb.jpg,201,101,10.2,\n");
     const string calibration = "width=640\nheight=480\nfx=500\nfy=500\ncx=320\ncy=240\nk1=0.01\nk2=0.02\np1=0\np2=0\n";
     File.WriteAllText(Path.Combine(taskA, "camera.txt"), calibration);
     File.WriteAllText(Path.Combine(taskB, "camera.txt"), calibration);
@@ -637,6 +637,8 @@ static void TestHce600PooledFrameIntake(string root)
     var pooled = Hce600PooledFrameIntake.Build(tasks);
     Require(pooled.Frames.Count == 2 && pooled.LocalControls.Matched == 2,
         "Pooled intake must resolve each task's local E/N/H/Yaw before planning.");
+    Require(pooled.Frames.Single(x => x.TaskName == "TaskB").Yaw is null,
+        "A missing Yaw must not discard a frame whose E/N/H coordinates are valid.");
     Require(pooled.Plan.Blocks.Count == 1 &&
         pooled.Plan.Blocks[0].Primary.Count == 2 &&
         pooled.Plan.Blocks[0].CoordinateContext.Contains("BASE|SHIFT", StringComparison.Ordinal),
