@@ -898,3 +898,11 @@ Gate Check на 6 229 кадрах выявил 35 046 verified пар, вклю
 ReadVerifiedGeometry выполняет bulk sequential reads и in-memory filtering вместо повторных chunked IN запросов; candidate ID index считывается один раз; VerifiedEdges и candidate status updates сохраняются в общей транзакции. COLMAP DB открывается read-only, CPU profile неизменен.
 
 Добавляются регрессии FULL_OPENCV model 6 + COLMAP 4.1.x BLOB layout и Gate connectivity для config=2 без угла. Буквальная реальная строка из пользовательской базы не приложена в diagnostics upload (там только hce600_global_graph.sqlite-shm); synthetic fixture не считать заменой real-row test. Mapper запускать только после успешного повторного Gate Check.
+
+## 2026-12-25 — уточнение по COLMAP 4.1.1 fixture и Gate topology
+
+Передан мини-fixture реальной config=2 записи COLMAP 4.1.1: 411 inliers в оригинале, в сообщении — 16 соответствий и соответствующие XY keypoints. FULL_OPENCV model 6 (12 параметров), E BLOB 72 байта. Независимый OpenCV расчёт на этих 16 парах даёт 11 cheirality-valid точек и медианный угол около 0,438°. Это малый, но ненулевой угол; вывод нельзя распространять на все 411 inliers без полного набора.
+
+Коррекция прежней диагностики: FULL_OPENCV model 6 уже поддерживался в ParseCamera; предыдущая запись документации об отсутствии поддержки была ошибочной. Причина 6 229 singleton components в Gate сборки 59f1ae5 — union-find использовал только config=2 с angle>=3°. Текущая исправленная логика соединяет все verified config=2/inliers>0 рёбра, а угол >=3° оставляет отдельным условием сильных независимых связей и interpass/init eligibility. Это согласуется с независимым подсчётом 225 компонент по диагностическому CSV.
+
+Добавлен real-fixture regression на переданных 16 парах (commit a778d7f879f6fcda448eae37d4f96cfb8847e9c9). Адресное чтение COLMAP BLOB через TEMP-таблицы pair/image IDs внесено в f08b5e6c8ee35d783b60494895afe70d78f74f53; исходная database.db остаётся read-only. CI пока не подтверждён; контрольный mapper не запускать, ZIP не выпускать до зелёного exact-HEAD Windows CI и повторного Gate Check.
