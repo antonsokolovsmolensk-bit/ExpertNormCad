@@ -824,6 +824,32 @@ public static partial class Hce600BlockStitchEngine
                     progress?.Report($"POOLED {blockNumber}: image_registrator fallback to mapper model: {ex.Message}");
                 }
 
+                int registeredImages = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
+                int minimumRegisteredImages = Math.Max(10, (int)Math.Ceiling(keys.Length * 0.20));
+                bool sparseRegistrationAccepted = registeredImages >= minimumRegisteredImages;
+                string sparseQaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
+                File.WriteAllText(sparseQaPath, System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    blockKey = blockPlan.Key,
+                    inputImages = keys.Length,
+                    registeredImages,
+                    registeredRatio = registeredImages / (double)Math.Max(1, keys.Length),
+                    minimumRegisteredImages,
+                    accepted = sparseRegistrationAccepted,
+                    mapperCommand = "pose_prior_mapper",
+                    selectedModel
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                if (!sparseRegistrationAccepted)
+                {
+                    string reason = $"Не удалось связать снимки блока (зарегистрировано {registeredImages} из {keys.Length} кадров).";
+                    Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "NEEDS_REVIEW", reason);
+                    report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; {reason} Minimum={minimumRegisteredImages}; sparse model and QA were preserved at {sparseQaPath}. OpenMVS and georeferencing were not started.");
+                    progress?.Report($"POOLED {blockNumber}: {reason} OpenMVS пропущен; sparse-модель сохранена для диагностики.");
+                    failed++;
+                    continue;
+                }
+
+                report.Add($"  Sparse registration QA: {registeredImages}/{keys.Length} ({registeredImages / (double)keys.Length:P1}); minimum={minimumRegisteredImages}; {sparseQaPath}");
                 await Run(colmap, new[]
                 {
                     "model_converter", "--input_path", selectedModel,

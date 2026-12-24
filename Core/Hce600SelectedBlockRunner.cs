@@ -874,6 +874,14 @@ public static class Hce600SelectedBlockRunner
         return best;
     }
 
+    public static int CountRegisteredImagesInModel(string modelDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(modelDirectory)) throw new ArgumentException("Sparse model directory is required.", nameof(modelDirectory));
+        string path = Path.Combine(Path.GetFullPath(modelDirectory), "images.bin");
+        if (!File.Exists(path)) throw new FileNotFoundException("COLMAP sparse model images.bin is missing.", path);
+        return ReadRegisteredImageCount(path);
+    }
+
     private static int ReadRegisteredImageCount(string path)
     {
         using var stream = File.OpenRead(path);
