@@ -18,6 +18,8 @@ namespace ExpertNormCAD.Core
         public bool Hce600UseSpatialSequenceMatching { get; set; } = false;
         /// <summary>Enable conservative HCE600 pooled pre-filtering before COLMAP.</summary>
         public bool Hce600SmartFrameFilteringEnabled { get; set; } = false;
+        /// <summary>Marks an explicit user choice; absent/false migrates legacy implicit-on defaults to OFF.</summary>
+        public bool Hce600SmartFrameFilteringConfigured { get; set; } = false;
         /// <summary>Automatically upload small block-scoped HCE600 diagnostics after each block.</summary>
         public bool Hce600AutoUploadDiagnostics { get; set; } = true;
         /// <summary>Capture profile selector: Auto, GroundHce600, or UavDrone. HCE600 markers always force GroundHce600.</summary>
@@ -75,7 +77,12 @@ namespace ExpertNormCAD.Core
                 if (File.Exists(SettingsPath))
                 {
                     var loaded = JsonSerializer.Deserialize<AppSettingsModel>(File.ReadAllText(SettingsPath));
-                    if (loaded != null) return loaded;
+                    if (loaded != null)
+                    {
+                        if (!loaded.Hce600SmartFrameFilteringConfigured)
+                            loaded.Hce600SmartFrameFilteringEnabled = false;
+                        return loaded;
+                    }
                 }
             }
             catch { }
