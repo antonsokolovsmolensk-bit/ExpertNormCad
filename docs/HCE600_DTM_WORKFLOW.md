@@ -813,3 +813,20 @@ Stage 2 integration commit 761657d5e59cec905c6bb70cfeb592b4a1e7ee99 passed Windo
 Ограничение: два logical CPU и BelowNormal priority — это консервативный лимит вычислительных потоков, но не гарантированный процентный CPU hard-cap. Фактическую системную загрузку и температуру надо проверить на контрольном запуске; при необходимости отдельным этапом добавить Windows Job Object CPU-rate hard cap после подтверждения совместимости с процессным деревом COLMAP.
 
 Статус этой записи: **СДЕЛАНО В КОДЕ** после commit и CI; **СОБРАНО** только после успешного Windows CI; **ПРОВЕРЕНО НА РЕАЛЬНОМ НОУТБУКЕ** — не подтверждено до следующего изолированного запуска. Текущие `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, очереди, исходные фото, sidecar и результаты не изменять. `main` не менять.
+
+
+## 2026-12-24 — Laptop Safe follow-up: enforce CPU budget for the complete COLMAP tree
+
+The earlier Laptop Safe code limited COLMAP/OpenMVS worker threads and routed Global Graph through the common process supervisor. Review identified that adaptive affinity could still be applied only to the root launcher PID while COLMAP itself was a descendant.
+
+The follow-up runtime policy now has two layers:
+1. A Windows Job Object hard CPU-rate cap is assigned immediately after starting every external photogrammetry launcher. Descendant processes inherit the job membership, including COLMAP started through `cmd.exe`. The cap corresponds to at most two logical CPUs; on the owner's 12-logical-processor Ryzen, this is 16.66% of total machine capacity.
+2. The existing system-load/RAM monitor reapplies CPU affinity and process priority to every live process in the launcher tree. Under system CPU >=82% or available RAM <3 GB, the tree is narrowed to one logical CPU and Idle priority.
+
+If Job Object creation/assignment is blocked by Windows host/job restrictions, the diagnostic explicitly records fallback mode. In that case the hard CPU-rate cap is not active; worker-thread and process-tree affinity/priority restrictions remain. The Job Object handle is held until the external process stage finishes, then disposed without a kill-on-close policy.
+
+The resource policy changes concurrency only. It does not remove source frames, candidate/verified graph edges, any of the five link channels, triangulation checks, or dense geometry. Expect longer wall-clock processing time in exchange for bounded CPU use.
+
+The current user's Task 15 is running on an older installed build and must not be interrupted. These changes apply only to a later build and a newly started isolated processing run. Current results, queues and protected directories remain untouched.
+
+Status: follow-up code committed; exact-HEAD CI and prerelease publication pending; real laptop verification pending.
