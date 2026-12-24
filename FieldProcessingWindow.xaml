@@ -44,6 +44,11 @@
                         <ComboBoxItem Content="Ускоренный режим 1:500 (Level 1 — 1/2 разрешения)" Tag="1"/>
                     </ComboBox>
                 </StackPanel>
+                <CheckBox x:Name="ChkHce600SmartFrameFiltering" IsChecked="False" Margin="0,8,0,0"
+                           Content="Строгая предварительная фильтрация кадров (дубли, наклон, GNSS, резкость и экспозиция)"
+                           Foreground="#FDE68A" FontWeight="SemiBold"
+                           ToolTip="По умолчанию выключено: используются все пригодные кадры ImageTask. Включайте только вручную для строгого отсева дублей, наклонённых, GNSS-аномальных и некачественных кадров."
+                           Checked="ChkHce600SmartFrameFiltering_Changed" Unchecked="ChkHce600SmartFrameFiltering_Changed"/>
                 <CheckBox x:Name="ChkHce600SpatialSequenceMatching" IsChecked="False" Margin="0,8,0,0"
                            Content="Ускоренное сопоставление Spatial + Sequence (±15 кадров; E/N ≤ 30 м; |ΔH| ≤ 4 м)"
                            Foreground="#A7F3D0" FontWeight="SemiBold"
