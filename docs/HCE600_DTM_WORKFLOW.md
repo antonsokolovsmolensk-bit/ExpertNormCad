@@ -587,3 +587,6 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 ### 24.12.2026 — resume recovery fixture и обязательные координаты при default-OFF
 
 Для регрессионного сценария `TestHce600ResumeArtifactRecovery` добавлен корректный `posFile_NE.txt` с конечными ненулевыми E/N/H для всех четырёх тестовых JPEG. Без sidecar фильтр default-OFF правомерно исключал изображения как `invalid_coordinates`; это было несоответствие fixture контракту intake, а не дефект производственного фильтра. Проверка сохранения JPG и строгого правила валидности координат остаётся активной.
+
+
+Уточнение fixture resume recovery: `posFile_NE.txt` должен лежать в каталоге ImageTask (`task.SourceDirectory`), рядом с исходными изображениями. Размещение в корне графа не является допустимым расположением для `Hce600SmartFrameFilter`. Регрессионный fixture исправлен на `source-task/posFile_NE.txt`; production-код не изменён.
