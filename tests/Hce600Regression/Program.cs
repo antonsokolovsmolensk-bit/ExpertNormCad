@@ -1281,7 +1281,7 @@ static void TestHce600ResumeArtifactRecovery(string root)
     // Default-OFF intake still requires valid, non-zero E/N/H for every source frame.
     // Supply a realistic sidecar so this recovery integration fixture tests resume orchestration,
     // not the separate invalid-coordinate rejection path.
-    File.WriteAllText(Path.Combine(graph, "posFile_NE.txt"),
+    File.WriteAllText(Path.Combine(source, "posFile_NE.txt"),
         "ImgName,Northing,Easting,Elevation,Yaw\n" +
         "frame 01.jpg,200,100,10,5\n" +
         "frame_02.jpg,200.5,100.5,10,5\n" +
