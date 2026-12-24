@@ -166,6 +166,7 @@ namespace ExpertNormCAD.Engines
             }
             catch (Exception ex)
             {
+                cpuJobLimiter?.Dispose();
                 WriteLine("launcher-error", ex.ToString());
                 SessionBlackBoxLogger.LogError("Фотограмметрия / запуск процесса",
                     $"{engine}/{stage}: не удалось запустить внешний процесс.", ex,
