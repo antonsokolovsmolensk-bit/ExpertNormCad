@@ -24,6 +24,8 @@ public sealed class Hce600StageProgressPanel : Border
     private readonly TextBlock[] _rows = new TextBlock[6];
     private readonly TextBlock _header = new() { Foreground = Brushes.LightSteelBlue, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly Stopwatch _overall = new();
+    private readonly Stopwatch _blockWatch = new();
+    private readonly TextBlock _history = new() { Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
     private Stopwatch? _stage;
     private readonly DispatcherTimer _timer;
     private int _active = -1;
@@ -40,6 +42,7 @@ public sealed class Hce600StageProgressPanel : Border
         Margin = new Thickness(0, 8, 0, 4);
         var stack = new StackPanel();
         stack.Children.Add(_header);
+        stack.Children.Add(_history);
         for (int i = 0; i < 6; i++)
         {
             _rows[i] = new TextBlock { Text = Titles[i] + "  ○ Ожидает", Foreground = Brushes.LightGray,
@@ -59,8 +62,7 @@ public sealed class Hce600StageProgressPanel : Border
         if (match.Success && int.TryParse(match.Groups[1].Value, out int block) &&
             int.TryParse(match.Groups[2].Value, out int blocks))
         {
-            if (_block != 0 && (block != _block || blocks != _blocks)) ResetBlock(block, blocks);
-            else { _block = block; _blocks = blocks; }
+            if (_block == 0 || block != _block || blocks != _blocks) ResetBlock(block, blocks);
         }
         else if (_block == 0 && message.Contains("Пересчитывается блок", StringComparison.OrdinalIgnoreCase))
             ResetBlock(1, 1);
@@ -82,19 +84,37 @@ public sealed class Hce600StageProgressPanel : Border
 
     public void Complete()
     {
+        CompleteActiveStage();
+        _blockWatch.Stop();
+        if (_block > 0 && _blockWatch.Elapsed > TimeSpan.Zero)
+            _history.Text += (_history.Text.Length == 0 ? string.Empty : "  •  ") +
+                $"Блок {_block} завершён за {Format(_blockWatch.Elapsed)}";
+        _timer.Stop();
+        if (_overall.IsRunning) _overall.Stop();
+        _header.Text = (_blocks > 0 ? $"Блок {_block} из {_blocks}" : "Блок завершён") +
+            " · время блока " + Format(_blockWatch.Elapsed) + " · общее время " + Format(_overall.Elapsed);
+    }
+
+    private void CompleteActiveStage()
+    {
         if (_active >= 0 && _stage != null)
             _rows[_active].Text = Titles[_active] + "  ✅ Завершён за " + Format(_stage.Elapsed);
         _stage = null;
-        _timer.Stop();
-        if (_overall.IsRunning) _overall.Stop();
-        _header.Text = (_blocks > 0 ? $"Блок {_block} из {_blocks}" : "Блок завершён") + " · общее время " + Format(_overall.Elapsed);
     }
 
     private void ResetBlock(int block, int blocks)
     {
-        Complete();
+        CompleteActiveStage();
+        if (_blockWatch.IsRunning)
+        {
+            _blockWatch.Stop();
+            if (_block > 0) _history.Text += (_history.Text.Length == 0 ? string.Empty : "  •  ") +
+                $"Блок {_block} завершён за {Format(_blockWatch.Elapsed)}";
+        }
         _block = block; _blocks = blocks; _active = -1; _detail = string.Empty;
-        _overall.Reset(); _stage = null;
+        _blockWatch.Restart();
+        if (!_overall.IsRunning) _overall.Start();
+        _stage = null;
         for (int i = 0; i < 6; i++) _rows[i].Text = Titles[i] + "  ○ Ожидает";
         _header.Text = $"Блок {_block} из {_blocks} · подготовка";
     }
@@ -105,7 +125,7 @@ public sealed class Hce600StageProgressPanel : Border
         _rows[_active].Text = Titles[_active] + "  ⏳ Выполняется… " + Format(_stage.Elapsed) +
             (string.IsNullOrWhiteSpace(_detail) ? string.Empty : " · " + _detail);
         string block = _blocks > 0 ? $"Блок {_block} из {_blocks}" : "Текущий блок";
-        _header.Text = $"{block} · общее время {_overall.Elapsed:hh\\:mm\\:ss}";
+        _header.Text = $"{block} · время блока {Format(_blockWatch.Elapsed)} · общее время {Format(_overall.Elapsed)}";
     }
 
     private static int DetectStage(string message)
