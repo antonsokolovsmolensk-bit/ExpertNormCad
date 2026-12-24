@@ -11,8 +11,13 @@ public static class Hce600CaptureProfileResolver
     public static bool IsGroundHce600Source(string? sourceRoot)
     {
         if (string.IsNullOrWhiteSpace(sourceRoot) || !Directory.Exists(sourceRoot)) return false;
+        string fullRoot = Path.GetFullPath(sourceRoot);
+        string rootName = Path.GetFileName(fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (rootName.Equals("ImageTask", StringComparison.OrdinalIgnoreCase) ||
+            rootName.StartsWith("ImageTask_", StringComparison.OrdinalIgnoreCase) ||
+            rootName.StartsWith("ImageTask ", StringComparison.OrdinalIgnoreCase)) return true;
         var pending = new Stack<string>();
-        pending.Push(Path.GetFullPath(sourceRoot));
+        pending.Push(fullRoot);
         while (pending.Count > 0)
         {
             string current = pending.Pop();

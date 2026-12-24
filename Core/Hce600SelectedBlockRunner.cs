@@ -148,15 +148,17 @@ public static class Hce600SelectedBlockRunner
 
     /// <summary>
     /// Explicit, single-block NEEDS_REVIEW force rebuild. A SHA-256 verified versioned
-    /// archive is completed before the previous workspace is moved aside or a new run starts.
+    /// archive is completed before a new isolated run starts; the previous workspace remains untouched.
     /// </summary>
     public static Task<Result> ForceRebuildNeedsReviewAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
-        IProgress<string>? progress = null, Action<int>? stageChanged = null, Action<int>? stageSkipped = null) =>
+        IProgress<string>? progress = null, Action<int>? stageChanged = null, Action<int>? stageSkipped = null,
+        Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600) =>
         ForceRebuildNeedsReviewCoreAsync(inspection, queue, blockKey, outputRoot, threads,
             cancellationToken, progress, ResolveColmap(), ResolveOpenMvsBin(),
-            RunColmap, RunOpenMvs, validateToolchain: true, stageChanged: stageChanged, stageSkipped: stageSkipped);
+            RunColmap, RunOpenMvs, validateToolchain: true, stageChanged: stageChanged,
+            stageSkipped: stageSkipped, captureProfile: captureProfile);
 
     public static Task<Result> ForceRebuildNeedsReviewWithAdaptersAsync(
         Hce600ResumeArtifactRecovery.InspectionResult inspection, Hce600QueueState queue,
@@ -172,7 +174,8 @@ public static class Hce600SelectedBlockRunner
         string blockKey, string outputRoot, int threads, CancellationToken cancellationToken,
         IProgress<string>? progress, string colmapExecutable, string openMvsBinDirectory,
         ColmapStageRunner colmapRunner, OpenMvsStageRunner openMvsRunner, bool validateToolchain,
-        Action<int>? stageChanged = null, Action<int>? stageSkipped = null)
+        Action<int>? stageChanged = null, Action<int>? stageSkipped = null,
+        Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
@@ -204,7 +207,8 @@ public static class Hce600SelectedBlockRunner
         {
             run = await RunCoreAsync(inspection, singleQueue, blockKey, newRunRoot, threads,
                 cancellationToken, progress, colmapExecutable, openMvsBinDirectory,
-                colmapRunner, openMvsRunner, validateToolchain, stageChanged, stageSkipped).ConfigureAwait(false);
+                colmapRunner, openMvsRunner, validateToolchain, stageChanged, stageSkipped,
+                captureProfile).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception pipelineError)
@@ -444,7 +448,8 @@ public static class Hce600SelectedBlockRunner
         ColmapStageRunner colmapRunner,
         OpenMvsStageRunner openMvsRunner,
         bool validateToolchain,
-        Action<int>? stageChanged = null, Action<int>? stageSkipped = null)
+        Action<int>? stageChanged = null, Action<int>? stageSkipped = null,
+        Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600)
     {
         if (inspection == null) throw new ArgumentNullException(nameof(inspection));
         if (queue == null) throw new ArgumentNullException(nameof(queue));
@@ -624,11 +629,12 @@ public static class Hce600SelectedBlockRunner
             bool calibratedCamera = calibration.IsUsable &&
                 AreSelectedCamerasConsistentWithCalibration(database, calibration);
             var mapper = BuildSelectedBlockMappingArguments(
-                database, imageRoot, sparse, threads, calibratedCamera, usePosePriors: true);
+                database, imageRoot, sparse, threads, calibratedCamera, usePosePriors: true,
+                captureProfile: captureProfile);
             File.WriteAllText(Path.Combine(workspace, "HCE600_MAPPER_PROFILE.json"),
                 System.Text.Json.JsonSerializer.Serialize(new
                 {
-                    profile = "ground-mobile-pose-prior-v2",
+                    profile = captureProfile.ToString(),
                     primaryMapperCommand = "pose_prior_mapper",
                     ordinaryMapperFallback = "only-after-pose_prior_mapper-error",
                     calibratedCamera,
@@ -637,13 +643,14 @@ public static class Hce600SelectedBlockRunner
                     cameraWidth = calibration.IsUsable ? calibration.Width : 0,
                     cameraHeight = calibration.IsUsable ? calibration.Height : 0,
                     cameraCalibrationMessage = calibration.Message,
-                    initMinTriAngleDegrees = 5.0,
-                    absPoseMaxErrorPixels = 12.0,
+                    initMinTriAngleDegrees = captureProfile == Hce600CaptureProfile.GroundHce600 ? 1.5 : 5.0,
+                    triMinAngleDegrees = captureProfile == Hce600CaptureProfile.GroundHce600 ? 1.5 : (double?)null,
+                    absPoseMaxErrorPixels = captureProfile == Hce600CaptureProfile.GroundHce600 ? 16.0 : 12.0,
                     initMinNumInliers = 30,
                     absPoseMinNumInliers = 12,
                     absPoseMinInlierRatio = 0.15,
                     multipleModels = false,
-                    filterMaxReprojectionErrorPixels = 4.0,
+                    filterMaxReprojectionErrorPixels = captureProfile == Hce600CaptureProfile.GroundHce600 ? (double?)null : 4.0,
                     refineFocalLength = !calibratedCamera,
                     refinePrincipalPoint = false,
                     refineExtraParams = !calibratedCamera

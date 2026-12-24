@@ -29,6 +29,7 @@ try
     TestLocalCoordinatesIndex(root);
     TestColmapPosePriors(root);
     TestCaptureProfileResolver(root);
+    TestPooledBlockArchive(root);
     TestHce600CameraCalibration(root);
     TestHce600DenseCloudMerge(root);
     TestHce600DtmCandidate(root);
@@ -2644,10 +2645,27 @@ static void TestCaptureProfileResolver(string root)
     string source = Path.Combine(root, "CaptureProfile");
     string task = Path.Combine(source, "ImageTask_01");
     Directory.CreateDirectory(task);
+    Require(Hce600CaptureProfileResolver.IsGroundHce600Source(source),
+        "An ImageTask folder itself must auto-detect GroundHce600.");
     File.WriteAllText(Path.Combine(task, "posFile_NE.txt"), "ImgName,Northing,Easting,Elevation\\n");
     Require(Hce600CaptureProfileResolver.IsGroundHce600Source(source) &&
         Hce600CaptureProfileResolver.Resolve(source, Hce600CaptureProfile.UavDrone) == Hce600CaptureProfile.GroundHce600,
         "A posFile_NE.txt marker must force GroundHce600 even when the persisted profile is UAV.");
+}
+
+static void TestPooledBlockArchive(string root)
+{
+    string source = Path.Combine(root, "pooled-backup-source");
+    string backup = Path.Combine(root, "pooled-backup");
+    Directory.CreateDirectory(source);
+    string payload = Path.Combine(source, "nested", "open-file.log");
+    Directory.CreateDirectory(Path.GetDirectoryName(payload)!);
+    File.WriteAllText(payload, "diagnostic payload");
+    using var heldOpen = new FileStream(payload, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+    string archivePath = Hce600PooledBlockArchive.CreateAndVerify(source, backup, "block-test", Array.Empty<string>());
+    Require(Directory.Exists(source) && File.Exists(payload) && File.Exists(archivePath) &&
+        File.Exists(archivePath + ".sha256.txt"),
+        "Pooled backup must create a verified ZIP using shared reads and leave the source directory in place.");
 }
 
 static void TestColmapPosePriors(string root)

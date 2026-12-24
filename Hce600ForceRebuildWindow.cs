@@ -152,14 +152,16 @@ public sealed class Hce600ForceRebuildWindow : Window
         else
         {
             _captureProfile.IsEnabled = true;
-            _captureProfileHint.Text = "Профиль применяется к новому запуску; HCE600-маркеры имеют приоритет.";
+            _captureProfileHint.Text = _captureProfile.SelectedIndex == 0
+                ? "Автоопределение: БПЛА (нет признаков ImageTask / posFile_NE.txt)."
+                : "Профиль применяется к новому запуску; HCE600-маркеры имеют приоритет.";
         }
     }
 
     private Hce600CaptureProfile GetCaptureProfile()
     {
         string source = !string.IsNullOrWhiteSpace(_pooledSourceRoot) ? _pooledSourceRoot : _root.Text.Trim();
-        var requested = _captureProfile.SelectedIndex == 2 ? Hce600CaptureProfile.UavDrone : Hce600CaptureProfile.GroundHce600;
+        var requested = _captureProfile.SelectedIndex == 1 ? Hce600CaptureProfile.GroundHce600 : Hce600CaptureProfile.UavDrone;
         return Hce600CaptureProfileResolver.Resolve(source, requested);
     }
 
@@ -340,7 +342,7 @@ public sealed class Hce600ForceRebuildWindow : Window
                 .Where(_pooledReviewKeys.Contains).Distinct(StringComparer.Ordinal).ToArray());
             if (pooledKeys.Length == 0) return;
             if (Dispatcher.Invoke(() => MessageBox.Show(this,
-                "Выбранные pooled-блоки будут полностью пересчитаны. Существующие рабочие каталоги сначала перемещаются в отдельный версионный архив, затем проверяются SHA-256. Новый расчёт использует Spatial + Sequence, исходные E/N/H pose priors и OpenMVS Level 1. Продолжить?",
+                "Выбранные pooled-блоки будут полностью пересчитаны. Существующие рабочие каталоги сначала копируются в ZIP-архив с SHA-256-проверкой; исходные папки не перемещаются и не удаляются. Новый расчёт использует Spatial + Sequence, исходные E/N/H pose priors и OpenMVS Level 1. Продолжить?",
                 "Подтверждение pooled force-rebuild", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes) return;
 
             _stopAfterCurrentBlock = false;
@@ -350,6 +352,7 @@ public sealed class Hce600ForceRebuildWindow : Window
             try
             {
                 var progress = new Progress<string>(SetStatusOnUi);
+                Hce600CaptureProfile selectedCaptureProfile = GetCaptureProfile();
                 string report = await Task.Run(async () => await Hce600BlockStitchEngine.RunPooledAsync(
                     _pooledSourceRoot, _outputRoot, matcherOverlap: 8, maxFeatures: 6000,
                     threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: CancellationToken.None,
@@ -358,7 +361,7 @@ public sealed class Hce600ForceRebuildWindow : Window
                     selectedBlockKeys: pooledKeys, forceRebuildSelected: true,
                     stageChanged: stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage)),
                     stageSkipped: stage => Dispatcher.Invoke(() => _stages.SkipStage(stage)),
-                    captureProfile: GetCaptureProfile()).ConfigureAwait(false)).ConfigureAwait(true);
+                    captureProfile: selectedCaptureProfile).ConfigureAwait(false)).ConfigureAwait(true);
                 Dispatcher.Invoke(() =>
                 {
                     _status.Text = report;
@@ -424,11 +427,13 @@ public sealed class Hce600ForceRebuildWindow : Window
                 var progress = new Progress<string>(message => SetStatusOnUi(key + " — " + message));
                 try
                 {
+                    Hce600CaptureProfile selectedCaptureProfile = GetCaptureProfile();
                     var result = await Task.Run(async () => await Hce600SelectedBlockRunner.ForceRebuildNeedsReviewAsync(
                         selection.Inspection, selection.Queue, key, selection.Output,
                         Math.Clamp(Environment.ProcessorCount, 1, 8), CancellationToken.None, progress,
                         stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage)),
-                        stage => Dispatcher.Invoke(() => _stages.SkipStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
+                        stage => Dispatcher.Invoke(() => _stages.SkipStage(stage)),
+                        selectedCaptureProfile).ConfigureAwait(false)).ConfigureAwait(true);
                     outcomes.Add(key + ": " + (result.RoutedLayer == "WORKING" ? "прошёл проверку" :
                         result.RoutedLayer == "OVERVIEW" ? "сохранён для просмотра" : "требует дополнительной проверки"));
                     Dispatcher.Invoke(() =>
