@@ -378,33 +378,53 @@ public static class Hce600GlobalGraphPreflight
             pairToIds[pairId] = (group.Key, low, high);
         }
 
-        var pairIdSet = pairToIds.Keys.ToHashSet();
-        var matchCounts = new Dictionary<long, int>(pairIdSet.Count);
+        var matchCounts = new Dictionary<long, int>(pairToIds.Count);
         var geometryRows = new Dictionary<long, (int Rows, byte[] Data, int Config, byte[] E)>();
 
-        // Source COLMAP DB is immutable: scan each table once and retain requested records.
+        // The source COLMAP database stays read-only. Requested IDs are staged in
+        // TEMP tables so SQLite can seek by the tables' primary-key indexes instead
+        // of scanning and materializing unrelated geometry/keypoint BLOBs.
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT pair_id,rows FROM matches";
+            command.CommandText = "CREATE TEMP TABLE RequestedPairs(pair_id INTEGER PRIMARY KEY);";
+            command.ExecuteNonQuery();
+        }
+        using (var tx = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = tx;
+            command.CommandText = "INSERT OR IGNORE INTO RequestedPairs(pair_id) VALUES($id);";
+            var parameter = command.Parameters.Add("$id", SqliteType.Integer);
+            command.Prepare();
+            int inserted = 0;
+            foreach (long pairId in pairToIds.Keys)
+            {
+                if ((++inserted & 4095) == 0) token.ThrowIfCancellationRequested();
+                parameter.Value = pairId;
+                command.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = @"SELECT m.pair_id,m.rows FROM matches AS m
+ WHERE m.pair_id IN (SELECT pair_id FROM RequestedPairs);";
             using var reader = command.ExecuteReader();
-            int scanned = 0;
             while (reader.Read())
             {
-                if ((++scanned & 4095) == 0) token.ThrowIfCancellationRequested();
-                long id = reader.GetInt64(0);
-                if (pairIdSet.Contains(id)) matchCounts[id] = reader.GetInt32(1);
+                token.ThrowIfCancellationRequested();
+                matchCounts[reader.GetInt64(0)] = reader.GetInt32(1);
             }
         }
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT pair_id,rows,data,config,E FROM two_view_geometries";
+            command.CommandText = @"SELECT g.pair_id,g.rows,g.data,g.config,g.E FROM two_view_geometries AS g
+ WHERE g.pair_id IN (SELECT pair_id FROM RequestedPairs);";
             using var reader = command.ExecuteReader();
-            int scanned = 0;
             while (reader.Read())
             {
-                if ((++scanned & 4095) == 0) token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 long id = reader.GetInt64(0);
-                if (!pairIdSet.Contains(id)) continue;
                 geometryRows[id] = (reader.GetInt32(1), ReadNullableBlob(reader, 2),
                     reader.GetInt32(3), ReadNullableBlob(reader, 4));
             }
@@ -415,16 +435,36 @@ public static class Hce600GlobalGraphPreflight
         var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>(requiredKeypointIds.Count);
         if (requiredKeypointIds.Count > 0)
         {
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "CREATE TEMP TABLE RequestedImages(image_id INTEGER PRIMARY KEY);";
+                command.ExecuteNonQuery();
+            }
+            using (var tx = connection.BeginTransaction())
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = tx;
+                command.CommandText = "INSERT OR IGNORE INTO RequestedImages(image_id) VALUES($id);";
+                var parameter = command.Parameters.Add("$id", SqliteType.Integer);
+                command.Prepare();
+                int inserted = 0;
+                foreach (long imageId in requiredKeypointIds)
+                {
+                    if ((++inserted & 1023) == 0) token.ThrowIfCancellationRequested();
+                    parameter.Value = imageId;
+                    command.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT image_id,rows,cols,data FROM keypoints";
+            command.CommandText = @"SELECT k.image_id,k.rows,k.cols,k.data FROM keypoints AS k
+ WHERE k.image_id IN (SELECT image_id FROM RequestedImages);";
             using var reader = command.ExecuteReader();
-            int scanned = 0;
             while (reader.Read())
             {
-                if ((++scanned & 1023) == 0) token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 long id = reader.GetInt64(0);
-                if (requiredKeypointIds.Contains(id))
-                    keypoints[id] = (reader.GetInt32(1), reader.GetInt32(2), ReadNullableBlob(reader, 3));
+                keypoints[id] = (reader.GetInt32(1), reader.GetInt32(2), ReadNullableBlob(reader, 3));
             }
         }
 
