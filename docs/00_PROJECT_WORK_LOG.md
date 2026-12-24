@@ -1561,3 +1561,11 @@ Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` пос�
 Уточнение по повторному падению CI #3142: sidecar fixture был записан в корень тестового графа, тогда как `Hce600SmartFrameFilter` корректно читает `posFile_NE.txt` из `task.SourceDirectory`. Поэтому фильтр не видел координат, хотя файл существовал в соседнем каталоге. Перенёс fixture sidecar непосредственно в `source-task/posFile_NE.txt`; это соответствует реальной структуре ImageTask. Производственный поиск и правила фильтра не менялись.
 
 Итоговый package commit с расположением sidecar fixture в каталоге ImageTask и синхронизированными документами должен пройти полный Windows CI; prerelease разрешён только после зелёного CI точного SHA.
+
+
+## 24.12.2026 — исправление регрессионной фикстуры capture-order matcher после CI #3146
+
+- Windows CI #3146 (run 51524734748) на package SHA `1535435a6d486ab5a3b80e2836e719af619467a9` завершился ошибкой на `TestHce600SpatialSequenceMatcher`, строка 3526: фикстура capture-order ожидала три последовательные пары, но matcher не мог разобрать sidecar.
+- Причина подтверждена исходником теста: три CSV-заголовка создавались с C#-строкой `Elevation\\\\n` (два обратных слеша), поэтому в файл записывались буквальные символы `\\n`, а не перевод строки. Исправление sidecar root-level в производственном matcher здесь ни при чём; менять production-код matcher не требуется.
+- Исправлены все три ошибочных CSV-заголовка в `tests/Hce600Regression/Program.cs` на корректный escape `Elevation\\n`: fixture resume recovery, capture-order и pooled root-sidecar. Структура тестов и проверяемые требования не ослаблялись.
+- Изменение теста: commit `5f12c71b0fc2f6c318fc724ba7d000d117cc3eff`. Обязательное продолжение — Windows CI на итоговом package commit; prerelease не считать выпущенным до зелёного CI и проверки release assets/SHA-256.
