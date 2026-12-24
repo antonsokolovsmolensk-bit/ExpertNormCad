@@ -172,6 +172,8 @@ public static partial class Hce600BlockStitchEngine
         var intake = Hce600PooledFrameIntake.Build(taskInputs, pooledOptions);
         var frameMap = intake.Frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey,
             StringComparer.OrdinalIgnoreCase);
+        var frameOrder = intake.Frames.Select((frame, index) => (Key: Hce600PooledBlockPlanner.FrameKey(frame), Index: index))
+            .ToDictionary(x => x.Key, x => x.Index, StringComparer.OrdinalIgnoreCase);
         var selectedKeys = selectedBlockKeys is null
             ? null
             : new HashSet<string>(selectedBlockKeys.Where(x => !string.IsNullOrWhiteSpace(x)), StringComparer.Ordinal);
@@ -541,14 +543,16 @@ public static partial class Hce600BlockStitchEngine
                     var filteredKeys = new List<string>();
                     foreach (var taskGroup in blockFrames.GroupBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase))
                     {
-                        string[] taskImages = taskGroup.Select(x => x.FullPath).ToArray();
+                        var orderedTaskFrames = taskGroup
+                            .OrderBy(x => frameOrder[Hce600PooledBlockPlanner.FrameKey(x)]).ToArray();
+                        string[] taskImages = orderedTaskFrames.Select(x => x.FullPath).ToArray();
                         var blockFilter = Hce600SmartFrameFilter.Filter(taskDirectories[taskGroup.Key], taskImages,
                             Path.Combine(filterReportRoot, SafeName(taskGroup.Key) + "_HCE600_FRAME_FILTER.csv"),
                             filterOptions, token, message => progress?.Report($"Saved pooled block {blockPlan.Key}: {message}"),
                             minimumAcceptedCount: Math.Min(80, taskImages.Length));
                         var accepted = new HashSet<string>(blockFilter.SelectedImages.Select(Path.GetFullPath),
                             StringComparer.OrdinalIgnoreCase);
-                        foreach (var frame in taskGroup)
+                        foreach (var frame in orderedTaskFrames)
                             if (accepted.Contains(Path.GetFullPath(frame.FullPath)))
                                 filteredKeys.Add(Hce600PooledBlockPlanner.FrameKey(frame));
                         report.Add($"  Saved-block filter {taskGroup.Key}: input={blockFilter.InputCount}; accepted={blockFilter.SelectedImages.Count}; excluded={blockFilter.ExcludedCount}; reasons={string.Join(", ", blockFilter.ExcludedByReason.Select(x => x.Key + "=" + x.Value))}; reports={blockFilter.ReportCsvPath}");
