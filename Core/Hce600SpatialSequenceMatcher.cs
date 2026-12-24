@@ -21,7 +21,7 @@ public static class Hce600SpatialSequenceMatcher
     }
 
     private sealed record Position(double E, double N, double H, double? Yaw);
-    private sealed record SpatialCandidate(int A, int B, double DistanceSquared, double YawDifference);
+    private sealed record SpatialCandidate(int A, int B, double DistanceSquared, double HeightDifference, double YawDifference);
 
     public static Result WriteMatchList(string taskDirectory, IReadOnlyList<string> images, string matchListPath)
     {
@@ -83,20 +83,21 @@ public static class Hce600SpatialSequenceMatcher
                     if (Math.Abs(p.H - q.H) > MaximumHeightDifferenceMeters ||
                         distanceSquared > SpatialRadiusMeters * SpatialRadiusMeters)
                         continue;
-                    nearest.Add(new SpatialCandidate(j, i, distanceSquared, YawDifference(p.Yaw, q.Yaw)));
+                    nearest.Add(new SpatialCandidate(j, i, distanceSquared, Math.Abs(p.H - q.H), YawDifference(p.Yaw, q.Yaw)));
                 }
             }
 
             foreach (SpatialCandidate candidate in nearest
+                .Where(x => !pairs.Contains(PairKey(x.A, x.B)))
                 .OrderBy(x => x.DistanceSquared)
+                .ThenBy(x => x.HeightDifference)
                 .ThenBy(x => x.YawDifference)
                 .ThenBy(x => x.A)
                 .Take(MaximumSpatialNeighborsPerFrame))
             {
                 long key = PairKey(candidate.A, candidate.B);
-                // Sequence pairs are already guaranteed by the ±15 temporal graph.
-                // They must not consume the separate cap for additional spatial edges.
-                if (!pairs.Contains(key) && candidateKeys.Add(key)) candidates.Add(candidate);
+                // The ±15 sequence graph is independent and never consumes spatial slots.
+                if (candidateKeys.Add(key)) candidates.Add(candidate);
             }
 
             if (!grid.TryGetValue((ce, cn), out var cell)) grid[(ce, cn)] = cell = new();
@@ -107,6 +108,8 @@ public static class Hce600SpatialSequenceMatcher
         {
             int byDistance = a.DistanceSquared.CompareTo(b.DistanceSquared);
             if (byDistance != 0) return byDistance;
+            int byHeight = a.HeightDifference.CompareTo(b.HeightDifference);
+            if (byHeight != 0) return byHeight;
             int byYaw = a.YawDifference.CompareTo(b.YawDifference);
             if (byYaw != 0) return byYaw;
             int byA = a.A.CompareTo(b.A);

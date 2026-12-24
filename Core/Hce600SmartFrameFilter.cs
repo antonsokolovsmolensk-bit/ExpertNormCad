@@ -53,7 +53,8 @@ public static class Hce600SmartFrameFilter
         string reportCsvPath,
         Options? options = null,
         CancellationToken cancellationToken = default,
-        Action<string>? progress = null)
+        Action<string>? progress = null,
+        int minimumAcceptedCount = 0)
     {
         ArgumentNullException.ThrowIfNull(imagePaths);
         var settings = options ?? new Options();
@@ -170,6 +171,75 @@ public static class Hce600SmartFrameFilter
 
         if (!settings.Enabled)
             result.Notes.Add("Умная фильтрация отключена настройкой; все исходные кадры оставлены в pooled intake.");
+        if (settings.Enabled && minimumAcceptedCount > 0 &&
+            imagePaths.Count >= minimumAcceptedCount &&
+            result.SelectedImages.Count < minimumAcceptedCount)
+        {
+            // Retry once with softer thresholds before restoring exclusions to preserve the minimum tie graph.
+            string temporaryCsv = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportCsvPath))!,
+                Path.GetFileNameWithoutExtension(reportCsvPath) + ".relaxed.tmp.csv");
+            var relaxed = settings with
+            {
+                DuplicateStepMeters = Math.Max(0.05, settings.DuplicateStepMeters * 0.5),
+                DuplicateYawDegrees = Math.Max(1.0, settings.DuplicateYawDegrees * 0.8),
+                MaxPoleTiltDegrees = Math.Min(60.0, settings.MaxPoleTiltDegrees + 10.0),
+                MinLaplacianVariance = settings.MinLaplacianVariance * 0.5,
+                MinMeanLuminance = Math.Max(0.0, settings.MinMeanLuminance - 2.0),
+                MaxMeanLuminance = Math.Min(255.0, settings.MaxMeanLuminance + 2.0),
+                MaxClippedPixelFraction = Math.Min(1.0, settings.MaxClippedPixelFraction + 0.05)
+            };
+            var retry = Filter(taskDirectory, imagePaths, temporaryCsv, relaxed,
+                cancellationToken, progress, minimumAcceptedCount: 0);
+            try
+            {
+                if (retry.SelectedImages.Count > result.SelectedImages.Count)
+                {
+                    result.SelectedImages.Clear();
+                    result.SelectedImages.AddRange(retry.SelectedImages);
+                    result.ExcludedImages.Clear();
+                    result.ExcludedImages.AddRange(retry.ExcludedImages);
+                    result.Exclusions.Clear();
+                    result.Exclusions.AddRange(retry.Exclusions);
+                    result.ExcludedByReason.Clear();
+                    foreach (var reason in retry.ExcludedByReason)
+                        result.ExcludedByReason[reason.Key] = reason.Value;
+                    result.UnreadableImageCount = retry.UnreadableImageCount;
+                    result.Notes.Add($"Для сохранения связности блока применён ослабленный повторный проход: ΔEN={relaxed.DuplicateStepMeters:F2} м; ΔYaw={relaxed.DuplicateYawDegrees:F1}°; наклон={relaxed.MaxPoleTiltDegrees:F1}°; blur threshold={relaxed.MinLaplacianVariance:F1}.");
+                }
+            }
+            finally
+            {
+                foreach (string temp in new[] { temporaryCsv, Path.ChangeExtension(temporaryCsv, ".json"), Path.ChangeExtension(temporaryCsv, ".txt") })
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
+
+            if (result.SelectedImages.Count < minimumAcceptedCount)
+            {
+                string[] restoreOrder = { "duplicate_stationary", "blur", "exposure", "pole_tilt", "gnss_spike", "gnss_non_fixed" };
+                foreach (string reason in restoreOrder)
+                {
+                    foreach (var exclusion in result.Exclusions.Where(x => x.Reason == reason).ToArray())
+                    {
+                        if (result.SelectedImages.Count >= minimumAcceptedCount) break;
+                        result.Exclusions.Remove(exclusion);
+                        result.ExcludedImages.Remove(exclusion.ImagePath);
+                        result.SelectedImages.Add(exclusion.ImagePath);
+                        if (result.ExcludedByReason.TryGetValue(reason, out int count))
+                        {
+                            if (count <= 1) result.ExcludedByReason.Remove(reason);
+                            else result.ExcludedByReason[reason] = count - 1;
+                        }
+                        result.Notes.Add($"Минимальный порог связности {minimumAcceptedCount} кадров: кадр возвращён в расчёт как исключение низшего приоритета ({reason}): {exclusion.ImagePath}");
+                    }
+                    if (result.SelectedImages.Count >= minimumAcceptedCount) break;
+                }
+                var selectedSet = new HashSet<string>(result.SelectedImages, StringComparer.OrdinalIgnoreCase);
+                result.SelectedImages.Clear();
+                result.SelectedImages.AddRange(imagePaths.Where(selectedSet.Contains));
+                result.Notes.Add($"Применён защитный минимум кадров: {result.SelectedImages.Count}/{minimumAcceptedCount}. Исходные фото не удалялись.");
+            }
+        }
+
         result.ExcludedCount = result.ExcludedImages.Count;
         result.ElapsedMilliseconds = timer.ElapsedMilliseconds;
         result.Notes.Add($"Фильтр {AlgorithmVersion}: вход={result.InputCount}; принято={result.SelectedImages.Count}; исключено={result.ExcludedCount}; время={result.ElapsedMilliseconds} мс.");
@@ -296,6 +366,7 @@ public static class Hce600SmartFrameFilter
             unreadableImageCount = result.UnreadableImageCount,
             elapsedMilliseconds = result.ElapsedMilliseconds,
             excludedFiles = result.Exclusions,
+            minimumAcceptedFloorApplied = result.Notes.Any(n => n.Contains("защитный минимум кадров", StringComparison.OrdinalIgnoreCase)),
             notes = result.Notes
         };
         File.WriteAllText(Path.ChangeExtension(csvPath, ".json"),
@@ -303,6 +374,8 @@ public static class Hce600SmartFrameFilter
         var text = new StringBuilder();
         text.AppendLine("HCE600 SMART FRAME PREFILTER");
         text.AppendLine($"Input: {result.InputCount}; accepted: {result.SelectedImages.Count}; excluded: {result.ExcludedCount}; elapsed: {result.ElapsedMilliseconds} ms.");
+        foreach (string note in result.Notes.Where(n => n.Contains("ослабленный повторный проход", StringComparison.OrdinalIgnoreCase) || n.Contains("защитный минимум кадров", StringComparison.OrdinalIgnoreCase)))
+            text.AppendLine("MINIMUM-FRAME POLICY: " + note);
         foreach (var item in result.ExcludedByReason.OrderBy(x => x.Key, StringComparer.Ordinal))
             text.AppendLine($"{ReasonLabel(item.Key)}: {item.Value}");
         text.AppendLine($"Unreadable images (retained): {result.UnreadableImageCount}");

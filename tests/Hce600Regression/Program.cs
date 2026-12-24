@@ -3278,6 +3278,10 @@ static void TestHce600SpatialSequenceMatcher(string root)
     Require(result.TotalPairs == 151, "Duplicate sequence/spatial pairs must be deduplicated.");
     Require(result.MaxSpatialNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumSpatialNeighborsPerFrame,
         "Spatial matcher must enforce the configured per-frame neighbor cap.");
+    var importerArgs = Hce600SelectedBlockRunner.BuildMatchesImporterArguments("database.db", "pairs.txt", 4);
+    Require(importerArgs.Contains("matches_importer") && importerArgs.Contains("--match_list_path") &&
+            importerArgs.Contains("--FeatureMatching.use_gpu") && importerArgs.Contains("0"),
+        "Selected-block recovery must use bounded custom pair import in CPU mode.");
     string[] lines = File.ReadAllLines(list);
     Require(lines.Length == result.TotalPairs, "match_list.txt line count differs from the reported pair count.");
     Require(lines.Any(x => x.Contains("frame_00.jpg", StringComparison.Ordinal) &&

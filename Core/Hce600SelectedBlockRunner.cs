@@ -27,6 +27,7 @@ public static class Hce600SelectedBlockRunner
         public string GeoreferencedPly { get; init; } = string.Empty;
         public string GeoreferenceManifest { get; init; } = string.Empty;
         public string RoutedLayer { get; init; } = string.Empty;
+        public IReadOnlyList<string> UsedImagePaths { get; init; } = Array.Empty<string>();
     }
 
     public sealed record BatchItemResult(string BlockKey, string Status, string Message, Result? RunResult = null)
@@ -367,7 +368,8 @@ public static class Hce600SelectedBlockRunner
                 Result run = await RunCoreAsync(inspection, singleQueue, block.Key, root, threads,
                     cancellationToken, blockProgress, colmap, openMvs, colmapRunner, openMvsRunner,
                     validateToolchain).ConfigureAwait(false);
-                var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key, block.ImagePaths);
+                var verified = Hce600GeoreferencedBlockCatalog.Inspect(run.Workspace, block.Key,
+                    run.UsedImagePaths.Count > 0 ? run.UsedImagePaths : block.ImagePaths);
                 if (!verified.IsReady)
                 {
                     string message = "Реконструкция завершилась, но геопривязанный PLY не прошёл Resume Guard: " +
@@ -474,9 +476,14 @@ public static class Hce600SelectedBlockRunner
                 .Any(path => new FileInfo(path).Length >= 128);
             if (hasReadyDenseScene)
                 throw new IOException("Refusing to overwrite a selected-block workspace containing a ready scene_dense.ply: " + workspace);
-            // Only an incomplete workspace for this exact block is disposable. Source databases,
-            // source images and manifests are outside this dedicated output directory.
-            Directory.Delete(workspace, recursive: true);
+            // Preserve every previous incomplete artifact before creating a filtered rerun.
+            string backupRoot = Path.Combine(selectedRunsRoot, "_BACKUPS", SafeName(block.Key));
+            Directory.CreateDirectory(backupRoot);
+            if ((File.GetAttributes(backupRoot) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Refusing to archive into a reparse-point selected-block backup directory.");
+            string backupPath = Path.Combine(backupRoot,
+                DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.Move(workspace, backupPath);
         }
 
         if (validateToolchain && (string.IsNullOrWhiteSpace(colmap) || !File.Exists(colmap)))
@@ -494,6 +501,39 @@ public static class Hce600SelectedBlockRunner
             cancellationToken.ThrowIfCancellationRequested();
             string imageRoot = Path.Combine(workspace, "images");
             Directory.CreateDirectory(imageRoot);
+            var originalBlockImages = block.ImagePaths.Select(Path.GetFullPath).ToList();
+            File.WriteAllLines(Path.Combine(workspace, "HCE600_SELECTED_BLOCK_FRAME_FILTER_ORIGINAL.txt"),
+                originalBlockImages, new UTF8Encoding(false));
+            var filterSettings = AppSettingsManager.Current;
+            var filterOptions = new Hce600SmartFrameFilter.Options(
+                filterSettings.Hce600SmartFrameFilteringEnabled,
+                filterSettings.Hce600DuplicateStepMeters,
+                filterSettings.Hce600DuplicateYawDegrees,
+                filterSettings.Hce600MaxPoleTiltDegrees);
+            string filterCsv = Path.Combine(workspace, "HCE600_SELECTED_BLOCK_FRAME_FILTER_REPORT.csv");
+            var frameFilter = Hce600SmartFrameFilter.Filter(task.SourceDirectory, originalBlockImages,
+                filterCsv, filterOptions, cancellationToken,
+                message => progress?.Report("Selected-block smart filter: " + message),
+                minimumAcceptedCount: Math.Min(80, originalBlockImages.Count));
+            block.ImagePaths = frameFilter.SelectedImages.Select(Path.GetFullPath).ToList();
+            if (block.ImagePaths.Count < 3)
+                throw new InvalidDataException("Selected block contains fewer than three images after smart filtering.");
+            File.WriteAllText(Path.Combine(workspace, "HCE600_SELECTED_BLOCK_FRAME_FILTER_SUMMARY.json"),
+                JsonSerializer.Serialize(new
+                {
+                    blockKey = block.Key,
+                    originalFrameCount = originalBlockImages.Count,
+                    calculationFrameCount = block.ImagePaths.Count,
+                    excludedFrameCount = frameFilter.ExcludedCount,
+                    excludedByReason = frameFilter.ExcludedByReason,
+                    originalListBackup = "HCE600_SELECTED_BLOCK_FRAME_FILTER_ORIGINAL.txt",
+                    csvReport = Path.GetFileName(frameFilter.ReportCsvPath),
+                    jsonReport = Path.GetFileName(frameFilter.ReportJsonPath),
+                    textReport = Path.GetFileName(frameFilter.ReportTextPath),
+                    minimumFrameFloor = Math.Min(80, originalBlockImages.Count),
+                    notes = frameFilter.Notes
+                }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            progress?.Report($"Selected-block filter: исходно {originalBlockImages.Count}; в COLMAP {block.ImagePaths.Count}; исключено {frameFilter.ExcludedCount}. Отчёт: {filterCsv}");
             var selected = new HashSet<string>(block.ImagePaths.Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
             if (selected.Count != block.ImagePaths.Count || selected.Any(x => !task.ImagePaths.Contains(x, StringComparer.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Block contains duplicate or unverified source paths.");
@@ -542,20 +582,30 @@ public static class Hce600SelectedBlockRunner
                 progress?.Report("COLMAP spatial matching пропущен: нет posFile_NE.txt; sequence/exhaustive matching остаются доступны.");
             }
 
+            bool boundedSpatialSequenceUsed = false;
             if (spatialPriorsUsable)
             {
-                progress?.Report("COLMAP Spatial Matching: использую подтверждённые локальные E/N/H priors.");
-                await colmapRunner(colmap, BuildSpatialMatcherArguments(database, threads),
-                    workspace, Path.Combine(logs, "spatial-matching.log"), cancellationToken).ConfigureAwait(false);
+                string boundedMatchList = Path.Combine(workspace, "HCE600_SELECTED_BLOCK_SPATIAL_SEQUENCE_MATCH_LIST.txt");
+                var boundedPairs = Hce600SpatialSequenceMatcher.WriteMatchList(
+                    task.SourceDirectory, block.ImagePaths, boundedMatchList);
+                if (boundedPairs.Success)
+                {
+                    progress?.Report("COLMAP Spatial + Sequence: " + boundedPairs.Message);
+                    await colmapRunner(colmap, BuildMatchesImporterArguments(database, boundedMatchList, threads),
+                        workspace, Path.Combine(logs, "spatial-sequence-matches-importer.log"), cancellationToken).ConfigureAwait(false);
+                    boundedSpatialSequenceUsed = true;
+                }
+                else
+                {
+                    progress?.Report("COLMAP bounded Spatial + Sequence недоступен: " + boundedPairs.Message);
+                }
             }
-            else
+            if (!boundedSpatialSequenceUsed)
             {
-                progress?.Report("COLMAP Spatial Matching пропущен: недостаточно однозначных локальных pose priors.");
+                progress?.Report("COLMAP Sequential Matching: использую CPU sequence fallback.");
+                await colmapRunner(colmap, BuildSequentialMatcherArguments(database, threads),
+                    workspace, Path.Combine(logs, "sequential-matching.log"), cancellationToken).ConfigureAwait(false);
             }
-
-            progress?.Report("COLMAP Sequential Matching: добавляю связи соседних кадров.");
-            await colmapRunner(colmap, BuildSequentialMatcherArguments(database, threads),
-                workspace, Path.Combine(logs, "sequential-matching.log"), cancellationToken).ConfigureAwait(false);
 
             progress?.Report("COLMAP Exhaustive Matching: дополняю покрытие сохранёнными keypoints/descriptors.");
             await colmapRunner(colmap, BuildMatcherArguments(database, threads),
@@ -681,7 +731,8 @@ public static class Hce600SelectedBlockRunner
             {
                 GeoreferenceSucceeded = georeferenceReady,
                 GeoreferencedPly = georeferenceReady ? georeference.GeoreferencedPlyPath : string.Empty,
-                GeoreferenceManifest = georeferenceManifest
+                GeoreferenceManifest = georeferenceManifest,
+                UsedImagePaths = block.ImagePaths.ToArray()
             };
         }
         catch
@@ -957,6 +1008,20 @@ ORDER BY c.camera_id;";
         return new[]
         {
             "spatial_matcher", "--database_path", databasePath,
+            "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
+        };
+    }
+
+    public static IReadOnlyList<string> BuildMatchesImporterArguments(string databasePath, string matchListPath, int threads)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(matchListPath))
+            throw new ArgumentException("Database and match-list paths are required.");
+        if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+        return new[]
+        {
+            "matches_importer", "--database_path", databasePath,
+            "--match_list_path", matchListPath, "--match_type", "pairs",
             "--FeatureMatching.use_gpu", "0",
             "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
         };
