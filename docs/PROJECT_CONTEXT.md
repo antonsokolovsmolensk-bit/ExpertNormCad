@@ -9667,3 +9667,16 @@ The Job Object is assigned to the launcher immediately after process start. Beca
 - Неприкосновенные пользовательские каталоги и работающий расчёт не изменять. Существующая общая COLMAP база открывается только read-only.
 
 - Resume search additionally scans sibling output roots sharing the base name, including timestamped HCE600_Stitch_Pooled_GLOBAL_* directories. This is required because selecting a protected pooled directory creates a timestamped sibling; the previous database may not be under the newly selected output root.
+
+
+## 2026-12-25 — фактическое состояние второй архитектуры Global Graph и CI
+
+Уточнение хронологии владельцем: это не две партии исходных снимков, ожидающие первичного объединения. Все снимки уже проходили обработку. Первая группа pooled-блоков была сформирована старой схемой; неоднократные попытки соединить её не дали единой пригодной модели. Вторая группа — новая попытка построения по другой архитектуре Global Graph / pooled recovery. Не описывать задачу как первичное объединение двух партий.
+
+Фактические данные второго глобального прохода со слов владельца и диагностического сообщения: 6 229 кадров / 26 ImageTask; SIFT завершён по всем 26 задачам; COLMAP RANSAC проверил геометрию 187 718 пар, 88/88 batches, 147,3 минуты, ExitCode=0. После завершения RANSAC процесс упал при чтении SQLite geometry: InvalidCastException из-за SQL NULL в BLOB-поле, прежде всего E (возможны data/F/H). Это сбой чтения уже полученных данных, не свидетельство повреждения базы или неуспеха RANSAC.
+
+На commit e68f8db1ad9feff98e5a3a12d07eef000900f53d exact-HEAD Windows CI run 51611133570 / build #3219 завершился FAILED на компиляции: CS0103 для featureTasks (строки 92,129), turningEvents (111,206,277,283), pipelineSourceMap (132). Feature prerelease run 51611133571 / #282 остановился на gate ожидания успешного Windows CI; публикация и ZIP не состоялись. Ошибка вызвана потерянным блоком подготовки этих трёх локальных переменных при изменении preflight.
+
+Исправление внесено в Core/Hce600GlobalGraphPreflight.cs: восстановлены turningEvents через DetectInPlaceTurningEvents (1,5 м; 300°; максимум 48 кадров), featureTasks из validFrames с сохранением порядка изображений исходного ImageTask, pipelineSourceMap=frameSourceMap. Переменные создаются до resume/fresh ветвления, чтобы одна и та же виртуальная COLMAP namespace использовалась для проверки сохранённой базы и нового прохода. Commit: dc189fa939003c07e2de7fc82760b7ad23ee1b19.
+
+Статус после исправления: кодовая правка внесена; exact-HEAD Windows CI для dc189fa ещё не подтверждён; контрольный ZIP и prerelease не опубликованы. Следующий шаг — проверить оба workflow на точном HEAD, разобрать логи; только при зелёном полном Windows CI разрешена упаковка и проверка Release metadata/asset/SHA-256. Никаких изменений пользовательских очередей, текущих результатов и исходных снимков не выполнять.
