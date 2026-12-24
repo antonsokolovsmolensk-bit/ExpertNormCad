@@ -17,7 +17,7 @@ namespace ExpertNormCAD.Core
         /// <summary>Use custom COLMAP image pairs from ±15 pass neighbors and local E/N/H spatial neighbors.</summary>
         public bool Hce600UseSpatialSequenceMatching { get; set; } = false;
         /// <summary>Enable conservative HCE600 pooled pre-filtering before COLMAP.</summary>
-        public bool Hce600SmartFrameFilteringEnabled { get; set; } = true;
+        public bool Hce600SmartFrameFilteringEnabled { get; set; } = false;
         /// <summary>Automatically upload small block-scoped HCE600 diagnostics after each block.</summary>
         public bool Hce600AutoUploadDiagnostics { get; set; } = true;
         /// <summary>Capture profile selector: Auto, GroundHce600, or UavDrone. HCE600 markers always force GroundHce600.</summary>
