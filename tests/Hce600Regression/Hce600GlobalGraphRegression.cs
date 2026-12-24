@@ -118,9 +118,12 @@ public static class Hce600GlobalGraphRegression
         Require(turns.Count == 1 && Math.Abs(Math.Abs(turns[0].AccumulatedYawDegrees) - 360) < 1e-6,
             "In-place full rotation must accumulate normalized intermediate yaw increments.");
         var turnEdges = Hce600GlobalGraphCandidateBuilder.Build(turnFrames, turningEvents: turns);
-        Require(turnEdges.Count(x => x.Channel == "TURNING") == 4 &&
-            turnEdges.All(x => x.IsProtected && x.ProtectionGroupId == turns[0].EventId),
+        var protectedTurnEdges = turnEdges.Where(x => x.Channel == "TURNING").ToArray();
+        Require(protectedTurnEdges.Length == 4 &&
+            protectedTurnEdges.All(x => x.IsProtected && x.ProtectionGroupId == turns[0].EventId),
             "Turning event must create protected anchor links to every intermediate view.");
+        Require(turnEdges.Where(x => x.Channel == "SEQUENTIAL").All(x => !x.IsProtected),
+            "Ordinary sequential edges must not inherit turning-event protection.");
     }
 
     private static void TestGraphPartitioning()
