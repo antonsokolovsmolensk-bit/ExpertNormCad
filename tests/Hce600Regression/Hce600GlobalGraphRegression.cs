@@ -18,6 +18,10 @@ public static class Hce600GlobalGraphRegression
         Require(Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: false) == 3 &&
             Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: true) == 1,
             "Laptop Safe affinity masks must match the selected CPU budget.");
+        Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12) == 1666 &&
+            Hce600LaptopComputePolicy.GetJobCpuRateLimit(8) == 2500 &&
+            Hce600LaptopComputePolicy.GetJobCpuRateLimit(1) == 10000,
+            "Windows Job Object hard cap must be equivalent to at most two logical CPUs.");
 
         byte[] essentialBlob = Enumerable.Range(1, 9)
             .SelectMany(value => BitConverter.GetBytes((double)value)).ToArray();
