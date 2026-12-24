@@ -1559,3 +1559,5 @@ Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` пос�
 
 
 Уточнение по повторному падению CI #3142: sidecar fixture был записан в корень тестового графа, тогда как `Hce600SmartFrameFilter` корректно читает `posFile_NE.txt` из `task.SourceDirectory`. Поэтому фильтр не видел координат, хотя файл существовал в соседнем каталоге. Перенёс fixture sidecar непосредственно в `source-task/posFile_NE.txt`; это соответствует реальной структуре ImageTask. Производственный поиск и правила фильтра не менялись.
+
+Итоговый package commit с расположением sidecar fixture в каталоге ImageTask и синхронизированными документами должен пройти полный Windows CI; prerelease разрешён только после зелёного CI точного SHA.
