@@ -1648,7 +1648,7 @@ Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` пос�
 ### Уточнение диагностики block_0004
 
 Полное чтение \`003_pooled_pose_prior_mapper.log\` и \`002_pooled_image_registrator.log\` upload \`uploads/20261224_181231_d578d7e7\` показало:
-- mapper repeatedly оставался на \`num_reg_frames=2\`, новые изображения не регистрировались (\`Could not register, trying another image\`);
+- mapper многократно оставался на \`num_reg_frames=2\`, новые изображения не регистрировались (\`Could not register, trying another image\`);
 - \`Keeping successful reconstruction\` не означало успешное расширение модели;
 - \`Not enough valid pose priors for alignment\`, финальный alignment завершился отказом;
 - image_registrator сообщал \`Image sees 0 / ... points\` для перечисленных изображений.
