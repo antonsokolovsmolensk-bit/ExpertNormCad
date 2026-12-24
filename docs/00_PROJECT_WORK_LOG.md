@@ -1799,3 +1799,8 @@ No command in this stage targets the existing HCE600_Stitch_Current, legacy HCE6
 - **RELEASE:** do not call the follow-up package ready until the new exact HEAD passes Windows CI and the feature prerelease asset/SHA are verified.
 
 **Next step:** run/inspect CI for the new package commit. After the owner finishes the current pooled run, use a separate isolated test run to confirm Job Object activation, whole-tree affinity changes under high load, total CPU and RAM behavior. Never use the protected live output or queue for this test.
+
+
+### Follow-up correction — Job Object startup race
+
+A batch launcher can create COLMAP immediately after `Process.Start`, potentially before the launcher itself is assigned to the Windows Job Object. The hard-cap implementation now enumerates the process tree immediately after assigning the root and explicitly attaches all already-existing descendants. Future descendants inherit Job Object membership. The diagnostic reports the count of existing descendants assigned and any assignment failures. This correction is included in the pending exact-HEAD CI; it has not yet been validated on the owner's laptop.
