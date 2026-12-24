@@ -25,13 +25,15 @@ public static class Hce600SpatialSequenceMatcher
     private sealed record Position(double E, double N, double H, double? Yaw);
     private sealed record SpatialCandidate(int A, int B, double DistanceSquared, double HeightDifference, double YawDifference);
 
-    public static Result WriteMatchList(string taskDirectory, IReadOnlyList<string> images, string matchListPath, IReadOnlyList<string>? sequenceGroupKeys = null)
+    public static Result WriteMatchList(string taskDirectory, IReadOnlyList<string> images, string matchListPath, IReadOnlyList<string>? sequenceGroupKeys = null, string? sidecarFilePath = null)
     {
         ArgumentNullException.ThrowIfNull(images);
         if (sequenceGroupKeys is not null && sequenceGroupKeys.Count != images.Count)
             throw new ArgumentException("Sequence group count must match image count.", nameof(sequenceGroupKeys));
         if (images.Count < 2) return new(false, images.Count, 0, 0, 0, 0, "Недостаточно кадров.");
-        string sidecar = Path.Combine(taskDirectory, "posFile_NE.txt");
+        string sidecar = string.IsNullOrWhiteSpace(sidecarFilePath)
+            ? Path.Combine(taskDirectory, "posFile_NE.txt")
+            : Path.GetFullPath(sidecarFilePath);
         if (!File.Exists(sidecar)) return new(false, images.Count, 0, 0, 0, 0, "posFile_NE.txt отсутствует.");
         var parsed = FieldPosNeFileParser.Parse(File.ReadAllText(sidecar));
         if (parsed.Errors.Count > 0) return new(false, images.Count, 0, 0, 0, 0,
