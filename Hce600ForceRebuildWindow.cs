@@ -306,8 +306,9 @@ public sealed class Hce600ForceRebuildWindow : Window
                 Dispatcher.Invoke(() =>
                 {
                     _status.Text = report;
-                    MessageBox.Show(this, report, "Результаты pooled-пересчёта",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    if (!_closeWhenIdle)
+                        MessageBox.Show(this, report, "Результаты pooled-пересчёта",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
                 });
                 if (!_closeWhenIdle)
                     await InspectAsync();
@@ -395,9 +396,10 @@ public sealed class Hce600ForceRebuildWindow : Window
             Dispatcher.Invoke(() =>
             {
                 _status.Text = summary;
-                MessageBox.Show(this, summary, "Результаты пересчёта", MessageBoxButton.OK,
-                    outcomes.Any(value => value.Contains("не удалось пересчитать", StringComparison.Ordinal))
-                        ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                if (!_closeWhenIdle)
+                    MessageBox.Show(this, summary, "Результаты пересчёта", MessageBoxButton.OK,
+                        outcomes.Any(value => value.Contains("не удалось пересчитать", StringComparison.Ordinal))
+                            ? MessageBoxImage.Warning : MessageBoxImage.Information);
             });
         }
         finally
