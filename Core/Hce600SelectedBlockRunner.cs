@@ -463,6 +463,8 @@ public static class Hce600SelectedBlockRunner
         if (block.ImagePaths.Count < 3) throw new InvalidDataException("A selected block must contain at least three images.");
         var task = inspection.Tasks.SingleOrDefault(x => string.Equals(x.TaskName, block.TaskName, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException("Selected block task is not present in the verified inspection.");
+        // HCE600 source markers override any persisted UAV profile even when the runner is called outside the UI.
+        captureProfile = Hce600CaptureProfileResolver.Resolve(task.SourceDirectory, captureProfile);
 
         string selectedRunsRoot = Path.GetFullPath(Path.Combine(outputRoot, "_SELECTED_BLOCK_RUNS"));
         string workspace = GetBlockWorkspacePath(outputRoot, block.Key);

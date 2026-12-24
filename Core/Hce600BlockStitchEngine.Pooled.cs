@@ -82,6 +82,8 @@ public static partial class Hce600BlockStitchEngine
 
         string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // Enforce profile detection inside the engine too; direct API callers cannot force UAV settings onto HCE600 inputs.
+        captureProfile = Hce600CaptureProfileResolver.Resolve(source, captureProfile);
         if (explicitReplan)
         {
             for (DirectoryInfo? ancestor = new DirectoryInfo(output); ancestor != null; ancestor = ancestor.Parent)
