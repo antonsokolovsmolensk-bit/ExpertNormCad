@@ -10,18 +10,19 @@ public static class Hce600GlobalGraphRegression
 {
     public static void Run(string root)
     {
-        Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 2,
-            "Laptop Safe must cap COLMAP worker threads at two even when callers request eight.");
-        Require(Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(12, highLoad: false) == 2 &&
-            Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(12, highLoad: true) == 1,
-            "Laptop Safe must use at most two logical CPUs, dropping to one under high system load.");
-        Require(Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: false) == 3 &&
-            Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: true) == 1,
-            "Laptop Safe affinity masks must match the selected CPU budget.");
-        Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12) == 1666 &&
-            Hce600LaptopComputePolicy.GetJobCpuRateLimit(8) == 2500 &&
-            Hce600LaptopComputePolicy.GetJobCpuRateLimit(1) == 10000,
-            "Windows Job Object hard cap must be equivalent to at most two logical CPUs.");
+        Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 6 &&
+            Hce600LaptopComputePolicy.ClampColmapThreads(12) == 6,
+            "Laptop Safe must cap COLMAP worker threads at six even when callers request more.");
+        Require(Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(12, highLoad: false) == 6 &&
+            Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(12, highLoad: true) == 3,
+            "Laptop Safe must use six logical CPUs normally and three under high system load.");
+        Require(Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: false) == 63 &&
+            Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: true) == 7,
+            "Laptop Safe affinity masks must match the six/three logical CPU budget.");
+        Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12) == 5500 &&
+            Hce600LaptopComputePolicy.GetJobCpuRateLimit(8) == 5500 &&
+            Hce600LaptopComputePolicy.GetJobCpuRateLimit(1) == 5500,
+            "Windows Job Object hard cap must remain 55% of total machine capacity.");
 
         byte[] essentialBlob = Enumerable.Range(1, 9)
             .SelectMany(value => BitConverter.GetBytes((double)value)).ToArray();
@@ -110,7 +111,8 @@ public static class Hce600GlobalGraphRegression
         {
             new Hce600GlobalGraphCandidateBuilder.Frame("low-a", "lower", 0, 100, 200, 30, 179, 90),
             new Hce600GlobalGraphCandidateBuilder.Frame("low-b", "lower", 1, 100.5, 200, 30, -179, 90),
-            new Hce600GlobalGraphCandidateBuilder.Frame("upper-a", "upper", 0, 101, 200, 33, null, null)
+            new Hce600GlobalGraphCandidateBuilder.Frame("upper-a", "upper", 0, 101, 200, 33, null, null),
+            new Hce600GlobalGraphCandidateBuilder.Frame("remote-a", "remote", 0, 260, 200, 30, null, null)
         };
         var withoutRetrieval = Hce600GlobalGraphCandidateBuilder.Build(crossLevelFrames);
         Require(!withoutRetrieval.Any(x => x.Channel == "SPATIAL" &&
@@ -122,6 +124,10 @@ public static class Hce600GlobalGraphRegression
             x.FrameIdA == "low-a" && x.FrameIdB == "upper-a");
         Require(crossLevel.RetrievalScore == 0.92,
             "Cross-level spatial candidate must retain the retrieval score.");
+        var remoteRetrieval = Hce600GlobalGraphCandidateBuilder.Build(crossLevelFrames,
+            new[] { new Hce600GlobalGraphCandidateBuilder.VisualCandidate("low-a", "remote-a", 0.99) });
+        Require(!remoteRetrieval.Any(x => x.Channel == "VISUAL_RETRIEVAL"),
+            "Visual retrieval candidates beyond the 100 m limit must not enter the graph.");
         var wrap = withRetrieval.Single(x => x.Channel == "SEQUENTIAL" &&
             x.FrameIdA == "low-a" && x.FrameIdB == "low-b");
         Require(wrap.YawDifferenceDeg.HasValue &&
@@ -165,16 +171,16 @@ public static class Hce600GlobalGraphRegression
 
         var candidates = Hce600GlobalVisualRetrieval.BuildCandidates(new[]
         {
-            new Hce600GlobalVisualRetrieval.ImageInput("a", aPath, 30),
-            new Hce600GlobalVisualRetrieval.ImageInput("b", bPath, 30),
-            new Hce600GlobalVisualRetrieval.ImageInput("c", cPath, 33)
-        }, neighborsPerImage: 1);
+            new Hce600GlobalVisualRetrieval.ImageInput("a", aPath, 30, 100, 200),
+            new Hce600GlobalVisualRetrieval.ImageInput("b", bPath, 30, 100.5, 200),
+            new Hce600GlobalVisualRetrieval.ImageInput("c", cPath, 33, 300, 200)
+        }, neighborsPerImage: 1, maxDistanceMeters: 100.0);
         Require(candidates.Count > 0 && candidates.All(x =>
             double.IsFinite(x.SimilarityScore) && x.FrameA != x.FrameB),
             "Perceptual visual retrieval must return finite, distinct frame proposals.");
-        Require(candidates.Any(x => (x.FrameA == "a" && x.FrameB == "b") ||
-            (x.FrameA == "b" && x.FrameB == "a")),
-            "Visually identical frames should rank as retrieval neighbours.");
+        Require(candidates.Count == 1 && candidates.Any(x =>
+            (x.FrameA == "a" && x.FrameB == "b") || (x.FrameA == "b" && x.FrameB == "a")),
+            "Visually identical nearby frames should rank as neighbours while remote lookalikes are excluded.");
     }
 
     private static void TestPrimarySurfaceOwnership(string root)
