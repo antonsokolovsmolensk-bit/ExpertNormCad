@@ -571,6 +571,7 @@ namespace ExpertNormCAD.Core
                                                         await Run(colmap, new[] { "matches_importer", "--database_path", db,
                                                             "--match_list_path", matchList, "--match_type", "pairs",
                                                             "--FeatureMatching.use_gpu", "0",
+                                                            "--FeatureMatching.max_num_matches", "8192",
                                                             "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture) },
                                                             block, token, task.Name, blockNo, "spatial_sequence_matches_importer", progress);
                                                         customPairsUsed = true;

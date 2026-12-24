@@ -9,15 +9,17 @@ namespace ExpertNormCAD.Core;
 /// <summary>Builds bounded COLMAP custom image pairs from pass order and local E/N/H only.</summary>
 public static class Hce600SpatialSequenceMatcher
 {
-    public const int SequenceWindow = 15;
+    public const int SequenceWindow = 8;
     public const double SpatialRadiusMeters = 30.0;
     public const double MaximumHeightDifferenceMeters = 4.0;
-    public const int MaximumSpatialNeighborsPerFrame = 30;
+    public const int MaximumSpatialNeighborsPerFrame = 18;
+    public const int MaximumTotalNeighborsPerFrame = 26;
 
     public sealed record Result(bool Success, int ImageCount, int PositionedImages,
         int SequencePairs, int SpatialPairs, int TotalPairs, string Message)
     {
         public int MaxSpatialNeighborsPerFrameObserved { get; init; }
+        public int MaxTotalNeighborsPerFrameObserved { get; init; }
     }
 
     private sealed record Position(double E, double N, double H, double? Yaw);
@@ -57,10 +59,16 @@ public static class Hce600SpatialSequenceMatcher
         }
 
         var pairs = new HashSet<long>();
+        var sequenceDegree = new int[images.Count];
         int sequencePairs = 0, spatialPairs = 0;
         for (int i = 0; i < images.Count; i++)
             for (int j = i + 1; j <= Math.Min(images.Count - 1, i + SequenceWindow); j++)
-                if (pairs.Add(PairKey(i, j))) sequencePairs++;
+                if (pairs.Add(PairKey(i, j)))
+                {
+                    sequencePairs++;
+                    sequenceDegree[i]++;
+                    sequenceDegree[j]++;
+                }
 
         var grid = new Dictionary<(int E, int N), List<int>>();
         var candidates = new List<SpatialCandidate>(Math.Min(images.Count * MaximumSpatialNeighborsPerFrame, 250_000));
@@ -96,7 +104,7 @@ public static class Hce600SpatialSequenceMatcher
                 .Take(MaximumSpatialNeighborsPerFrame))
             {
                 long key = PairKey(candidate.A, candidate.B);
-                // The ±15 sequence graph is independent and never consumes spatial slots.
+                // Spatial slots are bounded by the remaining total per-frame budget after sequence edges.
                 if (candidateKeys.Add(key)) candidates.Add(candidate);
             }
 
@@ -119,8 +127,8 @@ public static class Hce600SpatialSequenceMatcher
         var spatialDegree = new int[images.Count];
         foreach (SpatialCandidate candidate in candidates)
         {
-            if (spatialDegree[candidate.A] >= MaximumSpatialNeighborsPerFrame ||
-                spatialDegree[candidate.B] >= MaximumSpatialNeighborsPerFrame)
+            if (spatialDegree[candidate.A] >= Math.Min(MaximumSpatialNeighborsPerFrame, MaximumTotalNeighborsPerFrame - sequenceDegree[candidate.A]) ||
+                spatialDegree[candidate.B] >= Math.Min(MaximumSpatialNeighborsPerFrame, MaximumTotalNeighborsPerFrame - sequenceDegree[candidate.B]))
                 continue;
             spatialDegree[candidate.A]++;
             spatialDegree[candidate.B]++;
@@ -139,9 +147,12 @@ public static class Hce600SpatialSequenceMatcher
             writer.Write(names[a]); writer.Write(' '); writer.WriteLine(names[b]);
         }
         int maxSpatialDegree = spatialDegree.Length == 0 ? 0 : spatialDegree.Max();
+        int maxTotalDegree = sequenceDegree.Length == 0 ? 0 :
+            Enumerable.Range(0, images.Count).Max(i => sequenceDegree[i] + spatialDegree[i]);
         return new(true, images.Count, positions.Length, sequencePairs, spatialPairs, pairs.Count,
-            $"Spatial + Sequence: sequence={sequencePairs}; spatial={spatialPairs}; maxSpatialNeighborsPerFrame={maxSpatialDegree}/{MaximumSpatialNeighborsPerFrame}; candidates={candidates.Count}.")
-        { MaxSpatialNeighborsPerFrameObserved = maxSpatialDegree };
+            $"Spatial + Sequence: sequence=±{SequenceWindow}; spatial≤{MaximumSpatialNeighborsPerFrame}; total≤{MaximumTotalNeighborsPerFrame}; " +
+            $"pairs={pairs.Count}; maxNeighborsPerFrame={maxTotalDegree}; candidates={candidates.Count}.")
+        { MaxSpatialNeighborsPerFrameObserved = maxSpatialDegree, MaxTotalNeighborsPerFrameObserved = maxTotalDegree };
     }
 
     private static double YawDifference(double? a, double? b)

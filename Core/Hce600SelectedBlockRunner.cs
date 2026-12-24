@@ -1009,6 +1009,7 @@ ORDER BY c.camera_id;";
         {
             "spatial_matcher", "--database_path", databasePath,
             "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.max_num_matches", "8192",
             "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
         };
     }

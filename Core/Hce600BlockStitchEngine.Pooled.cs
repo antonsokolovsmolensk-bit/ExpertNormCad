@@ -25,7 +25,7 @@ public static partial class Hce600BlockStitchEngine
     public static Task<string> ReplanPooledBlocksAsync(
         string sourceRoot, string outputRoot, CancellationToken token,
         IProgress<string>? progress = null, Hce600PooledBlockPlanner.Options? pooledOptions = null) =>
-        RunPooledAsync(sourceRoot, outputRoot, matcherOverlap: 15, maxFeatures: 12000,
+        RunPooledAsync(sourceRoot, outputRoot, matcherOverlap: 8, maxFeatures: 6000,
             threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: token, progress: progress,
             resumeOnly: false, pooledOptions: pooledOptions, explicitReplan: true, planOnly: true);
 
@@ -753,12 +753,13 @@ public static partial class Hce600BlockStitchEngine
                 {
                     try
                     {
-                        progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±15 кадров, R=30 м, |ΔH|≤4 м).");
+                        progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±8 последовательных + до 18 пространственных (не более 26 соседей/кадр), R=30 м, |ΔH|≤4 м).");
                         await Run(colmap, new[]
                         {
                             "matches_importer", "--database_path", database,
                             "--match_list_path", pooledMatchList, "--match_type", "pairs",
                             "--FeatureMatching.use_gpu", "0",
+                            "--FeatureMatching.max_num_matches", "8192",
                             "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
                         }, workspace, token, "POOLED", blockNumber, "pooled_spatial_sequence_matches_importer", progress);
                         pooledCustomPairsUsed = true;

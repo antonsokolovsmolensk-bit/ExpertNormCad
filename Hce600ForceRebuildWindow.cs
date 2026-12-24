@@ -298,7 +298,7 @@ public sealed class Hce600ForceRebuildWindow : Window
             {
                 var progress = new Progress<string>(SetStatusOnUi);
                 string report = await Task.Run(async () => await Hce600BlockStitchEngine.RunPooledAsync(
-                    _pooledSourceRoot, _outputRoot, matcherOverlap: 15, maxFeatures: 12000,
+                    _pooledSourceRoot, _outputRoot, matcherOverlap: 8, maxFeatures: 6000,
                     threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: CancellationToken.None,
                     progress: progress, stopAfterCurrentBlock: () => _stopAfterCurrentBlock,
                     resumeOnly: true, denseResolutionLevel: 1,

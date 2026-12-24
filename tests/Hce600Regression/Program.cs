@@ -3282,10 +3282,11 @@ static void TestHce600SpatialSequenceMatcher(string root)
     string list = Path.Combine(dir, "match_list.txt");
     var result = Hce600SpatialSequenceMatcher.WriteMatchList(dir, images, list);
     Require(result.Success, "Spatial + Sequence matcher did not create a match list: " + result.Message);
-    Require(result.SequencePairs == 150, "Sequence matcher must include all neighbors within ±15 frames.");
+    Require(result.SequencePairs == 108, "Sequence matcher must include the ±8 sequential neighborhood.");
     Require(result.SpatialPairs == 1, "Spatial matcher must add only the distant same-height pair and reject |ΔH| > 4 m.");
-    Require(result.TotalPairs == 151, "Duplicate sequence/spatial pairs must be deduplicated.");
-    Require(result.MaxSpatialNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumSpatialNeighborsPerFrame,
+    Require(result.TotalPairs == 109, "Duplicate sequence/spatial pairs must be deduplicated.");
+    Require(result.MaxSpatialNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumSpatialNeighborsPerFrame &&
+            result.MaxTotalNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumTotalNeighborsPerFrame,
         "Spatial matcher must enforce the configured per-frame neighbor cap.");
     var importerArgs = Hce600SelectedBlockRunner.BuildMatchesImporterArguments("database.db", "pairs.txt", 4);
     Require(importerArgs.Contains("matches_importer") && importerArgs.Contains("--match_list_path") &&
@@ -3313,8 +3314,9 @@ static void TestHce600SpatialSequenceMatcher(string root)
     var dense = Hce600SpatialSequenceMatcher.WriteMatchList(denseDir, denseImages,
         Path.Combine(denseDir, "match_list.txt"));
     Require(dense.Success && dense.SpatialPairs > 0 &&
-            dense.MaxSpatialNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumSpatialNeighborsPerFrame,
-        "Dense spatial matching must cap every frame to at most 30 spatial neighbors while retaining sequence pairs.");
+            dense.MaxSpatialNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumSpatialNeighborsPerFrame &&
+            dense.MaxTotalNeighborsPerFrameObserved <= Hce600SpatialSequenceMatcher.MaximumTotalNeighborsPerFrame,
+        "Dense spatial matching must cap every frame to at most 18 spatial neighbors and 26 total neighbors per frame.");
 }
 
 sealed class DisposableRaySet : IDisposable
