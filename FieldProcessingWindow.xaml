@@ -5,12 +5,13 @@
         Width="1180" Height="820" MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterOwner" Background="#0B1220"
         Foreground="#E5E7EB">
-    <Grid Margin="18">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid Margin="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
@@ -197,7 +198,7 @@
         <Grid Grid.Row="3">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <TextBlock Grid.Row="0" Text="ХОД ОБРАБОТКИ И ОТЧЁТ" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8"/>
-            <TextBox x:Name="TxtInventory" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+            <TextBox x:Name="TxtInventory" Grid.Row="1" Height="230" IsReadOnly="True" AcceptsReturn="True"
                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                      TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12"
                      Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155" Padding="10"/>
@@ -240,5 +241,6 @@
                            Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
-    </Grid>
+      </Grid>
+    </ScrollViewer>
 </Window>
