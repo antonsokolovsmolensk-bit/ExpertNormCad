@@ -30,7 +30,6 @@ public static class Hce600LaptopComputePolicy
     /// <summary>
     /// Windows Job Object CPU rate uses 1/100th of one percent of total machine capacity.
     /// The hard cap is 55% of total machine CPU capacity; process affinity independently limits the tree to six logical CPUs (three under high load).
-    /// Adaptive high-load mode further narrows affinity to one CPU for the whole process tree.
     /// </summary>
     public static int GetJobCpuRateLimit(int logicalProcessors)
     {
