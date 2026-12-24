@@ -9317,3 +9317,9 @@ Windows control build 51268870415 завершился FAIL не на компи
 - A force-rebuild window cannot be closed during an active block without an explicit safe-stop choice. Accepting the choice finishes the current block, prevents subsequent selected blocks from starting, and closes the window afterward. The main window also remains open and offers the same safe-stop request if the user attempts to exit during HCE600 recovery.
 - Pooled plan rebuild prevents closing its window while the plan operation is active, while allowing normal interaction with other application windows.
 - Code commits: `276f7528c74247aefad06ba5444d584c3eb8af67`, `ffdfe5ea54c6fbc579de7e2d1d9a9c8e63a15f53`. Windows CI and exact-SHA prerelease verification are pending; visual UX acceptance on the target Windows workstation is not yet claimed.
+
+
+### Дополнение 24.12.2026 — owner-window close guards
+
+- The HCE600 parent window now prevents its own closure while a child force-rebuild is active and offers a safe stop-after-current-block request.
+- MainWindow also blocks application exit while HCE600 force-rebuild or pooled Replan is active, preventing owner shutdown from tearing down a modeless child operation.
