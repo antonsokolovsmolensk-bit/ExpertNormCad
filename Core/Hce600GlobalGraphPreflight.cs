@@ -1,0 +1,663 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using ExpertNormCAD.Core;
+using Microsoft.Data.Sqlite;
+using OpenCvSharp;
+
+namespace ExpertNormCAD.Core;
+
+/// <summary>
+/// Runs the global graph preflight before any per-block mapper. It persists every
+/// source frame, generates five candidate channels, performs COLMAP matching and
+/// two-view verification, computes triangulation angles, evaluates the graph gate,
+/// and creates the Primary/Context compute plan.
+/// </summary>
+public static class Hce600GlobalGraphPreflight
+{
+    public sealed record TaskInput(string Name, string Directory, IReadOnlyList<string> Images,
+        string BaseId, string CoordinateShiftId);
+
+    public sealed record Result(
+        string RunId, string Workspace, string DatabasePath, string ReportPath,
+        string FramesCsv, string EdgesCsv, string IsolatedCsv,
+        int SourceFrameCount, int ValidFrameCount, int ExcludedFrameCount,
+        int CandidatePairCount, int CandidateRecordCount, int VerifiedPairCount,
+        Hce600GlobalGraphPartitioner.GateMetrics Gate,
+        Hce600PooledBlockPlanner.Plan Plan);
+
+    private sealed record CameraInfo(int Model, double Fx, double Fy, double Cx, double Cy,
+        double K1, double K2, double P1, double P2, bool Supported);
+    private sealed record Geometry(int Config, int Inliers, int Matches, double? Angle);
+    private sealed record ImageInfo(long Id, string Name, long CameraId);
+
+    public static async Task<Result> RunAsync(
+        string colmap, string outputRoot,
+        IReadOnlyList<Hce600GlobalGraphStore.FrameRecord> allFrameRecords,
+        IReadOnlyList<Hce600PooledBlockPlanner.Frame> validFrames,
+        IReadOnlyList<TaskInput> taskInputs,
+        IReadOnlyDictionary<string, (string TaskName, string RelativePath)> frameSourceMap,
+        IReadOnlyList<Hce600GlobalGraphStore.TrackInput> trackInputs,
+        int maxFeatures, int threads, CancellationToken token,
+        IProgress<string>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(allFrameRecords);
+        ArgumentNullException.ThrowIfNull(validFrames);
+        ArgumentNullException.ThrowIfNull(taskInputs);
+        ArgumentNullException.ThrowIfNull(frameSourceMap);
+        if (allFrameRecords.Count == 0 || validFrames.Count == 0)
+            throw new InvalidDataException("Global graph preflight has no source or valid frames.");
+
+        string runId = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
+            + "_" + Guid.NewGuid().ToString("N")[..8];
+        string runRoot = Path.Combine(outputRoot, "_GLOBAL_GRAPH_RUNS", runId);
+        Directory.CreateDirectory(runRoot);
+        string databasePath = Path.Combine(runRoot, "hce600_global_graph.sqlite");
+        string reportPath = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_GATE.txt");
+        string framesCsv = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_FRAMES.csv");
+        string edgesCsv = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_EDGES.csv");
+        string isolatedCsv = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_ISOLATED_FRAMES.csv");
+
+        var started = DateTime.UtcNow;
+        using var store = new Hce600GlobalGraphStore(databasePath);
+        if (!string.Equals(store.JournalMode, "wal", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Global graph SQLite did not enter WAL mode.");
+
+        store.UpsertFrames(allFrameRecords);
+        var trackDirections = Hce600GlobalGraphStore.CalculateTrackDirections(trackInputs);
+        var trackByFrame = trackDirections.ToDictionary(x => x.FrameId, StringComparer.Ordinal);
+        var sourceIndexByFrame = allFrameRecords.ToDictionary(x => x.FrameId, x => x.SourceCaptureIndex,
+            StringComparer.Ordinal);
+        var graphFrames = validFrames.Select(frame =>
+        {
+            string id = Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath);
+            trackByFrame.TryGetValue(id, out var track);
+            return new Hce600GlobalGraphCandidateBuilder.Frame(
+                id, frame.TaskName, sourceIndexByFrame.TryGetValue(id, out int sourceIndex) ? sourceIndex : 0,
+                frame.E, frame.N, frame.H, frame.Yaw, track?.AzimuthDeg);
+        }).ToArray();
+
+        progress?.Report($"Global Graph: визуальный поиск для {graphFrames.Length:N0} пригодных кадров.");
+        var visualCandidates = Hce600GlobalVisualRetrieval.BuildCandidates(
+            validFrames.Select(frame => new Hce600GlobalVisualRetrieval.ImageInput(
+                Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath),
+                frame.FullPath, frame.H)), neighborsPerImage: 8);
+        var turningEvents = Hce600GlobalGraphCandidateBuilder.DetectInPlaceTurningEvents(
+            graphFrames, maxDisplacementMeters: 1.5,
+            minimumAccumulatedYawDegrees: 300.0, maxEventFrames: 48);
+        var candidates = Hce600GlobalGraphCandidateBuilder.Build(
+            graphFrames, visualCandidates, turningEvents);
+        int insertedCandidates = store.InsertCandidateEdges(candidates);
+        if (insertedCandidates != candidates.Count)
+            throw new InvalidDataException($"Global graph candidate persistence mismatch: {insertedCandidates}/{candidates.Count}.");
+
+        var taskMap = taskInputs.ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+        var featureTasks = validFrames.GroupBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                TaskInput task = taskMap[g.Key];
+                string[] images = g.OrderBy(x => task.Images.IndexOfPath(x.FullPath))
+                    .Select(x => x.FullPath).ToArray();
+                return new Hce600InterTaskGraphPipeline.TaskInput(
+                    task.Name, task.Directory, images, task.BaseId, task.CoordinateShiftId);
+            }).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+
+        var pipelineSourceMap = frameSourceMap;
+        progress?.Report($"Global Graph: COLMAP CPU feature extraction и geometric verification ({candidates.Select(x => PairKey(x.FrameIdA, x.FrameIdB)).Distinct().Count():N0} уникальных пар).");
+        var colmapRun = await Hce600InterTaskGraphPipeline.RunAsync(
+            colmap, runRoot, featureTasks,
+            Array.Empty<Hce600TaskPairCandidateBuilder.ImagePosition>(),
+            maxFeatures, Math.Clamp(threads, 1, 8), token, progress, runRoot,
+            candidates, pipelineSourceMap).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(colmapRun.CommonDatabasePath) ||
+            !File.Exists(colmapRun.CommonDatabasePath))
+            throw new InvalidDataException("COLMAP global feature database was not produced; mapper is blocked.");
+
+        var frameById = validFrames.ToDictionary(
+            x => Hce600GlobalGraphStore.CreateStableFrameId(x.TaskName, x.RelativePath),
+            StringComparer.Ordinal);
+        var frameIdByVirtual = BuildVirtualImageMap(featureTasks, frameSourceMap);
+        var geometryByPair = ReadVerifiedGeometry(colmapRun.CommonDatabasePath,
+            candidates, frameIdByVirtual, frameById, token);
+
+        var candidateGroups = candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal)
+            .ToArray();
+        var gateEdges = new List<Hce600GlobalGraphPartitioner.GateEdge>(candidateGroups.Length);
+        var verifiedRecords = new List<Hce600GlobalGraphStore.VerifiedEdgeRecord>(candidateGroups.Length);
+        var canonicalByPair = new Dictionary<string, Hce600GlobalGraphStore.CandidateEdgeRecord>(StringComparer.Ordinal);
+        string verificationRunId = runId + "-COLMAP";
+        foreach (var group in candidateGroups)
+        {
+            token.ThrowIfCancellationRequested();
+            string pair = group.Key;
+            var canonical = group.OrderBy(x => ChannelPriority(x.Channel))
+                .ThenByDescending(x => x.IsProtected).First();
+            canonicalByPair[pair] = canonical;
+            Geometry? geometry = geometryByPair.TryGetValue(pair, out var measured) ? measured : null;
+            int inliers = geometry?.Inliers ?? 0;
+            int? config = geometry?.Config;
+            double? baseline = PositionDistance(frameById[canonical.FrameIdA], frameById[canonical.FrameIdB]);
+            double? angle = geometry?.Angle;
+            int matches = geometry?.Matches ?? 0;
+            double ratio = matches > 0 ? inliers / (double)matches : 0;
+            bool angleOk = config == 2 && angle.HasValue && double.IsFinite(angle.Value) && angle.Value >= 3.0;
+            bool baselineOk = baseline.HasValue && baseline.Value >= 2.0 && baseline.Value <= 15.0;
+            var fa = frameById[canonical.FrameIdA];
+            var fb = frameById[canonical.FrameIdB];
+            bool independent = !fa.TaskName.Equals(fb.TaskName, StringComparison.OrdinalIgnoreCase) ||
+                Math.Abs((long)sourceIndexByFrame[canonical.FrameIdA] -
+                         sourceIndexByFrame[canonical.FrameIdB]) > 20;
+            string geometryStatus = inliers <= 0 ? "NO_INLIERS" :
+                config switch
+                {
+                    1 => "UNCALIBRATED",
+                    3 => "PLANAR_ONLY",
+                    6 => "DEGENERATE",
+                    2 when !angle.HasValue => "VERIFICATION_ERROR",
+                    2 when angle.Value < 3.0 => "CALIBRATED_LOW_PARALLAX",
+                    2 => "GEOMETRY_VALID",
+                    _ => "VERIFICATION_ERROR"
+                };
+            long candidateId = store.FindCandidateEdgeId(canonical.FrameIdA, canonical.FrameIdB,
+                canonical.Channel, canonical.AlgorithmVersion)
+                ?? throw new InvalidDataException("Canonical candidate edge was not persisted.");
+            verifiedRecords.Add(new Hce600GlobalGraphStore.VerifiedEdgeRecord(
+                candidateId, verificationRunId, config, inliers, matches, ratio,
+                baseline, angle, null, geometryStatus, angleOk,
+                angleOk && baselineOk && independent, angleOk && baselineOk, DateTime.UtcNow));
+
+            foreach (var edge in group)
+            {
+                long edgeId = store.FindCandidateEdgeId(edge.FrameIdA, edge.FrameIdB,
+                    edge.Channel, edge.AlgorithmVersion)
+                    ?? throw new InvalidDataException("Candidate edge disappeared before status update.");
+                store.UpdateCandidateEdgeStatus(edgeId, inliers > 0 ? "VERIFIED" : "REJECTED",
+                    inliers > 0 ? null : "COLMAP produced no verified inlier geometry for this pair.");
+            }
+            gateEdges.Add(new Hce600GlobalGraphPartitioner.GateEdge(
+                canonical.FrameIdA, canonical.FrameIdB, inliers, config, baseline, angle));
+        }
+        store.InsertVerifiedEdges(verifiedRecords);
+
+        var gateFrames = graphFrames.Select(x =>
+            new Hce600GlobalGraphPartitioner.GateFrame(x.FrameId, x.ImageTaskId, x.CaptureIndex)).ToArray();
+        var gate = Hce600GlobalGraphPartitioner.EvaluateGate(
+            gateFrames, gateEdges, candidateGroups.Length);
+        var turnGroupByFrame = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var turn in turningEvents)
+            foreach (string id in turn.FrameIds)
+                turnGroupByFrame.TryAdd(id, turn.EventId);
+        var partitionFrames = graphFrames.Select(x => new Hce600GlobalGraphPartitioner.GraphFrame(
+            x.FrameId, x.ImageTaskId, x.CaptureIndex,
+            turnGroupByFrame.TryGetValue(x.FrameId, out string? group) ? group : null)).ToArray();
+        var partitionEdges = new List<Hce600GlobalGraphPartitioner.GraphEdge>();
+        foreach (var edge in gateEdges.Where(x => x.ColmapConfig == 2 &&
+            x.InlierCount > 0 && x.TriangulationAngleDeg.HasValue &&
+            double.IsFinite(x.TriangulationAngleDeg.Value) && x.TriangulationAngleDeg.Value >= 3.0))
+        {
+            string pair = PairKey(edge.FrameA, edge.FrameB);
+            var candidate = canonicalByPair[pair];
+            double ratio = edge.InlierCount > 0 ? Math.Min(1.0, edge.InlierCount / 500.0) : 0;
+            double angleWeight = Math.Sin(Math.Min(89.0, edge.TriangulationAngleDeg!.Value) * Math.PI / 180.0);
+            double channelWeight = candidate.Channel switch
+            {
+                "TURNING" => 2.0,
+                "VISUAL_RETRIEVAL" => 1.8,
+                "RETURN_LOOP" => 1.6,
+                "SPATIAL" => 1.3,
+                _ => 1.0
+            };
+            partitionEdges.Add(new Hce600GlobalGraphPartitioner.GraphEdge(
+                edge.FrameA, edge.FrameB,
+                Math.Max(0.1, Math.Log(1 + edge.InlierCount) * Math.Max(0.05, ratio) *
+                    Math.Max(0.05, angleWeight) * channelWeight),
+                candidate.Channel, true, candidate.IsProtected));
+        }
+        var partition = Hce600GlobalGraphPartitioner.Build(partitionFrames, partitionEdges, 475);
+
+        var frameKeyById = validFrames.ToDictionary(
+            x => Hce600GlobalGraphStore.CreateStableFrameId(x.TaskName, x.RelativePath),
+            Hce600PooledBlockPlanner.FrameKey, StringComparer.Ordinal);
+        var pooledBlocks = partition.Blocks.Select((block, index) =>
+            new Hce600PooledBlockPlanner.Block(
+                "GLOBAL/" + block.BlockId,
+                "GLOBAL", -1, -1, 0, 0,
+                block.Primary.Select(id => frameKeyById[id]).ToArray(),
+                block.Context.Select(id => frameKeyById[id]).ToArray(),
+                block.Primary.Count == 0)).ToArray();
+        var owners = partition.PrimaryOwners.ToDictionary(
+            x => frameKeyById[x.Key], x => "GLOBAL/" + x.Value, StringComparer.OrdinalIgnoreCase);
+        var warnings = partition.Warnings.ToList();
+        if (!gate.Passed) warnings.AddRange(gate.FailedRules.Select(x => "GATE: " + x));
+        var plan = new Hce600PooledBlockPlanner.Plan(pooledBlocks, owners, warnings);
+
+        var assignmentRunId = runId + "-PARTITION";
+        var edgeIdByKey = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var group in candidateGroups)
+        {
+            var c = canonicalByPair[group.Key];
+            var id = store.FindCandidateEdgeId(c.FrameIdA, c.FrameIdB, c.Channel, c.AlgorithmVersion);
+            if (id.HasValue) edgeIdByKey[group.Key] = id.Value;
+        }
+        var assignments = partition.Assignments.Select(a =>
+        {
+            long? boundary = null;
+            if (!string.IsNullOrWhiteSpace(a.BoundaryEdgeKey) &&
+                edgeIdByKey.TryGetValue(a.BoundaryEdgeKey, out long edgeId)) boundary = edgeId;
+            return new Hce600GlobalGraphStore.BlockAssignmentRecord(
+                a.FrameId, "GLOBAL/" + a.BlockId, a.Role, a.Reason,
+                a.AnchorFrameId, boundary, assignmentRunId);
+        }).ToArray();
+        store.ReplaceBlockAssignments(assignmentRunId, assignments);
+        store.InsertProcessingRecord(new Hce600GlobalGraphStore.ProcessingRecord(
+            runId, "GLOBAL_GRAPH", null, "PREFLIGHT", gate.Passed ? "SUCCESS" : "FAILED",
+            started, DateTime.UtcNow, null, null, allFrameRecords.Count,
+            gateFrames.Length, JsonSerializer.Serialize(new
+            {
+                gate, candidateRecords = candidates.Count, candidatePairs = candidateGroups.Length,
+                turningEvents = turningEvents.Count, visualCandidates = visualCandidates.Count,
+                colmapDatabase = colmapRun.CommonDatabasePath, planBlocks = pooledBlocks.Length
+            }), gate.Passed ? null : string.Join("; ", gate.FailedRules)));
+
+        WriteReports(runId, allFrameRecords, candidates, gateEdges, gate,
+            partition, frameById, frameKeyById, framesCsv, edgesCsv, isolatedCsv, reportPath,
+            visualCandidates.Count, turningEvents.Count, colmapRun.CommonDatabasePath, pooledBlocks.Length);
+
+        var currentPointer = Path.Combine(outputRoot, "_PROCESS_QUEUE", "hce600_global_graph_current.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(currentPointer)!);
+        File.WriteAllText(currentPointer, JsonSerializer.Serialize(new
+        {
+            runId, databasePath = Path.GetRelativePath(outputRoot, databasePath),
+            reportPath = Path.GetRelativePath(outputRoot, reportPath),
+            gatePassed = gate.Passed, createdUtc = DateTime.UtcNow
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+
+        progress?.Report($"Global Graph gate: {(gate.Passed ? "PASS" : "FAIL")}; valid={gate.FrameCount:N0}; " +
+            $"candidates={gate.CandidateCount:N0}; verified={gate.VerifiedPairCount:N0}; " +
+            $"config2={gate.Config2PairCount:N0}; interpass={gate.InterpassConfig2Pairs:N0}; " +
+            $"main component={gate.LargestComponentShare:P1}; report={reportPath}");
+
+        return new Result(runId, runRoot, databasePath, reportPath, framesCsv, edgesCsv,
+            isolatedCsv, allFrameRecords.Count, gate.FrameCount,
+            allFrameRecords.Count - gate.FrameCount, candidateGroups.Length, candidates.Count,
+            gate.VerifiedPairCount, gate, plan);
+    }
+
+    private static Dictionary<string, Geometry> ReadVerifiedGeometry(
+        string databasePath,
+        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates,
+        IReadOnlyDictionary<string, string> frameIdByVirtual,
+        IReadOnlyDictionary<string, Hce600PooledBlockPlanner.Frame> frameById,
+        CancellationToken token)
+    {
+        var result = new Dictionary<string, Geometry>(StringComparer.Ordinal);
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private
+        }.ToString();
+        using var connection = new SqliteConnection(connectionString);
+        connection.Open();
+
+        var virtualByFrame = frameIdByVirtual.ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
+        var images = new Dictionary<long, ImageInfo>();
+        var imageIdByName = new Dictionary<string, long>(StringComparer.Ordinal);
+        var cameraById = new Dictionary<long, CameraInfo>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT image_id,name,camera_id FROM images";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var image = new ImageInfo(reader.GetInt64(0),
+                    reader.GetString(1).Replace('\\', '/'), reader.GetInt64(2));
+                images[image.Id] = image;
+                imageIdByName[image.Name] = image.Id;
+            }
+        }
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT camera_id,model,params FROM cameras";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                cameraById[reader.GetInt64(0)] = ParseCamera(reader.GetInt32(1), (byte[])reader[2]);
+        }
+
+        var pairToIds = new Dictionary<long, (string Key, long A, long B)>();
+        foreach (var group in candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB)))
+        {
+            var c = group.First();
+            if (!virtualByFrame.TryGetValue(c.FrameIdA, out string? virtualA) ||
+                !virtualByFrame.TryGetValue(c.FrameIdB, out string? virtualB))
+                continue;
+            if (!imageIdByName.TryGetValue(virtualA, out long idA) ||
+                !imageIdByName.TryGetValue(virtualB, out long idB)) continue;
+            long low = Math.Min(idA, idB), high = Math.Max(idA, idB);
+            long pairId = 2147483647L * low + high;
+            pairToIds[pairId] = (group.Key, low, high);
+        }
+
+        var matchCounts = new Dictionary<long, int>();
+        var geometryRows = new Dictionary<long, (int Rows, byte[] Data, int Config, byte[] E)>();
+        foreach (var chunk in pairToIds.Keys.Chunk(350))
+        {
+            using var command = connection.CreateCommand();
+            var parameters = new List<string>();
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                string p = "$p" + i.ToString(CultureInfo.InvariantCulture);
+                parameters.Add(p); command.Parameters.AddWithValue(p, chunk[i]);
+            }
+            string list = string.Join(",", parameters);
+            command.CommandText = "SELECT pair_id,rows FROM matches WHERE pair_id IN (" + list + ")";
+            using (var reader = command.ExecuteReader())
+                while (reader.Read()) matchCounts[reader.GetInt64(0)] = reader.GetInt32(1);
+            command.CommandText = "SELECT pair_id,rows,data,config,E FROM two_view_geometries WHERE pair_id IN (" + list + ")";
+            using (var reader = command.ExecuteReader())
+                while (reader.Read())
+                    geometryRows[reader.GetInt64(0)] = (
+                        reader.GetInt32(1), (byte[])reader[2], reader.GetInt32(3),
+                        reader.IsDBNull(4) ? Array.Empty<byte>() : (byte[])reader[4]);
+        }
+
+        var requiredKeypoints = geometryRows.Where(x => x.Value.Config == 2 && x.Value.Rows > 0)
+            .SelectMany(x => new[] { pairToIds[x.Key].A, pairToIds[x.Key].B })
+            .Distinct().ToArray();
+        var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>();
+        foreach (var chunk in requiredKeypoints.Chunk(300))
+        {
+            token.ThrowIfCancellationRequested();
+            using var command = connection.CreateCommand();
+            var parameters = new List<string>();
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                string p = "$i" + i.ToString(CultureInfo.InvariantCulture);
+                parameters.Add(p); command.Parameters.AddWithValue(p, chunk[i]);
+            }
+            command.CommandText = "SELECT image_id,rows,cols,data FROM keypoints WHERE image_id IN (" +
+                string.Join(",", parameters) + ")";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                keypoints[reader.GetInt64(0)] = (reader.GetInt32(1), reader.GetInt32(2), (byte[])reader[3]);
+        }
+
+        foreach (var pair in pairToIds)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!geometryRows.TryGetValue(pair.Key, out var row))
+            {
+                result[pair.Value.Key] = new Geometry(0, 0,
+                    matchCounts.TryGetValue(pair.Key, out int m) ? m : 0, null);
+                continue;
+            }
+            double? angle = null;
+            if (row.Config == 2 && row.Rows > 0 && row.E.Length == 9 * sizeof(double) &&
+                keypoints.TryGetValue(pair.Value.A, out var kp1) &&
+                keypoints.TryGetValue(pair.Value.B, out var kp2) &&
+                images.TryGetValue(pair.Value.A, out var im1) &&
+                images.TryGetValue(pair.Value.B, out var im2) &&
+                cameraById.TryGetValue(im1.CameraId, out var cam1) &&
+                cameraById.TryGetValue(im2.CameraId, out var cam2))
+            {
+                angle = ComputeMedianTriangulationAngle(row.E, row.Data, row.Rows,
+                    kp1, kp2, cam1, cam2);
+            }
+            result[pair.Value.Key] = new Geometry(row.Config, row.Rows,
+                matchCounts.TryGetValue(pair.Key, out int raw) ? raw : 0, angle);
+        }
+        return result;
+    }
+
+    private static double? ComputeMedianTriangulationAngle(byte[] essential, byte[] matches, int rows,
+        (int Rows, int Cols, byte[] Data) kp1, (int Rows, int Cols, byte[] Data) kp2,
+        CameraInfo cam1, CameraInfo cam2)
+    {
+        if (!cam1.Supported || !cam2.Supported || kp1.Cols < 2 || kp2.Cols < 2 ||
+            matches.Length < rows * 2 * sizeof(uint)) return null;
+        var points1 = new List<Vec2f>();
+        var points2 = new List<Vec2f>();
+        for (int i = 0; i < rows; i++)
+        {
+            int offset = i * 2 * sizeof(uint);
+            int ix1 = BitConverter.ToInt32(matches, offset);
+            int ix2 = BitConverter.ToInt32(matches, offset + sizeof(uint));
+            if (ix1 < 0 || ix1 >= kp1.Rows || ix2 < 0 || ix2 >= kp2.Rows) continue;
+            double u1 = BitConverter.ToSingle(kp1.Data, (ix1 * kp1.Cols) * sizeof(float));
+            double v1 = BitConverter.ToSingle(kp1.Data, (ix1 * kp1.Cols + 1) * sizeof(float));
+            double u2 = BitConverter.ToSingle(kp2.Data, (ix2 * kp2.Cols) * sizeof(float));
+            double v2 = BitConverter.ToSingle(kp2.Data, (ix2 * kp2.Cols + 1) * sizeof(float));
+            var n1 = Undistort(u1, v1, cam1);
+            var n2 = Undistort(u2, v2, cam2);
+            points1.Add(new Vec2f((float)n1.X, (float)n1.Y));
+            points2.Add(new Vec2f((float)n2.X, (float)n2.Y));
+        }
+        if (points1.Count < 8) return null;
+
+        using var e = new Mat(3, 3, MatType.CV_64FC1);
+        Marshal.Copy(essential, 0, e.Data, 9);
+        using var p1 = new Mat(points1.Count, 1, MatType.CV_32FC2);
+        using var p2 = new Mat(points2.Count, 1, MatType.CV_32FC2);
+        for (int i = 0; i < points1.Count; i++)
+        {
+            p1.Set(i, 0, points1[i]);
+            p2.Set(i, 0, points2[i]);
+        }
+        using var identity = Mat.Eye(3, 3, MatType.CV_64FC1).ToMat();
+        using var rotation = new Mat();
+        using var translation = new Mat();
+        using var mask = new Mat();
+        int recovered = Cv2.RecoverPose(e, p1, p2, identity, rotation, translation, mask);
+        if (recovered < 8) return null;
+
+        var angles = new List<double>(recovered);
+        for (int i = 0; i < points1.Count; i++)
+        {
+            if (mask.At<byte>(i, 0) == 0) continue;
+            Vec2f a = points1[i], b = points2[i];
+            double r2x = rotation.At<double>(0, 0) * b.Item0 +
+                         rotation.At<double>(1, 0) * b.Item1 + rotation.At<double>(2, 0);
+            double r2y = rotation.At<double>(0, 1) * b.Item0 +
+                         rotation.At<double>(1, 1) * b.Item1 + rotation.At<double>(2, 1);
+            double r2z = rotation.At<double>(0, 2) * b.Item0 +
+                         rotation.At<double>(1, 2) * b.Item1 + rotation.At<double>(2, 2);
+            double dot = a.Item0 * r2x + a.Item1 * r2y + r2z;
+            double norm1 = Math.Sqrt(a.Item0 * a.Item0 + a.Item1 * a.Item1 + 1);
+            double norm2 = Math.Sqrt(r2x * r2x + r2y * r2y + r2z * r2z);
+            if (norm1 <= 0 || norm2 <= 0) continue;
+            double cosine = Math.Clamp(dot / (norm1 * norm2), -1.0, 1.0);
+            double angle = Math.Acos(cosine) * 180.0 / Math.PI;
+            if (double.IsFinite(angle)) angles.Add(angle);
+        }
+        if (angles.Count < 8) return null;
+        angles.Sort();
+        int middle = angles.Count / 2;
+        return angles.Count % 2 == 0
+            ? (angles[middle - 1] + angles[middle]) / 2.0 : angles[middle];
+    }
+
+    private static CameraInfo ParseCamera(int model, byte[] bytes)
+    {
+        int count = bytes.Length / sizeof(double);
+        var p = new double[count];
+        for (int i = 0; i < count; i++) p[i] = BitConverter.ToDouble(bytes, i * sizeof(double));
+        if (model == 0 && p.Length >= 3)
+            return new CameraInfo(model, p[0], p[0], p[1], p[2], 0, 0, 0, 0, true);
+        if (model == 1 && p.Length >= 4)
+            return new CameraInfo(model, p[0], p[1], p[2], p[3], 0, 0, 0, 0, true);
+        if (model == 2 && p.Length >= 4)
+            return new CameraInfo(model, p[0], p[0], p[1], p[2], p[3], 0, 0, 0, true);
+        if (model == 3 && p.Length >= 5)
+            return new CameraInfo(model, p[0], p[0], p[1], p[2], p[3], p[4], 0, 0, true);
+        if (model == 4 && p.Length >= 8)
+            return new CameraInfo(model, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], true);
+        return new CameraInfo(model, 0, 0, 0, 0, 0, 0, 0, 0, false);
+    }
+
+    private static (double X, double Y) Undistort(double u, double v, CameraInfo c)
+    {
+        double xd = (u - c.Cx) / c.Fx, yd = (v - c.Cy) / c.Fy;
+        double x = xd, y = yd;
+        for (int i = 0; i < 8; i++)
+        {
+            double r2 = x * x + y * y;
+            double radial = 1 + c.K1 * r2 + c.K2 * r2 * r2;
+            double dx = 2 * c.P1 * x * y + c.P2 * (r2 + 2 * x * x);
+            double dy = c.P1 * (r2 + 2 * y * y) + 2 * c.P2 * x * y;
+            if (Math.Abs(radial) < 1e-12) break;
+            x = (xd - dx) / radial;
+            y = (yd - dy) / radial;
+        }
+        return (x, y);
+    }
+
+    private static Dictionary<string, string> BuildVirtualImageMap(
+        IReadOnlyList<Hce600InterTaskGraphPipeline.TaskInput> tasks,
+        IReadOnlyDictionary<string, (string TaskName, string RelativePath)> sourceMap)
+    {
+        var sorted = tasks.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        var taskIds = sorted.Select((task, i) => (task.Name, Id: $"task_{i + 1:D2}"))
+            .ToDictionary(x => x.Name, x => x.Id, StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in sourceMap)
+        {
+            if (!taskIds.TryGetValue(item.Value.TaskName, out string? taskId)) continue;
+            string safe = string.Join(Path.DirectorySeparatorChar.ToString(),
+                item.Value.RelativePath.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                    StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+            result[taskId + "/" + safe.Replace('\\', '/')] = item.Key;
+        }
+        return result;
+    }
+
+    private static void WriteReports(
+        string runId, IReadOnlyList<Hce600GlobalGraphStore.FrameRecord> frames,
+        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates,
+        IReadOnlyList<Hce600GlobalGraphPartitioner.GateEdge> edges,
+        Hce600GlobalGraphPartitioner.GateMetrics gate,
+        Hce600GlobalGraphPartitioner.Plan partition,
+        IReadOnlyDictionary<string, Hce600PooledBlockPlanner.Frame> validById,
+        IReadOnlyDictionary<string, string> frameKeyById,
+        string framesPath, string edgesPath, string isolatedPath, string reportPath,
+        int visualCandidates, int turningEvents, string colmapDatabase, int blockCount)
+    {
+        var frameCsv = new StringBuilder("FrameId,ImageTask,SourceCaptureIndex,SourceFilename,Northing,Easting,Elevation,Yaw,Pitch,Roll,TrackAzimuth,Status,ExclusionReason\n");
+        foreach (var f in frames)
+            frameCsv.AppendLine(string.Join(",", new[] { Q(f.FrameId), Q(f.SourceImageTaskId),
+                f.SourceCaptureIndex.ToString(CultureInfo.InvariantCulture), Q(f.SourceFilename),
+                N(f.Northing), N(f.Easting), N(f.Elevation), N(f.YawDeg), N(f.PitchDeg),
+                N(f.RollDeg), N(f.TrackAzimuthDeg), Q(f.FrameStatus), Q(f.ExclusionReason ?? "") }));
+        File.WriteAllText(framesPath, frameCsv.ToString(), new UTF8Encoding(false));
+
+        var edgeCsv = new StringBuilder("FrameA,FrameB,Channel,Inliers,Config,Baseline_m,TriangulationAngle_deg,GeometryStatus\n");
+        foreach (var e in edges)
+        {
+            string pair = PairKey(e.FrameA, e.FrameB);
+            var group = candidates.Where(x => PairKey(x.FrameIdA, x.FrameIdB) == pair).ToArray();
+            foreach (var c in group)
+                edgeCsv.AppendLine(string.Join(",", new[] { Q(e.FrameA), Q(e.FrameB), Q(c.Channel),
+                    e.InlierCount.ToString(CultureInfo.InvariantCulture),
+                    e.ColmapConfig?.ToString(CultureInfo.InvariantCulture) ?? "",
+                    N(e.BaselineM), N(e.TriangulationAngleDeg),
+                    Q(e.InlierCount <= 0 ? "NO_INLIERS" : e.ColmapConfig == 2 && e.TriangulationAngleDeg >= 3
+                        ? "GEOMETRY_VALID" : "NOT_3D_ELIGIBLE") }));
+        }
+        File.WriteAllText(edgesPath, edgeCsv.ToString(), new UTF8Encoding(false));
+
+        var isolatedCsv = new StringBuilder("FrameId,FrameKey,Reason,Decision\n");
+        foreach (var isolated in gate.IsolatedFrames)
+        {
+            string decision = isolated.Reason == "OUTSIDE_MAIN_COMPONENT"
+                ? "SEPARATE_PRIMARY_BLOCK"
+                : "SEPARATE_PRIMARY_BLOCK_AND_SKIP_IF_TOO_SMALL";
+            isolatedCsv.AppendLine(string.Join(",", new[] { Q(isolated.FrameId),
+                Q(frameKeyById.TryGetValue(isolated.FrameId, out string? key) ? key : ""),
+                Q(isolated.Reason), Q(decision) }));
+        }
+        File.WriteAllText(isolatedPath, isolatedCsv.ToString(), new UTF8Encoding(false));
+
+        var report = new StringBuilder();
+        report.AppendLine("HCE600 GLOBAL GRAPH PREFLIGHT");
+        report.AppendLine("Run: " + runId);
+        report.AppendLine("Source frames: " + frames.Count.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Valid graph frames: " + gate.FrameCount.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Excluded/review frames: " + (frames.Count - gate.FrameCount).ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Candidate channel records: " + candidates.Count.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Verified pairs (inliers > 0): " + gate.VerifiedPairCount.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("config=2 pairs: " + gate.Config2PairCount.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("config=2 / all candidate pairs: " + gate.Config2ShareOfAllCandidates.ToString("P2", CultureInfo.InvariantCulture));
+        report.AppendLine("config=2 / verified pairs: " + gate.Config2ShareOfVerifiedPairs.ToString("P2", CultureInfo.InvariantCulture));
+        report.AppendLine("config=2 with angle >= 3 deg: " + gate.Config2WithSufficientAngle.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Sufficient angle / config=2: " + gate.SufficientAngleShareOfConfig2.ToString("P2", CultureInfo.InvariantCulture));
+        report.AppendLine("Interpass config=2 pairs, baseline 2.5-15m, angle >= 3 deg: " + gate.InterpassConfig2Pairs.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Frames with >=2 independent 3D links: " + gate.FramesWithTwoIndependentLinks.ToString("N0", CultureInfo.InvariantCulture) +
+            " (" + gate.IndependentFrameShare.ToString("P2", CultureInfo.InvariantCulture) + ")");
+        report.AppendLine("Connected components: " + gate.ConnectedComponents.ToString(CultureInfo.InvariantCulture));
+        report.AppendLine("Largest component: " + gate.LargestComponentFrames.ToString("N0", CultureInfo.InvariantCulture) +
+            " (" + gate.LargestComponentShare.ToString("P2", CultureInfo.InvariantCulture) + ")");
+        report.AppendLine("Visual retrieval proposals: " + visualCandidates.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Turning events: " + turningEvents.ToString(CultureInfo.InvariantCulture));
+        report.AppendLine("Primary/Context blocks: " + blockCount.ToString(CultureInfo.InvariantCulture));
+        report.AppendLine("COLMAP database: " + colmapDatabase);
+        report.AppendLine("Gate: " + (gate.Passed ? "PASS" : "FAIL"));
+        foreach (string failure in gate.FailedRules) report.AppendLine("FAILED: " + failure);
+        report.AppendLine("Isolated/non-main frames: " + gate.IsolatedFrames.Count.ToString(CultureInfo.InvariantCulture));
+        report.AppendLine("Every non-main frame is explicitly assigned to a separate Primary block; blocks below six images are skipped before mapper.");
+        report.AppendLine("Detailed files: " + framesPath + "; " + edgesPath + "; " + isolatedPath);
+        File.WriteAllText(reportPath, report.ToString(), new UTF8Encoding(false));
+    }
+
+    private static int ChannelPriority(string channel) => channel switch
+    {
+        "TURNING" => 0,
+        "VISUAL_RETRIEVAL" => 1,
+        "RETURN_LOOP" => 2,
+        "SPATIAL" => 3,
+        _ => 4
+    };
+
+    private static double? PositionDistance(Hce600PooledBlockPlanner.Frame a,
+        Hce600PooledBlockPlanner.Frame b)
+    {
+        if (!a.E.HasValue || !a.N.HasValue || !a.H.HasValue ||
+            !b.E.HasValue || !b.N.HasValue || !b.H.HasValue) return null;
+        double de = a.E.Value - b.E.Value, dn = a.N.Value - b.N.Value;
+        double dh = a.H.Value - b.H.Value;
+        double d = Math.Sqrt(de * de + dn * dn + dh * dh);
+        return double.IsFinite(d) ? d : null;
+    }
+
+    private static int CaptureIndex(TaskInput task, string path)
+    {
+        for (int i = 0; i < task.Images.Count; i++)
+            if (string.Equals(Path.GetFullPath(task.Images[i]), Path.GetFullPath(path),
+                StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    private static string PairKey(string a, string b) =>
+        string.CompareOrdinal(a, b) <= 0 ? a + "|" + b : b + "|" + a;
+
+    private static string N(double? value) => value.HasValue && double.IsFinite(value.Value)
+        ? value.Value.ToString("R", CultureInfo.InvariantCulture) : "";
+    private static string Q(string value) => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
+}
+
+internal static class Hce600GlobalGraphPathExtensions
+{
+    public static int IndexOfPath(this IReadOnlyList<string> paths, string path)
+    {
+        string full = Path.GetFullPath(path);
+        for (int i = 0; i < paths.Count; i++)
+            if (string.Equals(Path.GetFullPath(paths[i]), full, StringComparison.OrdinalIgnoreCase)) return i;
+        return int.MaxValue;
+    }
+}

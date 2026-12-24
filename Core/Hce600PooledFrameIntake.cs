@@ -89,13 +89,13 @@ public static class Hce600PooledFrameIntake
                 CalibrationFingerprint = calibrationFingerprint
             });
         }
-        if (missing.Count > 0)
-            throw new InvalidDataException("Pooled planning aborted: " + missing.Count +
-                " frames lack finite non-zero E/N/H in their own posFile_NE.txt. First missing keys: " +
-                string.Join(", ", missing.Take(12)));
-
+        // Invalid-coordinate images remain in the source registry and diagnostics, but
+        // are not admitted to the geometric candidate graph or compute blocks.
         var plan = Hce600PooledBlockPlanner.Build(completed, options);
         var warnings = local.Warnings.ToList();
+        if (missing.Count > 0)
+            warnings.Add("Excluded from graph planning because finite non-zero E/N/H are missing: " +
+                missing.Count + " frames. First keys: " + string.Join(", ", missing.Take(12)));
         warnings.Add("Pooled intake uses local E/N/H/Yaw directly from each ImageTask posFile_NE.txt; no CRS, pole-height or WGS84 correction is applied.");
         warnings.Add("Camera calibration compatibility is included in the pooled coordinate context; missing/invalid calibration is isolated by ImageTask identity.");
         return new Result(namespaceMap, local, completed, plan, warnings);

@@ -720,3 +720,73 @@ Control-feature-221 содержит:
 Но **действующий pooled runner ещё не использует эти компоненты**. Текущий JSON queue и planner не заменены; gate пока не блокирует действующий mapper. Не использовать эту сборку для ожидания автоматического global graph preflight в текущей старой очереди.
 
 Следующий этап — интеграция в отдельный новый run workspace: создание реестра, bounded visual retrieval, COLMAP cross-pass verification, расчёт реальных triangulation angles, global/per-block gate, graph partition и mapper launch только после прохождения gate. Затем — global pose reconciliation. Существующие очереди и ночные результаты не мигрировать и не изменять.
+
+
+## Global Graph pooled preflight — integrated Stage 2
+
+### New execution order
+
+A new pooled run and an explicit Global Graph Replan now build the observation graph before per-block mapper execution. The preflight consists of:
+
+1. Full frame registry and technical/coordinate eligibility.
+2. Track azimuth from ordered E/N movement, nullable when displacement is <=0.3 m or insufficient positions exist.
+3. Five candidate channels: sequential, spatial, return/loop, turning, visual retrieval.
+4. Low-cost dual pHash retrieval (grayscale and edge structure; top 8 candidates per frame).
+5. Per-ImageTask CPU feature extraction and merged COLMAP database.
+6. Custom-pair COLMAP matching and two-view geometric verification.
+7. config, raw matches, verified inliers, baseline and median triangulation angle extraction.
+8. SQLite WAL manifest persistence and graph gate.
+9. Primary/Context graph partition with a hard combined frame limit of 475.
+10. Only after gate PASS: pooled manifest persistence and mapper launch.
+
+### Five channels and special Bagration conditions
+
+- SEQUENTIAL: capture-order neighbors inside the same ImageTask; source order is preserved.
+- SPATIAL: nearby observations; <=15 m plan distance and <=2.5 m height difference are preferred.
+- RETURN_LOOP: same ImageTask observations separated by >20 capture indices, including route returns.
+- TURNING: anchor-to-observation edges for low-displacement spans with accumulated normalized Yaw >=300 degrees. The current detector starts with 1.5 m maximum displacement and a 48-frame event window; these are event-detection settings, not geometric acceptance thresholds.
+- VISUAL_RETRIEVAL: global pHash proposals; they can connect remote passes and can authorize a 2.5–5.0 m height-difference candidate for COLMAP verification.
+
+For the two-level street/channel crossing, height difference 2.5–5.0 m is not accepted from coordinates alone: it needs a visual retrieval proposal. Such verified height-transition links are protected from graph partition cuts. A protected link is still not proof of correct global pose; it only prevents the compute partition from severing a verified relationship.
+
+### COLMAP geometry and start-pair policy
+
+- inliers > 0 is only a verified pair, not necessarily a useful 3D edge.
+- config=2 is required for calibrated essential geometry.
+- The median triangulation angle is calculated by pose recovery from the essential matrix and inlier correspondences, with camera intrinsics and supported radial/tangential distortion correction.
+- Initial-pair eligibility requires config=2, baseline 2.0–15.0 m and angle >=3 degrees.
+- Interpass gate count requires independent observations, config=2, baseline 2.5–15.0 m and angle >=3 degrees.
+- A pair with many inliers but config=1/3/6, or with angle <3 degrees, cannot count as 3D-eligible.
+- No arbitrary higher inlier/angle threshold is frozen until several characteristic Bagration blocks have been measured.
+
+### Gate report and hard stop
+
+HCE600_GLOBAL_GRAPH_GATE.txt shows:
+- source frame count and valid graph frame count;
+- unique candidate pair count and channel-record count;
+- verified pair count (inliers > 0);
+- config=2 / all unique candidate pairs;
+- config=2 / verified pairs;
+- config=2 pairs with angle >=3 degrees and their share;
+- interpass config=2 pairs with baseline 2.5–15 m and angle >=3 degrees;
+- share of frames with >=2 independent 3D links;
+- connected component count and largest component share;
+- all failed rules.
+
+HCE600_GLOBAL_GRAPH_FRAMES.csv, HCE600_GLOBAL_GRAPH_EDGES.csv and HCE600_GLOBAL_GRAPH_ISOLATED_FRAMES.csv provide frame-level and edge-level detail. Every frame outside the main component has a reason and explicit separate-block/skip decision.
+
+If any agreed gate rule fails, the preflight report and SQLite database remain available for diagnosis, but the long mapper does not start.
+
+### Primary / Context and point ownership
+
+Each valid frame has exactly one Primary block owner and may appear as Context in an adjacent block. The combined Primary+Context image count never exceeds 475. Protected turning groups and verified visual height-transition links are not cut by the partitioner; remaining cuts minimize verified edge weight.
+
+Context frames participate in sparse registration. Dense point ownership is then assigned to the nearest global Primary camera centre in 3D, and the block publishes only points assigned to its Primary owner. Context-only cameras are excluded from that block's camera-quality split. This is a deterministic spatial partition because the fused dense cloud does not preserve exact observer-camera provenance; check seams, holes and cross-level surfaces during Bagration validation.
+
+### Output isolation and resume
+
+- hce600_global_graph.sqlite is stored under _GLOBAL_GRAPH_RUNS/<run-id>/.
+- A successful run pointer is stored in _PROCESS_QUEUE/hce600_global_graph_current.json.
+- Starting from a folder named HCE600_Stitch_Current or HCE600_Stitch_Pooled creates a timestamped sibling output root. The protected original folder is not used as a write target.
+- Resume is allowed only if the saved graph pointer says gatePassed=true and its database exists. Legacy pooled queues without a Global Graph pointer are not silently upgraded; use explicit replan into a new output directory.
+- The preflight is CPU-only. On 6,229 frames it includes feature extraction and pair verification, so it is expected to take materially longer than metadata-only planning but less than the subsequent full mapper/dense pipeline. Measure real elapsed time and peak memory on the isolated Bagration copy.

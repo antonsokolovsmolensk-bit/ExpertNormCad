@@ -1708,3 +1708,42 @@ SHA sidecar: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/
 ### Защита данных
 
 Во время этой работы не открывались на запись и не менялись \`HCE600_Stitch_Current\`, \`HCE600_Stitch_Pooled\`, \`queue-state.json\`, существующие pooled manifests, исходные фото, DXF, sidecar и результаты ночного прогона. \`main\` не изменялся.
+
+
+## 2026-12-24 — HCE600 Global Graph Stage 2 integration
+
+### CI prerequisite
+
+The Stage 1 control-feature-221 package was confirmed green on package commit cf181484747413e3c600c20285031646c36732ae and published as a prerelease. The user explicitly declined downloading that intermediate ZIP; no laptop download or field test of Stage 1 was requested.
+
+### Stage 2 implementation scope
+
+Integrated the global graph preflight into the pooled run lifecycle in feature/3d-cloud-pooled-recovery-20261223:
+
+- Added a dual perceptual-hash visual retrieval backend (grayscale + edge pHash, bounded top-8 neighbors). Similarity is candidate-only.
+- Extended Hce600InterTaskGraphPipeline to accept frame-level custom pair lists, run per-ImageTask CPU feature extraction, merge databases and use COLMAP matches_importer geometric verification.
+- Added Hce600GlobalGraphPreflight: full source registry, track azimuths, five candidate channels, unique-pair reconciliation, COLMAP geometry ingestion, triangulation-angle computation from E/inlier keypoints/calibration, SQLite persistence, gate report and graph partition.
+- Connected preflight before pooled mapper in fresh runs and explicit replans. A failed gate throws before any long mapper starts.
+- Fresh output requested directly at HCE600_Stitch_Current or HCE600_Stitch_Pooled is redirected to a new timestamped sibling directory. Existing folders are not rewritten.
+- Resume requires the saved successful Global Graph pointer and SQLite database. Legacy queues created before Global Graph are not silently migrated.
+- Connected Primary/Context block assignments to pooled execution with the hard combined limit of 475 images.
+- Added unique surface ownership: dense points are assigned to the nearest global Primary camera centre in 3D; Context cameras remain registration context and are excluded from the block's surface-quality camera set.
+- Added regression coverage for visual retrieval and unique Primary surface ownership, alongside schema, track azimuth, circular Yaw, turning protection, graph partition and gate tests.
+- Hce600PooledFrameIntake now retains invalid-coordinate frames in diagnostics while excluding them from graph candidates and compute blocks.
+
+### Gate contract
+
+The preflight reports unique candidate pairs and channel-record counts separately. It reports config=2 share over all unique candidates, over verified pairs (inliers > 0), and the share of config=2 pairs with angle >=3 degrees. The interpass count requires an independent edge, config=2, 2.5–15 m baseline and angle >=3 degrees. Mapper is blocked unless all four agreed gate targets pass.
+
+Isolated/non-main frames are written individually with a reason and a decision to assign separate Primary ownership; blocks below the existing minimum useful image count are skipped before mapper.
+
+### Important engineering qualifications
+
+- The visual retrieval pHash is deliberately a low-cost proposal mechanism. COLMAP geometric verification, not pHash similarity, determines whether an edge is verified.
+- Triangulation angle is computed from calibrated normalized keypoints and the essential matrix. Unsupported camera models or pose-recovery failures yield no angle and cannot be counted as 3D-eligible.
+- Primary surface ownership is a deterministic 3D nearest-camera partition, not exact per-point visibility. The Bagration control run must inspect boundaries, vertical level transitions and any holes caused by unregistered Primary frames.
+- Feature extraction and custom-pair matching for 6,229 frames is a substantial preflight compared with mapper, not an instantaneous metadata scan. It remains CPU-only and bounded; actual elapsed time and peak RAM must be measured on the field copy.
+
+### Protected data
+
+No command in this stage targets the existing HCE600_Stitch_Current, legacy HCE600_Stitch_Pooled, queue-state.json, source photos, DXF, sidecar or overnight run. All Global Graph work is written to a new run workspace. main remains unchanged. Do not mark Stage 2 as released until Windows CI succeeds and the ZIP asset/hash are verified.

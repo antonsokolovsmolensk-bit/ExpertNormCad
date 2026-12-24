@@ -9541,3 +9541,60 @@ Yaw/Pitch/Roll остаются nullable. Yaw и TrackAzimuth — ранжиру
 Control-feature-221 содержит новую инфраструктуру глобального графа и её regression tests, но действующий pooled runner ещё не переключён на SQLite/global graph. Текущий \`Hce600BlockStitchEngine.Pooled.cs\`, существующая очередь и текущие результаты не были переписаны. Не использовать эту сборку для продолжения существующей очереди с ожиданием, что она уже запускает новый gate. Интеграция глобального preflight и mapper gate — следующий отдельный этап с отдельным новым run workspace и проверкой на копии «Багратиона».
 
 \`main\` остаётся стабильным v1.10.56 и не изменён. Все защищённые пользовательские данные и ночной прогон оставлены без изменений.
+
+
+## Global HCE600 observation graph — Stage 2 implementation
+
+**Stage 1 CI/release confirmation:** control-feature-221 passed the Windows build and regression workflow on package commit cf181484747413e3c600c20285031646c36732ae. Stage 2 is being integrated on top of that release in feature/3d-cloud-pooled-recovery-20261223; do not confuse the Stage 1 package with the integrated Stage 2 package until its own CI passes.
+
+### Runtime sequence
+
+For a fresh pooled run or an explicit Global Graph Replan, the order is now:
+
+1. Build the full source-frame registry, retaining excluded/invalid frames and their reasons.
+2. Keep only technically valid frames with finite non-zero E/N/H in the geometric candidate graph.
+3. Calculate nullable track azimuths from ordered E/N positions where displacement exceeds 0.3 m.
+4. Generate the five candidate channels: SEQUENTIAL, SPATIAL, RETURN_LOOP, TURNING, VISUAL_RETRIEVAL.
+5. Run bounded dual perceptual-hash retrieval (grayscale and edge hashes; top 8 neighbors per image). Retrieval scores only propose candidates; they never count as geometric verification.
+6. Run CPU COLMAP feature extraction per ImageTask, merge task databases, and run custom-pair matches_importer with COLMAP two-view geometric verification.
+7. Read candidate matches and verified two-view geometry. For calibrated pairs, calculate a median triangulation angle from the essential matrix, inlier keypoints and camera intrinsics using pose recovery. Unsupported camera models or failed pose recovery produce no angle and cannot pass the 3D gate.
+8. Persist Frames, CandidateEdges, VerifiedEdges, BlockAssignments, and ProcessingRecords in hce600_global_graph.sqlite (SQLite WAL).
+9. Evaluate the global gate and write frame, edge, isolated-frame and summary reports.
+10. Only after a passing gate, partition the verified graph into Primary/Context blocks with Primary + Context <= 475, persist the pooled execution plan and allow block mapper processing.
+
+### Geometry and gate semantics
+
+- A candidate pair, a pair with inliers > 0, a config=2 pair, and a pair with median triangulation angle >= 3 degrees are separate populations and are reported separately.
+- The config=2 / all candidate pairs denominator is the count of unique frame pairs, not the number of channel records. The config=2 / verified pairs denominator is unique pairs with inliers > 0.
+- Initial-pair eligibility: config=2, baseline 2.0–15.0 m and median triangulation angle >= 3 degrees.
+- Interpass gate count: independent pairs (different ImageTask or capture-index gap > 20), config=2, baseline 2.5–15.0 m and median triangulation angle >= 3 degrees.
+- Gate targets remain: >=50% of frames with at least two independent 3D links; >=55% config=2 among verified pairs; >=50 qualifying interpass pairs; largest connected component >=98% of valid graph frames.
+- Geometry quality thresholds other than the agreed minimum angle/baseline and graph gate targets are not frozen. They must be evaluated on several representative Bagration blocks.
+- Frames outside the main component are reported individually with a reason and a decision. They receive separate Primary ownership; blocks too small for the mapper are skipped and remain explicitly reported.
+
+### Candidate and partition rules
+
+- Track azimuth is a nullable motion-direction prior, not a substitute for camera optical-axis calibration.
+- Yaw is circular and is a ranking prior, never a hard directional veto. Missing Yaw remains null.
+- In-place turns accumulate normalized per-frame Yaw increments; endpoint equality does not erase a full turn.
+- At d_EN <= 15 m, height difference <=2.5 m is the preferred spatial band. Height difference 2.5–5.0 m is admitted only with visual retrieval support. Height-transition retrieval links and turning-event links are protected against partition cuts.
+- The graph partitioner minimizes verified inter-block cut weight subject to the 475-image compute budget. Every valid frame has exactly one Primary owner and may be Context in a neighboring block.
+- Dense point ownership is made deterministic: each point is assigned to the nearest global Primary camera centre in 3D and only the owning block may publish it. Context cameras remain available for sparse registration but are excluded from that block's surface-quality camera set. This is a spatial ownership approximation, not a pixel-level visibility model; its effect must be checked on the Bagration control run.
+
+### Workspace and protected-data policy
+
+- Global graph databases and reports are written under a new _GLOBAL_GRAPH_RUNS/<run-id>/ workspace; the exact file is hce600_global_graph.sqlite.
+- The current successful graph pointer is stored in the new run's _PROCESS_QUEUE/hce600_global_graph_current.json.
+- A fresh run requested at a directory named HCE600_Stitch_Current or HCE600_Stitch_Pooled is redirected to a timestamped sibling output directory. The old directory is not opened for writing.
+- Resume is permitted only when a successful Global Graph pointer and its SQLite database exist. A pre-Global-Graph legacy queue is not silently migrated; use a separate explicit Global Graph Replan in a new directory.
+- main, HCE600_Stitch_Current, legacy HCE600_Stitch_Pooled, queue-state.json, source photos, DXF, sidecar and the existing overnight run remain protected.
+
+### Reports
+
+The preflight writes:
+- HCE600_GLOBAL_GRAPH_GATE.txt — concise gate result and all agreed metrics;
+- HCE600_GLOBAL_GRAPH_FRAMES.csv — all source frames, nullable angles, track azimuth, status and exclusion reason;
+- HCE600_GLOBAL_GRAPH_EDGES.csv — candidate channels with COLMAP inliers/config/baseline/triangulation angle;
+- HCE600_GLOBAL_GRAPH_ISOLATED_FRAMES.csv — reason and explicit separate-block/skip decision.
+
+The integrated Stage 2 must pass its Windows CI before its control ZIP is treated as downloadable/validated. The first field validation remains a separate run on a copy of Bagration; CI success does not prove field accuracy.

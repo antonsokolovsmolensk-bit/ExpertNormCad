@@ -11,6 +11,18 @@ namespace ExpertNormCAD.Core;
 public static class Hce600PooledZoneSplitter
 {
     public sealed record Result(string WorkingPath, string OverviewPath, long WorkingPoints, long OverviewPoints);
+    public sealed record PrimaryOwnerCamera(string FrameId, string BlockId, double Easting,
+        double Northing, double Height);
+
+    private sealed class OwnershipNode
+    {
+        public PrimaryOwnerCamera Camera { get; }
+        public OwnershipNode? Left { get; }
+        public OwnershipNode? Right { get; }
+        public int Axis { get; }
+        public OwnershipNode(PrimaryOwnerCamera camera, OwnershipNode? left, OwnershipNode? right, int axis)
+        { Camera = camera; Left = left; Right = right; Axis = axis; }
+    }
 
     private sealed class Node
     {
@@ -29,7 +41,9 @@ public static class Hce600PooledZoneSplitter
     /// </summary>
     public static Result Split(string sourcePly, string workingPath, string overviewPath,
         IReadOnlyList<Hce600CameraAccuracy> cameras, CancellationToken token = default,
-        double guardRadiusMeters = 10.0)
+        double guardRadiusMeters = 10.0,
+        IReadOnlyList<PrimaryOwnerCamera>? globalPrimaryOwners = null,
+        string? currentBlockId = null)
     {
         if (!double.IsFinite(guardRadiusMeters) || guardRadiusMeters < 0)
             throw new ArgumentOutOfRangeException(nameof(guardRadiusMeters),
@@ -39,6 +53,25 @@ public static class Hce600PooledZoneSplitter
             throw new InvalidDataException("Нет индивидуальных оценок зарегистрированных камер; зональное разделение запрещено.");
         if (cameras.Any(c => !double.IsFinite(c.Easting) || !double.IsFinite(c.Northing)))
             throw new InvalidDataException("В отчёте камер есть некорректные координаты E/N.");
+        OwnershipNode? ownerTree = null;
+        if (globalPrimaryOwners is not null)
+        {
+            if (globalPrimaryOwners.Count == 0 || string.IsNullOrWhiteSpace(currentBlockId))
+                throw new InvalidDataException("Global Primary surface ownership requires owner cameras and a current block ID.");
+            if (globalPrimaryOwners.Any(x => !double.IsFinite(x.Easting) ||
+                !double.IsFinite(x.Northing) || !double.IsFinite(x.Height) ||
+                string.IsNullOrWhiteSpace(x.BlockId)))
+                throw new InvalidDataException("Global Primary ownership contains invalid camera centres.");
+            ownerTree = BuildOwners(globalPrimaryOwners.ToArray(), 0);
+        }
+        bool IsOwned(PlyPointCloudReader.Vertex vertex)
+        {
+            if (ownerTree is null) return true;
+            var nearestOwner = NearestOwner(ownerTree, vertex.X, vertex.Y, vertex.Z, null, double.PositiveInfinity);
+            return nearestOwner is not null &&
+                nearestOwner.BlockId.Equals(currentBlockId, StringComparison.Ordinal);
+        }
+
         var tree = Build(cameras.ToArray(), 0);
         var inaccurate = cameras.Where(c => !c.WithinEngineeringTolerance).ToArray();
         Node? inaccurateTree = inaccurate.Length == 0 ? null : Build(inaccurate, 0);
@@ -50,14 +83,14 @@ public static class Hce600PooledZoneSplitter
         {
             TryDelete(workingPath);
             TryDelete(Path.ChangeExtension(workingPath, ".json"));
-            long overviewCount = WriteSubset(sourcePly, overviewPath, _ => true, token);
+            long overviewCount = WriteSubset(sourcePly, overviewPath, IsOwned, token);
             return new Result(workingPath, overviewPath, 0, overviewCount);
         }
         if (goodCount == cameras.Count)
         {
             TryDelete(overviewPath);
             TryDelete(Path.ChangeExtension(overviewPath, ".json"));
-            long workingCount = WriteSubset(sourcePly, workingPath, _ => true, token);
+            long workingCount = WriteSubset(sourcePly, workingPath, IsOwned, token);
             return new Result(workingPath, overviewPath, workingCount, 0);
         }
 
@@ -72,6 +105,7 @@ public static class Hce600PooledZoneSplitter
                 PlyPointCloudReader.ReadVertices(sourcePly, vertex =>
                 {
                     if (!double.IsFinite(vertex.X) || !double.IsFinite(vertex.Y) || !double.IsFinite(vertex.Z)) return;
+                    if (!IsOwned(vertex)) return;
                     bool insideGuard = inaccurateTree != null && guardRadiusMeters > 0 &&
                         Nearest(inaccurateTree, vertex.X, vertex.Y, null, double.PositiveInfinity) is { } bad &&
                         Math.Pow(vertex.X - bad.Easting, 2) + Math.Pow(vertex.Y - bad.Northing, 2)
@@ -136,6 +170,50 @@ public static class Hce600PooledZoneSplitter
         }
         File.Move(temp, destination, overwrite: true);
         TryDelete(body);
+    }
+
+    private static OwnershipNode BuildOwners(PrimaryOwnerCamera[] cameras, int depth)
+    {
+        int axis = depth % 3;
+        var ordered = axis switch
+        {
+            0 => cameras.OrderBy(x => x.Easting).ThenBy(x => x.FrameId, StringComparer.Ordinal).ToArray(),
+            1 => cameras.OrderBy(x => x.Northing).ThenBy(x => x.FrameId, StringComparer.Ordinal).ToArray(),
+            _ => cameras.OrderBy(x => x.Height).ThenBy(x => x.FrameId, StringComparer.Ordinal).ToArray()
+        };
+        int mid = ordered.Length / 2;
+        return new OwnershipNode(ordered[mid],
+            mid == 0 ? null : BuildOwners(ordered[..mid], depth + 1),
+            mid + 1 >= ordered.Length ? null : BuildOwners(ordered[(mid + 1)..], depth + 1), axis);
+    }
+
+    private static PrimaryOwnerCamera? NearestOwner(OwnershipNode? node,
+        double x, double y, double z, PrimaryOwnerCamera? best, double bestDistance)
+    {
+        if (node is null) return best;
+        double dx = x - node.Camera.Easting;
+        double dy = y - node.Camera.Northing;
+        double dz = z - node.Camera.Height;
+        double distance = dx * dx + dy * dy + dz * dz;
+        bool betterTie = Math.Abs(distance - bestDistance) <= 1e-12 && best is not null &&
+            (StringComparer.Ordinal.Compare(node.Camera.BlockId, best.BlockId) < 0 ||
+             (node.Camera.BlockId == best.BlockId &&
+              StringComparer.Ordinal.Compare(node.Camera.FrameId, best.FrameId) < 0));
+        if (distance < bestDistance || betterTie)
+        {
+            best = node.Camera;
+            bestDistance = distance;
+        }
+        double delta = node.Axis == 0 ? dx : node.Axis == 1 ? dy : dz;
+        OwnershipNode? near = delta <= 0 ? node.Left : node.Right;
+        OwnershipNode? far = delta <= 0 ? node.Right : node.Left;
+        best = NearestOwner(near, x, y, z, best, bestDistance);
+        double currentBest = best is null ? double.PositiveInfinity :
+            Math.Pow(x - best.Easting, 2) + Math.Pow(y - best.Northing, 2) +
+            Math.Pow(z - best.Height, 2);
+        if (delta * delta <= currentBest)
+            best = NearestOwner(far, x, y, z, best, currentBest);
+        return best;
     }
 
     private static Node Build(Hce600CameraAccuracy[] points, int depth)

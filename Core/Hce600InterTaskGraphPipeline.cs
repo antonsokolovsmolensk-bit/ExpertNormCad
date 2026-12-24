@@ -70,13 +70,18 @@ public static class Hce600InterTaskGraphPipeline
     public sealed record RunResult(string Status, string Workspace, int TaskCount,
         int ImageCount, int CandidatePairs, int VerifiedImagePairs, int AcceptedEdges,
         int Components, int IsolatedTasks, string SummaryJson, string EdgesCsv,
-        string ComponentsCsv, string Message);
+        string ComponentsCsv, string Message)
+    {
+        public string CommonDatabasePath { get; init; } = "";
+    }
 
     public static async Task<RunResult> RunAsync(string colmap, string resultsRoot,
         IReadOnlyList<TaskInput> tasks,
         IReadOnlyList<Hce600TaskPairCandidateBuilder.ImagePosition> positions,
         int maxFeatures, int threads, CancellationToken token,
-        IProgress<string>? progress = null, string? workspaceRoot = null)
+        IProgress<string>? progress = null, string? workspaceRoot = null,
+        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord>? frameCandidates = null,
+        IReadOnlyDictionary<string, (string TaskName, string RelativePath)>? frameSourceMap = null)
     {
         // Keep the user profile in the established 01_РЕЗУЛЬТАТЫ location while
         // allowing the QA workspace itself to live at the top level of the run folder.
@@ -164,19 +169,40 @@ public static class Hce600InterTaskGraphPipeline
         var pairLines = new List<string>();
         var imageTaskPairLines = new List<string>();
         var mediaPairLines = new List<string>();
-        foreach (var pair in candidates.Pairs)
+        if (frameCandidates is not null)
         {
-            if (!sourceToVirtual.TryGetValue((pair.TaskA, pair.ImageA), out string? a) ||
-                !sourceToVirtual.TryGetValue((pair.TaskB, pair.ImageB), out string? b))
-                continue;
-            if (a.Equals(b, StringComparison.Ordinal)) continue;
-            string line = a + " " + b;
-            pairLines.Add(line);
-            bool mediaCrossPair =
-                pair.TaskA.Equals("MEDIA", StringComparison.OrdinalIgnoreCase) ^
-                pair.TaskB.Equals("MEDIA", StringComparison.OrdinalIgnoreCase);
-            if (mediaCrossPair) mediaPairLines.Add(line);
-            else imageTaskPairLines.Add(line);
+            if (frameSourceMap is null)
+                throw new ArgumentNullException(nameof(frameSourceMap),
+                    "Frame source map is required when global frame candidates are supplied.");
+            foreach (var edge in frameCandidates)
+            {
+                if (!frameSourceMap.TryGetValue(edge.FrameIdA, out var sourceA) ||
+                    !frameSourceMap.TryGetValue(edge.FrameIdB, out var sourceB) ||
+                    !sourceToVirtual.TryGetValue((sourceA.TaskName, sourceA.RelativePath), out string? a) ||
+                    !sourceToVirtual.TryGetValue((sourceB.TaskName, sourceB.RelativePath), out string? b) ||
+                    a.Equals(b, StringComparison.Ordinal)) continue;
+                imageTaskPairLines.Add(a + " " + b);
+            }
+            imageTaskPairLines = imageTaskPairLines.Distinct(StringComparer.Ordinal)
+                .OrderBy(x => x, StringComparer.Ordinal).ToList();
+            pairLines.AddRange(imageTaskPairLines);
+        }
+        else
+        {
+            foreach (var pair in candidates.Pairs)
+            {
+                if (!sourceToVirtual.TryGetValue((pair.TaskA, pair.ImageA), out string? a) ||
+                    !sourceToVirtual.TryGetValue((pair.TaskB, pair.ImageB), out string? b))
+                    continue;
+                if (a.Equals(b, StringComparison.Ordinal)) continue;
+                string line = a + " " + b;
+                pairLines.Add(line);
+                bool mediaCrossPair =
+                    pair.TaskA.Equals("MEDIA", StringComparison.OrdinalIgnoreCase) ^
+                    pair.TaskB.Equals("MEDIA", StringComparison.OrdinalIgnoreCase);
+                if (mediaCrossPair) mediaPairLines.Add(line);
+                else imageTaskPairLines.Add(line);
+            }
         }
         pairLines = pairLines.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
         imageTaskPairLines = imageTaskPairLines.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
@@ -188,7 +214,17 @@ public static class Hce600InterTaskGraphPipeline
         File.WriteAllLines(mediaPairsPath, mediaPairLines, new UTF8Encoding(false));
 
         string candidateCsv = Path.Combine(workspace, "HCE600_INTER_TASK_CANDIDATE_PAIRS.csv");
-        WriteCandidateCsv(candidateCsv, candidates.Pairs, sourceToVirtual);
+        if (frameCandidates is null)
+            WriteCandidateCsv(candidateCsv, candidates.Pairs, sourceToVirtual);
+        else
+        {
+            var csv = new StringBuilder("FrameA,FrameB,Channel,SpatialDistance_m,HeightDifference_m,YawDifference_deg,TrackAzimuthDifference_deg,RetrievalScore,Protected\n");
+            foreach (var edge in frameCandidates)
+                csv.AppendLine(string.Join(",", new[] { Q(edge.FrameIdA), Q(edge.FrameIdB), Q(edge.Channel),
+                    N(edge.SpatialDistanceM), N(edge.HeightDifferenceM), N(edge.YawDifferenceDeg),
+                    N(edge.TrackAzimuthDifferenceDeg), N(edge.RetrievalScore), edge.IsProtected ? "true" : "false" }));
+            File.WriteAllText(candidateCsv, csv.ToString(), new UTF8Encoding(false));
+        }
         string commonDb = Path.Combine(workspace, "database.db");
         string featureLog = Path.Combine(logsRoot, "feature-extraction.log");
         string mergeLog = Path.Combine(logsRoot, "database-merge.log");
@@ -435,7 +471,10 @@ public static class Hce600InterTaskGraphPipeline
             $"components={graph.Components.Count}; isolated tasks={graph.IsolatedTasks.Count}.";
         return new RunResult(status, workspace, imageTaskCount, copiedImages, pairLines.Count,
             verifiedImagePairs, graph.Edges.Count(e => e.Accepted), graph.Components.Count,
-            graph.IsolatedTasks.Count, summaryJson, edgesCsv, componentsCsv, message);
+            graph.IsolatedTasks.Count, summaryJson, edgesCsv, componentsCsv, message)
+        {
+            CommonDatabasePath = File.Exists(commonDb) ? commonDb : ""
+        };
     }
 
     public static MediaGeometryProfile LoadMediaGeometryProfile(string resultsRoot)
@@ -1021,6 +1060,9 @@ public static class Hce600InterTaskGraphPipeline
         int middle = ordered.Length / 2;
         return ordered.Length % 2 == 0 ? (ordered[middle - 1] + ordered[middle]) / 2 : ordered[middle];
     }
+
+    private static string N(double? value) => value.HasValue && double.IsFinite(value.Value)
+        ? value.Value.ToString("R", CultureInfo.InvariantCulture) : "";
 
     private static string Q(string value) => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
 }

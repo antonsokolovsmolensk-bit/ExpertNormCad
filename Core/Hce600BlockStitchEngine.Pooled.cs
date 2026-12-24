@@ -82,6 +82,18 @@ public static partial class Hce600BlockStitchEngine
 
         string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!resumeOnly && !explicitReplan &&
+            (Path.GetFileName(output).Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
+             Path.GetFileName(output).Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase)))
+        {
+            string parent = Directory.GetParent(output)?.FullName
+                ?? throw new InvalidOperationException("Protected HCE600 output has no safe parent directory.");
+            string isolatedName = Path.GetFileName(output) + "_GLOBAL_" +
+                DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
+            outputRoot = Path.Combine(parent, isolatedName);
+            output = Path.GetFullPath(outputRoot);
+            progress?.Report("Защищённая папка старой очереди не изменяется. Новый Global Graph run будет записан отдельно: " + outputRoot);
+        }
         // Enforce profile detection inside the engine too; direct API callers cannot force UAV settings onto HCE600 inputs.
         captureProfile = Hce600CaptureProfileResolver.Resolve(source, captureProfile);
         if (explicitReplan)
@@ -103,6 +115,9 @@ public static partial class Hce600BlockStitchEngine
             throw new InvalidOperationException("Обнаружен legacy queue-state.json. Pooled-режим запрещён для старой очереди; используйте per-ImageTask режим без перенарезки.");
         if (resumeOnly && !File.Exists(pooledManifest))
             throw new FileNotFoundException("Pooled resume запрошен, но pooled-queue-state.v2.json отсутствует.", pooledManifest);
+        string globalGraphPointer = Path.Combine(outputRoot, "_PROCESS_QUEUE", "hce600_global_graph_current.json");
+        if (resumeOnly && !File.Exists(globalGraphPointer))
+            throw new InvalidDataException("Сохранённая pooled-очередь создана до Global Graph. Она не мигрируется автоматически; выполните отдельный Global Graph Replan в новом каталоге.");
 
         string colmap = planOnly ? string.Empty : ResolveColmap();
         if (!planOnly && string.IsNullOrWhiteSpace(colmap))
@@ -138,6 +153,7 @@ public static partial class Hce600BlockStitchEngine
             StringComparer.OrdinalIgnoreCase);
         var taskInputs = new List<Hce600PooledFrameIntake.TaskInput>();
         var frameFilterReports = new List<object>();
+        var frameExclusionMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool deferFilterToSavedBlock = resumeOnly && selectedBlockKeys is not null;
         var filterSettings = ExpertNormCAD.Core.AppSettingsManager.Current;
         var filterOptions = new Hce600SmartFrameFilter.Options(
@@ -166,6 +182,8 @@ public static partial class Hce600BlockStitchEngine
             var filter = Hce600SmartFrameFilter.Filter(task.Directory, task.Images,
                 Path.Combine(filterRoot, "HCE600_SMART_FRAME_FILTER_REPORT.csv"), filterOptions, token,
                 message => progress?.Report("Pooled smart frame filter " + task.Name + ": " + message));
+            foreach (var exclusion in filter.Exclusions)
+                frameExclusionMap[Path.GetFullPath(exclusion.ImagePath)] = exclusion.Reason;
             if (!deferFilterToSavedBlock && filter.SelectedImages.Count < 3)
                 throw new InvalidDataException("ImageTask " + task.Name + " содержит менее трёх кадров после предварительной фильтрации.");
             // A saved-block resume must first reconstruct its immutable original frame map.
@@ -194,6 +212,111 @@ public static partial class Hce600BlockStitchEngine
         }
 
         var intake = Hce600PooledFrameIntake.Build(taskInputs, pooledOptions);
+        Hce600GlobalGraphPreflight.Result? globalGraph = null;
+        Hce600PooledBlockPlanner.Plan selectedPlan = intake.Plan;
+        if (!resumeOnly)
+        {
+            var registrySourceFrames = new List<Hce600PooledBlockPlanner.Frame>();
+            var sourceCaptureIndexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var task in tasks)
+            for (int i = 0; i < task.Images.Count; i++)
+            {
+                string full = Path.GetFullPath(task.Images[i]);
+                string relative = Path.GetRelativePath(task.Directory, full);
+                var frame = new Hce600PooledBlockPlanner.Frame(
+                    task.Name, relative, full, task.BaseId, task.CoordinateShiftId,
+                    null, null, null, null);
+                registrySourceFrames.Add(frame);
+                sourceCaptureIndexByKey[Hce600PooledBlockPlanner.FrameKey(frame)] = i;
+            }
+            var registryNamespace = Hce600PooledFrameNamespace.Create(registrySourceFrames);
+            var registryControls = registryNamespace.ReadLocalControls(taskDirectories);
+            var validKeys = intake.Frames.Select(Hce600PooledBlockPlanner.FrameKey)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var trackInputs = new List<Hce600GlobalGraphStore.TrackInput>(registrySourceFrames.Count);
+            var sourceMap = new Dictionary<string, (string TaskName, string RelativePath)>(StringComparer.Ordinal);
+            foreach (var frame in registrySourceFrames)
+            {
+                string key = Hce600PooledBlockPlanner.FrameKey(frame);
+                string id = Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath);
+                registryControls.Controls.TryGetValue(key, out var control);
+                double? easting = control?.Easting, northing = control?.Northing, elevation = control?.Elevation;
+                trackInputs.Add(new Hce600GlobalGraphStore.TrackInput(
+                    id, frame.TaskName, sourceCaptureIndexByKey[key],
+                    easting, northing, elevation));
+                sourceMap[id] = (frame.TaskName, frame.RelativePath);
+            }
+            var trackByFrame = Hce600GlobalGraphStore.CalculateTrackDirections(trackInputs)
+                .ToDictionary(x => x.FrameId, StringComparer.Ordinal);
+            var registryRecords = new List<Hce600GlobalGraphStore.FrameRecord>(registrySourceFrames.Count);
+            for (int i = 0; i < registrySourceFrames.Count; i++)
+            {
+                var frame = registrySourceFrames[i];
+                string key = Hce600PooledBlockPlanner.FrameKey(frame);
+                string id = Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath);
+                registryControls.Controls.TryGetValue(key, out var control);
+                string? exclusion = frameExclusionMap.TryGetValue(frame.FullPath, out string? reason) ? reason : null;
+                bool validCoordinates = control?.Easting is double e && double.IsFinite(e) &&
+                    control.Northing is double n && double.IsFinite(n) &&
+                    control.Elevation is double h && double.IsFinite(h) &&
+                    !(e == 0 && n == 0 && h == 0);
+                bool accepted = validKeys.Contains(key);
+                string status = exclusion is not null
+                    ? (exclusion.Contains("manual", StringComparison.OrdinalIgnoreCase) ? "EXCLUDED_MANUAL" :
+                       exclusion.Contains("coordinate", StringComparison.OrdinalIgnoreCase) ? "INVALID_COORDINATES" :
+                       "INVALID_IMAGE")
+                    : !validCoordinates ? "INVALID_COORDINATES"
+                    : accepted ? "VALID" : "SUSPECT";
+                trackByFrame.TryGetValue(id, out var track);
+                long fileSize = 0;
+                try { fileSize = new FileInfo(frame.FullPath).Length; } catch { }
+                registryRecords.Add(new Hce600GlobalGraphStore.FrameRecord(
+                    id, frame.TaskName, sourceCaptureIndexByKey[key], Path.GetFileName(frame.FullPath), frame.FullPath, null,
+                    control?.Northing, control?.Easting, control?.Elevation, control?.Yaw,
+                    null, null, track?.AzimuthDeg, track?.DistanceM, track?.Source,
+                    null, null, null, fileSize, "", status, exclusion, DateTime.UtcNow));
+            }
+            var preflightTasks = tasks.Select(task =>
+            {
+                string[] images = intake.Frames.Where(x =>
+                        x.TaskName.Equals(task.Name, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(x => task.Images.IndexOfPath(x.FullPath))
+                    .Select(x => x.FullPath).ToArray();
+                return new Hce600GlobalGraphPreflight.TaskInput(
+                    task.Name, task.Directory, images, task.BaseId, task.CoordinateShiftId);
+            }).Where(x => x.Images.Count > 0).ToArray();
+            var validSourceMap = intake.Frames.ToDictionary(
+                x => Hce600GlobalGraphStore.CreateStableFrameId(x.TaskName, x.RelativePath),
+                x => (x.TaskName, x.RelativePath), StringComparer.Ordinal);
+            globalGraph = await Hce600GlobalGraphPreflight.RunAsync(
+                colmap, outputRoot, registryRecords, intake.Frames, preflightTasks,
+                validSourceMap, trackInputs, Math.Min(maxFeatures, 6000), threads,
+                token, progress).ConfigureAwait(false);
+            if (!globalGraph.Gate.Passed)
+                throw new InvalidDataException(
+                    "HCE600 Global Graph gate не пройден; mapper не запускался. " +
+                    string.Join("; ", globalGraph.Gate.FailedRules) +
+                    ". Подробный отчёт: " + globalGraph.ReportPath);
+            selectedPlan = globalGraph.Plan;
+            report.Add("Global Graph SQLite: " + globalGraph.DatabasePath);
+            report.Add("Global Graph gate: PASS; source frames=" + globalGraph.SourceFrameCount +
+                "; valid=" + globalGraph.ValidFrameCount + "; candidates=" + globalGraph.CandidatePairCount +
+                "; verified=" + globalGraph.VerifiedPairCount + "; blocks=" + globalGraph.Plan.Blocks.Count +
+                "; report=" + globalGraph.ReportPath);
+        }
+        else
+        {
+            string pointer = File.ReadAllText(globalGraphPointer);
+            using var pointerDoc = System.Text.Json.JsonDocument.Parse(pointer);
+            bool savedGatePassed = pointerDoc.RootElement.TryGetProperty("gatePassed", out var gateValue) &&
+                gateValue.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (!savedGatePassed)
+                throw new InvalidDataException("Saved Global Graph did not pass its gate; mapper resume is blocked.");
+            string relativeDb = pointerDoc.RootElement.GetProperty("databasePath").GetString() ?? "";
+            string savedDb = Path.GetFullPath(Path.Combine(outputRoot, relativeDb));
+            if (!File.Exists(savedDb))
+                throw new FileNotFoundException("Saved Global Graph SQLite is missing; pooled resume is stopped.", savedDb);
+        }
         var frameMap = intake.Frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey,
             StringComparer.OrdinalIgnoreCase);
         var frameOrder = intake.Frames.Select((frame, index) => (Key: Hce600PooledBlockPlanner.FrameKey(frame), Index: index))
@@ -205,65 +328,34 @@ public static partial class Hce600BlockStitchEngine
             throw new InvalidOperationException("No pooled block keys were selected.");
 
         Hce600PooledManifestStore.Snapshot manifest;
-        IReadOnlyList<Hce600PooledBlockPlanner.Block> executionBlocks = intake.Plan.Blocks;
+        IReadOnlyList<Hce600PooledBlockPlanner.Block> executionBlocks = selectedPlan.Blocks;
         if (resumeOnly)
         {
             manifest = Hce600PooledManifestStore.Load(outputRoot);
-            bool samePlan = manifest.Blocks.Count == executionBlocks.Count &&
-                intake.Plan.Blocks.All(block =>
-                {
-                    var saved = manifest.Blocks.SingleOrDefault(x => x.Key == block.Key);
-                    return saved is not null &&
-                        saved.Primary.SequenceEqual(block.Primary, StringComparer.OrdinalIgnoreCase) &&
-                        saved.Context.SequenceEqual(block.Context, StringComparer.OrdinalIgnoreCase);
-                });
-
-            if (samePlan)
+            executionBlocks = manifest.Blocks;
+            foreach (var block in executionBlocks.Where(x => selectedKeys is null || selectedKeys.Contains(x.Key)))
             {
-                foreach (var block in intake.Plan.Blocks)
-                {
-                    string fingerprint = Hce600PooledManifestStore.ComputeBlockFingerprint(block, frameMap);
-                    if (!manifest.States.TryGetValue(block.Key, out var state) ||
-                        !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
-                        throw new InvalidDataException("Pooled resume остановлен: исходные фото или E/N/H/Yaw изменились для блока " + block.Key);
-                }
+                foreach (string key in block.Primary.Concat(block.Context))
+                    if (!frameMap.ContainsKey(key))
+                        throw new InvalidDataException("Saved Global Graph block references a source frame that is no longer available: " + key);
+                string fingerprint = Hce600PooledManifestStore.ComputeBlockFingerprint(block, frameMap);
+                if (!manifest.States.TryGetValue(block.Key, out var state) ||
+                    !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
+                    throw new InvalidDataException("Global Graph resume stopped: source images or E/N/H/Yaw changed for block " + block.Key);
             }
-            else if (selectedKeys is not null)
-            {
-                // A planner upgrade must not strand old, already-computed dense workspaces.
-                // For explicit selected-block recovery, use the saved immutable block definitions
-                // and validate the fingerprints of only the selected source frames.
-                executionBlocks = manifest.Blocks;
-                var savedKeys = executionBlocks.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
-                string[] unknown = selectedKeys.Where(x => !savedKeys.Contains(x)).ToArray();
-                if (unknown.Length > 0)
-                    throw new InvalidDataException("Selected pooled blocks are not present in the saved manifest: " + string.Join(", ", unknown));
-                foreach (var block in executionBlocks.Where(x => selectedKeys.Contains(x.Key)))
-                {
-                    foreach (string key in block.Primary.Concat(block.Context))
-                        if (!frameMap.ContainsKey(key))
-                            throw new InvalidDataException("Saved pooled block references a source frame that is no longer available: " + key);
-                    string fingerprint = Hce600PooledManifestStore.ComputeBlockFingerprint(block, frameMap);
-                    if (!manifest.States.TryGetValue(block.Key, out var state) ||
-                        !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
-                        throw new InvalidDataException("Pooled recovery stopped: selected block source images or E/N/H/Yaw changed: " + block.Key);
-                }
-                report.Add("Planner changed since the saved pooled manifest; explicit recovery uses saved block definitions and validates selected-block fingerprints. No replanning or queue migration is performed.");
-            }
-            else
-                throw new InvalidDataException("Pooled resume stopped: current plan differs from the saved manifest. Select saved blocks for artifact-only recovery or restore the original planner settings.");
+            report.Add("Resume uses the immutable Primary/Context assignments saved by the successful Global Graph preflight. No replanning or queue migration is performed.");
         }
         else
         {
             if (explicitReplan)
             {
-                string priorPlanBackup = Hce600PooledManifestStore.ReplanExplicitly(outputRoot, intake.Plan, intake.Frames);
+                string priorPlanBackup = Hce600PooledManifestStore.ReplanExplicitly(outputRoot, selectedPlan, intake.Frames);
                 report.Add("Explicit Replan: prior pooled manifest archived and SHA-256 verified at " + priorPlanBackup);
             }
             else
             {
                 Hce600PooledManifestStore.ValidateNewPlanAllowed(legacyManifest, pooledManifest);
-                Hce600PooledManifestStore.SaveNew(outputRoot, intake.Plan, intake.Frames);
+                Hce600PooledManifestStore.SaveNew(outputRoot, selectedPlan, intake.Frames);
             }
             manifest = Hce600PooledManifestStore.Load(outputRoot);
         }
@@ -324,16 +416,44 @@ public static partial class Hce600BlockStitchEngine
             }
         }
 
+        string NormalizeColmapName(string value) =>
+            (value ?? "").Replace('\\', '/').TrimStart('/');
+
+        var globalPrimaryOwners = executionBlocks.SelectMany(block =>
+            block.Primary.Select(key =>
+            {
+                if (!frameMap.TryGetValue(key, out var frame))
+                    throw new InvalidDataException("Global Primary owner frame is missing from the source registry: " + key);
+                if (!frame.E.HasValue || !frame.N.HasValue || !frame.H.HasValue)
+                    throw new InvalidDataException("Global Primary owner has no finite E/N/H: " + key);
+                return new Hce600PooledZoneSplitter.PrimaryOwnerCamera(
+                    Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath),
+                    block.Key, frame.E.Value, frame.N.Value, frame.H.Value);
+            })).ToArray();
+        if (globalPrimaryOwners.Length == 0)
+            throw new InvalidDataException("Global Graph plan contains no Primary surface owners.");
+
         Hce600PooledZoneSplitter.Result SaveCameraZonedProducts(
             string georeferencedPly, int number, string blockKey,
-            Hce600GeoreferenceResult georeference, bool contributesSurface)
+            Hce600GeoreferenceResult georeference, bool contributesSurface,
+            IReadOnlyCollection<string> primaryColmapNames)
         {
+            var primaryNameSet = primaryColmapNames.Select(NormalizeColmapName)
+                .SelectMany(x => new[] { x, Path.GetFileName(x) })
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var primaryAccuracy = georeference.CameraAccuracy.Where(camera =>
+                primaryNameSet.Contains(NormalizeColmapName(camera.ImagePath)) ||
+                primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(camera.ImagePath))))
+                .ToArray();
+            if (primaryAccuracy.Length == 0)
+                throw new InvalidDataException("No registered Primary cameras are available for surface ownership in block " + blockKey + ".");
             string workingDirectory = Path.Combine(resultsRoot, "WORKING");
             Directory.CreateDirectory(workingDirectory);
             string workingPly = Path.Combine(workingDirectory, $"pooled_block_{number:D4}_WORKING.ply");
             string overviewPly = Path.Combine(resultsRoot, "OVERVIEW", $"block_{number:D4}_OVERVIEW.ply");
             var split = Hce600PooledZoneSplitter.Split(georeferencedPly, workingPly, overviewPly,
-                georeference.CameraAccuracy, token, cameraAccuracyOptions.GuardRadiusMeters);
+                primaryAccuracy, token, cameraAccuracyOptions.GuardRadiusMeters,
+                globalPrimaryOwners, blockKey);
             if (split.WorkingPoints > 0 && contributesSurface)
                 AddBlockSurfaceProducts(split.WorkingPath, number);
             if (split.OverviewPoints > 0)
@@ -452,7 +572,9 @@ public static partial class Hce600BlockStitchEngine
                 if (cameraQa.Success && cameraQa.CameraAccuracy.Count > 0)
                 {
                     var zones = SaveCameraZonedProducts(inspection.PointCloudPath, blockNumber,
-                        blockPlan.Key, cameraQa, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan));
+                        blockPlan.Key, cameraQa, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan),
+                        blockNamespace.Bindings.Where(x => blockPlan.Primary.Contains(x.FrameKey, StringComparer.OrdinalIgnoreCase))
+                            .Select(x => x.ColmapImageName).ToArray());
                     bool hasWorking = zones.WorkingPoints > 0;
                     Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                         hasWorking ? "COMPLETED" : "OVERVIEW",
@@ -621,7 +743,9 @@ public static partial class Hce600BlockStitchEngine
                         Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
                             sourceImages.Length, repair, sourceImages);
                         var repairZones = SaveCameraZonedProducts(georeferencedPly, blockNumber, blockPlan.Key,
-                            repair, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan));
+                            repair, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan),
+                            blockNamespace.Bindings.Where(x => blockPlan.Primary.Contains(x.FrameKey, StringComparer.OrdinalIgnoreCase))
+                                .Select(x => x.ColmapImageName).ToArray());
                         bool repairEngineering = repairZones.WorkingPoints > 0;
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                             repairEngineering ? "COMPLETED" : "OVERVIEW",
@@ -888,7 +1012,9 @@ public static partial class Hce600BlockStitchEngine
                 Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
                     sourceImages.Length, georeference, sourceImages);
                 var zones = SaveCameraZonedProducts(georeferencedPly, blockNumber, blockPlan.Key,
-                    georeference, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan));
+                    georeference, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan),
+                    blockNamespace.Bindings.Where(x => blockPlan.Primary.Contains(x.FrameKey, StringComparer.OrdinalIgnoreCase))
+                        .Select(x => x.ColmapImageName).ToArray());
                 bool engineeringEligible = zones.WorkingPoints > 0;
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                     engineeringEligible ? "COMPLETED" : "OVERVIEW",

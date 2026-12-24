@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using ExpertNormCAD.Core;
 using Microsoft.Data.Sqlite;
+using OpenCvSharp;
 
 public static class Hce600GlobalGraphRegression
 {
@@ -77,6 +78,8 @@ public static class Hce600GlobalGraphRegression
             "A stationary-only track must not invent a track azimuth.");
 
         TestCandidateBuilder();
+        TestVisualRetrieval(root);
+        TestPrimarySurfaceOwnership(root);
         TestGraphPartitioning();
         TestGateMetrics();
     }
@@ -124,6 +127,61 @@ public static class Hce600GlobalGraphRegression
             "Turning event must create protected anchor links to every intermediate view.");
         Require(turnEdges.Where(x => x.Channel == "SEQUENTIAL").All(x => !x.IsProtected),
             "Ordinary sequential edges must not inherit turning-event protection.");
+    }
+
+    private static void TestVisualRetrieval(string root)
+    {
+        string aPath = Path.Combine(root, "global-retrieval-a.png");
+        string bPath = Path.Combine(root, "global-retrieval-b.png");
+        string cPath = Path.Combine(root, "global-retrieval-c.png");
+        using var a = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(20));
+        using var b = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(20));
+        using var d = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(235));
+        Cv2.Rectangle(a, new Rect(8, 8, 24, 40), Scalar.All(220), -1);
+        Cv2.Rectangle(b, new Rect(8, 8, 24, 40), Scalar.All(220), -1);
+        Cv2.Circle(d, new Point(32, 32), 20, Scalar.All(10), -1);
+        Require(Cv2.ImWrite(aPath, a) && Cv2.ImWrite(bPath, b) && Cv2.ImWrite(cPath, d),
+            "Visual retrieval image fixtures could not be written.");
+
+        var candidates = Hce600GlobalVisualRetrieval.BuildCandidates(new[]
+        {
+            new Hce600GlobalVisualRetrieval.ImageInput("a", aPath, 30),
+            new Hce600GlobalVisualRetrieval.ImageInput("b", bPath, 30),
+            new Hce600GlobalVisualRetrieval.ImageInput("c", cPath, 33)
+        }, neighborsPerImage: 1);
+        Require(candidates.Count > 0 && candidates.All(x =>
+            double.IsFinite(x.SimilarityScore) && x.FrameA != x.FrameB),
+            "Perceptual visual retrieval must return finite, distinct frame proposals.");
+        Require(candidates.Any(x => (x.FrameA == "a" && x.FrameB == "b") ||
+            (x.FrameA == "b" && x.FrameB == "a")),
+            "Visually identical frames should rank as retrieval neighbours.");
+    }
+
+    private static void TestPrimarySurfaceOwnership(string root)
+    {
+        string source = Path.Combine(root, "global-owner-source.ply");
+        File.WriteAllText(source,
+            "ply\nformat ascii 1.0\nelement vertex 2\nproperty double x\nproperty double y\nproperty double z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n" +
+            "1 0 0 255 0 0\n9 0 0 0 255 0\n", System.Text.Encoding.ASCII);
+        var cameras = new[]
+        {
+            new Hce600CameraAccuracy("cam-a", 0, 0, 0, 0, 0, true, true, false),
+            new Hce600CameraAccuracy("cam-b", 10, 0, 0, 0, 0, true, true, false)
+        };
+        var owners = new[]
+        {
+            new Hce600PooledZoneSplitter.PrimaryOwnerCamera("frame-a", "BLOCK-A", 0, 0, 0),
+            new Hce600PooledZoneSplitter.PrimaryOwnerCamera("frame-b", "BLOCK-B", 10, 0, 0)
+        };
+        var a = Hce600PooledZoneSplitter.Split(source,
+            Path.Combine(root, "owner-a-working.ply"), Path.Combine(root, "owner-a-overview.ply"),
+            cameras, globalPrimaryOwners: owners, currentBlockId: "BLOCK-A");
+        var b = Hce600PooledZoneSplitter.Split(source,
+            Path.Combine(root, "owner-b-working.ply"), Path.Combine(root, "owner-b-overview.ply"),
+            cameras, globalPrimaryOwners: owners, currentBlockId: "BLOCK-B");
+        Require(a.WorkingPoints == 1 && b.WorkingPoints == 1 &&
+            a.WorkingPoints + b.WorkingPoints == 2,
+            "Global Primary ownership must assign each point to exactly one block.");
     }
 
     private static void TestGraphPartitioning()
