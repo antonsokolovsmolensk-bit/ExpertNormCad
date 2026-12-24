@@ -2205,7 +2205,12 @@ static void TestHce600SelectedBlockRunnerArguments()
     var pooledMapper = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
         "database.db", "images", "sparse", 4);
     string PooledArg(string name) => pooledMapper[Array.IndexOf(pooledMapper.ToArray(), name) + 1];
-    Require(pooledMapper[0] == "pose_prior_mapper" &&
+    var pooledFallback = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
+        "database.db", "images", "sparse", 4, usePosePriors: false);
+    Require(pooledFallback[0] == "mapper" &&
+        !pooledFallback.Contains("--overwrite_priors_covariance"),
+        "Pooled ordinary mapper is available only as an explicit pose_prior_mapper error fallback.");
+        Require(pooledMapper[0] == "pose_prior_mapper" &&
         PooledArg("--Mapper.init_min_num_inliers") == "30" &&
         PooledArg("--Mapper.abs_pose_min_num_inliers") == "12" &&
         PooledArg("--Mapper.abs_pose_min_inlier_ratio") == "0.15" &&
@@ -2228,24 +2233,31 @@ static void TestHce600SelectedBlockRunnerArguments()
 
     var mapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
         "database.db", "images", "sparse", 4, calibratedCamera: true);
-    Require(mapper[0] == "mapper" &&
+    Require(mapper[0] == "pose_prior_mapper" &&
         !mapper.Any(x => x.Contains("SiftMatching", StringComparison.OrdinalIgnoreCase) ||
-                         x.Contains("FeatureMatching", StringComparison.OrdinalIgnoreCase) ||
-                         x.Contains("pose_prior", StringComparison.OrdinalIgnoreCase)),
-        "Selected-block Mapper must use standard COLMAP 4.1.1 options without legacy matching or pose-prior flags.");
+                         x.Contains("FeatureMatching", StringComparison.OrdinalIgnoreCase)),
+        "Selected-block recovery must use COLMAP pose_prior_mapper as the primary mapping command.");
     string Arg(string[] args, string name) => args[Array.IndexOf(args, name) + 1];
-    Require(Arg(mapper.ToArray(), "--Mapper.init_min_tri_angle") == "5.0" &&
-        Arg(mapper.ToArray(), "--Mapper.abs_pose_min_num_inliers") == "20" &&
+    Require(Arg(mapper.ToArray(), "--Mapper.init_min_num_inliers") == "30" &&
+        Arg(mapper.ToArray(), "--Mapper.init_min_tri_angle") == "5.0" &&
+        Arg(mapper.ToArray(), "--Mapper.abs_pose_min_num_inliers") == "12" &&
         Arg(mapper.ToArray(), "--Mapper.abs_pose_min_inlier_ratio") == "0.15" &&
+        Arg(mapper.ToArray(), "--Mapper.multiple_models") == "0" &&
+        Arg(mapper.ToArray(), "--overwrite_priors_covariance") == "1" &&
         Arg(mapper.ToArray(), "--Mapper.ba_refine_focal_length") == "0" &&
         Arg(mapper.ToArray(), "--Mapper.ba_refine_extra_params") == "0",
-        "Ground profile must lower the initialization parallax gate and keep a verified camera calibration fixed.");
+        "Selected-block ground profile must use pose priors, relaxed ground thresholds, one model, and hold verified camera calibration fixed.");
+    var fallbackMapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
+        "database.db", "images", "sparse", 4, calibratedCamera: true, usePosePriors: false);
+    Require(fallbackMapper[0] == "mapper" &&
+        !fallbackMapper.Contains("--overwrite_priors_covariance"),
+        "Ordinary mapper is only the explicit error fallback and must not receive pose-prior-only options.");
     var uncalibratedMapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
         "database.db", "images", "sparse", 4, calibratedCamera: false);
     Require(Arg(uncalibratedMapper.ToArray(), "--Mapper.ba_refine_focal_length") == "1" &&
         Arg(uncalibratedMapper.ToArray(), "--Mapper.ba_refine_extra_params") == "1" &&
         Arg(uncalibratedMapper.ToArray(), "--Mapper.ba_refine_principal_point") == "0",
-        "Without a verified camera.txt calibration, Mapper must retain focal/distortion refinement but keep principal point fixed.");
+        "Without a verified camera.txt calibration, pose-prior mapper must retain focal/distortion refinement but keep principal point fixed.");
     Require(!matcher.Contains("feature_extractor", StringComparer.OrdinalIgnoreCase),
         "Selected-block SfM must not repeat Feature Extraction.");
     Require(!matcher.Any(x => x.Contains("cuda", StringComparison.OrdinalIgnoreCase)),

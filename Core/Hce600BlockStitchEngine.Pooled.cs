@@ -724,7 +724,7 @@ public static partial class Hce600BlockStitchEngine
                     "feature_extractor", "--database_path", database, "--image_path", imageDir,
                     "--ImageReader.single_camera", "1", "--FeatureExtraction.use_gpu", "0",
                     "--FeatureExtraction.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                    "--FeatureExtraction.max_image_size", "2400",
+                    "--SiftExtraction.max_image_size", "2400",
                     "--SiftExtraction.max_num_features", Math.Min(maxFeatures, 6000).ToString(CultureInfo.InvariantCulture)
                 };
                 if (calibration.IsUsable)
@@ -790,7 +790,24 @@ public static partial class Hce600BlockStitchEngine
 
                 stageChanged?.Invoke(4);
                 var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads);
-                await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_pose_prior_mapper", progress);
+                try
+                {
+                    progress?.Report($"POOLED {blockNumber}: запускаю COLMAP pose_prior_mapper с локальными E/N/H priors.");
+                    await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_pose_prior_mapper", progress);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception priorMapperError)
+                {
+                    // Retry with ordinary mapper only when the dedicated prior mapper itself
+                    // fails. Use a clean sparse directory so a partial prior run cannot leak
+                    // model files into the fallback result.
+                    progress?.Report($"POOLED {blockNumber}: pose_prior_mapper завершился ошибкой; fallback на обычный mapper для этого блока: {priorMapperError.Message}");
+                    report.Add($"  pose_prior_mapper failed; ordinary mapper fallback: {priorMapperError.Message}");
+                    if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
+                    Directory.CreateDirectory(sparse);
+                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads, usePosePriors: false);
+                    await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);
+                }
                 string? model = Directory.Exists(sparse)
                     ? Directory.GetDirectories(sparse)
                         .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&

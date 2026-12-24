@@ -623,7 +623,7 @@ public static class Hce600SelectedBlockRunner
             bool calibratedCamera = calibration.IsUsable &&
                 AreSelectedCamerasConsistentWithCalibration(database, calibration);
             var mapper = BuildSelectedBlockMappingArguments(
-                database, imageRoot, sparse, threads, calibratedCamera);
+                database, imageRoot, sparse, threads, calibratedCamera, usePosePriors: true);
             File.WriteAllText(Path.Combine(workspace, "HCE600_MAPPER_PROFILE.json"),
                 System.Text.Json.JsonSerializer.Serialize(new
                 {
@@ -646,7 +646,24 @@ public static class Hce600SelectedBlockRunner
             progress?.Report(calibratedCamera
                 ? "Mapper profile: наземная съёмка, подтверждённая camera.txt калибровка зафиксирована."
                 : "Mapper profile: наземная съёмка, калибровка не подтверждена; focal/distortion refinement включён.");
-            await colmapRunner(colmap, mapper, workspace, Path.Combine(logs, "mapper.log"), cancellationToken).ConfigureAwait(false);
+            try
+            {
+                progress?.Report("COLMAP pose_prior_mapper: запускаю разреженную сборку с локальными E/N/H pose priors.");
+                await colmapRunner(colmap, mapper, workspace, Path.Combine(logs, "pose-prior-mapper.log"), cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception priorMapperError)
+            {
+                progress?.Report("COLMAP pose_prior_mapper завершился ошибкой; запускаю обычный mapper как fallback только для этого блока: " + priorMapperError.Message);
+                string fallbackSparse = Path.Combine(workspace, "sparse_mapper_fallback");
+                if (Directory.Exists(fallbackSparse)) Directory.Delete(fallbackSparse, recursive: true);
+                Directory.CreateDirectory(fallbackSparse);
+                var fallbackMapper = BuildSelectedBlockMappingArguments(
+                    database, imageRoot, fallbackSparse, threads, calibratedCamera, usePosePriors: false);
+                await colmapRunner(colmap, fallbackMapper, workspace,
+                    Path.Combine(logs, "mapper-fallback.log"), cancellationToken).ConfigureAwait(false);
+                sparse = fallbackSparse;
+            }
             SparseModelQuality quality = SelectBestSparseModel(sparse);
             int minimumRegistered = Math.Max(15, (int)Math.Ceiling(block.ImagePaths.Count * 0.75));
             string qaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
@@ -955,26 +972,35 @@ public static class Hce600SelectedBlockRunner
     /// refinement remains enabled. Small-baseline initialization is allowed at 5 deg.
     /// </summary>
     public static IReadOnlyList<string> BuildSelectedBlockMappingArguments(
-        string databasePath, string imagePath, string outputPath, int threads, bool calibratedCamera)
+        string databasePath, string imagePath, string outputPath, int threads, bool calibratedCamera,
+        bool usePosePriors = true)
     {
         if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
             string.IsNullOrWhiteSpace(outputPath))
             throw new ArgumentException("Selected-block mapper paths are required.");
         if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
-        return new[]
+        var args = new List<string>
         {
-            "mapper", "--database_path", databasePath,
+            usePosePriors ? "pose_prior_mapper" : "mapper",
+            "--database_path", databasePath,
             "--image_path", imagePath, "--output_path", outputPath,
             "--Mapper.num_threads", Math.Min(8, threads).ToString(CultureInfo.InvariantCulture),
+            "--Mapper.init_min_num_inliers", "30",
             "--Mapper.init_min_tri_angle", "5.0",
             "--Mapper.abs_pose_max_error", "12.0",
-            "--Mapper.abs_pose_min_num_inliers", "20",
+            "--Mapper.abs_pose_min_num_inliers", "12",
             "--Mapper.abs_pose_min_inlier_ratio", "0.15",
+            "--Mapper.multiple_models", "0",
             "--Mapper.filter_max_reproj_error", "4.0",
             "--Mapper.ba_refine_focal_length", calibratedCamera ? "0" : "1",
             "--Mapper.ba_refine_principal_point", "0",
             "--Mapper.ba_refine_extra_params", calibratedCamera ? "0" : "1"
         };
+        if (usePosePriors)
+            args.AddRange(new[] { "--overwrite_priors_covariance", "1",
+                "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
+                "--prior_position_std_z", "1.0" });
+        return args;
     }
 
     public static bool AreSelectedCamerasConsistentWithCalibration(

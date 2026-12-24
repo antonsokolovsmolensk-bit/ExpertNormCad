@@ -2081,15 +2081,15 @@ namespace ExpertNormCAD.Core
             inputImages > 0 && registeredImages >= MinimumPooledRegisteredImages(inputImages);
 
         public static IReadOnlyList<string> BuildPooledPosePriorMappingArguments(
-            string databasePath, string imagePath, string outputPath, int threads)
+            string databasePath, string imagePath, string outputPath, int threads, bool usePosePriors = true)
         {
             if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
                 string.IsNullOrWhiteSpace(outputPath))
-                throw new ArgumentException("Pooled pose-prior mapper paths are required.");
+                throw new ArgumentException("Pooled mapper paths are required.");
             if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
-            return new[]
+            var args = new List<string>
             {
-                "pose_prior_mapper",
+                usePosePriors ? "pose_prior_mapper" : "mapper",
                 "--database_path", databasePath,
                 "--image_path", imagePath,
                 "--output_path", outputPath,
@@ -2100,12 +2100,13 @@ namespace ExpertNormCAD.Core
                 "--Mapper.abs_pose_max_error", "12.0",
                 "--Mapper.init_min_tri_angle", "5.0",
                 "--Mapper.filter_max_reproj_error", "4.0",
-                "--Mapper.multiple_models", "0",
-                "--overwrite_priors_covariance", "1",
-                "--prior_position_std_x", "1.0",
-                "--prior_position_std_y", "1.0",
-                "--prior_position_std_z", "1.0"
+                "--Mapper.multiple_models", "0"
             };
+            if (usePosePriors)
+                args.AddRange(new[] { "--overwrite_priors_covariance", "1",
+                    "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
+                    "--prior_position_std_z", "1.0" });
+            return args;
         }
 
         public static IReadOnlyList<string> BuildMediaFeatureExtractionArguments(string databasePath,
