@@ -12,7 +12,7 @@ namespace ExpertNormCAD.Engines;
 /// </summary>
 internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
 {
-    private const int JobObjectCpuRateControlInformation = 15;
+    private const int JobObjectCpuRateControlInformationClass = 15;
     private const uint JobObjectCpuRateControlEnable = 0x1;
     private const uint JobObjectCpuRateControlHardCap = 0x4;
     private readonly SafeFileHandle _job;
@@ -50,7 +50,7 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
                 CpuRate = (uint)rate
             };
             uint size = (uint)Marshal.SizeOf<JobObjectCpuRateControlInformation>();
-            if (!SetInformationJobObject(job, JobObjectCpuRateControlInformation,
+            if (!SetInformationJobObject(job, JobObjectCpuRateControlInformationClass,
                     ref information, size))
             {
                 int error = Marshal.GetLastWin32Error();
