@@ -17,6 +17,7 @@ public static class Hce600GlobalVisualRetrieval
 {
     public sealed record ImageInput(string FrameId, string ImagePath, double? Elevation);
     private readonly record struct HashPair(ulong Gray, ulong Edge);
+    private static readonly IComparer<(int Distance, ulong TieBreak)> RetrievalPriorityComparer = Comparer<(int Distance, ulong TieBreak)>.Default;
 
     public static IReadOnlyList<Hce600GlobalGraphCandidateBuilder.VisualCandidate> BuildCandidates(
         IEnumerable<ImageInput> source, int neighborsPerImage = 8)
@@ -46,16 +47,19 @@ public static class Hce600GlobalVisualRetrieval
         }
 
         int count = valid.Count;
-        var nearest = new PriorityQueue<int, int>[count];
-        for (int i = 0; i < count; i++) nearest[i] = new PriorityQueue<int, int>();
+        var nearest = new PriorityQueue<int, (int Distance, ulong TieBreak)>[count];
+        var stableIds = valid.Select(x => StableHash64(x.FrameId)).ToArray();
+        for (int i = 0; i < count; i++)
+            nearest[i] = new PriorityQueue<int, (int Distance, ulong TieBreak)>(RetrievalPriorityComparer);
 
         for (int i = 0; i < count; i++)
         {
             for (int j = i + 1; j < count; j++)
             {
                 int distance = HashDistance(hashes[i], hashes[j]);
-                KeepNearest(nearest[i], j, distance, neighborsPerImage);
-                KeepNearest(nearest[j], i, distance, neighborsPerImage);
+                ulong tieBreak = PairTieBreak(stableIds[i], stableIds[j]);
+                KeepNearest(nearest[i], j, distance, neighborsPerImage, tieBreak);
+                KeepNearest(nearest[j], i, distance, neighborsPerImage, tieBreak);
             }
         }
 
@@ -84,18 +88,48 @@ public static class Hce600GlobalVisualRetrieval
         return result;
     }
 
-    private static void KeepNearest(PriorityQueue<int, int> queue, int index, int distance, int limit)
+    private static void KeepNearest(
+        PriorityQueue<int, (int Distance, ulong TieBreak)> queue,
+        int index, int distance, int limit, ulong tieBreak)
     {
+        var priority = (distance, tieBreak);
         if (queue.Count < limit)
         {
-            queue.Enqueue(index, distance);
+            queue.Enqueue(index, priority);
             return;
         }
-        if (queue.TryPeek(out _, out int worst) && distance < worst)
+        if (queue.TryPeek(out _, out var worst) &&
+            RetrievalPriorityComparer.Compare(priority, worst) < 0)
         {
             queue.Dequeue();
-            queue.Enqueue(index, distance);
+            queue.Enqueue(index, priority);
         }
+    }
+
+    private static ulong StableHash64(string value)
+    {
+        // FNV-1a is used only as a deterministic seed, not as a security hash.
+        const ulong offset = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        ulong hash = offset;
+        foreach (char ch in value)
+        {
+            hash ^= ch;
+            hash *= prime;
+        }
+        return hash;
+    }
+
+    private static ulong PairTieBreak(ulong a, ulong b)
+    {
+        // Pair-specific mixing prevents the same early frame IDs from winning every tie.
+        ulong x = a ^ (b + 0x9E3779B97F4A7C15UL + (a << 6) + (a >> 2));
+        x ^= x >> 30;
+        x *= 0xBF58476D1CE4E5B9UL;
+        x ^= x >> 27;
+        x *= 0x94D049BB133111EBUL;
+        x ^= x >> 31;
+        return x;
     }
 
     private static int HashDistance(HashPair a, HashPair b) =>
