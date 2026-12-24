@@ -571,7 +571,7 @@ public static class Hce600GlobalGraphPreflight
         var p = new double[count];
         for (int i = 0; i < count; i++) p[i] = BitConverter.ToDouble(bytes, i * sizeof(double));
         CameraInfo Create(double fx, double fy, double cx, double cy,
-            double k1, double k2, double p1, double p2,
+            double k1 = 0, double k2 = 0, double p1 = 0, double p2 = 0,
             double k3 = 0, double k4 = 0, double k5 = 0, double k6 = 0)
         {
             bool supported = fx > 0 && fy > 0 && double.IsFinite(fx) && double.IsFinite(fy) &&
