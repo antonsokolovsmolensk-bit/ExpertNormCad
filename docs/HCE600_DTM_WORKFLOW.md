@@ -835,3 +835,11 @@ Status: follow-up code committed; exact-HEAD CI and prerelease publication pendi
 ### Job Object assignment race handling
 
 COLMAP may be started through a `cmd.exe` batch wrapper. Immediately after assigning the launcher to the CPU-limited Job Object, the runtime now enumerates and explicitly assigns descendants that already exist; descendants spawned later inherit membership. The status log includes assigned/failed descendant counts. A partial assignment must not be reported as a fully covered tree; affinity/priority enforcement remains active as fallback.
+
+ 
+## Global retrieval, WORKING and OVERVIEW separation (24.12.2026)
+
+- VISUAL_RETRIEVAL may propose distant image pairs. Do not apply a blanket 100 m cutoff: long-range loop closures and repeated views of extended objects can be legitimate. Retrieval similarity is not geometric proof; COLMAP two-view verification is required.
+- Distant, weakly georeferenced or out-of-tolerance geometry is retained as OVERVIEW/context where coordinate compatibility allows, but never silently promoted to WORKING. Only WORKING products may contribute to engineering DTM/DSM and design elevations. OVERVIEW remains a separate visual background layer.
+- The current pHash retrieval selects top-8 neighbours per image without an absolute score threshold. Symmetric pair union permits a frame to accumulate many incoming neighbours. Repeated snow/texture can therefore create a visual hub. Diagnose score distribution, per-frame degree, coordinate validity and geometric verification before changing retrieval thresholds; preserve legitimate remote candidates.
+- Laptop Safe currently targets six worker threads and six logical CPUs out of twelve under normal load, three under high system load, BelowNormal/Idle priority and a 55% Job Object hard cap. This may increase elapsed time; actual whole-machine CPU and thermal behaviour require a separate field run after the current RANSAC completes.
