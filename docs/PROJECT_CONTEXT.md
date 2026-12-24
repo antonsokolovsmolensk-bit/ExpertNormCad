@@ -9665,3 +9665,5 @@ The Job Object is assigned to the launcher immediately after process start. Beca
 - Важно: это resume для Global Graph preflight, а не автоматическое продолжение pooled mapper или OpenMVS. Следующий этап запускается только после Gate Check и отдельной проверки.
 - Дальние VISUAL_RETRIEVAL кандидаты сохраняются без жёсткого радиуса 80–100 м. Координаты используются для валидации/ранжирования; географический cutoff запрещён, чтобы не потерять реальные loop closures и наблюдения протяжённых объектов.
 - Неприкосновенные пользовательские каталоги и работающий расчёт не изменять. Существующая общая COLMAP база открывается только read-only.
+
+- Resume search additionally scans sibling output roots sharing the base name, including timestamped HCE600_Stitch_Pooled_GLOBAL_* directories. This is required because selecting a protected pooled directory creates a timestamped sibling; the previous database may not be under the newly selected output root.
