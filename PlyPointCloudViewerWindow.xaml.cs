@@ -1,4 +1,7 @@
 using System.Threading.Tasks;
+using System.Diagnostics;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using ExpertNormCAD.Core;
 using Microsoft.Win32;
 using System.Collections.Generic;
@@ -21,6 +24,17 @@ public partial class PlyPointCloudViewerWindow : Window
     private IReadOnlyList<Hce600GroundControlPoint> _checkPoints = Array.Empty<Hce600GroundControlPoint>();
     private Hce600GroundControlPoint? _hoveredSurveyPoint;
     private Hce600GroundControlPoint? _selectedSurveyPoint;
+    private Hce600CloudDigitizing.Point3? _hoveredCloudPoint;
+    private Hce600CloudDigitizing.Point3? _selectedCloudPoint;
+    private readonly HashSet<string> _excludedCloudPoints = new(StringComparer.Ordinal);
+    private bool _fitAllSurveyPoints;
+    private bool _pivotSet;
+    private double _pivotE, _pivotN, _pivotH;
+    private bool _panDragging;
+    private bool _dragMoved;
+    private DispatcherTimer? _cameraZoomTimer;
+    private double _cameraZoomStart, _cameraZoomTarget;
+    private int _cameraZoomTick;
     private string _accuracyMetric = "VRMS";
     private Point _lastMouse;
     private bool _dragging;
@@ -102,6 +116,10 @@ public partial class PlyPointCloudViewerWindow : Window
             _pitch = 32;
             _zoom = 1;
             _panX = _panY = 0;
+            _fitAllSurveyPoints = false;
+            _pivotSet = false;
+            _selectedCloudPoint = _hoveredCloudPoint = null;
+            _excludedCloudPoints.Clear();
             Title = "3D-облако — " + Path.GetFileName(path);
             TxtViewerStatus.Text = "Загружено";
             string strideNote = cloud.DisplayStride > 1
@@ -561,21 +579,15 @@ public partial class PlyPointCloudViewerWindow : Window
             return;
         }
 
-        var surveyAnchors = _groundPoints.Concat(_checkPoints).ToArray();
-        double minX = Math.Min(_cloud.MinX, surveyAnchors.Select(p => p.Easting).DefaultIfEmpty(_cloud.MinX).Min());
-        double maxX = Math.Max(_cloud.MaxX, surveyAnchors.Select(p => p.Easting).DefaultIfEmpty(_cloud.MaxX).Max());
-        double minY = Math.Min(_cloud.MinY, surveyAnchors.Select(p => p.Northing).DefaultIfEmpty(_cloud.MinY).Min());
-        double maxY = Math.Max(_cloud.MaxY, surveyAnchors.Select(p => p.Northing).DefaultIfEmpty(_cloud.MaxY).Max());
-        double minZ = Math.Min(_cloud.MinZ, surveyAnchors.Select(p => p.GroundElevation).DefaultIfEmpty(_cloud.MinZ).Min());
-        double maxZ = Math.Max(_cloud.MaxZ, surveyAnchors.Select(p => p.GroundElevation).DefaultIfEmpty(_cloud.MaxZ).Max());
+        GetSceneBounds(out double minX, out double maxX, out double minY, out double maxY, out double minZ, out double maxZ);
         double spanX = Math.Max(1e-9, maxX - minX);
         double spanY = Math.Max(1e-9, maxY - minY);
         double spanZ = Math.Max(1e-9, maxZ - minZ);
         double span = Math.Max(spanX, Math.Max(spanY, spanZ));
         double scale = Math.Min(width, height) * 0.82 / span * _zoom;
-        double cx = (minX + maxX) * 0.5;
-        double cy = (minY + maxY) * 0.5;
-        double cz = (minZ + maxZ) * 0.5;
+        double cx = _pivotSet ? _pivotE : (minX + maxX) * 0.5;
+        double cy = _pivotSet ? _pivotN : (minY + maxY) * 0.5;
+        double cz = _pivotSet ? _pivotH : (minZ + maxZ) * 0.5;
         double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
         double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
         double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
@@ -584,6 +596,7 @@ public partial class PlyPointCloudViewerWindow : Window
         var buckets = new List<SKPoint>?[4096];
         foreach (var vertex in _cloud.DisplayVertices)
         {
+            if (_excludedCloudPoints.Contains(CloudPointKey(vertex.X, vertex.Y, vertex.Z))) continue;
             double dx = vertex.X - cx, dy = vertex.Y - cy, dz = vertex.Z - cz;
             double rx = dx * cosYaw - dy * sinYaw;
             double ry = dx * sinYaw + dy * cosYaw;
@@ -773,12 +786,12 @@ public partial class PlyPointCloudViewerWindow : Window
             }
             canvas.DrawLine(sx - 11, sy, sx + 11, sy, outlinePaint);
             canvas.DrawLine(sx, sy - 11, sx, sy + 11, outlinePaint);
-            if (highlighted || point.QualityMetricsAvailable || !point.Id.StartsWith("Точка ", StringComparison.OrdinalIgnoreCase))
+            if (highlighted)
             {
                 string label = (point.Id.StartsWith("ТОЧКА_", StringComparison.OrdinalIgnoreCase) ||
                     point.Id.StartsWith("КОНТР_", StringComparison.OrdinalIgnoreCase)
                     ? point.Id.Substring(point.Id.IndexOf('_') + 1) : point.Id) +
-                    (highlighted ? $"  H={point.GroundElevation:F3}" : "");
+                    $"  H={point.GroundElevation:F3}";
                 canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textOutline);
                 canvas.DrawText(label, sx + 9, sy - 8, SKTextAlign.Left, textFont, textPaint);
             }
