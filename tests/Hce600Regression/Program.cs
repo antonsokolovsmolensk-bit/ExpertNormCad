@@ -2695,7 +2695,7 @@ static void TestCaptureProfileResolver(string root)
     Directory.CreateDirectory(task);
     Require(Hce600CaptureProfileResolver.IsGroundHce600Source(source),
         "An ImageTask folder itself must auto-detect GroundHce600.");
-    File.WriteAllText(Path.Combine(task, "posFile_NE.txt"), "ImgName,Northing,Easting,Elevation\\n");
+    File.WriteAllText(Path.Combine(task, "posFile_NE.txt"), "ImgName,Northing,Easting,Elevation\n");
     Require(Hce600CaptureProfileResolver.IsGroundHce600Source(source) &&
         Hce600CaptureProfileResolver.Resolve(source, Hce600CaptureProfile.UavDrone) == Hce600CaptureProfile.GroundHce600,
         "A posFile_NE.txt marker must force GroundHce600 even when the persisted profile is UAV.");
@@ -3512,7 +3512,7 @@ static void TestHce600SpatialSequenceMatcher(string root)
     string[] captureNames = { "z_first.jpg", "a_second.jpg", "m_third.jpg" };
     double[] captureEastings = { 300, 100, 200 };
     var captureImages = new List<string>();
-    var captureCsv = new StringBuilder("ImgName,Northing,Easting,Elevation\\n");
+    var captureCsv = new StringBuilder("ImgName,Northing,Easting,Elevation\n");
     for (int i = 0; i < captureNames.Length; i++)
     {
         string image = Path.Combine(orderDir, captureNames[i]);
@@ -3538,7 +3538,7 @@ static void TestHce600SpatialSequenceMatcher(string root)
     string runImages = Path.Combine(runWorkspace, "images");
     Directory.CreateDirectory(runImages);
     var runStaged = new List<string>();
-    var runSidecar = new StringBuilder("ImgName,Northing,Easting,Elevation\\n");
+    var runSidecar = new StringBuilder("ImgName,Northing,Easting,Elevation\n");
     for (int i = 0; i < captureNames.Length; i++)
     {
         string stagedName = i.ToString("D6", CultureInfo.InvariantCulture) + "_" + captureNames[i];
