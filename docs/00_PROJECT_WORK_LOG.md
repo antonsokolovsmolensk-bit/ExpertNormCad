@@ -1407,3 +1407,5 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Следующий package commit включает это исправление и обновлённые docs. Windows CI должен пройти на точном package SHA до публикации prerelease.
 - Не заявляется, что block_0004 уже повторно собран: запуск на пользовательских исходниках после установки нового пакета ещё не выполнялся.
 - `main` v1.10.56, ночные результаты «Багратиона», `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и пользовательские данные не изменялись.
+
+- Дополнительно синхронизирован `HCE600_MAPPER_PROFILE.json` selected-block recovery: профиль отражает `pose_prior_mapper` как primary, обычный mapper только как fallback после ошибки, `init_min_num_inliers=30`, `abs_pose_min_num_inliers=12`, ratio 0.15 и запрет multiple models. Строка прогресса также явно называет pose_prior_mapper.

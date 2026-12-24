@@ -617,7 +617,7 @@ public static class Hce600SelectedBlockRunner
                 workspace, Path.Combine(logs, "matching.log"), cancellationToken).ConfigureAwait(false);
 
             stageChanged?.Invoke(4);
-            progress?.Report("COLMAP Mapper: строю sparse-модель только выбранного блока.");
+            progress?.Report("COLMAP pose_prior_mapper: строю sparse-модель выбранного блока с E/N/H priors.");
             Hce600CameraCalibration calibration = Hce600CameraCalibration.Read(
                 Path.Combine(task.SourceDirectory, "camera.txt"));
             bool calibratedCamera = calibration.IsUsable &&
@@ -627,7 +627,9 @@ public static class Hce600SelectedBlockRunner
             File.WriteAllText(Path.Combine(workspace, "HCE600_MAPPER_PROFILE.json"),
                 System.Text.Json.JsonSerializer.Serialize(new
                 {
-                    profile = "ground-mobile-close-range-v1",
+                    profile = "ground-mobile-pose-prior-v2",
+                    primaryMapperCommand = "pose_prior_mapper",
+                    ordinaryMapperFallback = "only-after-pose_prior_mapper-error",
                     calibratedCamera,
                     cameraTxtUsable = calibration.IsUsable,
                     cameraModel = calibration.IsUsable ? calibration.ColmapCameraModel : null,
@@ -636,7 +638,10 @@ public static class Hce600SelectedBlockRunner
                     cameraCalibrationMessage = calibration.Message,
                     initMinTriAngleDegrees = 5.0,
                     absPoseMaxErrorPixels = 12.0,
-                    absPoseMinNumInliers = 20,
+                    initMinNumInliers = 30,
+                    absPoseMinNumInliers = 12,
+                    absPoseMinInlierRatio = 0.15,
+                    multipleModels = false,
                     absPoseMinInlierRatio = 0.15,
                     filterMaxReprojectionErrorPixels = 4.0,
                     refineFocalLength = !calibratedCamera,
