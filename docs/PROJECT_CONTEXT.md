@@ -9654,3 +9654,14 @@ The Job Object is assigned to the launcher immediately after process start. Beca
 - Regression создаёт 128 идентичных изображений (нулевая текстурная различимость) и проверяет, что ни один кадр не становится hub с более чем 40 соседями. Это fixture для детерминированного tie-bias, не порог инженерной геометрии.
 - Дальние связи не ограничиваются радиусом и остаются кандидатами; только COLMAP проверяет геометрию. OVERVIEW/WORKING separation остаётся неизменным.
 - Статус: исправление закоммичено в feature branch; точный HEAD CI ещё ожидается.
+
+
+## 2026-12-25 — COLMAP nullable geometry, exact resume и balanced visual retrieval
+
+- Причина падения после RANSAC: SQLite two_view_geometries допускает NULL в BLOB-полях data (inlier matches), E, F, H; прямое приведение reader[ordinal] к byte[] для DBNull недопустимо. Добавлен общий ReadNullableBlob(SqliteDataReader, ordinal); чтение всех четырёх BLOB выполняется через него. NULL Essential matrix не передаётся в RecoverPose; при отсутствии пригодной E triangulation angle остаётся null, а пара получает диагностический статус UNCALIBRATED или NO_INLIERS.
+- Добавлен SQLite regression fixture: реальная строка two_view_geometries с config=1 и NULL в data/E/F/H должна читаться без InvalidCastException.
+- CI на HEAD 795a475 ранее выявил, что предыдущая попытка исправления pHash tie bias оставила ошибку в куче: .NET PriorityQueue является min-heap, поэтому TryPeek возвращал лучший, а не худший элемент. Компаратор изменён на обратный, чтобы корень очереди был текущим худшим соседом; теперь KeepNearest заменяет действительно худший элемент. Exact-HEAD Windows CI после этого исправления обязателен.
+- Добавлен механизм безопасного поиска ранее завершённого COLMAP этапа: предыдущий _GLOBAL_GRAPH_RUNS/<run>/hce600_global_graph.sqlite и соседняя _IMAGE_TASK_GRAPH/database.db открываются только read-only. Reuse допускается только при точном совпадении полного набора FrameId + FileHash, наличии keypoints для всех ожидаемых кадров и two_view_geometries для каждой сохранённой CandidateEdge. Кандидаты восстанавливаются из старой SQLite-графовой базы, чтобы не менять состав пар относительно уже выполненного RANSAC. Текущая сессия создаёт собственную новую Global Graph SQLite и отчёты; предыдущие файлы не перезаписываются. При несовпадении/неполноте старый прогон пропускается.
+- Важно: это resume для Global Graph preflight, а не автоматическое продолжение pooled mapper или OpenMVS. Следующий этап запускается только после Gate Check и отдельной проверки.
+- Дальние VISUAL_RETRIEVAL кандидаты сохраняются без жёсткого радиуса 80–100 м. Координаты используются для валидации/ранжирования; географический cutoff запрещён, чтобы не потерять реальные loop closures и наблюдения протяжённых объектов.
+- Неприкосновенные пользовательские каталоги и работающий расчёт не изменять. Существующая общая COLMAP база открывается только read-only.
