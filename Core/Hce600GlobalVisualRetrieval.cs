@@ -99,7 +99,7 @@ public static class Hce600GlobalVisualRetrieval
             return;
         }
         if (queue.TryPeek(out _, out var worst) &&
-            RetrievalPriorityComparer.Compare(priority, worst) < 0)
+            RetrievalPriorityComparer.Compare(priority, worst) > 0)
         {
             queue.Dequeue();
             queue.Enqueue(index, priority);
