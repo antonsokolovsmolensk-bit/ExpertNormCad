@@ -31,6 +31,7 @@ namespace ExpertNormCAD
         private string? _currentProjectFilePath;
         private bool _isSavingProject;
         private CameralProcessingWindow? _cameralProcessingWindow;
+        private FieldProcessingWindow? _fieldProcessingWindow;
         private NormativeDatabase _normDb;
         private FileSystemWatcher? _serverWatcher;
 
@@ -244,6 +245,20 @@ namespace ExpertNormCAD
 
         private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
+            if (_fieldProcessingWindow?.IsHce600ReconstructionRunning == true)
+            {
+                var hceChoice = MessageBox.Show(this,
+                    "В окне HCE600 выполняется пересчёт проблемных блоков.\n\n" +
+                    "ДА — запросить безопасную остановку после текущего блока и оставить ExpertNormCAD открытым.\n" +
+                    "НЕТ — вернуться к работе без остановки.",
+                    "ExpertNormCAD — активный пересчёт HCE600",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (hceChoice == MessageBoxResult.Yes)
+                    _fieldProcessingWindow.RequestSafeStopAfterCurrentBlock();
+                e.Cancel = true;
+                return;
+            }
+
             if (!GroundColmapProcessSupervisor.IsBusy) return;
 
             int jobs = GroundColmapProcessSupervisor.ActiveOperationCount;
@@ -5651,6 +5666,18 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             if (tag == "FieldProcessing")
             {
+                if (_fieldProcessingWindow != null && _fieldProcessingWindow.IsLoaded)
+                {
+                    if (_fieldProcessingWindow.WindowState == WindowState.Minimized)
+                        _fieldProcessingWindow.WindowState = WindowState.Normal;
+                    if (!_fieldProcessingWindow.IsVisible)
+                        _fieldProcessingWindow.Show();
+                    _fieldProcessingWindow.Activate();
+                    _fieldProcessingWindow.Focus();
+                    HighlightWorkflowStep(tag);
+                    return;
+                }
+
                 var fieldWindow = new FieldProcessingWindow(_project, () =>
                 {
                     RefreshAllViews();
@@ -5671,6 +5698,12 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                         TxtStatus.Text = "Продукт подключён в текущем сеансе. Сохраните проект (.encproj), чтобы сохранить подключение.";
                     }
                 }) { Owner = this };
+                _fieldProcessingWindow = fieldWindow;
+                fieldWindow.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(_fieldProcessingWindow, fieldWindow))
+                        _fieldProcessingWindow = null;
+                };
                 fieldWindow.Show();
                 HighlightWorkflowStep(tag);
                 SetNextStep("В отдельном окне «Полевая обработка» выберите корневую папку выгрузки LandStar/i30VR и выполните предварительную инвентаризацию.");

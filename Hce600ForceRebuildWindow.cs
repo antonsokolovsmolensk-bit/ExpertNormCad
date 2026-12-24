@@ -1,6 +1,7 @@
 using ExpertNormCAD.Core;
 using Microsoft.Win32;
 using System;
+using System.ComponentModel;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -29,6 +30,20 @@ public sealed class Hce600ForceRebuildWindow : Window
     private readonly Button _stop = new() { Content = "Остановить после текущего блока", Padding = new Thickness(12, 7, 12, 7),
         IsEnabled = false, ToolTip = "Завершить текущий блок и не начинать следующий." };
     private volatile bool _stopAfterCurrentBlock;
+    private bool _isReconstructionRunning;
+    private bool _closeWhenIdle;
+    private bool _allowClose;
+
+    public bool IsReconstructionRunning => _isReconstructionRunning;
+
+    public void RequestStopAfterCurrentBlock()
+    {
+        if (!_isReconstructionRunning) return;
+        _closeWhenIdle = true;
+        _stopAfterCurrentBlock = true;
+        _stop.IsEnabled = false;
+        SetStatusOnUi("Остановка запрошена. После завершения текущего блока окно закроется; остальные выбранные блоки запускаться не будут.");
+    }
     private Hce600ResumeArtifactRecovery.InspectionResult? _inspection;
     private Hce600QueueState? _queue;
     private string _outputRoot = string.Empty;
@@ -72,9 +87,34 @@ public sealed class Hce600ForceRebuildWindow : Window
         };
         actions.Children.Add(_inspect); actions.Children.Add(_force); actions.Children.Add(_stop); root.Children.Add(actions);
         Content = root;
+        Closing += OnWindowClosing;
         _blocks.SelectionChanged += (_, _) => _force.IsEnabled = _blocks.SelectedItems.Count > 0;
         _inspect.ToolTip = "Найти блоки, требующие пересчёта, не изменяя прежние результаты.";
         _force.ToolTip = "Сначала сохранить прежние облака в архив и проверить копии, затем выполнить новый пересчёт.";
+    }
+
+    private void OnWindowClosing(object? sender, CancelEventArgs e)
+    {
+        if (_allowClose || !_isReconstructionRunning) return;
+        e.Cancel = true;
+        var answer = MessageBox.Show(this,
+            "Сейчас выполняется пересчёт выбранных блоков.\n\n" +
+            "ДА — безопасно остановить очередь после текущего блока и закрыть окно после завершения.\n" +
+            "НЕТ — оставить расчёт и окно открытыми.",
+            "Пересчёт проблемных блоков", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer == MessageBoxResult.Yes)
+            RequestStopAfterCurrentBlock();
+    }
+
+    private void FinishReconstruction()
+    {
+        _isReconstructionRunning = false;
+        _stop.IsEnabled = false;
+        if (_closeWhenIdle)
+        {
+            _allowClose = true;
+            Close();
+        }
     }
 
     private void ResetInspection()
@@ -251,6 +291,8 @@ public sealed class Hce600ForceRebuildWindow : Window
                 "Подтверждение pooled force-rebuild", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes) return;
 
             _stopAfterCurrentBlock = false;
+            _closeWhenIdle = false;
+            _isReconstructionRunning = true;
             Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; _stop.IsEnabled = true; });
             try
             {
@@ -267,7 +309,8 @@ public sealed class Hce600ForceRebuildWindow : Window
                     MessageBox.Show(this, report, "Результаты pooled-пересчёта",
                         MessageBoxButton.OK, MessageBoxImage.Information);
                 });
-                await InspectAsync();
+                if (!_closeWhenIdle)
+                    await InspectAsync();
             }
             catch (Exception ex)
             {
@@ -284,7 +327,7 @@ public sealed class Hce600ForceRebuildWindow : Window
                 {
                     _inspect.IsEnabled = true;
                     _force.IsEnabled = _blocks.SelectedItems.Count > 0;
-                    _stop.IsEnabled = false;
+                    FinishReconstruction();
                 });
             }
             return;
@@ -306,6 +349,8 @@ public sealed class Hce600ForceRebuildWindow : Window
             "Подтверждение пересчёта", MessageBoxButton.YesNo, MessageBoxImage.Warning)) != MessageBoxResult.Yes) return;
 
         _stopAfterCurrentBlock = false;
+        _closeWhenIdle = false;
+        _isReconstructionRunning = true;
         Dispatcher.Invoke(() => { _force.IsEnabled = false; _inspect.IsEnabled = false; _stop.IsEnabled = true; });
         var outcomes = new List<string>();
         try
@@ -361,7 +406,7 @@ public sealed class Hce600ForceRebuildWindow : Window
             {
                 _inspect.IsEnabled = true;
                 _force.IsEnabled = _blocks.SelectedItems.Count > 0;
-                _stop.IsEnabled = false;
+                FinishReconstruction();
             });
         }
     }

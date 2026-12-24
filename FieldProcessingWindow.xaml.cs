@@ -29,6 +29,13 @@ namespace ExpertNormCAD
         private Hce600QueueState? _resumeQueue;
         private string? _resumeOutputRoot;
         private bool _resumeIsPooled;
+        private Hce600ForceRebuildWindow? _forceRebuildWindow;
+        private Hce600PooledReplanWindow? _pooledReplanWindow;
+
+        public bool IsHce600ReconstructionRunning => _forceRebuildWindow?.IsReconstructionRunning == true;
+
+        public void RequestSafeStopAfterCurrentBlock() =>
+            _forceRebuildWindow?.RequestStopAfterCurrentBlock();
 
         public FieldProcessingWindow(UnifiedProjectModel? project = null, Action? projectUpdated = null)
         {
@@ -342,14 +349,50 @@ namespace ExpertNormCAD
 
         private void BtnReplanPooledBlocks_Click(object sender, RoutedEventArgs e)
         {
+            if (_pooledReplanWindow != null && _pooledReplanWindow.IsLoaded)
+            {
+                RestoreAndActivate(_pooledReplanWindow);
+                return;
+            }
+
             var window = new Hce600PooledReplanWindow { Owner = this };
-            window.ShowDialog();
+            _pooledReplanWindow = window;
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_pooledReplanWindow, window))
+                    _pooledReplanWindow = null;
+            };
+            window.Show();
+            window.Activate();
         }
 
         private void BtnForceRebuildNeedsReview_Click(object sender, RoutedEventArgs e)
         {
+            if (_forceRebuildWindow != null && _forceRebuildWindow.IsLoaded)
+            {
+                RestoreAndActivate(_forceRebuildWindow);
+                return;
+            }
+
             var window = new Hce600ForceRebuildWindow { Owner = this };
-            window.ShowDialog();
+            _forceRebuildWindow = window;
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_forceRebuildWindow, window))
+                    _forceRebuildWindow = null;
+            };
+            window.Show();
+            window.Activate();
+        }
+
+        private static void RestoreAndActivate(Window window)
+        {
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+            if (!window.IsVisible)
+                window.Show();
+            window.Activate();
+            window.Focus();
         }
 
         private void BtnOpenPlyViewer_Click(object sender, RoutedEventArgs e)

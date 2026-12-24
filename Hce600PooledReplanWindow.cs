@@ -24,6 +24,7 @@ public sealed class Hce600PooledReplanWindow : Window
     private readonly Button _run = new() { Content = "Пересобрать сетку блоков", Padding = new Thickness(12, 7, 12, 7),
         Background = new SolidColorBrush(Color.FromRgb(124, 45, 18)), Foreground = Brushes.White };
     private CancellationTokenSource? _cancellation;
+    public bool IsReplanning => _cancellation != null;
 
     public Hce600PooledReplanWindow()
     {
@@ -59,6 +60,14 @@ public sealed class Hce600PooledReplanWindow : Window
         _run.ToolTip = "Заново разбить объект на крупные блоки по новым правилам. Прежние очереди и результаты не удаляются.";
         root.Children.Add(_run);
         Content = root;
+        Closing += (_, e) =>
+        {
+            if (_cancellation == null) return;
+            e.Cancel = true;
+            MessageBox.Show(this,
+                "Пересборка сетки ещё выполняется. Окно останется открытым до завершения операции; можно свободно переключаться на другие окна ExpertNormCAD.",
+                "Пересборка сетки блоков", MessageBoxButton.OK, MessageBoxImage.Information);
+        };
     }
 
     private UIElement BuildFolderRow(TextBox target, string title)
