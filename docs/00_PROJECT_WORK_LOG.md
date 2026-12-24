@@ -1473,3 +1473,13 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-157/ExpertNormCAD-Standard-win-x64.zip
 - SHA sidecar: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-157/ExpertNormCAD-Standard-win-x64.zip.sha256
 - В первом smoke-проходе CI #3093 фактический COLMAP 4.1.1 отверг `FeatureExtraction.max_num_features`; после возврата SIFT-specific `SiftExtraction.max_num_features` exact CLI smoke и весь CI #3094 прошли. Эта проверка закрывает ошибку parser options, но не заменяет повторный полевой запуск блоков 0004/0005.
+
+
+## 24.12.2026 — устойчивое снятие ReadOnly при повторном запуске pooled-блока
+
+- По полевому сообщению о `Access to the path ...\\_PROCESS_QUEUE\\POOLED_BLOCKS\\0332756F038D1768 is denied` добавлен общий `Hce600BlockFileMutation`: перед мутацией он рекурсивно сбрасывает атрибуты файлов и каталогов на `FileAttributes.Normal`, включая снятие `ReadOnly`.
+- Для операций очистки, архивирования и отката используется до 3 попыток с паузой 250 мс. Повторяется вся операция после повторной нормализации, чтобы пережить кратковременную блокировку Windows Defender/индексатора. Reparse points по-прежнему запрещены и не обходятся.
+- Обёртка включена в pooled force-rebuild backup move, возврат workspace после неуспешной SHA-256 проверки backup, архивирование незавершённого workspace перед filtered resume, удаление sparse-каталога перед mapper fallback, а также selected-block workspace/fallback cleanup.
+- Добавлен regression: read-only файл во вложенной папке и read-only каталог успешно очищаются; отдельный сценарий моделирует однократный transient IOException и подтверждает повтор операции.
+- Реальные пользовательские каталоги не открывались и не изменялись. Изменение относится только к рабочим workspace текущего запуска и их восстановлению. `main`, ночные результаты, `HCE600_Stitch_Current` и `HCE600_Stitch_Pooled` не затрагивались.
+- Проверка Windows CI и prerelease будет выполнена на новом package SHA; реальный повторный запуск блока `0332756F038D1768` остаётся полевой проверкой.

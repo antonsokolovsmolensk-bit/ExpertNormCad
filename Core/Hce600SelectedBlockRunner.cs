@@ -485,7 +485,8 @@ public static class Hce600SelectedBlockRunner
                 throw new IOException("Refusing to archive into a reparse-point selected-block backup directory.");
             string backupPath = Path.Combine(backupRoot,
                 DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N")[..8]);
-            Directory.Move(workspace, backupPath);
+            Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                () => Directory.Move(workspace, backupPath), workspace);
         }
 
         if (validateToolchain && (string.IsNullOrWhiteSpace(colmap) || !File.Exists(colmap)))
@@ -660,7 +661,10 @@ public static class Hce600SelectedBlockRunner
             {
                 progress?.Report("COLMAP pose_prior_mapper завершился ошибкой; запускаю обычный mapper как fallback только для этого блока: " + priorMapperError.Message);
                 string fallbackSparse = Path.Combine(workspace, "sparse_mapper_fallback");
-                if (Directory.Exists(fallbackSparse)) Directory.Delete(fallbackSparse, recursive: true);
+                Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(() =>
+                {
+                    if (Directory.Exists(fallbackSparse)) Directory.Delete(fallbackSparse, recursive: true);
+                }, fallbackSparse);
                 Directory.CreateDirectory(fallbackSparse);
                 var fallbackMapper = BuildSelectedBlockMappingArguments(
                     database, imageRoot, fallbackSparse, threads, calibratedCamera, usePosePriors: false);

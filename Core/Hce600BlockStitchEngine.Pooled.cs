@@ -420,7 +420,8 @@ public static partial class Hce600BlockStitchEngine
                 string backupName = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
                     + "_" + Guid.NewGuid().ToString("N")[..8];
                 string archivedWorkspace = Path.Combine(backupRoot, backupName);
-                Directory.Move(workspace, archivedWorkspace);
+                Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                    () => Directory.Move(workspace, archivedWorkspace), workspace);
                 try
                 {
                     // Preserve the published per-block PLY copies as well as the workspace
@@ -492,9 +493,12 @@ public static partial class Hce600BlockStitchEngine
                 {
                     // Fail closed: restore the original workspace if archive verification failed.
                     string failedManifest = Path.Combine(archivedWorkspace, "HCE600_POOLED_BLOCK_BACKUP.sha256.txt");
-                    if (File.Exists(failedManifest)) File.Delete(failedManifest);
-                    if (!Directory.Exists(workspace) && Directory.Exists(archivedWorkspace))
-                        Directory.Move(archivedWorkspace, workspace);
+                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(() =>
+                    {
+                        if (File.Exists(failedManifest)) File.Delete(failedManifest);
+                        if (!Directory.Exists(workspace) && Directory.Exists(archivedWorkspace))
+                            Directory.Move(archivedWorkspace, workspace);
+                    }, archivedWorkspace, workspace);
                     throw;
                 }
             }
@@ -569,7 +573,8 @@ public static partial class Hce600BlockStitchEngine
                     string archived = Path.Combine(backupRoot,
                         DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) +
                         "_INCOMPLETE_COLMAP_" + Guid.NewGuid().ToString("N")[..8]);
-                    Directory.Move(workspace, archived);
+                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                        () => Directory.Move(workspace, archived), workspace);
                     report.Add($"  Incomplete COLMAP workspace archived before filtered restart: {archived}");
                 }
 
@@ -836,7 +841,10 @@ public static partial class Hce600BlockStitchEngine
                     // model files into the fallback result.
                     progress?.Report($"POOLED {blockNumber}: pose_prior_mapper завершился ошибкой; fallback на обычный mapper для этого блока: {priorMapperError.Message}");
                     report.Add($"  pose_prior_mapper failed; ordinary mapper fallback: {priorMapperError.Message}");
-                    if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
+                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(() =>
+                    {
+                        if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
+                    }, sparse);
                     Directory.CreateDirectory(sparse);
                     var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads, usePosePriors: false);
                     await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);

@@ -59,6 +59,7 @@ try
     TestHce600SelectedBlockRunnerArguments();
     TestHce600CloudDigitizing(root);
     TestHce600SelectedBlockArtifactArchive(root);
+    TestHce600BlockFileMutation(root);
     TestHce600SparseModelSelection(root);
     TestPlyPointCloudReader(root);
     TestHce600GeoreferencedBlockCatalog(root);
@@ -90,6 +91,37 @@ finally
 
 
 
+
+static void TestHce600BlockFileMutation(string root)
+{
+    string workspace = Path.Combine(root, "pooled-readonly-workspace");
+    string nested = Path.Combine(workspace, "logs", "colmap");
+    Directory.CreateDirectory(nested);
+    string log = Path.Combine(nested, "mapper.log");
+    File.WriteAllText(log, "read-only diagnostic", new UTF8Encoding(false));
+    File.SetAttributes(log, FileAttributes.ReadOnly);
+    File.SetAttributes(Path.Combine(workspace, "logs"), FileAttributes.ReadOnly);
+
+    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+        () => Directory.Delete(workspace, recursive: true), workspace);
+    Require(!Directory.Exists(workspace),
+        "Pooled block cleanup must clear read-only attributes recursively before deleting the workspace.");
+
+    string retryRoot = Path.Combine(root, "pooled-transient-lock");
+    Directory.CreateDirectory(retryRoot);
+    File.WriteAllText(Path.Combine(retryRoot, "state.txt"), "state", new UTF8Encoding(false));
+    int attempts = 0;
+    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(() =>
+    {
+        attempts++;
+        if (attempts == 1) throw new IOException("Simulated transient Defender/indexer lock.");
+    }, new[] { retryRoot }, maxAttempts: 3, retryDelayMilliseconds: 0);
+    Require(attempts == 2,
+        "Pooled block mutation must retry transient IO/access failures after resetting file attributes.");
+
+    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+        () => Directory.Delete(retryRoot, recursive: true), retryRoot);
+}
 
 static void TestHce600SelectedBlockArtifactArchive(string root)
 {
