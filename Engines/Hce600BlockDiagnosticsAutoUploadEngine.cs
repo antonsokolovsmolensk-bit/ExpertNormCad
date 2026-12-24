@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ExpertNormCAD.Core;
@@ -131,6 +132,16 @@ public static class Hce600BlockDiagnosticsAutoUploadEngine
         });
     }
 
+    private static string SanitizeText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        text = Regex.Replace(text, @"(?i)(authorization\\s*[:=]\\s*(?:bearer|token)\\s+)[^\\s,;]+", "$1[REDACTED]");
+        text = Regex.Replace(text, @"(?i)(password|passwd|secret|api[_-]?key|access[_-]?token)(\\s*[:=]\\s*)[^\\s,;]+", "$1$2[REDACTED]");
+        text = Regex.Replace(text, @"gh[pousr]_[A-Za-z0-9_]{20,}", "[REDACTED_GITHUB_TOKEN]");
+        text = Regex.Replace(text, @"github_pat_[A-Za-z0-9_]{20,}", "[REDACTED_GITHUB_TOKEN]");
+        return text;
+    }
+
     private static string CreateBlockPackage(
         string outputRoot,
         string workspace,
@@ -175,7 +186,9 @@ public static class Hce600BlockDiagnosticsAutoUploadEngine
                     }
                     string destination = Path.Combine(work, relativeTarget.Replace('/', Path.DirectorySeparatorChar));
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                    File.Copy(source, destination, overwrite: true);
+                    string content = File.ReadAllText(source, Encoding.UTF8);
+                    content = SanitizeText(content);
+                    File.WriteAllText(destination, content, new UTF8Encoding(false));
                     copiedBytes += info.Length;
                     included.Add(relativeTarget + " (" + info.Length.ToString(CultureInfo.InvariantCulture) + " bytes)");
                 }
@@ -210,7 +223,7 @@ public static class Hce600BlockDiagnosticsAutoUploadEngine
             CopyFresh(Path.Combine(resultsRoot, "OVERVIEW", $"block_{blockNumber:D4}_OVERVIEW.json"),
                 "quality/OVERVIEW.json");
 
-            var process = Process.GetCurrentProcess();
+            using var process = Process.GetCurrentProcess();
             double availableRamGb = ComputerPerformanceMonitor.GetAvailableMemoryGb();
             string driveRoot = Path.GetPathRoot(Path.GetFullPath(outputRoot)) ?? string.Empty;
             string freeDisk = "n/a";

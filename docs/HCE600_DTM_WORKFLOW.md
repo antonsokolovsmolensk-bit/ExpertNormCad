@@ -479,3 +479,8 @@ The same diagnostic ZIP reveals a secondary repair-path defect: `image_registrat
 - Regression test проверяет включение COLMAP/OpenMVS logs и отчётов и запрет на PLY, SQLite и фото.
 
 **Граница проверки:** автоматическая отправка использует текущий fine-grained token, введённый пользователем в отдельном окне настройки. При отсутствии сети/token расчёт продолжает работу; реальная отправка из установленного Windows клиента проверяется после выпуска на копии проекта.
+
+
+### Уточнение безопасности автоматической отправки
+- Текстовые логи и отчёты перед упаковкой проходят redaction для Authorization/Bearer, password/secret/API-key и GitHub token patterns. Сам Fine-grained token читается только в памяти после DPAPI unprotect и не копируется в архив.
+- Чекбокс получает значение из `AppSettingsManager` при открытии окна; XAML не задаёт жёсткое `IsChecked=True`, чтобы не перезаписывать сохранённый выбор пользователя при инициализации окна.

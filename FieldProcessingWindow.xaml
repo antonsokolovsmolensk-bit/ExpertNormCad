@@ -50,7 +50,7 @@
                            ToolTip="Формирует match_list.txt: все последовательные пары в окне ±15 и пространственные соседи в радиусе 30 м при разнице высот не более 4 м. Углы камеры не используются. Если E/N/H отсутствуют или неоднозначны, автоматически применяется стандартный COLMAP matching."
                            Checked="ChkHce600SpatialSequenceMatching_Changed" Unchecked="ChkHce600SpatialSequenceMatching_Changed"/>
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
-                    <CheckBox x:Name="ChkHce600AutoDiagnostics" IsChecked="True"
+                    <CheckBox x:Name="ChkHce600AutoDiagnostics"
                               Content="Автоматически отправлять диагностику после каждого блока"
                               Foreground="#A7F3D0" FontWeight="SemiBold"
                               Checked="ChkHce600AutoDiagnostics_Changed" Unchecked="ChkHce600AutoDiagnostics_Changed"
