@@ -86,7 +86,16 @@ public sealed class Hce600StageProgressPanel : Border
         if (match.Success && int.TryParse(match.Groups[1].Value, out int block) &&
             int.TryParse(match.Groups[2].Value, out int blocks))
         {
-            if (_block == 0 || block != _block || blocks != _blocks)
+            if (_block == 0 && _active == 0 && _stage != null)
+            {
+                // The global frame-filter pass can begin before the first block token is known.
+                // Attach the first block counter without resetting its already-running stage-1 timer.
+                _block = block;
+                _blocks = blocks;
+                _blockWatch.Restart();
+                RefreshHeader();
+            }
+            else if (_block == 0 || block != _block || blocks != _blocks)
                 ResetBlock(block, blocks);
         }
         else if (_block == 0 && message.Contains("Пересчитывается блок", StringComparison.OrdinalIgnoreCase))
@@ -126,6 +135,17 @@ public sealed class Hce600StageProgressPanel : Border
         _timer.Start();
         RenderRow(next);
         RefreshHeader();
+    }
+
+    /// <summary>Marks a stage skipped only when the pipeline explicitly bypasses it.</summary>
+    public void SkipStage(int stageIndex)
+    {
+        if (stageIndex < 1 || stageIndex > 6) return;
+        int index = stageIndex - 1;
+        if (index <= _active || _states[index] == StageState.Completed) return;
+        _states[index] = StageState.Skipped;
+        _durations[index] = TimeSpan.Zero;
+        RenderRow(index);
     }
 
     public void Complete()
