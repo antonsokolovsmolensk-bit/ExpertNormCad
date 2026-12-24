@@ -2418,6 +2418,15 @@ static void TestSmartFrameFilter(string root)
     Require(File.Exists(csv) && File.Exists(Path.ChangeExtension(csv, ".json")) &&
             File.Exists(Path.ChangeExtension(csv, ".txt")),
         "Smart frame filter must write CSV, JSON and text reports.");
+    string floorCsv = Path.Combine(root, "smart-filter-floor.csv");
+    var floor = Hce600SmartFrameFilter.Filter(task, images, floorCsv,
+        minimumAcceptedCount: 8);
+    Require(floor.SelectedImages.Count >= 8 && floor.SelectedImages.Count <= images.Length,
+        "Selected-block filtering must preserve the configured minimum frame floor.");
+    Require(floor.SelectedImages.All(File.Exists) &&
+            File.Exists(Path.ChangeExtension(floorCsv, ".json")) &&
+            File.ReadAllText(Path.ChangeExtension(floorCsv, ".txt")).Contains("MINIMUM-FRAME POLICY", StringComparison.Ordinal),
+        "Minimum-frame fallback must keep source images and explain any threshold relaxation/restoration in reports.");
 }
 
 static void TestGeoreference(string root)

@@ -461,7 +461,6 @@ public static partial class Hce600BlockStitchEngine
                 }
             }
 
-            string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
             if (blockPlan.IsBridge && keys.Length < 80 &&
                 (!File.Exists(existingDenseArtifact) || new FileInfo(existingDenseArtifact).Length < 128))
             {
@@ -473,6 +472,7 @@ public static partial class Hce600BlockStitchEngine
                 continue;
             }
 
+            string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
             var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockPlan.Key, sourceImages);
             if (inspection.IsReady)
             {
@@ -533,6 +533,7 @@ public static partial class Hce600BlockStitchEngine
 
                 if (!Directory.Exists(workspace))
                 {
+                    int originalBlockFrameCount = sourceImages.Length;
                     string filterReportRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "FRAME_FILTER_REPORTS", blockId);
                     Directory.CreateDirectory(filterReportRoot);
                     File.WriteAllLines(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ORIGINAL.txt"),
@@ -565,7 +566,7 @@ public static partial class Hce600BlockStitchEngine
                     sourceImages = blockFrames.Select(x => x.FullPath).ToArray();
                     File.WriteAllLines(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ACCEPTED.txt"),
                         sourceImages, new UTF8Encoding(false));
-                    report.Add($"  Saved-block filter result: original={sourceImages.Length + (File.Exists(Path.Combine(filterReportRoot, "HCE600_FRAME_FILTER_ORIGINAL.txt")) ? 0 : 0)}; calculation={sourceImages.Length}; minimum={Math.Min(80, keys.Length)}.");
+                    report.Add($"  Saved-block filter result: original={originalBlockFrameCount}; calculation={sourceImages.Length}; minimum={Math.Min(80, originalBlockFrameCount)}; reports={filterReportRoot}.");
                 }
             }
 
