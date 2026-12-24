@@ -981,7 +981,7 @@ public static class Hce600SelectedBlockRunner
     /// </summary>
     public static IReadOnlyList<string> BuildSelectedBlockMappingArguments(
         string databasePath, string imagePath, string outputPath, int threads, bool calibratedCamera,
-        bool usePosePriors = true)
+        bool usePosePriors = true, Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600)
     {
         if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
             string.IsNullOrWhiteSpace(outputPath))
@@ -994,20 +994,27 @@ public static class Hce600SelectedBlockRunner
             "--image_path", imagePath, "--output_path", outputPath,
             "--Mapper.num_threads", Math.Min(8, threads).ToString(CultureInfo.InvariantCulture),
             "--Mapper.init_min_num_inliers", "30",
-            "--Mapper.init_min_tri_angle", "5.0",
-            "--Mapper.abs_pose_max_error", "12.0",
             "--Mapper.abs_pose_min_num_inliers", "12",
             "--Mapper.abs_pose_min_inlier_ratio", "0.15",
             "--Mapper.multiple_models", "0",
-            "--Mapper.filter_max_reproj_error", "4.0",
             "--Mapper.ba_refine_focal_length", calibratedCamera ? "0" : "1",
             "--Mapper.ba_refine_principal_point", "0",
             "--Mapper.ba_refine_extra_params", calibratedCamera ? "0" : "1"
         };
+        if (captureProfile == Hce600CaptureProfile.GroundHce600)
+            args.AddRange(new[] { "--Mapper.init_min_tri_angle", "1.5",
+                "--Mapper.tri_min_angle", "1.5", "--Mapper.abs_pose_max_error", "16.0" });
+        else
+            args.AddRange(new[] { "--Mapper.init_min_tri_angle", "5.0",
+                "--Mapper.abs_pose_max_error", "12.0", "--Mapper.filter_max_reproj_error", "4.0" });
         if (usePosePriors)
-            args.AddRange(new[] { "--overwrite_priors_covariance", "1",
-                "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
-                "--prior_position_std_z", "1.0" });
+            args.AddRange(captureProfile == Hce600CaptureProfile.GroundHce600
+                ? new[] { "--overwrite_priors_covariance", "1",
+                    "--prior_position_std_x", "0.15", "--prior_position_std_y", "0.15",
+                    "--prior_position_std_z", "0.25" }
+                : new[] { "--overwrite_priors_covariance", "1",
+                    "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
+                    "--prior_position_std_z", "1.0" });
         return args;
     }
 

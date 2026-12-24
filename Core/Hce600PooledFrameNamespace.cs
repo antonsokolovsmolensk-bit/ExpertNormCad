@@ -161,7 +161,8 @@ public sealed class Hce600PooledFrameNamespace
 
     public int WriteLocalNeSidecar(
         string stagingImageRoot,
-        IReadOnlyDictionary<string, LocalControl> localControls)
+        IReadOnlyDictionary<string, LocalControl> localControls,
+        string? outputPath = null)
     {
         ArgumentNullException.ThrowIfNull(localControls);
         string root = Path.GetFullPath(stagingImageRoot);
@@ -181,7 +182,9 @@ public sealed class Hce600PooledFrameNamespace
             }));
             rows++;
         }
-        string destination = Path.Combine(root, "posFile_NE.txt");
+        string destination = string.IsNullOrWhiteSpace(outputPath)
+            ? Path.Combine(root, "posFile_NE.txt") : Path.GetFullPath(outputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         string temporary = destination + ".tmp";
         File.WriteAllText(temporary, csv.ToString(), new UTF8Encoding(false));
         File.Move(temporary, destination, overwrite: true);

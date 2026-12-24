@@ -9403,3 +9403,10 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Existing MeshLab-style 3D interaction, point selection/context actions, compact DXF markers, and background per-block diagnostics remain in the packaged feature branch.
 - Real rerun of the user's block_0004/block_0005 has not yet been confirmed. Do not claim reconstruction success until the user tests this build on a copy of the source project.
 - `main` remains `da4066c07ff22b5d11e88cce50d0736bd508da1f` (v1.10.56). Night results, `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, queue manifests and source data were not modified.
+
+
+## Точка продолжения — GroundHce600 / UavDrone profiles and non-moving pooled backup (24.12.2026)
+- Diagnostic package uploads/20261224_141949_29cedcdf7fe34d35a7b6d9c863ef14a5 for block_0003 0E57D2316CCBB55C showed 2/80 registered frames and aerial-like pooled thresholds. GroundHce600 now uses init/tri min angle 1.5, abs pose max error 16.0, no filter_max_reproj_error override, prior covariance 0.15/0.15/0.25 m. UAV profile remains separate (5.0 / 4.0 / 12.0).
+- UI selector persists Auto/GroundHce600/UavDrone. Detection of posFile_NE.txt forces GroundHce600 regardless of persisted UAV setting.
+- Pooled pose sidecar is generated at workspace root, outside images. Pooled force-rebuild backup is a read-shared ZIP + SHA-256 manifest; source workspace is never Directory.Move'd. New runs use timestamped sibling workspaces and resolver selects the latest run.
+- Need run Windows CI on the package commit, inspect build/test results, then publish only feature prerelease (draft=false, prerelease=true, make_latest=false). Main remains da4066c07ff22b5d11e88cce50d0736bd508da1f; no user/night folders were touched.

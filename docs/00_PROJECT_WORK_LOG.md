@@ -1483,3 +1483,13 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Добавлен regression: read-only файл во вложенной папке и read-only каталог успешно очищаются; отдельный сценарий моделирует однократный transient IOException и подтверждает повтор операции.
 - Реальные пользовательские каталоги не открывались и не изменялись. Изменение относится только к рабочим workspace текущего запуска и их восстановлению. `main`, ночные результаты, `HCE600_Stitch_Current` и `HCE600_Stitch_Pooled` не затрагивались.
 - Проверка Windows CI и prerelease будет выполнена на новом package SHA; реальный повторный запуск блока `0332756F038D1768` остаётся полевой проверкой.
+
+
+## 24.12.2026 — разделение наземного HCE600 / UAV профилей COLMAP и безопасный pooled backup
+
+- По диагностике block_0003 0E57D2316CCBB55C подтверждены воздушные ограничения в pooled/selected pose_prior_mapper: init_min_tri_angle=5.0, filter_max_reproj_error=4.0, abs_pose_max_error=12.0. Для GroundHce600 заданы init_min_tri_angle=1.5, tri_min_angle=1.5, abs_pose_max_error=16.0; filter_max_reproj_error не передаётся, используются штатные настройки COLMAP. Ковариация priors: X/Y=0.15 м, Z=0.25 м.
+- UAV-профиль UavDrone сохранён отдельно с порогами 5.0 / 4.0 / 12.0. В UI окна пересчёта добавлен выбор режима с сохранением в app_settings.json. Автоопределение posFile_NE.txt принудительно выбирает GroundHce600 и блокирует переключение на UAV для HCE600-источника; это правило имеет приоритет над сохранённым выбором.
+- Pooled posFile_NE.txt создаётся в корне workspace, вне images, и передаётся pose-prior reader явным путём. feature_extractor видит только изображения; исходные фотографии и значения E/N/H не изменяются.
+- Force-rebuild pooled workspace больше не перемещается через Directory.Move. Hce600PooledBlockArchive формирует ZIP-снимок чтением файлов с FileShare.ReadWrite, включает предыдущие опубликованные PLY/JSON, создаёт SHA-256 manifest и проверяет архив. Исходная папка остаётся на месте. Новый запуск получает отдельный <blockId>_RUN_<timestamp> workspace; следующий запуск находит последний run workspace.
+- Regression обновлён на оба mapper-профиля, приоритет автоматического GroundHce600 и отсутствие воздушного reprojection clamp в наземной команде. СК МСК-25, E/N/H, фотографии, main, ночные результаты, HCE600_Stitch_Current и HCE600_Stitch_Pooled не изменялись.
+- CI и feature prerelease выполняются после package commit; реальная повторная сборка 80-кадрового block_0003 остаётся полевой проверкой.

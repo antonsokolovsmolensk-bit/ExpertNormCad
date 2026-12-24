@@ -67,7 +67,8 @@ public static partial class Hce600BlockStitchEngine
         Hce600CameraAccuracyOptions? cameraAccuracyOptions = null,
         Action<int>? stageChanged = null,
         Action<int>? stageSkipped = null,
-        Action<int, string>? stageFailed = null)
+        Action<int, string>? stageFailed = null,
+        Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -369,7 +370,7 @@ public static partial class Hce600BlockStitchEngine
                 stageChanged?.Invoke(stage);
             }
             string blockId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(blockPlan.Key)))[..16];
-            string workspace = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
+            string workspace = ResolvePooledBlockWorkspacePath(outputRoot, blockId);
             string filterReportRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "FRAME_FILTER_REPORTS", blockId);
             string[] keys = blockPlan.Primary.Concat(blockPlan.Context)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -406,101 +407,23 @@ public static partial class Hce600BlockStitchEngine
             string georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
             string[] sourceImages = blockFrames.Select(x => x.FullPath).ToArray();
 
-            // Explicit force-rebuild is opt-in and applies only to selected pooled keys.
-            // Move the complete previous workspace to a versioned archive on the same volume,
-            // then hash every archived file before allowing a fresh COLMAP/OpenMVS workspace.
+            // Read-only ZIP snapshot: never move POOLED_BLOCKS/<blockId>, which may be open in Explorer.
             if (forceRebuildSelected && selectedKeys is not null && selectedKeys.Contains(blockPlan.Key) &&
                 Directory.Exists(workspace))
             {
                 string backupRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCK_BACKUPS", blockId);
-                Directory.CreateDirectory(backupRoot);
-                if ((File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0 ||
-                    (File.GetAttributes(backupRoot) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Pooled force-rebuild refuses a reparse-point workspace or backup directory.");
-                string backupName = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
-                    + "_" + Guid.NewGuid().ToString("N")[..8];
-                string archivedWorkspace = Path.Combine(backupRoot, backupName);
-                Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                    () => Directory.Move(workspace, archivedWorkspace), workspace);
-                try
-                {
-                    // Preserve the published per-block PLY copies as well as the workspace
-                    // dense/georeference artifacts; those result copies may be replaced later.
-                    string resultPattern = $"pooled_block_{blockNumber:D4}_*.ply";
-                    string previousResults = Path.Combine(archivedWorkspace, "previous_results");
-                    foreach (string resultFile in Directory.EnumerateFiles(resultsRoot, resultPattern, SearchOption.TopDirectoryOnly))
-                    {
-                        if ((File.GetAttributes(resultFile) & FileAttributes.ReparsePoint) != 0)
-                            throw new IOException("Pooled backup refuses a reparse-point result file: " + resultFile);
-                        Directory.CreateDirectory(previousResults);
-                        string archivedResult = Path.Combine(previousResults, Path.GetFileName(resultFile));
-                        File.Copy(resultFile, archivedResult, overwrite: false);
-                        string sidecar = resultFile + ".json";
-                        if (File.Exists(sidecar))
-                            File.Copy(sidecar, archivedResult + ".json", overwrite: false);
-                    }
-
-                    var archivedFiles = new List<string>();
-                    var pendingDirectories = new Stack<string>();
-                    pendingDirectories.Push(archivedWorkspace);
-                    while (pendingDirectories.Count > 0)
-                    {
-                        string currentDirectory = pendingDirectories.Pop();
-                        if ((File.GetAttributes(currentDirectory) & FileAttributes.ReparsePoint) != 0)
-                            throw new IOException("Pooled backup refuses a reparse-point directory: " + currentDirectory);
-                        archivedFiles.AddRange(Directory.EnumerateFiles(currentDirectory, "*", SearchOption.TopDirectoryOnly));
-                        foreach (string childDirectory in Directory.EnumerateDirectories(currentDirectory, "*", SearchOption.TopDirectoryOnly))
-                        {
-                            if ((File.GetAttributes(childDirectory) & FileAttributes.ReparsePoint) != 0)
-                                throw new IOException("Pooled backup refuses a reparse-point directory: " + childDirectory);
-                            pendingDirectories.Push(childDirectory);
-                        }
-                    }
-                    archivedFiles = archivedFiles.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
-                    var manifestLines = new List<string>
-                    {
-                        "HCE600_POOLED_BLOCK_BACKUP_V1",
-                        "BlockKey=" + blockPlan.Key,
-                        "ArchivedUtc=" + DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)
-                    };
-                    foreach (string file in archivedFiles)
-                    {
-                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
-                            throw new IOException("Pooled backup refuses a reparse-point file: " + file);
-                        using var stream = File.OpenRead(file);
-                        string hash = Convert.ToHexString(SHA256.HashData(stream));
-                        manifestLines.Add(Path.GetRelativePath(archivedWorkspace, file).Replace('\\', '/') +
-                            "|" + new FileInfo(file).Length.ToString(CultureInfo.InvariantCulture) + "|" + hash);
-                    }
-                    string archiveManifest = Path.Combine(archivedWorkspace, "HCE600_POOLED_BLOCK_BACKUP.sha256.txt");
-                    File.WriteAllLines(archiveManifest, manifestLines, new UTF8Encoding(false));
-                    foreach (string line in manifestLines.Skip(3))
-                    {
-                        string[] fields = line.Split('|');
-                        string archivedFile = Path.GetFullPath(Path.Combine(archivedWorkspace,
-                            fields[0].Replace('/', Path.DirectorySeparatorChar)));
-                        if (!archivedFile.StartsWith(Path.GetFullPath(archivedWorkspace).TrimEnd(Path.DirectorySeparatorChar)
-                            + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("Pooled backup manifest path escaped its archive.");
-                        using var verify = File.OpenRead(archivedFile);
-                        if (verify.Length != long.Parse(fields[1], CultureInfo.InvariantCulture) ||
-                            !string.Equals(Convert.ToHexString(SHA256.HashData(verify)), fields[2], StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("Pooled backup SHA-256 verification failed: " + fields[0]);
-                    }
-                    progress?.Report("Прежние pooled-артефакты сохранены и проверены SHA-256: " + archivedWorkspace);
-                }
-                catch
-                {
-                    // Fail closed: restore the original workspace if archive verification failed.
-                    string failedManifest = Path.Combine(archivedWorkspace, "HCE600_POOLED_BLOCK_BACKUP.sha256.txt");
-                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(() =>
-                    {
-                        if (File.Exists(failedManifest)) File.Delete(failedManifest);
-                        if (!Directory.Exists(workspace) && Directory.Exists(archivedWorkspace))
-                            Directory.Move(archivedWorkspace, workspace);
-                    }, archivedWorkspace, workspace);
-                    throw;
-                }
+                var resultFiles = Directory.EnumerateFiles(resultsRoot, $"pooled_block_{blockNumber:D4}_*.ply", SearchOption.TopDirectoryOnly)
+                    .SelectMany(file => File.Exists(file + ".json") ? new[] { file, file + ".json" } : new[] { file }).ToArray();
+                string archive = Hce600PooledBlockArchive.CreateAndVerify(workspace, backupRoot, blockPlan.Key, resultFiles);
+                progress?.Report("Прежний pooled workspace сохранён в ZIP и проверен SHA-256 без перемещения исходной папки: " + archive);
+                workspace = CreatePooledBlockRunWorkspacePath(workspace);
+                imageDir = Path.Combine(workspace, "images");
+                database = Path.Combine(workspace, "database.db");
+                sparse = Path.Combine(workspace, "sparse");
+                txt = Path.Combine(workspace, "sparse_txt");
+                denseWorkspace = Path.Combine(workspace, "colmap_dense");
+                openMvsOutput = Path.Combine(workspace, "openmvs");
+                georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
             }
 
             string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
@@ -566,16 +489,17 @@ public static partial class Hce600BlockStitchEngine
                 if (Directory.Exists(workspace) && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
                 {
                     string backupRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCK_BACKUPS", blockId);
-                    Directory.CreateDirectory(backupRoot);
-                    if ((File.GetAttributes(workspace) & FileAttributes.ReparsePoint) != 0 ||
-                        (File.GetAttributes(backupRoot) & FileAttributes.ReparsePoint) != 0)
-                        throw new IOException("Saved pooled resume refuses a reparse-point workspace or backup directory.");
-                    string archived = Path.Combine(backupRoot,
-                        DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) +
-                        "_INCOMPLETE_COLMAP_" + Guid.NewGuid().ToString("N")[..8]);
-                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                        () => Directory.Move(workspace, archived), workspace);
-                    report.Add($"  Incomplete COLMAP workspace archived before filtered restart: {archived}");
+                    string archive = Hce600PooledBlockArchive.CreateAndVerify(
+                        workspace, backupRoot, blockPlan.Key, Array.Empty<string>());
+                    report.Add("  Incomplete COLMAP workspace ZIP-архивирован и проверен SHA-256 без перемещения: " + archive);
+                    workspace = CreatePooledBlockRunWorkspacePath(workspace);
+                    imageDir = Path.Combine(workspace, "images");
+                    database = Path.Combine(workspace, "database.db");
+                    sparse = Path.Combine(workspace, "sparse");
+                    txt = Path.Combine(workspace, "sparse_txt");
+                    denseWorkspace = Path.Combine(workspace, "colmap_dense");
+                    openMvsOutput = Path.Combine(workspace, "openmvs");
+                    georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
                 }
 
                 if (!Directory.Exists(workspace))
@@ -753,7 +677,8 @@ public static partial class Hce600BlockStitchEngine
                 Directory.CreateDirectory(sparse);
                 Directory.CreateDirectory(txt);
                 blockNamespace.Materialize(imageDir);
-                blockNamespace.WriteLocalNeSidecar(imageDir, blockControls);
+                string posePriorSidecarPath = Path.Combine(workspace, "posFile_NE.txt");
+                blockNamespace.WriteLocalNeSidecar(imageDir, blockControls, posePriorSidecarPath);
                 if (useOpenClPreprocessing)
                 {
                     var prep = Hce600OpenClPreprocessor.PreprocessDirectory(imageDir, token,
@@ -783,7 +708,8 @@ public static partial class Hce600BlockStitchEngine
                 var stagedPoseImages = blockNamespace.GetStagedImagePaths(imageDir);
                 var posePriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
                     database, imageDir, stagedPoseImages,
-                    Path.Combine(workspace, "HCE600_POSE_PRIORS_REPORT.csv"));
+                    Path.Combine(workspace, "HCE600_POSE_PRIORS_REPORT.csv"),
+                    sidecarFilePath: posePriorSidecarPath);
                 report.Add($"  {posePriors.Summary} Report: {posePriors.ReportPath}");
                 progress?.Report($"POOLED {blockNumber}: {posePriors.Summary}");
                 if (!posePriors.Usable)
@@ -827,7 +753,8 @@ public static partial class Hce600BlockStitchEngine
                 }
 
                 StartStage(4);
-                var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads);
+                var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads,
+                    captureProfile: captureProfile);
                 try
                 {
                     progress?.Report($"POOLED {blockNumber}: запускаю COLMAP pose_prior_mapper с локальными E/N/H priors.");
@@ -846,7 +773,8 @@ public static partial class Hce600BlockStitchEngine
                         if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
                     }, sparse);
                     Directory.CreateDirectory(sparse);
-                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads, usePosePriors: false);
+                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads,
+                        usePosePriors: false, captureProfile: captureProfile);
                     await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);
                 }
                 string? model = Directory.Exists(sparse)

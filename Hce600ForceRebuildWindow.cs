@@ -20,6 +20,8 @@ namespace ExpertNormCAD;
 public sealed class Hce600ForceRebuildWindow : Window
 {
     private readonly TextBox _root = new() { MinWidth = 520, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
+    private readonly ComboBox _captureProfile = new() { MinWidth = 260, Height = 28, Margin = new Thickness(0, 4, 0, 4) };
+    private readonly TextBlock _captureProfileHint = new() { Foreground = Brushes.LightSteelBlue, Margin = new Thickness(8, 4, 0, 4), VerticalAlignment = VerticalAlignment.Center };
     private readonly ListBox _blocks = new() { MinHeight = 180, MaxHeight = 320, SelectionMode = SelectionMode.Extended,
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
     private readonly Hce600StageProgressPanel _stages = new();
@@ -67,10 +69,27 @@ public sealed class Hce600ForceRebuildWindow : Window
         browse.Click += (_, _) =>
         {
             var dialog = new OpenFolderDialog { Title = "Выберите папку с результатами фотограмметрии", Multiselect = false };
-            if (dialog.ShowDialog(this) == true) { _root.Text = dialog.FolderName; ResetInspection(); }
+            if (dialog.ShowDialog(this) == true) { _root.Text = dialog.FolderName; ResetInspection(); UpdateCaptureProfileUi(dialog.FolderName); }
         };
         DockPanel.SetDock(browse, Dock.Right); row.Children.Add(browse); row.Children.Add(_root);
         root.Children.Add(row);
+        _captureProfile.ItemsSource = new[] { "Автоопределение", "Наземная съёмка HCE600", "БПЛА (DJI / Geoscan)" };
+        string savedProfile = AppSettingsManager.Current.Hce600CaptureProfile ?? "Auto";
+        _captureProfile.SelectedIndex = savedProfile.Equals("UavDrone", StringComparison.OrdinalIgnoreCase) ? 2 :
+            savedProfile.Equals("GroundHce600", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        _captureProfile.SelectionChanged += (_, _) =>
+        {
+            AppSettingsManager.Current.Hce600CaptureProfile = _captureProfile.SelectedIndex == 2 ? "UavDrone" :
+                _captureProfile.SelectedIndex == 1 ? "GroundHce600" : "Auto";
+            AppSettingsManager.Save();
+        };
+        var profileRow = new DockPanel { LastChildFill = true };
+        profileRow.Children.Add(new TextBlock { Text = "Режим съёмки:", FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 10, 4) });
+        DockPanel.SetDock(_captureProfile, Dock.Left);
+        profileRow.Children.Add(_captureProfile);
+        profileRow.Children.Add(_captureProfileHint);
+        root.Children.Add(profileRow);
         root.Children.Add(new TextBlock { Text = "Проблемные блоки (можно выбрать несколько; пересчёт выполняется по очереди):",
             FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4) });
         root.Children.Add(_blocks);
@@ -118,6 +137,30 @@ public sealed class Hce600ForceRebuildWindow : Window
             _allowClose = true;
             Close();
         }
+    }
+
+    private void UpdateCaptureProfileUi(string sourceRoot)
+    {
+        if (Hce600CaptureProfileResolver.IsGroundHce600Source(sourceRoot))
+        {
+            _captureProfile.SelectedIndex = 1;
+            _captureProfile.IsEnabled = false;
+            _captureProfileHint.Text = "Обнаружены ImageTask / posFile_NE.txt — принудительно выбран GroundHce600.";
+            AppSettingsManager.Current.Hce600CaptureProfile = "GroundHce600";
+            AppSettingsManager.Save();
+        }
+        else
+        {
+            _captureProfile.IsEnabled = true;
+            _captureProfileHint.Text = "Профиль применяется к новому запуску; HCE600-маркеры имеют приоритет.";
+        }
+    }
+
+    private Hce600CaptureProfile GetCaptureProfile()
+    {
+        string source = !string.IsNullOrWhiteSpace(_pooledSourceRoot) ? _pooledSourceRoot : _root.Text.Trim();
+        var requested = _captureProfile.SelectedIndex == 2 ? Hce600CaptureProfile.UavDrone : Hce600CaptureProfile.GroundHce600;
+        return Hce600CaptureProfileResolver.Resolve(source, requested);
     }
 
     private void ResetInspection()
@@ -207,6 +250,7 @@ public sealed class Hce600ForceRebuildWindow : Window
                     .ToArray();
                 _outputRoot = pooled.OutputRoot;
                 _pooledSourceRoot = pooled.SourceRoot;
+                UpdateCaptureProfileUi(pooled.SourceRoot);
                 _pooledMode = true;
                 Dispatcher.Invoke(() =>
                 {
@@ -230,6 +274,7 @@ public sealed class Hce600ForceRebuildWindow : Window
                 return;
             }
 
+            UpdateCaptureProfileUi(selectedRoot);
             string outputRoot = await Task.Run(() => Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(selectedRoot));
             string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
             var inspection = await Task.Run(() => Hce600ResumeArtifactRecovery.Inspect(graphRoot, SetStatusOnUi));
@@ -312,7 +357,8 @@ public sealed class Hce600ForceRebuildWindow : Window
                     resumeOnly: true, denseResolutionLevel: 1,
                     selectedBlockKeys: pooledKeys, forceRebuildSelected: true,
                     stageChanged: stage => Dispatcher.Invoke(() => _stages.SetActiveStage(stage)),
-                    stageSkipped: stage => Dispatcher.Invoke(() => _stages.SkipStage(stage))).ConfigureAwait(false)).ConfigureAwait(true);
+                    stageSkipped: stage => Dispatcher.Invoke(() => _stages.SkipStage(stage)),
+                    captureProfile: GetCaptureProfile()).ConfigureAwait(false)).ConfigureAwait(true);
                 Dispatcher.Invoke(() =>
                 {
                     _status.Text = report;

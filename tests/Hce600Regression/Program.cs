@@ -28,6 +28,7 @@ try
     TestGeoreference(root);
     TestLocalCoordinatesIndex(root);
     TestColmapPosePriors(root);
+    TestCaptureProfileResolver(root);
     TestHce600CameraCalibration(root);
     TestHce600DenseCloudMerge(root);
     TestHce600DtmCandidate(root);
@@ -2271,12 +2272,22 @@ static void TestHce600SelectedBlockRunnerArguments()
         PooledArg("--Mapper.abs_pose_min_num_inliers") == "12" &&
         PooledArg("--Mapper.abs_pose_min_inlier_ratio") == "0.15" &&
         PooledArg("--Mapper.multiple_models") == "0" &&
-        PooledArg("--Mapper.init_min_tri_angle") == "5.0" &&
+        PooledArg("--Mapper.init_min_tri_angle") == "1.5" &&
+        PooledArg("--Mapper.tri_min_angle") == "1.5" &&
+        PooledArg("--Mapper.abs_pose_max_error") == "16.0" &&
+        !pooledMapper.Contains("--Mapper.filter_max_reproj_error") &&
         PooledArg("--overwrite_priors_covariance") == "1" &&
-        PooledArg("--prior_position_std_x") == "1.0" &&
-        PooledArg("--prior_position_std_y") == "1.0" &&
-        PooledArg("--prior_position_std_z") == "1.0",
-        "Pooled mapper must use COLMAP pose_prior_mapper, the ground-scene thresholds, one model, and explicit finite prior covariance.");
+        PooledArg("--prior_position_std_x") == "0.15" &&
+        PooledArg("--prior_position_std_y") == "0.15" &&
+        PooledArg("--prior_position_std_z") == "0.25",
+        "Pooled GroundHce600 mapper must use low-parallax triangulation, relaxed PnP, no UAV reprojection clamp, one model, and RTK-scale prior covariance.");
+    var uavPooledMapper = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
+        "database.db", "images", "sparse", 4, captureProfile: Hce600CaptureProfile.UavDrone);
+    string UavPooledArg(string name) => uavPooledMapper[Array.IndexOf(uavPooledMapper.ToArray(), name) + 1];
+    Require(UavPooledArg("--Mapper.init_min_tri_angle") == "5.0" &&
+        UavPooledArg("--Mapper.abs_pose_max_error") == "12.0" &&
+        UavPooledArg("--Mapper.filter_max_reproj_error") == "4.0",
+        "UavDrone preset retains aerial-scene constraints and remains separate from GroundHce600.");
     Require(Hce600BlockStitchEngine.MinimumPooledRegisteredImages(40) == 10 &&
         Hce600BlockStitchEngine.MinimumPooledRegisteredImages(161) == 33 &&
         Hce600BlockStitchEngine.MinimumPooledRegisteredImages(500) == 100 &&
@@ -2295,14 +2306,27 @@ static void TestHce600SelectedBlockRunnerArguments()
         "Selected-block recovery must use COLMAP pose_prior_mapper as the primary mapping command.");
     string Arg(string[] args, string name) => args[Array.IndexOf(args, name) + 1];
     Require(Arg(mapper.ToArray(), "--Mapper.init_min_num_inliers") == "30" &&
-        Arg(mapper.ToArray(), "--Mapper.init_min_tri_angle") == "5.0" &&
+        Arg(mapper.ToArray(), "--Mapper.init_min_tri_angle") == "1.5" &&
+        Arg(mapper.ToArray(), "--Mapper.tri_min_angle") == "1.5" &&
+        Arg(mapper.ToArray(), "--Mapper.abs_pose_max_error") == "16.0" &&
+        !mapper.Contains("--Mapper.filter_max_reproj_error") &&
         Arg(mapper.ToArray(), "--Mapper.abs_pose_min_num_inliers") == "12" &&
         Arg(mapper.ToArray(), "--Mapper.abs_pose_min_inlier_ratio") == "0.15" &&
         Arg(mapper.ToArray(), "--Mapper.multiple_models") == "0" &&
         Arg(mapper.ToArray(), "--overwrite_priors_covariance") == "1" &&
         Arg(mapper.ToArray(), "--Mapper.ba_refine_focal_length") == "0" &&
-        Arg(mapper.ToArray(), "--Mapper.ba_refine_extra_params") == "0",
-        "Selected-block ground profile must use pose priors, relaxed ground thresholds, one model, and hold verified camera calibration fixed.");
+        Arg(mapper.ToArray(), "--Mapper.ba_refine_extra_params") == "0" &&
+        Arg(mapper.ToArray(), "--prior_position_std_x") == "0.15" &&
+        Arg(mapper.ToArray(), "--prior_position_std_y") == "0.15" &&
+        Arg(mapper.ToArray(), "--prior_position_std_z") == "0.25",
+        "Selected-block GroundHce600 profile must use relaxed ground thresholds, RTK prior covariance, one model, and hold verified camera calibration fixed.");
+    var selectedUavMapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
+        "database.db", "images", "sparse", 4, calibratedCamera: true,
+        captureProfile: Hce600CaptureProfile.UavDrone);
+    Require(Arg(selectedUavMapper.ToArray(), "--Mapper.init_min_tri_angle") == "5.0" &&
+        Arg(selectedUavMapper.ToArray(), "--Mapper.abs_pose_max_error") == "12.0" &&
+        Arg(selectedUavMapper.ToArray(), "--Mapper.filter_max_reproj_error") == "4.0",
+        "Selected-block UavDrone profile must be isolated from the GroundHce600 thresholds.");
     var fallbackMapper = Hce600SelectedBlockRunner.BuildSelectedBlockMappingArguments(
         "database.db", "images", "sparse", 4, calibratedCamera: true, usePosePriors: false);
     Require(fallbackMapper[0] == "mapper" &&
@@ -2613,6 +2637,17 @@ static void TestLocalCoordinatesIndex(string root)
             csv.Contains("LOCAL_ENH_PRESENT") && !csv.Contains("PREFIX_MISMATCH") &&
             !result.Warnings.Any(x => x.Contains("E=14", StringComparison.OrdinalIgnoreCase)),
         "Local E/N/H source values must be copied verbatim without coordinate conversion or arbitrary prefix warnings.");
+}
+
+static void TestCaptureProfileResolver(string root)
+{
+    string source = Path.Combine(root, "CaptureProfile");
+    string task = Path.Combine(source, "ImageTask_01");
+    Directory.CreateDirectory(task);
+    File.WriteAllText(Path.Combine(task, "posFile_NE.txt"), "ImgName,Northing,Easting,Elevation\\n");
+    Require(Hce600CaptureProfileResolver.IsGroundHce600Source(source) &&
+        Hce600CaptureProfileResolver.Resolve(source, Hce600CaptureProfile.UavDrone) == Hce600CaptureProfile.GroundHce600,
+        "A posFile_NE.txt marker must force GroundHce600 even when the persisted profile is UAV.");
 }
 
 static void TestColmapPosePriors(string root)

@@ -29,11 +29,13 @@ public static class Hce600ColmapPosePriors
         string databasePath,
         string taskDirectory,
         IReadOnlyList<string> sourceImages,
-        string reportPath)
+        string reportPath,
+        string? sidecarFilePath = null)
     {
         if (!File.Exists(databasePath)) throw new FileNotFoundException("COLMAP database not found.", databasePath);
         if (!Directory.Exists(taskDirectory)) throw new DirectoryNotFoundException("HCE600 task directory not found.");
-        string sidecar = Path.Combine(taskDirectory, "posFile_NE.txt");
+        string sidecar = string.IsNullOrWhiteSpace(sidecarFilePath)
+            ? Path.Combine(taskDirectory, "posFile_NE.txt") : Path.GetFullPath(sidecarFilePath);
         if (!File.Exists(sidecar)) throw new FileNotFoundException("posFile_NE.txt not found; no local pose priors can be supplied.", sidecar);
 
         var parsed = FieldPosNeFileParser.Parse(File.ReadAllText(sidecar));

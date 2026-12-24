@@ -2072,6 +2072,27 @@ namespace ExpertNormCAD.Core
         /// (the supported alias for mapper with prior positions enabled) and local E/N/H
         /// priors already written into this block's disposable database.
         /// </summary>
+        public static string ResolvePooledBlockWorkspacePath(string outputRoot, string blockId)
+        {
+            string parent = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS");
+            string basePath = Path.Combine(parent, blockId);
+            if (!Directory.Exists(parent)) return basePath;
+            string prefix = blockId + "_RUN_";
+            return Directory.EnumerateDirectories(parent, prefix + "*", SearchOption.TopDirectoryOnly)
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).LastOrDefault() ?? basePath;
+        }
+
+        public static string CreatePooledBlockRunWorkspacePath(string currentWorkspace)
+        {
+            string parent = Path.GetDirectoryName(Path.GetFullPath(currentWorkspace))!;
+            string name = Path.GetFileName(currentWorkspace);
+            int marker = name.IndexOf("_RUN_", StringComparison.OrdinalIgnoreCase);
+            string blockId = marker >= 0 ? name[..marker] : name;
+            return Path.Combine(parent, blockId + "_RUN_" +
+                DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "_" +
+                Guid.NewGuid().ToString("N")[..8]);
+        }
+
         public static int MinimumPooledRegisteredImages(int inputImages)
         {
             if (inputImages < 1) throw new ArgumentOutOfRangeException(nameof(inputImages));
@@ -2082,7 +2103,8 @@ namespace ExpertNormCAD.Core
             inputImages > 0 && registeredImages >= MinimumPooledRegisteredImages(inputImages);
 
         public static IReadOnlyList<string> BuildPooledPosePriorMappingArguments(
-            string databasePath, string imagePath, string outputPath, int threads, bool usePosePriors = true)
+            string databasePath, string imagePath, string outputPath, int threads, bool usePosePriors = true,
+            Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600)
         {
             if (string.IsNullOrWhiteSpace(databasePath) || string.IsNullOrWhiteSpace(imagePath) ||
                 string.IsNullOrWhiteSpace(outputPath))
@@ -2098,15 +2120,22 @@ namespace ExpertNormCAD.Core
                 "--Mapper.init_min_num_inliers", "30",
                 "--Mapper.abs_pose_min_num_inliers", "12",
                 "--Mapper.abs_pose_min_inlier_ratio", "0.15",
-                "--Mapper.abs_pose_max_error", "12.0",
-                "--Mapper.init_min_tri_angle", "5.0",
-                "--Mapper.filter_max_reproj_error", "4.0",
                 "--Mapper.multiple_models", "0"
             };
+            if (captureProfile == Hce600CaptureProfile.GroundHce600)
+                args.AddRange(new[] { "--Mapper.init_min_tri_angle", "1.5",
+                    "--Mapper.tri_min_angle", "1.5", "--Mapper.abs_pose_max_error", "16.0" });
+            else
+                args.AddRange(new[] { "--Mapper.abs_pose_max_error", "12.0",
+                    "--Mapper.init_min_tri_angle", "5.0", "--Mapper.filter_max_reproj_error", "4.0" });
             if (usePosePriors)
-                args.AddRange(new[] { "--overwrite_priors_covariance", "1",
-                    "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
-                    "--prior_position_std_z", "1.0" });
+                args.AddRange(captureProfile == Hce600CaptureProfile.GroundHce600
+                    ? new[] { "--overwrite_priors_covariance", "1",
+                        "--prior_position_std_x", "0.15", "--prior_position_std_y", "0.15",
+                        "--prior_position_std_z", "0.25" }
+                    : new[] { "--overwrite_priors_covariance", "1",
+                        "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
+                        "--prior_position_std_z", "1.0" });
             return args;
         }
 
