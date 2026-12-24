@@ -187,7 +187,7 @@ public static class Hce600SmartFrameFilter
         }
 
         if (!settings.Enabled)
-            result.Notes.Add("Умная фильтрация отключена настройкой; все исходные кадры оставлены в pooled intake.");
+            result.Notes.Add("Строгая фильтрация отключена; сохранены все декодируемые кадры с конечными ненулевыми E/N/H.");
         if (settings.Enabled && minimumAcceptedCount > 0 &&
             imagePaths.Count >= minimumAcceptedCount &&
             result.SelectedImages.Count < minimumAcceptedCount)
