@@ -1385,3 +1385,25 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Не утверждается, что диагностический блок 161 кадров уже успешно реконструирован: реальный повторный запуск после установки ZIP не выполнялся.
 - 3D-действия проверяются CI на компиляцию/регрессию; реальный файл `русский3_2026-12-19-18-43-24.dxf` вместе с `scene_dense_georef.ply` не был приложен к этой сессии, поэтому экранная проверка на конкретном проектном файле остаётся полевой проверкой.
 - `main` v1.10.56, ночные результаты «Багратиона», `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json`, исходные фотографии, `posFile_NE.txt` и пользовательские результаты не изменялись.
+
+
+## 24.12.2026 — единый pose_prior_mapper для pooled и selected-block recovery
+
+**Ветка:** `feature/3d-cloud-pooled-recovery-20261223`. Основание: пользовательское сравнение sparse-результатов «русский3» и pooled block_0004 (2/161), а также свежая диагностическая загрузка `uploads/20261224_124136_2c004c4b`.
+
+### Выявленное расхождение
+- В pooled engine основной запуск уже был `pose_prior_mapper`, однако selected-block recovery (`Hce600SelectedBlockRunner`) после записи pose priors всё ещё строил модель обычной командой `mapper`. Это исправлено.
+- Manifest свежей диагностической загрузки перечисляет один исходный файл `pooled-queue-state.v2.json`; отдельный текстовый лог запуска COLMAP с командной строкой/результатом mapper в manifest не указан. Поэтому сравнение по sparse-логам «русский3» и block_0004 остаётся основанным на предоставленных владельцем сведениях, а не на независимо извлечённом raw log из этой загрузки.
+
+### Исправления
+- Pooled path: `pose_prior_mapper` остаётся основной командой после применения локальных E/N/H priors. Если именно этот процесс завершился ошибкой (кроме отмены пользователем), блок один раз повторяется через обычный `mapper`; перед fallback частичная папка sparse удаляется и создаётся заново. В отчёт добавляется причина fallback. Успешный prior mapper не вызывает обычный mapper.
+- Selected-block recovery: после попытки записи priors основной командой теперь также является `pose_prior_mapper`; при её ошибке используется обычный `mapper` в отдельной `sparse_mapper_fallback`, чтобы не смешивать артефакты. Отмена операции не запускает fallback.
+- Для обоих профилей заданы наземные пороги: `init_min_num_inliers=30`, `abs_pose_min_num_inliers=12`, `abs_pose_min_inlier_ratio=0.15`, `multiple_models=0`, угол триангуляции 5°, max pose error 12 px и reprojection filter 4 px. Для prior mapper заданы конечные stddev X/Y/Z=1.0 м и overwrite covariance; prior-only параметры не передаются обычному fallback mapper.
+- Pooled SIFT extraction использует точный COLMAP флаг `--SiftExtraction.max_image_size 2400` вместо `--FeatureExtraction.max_image_size`. Selected-block recovery не пересчитывает SIFT: он использует descriptors/keypoints из изолированной копии базы.
+- Regression tests проверяют, что оба основных профиля начинаются с `pose_prior_mapper`, fallback builder создаёт `mapper` без prior-only covariance options, а pooled sparse QA сохраняет порог не менее 10 зарегистрированных кадров и 20% входа (для 161 — 33). OpenMVS остаётся заблокированным при недостижении порога.
+
+### Проверка и границы
+- Изменены `Core/Hce600BlockStitchEngine.Pooled.cs`, `Core/Hce600BlockStitchEngine.cs`, `Core/Hce600SelectedBlockRunner.cs` и `tests/Hce600Regression/Program.cs`.
+- Следующий package commit включает это исправление и обновлённые docs. Windows CI должен пройти на точном package SHA до публикации prerelease.
+- Не заявляется, что block_0004 уже повторно собран: запуск на пользовательских исходниках после установки нового пакета ещё не выполнялся.
+- `main` v1.10.56, ночные результаты «Багратиона», `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и пользовательские данные не изменялись.

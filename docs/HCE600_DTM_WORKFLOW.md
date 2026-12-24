@@ -447,3 +447,16 @@ The 3D viewer no longer draws permanent labels over every DXF point; only the ho
 
 ### Verification boundary
 The 2/161 and 209 sparse-point figures for block `0332756F038D1768 / block_0004` are owner-provided diagnostics; no separate copy of the exact 11:26:02 log was visible in the diagnostic repository tree at implementation time. The actual block has not yet been rerun with the new package. CI must pass on the exact `[package]` SHA before prerelease publication; real-world reconstruction/coordinate QA remains separate.
+
+
+## 24.12.2026 — pose_prior_mapper in both pooled and selected-block recovery
+
+The primary sparse mapping command is now `pose_prior_mapper` in both the pooled pipeline and `Hce600SelectedBlockRunner`, after local Cartesian E/N/H priors have been written to the isolated COLMAP database. The selected-block path previously wrote priors but still invoked ordinary `mapper`; that mismatch is fixed.
+
+The ordinary `mapper` is a per-block emergency fallback only when `pose_prior_mapper` throws/fails. Cancellation is rethrown and never triggers fallback. The fallback uses a separate clean sparse output directory (or clears the pooled sparse directory) so partial prior-mapper artifacts cannot contaminate the retry. A successful pose-prior run is not followed by ordinary mapper.
+
+Ground profile options: `Mapper.init_min_num_inliers=30`, `Mapper.abs_pose_min_num_inliers=12`, `Mapper.abs_pose_min_inlier_ratio=0.15`, `Mapper.multiple_models=0`, `Mapper.init_min_tri_angle=5.0`, `Mapper.abs_pose_max_error=12.0`, and `Mapper.filter_max_reproj_error=4.0`. Pose-prior covariance override and 1.0 m X/Y/Z standard deviations are sent only to `pose_prior_mapper`, not to ordinary fallback.
+
+Pooled SIFT extraction now passes `--SiftExtraction.max_image_size 2400` (COLMAP SIFT option name). Selected-block recovery reuses keypoints/descriptors from its isolated source database and does not repeat feature extraction. Before dense reconstruction, pooled sparse QA still requires at least `max(10, ceil(0.20 × inputFrames))` registered images; OpenMVS is skipped below the threshold.
+
+Regression coverage verifies both primary command builders, the ordinary fallback builders, prior-only argument isolation, and the pooled sparse-registration threshold. The latest diagnostic upload's media manifest lists `pooled-queue-state.v2.json` as its sole original media item; a fresh raw COLMAP mapper log was not listed there. The reported русский3/block_0004 comparison is therefore treated as owner-provided evidence. A real rerun of block_0004 remains pending.

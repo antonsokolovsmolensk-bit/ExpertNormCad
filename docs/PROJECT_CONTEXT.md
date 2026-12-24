@@ -9367,3 +9367,11 @@ Windows control build 51268870415 завершился FAIL не на компи
 - 3D cloud viewer: compact unlabeled DXF markers except hover/selection, cloud-only default fit, explicit fit-all, click/context actions, pivot-centered orbit/trackball, middle/Shift+left pan, cursor zoom, Esc exits tools. HCE600 main window now scrolls vertically to keep spatial products reachable.
 - The exact block_0004 log file and the named DXF/PLY pair were not present in the accessible diagnostic/project file set during this implementation; their reported results and desired appearance came from the owner’s message. Real project verification remains pending.
 - Windows CI and feature prerelease for this new `[package]` SHA must be checked before release is called complete. No stable/main release is authorized; `main` v1.10.56, night results, legacy queues and user data remain protected.
+
+
+## 24.12.2026 — pose-prior mapping is primary in both HCE600 recovery paths
+- Both pooled reconstruction and selected-block recovery now invoke COLMAP `pose_prior_mapper` as the primary sparse mapping command after writing local E/N/H priors into the isolated database.
+- Ordinary `mapper` is only a fallback after a pose-prior mapper error; cancellation does not trigger fallback. Fallback uses a clean, separate sparse output.
+- Ground-scene thresholds: init inliers 30, absolute-pose inliers 12, absolute-pose ratio 0.15, one model, 5° initialization angle, 12 px max pose error, 4 px reprojection filter. Prior covariance override/stddev flags are exclusive to the prior mapper.
+- Pooled SIFT extraction uses `--SiftExtraction.max_image_size 2400`; pooled sparse QA blocks OpenMVS below max(10, 20% of input frames).
+- Latest diagnostics upload manifest `uploads/20261224_124136_2c004c4b` lists the pooled queue-state JSON as its sole original media item; no new raw mapper log is listed. Do not claim that block_0004 has been re-run successfully until verified with the next package.
