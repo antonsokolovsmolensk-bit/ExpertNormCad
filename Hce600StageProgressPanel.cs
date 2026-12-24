@@ -134,7 +134,7 @@ public sealed class Hce600StageProgressPanel : Border
         if (s.Contains("smart frame filter") || s.Contains("предварительный отбор") || s.Contains("отбор кадров")) return 0;
         if (s.Contains("feature_extractor") || s.Contains("feature extraction") || s.Contains("извлечение признаков")) return 1;
         if (s.Contains("matches_importer") || s.Contains("sequential_matcher") || s.Contains("spatial + sequence matching") || s.Contains("сопоставление соседних")) return 2;
-        if (s.Contains("mapper") || s.Contains("pose prior") || s.Contains("pose_priors") || s.Contains("построение sparse")) return 3;
+        if (s.Contains("mapper") || s.Contains("построение sparse")) return 3;
         if (s.Contains("openmvs") || s.Contains("densif") || s.Contains("image_undistorter") || s.Contains("dense reconstruction")) return 4;
         if (s.Contains("working") || s.Contains("overview") || s.Contains("zone splitter") || s.Contains("georeference") || s.Contains("геопривяз") || s.Contains("точности камер")) return 5;
         return -1;

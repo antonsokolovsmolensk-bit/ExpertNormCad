@@ -1543,6 +1543,9 @@ namespace ExpertNormCAD
         private void UpdateHce600Progress(string message)
         {
             _hce600Stages?.Report(message);
+            if (message.StartsWith("Очередь завершена:", StringComparison.OrdinalIgnoreCase) ||
+                message.StartsWith("Pooled processing finished:", StringComparison.OrdinalIgnoreCase))
+                _hce600Stages?.Complete();
             if (message.StartsWith("План готов:", StringComparison.Ordinal))
             {
                 string? blockPart = message.Split(',').FirstOrDefault(s => s.Contains("блоков", StringComparison.Ordinal));
