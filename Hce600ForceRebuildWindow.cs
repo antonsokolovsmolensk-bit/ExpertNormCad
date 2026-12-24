@@ -21,6 +21,9 @@ public sealed class Hce600ForceRebuildWindow : Window
 {
     private readonly TextBox _root = new() { MinWidth = 520, Height = 28, Margin = new Thickness(0, 4, 0, 8) };
     private readonly ComboBox _captureProfile = new() { MinWidth = 260, Height = 28, Margin = new Thickness(0, 4, 0, 4) };
+    private readonly CheckBox _smartFrameFiltering = new() { Content = "Строгая фильтрация кадров (дубли <0,45 м, наклон >25°, GNSS, blur/экспозиция)",
+        Foreground = Brushes.Khaki, Margin = new Thickness(0, 6, 0, 6),
+        ToolTip = "По умолчанию выключено: сохраняются все пригодные кадры ImageTask. Включайте только для ручного строгого отсева." };
     private readonly TextBlock _captureProfileHint = new() { Foreground = Brushes.LightSteelBlue, Margin = new Thickness(8, 4, 0, 4), VerticalAlignment = VerticalAlignment.Center };
     private readonly ListBox _blocks = new() { MinHeight = 180, MaxHeight = 320, SelectionMode = SelectionMode.Extended,
         Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White };
@@ -90,6 +93,10 @@ public sealed class Hce600ForceRebuildWindow : Window
         profileRow.Children.Add(_captureProfile);
         profileRow.Children.Add(_captureProfileHint);
         root.Children.Add(profileRow);
+        _smartFrameFiltering.IsChecked = AppSettingsManager.Current.Hce600SmartFrameFilteringEnabled;
+        _smartFrameFiltering.Checked += (_, _) => SaveSmartFrameFilteringSetting();
+        _smartFrameFiltering.Unchecked += (_, _) => SaveSmartFrameFilteringSetting();
+        root.Children.Add(_smartFrameFiltering);
         root.Children.Add(new TextBlock { Text = "Проблемные блоки (можно выбрать несколько; пересчёт выполняется по очереди):",
             FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4) });
         root.Children.Add(_blocks);
@@ -112,6 +119,12 @@ public sealed class Hce600ForceRebuildWindow : Window
         _blocks.SelectionChanged += (_, _) => _force.IsEnabled = _blocks.SelectedItems.Count > 0;
         _inspect.ToolTip = "Найти блоки, требующие пересчёта, не изменяя прежние результаты.";
         _force.ToolTip = "Сначала сохранить прежние облака в архив и проверить копии, затем выполнить новый пересчёт.";
+    }
+
+    private void SaveSmartFrameFilteringSetting()
+    {
+        AppSettingsManager.Current.Hce600SmartFrameFilteringEnabled = _smartFrameFiltering.IsChecked == true;
+        AppSettingsManager.Save();
     }
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
