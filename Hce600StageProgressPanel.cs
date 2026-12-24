@@ -28,6 +28,7 @@ public sealed class Hce600StageProgressPanel : Border
     private readonly DispatcherTimer _timer;
     private int _active = -1;
     private int _block = 0, _blocks = 0;
+    private string _detail = string.Empty;
 
     public Hce600StageProgressPanel()
     {
@@ -57,8 +58,14 @@ public sealed class Hce600StageProgressPanel : Border
         var match = Regex.Match(message, @"(?:Блок|POOLED)\s+(\d+)\s*/\s*(\d+)", RegexOptions.IgnoreCase);
         if (match.Success && int.TryParse(match.Groups[1].Value, out int block) &&
             int.TryParse(match.Groups[2].Value, out int blocks))
-        { _block = block; _blocks = blocks; }
+        {
+            if (_block != 0 && (block != _block || blocks != _blocks)) ResetBlock(block, blocks);
+            else { _block = block; _blocks = blocks; }
+        }
+        else if (_block == 0 && message.Contains("Пересчитывается блок", StringComparison.OrdinalIgnoreCase))
+            ResetBlock(1, 1);
         int next = DetectStage(message);
+        if (_active >= 0 && next == _active) _detail = message.Length > 150 ? message[..150] + "…" : message;
         if (next >= 0 && next != _active)
         {
             if (_active >= 0 && _stage != null)
@@ -73,10 +80,30 @@ public sealed class Hce600StageProgressPanel : Border
         if (_active >= 0) RefreshActive();
     }
 
+    public void Complete()
+    {
+        if (_active >= 0 && _stage != null)
+            _rows[_active].Text = Titles[_active] + "  ✅ Завершён за " + Format(_stage.Elapsed);
+        _stage = null;
+        _timer.Stop();
+        if (_overall.IsRunning) _overall.Stop();
+        _header.Text = (_blocks > 0 ? $"Блок {_block} из {_blocks}" : "Блок завершён") + " · общее время " + Format(_overall.Elapsed);
+    }
+
+    private void ResetBlock(int block, int blocks)
+    {
+        Complete();
+        _block = block; _blocks = blocks; _active = -1; _detail = string.Empty;
+        _overall.Reset(); _stage = null;
+        for (int i = 0; i < 6; i++) _rows[i].Text = Titles[i] + "  ○ Ожидает";
+        _header.Text = $"Блок {_block} из {_blocks} · подготовка";
+    }
+
     private void RefreshActive()
     {
         if (_active < 0 || _stage == null) return;
-        _rows[_active].Text = Titles[_active] + "  ⏳ Выполняется… " + Format(_stage.Elapsed);
+        _rows[_active].Text = Titles[_active] + "  ⏳ Выполняется… " + Format(_stage.Elapsed) +
+            (string.IsNullOrWhiteSpace(_detail) ? string.Empty : " · " + _detail);
         string block = _blocks > 0 ? $"Блок {_block} из {_blocks}" : "Текущий блок";
         _header.Text = $"{block} · общее время {_overall.Elapsed:hh\\:mm\\:ss}";
     }

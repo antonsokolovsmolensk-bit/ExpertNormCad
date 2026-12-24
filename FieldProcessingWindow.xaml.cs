@@ -1349,6 +1349,7 @@ namespace ExpertNormCAD
             }
             finally
             {
+                _hce600Stages?.Complete();
                 _isAnalyzing = false;
                 BtnChooseFolder.IsEnabled = true;
                 BtnOneTaskCoordinates.IsEnabled = true;

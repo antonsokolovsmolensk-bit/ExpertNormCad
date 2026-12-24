@@ -110,6 +110,7 @@ public sealed class Hce600ForceRebuildWindow : Window
 
     private void FinishReconstruction()
     {
+        _stages.Complete();
         _isReconstructionRunning = false;
         _stop.IsEnabled = false;
         if (_closeWhenIdle)
