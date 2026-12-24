@@ -9323,3 +9323,10 @@ Windows control build 51268870415 завершился FAIL не на компи
 
 - The HCE600 parent window now prevents its own closure while a child force-rebuild is active and offers a safe stop-after-current-block request.
 - MainWindow also blocks application exit while HCE600 force-rebuild or pooled Replan is active, preventing owner shutdown from tearing down a modeless child operation.
+
+
+### Контрольная сборка modeless HCE600 — 24.12.2026
+
+- Exact package SHA `709875ccba875df125a31d58270c3c7adb033ce3`, Windows CI #3050 PASS; feature prerelease #113 PASS.
+- Release `control-feature-113`: prerelease=true, draft=false, make_latest=false; ZIP `ExpertNormCAD-Standard-win-x64.zip` 140114252 bytes, SHA-256 `f28a32f93420ccda869b58e0c0c075ddbf4f74f0b8ec38fdefdc2d9fc6b9151e`, sidecar present.
+- Release URL: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-113. Manual visual UX validation remains pending on the owner's Windows workstation.

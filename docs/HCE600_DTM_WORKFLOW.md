@@ -344,3 +344,12 @@ Selected-block recovery использует ограниченный Spatial + 
 ### Дополнение — защита владельца HCE600 от закрытия во время операции
 
 Окно HCE600 также перехватывает собственное закрытие, если дочерний пересчёт проблемных блоков активен: пользователь может запросить остановку после текущего блока, но HCE600 остаётся открытым. Главное окно ExpertNormCAD аналогично не закрывается во время HCE600 force-rebuild или pooled Replan. Для Replan выход блокируется до окончания записи плана. Это дополняет защиту закрытия самого окна пересчёта.
+
+
+### Приёмка контрольной сборки немодальных окон HCE600 (24.12.2026)
+
+- Windows CI #3050 на package SHA `709875ccba875df125a31d58270c3c7adb033ce3` прошёл: WPF build, raster preservation, HCE600 filter/georeference и Traffic identity/SQLite regression — PASS.
+- Feature prerelease #113 опубликован на том же SHA с `prerelease=true`, `draft=false`, `make_latest=false`.
+- ZIP `ExpertNormCAD-Standard-win-x64.zip`: 140 114 252 bytes; SHA-256: `f28a32f93420ccda869b58e0c0c075ddbf4f74f0b8ec38fdefdc2d9fc6b9151e`; SHA-256 sidecar присутствует (102 bytes).
+- Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-113
+- Ручная проверка переключения окон и безопасного закрытия во время реального пересчёта на пользовательском ПК ещё не заявляется как выполненная.

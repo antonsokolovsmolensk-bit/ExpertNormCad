@@ -1267,3 +1267,14 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - Дополнительно закрытие самого окна HCE600 блокируется, если дочерний force-rebuild ещё обрабатывает блок: предлагается запросить остановку на границе блока, но окно HCE600 остаётся открытым до завершения.
 - Закрытие главного окна приложения блокируется не только при force-rebuild, но и во время pooled Replan; это предотвращает уничтожение владельца/дочернего окна посреди незавершённой операции.
 - Проверочный Windows workflow #3049 на промежуточном HEAD был поставлен в очередь, затем superseded последующим итоговым package SHA; зелёным он не объявлялся. Проверка обязательна на точном package SHA.
+
+
+### Итог сдачи 24.12.2026 — контрольная сборка control-feature-113
+
+- Package commit: `709875ccba875df125a31d58270c3c7adb033ce3`; tag `control-feature-113` указывает непосредственно на этот commit.
+- Unified Windows control build #3050 / run `51480241180`: success. Успешны сборка WPF, Raster guide preservation regression, HCE600 filter/georeference regression и Traffic identity/SQLite regression.
+- Feature control prerelease #113 / run `51480241132`: success. В workflow log подтверждены `draft=false`, `prerelease=true`, `make_latest=false`; release создан на точном package SHA.
+- Release asset `ExpertNormCAD-Standard-win-x64.zip`: 140 114 252 bytes; GitHub asset digest SHA-256 `f28a32f93420ccda869b58e0c0c075ddbf4f74f0b8ec38fdefdc2d9fc6b9151e`. Sidecar `ExpertNormCAD-Standard-win-x64.zip.sha256` присутствует, 102 bytes.
+- Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-113
+- Ветка feature на package SHA; `main` не изменён и остаётся `da4066c07ff22b5d11e88cce50d0736bd508da1f`.
+- СДЕЛАНО В КОДЕ и СОБРАНО. Визуальная проверка modeless UX на пользовательском Windows ПК остаётся за владельцем; автоматический CI подтверждает сборку и регрессии, но не реальное взаимодействие окон на его рабочем столе.
