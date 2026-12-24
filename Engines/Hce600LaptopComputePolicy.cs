@@ -26,4 +26,16 @@ public static class Hce600LaptopComputePolicy
         int allowed = GetAllowedLogicalProcessors(logicalProcessors, highLoad);
         return allowed >= 63 ? long.MaxValue : (1L << allowed) - 1L;
     }
+
+    /// <summary>
+    /// Windows Job Object CPU rate uses 1/100th of one percent of total machine capacity.
+    /// The hard cap is equivalent to the normal two-logical-CPU budget.
+    /// Adaptive high-load mode further narrows affinity to one CPU for the whole process tree.
+    /// </summary>
+    public static int GetJobCpuRateLimit(int logicalProcessors)
+    {
+        int logical = Math.Max(1, logicalProcessors);
+        int allowed = Math.Min(logical, MaxColmapWorkerThreads);
+        return Math.Clamp((int)((long)allowed * 10000 / logical), 1, 10000);
+    }
 }
