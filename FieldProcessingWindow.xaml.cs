@@ -1084,7 +1084,8 @@ namespace ExpertNormCAD
                         useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
                         selectedPooledBlockKeys: selected.Select(x => x.Key).ToArray(),
                         stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
-                        stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage))));
+                        stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
+                        stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))));
                     TxtResumeStatus.Text = "Pooled выбранные блоки обработаны; проверка и отчёт завершены.";
                     TxtInventory.AppendText("HCE600 POOLED SELECTED-BLOCK RUN" + Environment.NewLine +
                         pooledReport + Environment.NewLine);
@@ -1469,7 +1470,8 @@ namespace ExpertNormCAD
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(taskDirectory, output,
                     blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
                     () => true, stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
-                    stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage))), CancellationToken.None);
+                    stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
+                    stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))), CancellationToken.None);
                 string[] extensions = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" };
                 string[] images = Directory.EnumerateFiles(taskDirectory, "*", SearchOption.AllDirectories)
                     .Where(path => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
@@ -1489,6 +1491,7 @@ namespace ExpertNormCAD
             }
             catch (Exception ex)
             {
+                _hce600Stages?.FailActiveStage(ex.Message);
                 TxtScanStatus.Text = "Ошибка обработки одного блока: " + ex.Message;
                 TxtInventory.AppendText(Environment.NewLine + ex);
             }
@@ -1571,6 +1574,7 @@ namespace ExpertNormCAD
             }
             catch (Exception ex)
             {
+                _hce600Stages?.FailActiveStage(ex.Message);
                 TxtScanStatus.Text = "Обработка остановлена с ошибкой: " + ex.Message;
                 TxtInventory.Text = "Результаты/журналы могут находиться здесь: " + output +
                     Environment.NewLine + ex;

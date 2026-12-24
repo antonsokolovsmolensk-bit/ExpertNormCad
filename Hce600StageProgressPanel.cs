@@ -150,6 +150,8 @@ public sealed class Hce600StageProgressPanel : Border
         RenderRow(index);
     }
 
+    public void FailActiveStage(string message) => FailActiveStage(_active + 1, message);
+
     public void FailActiveStage(int stageIndex, string message)
     {
         if (stageIndex < 1 || stageIndex > 6) return;
