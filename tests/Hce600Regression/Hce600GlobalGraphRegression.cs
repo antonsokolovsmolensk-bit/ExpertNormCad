@@ -102,6 +102,7 @@ public static class Hce600GlobalGraphRegression
         TestVisualRetrieval(root);
         TestNullableColmapGeometryBlobs();
         TestFullOpenCvTriangulation();
+        TestRealColmap411Fixture();
         TestPrimarySurfaceOwnership(root);
         TestGraphPartitioning();
         TestGateMetrics();
@@ -352,6 +353,70 @@ public static class Hce600GlobalGraphRegression
             count, 6, kp1.ToArray(), count, 6, kp2.ToArray());
         Require(angle.HasValue && double.IsFinite(angle.Value) && angle.Value > 3.0,
             "COLMAP FULL_OPENCV model 6 must produce a finite triangulation angle above 3 degrees.");
+    }
+
+
+    private static void TestRealColmap411Fixture()
+    {
+        // Real COLMAP 4.1.1 fixture: pair_id=2147483649, image IDs 1/2,
+        // FULL_OPENCV model 6, 16 sampled rows from 411 verified inliers.
+        // Only X/Y are reconstructed because the triangulation routine intentionally
+        // ignores the remaining keypoint columns.
+        byte[] camera = Convert.FromBase64String(
+            "ZmZmZmZ0mEBmZmZmZnSYQGZmZmZmSohAAAAAAADYgkBN9PkoIy6ov3TOT3EceNA/Ff2hmSfXVL+CO1CnPLpRP5LNVfMckd6/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        byte[] essential = Convert.FromBase64String(
+            "HelCj6Tdur+gStRX1J/tPzrcoXA6utE/bQjJ9x3w7b/4T/o/CMCkv0260TfB7NS/7FhkKSUWw79luCaX2zbMP84jcH7G+Jg/");
+        (uint A, uint B)[] pairs =
+        {
+            (49,87),(15,155),(23,205),(1866,214),(77,215),(78,216),(32,219),(93,223),
+            (94,224),(247,231),(81,241),(124,242),(311,277),(364,306),(333,323),(398,334)
+        };
+        (int Index, float X, float Y)[] xy1 =
+        {
+            (49,1377.1524658203125f,55.29955291748047f),(15,544.8228149414062f,29.0340633392334f),
+            (23,28.603763580322266f,37.988372802734375f),(1866,213.7537384033203f,67.23531341552734f),
+            (77,265.6302490234375f,72.62174987792969f),(78,265.6302490234375f,72.62174987792969f),
+            (32,29.041757583618164f,48.81437301635742f),(93,279.1517028808594f,85.79764556884766f),
+            (94,279.1517028808594f,85.79764556884766f),(247,1204.38232421875f,194.43455505371094f),
+            (81,29.685985565185547f,76.72966003417969f),(124,317.35699462890625f,109.722412109375f),
+            (311,1271.1898193359375f,241.91546630859375f),(364,1353.221923828125f,265.69854736328125f),
+            (333,1103.295654296875f,250.504150390625f),(398,1335.72021484375f,279.4361877441406f)
+        };
+        (int Index, float X, float Y)[] xy2 =
+        {
+            (87,1521.383056640625f,249.5137176513672f),(155,668.3302001953125f,324.2128601074219f),
+            (205,176.63314819335938f,382.8476257324219f),(214,357.30487060546875f,392.5508728027344f),
+            (215,406.4460144042969f,392.3890686035156f),(216,406.4460144042969f,392.3890686035156f),
+            (219,177.04920959472656f,393.3476257324219f),(223,419.31207275390625f,402.4645080566406f),
+            (224,419.31207275390625f,402.4645080566406f),(231,1322.5565185546875f,406.9632568359375f),
+            (241,178.69256591796875f,420.6902160644531f),(242,457.6136169433594f,421.1509399414062f),
+            (277,1412.62744140625f,446.3101196289062f),(306,1525.951416015625f,462.24249267578125f),
+            (323,1238.4652099609375f,470.6973876953125f),(334,1509.8955078125f,475.9571838378906f)
+        };
+        byte[] matches = new byte[pairs.Length * 2 * sizeof(uint)];
+        for (int i = 0; i < pairs.Length; i++)
+        {
+            Buffer.BlockCopy(BitConverter.GetBytes(pairs[i].A), 0, matches, i * 8, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(pairs[i].B), 0, matches, i * 8 + 4, 4);
+        }
+        byte[] keypoints1 = new byte[4548 * 2 * sizeof(float)];
+        byte[] keypoints2 = new byte[3986 * 2 * sizeof(float)];
+        foreach (var point in xy1)
+        {
+            Buffer.BlockCopy(BitConverter.GetBytes(point.X), 0, keypoints1, point.Index * 8, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(point.Y), 0, keypoints1, point.Index * 8 + 4, 4);
+        }
+        foreach (var point in xy2)
+        {
+            Buffer.BlockCopy(BitConverter.GetBytes(point.X), 0, keypoints2, point.Index * 8, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(point.Y), 0, keypoints2, point.Index * 8 + 4, 4);
+        }
+
+        double? angle = Hce600GlobalGraphPreflight.ComputeMedianTriangulationAngleFromColmapBlobs(
+            6, camera, 6, camera, essential, matches, pairs.Length,
+            4548, 2, keypoints1, 3986, 2, keypoints2);
+        Require(angle.HasValue && double.IsFinite(angle.Value) && angle.Value > 0.1 && angle.Value < 2.0,
+            "Real COLMAP 4.1.1 FULL_OPENCV fixture must decode E/matches/keypoints and return a non-zero low-parallax angle.");
     }
 
     private static void TestConfig2ConnectivityWithoutAngle()
