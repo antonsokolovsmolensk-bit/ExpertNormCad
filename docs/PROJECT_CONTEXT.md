@@ -9341,7 +9341,7 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Regression tests cover both idle-stop branches, the 2-hour importer ceiling and overall emergency timeout.
 - The diagnostic repository was checked through its README and recursive main tree. Its latest visible upload remains uploads/20261224_085618_11c131df; it contains a media manifest but no 11:26:02 COLMAP log. The 11:26:02 evidence in this entry is the excerpt supplied directly by the owner; no unprovided diagnostic archive is claimed as read.
 - Protected state unchanged: no writes to main, night-run outputs, HCE600_Stitch_Current, HCE600_Stitch_Pooled, old queue-state.json, source photos, posFile_NE.txt, or project results.
-- Release remains a feature prerelease only: prerelease=true, draft=false, make_latest=false, exact asset ExpertNormCAD-Standard-win-x64.zip plus SHA-256 sidecar. Verify green Windows CI on this exact [package] commit and confirm release metadata/asset/hash before calling it delivered.
+- Feature prerelease #122 is published and verified on exact package SHA `8f653c4524049709385af385a1ce28199c51eeff`: Windows CI #3059 and prerelease workflow #122 succeeded; release `control-feature-122` has `prerelease=true`, `draft=false`, `make_latest=false`, exact ZIP asset and SHA-256 sidecar. Metadata and asset digest are recorded in the continuation entry below.
 
 
 ## Точка продолжения — pooled watchdog package #122 (24.12.2026)
