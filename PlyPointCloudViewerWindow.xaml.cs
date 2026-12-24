@@ -539,8 +539,19 @@ public partial class PlyPointCloudViewerWindow : Window
 
     private void PointLayerChanged(object sender, RoutedEventArgs e) => CloudCanvas?.InvalidateVisual();
 
-    private void FitView_Click(object sender, RoutedEventArgs e)
+    private void FitCloud_Click(object sender, RoutedEventArgs e)
     {
+        _fitAllSurveyPoints = false;
+        _pivotSet = false;
+        _zoom = 1;
+        _panX = _panY = 0;
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void FitAll_Click(object sender, RoutedEventArgs e)
+    {
+        _fitAllSurveyPoints = true;
+        _pivotSet = false;
         _zoom = 1;
         _panX = _panY = 0;
         CloudCanvas.InvalidateVisual();
@@ -947,26 +958,47 @@ public partial class PlyPointCloudViewerWindow : Window
 
     private async void CloudCanvas_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.Left) return;
         Point click = e.GetPosition(CloudCanvas);
+        if (e.ChangedButton == MouseButton.Right)
+        {
+            SelectPointAt(click);
+            if (_selectedSurveyPoint != null || _selectedCloudPoint.HasValue)
+                ShowSelectedPointContextMenu();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.ChangedButton == MouseButton.Middle ||
+            (e.ChangedButton == MouseButton.Left && (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
+        {
+            _dragging = true;
+            _panDragging = true;
+            _dragMoved = false;
+            _lastMouse = click;
+            CloudCanvas.CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+        if (e.ChangedButton != MouseButton.Left) return;
+
         if (!_pointPickMode && !_rulerMode && !_polylineMode && !_picketMode &&
             click.X >= CloudCanvas.ActualWidth - 90 && click.X <= CloudCanvas.ActualWidth - 26 &&
             click.Y >= 26 && click.Y <= 90)
         {
-            _yaw = 38; _pitch = 32; _zoom = 1; _panX = _panY = 0;
+            _yaw = 38; _pitch = 32; _zoom = 1; _panX = _panY = 0; _pivotSet = false;
             TxtViewerStatus.Text = "Общий вид восстановлен нажатием на компас.";
             SharedOrientationChanged?.Invoke(_yaw, _pitch);
             CloudCanvas.InvalidateVisual(); e.Handled = true; return;
         }
+
         if (_pointPickMode || _rulerMode || _polylineMode || _picketMode)
         {
             if (_cloud == null) { e.Handled = true; return; }
-            TxtViewerStatus.Text = "Поиск ближайшей вершины во всём облаке (точная привязка)…";
+            TxtViewerStatus.Text = "Поиск ближайшей вершины…";
             string cloudPath = _cloud.FilePath;
             double width = CloudCanvas.ActualWidth, height = CloudCanvas.ActualHeight;
             double yaw = _yaw, pitch = _pitch, zoom = _zoom, panX = _panX, panY = _panY;
-            double minX = _cloud.MinX, maxX = _cloud.MaxX, minY = _cloud.MinY, maxY = _cloud.MaxY,
-                minZ = _cloud.MinZ, maxZ = _cloud.MaxZ;
+            GetSceneBounds(out double minX, out double maxX, out double minY, out double maxY, out double minZ, out double maxZ);
             var snapped = await Task.Run(() => FindNearestCloudVertex(cloudPath, click, width, height,
                 yaw, pitch, zoom, panX, panY, minX, maxX, minY, maxY, minZ, maxZ));
             if (snapped.HasValue) AcceptDigitizedPick(snapped.Value);
@@ -974,7 +1006,21 @@ public partial class PlyPointCloudViewerWindow : Window
             e.Handled = true;
             return;
         }
+
+        if (e.ClickCount >= 2)
+        {
+            SelectPointAt(click);
+            if (_selectedSurveyPoint != null)
+                CenterOnPoint(_selectedSurveyPoint.Easting, _selectedSurveyPoint.Northing, _selectedSurveyPoint.GroundElevation);
+            else if (_selectedCloudPoint is Hce600CloudDigitizing.Point3 selected)
+                CenterOnPoint(selected.E, selected.N, selected.H);
+            e.Handled = true;
+            return;
+        }
+
         _dragging = true;
+        _panDragging = false;
+        _dragMoved = false;
         _lastMouse = click;
         CloudCanvas.CaptureMouse();
         e.Handled = true;
@@ -982,27 +1028,43 @@ public partial class PlyPointCloudViewerWindow : Window
 
     private void CloudCanvas_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!_dragging || e.LeftButton != MouseButtonState.Pressed)
+        Point current = e.GetPosition(CloudCanvas);
+        if (!_dragging || (e.LeftButton != MouseButtonState.Pressed && e.MiddleButton != MouseButtonState.Pressed))
         {
-            if (TryHitSurveyPoint(e.GetPosition(CloudCanvas), out var hit))
+            if (TryHitSurveyPoint(current, out var surveyHit))
             {
-                if (!ReferenceEquals(hit, _hoveredSurveyPoint))
+                if (!ReferenceEquals(surveyHit, _hoveredSurveyPoint) || _hoveredCloudPoint.HasValue)
                 {
-                    _hoveredSurveyPoint = hit;
-                    TxtViewerStatus.Text = $"Пикет {hit!.Id}: E={hit.Easting:F3}; N={hit.Northing:F3}; H={hit.GroundElevation:F3} м";
+                    _hoveredSurveyPoint = surveyHit;
+                    _hoveredCloudPoint = null;
+                    TxtViewerStatus.Text = $"Пикет {surveyHit!.Id}: E={surveyHit.Easting:F3}; N={surveyHit.Northing:F3}; H={surveyHit.GroundElevation:F3} м";
                     CloudCanvas.InvalidateVisual();
                 }
             }
-            else if (_hoveredSurveyPoint != null)
+            else if (TryHitCloudDisplayVertex(current, out var cloudHit))
+            {
+                if (_hoveredSurveyPoint != null || !_hoveredCloudPoint.HasValue ||
+                    CloudPointKey(_hoveredCloudPoint.Value.E, _hoveredCloudPoint.Value.N, _hoveredCloudPoint.Value.H) !=
+                    CloudPointKey(cloudHit.E, cloudHit.N, cloudHit.H))
+                {
+                    _hoveredSurveyPoint = null;
+                    _hoveredCloudPoint = cloudHit;
+                    TxtViewerStatus.Text = $"Облако: E={cloudHit.E:F3}; N={cloudHit.N:F3}; H={cloudHit.H:F3} м";
+                    CloudCanvas.InvalidateVisual();
+                }
+            }
+            else if (_hoveredSurveyPoint != null || _hoveredCloudPoint.HasValue)
             {
                 _hoveredSurveyPoint = null;
+                _hoveredCloudPoint = null;
                 CloudCanvas.InvalidateVisual();
             }
             return;
         }
-        Point current = e.GetPosition(CloudCanvas);
+
         double dx = current.X - _lastMouse.X, dy = current.Y - _lastMouse.Y;
-        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+        if (Math.Abs(dx) + Math.Abs(dy) > 1.5) _dragMoved = true;
+        if (_panDragging)
         {
             _panX += dx;
             _panY += dy;
@@ -1011,12 +1073,276 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             _yaw += dx * 0.45;
             _pitch = Math.Clamp(_pitch + dy * 0.35, -89.5, 89.5);
+            SharedOrientationChanged?.Invoke(_yaw, _pitch);
         }
         _lastMouse = current;
-        if ((Keyboard.Modifiers & ModifierKeys.Shift) == 0)
-            SharedOrientationChanged?.Invoke(_yaw, _pitch);
         CloudCanvas.InvalidateVisual();
     }
+
+    private void CloudCanvas_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left && e.ChangedButton != MouseButton.Middle) return;
+        bool wasPan = _panDragging;
+        bool moved = _dragMoved;
+        _dragging = false;
+        _panDragging = false;
+        CloudCanvas.ReleaseMouseCapture();
+        if (!wasPan && !moved && e.ChangedButton == MouseButton.Left)
+            SelectPointAt(e.GetPosition(CloudCanvas));
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void CloudCanvas_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        Point cursor = e.GetPosition(CloudCanvas);
+        double oldZoom = _zoom;
+        double factor = e.Delta > 0 ? 1.08 : 1 / 1.08;
+        _zoom = Math.Clamp(_zoom * factor, 0.02, 100);
+        double ratio = _zoom / Math.Max(1e-9, oldZoom);
+        double centerX = CloudCanvas.ActualWidth * 0.5 + _panX;
+        double centerY = CloudCanvas.ActualHeight * 0.5 + _panY;
+        _panX += (cursor.X - centerX) * (1 - ratio);
+        _panY += (cursor.Y - centerY) * (1 - ratio);
+        CloudCanvas.InvalidateVisual();
+        e.Handled = true;
+    }
+
+    private void GetSceneBounds(out double minX, out double maxX, out double minY, out double maxY,
+        out double minZ, out double maxZ)
+    {
+        if (_cloud == null)
+        {
+            minX = minY = minZ = -1;
+            maxX = maxY = maxZ = 1;
+            return;
+        }
+        minX = _cloud.MinX; maxX = _cloud.MaxX;
+        minY = _cloud.MinY; maxY = _cloud.MaxY;
+        minZ = _cloud.MinZ; maxZ = _cloud.MaxZ;
+
+        if (_excludedCloudPoints.Count > 0)
+        {
+            var visible = _cloud.DisplayVertices.Where(v => !_excludedCloudPoints.Contains(CloudPointKey(v.X, v.Y, v.Z))).ToArray();
+            if (visible.Length > 0)
+            {
+                minX = visible.Min(v => v.X); maxX = visible.Max(v => v.X);
+                minY = visible.Min(v => v.Y); maxY = visible.Max(v => v.Y);
+                minZ = visible.Min(v => v.Z); maxZ = visible.Max(v => v.Z);
+            }
+        }
+        if (_fitAllSurveyPoints)
+        {
+            var anchors = _groundPoints.Concat(_checkPoints).ToArray();
+            if (anchors.Length > 0)
+            {
+                minX = Math.Min(minX, anchors.Min(p => p.Easting)); maxX = Math.Max(maxX, anchors.Max(p => p.Easting));
+                minY = Math.Min(minY, anchors.Min(p => p.Northing)); maxY = Math.Max(maxY, anchors.Max(p => p.Northing));
+                minZ = Math.Min(minZ, anchors.Min(p => p.GroundElevation)); maxZ = Math.Max(maxZ, anchors.Max(p => p.GroundElevation));
+            }
+        }
+    }
+
+    private static string CloudPointKey(double e, double n, double h) =>
+        $"{Math.Round(e, 3).ToString("F3", CultureInfo.InvariantCulture)}|" +
+        $"{Math.Round(n, 3).ToString("F3", CultureInfo.InvariantCulture)}|" +
+        $"{Math.Round(h, 3).ToString("F3", CultureInfo.InvariantCulture)}";
+
+    private void SelectPointAt(Point screen)
+    {
+        if (TryHitSurveyPoint(screen, out var surveyHit))
+        {
+            _selectedSurveyPoint = surveyHit;
+            _selectedCloudPoint = null;
+            _hoveredSurveyPoint = surveyHit;
+            _hoveredCloudPoint = null;
+            string layer = string.IsNullOrWhiteSpace(surveyHit!.SourceFilePath) ? "(не задан)" : Path.GetFileName(surveyHit.SourceFilePath);
+            TxtCloudInfo.Text = $"Тип: {surveyHit.Classification}\nИмя/код: {surveyHit.Id}\nСлой/источник: {layer}\nE={surveyHit.Easting:F3}; N={surveyHit.Northing:F3}; H={surveyHit.GroundElevation:F3} м";
+            CloudCanvas.InvalidateVisual();
+            return;
+        }
+        if (TryHitCloudDisplayVertex(screen, out var cloudHit))
+        {
+            _selectedCloudPoint = cloudHit;
+            _selectedSurveyPoint = null;
+            _hoveredCloudPoint = cloudHit;
+            _hoveredSurveyPoint = null;
+            TxtCloudInfo.Text = $"Тип: Вершина облака PLY\nИмя/код: vertex\nСлой/источник: {Path.GetFileName(_cloud?.FilePath ?? string.Empty)}\nE={cloudHit.E:F3}; N={cloudHit.N:F3}; H={cloudHit.H:F3} м";
+            CloudCanvas.InvalidateVisual();
+            return;
+        }
+        _selectedSurveyPoint = null;
+        _selectedCloudPoint = null;
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private bool TryHitCloudDisplayVertex(Point screen, out Hce600CloudDigitizing.Point3 hit)
+    {
+        hit = default;
+        if (_cloud == null || CloudCanvas.ActualWidth <= 0 || CloudCanvas.ActualHeight <= 0) return false;
+        GetSceneBounds(out double minX, out double maxX, out double minY, out double maxY, out double minZ, out double maxZ);
+        double span = Math.Max(1e-9, Math.Max(maxX - minX, Math.Max(maxY - minY, maxZ - minZ)));
+        double scale = Math.Min(CloudCanvas.ActualWidth, CloudCanvas.ActualHeight) * 0.82 / span * _zoom;
+        double cx = _pivotSet ? _pivotE : (minX + maxX) * 0.5;
+        double cy = _pivotSet ? _pivotN : (minY + maxY) * 0.5;
+        double cz = _pivotSet ? _pivotH : (minZ + maxZ) * 0.5;
+        double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
+        double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw), cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
+        double best = 15 * 15;
+        foreach (var vertex in _cloud.DisplayVertices)
+        {
+            if (_excludedCloudPoints.Contains(CloudPointKey(vertex.X, vertex.Y, vertex.Z))) continue;
+            double dx = vertex.X - cx, dy = vertex.Y - cy, dz = vertex.Z - cz;
+            double rx = dx * cosYaw - dy * sinYaw, ry = dx * sinYaw + dy * cosYaw;
+            double sy3d = ry * cosPitch - dz * sinPitch;
+            double sx = CloudCanvas.ActualWidth * .5 + _panX + rx * scale;
+            double sy = CloudCanvas.ActualHeight * .5 + _panY - sy3d * scale;
+            double d2 = Math.Pow(sx - screen.X, 2) + Math.Pow(sy - screen.Y, 2);
+            if (d2 < best) { best = d2; hit = new Hce600CloudDigitizing.Point3(vertex.X, vertex.Y, vertex.Z); }
+        }
+        return best < 15 * 15;
+    }
+
+    private void CenterOnPoint(double e, double n, double h)
+    {
+        _pivotE = e; _pivotN = n; _pivotH = h; _pivotSet = true;
+        _cameraZoomStart = _zoom;
+        _cameraZoomTarget = Math.Clamp(_zoom * 1.45, 0.02, 100);
+        _cameraZoomTick = 0;
+        _cameraZoomTimer?.Stop();
+        _cameraZoomTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _cameraZoomTimer.Tick += (_, _) =>
+        {
+            _cameraZoomTick++;
+            double t = Math.Min(1, _cameraZoomTick / 12.0);
+            double eased = 1 - Math.Pow(1 - t, 3);
+            _zoom = _cameraZoomStart + (_cameraZoomTarget - _cameraZoomStart) * eased;
+            CloudCanvas.InvalidateVisual();
+            if (t >= 1) _cameraZoomTimer?.Stop();
+        };
+        _cameraZoomTimer.Start();
+        TxtViewerStatus.Text = $"Центр вращения: E={e:F3}; N={n:F3}; H={h:F3} м";
+    }
+
+    private void ShowSelectedPointContextMenu()
+    {
+        var menu = new ContextMenu();
+        var exclude = new MenuItem { Header = "Удалить / исключить из сцены" };
+        exclude.Click += (_, _) => ExcludeSelectedPoint();
+        menu.Items.Add(exclude);
+        var edit = new MenuItem { Header = "Перенести / редактировать координаты E, N, H", IsEnabled = _selectedSurveyPoint != null };
+        edit.Click += (_, _) => EditSelectedSurveyPoint();
+        menu.Items.Add(edit);
+        var ground = new MenuItem { Header = "Назначить опорной (Ground)", IsEnabled = _selectedSurveyPoint != null };
+        ground.Click += (_, _) => AssignSelectedSurveyPoint(false);
+        menu.Items.Add(ground);
+        var check = new MenuItem { Header = "Назначить контрольной (Check)", IsEnabled = _selectedSurveyPoint != null };
+        check.Click += (_, _) => AssignSelectedSurveyPoint(true);
+        menu.Items.Add(check);
+        var center = new MenuItem { Header = "Центрировать камеру на точке" };
+        center.Click += (_, _) =>
+        {
+            if (_selectedSurveyPoint != null) CenterOnPoint(_selectedSurveyPoint.Easting, _selectedSurveyPoint.Northing, _selectedSurveyPoint.GroundElevation);
+            else if (_selectedCloudPoint is Hce600CloudDigitizing.Point3 p) CenterOnPoint(p.E, p.N, p.H);
+        };
+        menu.Items.Add(center);
+        var copy = new MenuItem { Header = "Скопировать координаты E, N, H" };
+        copy.Click += (_, _) =>
+        {
+            if (_selectedSurveyPoint != null)
+                Clipboard.SetText($"{_selectedSurveyPoint.Easting:F3}\t{_selectedSurveyPoint.Northing:F3}\t{_selectedSurveyPoint.GroundElevation:F3}");
+            else if (_selectedCloudPoint is Hce600CloudDigitizing.Point3 p)
+                Clipboard.SetText($"{p.E:F3}\t{p.N:F3}\t{p.H:F3}");
+        };
+        menu.Items.Add(copy);
+        CloudCanvas.ContextMenu = menu;
+        menu.PlacementTarget = CloudCanvas;
+        menu.IsOpen = true;
+    }
+
+    private void ExcludeSelectedPoint()
+    {
+        if (_selectedSurveyPoint != null)
+        {
+            _groundPoints = _groundPoints.Where(p => !ReferenceEquals(p, _selectedSurveyPoint)).ToArray();
+            _checkPoints = _checkPoints.Where(p => !ReferenceEquals(p, _selectedSurveyPoint)).ToArray();
+            _selectedSurveyPoint = null;
+        }
+        else if (_selectedCloudPoint is Hce600CloudDigitizing.Point3 point)
+        {
+            _excludedCloudPoints.Add(CloudPointKey(point.E, point.N, point.H));
+            _selectedCloudPoint = null;
+        }
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void EditSelectedSurveyPoint()
+    {
+        if (_selectedSurveyPoint == null) return;
+        var point = _selectedSurveyPoint;
+        var dialog = new Window { Title = "Редактировать координаты пикета", Owner = this,
+            Width = 340, Height = 250, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(17, 28, 49)) };
+        var panel = new StackPanel { Margin = new Thickness(14) };
+        TextBox MakeField(string label, double value)
+        {
+            panel.Children.Add(new TextBlock { Text = label, Foreground = System.Windows.Media.Brushes.White, Margin = new Thickness(0, 5, 0, 2) });
+            var box = new TextBox { Text = value.ToString("F3", CultureInfo.InvariantCulture), Padding = new Thickness(6) };
+            panel.Children.Add(box);
+            return box;
+        }
+        var eBox = MakeField("E", point.Easting);
+        var nBox = MakeField("N", point.Northing);
+        var hBox = MakeField("H", point.GroundElevation);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        var save = new Button { Content = "Сохранить", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new Button { Content = "Отмена", Padding = new Thickness(12, 5, 12, 5) };
+        save.Click += (_, _) => dialog.DialogResult = true;
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        buttons.Children.Add(save); buttons.Children.Add(cancel); panel.Children.Add(buttons); dialog.Content = panel;
+        if (dialog.ShowDialog() != true) return;
+        if (!double.TryParse(eBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double e) ||
+            !double.TryParse(nBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ||
+            !double.TryParse(hBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double h) ||
+            !double.IsFinite(e) || !double.IsFinite(n) || !double.IsFinite(h))
+        {
+            MessageBox.Show(this, "Введите конечные координаты E, N, H (метры, десятичная точка).", "Координаты", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        var updated = CloneSurveyPoint(point, e, n, h, point.Classification);
+        _groundPoints = _groundPoints.Select(p => ReferenceEquals(p, point) ? updated : p).ToArray();
+        _checkPoints = _checkPoints.Select(p => ReferenceEquals(p, point) ? updated : p).ToArray();
+        _selectedSurveyPoint = updated;
+        SelectPointAt(new Point(-10000, -10000));
+        _selectedSurveyPoint = updated;
+        TxtCloudInfo.Text = $"Пикет {updated.Id} перемещён: E={e:F3}; N={n:F3}; H={h:F3} м.";
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private void AssignSelectedSurveyPoint(bool toCheck)
+    {
+        if (_selectedSurveyPoint == null) return;
+        var point = _selectedSurveyPoint;
+        var updated = CloneSurveyPoint(point, point.Easting, point.Northing, point.GroundElevation, toCheck ? "CHECK" : "GROUND");
+        _groundPoints = _groundPoints.Where(p => !ReferenceEquals(p, point)).ToArray();
+        _checkPoints = _checkPoints.Where(p => !ReferenceEquals(p, point)).ToArray();
+        if (toCheck) _checkPoints = _checkPoints.Append(updated).ToArray();
+        else _groundPoints = _groundPoints.Append(updated).ToArray();
+        _selectedSurveyPoint = updated;
+        TxtViewerStatus.Text = toCheck ? "Точка назначена контрольной (Check)." : "Точка назначена опорной (Ground).";
+        CloudCanvas.InvalidateVisual();
+    }
+
+    private static Hce600GroundControlPoint CloneSurveyPoint(Hce600GroundControlPoint p,
+        double e, double n, double h, string classification) => new()
+    {
+        Id = p.Id, Easting = e, Northing = n, GroundElevation = h,
+        HrmsMeters = p.HrmsMeters, VrmsMeters = p.VrmsMeters,
+        QualityMetricsAvailable = p.QualityMetricsAvailable, Classification = classification,
+        SourceFilePath = p.SourceFilePath, SourceRowNumber = p.SourceRowNumber,
+        HeightIsGroundElevation = p.HeightIsGroundElevation,
+        PoleHeightCorrectionApplied = p.PoleHeightCorrectionApplied,
+        CoordinateReferenceStatus = p.CoordinateReferenceStatus
+    };
 
     private bool TryHitSurveyPoint(Point screen, out Hce600GroundControlPoint? hit)
     {
@@ -1024,15 +1350,12 @@ public partial class PlyPointCloudViewerWindow : Window
         if (_cloud == null || CloudCanvas.ActualWidth <= 0 || CloudCanvas.ActualHeight <= 0) return false;
         var anchors = _groundPoints.Concat(_checkPoints).ToArray();
         if (anchors.Length == 0) return false;
-        double minX = Math.Min(_cloud.MinX, anchors.Min(p => p.Easting));
-        double maxX = Math.Max(_cloud.MaxX, anchors.Max(p => p.Easting));
-        double minY = Math.Min(_cloud.MinY, anchors.Min(p => p.Northing));
-        double maxY = Math.Max(_cloud.MaxY, anchors.Max(p => p.Northing));
-        double minZ = Math.Min(_cloud.MinZ, anchors.Min(p => p.GroundElevation));
-        double maxZ = Math.Max(_cloud.MaxZ, anchors.Max(p => p.GroundElevation));
+        GetSceneBounds(out double minX, out double maxX, out double minY, out double maxY, out double minZ, out double maxZ);
         double span = Math.Max(1e-9, Math.Max(maxX - minX, Math.Max(maxY - minY, maxZ - minZ)));
         double scale = Math.Min(CloudCanvas.ActualWidth, CloudCanvas.ActualHeight) * 0.82 / span * _zoom;
-        double cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+        double cx = _pivotSet ? _pivotE : (minX + maxX) * 0.5;
+        double cy = _pivotSet ? _pivotN : (minY + maxY) * 0.5;
+        double cz = _pivotSet ? _pivotH : (minZ + maxZ) * 0.5;
         double yaw = _yaw * Math.PI / 180.0, pitch = _pitch * Math.PI / 180.0;
         double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
         double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
@@ -1050,17 +1373,13 @@ public partial class PlyPointCloudViewerWindow : Window
         return hit != null;
     }
 
-    private void CloudCanvas_MouseUp(object sender, MouseButtonEventArgs e)
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.Left) return;
-        _dragging = false;
-        CloudCanvas.ReleaseMouseCapture();
-    }
-
-    private void CloudCanvas_MouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.15 : 1 / 1.15), 0.02, 100);
-        CloudCanvas.InvalidateVisual();
+        if (e.Key != Key.Escape) return;
+        _pointPickMode = _rulerMode = _polylineMode = _picketMode = false;
+        _rulerPoints.Clear();
+        TxtViewerStatus.Text = "Инструмент завершён. Стандартная навигация 3D-сцены активна.";
+        CloudCanvas.Focus();
         e.Handled = true;
     }
 }
