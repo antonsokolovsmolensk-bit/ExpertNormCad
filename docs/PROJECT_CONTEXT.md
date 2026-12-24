@@ -9381,3 +9381,15 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Full diagnostic ZIP `uploads/20261224_124136_2c004c4b/ExpertNormCAD_Diagnostics.zip` contains the exact raw block_0004 mapper log. It records ordinary `mapper` rather than `pose_prior_mapper`, and the reconstruction stalls at 2/161 after failing to register any further image.
 - The raw log shows `matches_importer` exited successfully in 14.818 minutes and SIFT extraction completed in 2.573 minutes. Pooled feature extraction now uses `--SiftExtraction.max_image_size 2400`.
 - The same run's `image_registrator` fails because its output path did not exist. Pooled engine now creates `sparse_registered` before invoking image_registrator.
+
+
+## Точка продолжения — HCE600 background block diagnostics (24.12.2026)
+- Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`; текущий кодовый SHA на момент записи: `081f02060bb9c387f2c44868d075822494da8a37`.
+- Добавлена фоновая best-effort отправка лёгких диагностик после каждого pooled блока, включая skip/review/error/cancel paths. Отправка сериализована и не ожидается расчётным потоком; отсутствие сети/token только логируется.
+- Настройка `Hce600AutoUploadDiagnostics` включена по умолчанию и управляется чекбоксом в окне HCE600. Fine-grained token с Contents: Read and write хранится в DPAPI current-user store под LocalAppData, не в `app_settings.json`.
+- Автопакет ограничен текущим block workspace: COLMAP/OpenMVS logs, frame-filter text reports, `posFile_NE.txt`, pose-prior/sparse/georeference QA и WORKING/OVERVIEW JSON sidecars, app version и system metrics. Секреты редактируются; PLY/MVS/OBJ/SQLite DB/WAL/SHM/исходные фото-видео исключены. Лимит 4 MiB/file и 16 MiB/package.
+- Добавлена HCE600 regression на whitelist/exclusion. Windows CI #3088 и prerelease #151 для package SHA `8bf4199bf735da9c8ffabf9c9aa695fd31e1f38d` были запущены; последующая hardening правка создала новый HEAD, поэтому финальная проверка должна выполняться на актуальном package SHA, а не на предыдущем запуске.
+- Последняя видимая загрузка Diagnostics в дереве на момент начала задачи: `uploads/20261224_124136_2c004c4b/ExpertNormCAD_Diagnostics.zip`, 5,111,049 bytes. ZIP не скачивался и не распаковывался для этой задачи.
+- Не подтверждены: Windows DPAPI roundtrip на реальном клиенте, фактическая отправка в Diagnostics из приложения и успешное использование установленного ZIP в полевом прогоне.
+- Следующий шаг: проверить точный package SHA Windows CI и feature prerelease, сверить release metadata/assets/SHA-256; затем проверить токен/отправку на копии HCE600 проекта.
+- `main` v1.10.56, ночные результаты «Багратиона», `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и исходные пользовательские данные не изменялись.
