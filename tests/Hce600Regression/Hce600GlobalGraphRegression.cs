@@ -100,6 +100,7 @@ public static class Hce600GlobalGraphRegression
 
         TestCandidateBuilder();
         TestVisualRetrieval(root);
+        TestNullableColmapGeometryBlobs();
         TestPrimarySurfaceOwnership(root);
         TestGraphPartitioning();
         TestGateMetrics();
@@ -196,6 +197,25 @@ public static class Hce600GlobalGraphRegression
         }
         Require(tiedDegrees.Values.Max() <= 40,
             "Equal pHash distances must not create early-frame visual hubs through index-order tie bias.");
+    }
+
+    private static void TestNullableColmapGeometryBlobs()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var create = connection.CreateCommand())
+        {
+            create.CommandText = "CREATE TABLE two_view_geometries (pair_id INTEGER, rows INTEGER, data BLOB, config INTEGER, E BLOB, F BLOB, H BLOB);" +
+                "INSERT INTO two_view_geometries VALUES (1, 0, NULL, 1, NULL, NULL, NULL);";
+            create.ExecuteNonQuery();
+        }
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT data,E,F,H FROM two_view_geometries WHERE pair_id=1;";
+        using var reader = command.ExecuteReader();
+        Require(reader.Read(), "SQLite NULL-blob regression row was not created.");
+        for (int ordinal = 0; ordinal < 4; ordinal++)
+            Require(Hce600GlobalGraphPreflight.ReadNullableBlob(reader, ordinal).Length == 0,
+                "COLMAP two_view_geometries NULL BLOB values must be read as empty arrays without throwing.");
     }
 
     private static void TestPrimarySurfaceOwnership(string root)
