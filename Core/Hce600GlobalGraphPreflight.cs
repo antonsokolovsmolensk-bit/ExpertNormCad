@@ -89,46 +89,54 @@ public static class Hce600GlobalGraphPreflight
         }).ToArray();
 
         progress?.Report($"Global Graph: визуальный поиск для {graphFrames.Length:N0} пригодных кадров.");
-        var visualCandidates = Hce600GlobalVisualRetrieval.BuildCandidates(
-            validFrames.Select(frame => new Hce600GlobalVisualRetrieval.ImageInput(
-                Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath),
-                frame.FullPath, frame.H)), neighborsPerImage: 8);
-        var turningEvents = Hce600GlobalGraphCandidateBuilder.DetectInPlaceTurningEvents(
-            graphFrames, maxDisplacementMeters: 1.5,
-            minimumAccumulatedYawDegrees: 300.0, maxEventFrames: 48);
-        var candidates = Hce600GlobalGraphCandidateBuilder.Build(
-            graphFrames, visualCandidates, turningEvents);
+        var frameIdByVirtual = BuildVirtualImageMap(featureTasks, frameSourceMap);
+        var reusable = TryLoadReusableRun(outputRoot, allFrameRecords, frameIdByVirtual, candidates: null, progress);
+        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates;
+        IReadOnlyList<Hce600GlobalGraphCandidateBuilder.VisualCandidate> visualCandidates;
+        if (reusable is not null)
+        {
+            candidates = reusable.Candidates;
+            visualCandidates = candidates.Where(x => x.Channel == "VISUAL_RETRIEVAL")
+                .Select(x => new Hce600GlobalGraphCandidateBuilder.VisualCandidate(
+                    x.FrameIdA, x.FrameIdB, x.RetrievalScore ?? 0,
+                    x.ProtectionGroupId, x.IsProtected)).ToArray();
+            progress?.Report($"Global Graph: reuse проверенной базы COLMAP; candidates={candidates.Count:N0}; database={reusable.CommonDatabasePath}. SIFT/RANSAC пропущены.");
+        }
+        else
+        {
+            visualCandidates = Hce600GlobalVisualRetrieval.BuildCandidates(
+                validFrames.Select(frame => new Hce600GlobalVisualRetrieval.ImageInput(
+                    Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath),
+                    frame.FullPath, frame.H)), neighborsPerImage: 8);
+            candidates = Hce600GlobalGraphCandidateBuilder.Build(graphFrames, visualCandidates, turningEvents);
+        }
         int insertedCandidates = store.InsertCandidateEdges(candidates);
         if (insertedCandidates != candidates.Count)
             throw new InvalidDataException($"Global graph candidate persistence mismatch: {insertedCandidates}/{candidates.Count}.");
 
-        var taskMap = taskInputs.ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
-        var featureTasks = validFrames.GroupBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase)
-            .Select(g =>
-            {
-                TaskInput task = taskMap[g.Key];
-                string[] images = g.OrderBy(x => task.Images.IndexOfPath(x.FullPath))
-                    .Select(x => x.FullPath).ToArray();
-                return new Hce600InterTaskGraphPipeline.TaskInput(
-                    task.Name, task.Directory, images, task.BaseId, task.CoordinateShiftId);
-            }).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-
-        var pipelineSourceMap = frameSourceMap;
-        progress?.Report($"Global Graph: COLMAP CPU feature extraction и geometric verification ({candidates.Select(x => PairKey(x.FrameIdA, x.FrameIdB)).Distinct().Count():N0} уникальных пар).");
-        var colmapRun = await Hce600InterTaskGraphPipeline.RunAsync(
-            colmap, runRoot, featureTasks,
-            Array.Empty<Hce600TaskPairCandidateBuilder.ImagePosition>(),
-            maxFeatures, threads, token, progress, runRoot,
-            candidates, pipelineSourceMap).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(colmapRun.CommonDatabasePath) ||
-            !File.Exists(colmapRun.CommonDatabasePath))
-            throw new InvalidDataException("COLMAP global feature database was not produced; mapper is blocked.");
-
         var frameById = validFrames.ToDictionary(
             x => Hce600GlobalGraphStore.CreateStableFrameId(x.TaskName, x.RelativePath),
             StringComparer.Ordinal);
-        var frameIdByVirtual = BuildVirtualImageMap(featureTasks, frameSourceMap);
-        var geometryByPair = ReadVerifiedGeometry(colmapRun.CommonDatabasePath,
+        string commonDatabasePath;
+        if (reusable is not null)
+        {
+            commonDatabasePath = reusable.CommonDatabasePath;
+        }
+        else
+        {
+            progress?.Report($"Global Graph: COLMAP CPU feature extraction и geometric verification ({candidates.Select(x => PairKey(x.FrameIdA, x.FrameIdB)).Distinct().Count():N0} уникальных пар).");
+            var colmapRun = await Hce600InterTaskGraphPipeline.RunAsync(
+                colmap, runRoot, featureTasks,
+                Array.Empty<Hce600TaskPairCandidateBuilder.ImagePosition>(),
+                maxFeatures, threads, token, progress, runRoot,
+                candidates, pipelineSourceMap).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(colmapRun.CommonDatabasePath) ||
+                !File.Exists(colmapRun.CommonDatabasePath))
+                throw new InvalidDataException("COLMAP global feature database was not produced; mapper is blocked.");
+            commonDatabasePath = colmapRun.CommonDatabasePath;
+        }
+
+        var geometryByPair = ReadVerifiedGeometry(commonDatabasePath,
             candidates, frameIdByVirtual, frameById, token);
 
         var candidateGroups = candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal)
@@ -267,12 +275,12 @@ public static class Hce600GlobalGraphPreflight
             {
                 gate, candidateRecords = candidates.Count, candidatePairs = candidateGroups.Length,
                 turningEvents = turningEvents.Count, visualCandidates = visualCandidates.Count,
-                colmapDatabase = colmapRun.CommonDatabasePath, planBlocks = pooledBlocks.Length
+                colmapDatabase = commonDatabasePath, reusedColmapDatabase = reusable is not null, planBlocks = pooledBlocks.Length
             }), gate.Passed ? null : string.Join("; ", gate.FailedRules)));
 
         WriteReports(runId, allFrameRecords, candidates, gateEdges, gate,
             partition, frameById, frameKeyById, framesCsv, edgesCsv, isolatedCsv, reportPath,
-            visualCandidates.Count, turningEvents.Count, colmapRun.CommonDatabasePath, pooledBlocks.Length);
+            visualCandidates.Count, turningEvents.Count, commonDatabasePath, pooledBlocks.Length);
 
         var currentPointer = Path.Combine(outputRoot, "_PROCESS_QUEUE", "hce600_global_graph_current.json");
         Directory.CreateDirectory(Path.GetDirectoryName(currentPointer)!);
@@ -551,6 +559,151 @@ public static class Hce600GlobalGraphPreflight
             y = (yd - dy) / radial;
         }
         return (x, y);
+    }
+
+    private sealed record ReusableRun(
+        string CommonDatabasePath,
+        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> Candidates);
+
+    /// <summary>
+    /// Finds a prior interrupted Global Graph run for the exact same frame inventory.
+    /// Both databases are opened read-only; the previous run is never modified.
+    /// Reuse is accepted only when every expected image has keypoints and every
+    /// persisted candidate pair has a two_view_geometries row.
+    /// </summary>
+    private static ReusableRun? TryLoadReusableRun(
+        string outputRoot,
+        IReadOnlyList<Hce600GlobalGraphStore.FrameRecord> currentFrames,
+        IReadOnlyDictionary<string, string> frameIdByVirtual,
+        IProgress<string>? progress)
+    {
+        string runsRoot = Path.Combine(outputRoot, "_GLOBAL_GRAPH_RUNS");
+        if (!Directory.Exists(runsRoot)) return null;
+        var expectedHashes = currentFrames.ToDictionary(x => x.FrameId, x => x.FileHash, StringComparer.Ordinal);
+        var expectedVirtual = frameIdByVirtual.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+        foreach (string runDirectory in Directory.GetDirectories(runsRoot)
+            .OrderByDescending(Directory.GetLastWriteTimeUtc))
+        {
+            string graphPath = Path.Combine(runDirectory, "hce600_global_graph.sqlite");
+            string commonPath = Path.Combine(runDirectory, "_IMAGE_TASK_GRAPH", "database.db");
+            if (!File.Exists(graphPath) || !File.Exists(commonPath)) continue;
+            try
+            {
+                var graphConnectionString = new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.GetFullPath(graphPath), Mode = SqliteOpenMode.ReadOnly,
+                    Cache = SqliteCacheMode.Private
+                }.ToString();
+                using var graph = new SqliteConnection(graphConnectionString);
+                graph.Open();
+                var storedHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+                using (var command = graph.CreateCommand())
+                {
+                    command.CommandText = "SELECT frame_id,file_hash FROM Frames";
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read()) storedHashes[reader.GetString(0)] = reader.GetString(1);
+                }
+                if (storedHashes.Count != expectedHashes.Count ||
+                    expectedHashes.Any(x => !storedHashes.TryGetValue(x.Key, out string? hash) ||
+                        !string.Equals(hash, x.Value, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                var persistedCandidates = new List<Hce600GlobalGraphStore.CandidateEdgeRecord>();
+                using (var command = graph.CreateCommand())
+                {
+                    command.CommandText = @"SELECT frame_id_a,frame_id_b,channel,algorithm_version,
+ spatial_distance_m,height_difference_m,yaw_difference_deg,track_azimuth_difference_deg,
+ retrieval_score,candidate_score,protection_group_id,is_protected,candidate_status,rejection_reason
+ FROM CandidateEdges ORDER BY candidate_edge_id";
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        persistedCandidates.Add(new Hce600GlobalGraphStore.CandidateEdgeRecord(
+                            reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                            reader.IsDBNull(4) ? null : reader.GetDouble(4),
+                            reader.IsDBNull(5) ? null : reader.GetDouble(5),
+                            reader.IsDBNull(6) ? null : reader.GetDouble(6),
+                            reader.IsDBNull(7) ? null : reader.GetDouble(7),
+                            reader.IsDBNull(8) ? null : reader.GetDouble(8),
+                            reader.IsDBNull(9) ? null : reader.GetDouble(9),
+                            reader.IsDBNull(10) ? null : reader.GetString(10),
+                            reader.GetInt32(11) != 0,
+                            reader.GetString(12),
+                            reader.IsDBNull(13) ? null : reader.GetString(13)));
+                    }
+                }
+                if (persistedCandidates.Count == 0) continue;
+                if (persistedCandidates.Any(x => !expectedHashes.ContainsKey(x.FrameIdA) ||
+                    !expectedHashes.ContainsKey(x.FrameIdB)))
+                    continue;
+
+                var dbConnectionString = new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.GetFullPath(commonPath), Mode = SqliteOpenMode.ReadOnly,
+                    Cache = SqliteCacheMode.Private
+                }.ToString();
+                using var db = new SqliteConnection(dbConnectionString);
+                db.Open();
+                var imageIdByName = new Dictionary<string, long>(StringComparer.Ordinal);
+                using (var command = db.CreateCommand())
+                {
+                    command.CommandText = "SELECT image_id,name FROM images";
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read()) imageIdByName[reader.GetString(1).Replace('\\', '/')] = reader.GetInt64(0);
+                }
+                if (expectedVirtual.Keys.Any(name => !imageIdByName.ContainsKey(name))) continue;
+
+                var imageIds = expectedVirtual.Keys.Select(name => imageIdByName[name]).ToArray();
+                int keypointImageCount;
+                using (var command = db.CreateCommand())
+                {
+                    command.CommandText = "SELECT COUNT(*) FROM keypoints WHERE image_id IN (" +
+                        string.Join(",", imageIds.Select((_, i) => "$k" + i)) + ")";
+                    for (int i = 0; i < imageIds.Length; i++)
+                        command.Parameters.AddWithValue("$k" + i, imageIds[i]);
+                    keypointImageCount = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
+                if (keypointImageCount != expectedVirtual.Count) continue;
+
+                var virtualByFrame = expectedVirtual.ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
+                var pairIds = new HashSet<long>();
+                foreach (var group in persistedCandidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal))
+                {
+                    var edge = group.First();
+                    if (!virtualByFrame.TryGetValue(edge.FrameIdA, out string? va) ||
+                        !virtualByFrame.TryGetValue(edge.FrameIdB, out string? vb) ||
+                        !imageIdByName.TryGetValue(va, out long ia) ||
+                        !imageIdByName.TryGetValue(vb, out long ib)) return null;
+                    long low = Math.Min(ia, ib), high = Math.Max(ia, ib);
+                    pairIds.Add(2147483647L * low + high);
+                }
+                int geometryCount = 0;
+                foreach (var chunk in pairIds.Chunk(350))
+                {
+                    using var command = db.CreateCommand();
+                    var names = new List<string>();
+                    for (int i = 0; i < chunk.Length; i++)
+                    {
+                        string parameter = "$p" + i.ToString(CultureInfo.InvariantCulture);
+                        names.Add(parameter);
+                        command.Parameters.AddWithValue(parameter, chunk[i]);
+                    }
+                    command.CommandText = "SELECT COUNT(*) FROM two_view_geometries WHERE pair_id IN (" +
+                        string.Join(",", names) + ")";
+                    geometryCount += Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
+                if (geometryCount != pairIds.Count) continue;
+                progress?.Report($"Global Graph: найден безопасный resume-кандидат {Path.GetFileName(runDirectory)}; frames={storedHashes.Count:N0}; verified rows={geometryCount:N0}.");
+                return new ReusableRun(commonPath, persistedCandidates);
+            }
+            catch (Exception ex) when (ex is SqliteException || ex is IOException ||
+                ex is InvalidDataException || ex is ArgumentException)
+            {
+                // A stale or incomplete sibling is not modified and is not reused.
+                progress?.Report($"Global Graph: пропуск неполного resume-кандидата {Path.GetFileName(runDirectory)}: {ex.Message}");
+            }
+        }
+        return null;
     }
 
     private static Dictionary<string, string> BuildVirtualImageMap(
