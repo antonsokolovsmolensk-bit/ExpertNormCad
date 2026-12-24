@@ -642,15 +642,14 @@ public static class Hce600SelectedBlockRunner
                     absPoseMinNumInliers = 12,
                     absPoseMinInlierRatio = 0.15,
                     multipleModels = false,
-                    absPoseMinInlierRatio = 0.15,
                     filterMaxReprojectionErrorPixels = 4.0,
                     refineFocalLength = !calibratedCamera,
                     refinePrincipalPoint = false,
                     refineExtraParams = !calibratedCamera
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             progress?.Report(calibratedCamera
-                ? "Mapper profile: наземная съёмка, подтверждённая camera.txt калибровка зафиксирована."
-                : "Mapper profile: наземная съёмка, калибровка не подтверждена; focal/distortion refinement включён.");
+                ? "Pose-prior mapper profile: наземная съёмка, подтверждённая camera.txt калибровка зафиксирована."
+                : "Pose-prior mapper profile: наземная съёмка, калибровка не подтверждена; focal/distortion refinement включён.");
             try
             {
                 progress?.Report("COLMAP pose_prior_mapper: запускаю разреженную сборку с локальными E/N/H pose priors.");
