@@ -15,17 +15,15 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600GlobalVisualRetrieval
 {
-    public sealed record ImageInput(string FrameId, string ImagePath, double? Elevation, double? Easting = null, double? Northing = null);
+    public sealed record ImageInput(string FrameId, string ImagePath, double? Elevation);
     private readonly record struct HashPair(ulong Gray, ulong Edge);
 
     public static IReadOnlyList<Hce600GlobalGraphCandidateBuilder.VisualCandidate> BuildCandidates(
-        IEnumerable<ImageInput> source, int neighborsPerImage = 8, double maxDistanceMeters = 100.0)
+        IEnumerable<ImageInput> source, int neighborsPerImage = 8)
     {
         if (source is null) throw new ArgumentNullException(nameof(source));
         if (neighborsPerImage < 1 || neighborsPerImage > 32)
             throw new ArgumentOutOfRangeException(nameof(neighborsPerImage));
-        if (!double.IsFinite(maxDistanceMeters) || maxDistanceMeters <= 0)
-            throw new ArgumentOutOfRangeException(nameof(maxDistanceMeters));
 
         ImageInput[] images = source.ToArray();
         if (images.Select(x => x.FrameId).Distinct(StringComparer.Ordinal).Count() != images.Length)
@@ -55,8 +53,6 @@ public static class Hce600GlobalVisualRetrieval
         {
             for (int j = i + 1; j < count; j++)
             {
-                if (!TryPlanDistance(valid[i], valid[j], out double planDistance) || planDistance > maxDistanceMeters)
-                    continue;
                 int distance = HashDistance(hashes[i], hashes[j]);
                 KeepNearest(nearest[i], j, distance, neighborsPerImage);
                 KeepNearest(nearest[j], i, distance, neighborsPerImage);
@@ -100,23 +96,6 @@ public static class Hce600GlobalVisualRetrieval
             queue.Dequeue();
             queue.Enqueue(index, distance);
         }
-    }
-
-    private static bool TryPlanDistance(ImageInput a, ImageInput b, out double distance)
-    {
-        distance = double.NaN;
-        if (!a.Easting.HasValue || !a.Northing.HasValue ||
-            !b.Easting.HasValue || !b.Northing.HasValue ||
-            !double.IsFinite(a.Easting.Value) || !double.IsFinite(a.Northing.Value) ||
-            !double.IsFinite(b.Easting.Value) || !double.IsFinite(b.Northing.Value) ||
-            (Math.Abs(a.Easting.Value) <= 1e-6 && Math.Abs(a.Northing.Value) <= 1e-6) ||
-            (Math.Abs(b.Easting.Value) <= 1e-6 && Math.Abs(b.Northing.Value) <= 1e-6))
-            return false;
-
-        distance = Math.Sqrt(
-            Math.Pow(a.Easting.Value - b.Easting.Value, 2) +
-            Math.Pow(a.Northing.Value - b.Northing.Value, 2));
-        return double.IsFinite(distance);
     }
 
     private static int HashDistance(HashPair a, HashPair b) =>
