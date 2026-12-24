@@ -9375,3 +9375,9 @@ Windows control build 51268870415 завершился FAIL не на компи
 - Ground-scene thresholds: init inliers 30, absolute-pose inliers 12, absolute-pose ratio 0.15, one model, 5° initialization angle, 12 px max pose error, 4 px reprojection filter. Prior covariance override/stddev flags are exclusive to the prior mapper.
 - Pooled SIFT extraction uses `--SiftExtraction.max_image_size 2400`; pooled sparse QA blocks OpenMVS below max(10, 20% of input frames).
 - Latest diagnostics upload manifest `uploads/20261224_124136_2c004c4b` lists the pooled queue-state JSON as its sole original media item; no new raw mapper log is listed. Do not claim that block_0004 has been re-run successfully until verified with the next package.
+
+
+## Diagnostic confirmation and image_registrator repair (24.12.2026)
+- Full diagnostic ZIP `uploads/20261224_124136_2c004c4b/ExpertNormCAD_Diagnostics.zip` contains the exact raw block_0004 mapper log. It records ordinary `mapper` rather than `pose_prior_mapper`, and the reconstruction stalls at 2/161 after failing to register any further image.
+- The raw log shows `matches_importer` exited successfully in 14.818 minutes and SIFT extraction completed in 2.573 minutes. Pooled feature extraction now uses `--SiftExtraction.max_image_size 2400`.
+- The same run's `image_registrator` fails because its output path did not exist. Pooled engine now creates `sparse_registered` before invoking image_registrator.

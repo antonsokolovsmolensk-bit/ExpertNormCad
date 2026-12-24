@@ -1409,3 +1409,10 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 - `main` v1.10.56, ночные результаты «Багратиона», `HCE600_Stitch_Current`, `HCE600_Stitch_Pooled`, `queue-state.json` и пользовательские данные не изменялись.
 
 - Дополнительно синхронизирован `HCE600_MAPPER_PROFILE.json` selected-block recovery: профиль отражает `pose_prior_mapper` как primary, обычный mapper только как fallback после ошибки, `init_min_num_inliers=30`, `abs_pose_min_num_inliers=12`, ratio 0.15 и запрет multiple models. Строка прогресса также явно называет pose_prior_mapper.
+
+
+### Дополнение после разбора полного диагностического ZIP «Багратион» (12:41)
+- Внутри `ExpertNormCAD_Diagnostics.zip` обнаружен и разобран raw log `SessionLogs/PhotogrammetryProcesses/20261224_121713_900_COLMAP_pooled_mapper_1c878bc229e64de1923a7d1e46796a5d.log`. Он однозначно подтверждает команду `COLMAP.bat mapper` с единственным параметром `--Mapper.num_threads 8`, а не `pose_prior_mapper`, на block_0004. COLMAP сообщал `Loading pose priors...`, но после инициализации пары зарегистрировать следующие кадры не смог и завершил попытки с `No good initial image pair found`; результат остался 2 зарегистрированных кадра из 161.
+- В этом же ZIP найдено, что `matches_importer` успешно завершился за 14.818 мин, а SIFT extraction занял 2.573 мин. Его command line использовал `--FeatureExtraction.max_image_size 2400`; это заменено на целевой `--SiftExtraction.max_image_size 2400`.
+- Выявлена дополнительная причина, почему post-mapper repair не помог: `image_registrator` завершился с ExitCode=1 и сообщением `output_path is not a directory`, так как `sparse_registered` не была создана перед запуском. Pooled pipeline теперь создаёт эту директорию перед вызовом. Это не первопричина 2/161, но блокировало попытку расширить набор registered images.
+- Raw diagnostic report также зафиксировал геопривязку с 2 valid E/N/H pairs при требуемом минимуме 6; OpenMVS к этому моменту уже был запущен старым кодом, но в новом pooled sparse gate OpenMVS будет остановлен до dense stages при недостижении `max(10, ceil(20% × N))`.

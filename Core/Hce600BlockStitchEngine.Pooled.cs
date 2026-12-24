@@ -826,6 +826,8 @@ public static partial class Hce600BlockStitchEngine
                 string registeredModel = Path.Combine(workspace, "sparse_registered");
                 try
                 {
+                    // COLMAP image_registrator requires the output directory to exist.
+                    Directory.CreateDirectory(registeredModel);
                     await Run(colmap, new[]
                     {
                         "image_registrator", "--database_path", database,
