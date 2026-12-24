@@ -1024,6 +1024,7 @@ ORDER BY c.camera_id;";
             "matches_importer", "--database_path", databasePath,
             "--match_list_path", matchListPath, "--match_type", "pairs",
             "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.max_num_matches", "8192",
             "--FeatureMatching.num_threads", threads.ToString(CultureInfo.InvariantCulture)
         };
     }
