@@ -1273,7 +1273,9 @@ static void TestHce600ResumeArtifactRecovery(string root)
     {
         string path = Path.Combine(source, name.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+        using var fixtureImage = new Mat(24, 32, MatType.CV_8UC3, new Scalar(80, 120, 160));
+        Require(Cv2.ImWrite(path, fixtureImage),
+            "Resume artifact fixture must create decodable JPGs now that default intake rejects corrupt images.");
     }
 
     string taskId = "task_01";
