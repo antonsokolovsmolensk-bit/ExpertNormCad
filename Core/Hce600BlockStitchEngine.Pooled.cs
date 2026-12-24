@@ -46,7 +46,8 @@ public static partial class Hce600BlockStitchEngine
         bool explicitReplan = false,
         bool planOnly = false,
         bool forceRebuildSelected = false,
-        Hce600CameraAccuracyOptions? cameraAccuracyOptions = null)
+        Hce600CameraAccuracyOptions? cameraAccuracyOptions = null,
+        Action<int>? stageChanged = null)
     {
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
@@ -535,6 +536,7 @@ public static partial class Hce600BlockStitchEngine
 
                 if (!Directory.Exists(workspace))
                 {
+                    stageChanged?.Invoke(1);
                     int originalBlockFrameCount = sourceImages.Length;
                     string filterReportRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "FRAME_FILTER_REPORTS", blockId);
                     Directory.CreateDirectory(filterReportRoot);
@@ -635,6 +637,7 @@ public static partial class Hce600BlockStitchEngine
                                 if (File.Exists(candidateImagesTxt)) repairImagesTxt = candidateImagesTxt;
                             }
                         }
+                        stageChanged?.Invoke(6);
                         var repair = blockNamespace.TryGeoreferenceBlock(repairImagesTxt, imageDir,
                             blockControls, existingDensePly, repairPly,
                             Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT_REPAIR.csv"), cameraAccuracyOptions);
@@ -730,6 +733,7 @@ public static partial class Hce600BlockStitchEngine
                     featureArgs.Add(calibration.ToColmapParameters());
                 }
 
+                stageChanged?.Invoke(2);
                 progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
                 await Run(colmap, featureArgs, workspace, token, "POOLED", blockNumber, "pooled_feature_extractor", progress);
 
@@ -750,6 +754,7 @@ public static partial class Hce600BlockStitchEngine
                     pooledMatchList);
                 if (pooledPairList.Success)
                 {
+                    stageChanged?.Invoke(3);
                     progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±8 последовательных + до 18 пространственных (не более 26 соседей/кадр), R=30 м, |ΔH|≤4 м).");
                     // This list already includes temporal and spatial pairs. Never launch
                     // sequential_matcher after importer was attempted: it would repeat SIFT work
@@ -767,6 +772,7 @@ public static partial class Hce600BlockStitchEngine
                 }
                 else
                 {
+                    stageChanged?.Invoke(3);
                     report.Add("  Pooled Spatial + Sequence match list unavailable; using sequential_matcher fallback: " + pooledPairList.Message);
                     await Run(colmap, new[]
                     {
@@ -778,8 +784,9 @@ public static partial class Hce600BlockStitchEngine
                     }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
                 }
 
-                var mapperArgs = BuildMappingArguments(database, imageDir, sparse, threads, false);
-                await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper", progress);
+                stageChanged?.Invoke(4);
+                var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads);
+                await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_pose_prior_mapper", progress);
                 string? model = Directory.Exists(sparse)
                     ? Directory.GetDirectories(sparse)
                         .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
@@ -835,6 +842,7 @@ public static partial class Hce600BlockStitchEngine
                 if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace) == 0)
                     throw new InvalidDataException("COLMAP image_undistorter не создал undistorted images.");
 
+                stageChanged?.Invoke(5);
                 var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                     openMvsBin, denseWorkspace, openMvsOutput,
                     GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
@@ -843,6 +851,7 @@ public static partial class Hce600BlockStitchEngine
                 if (!dense.Success)
                     throw new InvalidOperationException("OpenMVS pooled dense reconstruction failed: " + dense.Message);
 
+                stageChanged?.Invoke(6);
                 var georeference = blockNamespace.TryGeoreferenceBlock(imagesTxt, imageDir,
                     blockControls, dense.DensePlyPath, georeferencedPly,
                     Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"), cameraAccuracyOptions);
