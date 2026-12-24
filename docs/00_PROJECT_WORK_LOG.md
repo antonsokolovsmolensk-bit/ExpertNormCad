@@ -1841,3 +1841,16 @@ CI на предыдущем HEAD 795a475 выявил регрессию в т�
 
 
 Исправление области видимости SQLite reader внесено после анализа exact-HEAD CI; обязательная полная Windows проверка требуется на текущем HEAD до публикации prerelease. [package]
+
+
+## 2026-12-25 — вторая попытка Global Graph: RANSAC завершён, ошибка чтения SQLite и CI
+
+Владелец уточнил хронологию: все исходные снимки уже были обработаны до текущей попытки. Первая группа блоков — результат старой pooled-схемы, которую неоднократно пытались объединить без успешного получения общей модели. Текущая вторая группа строится по новой логике Global Graph; это не первичная сборка двух партий снимков.
+
+Второй глобальный проход: 6 229 кадров / 26 ImageTask; SIFT по всем 26 задачам; COLMAP RANSAC — 187 718 геометрически проверенных пар, 88/88 batches, 147,3 мин, ExitCode=0. Сбой произошёл уже после RANSAC при чтении geometry из SQLite: InvalidCastException (DBNull → Byte[]) в ReadVerifiedGeometry. Это чтение NULL BLOB, а не повторный отказ геометрической верификации.
+
+CI на e68f8db1ad9feff98e5a3a12d07eef000900f53d: Windows build #3219 / run 51611133570 — FAILED при компиляции из-за CS0103 (featureTasks, turningEvents, pipelineSourceMap); feature prerelease #282 / run 51611133571 заблокирован ожиданием зелёного Windows CI. ZIP не собран.
+
+Исправление восстановления инициализации task namespace внесено в Core/Hce600GlobalGraphPreflight.cs, commit dc189fa939003c07e2de7fc82760b7ad23ee1b19. Восстановлены turning-event detection, формирование featureTasks из validFrames в порядке исходного списка ImageTask и source map; они доступны как в resume, так и в fresh ветке. Требуется exact-HEAD CI.
+
+Статусы: СДЕЛАНО В КОДЕ — null-safe BLOB reader, resume discovery/read-only validation, pHash tie-break и восстановление task mappings; CI — ожидается для dc189fa; СОБРАНО — нет; ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ — нет; prerelease — не опубликован. Сохранить первую группу блоков и все текущие результаты без изменений.
