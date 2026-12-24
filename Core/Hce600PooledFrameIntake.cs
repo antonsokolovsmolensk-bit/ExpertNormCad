@@ -68,9 +68,10 @@ public static class Hce600PooledFrameIntake
             string key = Hce600PooledBlockPlanner.FrameKey(frame);
             if (!local.Controls.TryGetValue(key, out var control) ||
                 !control.Easting.HasValue || !control.Northing.HasValue ||
-                !control.Elevation.HasValue || !control.Yaw.HasValue ||
+                !control.Elevation.HasValue ||
                 !double.IsFinite(control.Easting.Value) || !double.IsFinite(control.Northing.Value) ||
-                !double.IsFinite(control.Elevation.Value) || !double.IsFinite(control.Yaw.Value))
+                !double.IsFinite(control.Elevation.Value) ||
+                (control.Easting.Value == 0 && control.Northing.Value == 0 && control.Elevation.Value == 0))
             {
                 missing.Add(key);
                 continue;
@@ -84,13 +85,13 @@ public static class Hce600PooledFrameIntake
                 E = control.Easting,
                 N = control.Northing,
                 H = control.Elevation,
-                Yaw = control.Yaw,
+                Yaw = control.Yaw.HasValue && double.IsFinite(control.Yaw.Value) ? control.Yaw : null,
                 CalibrationFingerprint = calibrationFingerprint
             });
         }
         if (missing.Count > 0)
             throw new InvalidDataException("Pooled planning aborted: " + missing.Count +
-                " frames lack finite local E/N/H/Yaw in their own posFile_NE.txt. First missing keys: " +
+                " frames lack finite non-zero E/N/H in their own posFile_NE.txt. First missing keys: " +
                 string.Join(", ", missing.Take(12)));
 
         var plan = Hce600PooledBlockPlanner.Build(completed, options);
