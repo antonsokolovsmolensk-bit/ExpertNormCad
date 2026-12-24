@@ -1804,3 +1804,12 @@ No command in this stage targets the existing HCE600_Stitch_Current, legacy HCE6
 ### Follow-up correction — Job Object startup race
 
 A batch launcher can create COLMAP immediately after `Process.Start`, potentially before the launcher itself is assigned to the Windows Job Object. The hard-cap implementation now enumerates the process tree immediately after assigning the root and explicitly attaches all already-existing descendants. Future descendants inherit Job Object membership. The diagnostic reports the count of existing descendants assigned and any assignment failures. This correction is included in the pending exact-HEAD CI; it has not yet been validated on the owner's laptop.
+
+ 
+## 2026-12-24 — сохранение дальних визуальных связей и CPU-профиль
+
+Владелец справедливо остановил предложение ограничить VISUAL_RETRIEVAL радиусом 100 м: такое ограничение могло бы удалить реальные дальние петли и повторные наблюдения протяжённых объектов. Все 100-метровые ограничения из retrieval, graph builder, preflight и regression fixture отменены. Дальние пары сохраняются как кандидаты; только COLMAP geometric verification может подтвердить связь. Данные, не прошедшие инженерные допуски, остаются в OVERVIEW и не участвуют в WORKING DTM/DSM.
+
+Причина потенциального веера установлена в текущей реализации retrieval: для каждого кадра обязательно выбираются top-8 хеш-соседей по всему набору, абсолютный минимальный similarity score не задан; затем пары объединяются симметрично. Поэтому один кадр может стать соседом для большого числа других кадров (высокий incoming fan-in). Повторяющиеся снег/текстуры способны создавать ложные кандидаты. Следующая проверка — score distribution, per-frame degree/fan-in, координаты и геометрический статус IMG0000–IMG0007; без этих измерений не вводить hard distance/score veto.
+
+Laptop Safe изменён с двух до шести worker threads, affinity 6/12 normally и 3/12 при high load, BelowNormal/Idle priority и Windows Job Object hard cap 55% total machine capacity. Исправлено конфликтующее имя Job Object information class, вызывавшее CS0102. Эти изменения не сокращают кадры, каналы или геометрическую проверку. Текущий ноутбучный RANSAC не трогать. Статус этой записи: внесено в feature branch; exact-HEAD CI и package verification ожидаются.
