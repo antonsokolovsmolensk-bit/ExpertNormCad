@@ -1554,3 +1554,5 @@ OpenMVS не записывает в PLY provenance «эта точка пост
 ### 24.12.2026 — уточнение fixture для resume recovery при default-OFF intake
 
 Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` после перехода фильтра в режим по умолчанию OFF создавал декодируемые JPEG, но не создавал `posFile_NE.txt`. В этом режиме каждый кадр обязан иметь конечные ненулевые E/N/H; поэтому все четыре кадра корректно исключались как `invalid_coordinates`, и интеграционный тест падал до проверки recovery orchestration. В fixture добавлен локальный `posFile_NE.txt` с отдельными валидными координатами для четырёх кадров (включая вложенный `nested/frame_02.jpg`, сопоставление выполняется по basename). Production-фильтр и правила default-OFF не ослаблялись. Повторный Windows CI обязателен перед prerelease; пользовательские данные не затрагивались.
+
+Контрольный package commit после исправления fixture и синхронизации документации: повторный полный Windows CI должен выполняться на актуальном HEAD; prerelease не публиковать до зелёного CI точного SHA.
