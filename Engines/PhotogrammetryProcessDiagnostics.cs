@@ -148,10 +148,20 @@ namespace ExpertNormCAD.Engines
                     ["Журнал"] = logPath, ["CPU_логических"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture)
                 });
 
+            IDisposable? cpuJobLimiter = null;
             try
             {
                 if (!process.Start())
                     throw new InvalidOperationException("Process.Start вернул false: " + command);
+                // Assign immediately after Start: all subsequently spawned descendants inherit the Job Object.
+                cpuJobLimiter = PhotogrammetryJobCpuLimiter.TryAssign(process, out string cpuBudgetStatus);
+                WriteLine("resource-policy", cpuBudgetStatus);
+                SessionBlackBoxLogger.Log("Фотограмметрия / CPU budget", cpuBudgetStatus,
+                    new Dictionary<string, string> {
+                        ["PID"] = process.Id.ToString(CultureInfo.InvariantCulture),
+                        ["Логических_CPU"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
+                        ["Job_Object_Hard_Cap"] = cpuJobLimiter != null ? "ACTIVE" : "FALLBACK_AFFINITY_AND_THREADS"
+                    });
                 process.StandardInput.Close();
             }
             catch (Exception ex)
@@ -337,6 +347,7 @@ namespace ExpertNormCAD.Engines
             }
             finally
             {
+                cpuJobLimiter?.Dispose();
                 ComputerPerformanceMonitor.UnregisterHeavyChild(process);
                 GroundColmapProcessSupervisor.Unregister(process);
             }
