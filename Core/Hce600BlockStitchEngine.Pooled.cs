@@ -716,9 +716,11 @@ public static partial class Hce600BlockStitchEngine
                     throw new InvalidDataException("Pooled pose-prior mapper requires at least three unambiguous E/N/H priors from posFile_NE.txt. " + posePriors.Summary);
 
                 string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
+                var stagedBindings = blockNamespace.Bindings;
+                var stagedImagePaths = blockNamespace.GetStagedImagePaths(imageDir);
+                var sequenceGroups = stagedBindings.Select(x => x.TaskName).ToArray();
                 var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
-                    blockNamespace.GetStagedImagePaths(imageDir),
-                    pooledMatchList);
+                    stagedImagePaths, pooledMatchList, sequenceGroups);
                 if (pooledPairList.Success)
                 {
                     var matchListInfo = new FileInfo(pooledMatchList);
