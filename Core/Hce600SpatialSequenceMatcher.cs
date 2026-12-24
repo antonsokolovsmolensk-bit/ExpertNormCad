@@ -25,9 +25,11 @@ public static class Hce600SpatialSequenceMatcher
     private sealed record Position(double E, double N, double H, double? Yaw);
     private sealed record SpatialCandidate(int A, int B, double DistanceSquared, double HeightDifference, double YawDifference);
 
-    public static Result WriteMatchList(string taskDirectory, IReadOnlyList<string> images, string matchListPath)
+    public static Result WriteMatchList(string taskDirectory, IReadOnlyList<string> images, string matchListPath, IReadOnlyList<string>? sequenceGroupKeys = null)
     {
         ArgumentNullException.ThrowIfNull(images);
+        if (sequenceGroupKeys is not null && sequenceGroupKeys.Count != images.Count)
+            throw new ArgumentException("Sequence group count must match image count.", nameof(sequenceGroupKeys));
         if (images.Count < 2) return new(false, images.Count, 0, 0, 0, 0, "Недостаточно кадров.");
         string sidecar = Path.Combine(taskDirectory, "posFile_NE.txt");
         if (!File.Exists(sidecar)) return new(false, images.Count, 0, 0, 0, 0, "posFile_NE.txt отсутствует.");
@@ -63,12 +65,17 @@ public static class Hce600SpatialSequenceMatcher
         int sequencePairs = 0, spatialPairs = 0;
         for (int i = 0; i < images.Count; i++)
             for (int j = i + 1; j <= Math.Min(images.Count - 1, i + SequenceWindow); j++)
+            {
+                if (sequenceGroupKeys is not null &&
+                    !string.Equals(sequenceGroupKeys[i], sequenceGroupKeys[j], StringComparison.OrdinalIgnoreCase))
+                    continue;
                 if (pairs.Add(PairKey(i, j)))
                 {
                     sequencePairs++;
                     sequenceDegree[i]++;
                     sequenceDegree[j]++;
                 }
+            }
 
         var grid = new Dictionary<(int E, int N), List<int>>();
         var candidates = new List<SpatialCandidate>(Math.Min(images.Count * MaximumSpatialNeighborsPerFrame, 250_000));
