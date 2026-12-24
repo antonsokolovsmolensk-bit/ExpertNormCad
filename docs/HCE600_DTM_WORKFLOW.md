@@ -887,3 +887,14 @@ Resume discovery also scans timestamped sibling output roots sharing the selecte
 На commit e68f8db1ad9feff98e5a3a12d07eef000900f53d Windows build #3219 (run 51611133570) упал на CS0103 для трёх локальных переменных preflight; feature prerelease #282 (run 51611133571) остановлен зависимым gate. После восстановления построения turningEvents, featureTasks, pipelineSourceMap создан commit dc189fa939003c07e2de7fc82760b7ad23ee1b19. Новая проверка exact HEAD ещё не подтверждена. Не публиковать ZIP до зелёного Windows CI и проверки asset/SHA-256.
 
 Resume scope: повторно использовать только совпадающие frame inventory/FileHash, virtual images, keypoints и все сохранённые two_view_geometries для persisted CandidateEdges. Старые SQLite открываются read-only; создаётся новый timestamped run. Это повторное использование Global Graph SIFT/RANSAC, не обещание автоматического resume pooled mapper/OpenMVS.
+
+
+## 2026-12-25 — исправление Gate topology и COLMAP geometry read
+
+Gate Check на 6 229 кадрах выявил 35 046 verified пар, включая 28 346 config=2, но 0 углов >=3° и 6 229 singleton components. Проверка исходника выявила отсутствие поддержки COLMAP FULL_OPENCV model ID 6. Добавляется декодирование 12 параметров и rational radial/tangential undistortion перед RecoverPose.
+
+Топология и качество разделяются: все verified config=2 (inliers > 0) соединяют компоненты Gate и Primary/Context; угол >=3° не удаляет ребро из графа, а остаётся условием сильных независимых связей/межпроходных замков и 3D eligibility.
+
+ReadVerifiedGeometry выполняет bulk sequential reads и in-memory filtering вместо повторных chunked IN запросов; candidate ID index считывается один раз; VerifiedEdges и candidate status updates сохраняются в общей транзакции. COLMAP DB открывается read-only, CPU profile неизменен.
+
+Добавляются регрессии FULL_OPENCV model 6 + COLMAP 4.1.x BLOB layout и Gate connectivity для config=2 без угла. Буквальная реальная строка из пользовательской базы не приложена в diagnostics upload (там только hce600_global_graph.sqlite-shm); synthetic fixture не считать заменой real-row test. Mapper запускать только после успешного повторного Gate Check.

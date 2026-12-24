@@ -15,7 +15,7 @@ public static class Hce600GlobalGraphPartitioner
         string? ProtectionGroupId = null);
 
     public sealed record GraphEdge(string FrameA, string FrameB, double Weight,
-        string Channel, bool Is3DEligible, bool IsProtected = false);
+        string Channel, bool IsVerifiedGeometry, bool IsProtected = false);
 
     public sealed record Assignment(string FrameId, string BlockId, string Role,
         string Reason, string? AnchorFrameId, string? BoundaryEdgeKey);
@@ -105,7 +105,7 @@ public static class Hce600GlobalGraphPartitioner
 
         var frameById = frames.ToDictionary(x => x.FrameId, StringComparer.Ordinal);
         GraphEdge[] edges = sourceEdges.ToArray();
-        GraphEdge[] geometryEdges = edges.Where(x => x.Is3DEligible).ToArray();
+        GraphEdge[] geometryEdges = edges.Where(x => x.IsVerifiedGeometry).ToArray();
         foreach (GraphEdge edge in edges)
         {
             if (!frameById.ContainsKey(edge.FrameA) || !frameById.ContainsKey(edge.FrameB) ||
@@ -278,17 +278,29 @@ public static class Hce600GlobalGraphPartitioner
 
         var independentDegree = frames.ToDictionary(x => x.FrameId, _ => 0, StringComparer.Ordinal);
         var graphDegree = frames.ToDictionary(x => x.FrameId, _ => 0, StringComparer.Ordinal);
+        var verifiedLinkedFrames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (GateEdge edge in verified)
+        {
+            verifiedLinkedFrames.Add(edge.FrameA);
+            verifiedLinkedFrames.Add(edge.FrameB);
+        }
         int interpassPairs = 0;
         var union = new UnionFind();
         foreach (GateFrame frame in frames) union.Add(frame.FrameId);
+
+        // All verified config=2 edges define topology; >=3 degrees is a separate
+        // quality gate for independent links and strong inter-pass pair locks.
+        foreach (GateEdge edge in config2)
+        {
+            if (!frameById.ContainsKey(edge.FrameA) || !frameById.ContainsKey(edge.FrameB)) continue;
+            graphDegree[edge.FrameA]++;
+            graphDegree[edge.FrameB]++;
+            union.Union(edge.FrameA, edge.FrameB);
+        }
         foreach (GateEdge edge in sufficientAngle)
         {
             if (!frameById.TryGetValue(edge.FrameA, out GateFrame? a) ||
                 !frameById.TryGetValue(edge.FrameB, out GateFrame? b)) continue;
-            graphDegree[edge.FrameA]++;
-            graphDegree[edge.FrameB]++;
-            union.Union(edge.FrameA, edge.FrameB);
-
             bool independent = !string.Equals(a.ImageTaskId, b.ImageTaskId, StringComparison.OrdinalIgnoreCase) ||
                 Math.Abs((long)a.CaptureIndex - b.CaptureIndex) > o.MinIndependentIndexGap;
             if (!independent) continue;
@@ -322,8 +334,8 @@ public static class Hce600GlobalGraphPartitioner
                 string.Equals(union.Find(frame.FrameId), mainComponentRoot, StringComparison.Ordinal))
                 continue;
             string reason = graphDegree[frame.FrameId] == 0
-                ? (verified.Any(e => e.FrameA == frame.FrameId || e.FrameB == frame.FrameId)
-                    ? "NO_3D_ELIGIBLE_LINK" : "NO_VERIFIED_INLIER_LINK")
+                ? (verifiedLinkedFrames.Contains(frame.FrameId)
+                    ? "NO_CALIBRATED_CONFIG2_LINK" : "NO_VERIFIED_INLIER_LINK")
                 : "OUTSIDE_MAIN_COMPONENT";
             isolated.Add(new IsolatedFrame(frame.FrameId, reason));
         }

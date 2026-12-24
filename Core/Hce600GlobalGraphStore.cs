@@ -43,6 +43,9 @@ public sealed class Hce600GlobalGraphStore : IDisposable
         string GeometryStatus, bool Is3DEligible, bool IsInterpassPairEligible,
         bool IsInitialPairEligible, DateTime? CreatedUtc = null);
 
+    public sealed record CandidateEdgeStatusUpdate(long CandidateEdgeId, string Status,
+        string? RejectionReason = null);
+
     public sealed record BlockAssignmentRecord(
         string FrameId, string BlockId, string AssignmentRole, string AssignmentReason,
         string? AnchorFrameId, long? BoundaryEdgeId, string AssignmentRunId,
@@ -253,6 +256,23 @@ VALUES(@a,@b,@channel,@version,@distance,@height,@yaw,@track,@retrieval,@score,@
         return count;
     }
 
+    public Dictionary<(string FrameIdA, string FrameIdB, string Channel, string AlgorithmVersion), long>
+        LoadCandidateEdgeIdIndex()
+    {
+        ThrowIfDisposed();
+        var result = new Dictionary<(string, string, string, string), long>();
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT candidate_edge_id,frame_id_a,frame_id_b,channel,algorithm_version FROM CandidateEdges";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            string a = reader.GetString(1), b = reader.GetString(2);
+            if (string.CompareOrdinal(a, b) > 0) (a, b) = (b, a);
+            result[(a, b, reader.GetString(3), reader.GetString(4))] = reader.GetInt64(0);
+        }
+        return result;
+    }
+
     public long? FindCandidateEdgeId(string frameIdA, string frameIdB, string channel, string algorithmVersion)
     {
         ThrowIfDisposed();
@@ -265,10 +285,12 @@ VALUES(@a,@b,@channel,@version,@distance,@height,@yaw,@track,@retrieval,@score,@
         return value is null || value is DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
-    public int InsertVerifiedEdges(IEnumerable<VerifiedEdgeRecord> edges)
+    public int InsertVerifiedEdges(IEnumerable<VerifiedEdgeRecord> edges,
+        IEnumerable<CandidateEdgeStatusUpdate>? candidateStatuses = null)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(edges);
+        CandidateEdgeStatusUpdate[] statusUpdates = candidateStatuses?.ToArray() ?? Array.Empty<CandidateEdgeStatusUpdate>();
         using var tx = _connection.BeginTransaction();
         int count = 0;
         foreach (VerifiedEdgeRecord e in edges)
@@ -302,6 +324,27 @@ VALUES(@edge,@run,@config,@inliers,@matches,@ratio,@baseline,@angle,@reproj,@sta
             Add(cmd, "@initial", e.IsInitialPairEligible ? 1 : 0);
             Add(cmd, "@created", Iso(e.CreatedUtc ?? DateTime.UtcNow));
             count += cmd.ExecuteNonQuery();
+        }
+        if (statusUpdates.Length > 0)
+        {
+            string[] allowed = { "GENERATED", "PENDING_VERIFICATION", "VERIFIED", "REJECTED", "DEFERRED", "ERROR" };
+            using var statusCommand = _connection.CreateCommand();
+            statusCommand.Transaction = tx;
+            statusCommand.CommandText = "UPDATE CandidateEdges SET candidate_status=@status,rejection_reason=@reason WHERE candidate_edge_id=@id;";
+            Add(statusCommand, "@status", "VERIFIED");
+            Add(statusCommand, "@reason", null);
+            Add(statusCommand, "@id", 0L);
+            statusCommand.Prepare();
+            foreach (CandidateEdgeStatusUpdate update in statusUpdates)
+            {
+                if (!allowed.Contains(update.Status, StringComparer.Ordinal))
+                    throw new ArgumentOutOfRangeException(nameof(candidateStatuses), "Invalid candidate status: " + update.Status);
+                statusCommand.Parameters["@status"].Value = update.Status;
+                statusCommand.Parameters["@reason"].Value = update.RejectionReason is null ? DBNull.Value : update.RejectionReason;
+                statusCommand.Parameters["@id"].Value = update.CandidateEdgeId;
+                if (statusCommand.ExecuteNonQuery() != 1)
+                    throw new KeyNotFoundException("Candidate edge not found: " + update.CandidateEdgeId);
+            }
         }
         tx.Commit();
         return count;

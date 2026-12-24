@@ -9682,3 +9682,16 @@ The Job Object is assigned to the launcher immediately after process start. Beca
 Статус после исправления: кодовая правка внесена; exact-HEAD Windows CI для dc189fa ещё не подтверждён; контрольный ZIP и prerelease не опубликованы. Следующий шаг — проверить оба workflow на точном HEAD, разобрать логи; только при зелёном полном Windows CI разрешена упаковка и проверка Release metadata/asset/SHA-256. Никаких изменений пользовательских очередей, текущих результатов и исходных снимков не выполнять.
 
 [package]
+
+
+## 2026-12-25 — Gate Check 6 229 кадров: geometry-angle and connectivity findings
+
+Фактический Gate Check run `20261224_161119_253_5e08bef9`: 6 229 VALID кадров; 107 718 уникальных candidate pairs (SEQUENTIAL 48 906, SPATIAL 55 938, VISUAL_RETRIEVAL 48 375, RETURN_LOOP 1 952, TURNING 111); 35 046 verified pairs (inliers > 0); 28 346 config=2 (80,88% от verified); 0 config=2 с углом >=3°; 6 229 компонент по одному кадру.
+
+В исходном коде обнаружено отсутствие поддержки COLMAP camera model ID 6 `FULL_OPENCV` в `ParseCamera`. Для таких камер `Supported=false`, поэтому `ComputeMedianTriangulationAngle` не запускает `RecoverPose` и возвращает null. Добавляется поддержка 12 параметров FULL_OPENCV (fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6) с рациональной радиальной моделью. Row-major layout E и пары uint32 в `two_view_geometries.data` проверяются независимыми регрессиями.
+
+Архитектурное правило: все геометрически подтверждённые config=2 пары (inliers > 0) участвуют в связности Gate и Primary/Context. Угол >=3° остаётся отдельным условием для сильных независимых связей, межпроходных замков и 3D eligibility; он не удаляет ребро из топологии.
+
+Производительность: `ReadVerifiedGeometry` переводится с chunked `IN(...)` запросов на последовательное чтение таблиц `matches`, `two_view_geometries` и нужных keypoints с фильтрацией по HashSet/Dictionary. CandidateEdge ID индекс загружается одним SELECT. VerifiedEdges и CandidateEdge status updates записываются одной SQLite-транзакцией. Исходная COLMAP база остаётся read-only. CPU worker/priority policy не меняется.
+
+Синтетическая регрессия COLMAP 4.1.x FULL_OPENCV BLOB layout не подменяет тест на буквальной строке из пользовательской database.db. В доступной диагностической загрузке есть только `hce600_global_graph.sqlite-shm`, но нет исходной `_IMAGE_TASK_GRAPH/database.db` и сырых BLOB keypoints/camera params. До получения реальной записи нельзя утверждать, что тест использует именно фактическую строку объекта. Контрольный mapper не запускать до нового Gate Check.

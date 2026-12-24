@@ -101,9 +101,11 @@ public static class Hce600GlobalGraphRegression
         TestCandidateBuilder();
         TestVisualRetrieval(root);
         TestNullableColmapGeometryBlobs();
+        TestFullOpenCvTriangulation();
         TestPrimarySurfaceOwnership(root);
         TestGraphPartitioning();
         TestGateMetrics();
+        TestConfig2ConnectivityWithoutAngle();
     }
 
     private static void TestCandidateBuilder()
@@ -322,6 +324,55 @@ public static class Hce600GlobalGraphRegression
         Require(!disconnected.Passed && disconnected.IsolatedFrames.Count == 2 &&
             disconnected.IsolatedFrames.All(x => x.Reason == "OUTSIDE_MAIN_COMPONENT"),
             "Gate must report every frame in a secondary component, not only degree-zero vertices.");
+    }
+
+    private static void TestFullOpenCvTriangulation()
+    {
+        const int count = 16;
+        const double fx = 1000, fy = 1000;
+        var kp1 = new List<byte>(); var kp2 = new List<byte>(); var matches = new List<byte>();
+        for (int i = 0; i < count; i++)
+        {
+            double x = ((i % 4) - 1.5) * 0.35, y = ((i / 4) - 1.5) * 0.25, z = 6.0 + i * 0.15;
+            foreach (float v in new[] { (float)(fx * x / z), (float)(fy * y / z), 1f, 0f, 0f, 0f })
+                kp1.AddRange(BitConverter.GetBytes(v));
+            foreach (float v in new[] { (float)(fx * (x - 1.0) / z), (float)(fy * y / z), 1f, 0f, 0f, 0f })
+                kp2.AddRange(BitConverter.GetBytes(v));
+            matches.AddRange(BitConverter.GetBytes((uint)i));
+            matches.AddRange(BitConverter.GetBytes((uint)i));
+        }
+        // COLMAP FULL_OPENCV ID 6: fx,fy,cx,cy,k1,k2,p1,p2,k3,k4,k5,k6.
+        byte[] camera = new[] { fx, fy, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d }
+            .SelectMany(BitConverter.GetBytes).ToArray();
+        // Row-major E for horizontal translation; matches are uint32 index pairs.
+        byte[] essential = new[] { 0d, 0d, 0d, 0d, 0d, 1d, 0d, -1d, 0d }
+            .SelectMany(BitConverter.GetBytes).ToArray();
+        double? angle = Hce600GlobalGraphPreflight.ComputeMedianTriangulationAngleFromColmapBlobs(
+            6, camera, 6, camera, essential, matches.ToArray(), count,
+            count, 6, kp1.ToArray(), count, 6, kp2.ToArray());
+        Require(angle.HasValue && double.IsFinite(angle.Value) && angle.Value > 3.0,
+            "COLMAP FULL_OPENCV model 6 must produce a finite triangulation angle above 3 degrees.");
+    }
+
+    private static void TestConfig2ConnectivityWithoutAngle()
+    {
+        var frames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("A", "T1", 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("B", "T2", 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "T3", 0)
+        };
+        var edges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("A", "B", 25, 2, 4.0, null),
+            new Hce600GlobalGraphPartitioner.GateEdge("B", "C", 30, 2, 5.0, 1.5)
+        };
+        var metrics = Hce600GlobalGraphPartitioner.EvaluateGate(frames, edges, 3);
+        Require(metrics.ConnectedComponents == 1 && metrics.LargestComponentFrames == 3 &&
+            Math.Abs(metrics.LargestComponentShare - 1.0) < 1e-9,
+            "Every verified config=2 edge must contribute to graph connectivity without an angle threshold.");
+        Require(metrics.Config2WithSufficientAngle == 0,
+            "The 3-degree threshold must remain a separate quality metric.");
     }
 
     private static void Require(bool condition, string message)

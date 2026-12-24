@@ -35,7 +35,8 @@ public static class Hce600GlobalGraphPreflight
         Hce600PooledBlockPlanner.Plan Plan);
 
     private sealed record CameraInfo(int Model, double Fx, double Fy, double Cx, double Cy,
-        double K1, double K2, double P1, double P2, bool Supported);
+        double K1, double K2, double P1, double P2,
+        double K3, double K4, double K5, double K6, bool Supported);
     private sealed record Geometry(int Config, int Inliers, int Matches, double? Angle);
     private sealed record ImageInfo(long Id, string Name, long CameraId);
 
@@ -160,6 +161,8 @@ public static class Hce600GlobalGraphPreflight
             .ToArray();
         var gateEdges = new List<Hce600GlobalGraphPartitioner.GateEdge>(candidateGroups.Length);
         var verifiedRecords = new List<Hce600GlobalGraphStore.VerifiedEdgeRecord>(candidateGroups.Length);
+        var candidateStatusUpdates = new List<Hce600GlobalGraphStore.CandidateEdgeStatusUpdate>(candidates.Count);
+        var candidateEdgeIdIndex = store.LoadCandidateEdgeIdIndex();
         var canonicalByPair = new Dictionary<string, Hce600GlobalGraphStore.CandidateEdgeRecord>(StringComparer.Ordinal);
         string verificationRunId = runId + "-COLMAP";
         foreach (var group in candidateGroups)
@@ -189,14 +192,14 @@ public static class Hce600GlobalGraphPreflight
                     1 => "UNCALIBRATED",
                     3 => "PLANAR_ONLY",
                     6 => "DEGENERATE",
-                    2 when !angle.HasValue => "VERIFICATION_ERROR",
+                    2 when !angle.HasValue => "CALIBRATED_ANGLE_UNAVAILABLE",
                     2 when angle.Value < 3.0 => "CALIBRATED_LOW_PARALLAX",
                     2 => "GEOMETRY_VALID",
                     _ => "VERIFICATION_ERROR"
                 };
-            long candidateId = store.FindCandidateEdgeId(canonical.FrameIdA, canonical.FrameIdB,
-                canonical.Channel, canonical.AlgorithmVersion)
-                ?? throw new InvalidDataException("Canonical candidate edge was not persisted.");
+            if (!candidateEdgeIdIndex.TryGetValue(CandidateLookupKey(canonical.FrameIdA,
+                canonical.FrameIdB, canonical.Channel, canonical.AlgorithmVersion), out long candidateId))
+                throw new InvalidDataException("Canonical candidate edge was not persisted in the bulk ID index.");
             verifiedRecords.Add(new Hce600GlobalGraphStore.VerifiedEdgeRecord(
                 candidateId, verificationRunId, config, inliers, matches, ratio,
                 baseline, angle, null, geometryStatus, angleOk,
@@ -204,16 +207,17 @@ public static class Hce600GlobalGraphPreflight
 
             foreach (var edge in group)
             {
-                long edgeId = store.FindCandidateEdgeId(edge.FrameIdA, edge.FrameIdB,
-                    edge.Channel, edge.AlgorithmVersion)
-                    ?? throw new InvalidDataException("Candidate edge disappeared before status update.");
-                store.UpdateCandidateEdgeStatus(edgeId, inliers > 0 ? "VERIFIED" : "REJECTED",
-                    inliers > 0 ? null : "COLMAP produced no verified inlier geometry for this pair.");
+                if (!candidateEdgeIdIndex.TryGetValue(CandidateLookupKey(edge.FrameIdA,
+                    edge.FrameIdB, edge.Channel, edge.AlgorithmVersion), out long edgeId))
+                    throw new InvalidDataException("Candidate edge disappeared from the bulk ID index.");
+                candidateStatusUpdates.Add(new Hce600GlobalGraphStore.CandidateEdgeStatusUpdate(
+                    edgeId, inliers > 0 ? "VERIFIED" : "REJECTED",
+                    inliers > 0 ? null : "COLMAP produced no verified inlier geometry for this pair."));
             }
             gateEdges.Add(new Hce600GlobalGraphPartitioner.GateEdge(
                 canonical.FrameIdA, canonical.FrameIdB, inliers, config, baseline, angle));
         }
-        store.InsertVerifiedEdges(verifiedRecords);
+        store.InsertVerifiedEdges(verifiedRecords, candidateStatusUpdates);
 
         var gateFrames = graphFrames.Select(x =>
             new Hce600GlobalGraphPartitioner.GateFrame(x.FrameId, x.ImageTaskId, x.CaptureIndex)).ToArray();
@@ -227,14 +231,14 @@ public static class Hce600GlobalGraphPreflight
             x.FrameId, x.ImageTaskId, x.CaptureIndex,
             turnGroupByFrame.TryGetValue(x.FrameId, out string? group) ? group : null)).ToArray();
         var partitionEdges = new List<Hce600GlobalGraphPartitioner.GraphEdge>();
-        foreach (var edge in gateEdges.Where(x => x.ColmapConfig == 2 &&
-            x.InlierCount > 0 && x.TriangulationAngleDeg.HasValue &&
-            double.IsFinite(x.TriangulationAngleDeg.Value) && x.TriangulationAngleDeg.Value >= 3.0))
+        foreach (var edge in gateEdges.Where(x => x.ColmapConfig == 2 && x.InlierCount > 0))
         {
             string pair = PairKey(edge.FrameA, edge.FrameB);
             var candidate = canonicalByPair[pair];
-            double ratio = edge.InlierCount > 0 ? Math.Min(1.0, edge.InlierCount / 500.0) : 0;
-            double angleWeight = Math.Sin(Math.Min(89.0, edge.TriangulationAngleDeg!.Value) * Math.PI / 180.0);
+            double ratio = Math.Min(1.0, edge.InlierCount / 500.0);
+            double angleWeight = edge.TriangulationAngleDeg.HasValue && double.IsFinite(edge.TriangulationAngleDeg.Value)
+                ? Math.Sin(Math.Clamp(edge.TriangulationAngleDeg.Value, 0.0, 89.0) * Math.PI / 180.0)
+                : 0.05;
             double channelWeight = candidate.Channel switch
             {
                 "TURNING" => 2.0,
@@ -374,57 +378,54 @@ public static class Hce600GlobalGraphPreflight
             pairToIds[pairId] = (group.Key, low, high);
         }
 
-        var matchCounts = new Dictionary<long, int>();
+        var pairIdSet = pairToIds.Keys.ToHashSet();
+        var matchCounts = new Dictionary<long, int>(pairIdSet.Count);
         var geometryRows = new Dictionary<long, (int Rows, byte[] Data, int Config, byte[] E)>();
-        foreach (var chunk in pairToIds.Keys.Chunk(350))
+
+        // Source COLMAP DB is immutable: scan each table once and retain requested records.
+        using (var command = connection.CreateCommand())
         {
-            using var command = connection.CreateCommand();
-            var parameters = new List<string>();
-            for (int i = 0; i < chunk.Length; i++)
+            command.CommandText = "SELECT pair_id,rows FROM matches";
+            using var reader = command.ExecuteReader();
+            int scanned = 0;
+            while (reader.Read())
             {
-                string p = "$p" + i.ToString(CultureInfo.InvariantCulture);
-                parameters.Add(p); command.Parameters.AddWithValue(p, chunk[i]);
-            }
-            string list = string.Join(",", parameters);
-            command.CommandText = "SELECT pair_id,rows FROM matches WHERE pair_id IN (" + list + ")";
-            using (var reader = command.ExecuteReader())
-                while (reader.Read()) matchCounts[reader.GetInt64(0)] = reader.GetInt32(1);
-            command.CommandText = "SELECT pair_id,rows,data,config,E,F,H FROM two_view_geometries WHERE pair_id IN (" + list + ")";
-            using (var reader = command.ExecuteReader())
-            {
-                while (reader.Read())
-                {
-                    geometryRows[reader.GetInt64(0)] = (
-                        reader.GetInt32(1), ReadNullableBlob(reader, 2), reader.GetInt32(3),
-                        ReadNullableBlob(reader, 4));
-                    // COLMAP may leave F/H NULL for uncalibrated or degenerate pairs.
-                    // Read them explicitly through the same DBNull-safe path even though
-                    // triangulation currently consumes only E.
-                    _ = ReadNullableBlob(reader, 5);
-                    _ = ReadNullableBlob(reader, 6);
-                }
+                if ((++scanned & 4095) == 0) token.ThrowIfCancellationRequested();
+                long id = reader.GetInt64(0);
+                if (pairIdSet.Contains(id)) matchCounts[id] = reader.GetInt32(1);
             }
         }
-
-        var requiredKeypoints = geometryRows.Where(x => x.Value.Config == 2 && x.Value.Rows > 0 && x.Value.E.Length == 9 * sizeof(double))
-            .SelectMany(x => new[] { pairToIds[x.Key].A, pairToIds[x.Key].B })
-            .Distinct().ToArray();
-        var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>();
-        foreach (var chunk in requiredKeypoints.Chunk(300))
+        using (var command = connection.CreateCommand())
         {
-            token.ThrowIfCancellationRequested();
-            using var command = connection.CreateCommand();
-            var parameters = new List<string>();
-            for (int i = 0; i < chunk.Length; i++)
-            {
-                string p = "$i" + i.ToString(CultureInfo.InvariantCulture);
-                parameters.Add(p); command.Parameters.AddWithValue(p, chunk[i]);
-            }
-            command.CommandText = "SELECT image_id,rows,cols,data FROM keypoints WHERE image_id IN (" +
-                string.Join(",", parameters) + ")";
+            command.CommandText = "SELECT pair_id,rows,data,config,E FROM two_view_geometries";
             using var reader = command.ExecuteReader();
+            int scanned = 0;
             while (reader.Read())
-                keypoints[reader.GetInt64(0)] = (reader.GetInt32(1), reader.GetInt32(2), (byte[])reader[3]);
+            {
+                if ((++scanned & 4095) == 0) token.ThrowIfCancellationRequested();
+                long id = reader.GetInt64(0);
+                if (!pairIdSet.Contains(id)) continue;
+                geometryRows[id] = (reader.GetInt32(1), ReadNullableBlob(reader, 2),
+                    reader.GetInt32(3), ReadNullableBlob(reader, 4));
+            }
+        }
+        var requiredKeypointIds = geometryRows
+            .Where(x => x.Value.Config == 2 && x.Value.Rows > 0 && x.Value.E.Length == 9 * sizeof(double))
+            .SelectMany(x => new[] { pairToIds[x.Key].A, pairToIds[x.Key].B }).ToHashSet();
+        var keypoints = new Dictionary<long, (int Rows, int Cols, byte[] Data)>(requiredKeypointIds.Count);
+        if (requiredKeypointIds.Count > 0)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT image_id,rows,cols,data FROM keypoints";
+            using var reader = command.ExecuteReader();
+            int scanned = 0;
+            while (reader.Read())
+            {
+                if ((++scanned & 1023) == 0) token.ThrowIfCancellationRequested();
+                long id = reader.GetInt64(0);
+                if (requiredKeypointIds.Contains(id))
+                    keypoints[id] = (reader.GetInt32(1), reader.GetInt32(2), ReadNullableBlob(reader, 3));
+            }
         }
 
         foreach (var pair in pairToIds)
@@ -461,6 +462,21 @@ public static class Hce600GlobalGraphPreflight
         if (ordinal < 0 || ordinal >= reader.FieldCount) throw new ArgumentOutOfRangeException(nameof(ordinal));
         return reader.IsDBNull(ordinal) ? Array.Empty<byte>() :
             reader.GetValue(ordinal) as byte[] ?? Array.Empty<byte>();
+    }
+
+    /// <summary>Regression seam for COLMAP 4.1.x Essential, match and keypoint BLOBs.</summary>
+    public static double? ComputeMedianTriangulationAngleFromColmapBlobs(
+        int cameraModel1, byte[] cameraParams1, int cameraModel2, byte[] cameraParams2,
+        byte[] essential, byte[] matches, int rows,
+        int keypointRows1, int keypointCols1, byte[] keypointData1,
+        int keypointRows2, int keypointCols2, byte[] keypointData2)
+    {
+        ArgumentNullException.ThrowIfNull(cameraParams1);
+        ArgumentNullException.ThrowIfNull(cameraParams2);
+        return ComputeMedianTriangulationAngle(essential, matches, rows,
+            (keypointRows1, keypointCols1, keypointData1),
+            (keypointRows2, keypointCols2, keypointData2),
+            ParseCamera(cameraModel1, cameraParams1), ParseCamera(cameraModel2, cameraParams2));
     }
 
     private static double? ComputeMedianTriangulationAngle(byte[] essential, byte[] matches, int rows,
@@ -549,35 +565,50 @@ public static class Hce600GlobalGraphPreflight
 
     private static CameraInfo ParseCamera(int model, byte[] bytes)
     {
+        if (bytes is null || bytes.Length % sizeof(double) != 0)
+            return new CameraInfo(model, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
         int count = bytes.Length / sizeof(double);
         var p = new double[count];
         for (int i = 0; i < count; i++) p[i] = BitConverter.ToDouble(bytes, i * sizeof(double));
-        if (model == 0 && p.Length >= 3)
-            return new CameraInfo(model, p[0], p[0], p[1], p[2], 0, 0, 0, 0, true);
-        if (model == 1 && p.Length >= 4)
-            return new CameraInfo(model, p[0], p[1], p[2], p[3], 0, 0, 0, 0, true);
-        if (model == 2 && p.Length >= 4)
-            return new CameraInfo(model, p[0], p[0], p[1], p[2], p[3], 0, 0, 0, true);
-        if (model == 3 && p.Length >= 5)
-            return new CameraInfo(model, p[0], p[0], p[1], p[2], p[3], p[4], 0, 0, true);
-        if (model == 4 && p.Length >= 8)
-            return new CameraInfo(model, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], true);
-        return new CameraInfo(model, 0, 0, 0, 0, 0, 0, 0, 0, false);
+        CameraInfo Create(double fx, double fy, double cx, double cy,
+            double k1, double k2, double p1, double p2,
+            double k3 = 0, double k4 = 0, double k5 = 0, double k6 = 0)
+        {
+            bool supported = fx > 0 && fy > 0 && double.IsFinite(fx) && double.IsFinite(fy) &&
+                new[] { cx, cy, k1, k2, p1, p2, k3, k4, k5, k6 }.All(double.IsFinite);
+            return new CameraInfo(model, fx, fy, cx, cy, k1, k2, p1, p2,
+                k3, k4, k5, k6, supported);
+        }
+        // COLMAP camera model IDs: 0 SIMPLE_PINHOLE, 1 PINHOLE,
+        // 2 SIMPLE_RADIAL, 3 RADIAL, 4 OPENCV, 6 FULL_OPENCV.
+        if (model == 0 && p.Length >= 3) return Create(p[0], p[0], p[1], p[2]);
+        if (model == 1 && p.Length >= 4) return Create(p[0], p[1], p[2], p[3]);
+        if (model == 2 && p.Length >= 4) return Create(p[0], p[0], p[1], p[2], p[3]);
+        if (model == 3 && p.Length >= 5) return Create(p[0], p[0], p[1], p[2], p[3], p[4]);
+        if (model == 4 && p.Length >= 8) return Create(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+        if (model == 6 && p.Length >= 12)
+            return Create(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
+        return new CameraInfo(model, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
     }
 
     private static (double X, double Y) Undistort(double u, double v, CameraInfo c)
     {
         double xd = (u - c.Cx) / c.Fx, yd = (v - c.Cy) / c.Fy;
         double x = xd, y = yd;
-        for (int i = 0; i < 8; i++)
+        // Invert OPENCV/FULL_OPENCV: rational radial k1..k6 + tangential p1,p2.
+        for (int i = 0; i < 15; i++)
         {
-            double r2 = x * x + y * y;
-            double radial = 1 + c.K1 * r2 + c.K2 * r2 * r2;
+            double r2 = x * x + y * y, r4 = r2 * r2, r6 = r4 * r2;
+            double numerator = 1 + c.K1 * r2 + c.K2 * r4 + c.K3 * r6;
+            double denominator = 1 + c.K4 * r2 + c.K5 * r4 + c.K6 * r6;
+            if (!double.IsFinite(numerator) || !double.IsFinite(denominator) || Math.Abs(denominator) < 1e-12) break;
+            double radial = numerator / denominator;
             double dx = 2 * c.P1 * x * y + c.P2 * (r2 + 2 * x * x);
             double dy = c.P1 * (r2 + 2 * y * y) + 2 * c.P2 * x * y;
-            if (Math.Abs(radial) < 1e-12) break;
-            x = (xd - dx) / radial;
-            y = (yd - dy) / radial;
+            if (!double.IsFinite(radial) || Math.Abs(radial) < 1e-12) break;
+            double nx = (xd - dx) / radial, ny = (yd - dy) / radial;
+            if (!double.IsFinite(nx) || !double.IsFinite(ny)) break;
+            x = nx; y = ny;
         }
         return (x, y);
     }
@@ -880,6 +911,13 @@ public static class Hce600GlobalGraphPreflight
 
     private static string PairKey(string a, string b) =>
         string.CompareOrdinal(a, b) <= 0 ? a + "|" + b : b + "|" + a;
+
+    private static (string FrameIdA, string FrameIdB, string Channel, string AlgorithmVersion)
+        CandidateLookupKey(string a, string b, string channel, string version)
+    {
+        if (string.CompareOrdinal(a, b) > 0) (a, b) = (b, a);
+        return (a, b, channel, version);
+    }
 
     private static string N(double? value) => value.HasValue && double.IsFinite(value.Value)
         ? value.Value.ToString("R", CultureInfo.InvariantCulture) : "";

@@ -1862,3 +1862,14 @@ CI на e68f8db1ad9feff98e5a3a12d07eef000900f53d: Windows build #3219 / run 5161
 - Log review corrected the initial diagnosis: the fixture with a third image was not the root cause. The actual defect was an inverted replacement comparison in `KeepNearest`: with the reversed .NET PriorityQueue comparer (worst candidate at heap root), the code replaced that worst candidate when the incoming candidate was worse, allowing a zero-distance identical-image pair to be evicted.
 - Corrected condition in `Core/Hce600GlobalVisualRetrieval.cs`: replace the root only when `RetrievalPriorityComparer.Compare(priority, worst) > 0`. Pair-specific deterministic tie-breaking and the 128-identical-frame hub regression remain intact; no geographic cutoff is introduced, and remote VISUAL_RETRIEVAL candidates remain allowed.
 - Fix commit: `a34a372c14f66a7afe05574bc8e9d831e4900482`. CI must pass on this exact HEAD before any prerelease is considered. No user laptop processing or source data was touched.
+
+
+## 2026-12-25 — Gate Check: дефект угла, топология и стоимость SQLite
+
+Получен Gate Check run `20261224_161119_253_5e08bef9`: 6 229/6 229 VALID; 107 718 candidate pairs; 35 046 verified (inliers > 0); 28 346 config=2 (80,88% verified); config=2 angle >=3° — 0; 6 229 компонентов по одному кадру. Gate корректно заблокировал mapper.
+
+В коде выявлено отсутствие поддержки COLMAP camera model ID 6 FULL_OPENCV: ParseCamera помечал эти камеры неподдерживаемыми, и расчёт угла завершался null до RecoverPose. Добавляется декодирование всех 12 параметров и rational radial/tangential undistortion. Все verified config=2 (inliers > 0) соединяют компоненты Gate и Primary/Context; угол >=3° остаётся условием независимых связей/межпроходных опор и отдельного качества, но не удаляет ребро из топологии.
+
+Ускорение чтения: вместо chunked IN запросов выполняются последовательные SELECT по matches/two_view_geometries/keypoints с in-memory pair/image dictionaries; CandidateEdge IDs читаются одним запросом; verified rows и статусы кандидатов сохраняются в одной транзакции. CPU-safe профиль не меняется.
+
+Добавляется синтетическая FULL_OPENCV regression и Gate regression для config=2 без достаточного угла. Буквальная реальная строка из пользовательской database.db не была доступна в диагностической загрузке: там только hce600_global_graph.sqlite-shm, без исходной COLMAP database.db и BLOB keypoints/camera params. Не обозначать synthetic fixture как real-row test. Mapper не запускать до повторного Gate Check.
