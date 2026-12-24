@@ -1664,7 +1664,7 @@ Windows CI #3137 выявил, что `TestHce600ResumeArtifactRecovery` пос�
 
 ### Итоговая проверка
 
-<badge color="success">CI #3158 — SUCCESS</badge>
+CI #3158 — SUCCESS
 
 Windows CI run \`51552345922\` завершился success:
 - OpenMVS CPU-only smoke test — success;
