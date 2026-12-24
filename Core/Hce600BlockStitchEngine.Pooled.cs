@@ -720,7 +720,8 @@ public static partial class Hce600BlockStitchEngine
                 var stagedImagePaths = blockNamespace.GetStagedImagePaths(imageDir);
                 var sequenceGroups = stagedBindings.Select(x => x.TaskName).ToArray();
                 var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
-                    stagedImagePaths, pooledMatchList, sequenceGroups);
+                    stagedImagePaths, pooledMatchList, sequenceGroups,
+                    sidecarFilePath: posePriorSidecarPath);
                 if (pooledPairList.Success)
                 {
                     var matchListInfo = new FileInfo(pooledMatchList);
