@@ -1854,3 +1854,11 @@ CI на e68f8db1ad9feff98e5a3a12d07eef000900f53d: Windows build #3219 / run 5161
 Исправление восстановления инициализации task namespace внесено в Core/Hce600GlobalGraphPreflight.cs, commit dc189fa939003c07e2de7fc82760b7ad23ee1b19. Восстановлены turning-event detection, формирование featureTasks из validFrames в порядке исходного списка ImageTask и source map; они доступны как в resume, так и в fresh ветке. Требуется exact-HEAD CI.
 
 Статусы: СДЕЛАНО В КОДЕ — null-safe BLOB reader, resume discovery/read-only validation, pHash tie-break и восстановление task mappings; CI — ожидается для dc189fa; СОБРАНО — нет; ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ — нет; prerelease — не опубликован. Сохранить первую группу блоков и все текущие результаты без изменений.
+
+
+## 2026-12-25 — VISUAL_RETRIEVAL priority-queue correction
+
+- Exact-HEAD Windows CI for `7e333b2d51f99762f41b2a610084e381df652997` compiled successfully but failed the HCE600 regression `Visually identical frames should rank as retrieval neighbours`.
+- Log review corrected the initial diagnosis: the fixture with a third image was not the root cause. The actual defect was an inverted replacement comparison in `KeepNearest`: with the reversed .NET PriorityQueue comparer (worst candidate at heap root), the code replaced that worst candidate when the incoming candidate was worse, allowing a zero-distance identical-image pair to be evicted.
+- Corrected condition in `Core/Hce600GlobalVisualRetrieval.cs`: replace the root only when `RetrievalPriorityComparer.Compare(priority, worst) > 0`. Pair-specific deterministic tie-breaking and the 128-identical-frame hub regression remain intact; no geographic cutoff is introduced, and remote VISUAL_RETRIEVAL candidates remain allowed.
+- Fix commit: `a34a372c14f66a7afe05574bc8e9d831e4900482`. CI must pass on this exact HEAD before any prerelease is considered. No user laptop processing or source data was touched.
