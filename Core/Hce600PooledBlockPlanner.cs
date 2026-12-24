@@ -54,7 +54,7 @@ public static class Hce600PooledBlockPlanner
             var trajectory=cg.ToList(); // Intake order is the ImageTask frame sequence; do not sort by Yaw/E/N.
             int missing=trajectory.Count(x=>!Valid(x.F));
             if(missing>0)
-                throw new InvalidDataException($"Context {cg.Key}: {missing} frames lack finite E/N/H/Yaw; pooled planning aborted.");
+                throw new InvalidDataException($"Context {cg.Key}: {missing} frames lack finite E/N/H; pooled planning aborted.");
 
             // Split a trajectory only when a new frame overlaps an earlier E/N position
             // and belongs to a different height level. Smooth yaw turns and stair-step descents
@@ -181,7 +181,7 @@ public static class Hce600PooledBlockPlanner
             var bridge=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var a in lf)
             {
-                var nearest=uf.Select(b=>new { Item=b, Distance=Dist(a.F,b.F), Yaw=YawDiff(a.F.Yaw!.Value,b.F.Yaw!.Value) })
+                var nearest=uf.Select(b=>new { Item=b, Distance=Dist(a.F,b.F), Yaw=YawDiff(a.F.Yaw,b.F.Yaw) })
                     .Where(x=>x.Distance<=o.BridgeRadiusMeters&&x.Yaw<=o.BridgeYawToleranceDegrees)
                     .OrderBy(x=>x.Distance).FirstOrDefault();
                 if(nearest is not null){bridge.Add(a.K);bridge.Add(nearest.Item.K);}
@@ -217,10 +217,10 @@ public static class Hce600PooledBlockPlanner
         return new Plan(blocks,owners,warnings);
     }
     public static bool ContributesSurfaceProducts(Block block) => block is not null && !block.IsBridge && block.Primary.Count > 0;
-    private static bool Valid(Frame f)=>f.E.HasValue&&f.N.HasValue&&f.H.HasValue&&f.Yaw.HasValue&&double.IsFinite(f.E.Value)&&double.IsFinite(f.N.Value)&&double.IsFinite(f.H.Value)&&double.IsFinite(f.Yaw.Value);
+    private static bool Valid(Frame f)=>f.E.HasValue&&f.N.HasValue&&f.H.HasValue&&double.IsFinite(f.E.Value)&&double.IsFinite(f.N.Value)&&double.IsFinite(f.H.Value);
     private static int locatedTotal(List<(Frame F,string K)> a)=>a.Count(x=>Valid(x.F));
     private static double Norm(double a)=>(a%360+360)%360;
-    private static double YawDiff(double a,double b){double d=Math.Abs(Norm(a)-Norm(b));return Math.Min(d,360-d);}
+    private static double YawDiff(double? a,double? b){if(!a.HasValue||!b.HasValue||!double.IsFinite(a.Value)||!double.IsFinite(b.Value))return 0;double d=Math.Abs(Norm(a.Value)-Norm(b.Value));return Math.Min(d,360-d);}
     private static double Dist(Frame a,Frame b){double e=a.E!.Value-b.E!.Value,n=a.N!.Value-b.N!.Value;return Math.Sqrt(e*e+n*n);}
     private static string Hash(string s)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..10];
 }
