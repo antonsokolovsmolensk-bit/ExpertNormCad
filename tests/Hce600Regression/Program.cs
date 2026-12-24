@@ -2577,7 +2577,7 @@ static void TestSmartFrameFilter(string root)
         "Smart frame filter must write CSV, JSON and text reports.");
     string floorCsv = Path.Combine(root, "smart-filter-floor.csv");
     var floor = Hce600SmartFrameFilter.Filter(task, images, floorCsv,
-        minimumAcceptedCount: 8);
+        new Hce600SmartFrameFilter.Options(Enabled: true), minimumAcceptedCount: 8);
     Require(floor.SelectedImages.Count >= 8 && floor.SelectedImages.Count <= images.Length,
         "Selected-block filtering must preserve the configured minimum frame floor.");
     Require(floor.SelectedImages.All(File.Exists) &&
