@@ -577,12 +577,29 @@ public static class Hce600GlobalGraphPreflight
         IReadOnlyDictionary<string, string> frameIdByVirtual,
         IProgress<string>? progress)
     {
-        string runsRoot = Path.Combine(outputRoot, "_GLOBAL_GRAPH_RUNS");
-        if (!Directory.Exists(runsRoot)) return null;
+        var searchRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(outputRoot) };
+        string rootName = Path.GetFileName(Path.TrimEndingDirectorySeparator(outputRoot));
+        int generatedSuffix = rootName.IndexOf("_GLOBAL_", StringComparison.OrdinalIgnoreCase);
+        string baseName = generatedSuffix > 0 ? rootName[..generatedSuffix] : rootName;
+        string? parentDirectory = Directory.GetParent(Path.GetFullPath(outputRoot))?.FullName;
+        if (!string.IsNullOrWhiteSpace(parentDirectory) && Directory.Exists(parentDirectory))
+        {
+            foreach (string sibling in Directory.GetDirectories(parentDirectory, baseName + "*"))
+                searchRoots.Add(sibling);
+        }
+        var runDirectories = searchRoots
+            .Where(Directory.Exists)
+            .SelectMany(root => {
+                string runs = Path.Combine(root, "_GLOBAL_GRAPH_RUNS");
+                return Directory.Exists(runs) ? Directory.GetDirectories(runs) : Array.Empty<string>();
+            })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .ToArray();
+        if (runDirectories.Length == 0) return null;
         var expectedHashes = currentFrames.ToDictionary(x => x.FrameId, x => x.FileHash, StringComparer.Ordinal);
         var expectedVirtual = frameIdByVirtual.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
-        foreach (string runDirectory in Directory.GetDirectories(runsRoot)
-            .OrderByDescending(Directory.GetLastWriteTimeUtc))
+        foreach (string runDirectory in runDirectories)
         {
             string graphPath = Path.Combine(runDirectory, "hce600_global_graph.sqlite");
             string commonPath = Path.Combine(runDirectory, "_IMAGE_TASK_GRAPH", "database.db");
