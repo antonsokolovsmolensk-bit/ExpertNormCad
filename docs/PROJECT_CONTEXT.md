@@ -10053,3 +10053,10 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Added persistent blackbox step logs for Global Graph entry, CandidateEdges persistence, Top-Up source/destination paths, destination directory creation, DB/WAL copy, matches_importer start/success/failure, and full Exception.ToString() with stack and paths. This codebase's persistent application journal is SessionBlackBoxLogger (there is no AppLogger class).
 - Regression creates a database under a Cyrillic path containing spaces, closes it, copies into a missing nested destination, verifies copied contents, and confirms source DB bytes are unchanged.
 - Source change only: require green exact-HEAD Windows CI before a control prerelease. Preserve main, stable v1.10.56, original Bagration SIFT database and its WAL/SHM, old queues and prior result folders. Do not rerun SIFT.
+
+
+## Control build 3342 — Windows snapshot regression (2026-12-25)
+
+- Windows CI run 3342 (`51750261974`) compiled ExpertNormCAD and passed the preservation regression, but failed in `Hce600GlobalGraphRegression.TestConsistentColmapSnapshot` at the closed-file copy stage. The stack trace identifies the test's own still-open `SqliteConnection` (`Pooling=false`) as the file handle preventing the Windows copy; this is a test-lifetime error, not evidence that an external COLMAP process held the file.
+- Correct the regression to close/dispose the writer before invoking `CreateConsistentColmapSnapshot`, then verify source bytes remain unchanged, the nested destination is created, and committed rows are readable from the copy. Use a Unicode source path with spaces. The test must not claim to validate copying a live WAL while the source is open.
+- The production copy contract remains unchanged: only copy a quiescent, closed COLMAP database and its stable WAL sidecar if present; never mutate source DB/WAL/SHM. This test correction does not prove that the real Top-Up caller has quiesced every COLMAP/SIFT writer; verify that process boundary separately before field acceptance.
