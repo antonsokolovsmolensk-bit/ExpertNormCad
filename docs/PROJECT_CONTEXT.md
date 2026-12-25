@@ -10183,3 +10183,20 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 Причина прежнего 403 на run #460 не была установлена как постоянная блокировка прав. В следующем commit `d56bf8e92ccc09f5e30ee57de118f14fc9d62dd2` concurrency для обоих workflows переведён в `cancel-in-progress: false`, чтобы exact-SHA CI не отменялся соседними push. После этого Windows CI #3399 и prerelease #462 прошли.
 
 **Ограничение статуса:** build 462 прошёл автоматические проверки и опубликован, но это ещё не полевая приёмка. Ошибка Error 14 считается не устранённой в реальной среде до повторного Top-Up на этом ZIP с blackbox, подтверждающим успешный reader Open и завершение Top-Up. Не запускать повторный SIFT и не менять исходные DB/WAL/SHM, очереди или архивы результатов.
+
+
+## 25.12.2026 — окончательная локализация двойной обёртки SQLite Data Source
+
+Полевой blackbox в 21:07:56.052 показал точную причину нового Error 14: в параметр `ReadColmapPairStates(string databasePath, ...)` пришла не файловая строка, а уже сформированная SQLite connection string (`Data Source=E:\\...;Mode=ReadWriteCreate;Cache=Private;Pooling=False`). Reader повторно передал её в `SqliteConnectionStringBuilder.DataSource`, вследствие чего итоговая строка стала `Data Source="Data Source=E:\\...;Mode=..."`. SQLite пытался открыть строку подключения как имя файла.
+
+Исправлено в `RunIncrementalCandidateTopUpCoreAsync`:
+- оба вызова `ReadColmapPairStates` теперь получают чистый `destinationDatabasePath`;
+- экспорт существующих raw matches через `ExportRawMatchesForColmapVerification` тоже получает `destinationDatabasePath`, а не `destinationBuilder.ToString()`;
+- оба запуска `matches_importer` уже передавали чистый `destinationDatabasePath` в `--database_path`; это проверено и оставлено без изменения;
+- `destinationBuilder.ToString()` остался только в локальном `new SqliteConnection(...)`, где connection string действительно ожидается.
+
+Добавлена защитная граница `NormalizeColmapDatabasePath` + `BuildColmapConnectionStringBuilder`: вход, начинающийся с `Data Source=`, разбирается через `new SqliteConnectionStringBuilder(input).DataSource` до присвоения DataSource нового builder. Её используют reader, raw-match exporter и `ReadVerifiedGeometry`; двойная обёртка невозможна даже при повторной ошибке вызывающего кода.
+
+Регрессии теперь отдельно проверяют production `ReadColmapPairStates` с корректным 205-символьным кириллическим путём и с ошибочно переданной полноценной connection string, а также экспорт raw matches с таким же legacy-входом. Это напрямую воспроизводит обнаруженную ошибку типа аргумента. Код: commit `e1b4109fcc1f088f9775eae85327d52ae58faca3`; тест: `75ecdb001217d7ad67bd0a0535b664581990b6b2`.
+
+Статус: исправление и регрессии внесены; ожидаются Windows CI на package-trigger SHA, контрольный prerelease ZIP и отдельная полевая проверка Top-Up. Не считать Error 14 устранённым в поле до успешного повторного запуска. Исходные COLMAP DB/WAL/SHM, очереди и архивы результатов не изменять; повторный SIFT не запускать.
