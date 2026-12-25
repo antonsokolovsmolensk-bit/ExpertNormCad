@@ -2190,3 +2190,10 @@ Windows control build 3329 (`51742237801`) passed on exact source commit `1afb6e
 - Added persistent blackbox step logs for Global Graph entry, CandidateEdges persistence, Top-Up source/destination paths, destination directory creation, DB/WAL copy, matches_importer start/success/failure, and full Exception.ToString() with stack and paths. This codebase's persistent application journal is SessionBlackBoxLogger (there is no AppLogger class).
 - Regression creates a database under a Cyrillic path containing spaces, closes it, copies into a missing nested destination, verifies copied contents, and confirms source DB bytes are unchanged.
 - Source change only: require green exact-HEAD Windows CI before a control prerelease. Preserve main, stable v1.10.56, original Bagration SIFT database and its WAL/SHM, old queues and prior result folders. Do not rerun SIFT.
+
+
+## 2026-12-25 — CI 3342: close SQLite writer in snapshot regression
+
+- Run `51750261974` / Windows build 3342: compile and preservation regression PASS; HCE600 regression FAIL in `TestConsistentColmapSnapshot` at `FileStream` access to the source DB. The stack trace shows the writer `SqliteConnection` was still open inside the test when the copy helper ran. This is a test-lifetime error, not a new field SQLite Error 14.
+- Correct the test scenario: create and commit data, fully dispose the writer (`Pooling=false`), then copy the closed database; verify source bytes, nested destination and snapshot rows. Do not claim this test covers an active WAL.
+- Keep the strict production contract for a closed/quiescent source; separately verify all COLMAP/SIFT writers have exited before the Top-Up snapshot. Release 3342 was not published.
