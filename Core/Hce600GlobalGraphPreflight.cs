@@ -945,6 +945,24 @@ public static class Hce600GlobalGraphPreflight
         var frameStatusCounts = frames.GroupBy(x => x.FrameStatus, StringComparer.Ordinal)
             .OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + "=" + x.Count().ToString(CultureInfo.InvariantCulture)).ToArray();
+        var taskByFrame = frames.ToDictionary(x => x.FrameId, x => x.SourceImageTaskId, StringComparer.Ordinal);
+        var exhaustiveCrossTask = candidates.Where(x => x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE").ToArray();
+        var exhaustiveByTaskPair = exhaustiveCrossTask
+            .GroupBy(x =>
+            {
+                string a = taskByFrame.TryGetValue(x.FrameIdA, out string? ta) ? ta : "<unknown>";
+                string b = taskByFrame.TryGetValue(x.FrameIdB, out string? tb) ? tb : "<unknown>";
+                return string.Compare(a, b, StringComparison.OrdinalIgnoreCase) <= 0 ? a + " <-> " + b : b + " <-> " + a;
+            }, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.Key + "=" + x.Count().ToString(CultureInfo.InvariantCulture)).ToArray();
+        var exhaustiveDistanceBands = new[]
+        {
+            ("0-15m", exhaustiveCrossTask.Count(x => x.SpatialDistanceM is >= 0 and < 15)),
+            ("15-30m", exhaustiveCrossTask.Count(x => x.SpatialDistanceM is >= 15 and < 30)),
+            ("30-45m", exhaustiveCrossTask.Count(x => x.SpatialDistanceM is >= 30 and < 45)),
+            ("45-60m", exhaustiveCrossTask.Count(x => x.SpatialDistanceM is >= 45 and <= 60))
+        };
         var report = new StringBuilder();
         report.AppendLine("HCE600 GLOBAL GRAPH PREFLIGHT");
         report.AppendLine("Run: " + runId);
@@ -953,6 +971,11 @@ public static class Hce600GlobalGraphPreflight
         report.AppendLine("Excluded/review frames: " + (frames.Count - gate.FrameCount).ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Candidate channel records: " + candidates.Count.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Candidate records by channel: " + string.Join("; ", channelCounts));
+        report.AppendLine("Cross-ImageTask Spatial Exhaustive pairs by ImageTask pair: " +
+            (exhaustiveByTaskPair.Length == 0 ? "none" : string.Join("; ", exhaustiveByTaskPair)));
+        report.AppendLine("Cross-ImageTask Spatial Exhaustive pairs by E/N distance band: " +
+            string.Join("; ", exhaustiveDistanceBands.Select(x => x.Item1 + "=" + x.Item2.ToString(CultureInfo.InvariantCulture))));
+        report.AppendLine("Cross-ImageTask Spatial Exhaustive candidate radius: plan-view E/N only; configured default 55 m (allowed calibration range 45-60 m); no ΔH/yaw/pHash/degree veto.");
         report.AppendLine("Source frame statuses: " + string.Join("; ", frameStatusCounts));
         report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture) +
             " (denominator for config=2 / all candidates; channel duplicates are not counted twice)");
