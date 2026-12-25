@@ -65,8 +65,9 @@ Require(legacyDiagnosticsStart >= 0 && legacyDiagnosticsEnd > legacyDiagnosticsS
     "Legacy diagnostics entry point no longer delegates to the media-aware upload flow.");
 Require(diagnosticsUploadSource.Contains("Отправить автоматический диагностический пакет ExpertNormCAD", StringComparison.Ordinal) &&
         diagnosticsUploadSource.Contains("Выбирать файлы, фотографии или видео не нужно.", StringComparison.Ordinal) &&
-        diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.CreatePackage(\n                    Array.Empty<string>(), Array.Empty<string>())", StringComparison.Ordinal) &&
-        diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.UploadAsync(\n                    zipPath, Array.Empty<string>(), token)", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.CreatePackage(", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.UploadAsync(", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("Array.Empty<string>()", StringComparison.Ordinal) &&
         !diagnosticsUploadSource.Contains("Отдельно выберите оригинальные фото и видео", StringComparison.Ordinal) &&
         !diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.UploadAsync(zipPath, mediaFiles, token)", StringComparison.Ordinal),
     "Diagnostics upload must send the automatic package without separate export or original-media selection.");

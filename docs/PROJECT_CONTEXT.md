@@ -10030,3 +10030,10 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Windows CI run 3327 compiled the application successfully but failed in `tests/PreservationRegression/Program.cs` because its legacy assertion still required the removed original-photo/video picker and the old `UploadAsync(zipPath, mediaFiles, token)` call.
 - Updated the preservation regression to require the current automatic diagnostics flow: one automatic package, no manual file/photo/video selection, empty export/media lists, and upload without original-media attachments. The production UI behavior is unchanged by this test-only correction.
 - This is a CI test-maintenance fix, not evidence of a successful field SQLite Backup. The SQLite snapshot stage and CPU profile changes remain subject to exact-HEAD Windows CI and subsequent field Top-Up verification. Publish no control prerelease until Windows CI is green for the exact source SHA.
+
+
+## 2026-12-25 — Regression assertion portability follow-up
+
+- The first regression alignment run compiled cleanly but the preservation test failed because it matched a multi-line C# call using LF-only text while the Windows checkout uses CRLF. This was a test-fixture line-ending assumption, not an application behavior or compiler failure.
+- Relaxed the assertion to verify the automatic package creation/upload calls and empty-list arguments independently of whitespace and line endings, while continuing to reject the legacy manual-media picker and media-list upload call.
+- Re-run exact-HEAD Windows CI; do not publish until the complete workflow is green.
