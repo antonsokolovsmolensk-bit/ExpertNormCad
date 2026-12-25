@@ -1403,6 +1403,30 @@ public static class Hce600GlobalGraphPreflight
         IReadOnlyDictionary<string, string> frameIdByVirtual,
         int threads, CancellationToken token, IProgress<string>? progress)
     {
+        try
+        {
+            await RunIncrementalCandidateTopUpCoreAsync(colmap, sourceDatabasePath, destinationDatabasePath,
+                runRoot, candidates, frameIdByVirtual, threads, token, progress).ConfigureAwait(false);
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: метод завершён успешно",
+                metrics: new Dictionary<string, string> { ["Source_DB"] = sourceDatabasePath, ["Destination_DB"] = destinationDatabasePath });
+        }
+        catch (Exception ex)
+        {
+            SessionBlackBoxLogger.LogError("HCE600 / Global Graph Top-Up",
+                "Top-Up аварийно завершён; полный стек и пути исходной/целевой базы записаны.", ex,
+                new Dictionary<string, string> { ["Source_DB"] = sourceDatabasePath, ["Destination_DB"] = destinationDatabasePath,
+                    ["Run_Root"] = runRoot, ["Full_Exception"] = ex.ToString() });
+            throw;
+        }
+    }
+
+    private static async Task RunIncrementalCandidateTopUpCoreAsync(
+        string colmap, string sourceDatabasePath, string destinationDatabasePath,
+        string runRoot,
+        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates,
+        IReadOnlyDictionary<string, string> frameIdByVirtual,
+        int threads, CancellationToken token, IProgress<string>? progress)
+    {
         SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: вход в метод", metrics: new Dictionary<string,string> { ["Source_DB"] = sourceDatabasePath ?? string.Empty, ["Destination_DB"] = destinationDatabasePath ?? string.Empty, ["Run_Root"] = runRoot, ["Candidates"] = candidates.Count.ToString(CultureInfo.InvariantCulture) });
         if (!File.Exists(sourceDatabasePath))
             throw new FileNotFoundException("Previous COLMAP database for incremental Top-Up was not found.", sourceDatabasePath);
