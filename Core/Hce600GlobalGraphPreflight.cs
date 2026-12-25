@@ -109,7 +109,7 @@ public static class Hce600GlobalGraphPreflight
 
         progress?.Report($"Global Graph: визуальный поиск для {graphFrames.Length:N0} пригодных кадров.");
         var frameIdByVirtual = BuildVirtualImageMap(featureTasks, frameSourceMap);
-        var reusable = TryLoadReusableRun(outputRoot, allFrameRecords, frameIdByVirtual, progress);
+        var reusable = TryLoadReusableRun(outputRoot, runRoot, allFrameRecords, frameIdByVirtual, progress);
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates;
         IReadOnlyList<Hce600GlobalGraphCandidateBuilder.VisualCandidate> visualCandidates;
         if (reusable is not null)
@@ -670,7 +670,7 @@ public static class Hce600GlobalGraphPreflight
     /// for incremental Top-Up on a new SQLite snapshot.
     /// </summary>
     private static ReusableRun? TryLoadReusableRun(
-        string outputRoot,
+        string outputRoot, string currentRunRoot,
         IReadOnlyList<Hce600GlobalGraphStore.FrameRecord> currentFrames,
         IReadOnlyDictionary<string, string> frameIdByVirtual,
         IProgress<string>? progress)
@@ -695,13 +695,18 @@ public static class Hce600GlobalGraphPreflight
             .OrderByDescending(Directory.GetLastWriteTimeUtc)
             .ToArray();
         if (runDirectories.Length == 0) return null;
+        string currentRunFullPath = Path.GetFullPath(currentRunRoot);
+        var exactInventoryRuns = new List<string>();
+        var reuseFailures = new List<string>();
         var expectedHashes = currentFrames.ToDictionary(x => x.FrameId, x => x.FileHash, StringComparer.Ordinal);
         var expectedVirtual = frameIdByVirtual.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
         foreach (string runDirectory in runDirectories)
         {
+            if (string.Equals(Path.GetFullPath(runDirectory), currentRunFullPath,
+                StringComparison.OrdinalIgnoreCase)) continue;
             string graphPath = Path.Combine(runDirectory, "hce600_global_graph.sqlite");
             string commonPath = Path.Combine(runDirectory, "_IMAGE_TASK_GRAPH", "database.db");
-            if (!File.Exists(graphPath) || !File.Exists(commonPath)) continue;
+            if (!File.Exists(graphPath)) continue;
             try
             {
                 var graphConnectionString = new SqliteConnectionStringBuilder
@@ -722,6 +727,12 @@ public static class Hce600GlobalGraphPreflight
                     expectedHashes.Any(x => !storedHashes.TryGetValue(x.Key, out string? hash) ||
                         !string.Equals(hash, x.Value, StringComparison.OrdinalIgnoreCase)))
                     continue;
+                exactInventoryRuns.Add(runDirectory);
+                if (!File.Exists(commonPath))
+                {
+                    reuseFailures.Add($"{Path.GetFileName(runDirectory)}: matching graph exists but COLMAP database.db is missing");
+                    continue;
+                }
 
                 var persistedCandidates = new List<Hce600GlobalGraphStore.CandidateEdgeRecord>();
                 using (var command = graph.CreateCommand())
@@ -747,10 +758,17 @@ public static class Hce600GlobalGraphPreflight
                             reader.IsDBNull(13) ? null : reader.GetString(13)));
                     }
                 }
-                if (persistedCandidates.Count == 0) continue;
+                if (persistedCandidates.Count == 0)
+                {
+                    reuseFailures.Add($"{Path.GetFileName(runDirectory)}: matching graph has no persisted CandidateEdges");
+                    continue;
+                }
                 if (persistedCandidates.Any(x => !expectedHashes.ContainsKey(x.FrameIdA) ||
                     !expectedHashes.ContainsKey(x.FrameIdB)))
+                {
+                    reuseFailures.Add($"{Path.GetFileName(runDirectory)}: CandidateEdges reference frames outside the exact inventory");
                     continue;
+                }
 
                 var dbConnectionString = new SqliteConnectionStringBuilder
                 {
@@ -766,7 +784,11 @@ public static class Hce600GlobalGraphPreflight
                     using var reader = command.ExecuteReader();
                     while (reader.Read()) imageIdByName[reader.GetString(1).Replace('\\', '/')] = reader.GetInt64(0);
                 }
-                if (expectedVirtual.Keys.Any(name => !imageIdByName.ContainsKey(name))) continue;
+                if (expectedVirtual.Keys.Any(name => !imageIdByName.ContainsKey(name)))
+                {
+                    reuseFailures.Add($"{Path.GetFileName(runDirectory)}: one or more expected virtual images are absent from database.db");
+                    continue;
+                }
 
                 var imageIds = expectedVirtual.Keys.Select(name => imageIdByName[name]).ToArray();
                 int keypointImageCount;
@@ -778,7 +800,11 @@ public static class Hce600GlobalGraphPreflight
                         command.Parameters.AddWithValue("$k" + i, imageIds[i]);
                     keypointImageCount = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
-                if (keypointImageCount != expectedVirtual.Count) continue;
+                if (keypointImageCount != expectedVirtual.Count)
+                {
+                    reuseFailures.Add($"{Path.GetFileName(runDirectory)}: keypoints rows {keypointImageCount}/{expectedVirtual.Count}");
+                    continue;
+                }
 
                 var virtualByFrame = expectedVirtual.ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
                 var pairIds = new HashSet<long>();
@@ -788,7 +814,8 @@ public static class Hce600GlobalGraphPreflight
                     if (!virtualByFrame.TryGetValue(edge.FrameIdA, out string? va) ||
                         !virtualByFrame.TryGetValue(edge.FrameIdB, out string? vb) ||
                         !imageIdByName.TryGetValue(va, out long ia) ||
-                        !imageIdByName.TryGetValue(vb, out long ib)) return null;
+                        !imageIdByName.TryGetValue(vb, out long ib))
+                        throw new InvalidDataException("Persisted candidate has no matching COLMAP image-name mapping.");
                     long low = Math.Min(ia, ib), high = Math.Max(ia, ib);
                     pairIds.Add(2147483647L * low + high);
                 }
@@ -801,7 +828,11 @@ public static class Hce600GlobalGraphPreflight
                         command.Parameters.AddWithValue("$d" + i, imageIds[i]);
                     descriptorImageCount = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
-                if (descriptorImageCount != expectedVirtual.Count) continue;
+                if (descriptorImageCount != expectedVirtual.Count)
+                {
+                    reuseFailures.Add($"{Path.GetFileName(runDirectory)}: SIFT descriptor rows {descriptorImageCount}/{expectedVirtual.Count}");
+                    continue;
+                }
 
                 int geometryCount = 0;
                 int rawMatchCount = 0;
@@ -829,9 +860,13 @@ public static class Hce600GlobalGraphPreflight
                 ex is InvalidDataException || ex is ArgumentException)
             {
                 // A stale or incomplete sibling is not modified and is not reused.
+                if (exactInventoryRuns.Contains(runDirectory, StringComparer.OrdinalIgnoreCase))
+                    reuseFailures.Add($"{Path.GetFileName(runDirectory)}: {ex.Message}");
                 progress?.Report($"Global Graph: пропуск неполного resume-кандидата {Path.GetFileName(runDirectory)}: {ex.Message}");
             }
         }
+        if (exactInventoryRuns.Count > 0)
+            throw new InvalidDataException("An exact prior Global Graph inventory was found, but no reusable COLMAP database passed SIFT/keypoint/image validation. Refusing to silently fall back to full SIFT extraction. " + string.Join("; ", reuseFailures));
         return null;
     }
 
