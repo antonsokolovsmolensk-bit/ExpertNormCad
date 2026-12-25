@@ -2105,3 +2105,13 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - Updated snapshot handling to use full ordinary filesystem paths in both `SqliteConnectionStringBuilder.DataSource` values, create all destination directories first, open source read-only, let SQLite create destination in `ReadWriteCreate`, and include source/destination plus pre-open `-wal`/`-shm` presence in wrapped failure diagnostics. No raw `file://` URI is constructed.
 - Added a regression to `Hce600GlobalGraphRegression`: Cyrillic path + spaces, live WAL/SHM sidecars, committed content, and nonexistent nested destination folder; assert backup completes, sidecars remain, and the snapshot contains the committed row.
 - Windows CI and prerelease publication are not yet validated. Publish only after green CI for the exact package commit. After installation, rerun Top-Up on Bagration and collect the new diagnostics before advancing to Gate/Mapper/OpenMVS.
+
+
+## 2026-12-25 — Проверка диагностического пакета build 377 (14:28)
+
+- Найден новый пакет в приватном `ExpertNormCAD-Diagnostics`: `ExpertNormCAD_Diagnostics_20261225_142809_8b3f2cd4.zip`; читаемый отчёт `reports/latest-diagnostics.md` содержит 228 файлов.
+- `ui-state.md` подтверждает активную версию `1.10.15+feature.377.18bf2a9f4fdbc20aa9a696b9ac5015d668f9d66a`.
+- В опубликованном читаемом отчёте не найдено точного сообщения `Global Graph: reuse SIFT базы...`, `SQLite Error 14`, stack trace или параметров source/destination и WAL/SHM для текущего Top-Up. Видимые process logs — pooled stages; перечень blackbox содержит записи до 2026-12-24, но не отдельный blackbox текущей попытки 2026-12-25. Три свежих media-файла относятся к `HCE600_SMART_FRAME_FILTER_REPORT` и не являются логом SQLite Backup.
+- Вывод: build 377 установлен, но причина и результат SQLite Backup на поле по этому пакету не подтверждены. Не объявлять исправление окончательным.
+- Сверка GitHub: на code/package commit `18bf2a9f4fdbc20aa9a696b9ac5015d668f9d66a` Windows CI `51720569533` / build `3314` и Feature control prerelease `51720569537` / control `377` завершились `success`. Это подтверждает CI, а не полевой прогон.
+- Требуется отдельный свежий blackbox `20261225_*.log` с исключением и inner exception после `CreateConsistentColmapSnapshot`. Исходную SIFT database.db, WAL/SHM, старые очереди и результаты не трогать; повторный SIFT не запускать; `main`/`v1.10.56` не изменять.
