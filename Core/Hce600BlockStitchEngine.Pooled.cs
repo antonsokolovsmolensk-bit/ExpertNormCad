@@ -874,24 +874,33 @@ public static partial class Hce600BlockStitchEngine
                 string pooledMatchList = Path.Combine(workspace, "pooled_exhaustive_missing_pairs.txt");
                 var pooledPairList = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
                     database, pooledMatchList, token);
-                report.Add($"  Exhaustive block matching: images={pooledPairList.ImageCount}; possiblePairs={pooledPairList.TotalPossiblePairs:N0}; reusedVerified={pooledPairList.ExistingVerifiedPairs:N0}; missingPairs={pooledPairList.MissingPairIds.Count:N0}.");
+                report.Add($"  Exhaustive block matching: images={pooledPairList.ImageCount}; possiblePairs={pooledPairList.TotalPossiblePairs:N0}; reusedVerified={pooledPairList.ExistingVerifiedPairs:N0}; missingPairs={pooledPairList.MissingPairIds.Count:N0}; batches={pooledPairList.BatchFiles.Count:N0}.");
                 progress?.Report($"POOLED {blockNumber}: exhaustive intra-block matching; existing geometry reused={pooledPairList.ExistingVerifiedPairs:N0}; missing pairs={pooledPairList.MissingPairIds.Count:N0}.");
                 if (pooledPairList.MissingPairIds.Count > 0)
                 {
+                    if (pooledPairList.BatchFiles.Count == 0)
+                        throw new InvalidDataException("Exhaustive block matcher found missing pairs but produced no bounded batch files.");
                     StartStage(3);
-                    await Run(colmap, new[]
+                    for (int batchIndex = 0; batchIndex < pooledPairList.BatchFiles.Count; batchIndex++)
                     {
-                        "matches_importer", "--database_path", database,
-                        "--match_list_path", pooledMatchList, "--match_type", "pairs",
-                        "--FeatureMatching.use_gpu", "0",
-                        "--FeatureMatching.max_num_matches", "8192",
-                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                        "--TwoViewGeometry.max_error", "4",
-                        "--TwoViewGeometry.min_num_inliers", "15",
-                        "--TwoViewGeometry.min_inlier_ratio", "0.25",
-                        "--TwoViewGeometry.confidence", "0.999",
-                        "--TwoViewGeometry.max_num_trials", "10000"
-                    }, workspace, token, "POOLED", blockNumber, "pooled_exhaustive_missing_pairs_importer", progress);
+                        token.ThrowIfCancellationRequested();
+                        string batchPath = pooledPairList.BatchFiles[batchIndex];
+                        await Run(colmap, new[]
+                        {
+                            "matches_importer", "--database_path", database,
+                            "--match_list_path", batchPath, "--match_type", "pairs",
+                            "--FeatureMatching.use_gpu", "0",
+                            "--FeatureMatching.max_num_matches", "8192",
+                            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                            "--TwoViewGeometry.max_error", "4",
+                            "--TwoViewGeometry.min_num_inliers", "15",
+                            "--TwoViewGeometry.min_inlier_ratio", "0.25",
+                            "--TwoViewGeometry.confidence", "0.999",
+                            "--TwoViewGeometry.max_num_trials", "10000"
+                        }, workspace, token, "POOLED", blockNumber,
+                            $"pooled_exhaustive_missing_pairs_importer_{batchIndex + 1:D4}", progress);
+                        progress?.Report($"POOLED {blockNumber}: exhaustive matching batch {batchIndex + 1}/{pooledPairList.BatchFiles.Count} completed.");
+                    }
                     int unresolvedMatched = Hce600GlobalGraphPreflight.CountMatchedBlockPairsWithoutGeometry(
                         database, pooledPairList.MissingPairIds);
                     if (unresolvedMatched > 0)
