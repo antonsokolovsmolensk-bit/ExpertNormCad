@@ -1196,7 +1196,7 @@ public static class Hce600GlobalGraphPreflight
         int verified, raw;
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT COUNT(*) FROM two_view_geometries;";
+            command.CommandText = "SELECT COUNT(*) FROM two_view_geometries WHERE rows>0 AND config>1;";
             verified = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
             command.CommandText = "SELECT COUNT(*) FROM matches WHERE rows>0;";
             raw = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -1238,7 +1238,7 @@ public static class Hce600GlobalGraphPreflight
         var verified = new HashSet<long>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT pair_id FROM two_view_geometries;";
+            command.CommandText = "SELECT pair_id FROM two_view_geometries WHERE rows>0 AND config>1;";
             using var reader = command.ExecuteReader();
             while (reader.Read()) verified.Add(reader.GetInt64(0));
         }
@@ -1320,7 +1320,7 @@ public static class Hce600GlobalGraphPreflight
         using var query = connection.CreateCommand();
         query.CommandText = @"SELECT COUNT(*) FROM matches m
  INNER JOIN RequestedBlockPairs r ON r.pair_id=m.pair_id
- LEFT JOIN two_view_geometries g ON g.pair_id=m.pair_id
+ LEFT JOIN two_view_geometries g ON g.pair_id=m.pair_id AND g.rows>0 AND g.config>1
  WHERE m.rows>0 AND g.pair_id IS NULL;";
         return Convert.ToInt32(query.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
@@ -1672,7 +1672,7 @@ public static class Hce600GlobalGraphPreflight
         var geometry = new HashSet<long>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT pair_id FROM two_view_geometries WHERE pair_id IN (SELECT pair_id FROM RequestedTopUpPairs);";
+            command.CommandText = "SELECT pair_id FROM two_view_geometries WHERE rows>0 AND config>1 AND pair_id IN (SELECT pair_id FROM RequestedTopUpPairs);";
             using var reader = command.ExecuteReader();
             while (reader.Read()) geometry.Add(reader.GetInt64(0));
         }
