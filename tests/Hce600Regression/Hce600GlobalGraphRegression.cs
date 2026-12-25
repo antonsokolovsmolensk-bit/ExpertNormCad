@@ -134,6 +134,7 @@ public static class Hce600GlobalGraphRegression
         TestNullableColmapGeometryBlobs();
         TestConsistentColmapSnapshot(root);
         TestBlockDatabaseSnapshotAndExhaustivePairList(root);
+        TestSparseReprojectionQualityReader(root);
         TestRawMatchImporterExport(root);
         TestFullOpenCvTriangulation();
         TestRealColmap411Fixture();
@@ -260,6 +261,35 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
         sourceQuery.CommandText = "SELECT COUNT(*) FROM images;";
         Require(Convert.ToInt32(sourceQuery.ExecuteScalar()) == 3,
             "Block snapshot creation must never prune or rename the source Global Graph database.");
+    }
+
+    private static void TestSparseReprojectionQualityReader(string root)
+    {
+        string model = Path.Combine(root, "sparse-quality-model");
+        Directory.CreateDirectory(model);
+        string points = Path.Combine(model, "points3D.bin");
+        using (var stream = new FileStream(points, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        using (var writer = new BinaryWriter(stream))
+        {
+            writer.Write((ulong)2);
+            writer.Write((ulong)1);
+            writer.Write(1.0); writer.Write(2.0); writer.Write(3.0);
+            writer.Write((byte)10); writer.Write((byte)20); writer.Write((byte)30);
+            writer.Write(0.5);
+            writer.Write((ulong)1);
+            writer.Write((uint)1); writer.Write((uint)0);
+            writer.Write((ulong)2);
+            writer.Write(4.0); writer.Write(5.0); writer.Write(6.0);
+            writer.Write((byte)40); writer.Write((byte)50); writer.Write((byte)60);
+            writer.Write(0.7);
+            writer.Write((ulong)2);
+            writer.Write((uint)1); writer.Write((uint)1);
+            writer.Write((uint)2); writer.Write((uint)0);
+        }
+        var quality = Hce600BlockStitchEngine.ReadSparseModelReprojectionQuality(model);
+        Require(quality.PointCount == 2 && quality.MeanReprojectionErrorPx.HasValue &&
+            Math.Abs(quality.MeanReprojectionErrorPx.Value - 0.6) < 1e-9,
+            "COLMAP points3D.bin QA reader must compute the mean reprojection error in pixels.");
     }
 
     private static void TestRawMatchImporterExport(string root)
