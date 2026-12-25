@@ -2096,3 +2096,12 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - The SQLite CandidateEdges channel CHECK now explicitly admits CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE. The previous INSERT OR IGNORE masked CHECK violations as well as duplicate keys; it is replaced by a targeted unique-key conflict clause so data/schema errors are visible.
 - Default HCE600 graph density: 48 m E/N, 32-neighbor quota per frame, round-robin by ImageTask and eight sectors. The optional «Максимальный граф межзадачных связей» checkbox restores full 55 m cross-task exhaustive generation. ΔH is never a veto.
 - Code commit: 7a5bd7d73fe45d78b1281fe5b307c31d3d7deb42. Exact-HEAD Windows CI run is pending; no new prerelease ZIP or field Top-Up result is claimed.
+
+## 2026-12-25 — SQLite Backup API Error 14 on Bagration Top-Up
+
+- Field run on `Багратиона_2412`, `⚡ Сбалансированный режим` + balanced inter-task graph: 310,396 fresh candidates, union 353,972; all 353,972 persisted to `CandidateEdges`. Both earlier candidate-persistence mismatch and excessive 2.7M-pair graph are resolved in this run.
+- Failure moved to the following SQLite Backup API snapshot stage: `SQLite Error 14: unable to open database file` while creating/opening `database.db`.
+- Traced the path immediately after `Global Graph: reuse SIFT базы...` into `RunIncrementalCandidateTopUpAsync` → `CreateConsistentColmapSnapshot`. The old helper already used connection-string builders and parent-directory creation, but manually created a zero-byte destination file and lacked stage/path/WAL diagnostics.
+- Updated snapshot handling to use full ordinary filesystem paths in both `SqliteConnectionStringBuilder.DataSource` values, create all destination directories first, open source read-only, let SQLite create destination in `ReadWriteCreate`, and include source/destination plus pre-open `-wal`/`-shm` presence in wrapped failure diagnostics. No raw `file://` URI is constructed.
+- Added a regression to `Hce600GlobalGraphRegression`: Cyrillic path + spaces, live WAL/SHM sidecars, committed content, and nonexistent nested destination folder; assert backup completes, sidecars remain, and the snapshot contains the committed row.
+- Windows CI and prerelease publication are not yet validated. Publish only after green CI for the exact package commit. After installation, rerun Top-Up on Bagration and collect the new diagnostics before advancing to Gate/Mapper/OpenMVS.
