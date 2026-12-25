@@ -1971,3 +1971,12 @@ A further call-site check confirms:
 The user confirmed that the geometric direction test replaces the existing EvaluateGate provenance proxy. The old rule (cross-ImageTask OR same-task CaptureIndex gap >20) must no longer contribute to the independent-frame count. Keep ImageTask and CaptureIndex relationships only as diagnostic provenance. Count independent support by distinct undirected E/N baseline directions, comparing bearings modulo 180 degrees; collinear and reverse-collinear baselines are one direction. The angular threshold remains configurable; 5 degrees is an experiment candidate, not an accepted production threshold.
 
 Top-Up must use a consistent SQLite Backup API snapshot into a new isolated database, leaving source database.db untouched. Do not re-extract SIFT. Before delta import, inspect both matches and two_view_geometries; account for raw matches without verified geometry. Import only missing candidate pairs, then rerun geometry ingestion and Gate. Mapper/OpenMVS remains blocked until revised Gate PASS.
+
+
+## 2026-12-25 — Geometric Gate implementation phase 1
+
+- Replaced the ImageTask/CaptureIndex independence proxy in `EvaluateGate` with plan-view E/N bearing diversity. Task and capture metadata remain available for provenance but no longer qualify a link as independent.
+- Bearings are undirected modulo 180 degrees; the configurable initial threshold is 5 degrees. Missing/non-finite coordinates and near-zero horizontal baselines are excluded from the direction test.
+- The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
+- Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage; Windows CI and calibration against the exact 183619 FRAMES.csv remain pending.
+- SQLite incremental candidate top-up, workload profile UI/policy, and pooled Level 1 wiring are not yet implemented in this phase. OpenMVS striping remains unconfirmed fixed.

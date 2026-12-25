@@ -106,6 +106,7 @@ public static class Hce600GlobalGraphRegression
         TestPrimarySurfaceOwnership(root);
         TestGraphPartitioning();
         TestGateMetrics();
+        TestGeometricIndependentDirections();
         TestConfig2ConnectivityWithoutAngle();
     }
 
@@ -281,10 +282,10 @@ public static class Hce600GlobalGraphRegression
     {
         var frames = new[]
         {
-            new Hce600GlobalGraphPartitioner.GateFrame("A", "T1", 0),
-            new Hce600GlobalGraphPartitioner.GateFrame("B", "T2", 0),
-            new Hce600GlobalGraphPartitioner.GateFrame("C", "T3", 0),
-            new Hce600GlobalGraphPartitioner.GateFrame("D", "T4", 0)
+            new Hce600GlobalGraphPartitioner.GateFrame("A", "T1", 0, 0, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("B", "T2", 0, 10, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "T3", 0, 0, 10),
+            new Hce600GlobalGraphPartitioner.GateFrame("D", "T4", 0, 10, 10)
         };
         var edges = new[]
         {
@@ -417,6 +418,60 @@ public static class Hce600GlobalGraphRegression
             4548, 2, keypoints1, 3986, 2, keypoints2);
         Require(angle.HasValue && double.IsFinite(angle.Value) && angle.Value > 0.1 && angle.Value < 2.0,
             "Real COLMAP 4.1.1 FULL_OPENCV fixture must decode E/matches/keypoints and return a non-zero low-parallax angle.");
+    }
+
+    private static void TestGeometricIndependentDirections()
+    {
+        var collinearFrames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "task-a", 0, 0, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("E1", "task-b", 100, 10, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("E2", "task-c", 200, 20, 0)
+        };
+        var collinearEdges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "E1", 40, 2, 10, 4),
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "E2", 40, 2, 20, 4)
+        };
+        var collinear = Hce600GlobalGraphPartitioner.EvaluateGate(
+            collinearFrames, collinearEdges, 2,
+            new Hce600GlobalGraphPartitioner.GateOptions(MinIndependentFrameShare: 0));
+        Require(collinear.FramesWithTwoIndependentLinks == 0,
+            "Distant links on the same plan line must not count as independent, even across ImageTasks.");
+
+        var crossingFrames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "task-a", 0, 0, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("E", "task-a", 1, 10, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("N", "task-a", 2, 0, 10)
+        };
+        var crossingEdges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "E", 40, 2, 10, 4),
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "N", 40, 2, 10, 4)
+        };
+        var crossing = Hce600GlobalGraphPartitioner.EvaluateGate(
+            crossingFrames, crossingEdges, 2,
+            new Hce600GlobalGraphPartitioner.GateOptions(MinIndependentFrameShare: 0));
+        Require(crossing.FramesWithTwoIndependentLinks == 1,
+            "Crossing plan-view branches must count as independent directions.");
+
+        var invalidFrames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "task-a", 0, 0, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("Z", "task-b", 1, double.NaN, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("D", "task-c", 2, 0, 0)
+        };
+        var invalidEdges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "Z", 40, 2, 0, 4),
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "D", 40, 2, 0, 4)
+        };
+        var invalid = Hce600GlobalGraphPartitioner.EvaluateGate(
+            invalidFrames, invalidEdges, 2,
+            new Hce600GlobalGraphPartitioner.GateOptions(MinIndependentFrameShare: 0));
+        Require(invalid.FramesWithTwoIndependentLinks == 0,
+            "Invalid coordinates and zero-length baselines must not create independent directions.");
     }
 
     private static void TestConfig2ConnectivityWithoutAngle()

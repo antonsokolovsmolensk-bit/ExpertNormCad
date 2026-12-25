@@ -1019,3 +1019,12 @@ The old EvaluateGate condition (cross-ImageTask OR same-task CaptureIndex gap >2
 The replacement counts two or more verified 3D supports only when their undirected plan-view E/N baseline bearings differ by at least the configured angle. Compare modulo 180 degrees so reverse directions on one straight line remain collinear. The coordinate audit's 5-degree value is an experiment candidate only; keep it configurable and recalibrate after Top-Up.
 
 Top-Up safety contract: source database.db is immutable; make a consistent working snapshot with SQLite Backup API; do not rerun SIFT; inspect both matches and two_view_geometries; handle existing raw matches without verified geometry explicitly; import only the missing delta pairs. Do not start Mapper/OpenMVS until the revised Gate passes.
+
+
+## 2026-12-25 — Geometric Gate implementation phase 1
+
+- Replaced the ImageTask/CaptureIndex independence proxy in `EvaluateGate` with plan-view E/N bearing diversity. Task and capture metadata remain available for provenance but no longer qualify a link as independent.
+- Bearings are undirected modulo 180 degrees; the configurable initial threshold is 5 degrees. Missing/non-finite coordinates and near-zero horizontal baselines are excluded from the direction test.
+- The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
+- Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage; Windows CI and calibration against the exact 183619 FRAMES.csv remain pending.
+- SQLite incremental candidate top-up, workload profile UI/policy, and pooled Level 1 wiring are not yet implemented in this phase. OpenMVS striping remains unconfirmed fixed.

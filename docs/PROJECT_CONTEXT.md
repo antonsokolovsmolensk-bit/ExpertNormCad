@@ -9801,3 +9801,12 @@ The user confirmed the design distinction:
 - For each frame, eligible verified 3D links are evaluated by their undirected E/N baseline bearings. Bearings are compared modulo 180 degrees; two supports count independently only when their angular separation meets the configured threshold. Same-line and opposite-direction-on-the-same-line links count as one direction.
 - The current coordinate audit shows 5 degrees as an experimental threshold only; it is not approved as the final Gate default. Keep it configurable and calibrate after Incremental Candidate Top-Up.
 - Incremental Candidate Top-Up contract: preserve the original database.db untouched; create a consistent isolated snapshot via SQLite Backup API; never repeat SIFT extraction; inspect both matches and two_view_geometries before importing delta pairs; process only missing candidate pairs and safely handle existing raw matches without verified geometry. No mapper/OpenMVS unless the revised Gate passes.
+
+
+## 2026-12-25 — Geometric Gate implementation phase 1
+
+- Replaced the ImageTask/CaptureIndex independence proxy in `EvaluateGate` with plan-view E/N bearing diversity. Task and capture metadata remain available for provenance but no longer qualify a link as independent.
+- Bearings are undirected modulo 180 degrees; the configurable initial threshold is 5 degrees. Missing/non-finite coordinates and near-zero horizontal baselines are excluded from the direction test.
+- The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
+- Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage; Windows CI and calibration against the exact 183619 FRAMES.csv remain pending.
+- SQLite incremental candidate top-up, workload profile UI/policy, and pooled Level 1 wiring are not yet implemented in this phase. OpenMVS striping remains unconfirmed fixed.

@@ -220,7 +220,8 @@ public static class Hce600GlobalGraphPreflight
         store.InsertVerifiedEdges(verifiedRecords, candidateStatusUpdates);
 
         var gateFrames = graphFrames.Select(x =>
-            new Hce600GlobalGraphPartitioner.GateFrame(x.FrameId, x.ImageTaskId, x.CaptureIndex)).ToArray();
+            new Hce600GlobalGraphPartitioner.GateFrame(
+                x.FrameId, x.ImageTaskId, x.CaptureIndex, x.Easting, x.Northing)).ToArray();
         var gate = Hce600GlobalGraphPartitioner.EvaluateGate(
             gateFrames, gateEdges, candidateGroups.Length);
         var turnGroupByFrame = new Dictionary<string, string>(StringComparer.Ordinal);

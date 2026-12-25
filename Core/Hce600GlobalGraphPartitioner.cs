@@ -31,7 +31,8 @@ public static class Hce600GlobalGraphPartitioner
         IReadOnlyList<Assignment> Assignments, double CutWeight,
         IReadOnlyList<string> Warnings);
 
-    public sealed record GateFrame(string FrameId, string ImageTaskId, int CaptureIndex);
+    public sealed record GateFrame(string FrameId, string ImageTaskId, int CaptureIndex,
+        double? Easting = null, double? Northing = null);
 
     public sealed record GateEdge(string FrameA, string FrameB,
         int InlierCount, int? ColmapConfig, double? BaselineM,
@@ -45,7 +46,8 @@ public static class Hce600GlobalGraphPartitioner
         double MinTriangulationAngleDegrees = 3.0,
         double MinInterpassBaselineMeters = 2.5,
         double MaxInterpassBaselineMeters = 15.0,
-        int MinIndependentIndexGap = 20);
+        int MinIndependentIndexGap = 20,
+        double MinIndependentDirectionAngleDegrees = 5.0);
 
     public sealed record IsolatedFrame(string FrameId, string Reason);
 
@@ -297,19 +299,38 @@ public static class Hce600GlobalGraphPartitioner
             graphDegree[edge.FrameB]++;
             union.Union(edge.FrameA, edge.FrameB);
         }
+        var bearingsByFrame = frames.ToDictionary(x => x.FrameId, _ => new List<double>());
         foreach (GateEdge edge in sufficientAngle)
         {
             if (!frameById.TryGetValue(edge.FrameA, out GateFrame? a) ||
                 !frameById.TryGetValue(edge.FrameB, out GateFrame? b)) continue;
-            bool independent = !string.Equals(a.ImageTaskId, b.ImageTaskId, StringComparison.OrdinalIgnoreCase) ||
-                Math.Abs((long)a.CaptureIndex - b.CaptureIndex) > o.MinIndependentIndexGap;
-            if (!independent) continue;
-            independentDegree[edge.FrameA]++;
-            independentDegree[edge.FrameB]++;
+
+            // ImageTask/CaptureIndex are provenance only. Independent support is
+            // determined exclusively from plan-view baseline direction diversity.
+            if (TryPlanBearing(a, b, out double bearingA))
+                bearingsByFrame[edge.FrameA].Add(bearingA);
+            if (TryPlanBearing(b, a, out double bearingB))
+                bearingsByFrame[edge.FrameB].Add(bearingB);
+
             bool interpassBaseline = edge.BaselineM.HasValue && double.IsFinite(edge.BaselineM.Value) &&
                 edge.BaselineM.Value >= o.MinInterpassBaselineMeters &&
                 edge.BaselineM.Value <= o.MaxInterpassBaselineMeters;
             if (interpassBaseline) interpassPairs++;
+        }
+
+        double minDirectionAngle = Math.Clamp(o.MinIndependentDirectionAngleDegrees, 0.0, 90.0);
+        foreach (var item in bearingsByFrame)
+        {
+            List<double> bearings = item.Value;
+            bool hasIndependentPair = false;
+            for (int i = 0; i < bearings.Count && !hasIndependentPair; i++)
+                for (int j = i + 1; j < bearings.Count; j++)
+                    if (UndirectedAngleDifference(bearings[i], bearings[j]) >= minDirectionAngle)
+                    {
+                        hasIndependentPair = true;
+                        break;
+                    }
+            independentDegree[item.Key] = hasIndependentPair ? 2 : Math.Min(1, bearings.Count);
         }
 
         int framesWithTwo = independentDegree.Count(x => x.Value >= 2);
@@ -355,6 +376,29 @@ public static class Hce600GlobalGraphPartitioner
             sufficientAngle.Length, angleShare, interpassPairs, framesWithTwo,
             independentShare, componentGroups.Length, largest, largestShare,
             isolated, failures);
+    }
+
+    private static bool TryPlanBearing(GateFrame from, GateFrame to, out double bearingDegrees)
+    {
+        bearingDegrees = 0;
+        if (!from.Easting.HasValue || !from.Northing.HasValue ||
+            !to.Easting.HasValue || !to.Northing.HasValue ||
+            !double.IsFinite(from.Easting.Value) || !double.IsFinite(from.Northing.Value) ||
+            !double.IsFinite(to.Easting.Value) || !double.IsFinite(to.Northing.Value))
+            return false;
+        double de = to.Easting.Value - from.Easting.Value;
+        double dn = to.Northing.Value - from.Northing.Value;
+        double lengthSquared = de * de + dn * dn;
+        if (!double.IsFinite(lengthSquared) || lengthSquared < 1e-8) return false;
+        bearingDegrees = Math.Atan2(de, dn) * 180.0 / Math.PI;
+        if (bearingDegrees < 0) bearingDegrees += 360.0;
+        return double.IsFinite(bearingDegrees);
+    }
+
+    private static double UndirectedAngleDifference(double a, double b)
+    {
+        double difference = Math.Abs(a - b) % 180.0;
+        return Math.Min(difference, 180.0 - difference);
     }
 
     private static string EdgeKey(string a, string b) =>
