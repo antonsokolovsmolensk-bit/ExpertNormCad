@@ -196,12 +196,22 @@ public static class Hce600GlobalGraphRegression
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText = @"
+CREATE TABLE rigs(rig_id INTEGER PRIMARY KEY,ref_sensor_id INTEGER NOT NULL,ref_sensor_type INTEGER NOT NULL);
+CREATE TABLE rig_sensors(rig_id INTEGER NOT NULL,sensor_id INTEGER NOT NULL,sensor_type INTEGER NOT NULL,sensor_from_rig BLOB);
+CREATE TABLE frames(frame_id INTEGER PRIMARY KEY,rig_id INTEGER NOT NULL);
+CREATE TABLE frame_data(frame_id INTEGER NOT NULL,data_id INTEGER NOT NULL,sensor_id INTEGER NOT NULL,sensor_type INTEGER NOT NULL);
 CREATE TABLE images(image_id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,camera_id INTEGER NOT NULL);
+CREATE TABLE pose_priors(pose_prior_id INTEGER PRIMARY KEY,corr_data_id INTEGER NOT NULL);
 CREATE TABLE keypoints(image_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL);
 CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL);
 CREATE TABLE matches(pair_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL);
 CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL,config INTEGER NOT NULL);
+INSERT INTO rigs VALUES(1,1,0),(2,2,0),(3,3,0);
+INSERT INTO rig_sensors VALUES(1,1,0,NULL),(2,2,0,NULL),(3,3,0,NULL);
+INSERT INTO frames VALUES(1,1),(2,2),(3,3);
+INSERT INTO frame_data VALUES(1,1,1,0),(2,2,2,0),(3,3,3,0);
 INSERT INTO images VALUES(1,'task_01/a.jpg',1),(2,'task_02/b.jpg',2),(3,'task_03/c.jpg',3);
+INSERT INTO pose_priors VALUES(1,1),(2,2),(3,3);
 INSERT INTO keypoints VALUES(1,1,6,X'000000000000'),(2,1,6,X'000000000000'),(3,1,6,X'000000000000');
 INSERT INTO descriptors VALUES(1,1,128,zeroblob(128)),(2,1,128,zeroblob(128)),(3,1,128,zeroblob(128));
 INSERT INTO matches VALUES(2147483650,2,2,X'00000000000000000000000000000000');
@@ -230,6 +240,18 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
             command.CommandText = "SELECT COUNT(*) FROM keypoints;";
             Require(Convert.ToInt32(command.ExecuteScalar()) == 2,
                 "Block snapshot must preserve keypoints only for the selected block images.");
+            command.CommandText = "SELECT COUNT(*) FROM frames;";
+            Require(Convert.ToInt32(command.ExecuteScalar()) == 2,
+                "COLMAP 4.1.1 block snapshot must prune rig frames to the selected images.");
+            command.CommandText = "SELECT COUNT(*) FROM frame_data;";
+            Require(Convert.ToInt32(command.ExecuteScalar()) == 2,
+                "COLMAP 4.1.1 block snapshot must prune frame_data to the selected images.");
+            command.CommandText = "SELECT COUNT(*) FROM rigs;";
+            Require(Convert.ToInt32(command.ExecuteScalar()) == 2,
+                "COLMAP 4.1.1 block snapshot must retain only rigs referenced by selected frames.");
+            command.CommandText = "SELECT COUNT(*) FROM pose_priors;";
+            Require(Convert.ToInt32(command.ExecuteScalar()) == 0,
+                "Global pose priors must be removed before block-local priors are applied.");
         }
         var completePairs = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
             verifiedCopy, Path.Combine(root, "block-verified-pairs.txt"));
