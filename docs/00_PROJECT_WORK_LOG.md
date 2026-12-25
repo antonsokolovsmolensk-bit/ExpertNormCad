@@ -2115,3 +2115,11 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - Вывод: build 377 установлен, но причина и результат SQLite Backup на поле по этому пакету не подтверждены. Не объявлять исправление окончательным.
 - Сверка GitHub: на code/package commit `18bf2a9f4fdbc20aa9a696b9ac5015d668f9d66a` Windows CI `51720569533` / build `3314` и Feature control prerelease `51720569537` / control `377` завершились `success`. Это подтверждает CI, а не полевой прогон.
 - Требуется отдельный свежий blackbox `20261225_*.log` с исключением и inner exception после `CreateConsistentColmapSnapshot`. Исходную SIFT database.db, WAL/SHM, старые очереди и результаты не трогать; повторный SIFT не запускать; `main`/`v1.10.56` не изменять.
+
+## 2026-12-25 — Blackbox отсутствовал в диагностике SQLite Backup: причина и исправление
+
+- Проверен исходный код кнопки «Отправить диагностику» и сборщика. DiagnosticsUploaderEngine уже рекурсивно собирал *.log из SessionLogs, но центральная ошибка snapshot helper не регистрировалась: CreateConsistentColmapSnapshot ловил SqliteException и выбрасывал IOException без SessionBlackBoxLogger.LogError. В результате сообщение SQLite Error 14 и stack trace не попадали в blackbox.
+- Изменён Core/Hce600GlobalGraphPreflight.cs: весь snapshot operation находится под общим catch (Exception); в blackbox записываются полный exception/stack trace, source/destination paths, source exists, WAL/SHM presence, destination directory и режимы SQLite. Ошибка после логирования пробрасывается; SQLiteException остаётся обёрнутой в IOException с контекстом.
+- Изменён Engines/DiagnosticsUploaderEngine.cs: blackbox_*.log копируются первыми, до прочих process logs, и помечаются [PRIORITY BLACKBOX] в SessionLogs/collection-manifest.md. Причины пропуска и ошибки копирования теперь отражаются с относительным путём и exception; бюджеты 8 MiB/file и 48 MiB/session logs сохранены.
+- Коммиты кода: 7efb789ff52ee88298bcc63b90d723d569759f7f и f25866cda9b69b1baa27865b31e1a5334d93fa0e. Нужны Windows CI на точном финальном SHA и новый контрольный prerelease; build 377 предшествует этим изменениям.
+- Полевая проверка ещё не выполнена. Не трогать исходную SIFT database.db, WAL/SHM, старые очереди и результаты; после установки новой контрольной сборки получить blackbox с реального повторного этапа.
