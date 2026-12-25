@@ -2288,3 +2288,13 @@ Field evidence from prerelease 435: snapshot copy completed with `WAL_Copied=Tru
 - **Не делать:** повторный SIFT, запись в исходную COLMAP DB/WAL/SHM, изменение старых очередей или архивов результатов.
 
 Следующий контрольный шаг — установить control-feature-442, повторить только Top-Up на защищённом рабочем наборе и сохранить свежий blackbox. При успехе отдельно зафиксировать завершение Top-Up; Gate PASS, Mapper и OpenMVS отмечать только по фактическим результатам соответствующих стадий.
+
+## 25.12.2026 — Диагностика 20:22: checkpoint прошёл, pair-state reader упал
+
+Пакет `ExpertNormCAD_Diagnostics_20261225_202908_d7f32d4f.zip` (app `1.10.15.0`) подтвердил: destination DB размером 4,019,462,144 байта скопирована; в 20:22:00.438 checkpoint прошёл, WAL destination отсутствует, источник не затронут; в 20:22:03.888 `ReadColmapPairStates` упал на `SqliteConnection.Open()` с Error 14. Путь около 205 символов, кириллица и пробелы.
+
+Критический аудит: фактический reader в коде всё ещё использовал ReadOnly + Cache=Private + Path.GetFullPath, несмотря на более раннюю документационную запись о ReadWrite. Это расхождение исправляется явно: plain DataSource=`databasePath`, Mode=ReadWrite, Pooling=false; перед Open логируется точная ConnectionString и длина пути.
+
+Регрессия усилена: production `ReadColmapPairStates` запускается на checkpointed DB по точному 205-символьному пути с кириллицей и пробелами. Кодовый коммит `39900285270b205449ae9b8ec5b6570bbc91e499`; тестовый коммит `fe69485be12cb48c032c55c538b51d749618b1ab`. Ожидается exact-HEAD Windows CI, затем package prerelease. Пока это не полевой фикс: повторный Top-Up после установки пакета обязателен.
+
+Не трогать исходные DB/WAL/SHM, старые очереди и архивы; повторный SIFT запрещён.
