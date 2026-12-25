@@ -2298,3 +2298,7 @@ Field evidence from prerelease 435: snapshot copy completed with `WAL_Copied=Tru
 Регрессия усилена: production `ReadColmapPairStates` запускается на checkpointed DB по точному 205-символьному пути с кириллицей и пробелами. Кодовый коммит `39900285270b205449ae9b8ec5b6570bbc91e499`; тестовый коммит `fe69485be12cb48c032c55c538b51d749618b1ab`. Ожидается exact-HEAD Windows CI, затем package prerelease. Пока это не полевой фикс: повторный Top-Up после установки пакета обязателен.
 
 Не трогать исходные DB/WAL/SHM, старые очереди и архивы; повторный SIFT запрещён.
+
+## Package trigger — SQLite pair-state reader exact-path regression
+
+The source, regression fixture and all three required HCE600 documents are now aligned. This documentation-only marker requests the control ZIP workflow; release remains gated on exact-HEAD Windows CI success.
