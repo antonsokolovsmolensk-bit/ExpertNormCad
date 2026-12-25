@@ -21,9 +21,9 @@ namespace ExpertNormCAD
                 CheckFileExists = true,
                 CheckPathExists = true
             };
-            if (picker.ShowDialog(this) != true) return;
-
-            string[] attachments = picker.FileNames ?? Array.Empty<string>();
+            string[] attachments = picker.ShowDialog(this) == true
+                ? (picker.FileNames ?? Array.Empty<string>())
+                : Array.Empty<string>();
             var password = new PasswordBox
             {
                 Width = 390,
