@@ -1130,12 +1130,51 @@ public static class Hce600GlobalGraphPreflight
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
+            bool hasFrames = SqliteTableExists(connection, transaction, "frames");
+            bool hasFrameData = SqliteTableExists(connection, transaction, "frame_data");
+            if (hasFrames != hasFrameData)
+                throw new InvalidDataException("COLMAP 4.1.1 rig/frame schema is incomplete; refusing to create a pooled block database.");
             command.CommandText = "CREATE TEMP TABLE KeepBlockImageIds(image_id INTEGER PRIMARY KEY);";
             command.ExecuteNonQuery();
             command.CommandText = "INSERT INTO KeepBlockImageIds(image_id) VALUES($id);";
             var id = command.Parameters.Add("$id", SqliteType.Integer);
             command.Prepare();
             foreach (long imageId in selectedIds) { id.Value = imageId; command.ExecuteNonQuery(); }
+            if (hasFrames)
+            {
+                command.CommandText = "CREATE TEMP TABLE KeepBlockFrameIds(frame_id INTEGER PRIMARY KEY);";
+                command.ExecuteNonQuery();
+                command.CommandText = @"INSERT INTO KeepBlockFrameIds(frame_id)
+ SELECT DISTINCT frame_id FROM frame_data
+ WHERE sensor_type=0 AND data_id IN (SELECT image_id FROM KeepBlockImageIds);";
+                command.ExecuteNonQuery();
+                command.CommandText = @"SELECT COUNT(DISTINCT data_id) FROM frame_data
+ WHERE sensor_type=0 AND data_id IN (SELECT image_id FROM KeepBlockImageIds);";
+                int framedImages = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+                if (framedImages != selectedIds.Count)
+                    throw new InvalidDataException($"COLMAP rig/frame snapshot maps only {framedImages}/{selectedIds.Count} selected images to frames. Mapper is blocked.");
+                command.CommandText = "DELETE FROM frame_data WHERE data_id NOT IN (SELECT image_id FROM KeepBlockImageIds);";
+                command.ExecuteNonQuery();
+                command.CommandText = "DELETE FROM frames WHERE frame_id NOT IN (SELECT frame_id FROM KeepBlockFrameIds);";
+                command.ExecuteNonQuery();
+                if (SqliteTableExists(connection, transaction, "rig_sensors"))
+                {
+                    command.CommandText = "DELETE FROM rig_sensors WHERE rig_id NOT IN (SELECT rig_id FROM frames);";
+                    command.ExecuteNonQuery();
+                }
+                if (SqliteTableExists(connection, transaction, "rigs"))
+                {
+                    command.CommandText = "DELETE FROM rigs WHERE rig_id NOT IN (SELECT rig_id FROM frames);";
+                    command.ExecuteNonQuery();
+                }
+            }
+            if (SqliteTableExists(connection, transaction, "pose_priors"))
+            {
+                // Global priors are not block-local; ApplyLocalPositionPriors writes the
+                // exact Primary+Context priors after the snapshot has been staged.
+                command.CommandText = "DELETE FROM pose_priors;";
+                command.ExecuteNonQuery();
+            }
             const string outsidePair = "(pair_id / 2147483647) NOT IN (SELECT image_id FROM KeepBlockImageIds) OR (pair_id % 2147483647) NOT IN (SELECT image_id FROM KeepBlockImageIds)";
             command.CommandText = "DELETE FROM matches WHERE " + outsidePair + ";";
             command.ExecuteNonQuery();
@@ -1161,6 +1200,16 @@ public static class Hce600GlobalGraphPreflight
             raw = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
         return new BlockDatabaseSnapshotResult(selectedIds.Count, verified, raw);
+    }
+
+    private static bool SqliteTableExists(SqliteConnection connection,
+        SqliteTransaction transaction, string tableName)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$name LIMIT 1;";
+        command.Parameters.AddWithValue("$name", tableName);
+        return command.ExecuteScalar() is not null;
     }
 
     /// <summary>
