@@ -1567,7 +1567,8 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
+                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
                 // Parsing, filtering, georeferencing and raster generation are synchronous
                 // CPU/I/O stages; keep the whole queue off the UI thread so other tabs remain usable.
                 var pooledOptions = pooledMode ? new Hce600PooledBlockPlanner.Options(
