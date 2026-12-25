@@ -225,3 +225,12 @@ The adapter follows the upstream YOLOX ValTransform default (legacy=false): Open
 ## 23.12.2026 — Изоляция изменений HCE600 pooled recovery
 
 Изменения окна «Пересчёт проблемных блоков» и pooled-конвейера HCE600 не меняют обработку видеопотоков, YOLOX-S ONNX, TrackId, створов, матрицы корреспонденций и экспорт CSV/XLSX. Для traffic regression сохраняются прежние входы и критерии; данный раздел фиксирует отсутствие связанного изменения алгоритма трафика.
+
+
+## 25.12.2026 — Gate workflow and video preview controls
+
+- The existing Traffic information window and preview remain in place; no duplicate information window was introduced.
+- Gate actions are now explicit: `+ Новый створ` begins a new gate and immediately waits for two clicks on the selected video frame; `Перерисовать линию` edits the selected existing gate. Drawing is guarded until a source video is selected.
+- Preview now has play/pause, seek slider, and elapsed/duration display. It uses a dedicated OpenCV `VideoCapture`, separate from the analysis capture, so preview controls do not intentionally stop or reposition analysis.
+- Playback currently decodes on the UI dispatcher. Actual codec/container compatibility and responsiveness must be checked on the user's video; do not promise universal codec support. No audio playback was added.
+- Windows CI #3353 (run `51751432758`) passed compile and isolated Traffic identity/SQLite regression. This is not a real-video playback test and not field acceptance.
