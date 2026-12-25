@@ -1148,7 +1148,7 @@ public static class Hce600GlobalGraphPreflight
             for (int i = 0; i < images.Count; i++)
             for (int j = i + 1; j < images.Count; j++)
             {
-                if (((long)i * images.Count + j) & 4095L is 0) token.ThrowIfCancellationRequested();
+                if ((((long)i * images.Count + j) & 4095L) == 0) token.ThrowIfCancellationRequested();
                 long low = Math.Min(images[i].Id, images[j].Id);
                 long high = Math.Max(images[i].Id, images[j].Id);
                 long pairId = 2147483647L * low + high;
