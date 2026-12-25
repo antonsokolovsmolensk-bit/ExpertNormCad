@@ -2215,3 +2215,10 @@ Windows control build 3329 (`51742237801`) passed on exact source commit `1afb6e
 - Traffic: simplified gate creation/editing labels and flow; guard against drawing before source video is selected; playback controls (play/pause, seek slider, elapsed/duration) use a dedicated OpenCV capture separate from analysis capture. Existing information window retained. Real-file codec, playback smoothness, and field behavior remain unverified; no audio playback.
 - HCE600: regression fixture now closes SQLite writer before snapshot copy; checks source bytes unchanged and copied DB readable. No live-WAL-writer simulation. Production quiescence must be confirmed before treating closed-file copy as field-safe.
 - Next: trigger the approved feature prerelease packaging path after this green CI, verify release metadata and exact ZIP/SHA-256 asset, then test on actual Traffic video and a safe copied HCE600 workspace.
+
+
+## 25.12.2026 — установленная сборка видна в настройках
+
+- Добавлен верхний информационный блок в ⚙️ Настройки: «Текущая установленная сборка», отображающий AssemblyInformationalVersion текущего запущенного приложения без необходимости предварительно искать обновления.
+- Поддержаны суффиксы `+feature.N` и `+build.N`; формат отображения — `vX.Y.Z · контрольная сборка №N` для feature prerelease. Заголовок главного окна использует тот же нормализованный формат.
+- Код: commit `569c03ada7ac2fd49a735b66f7f74b6faf9a17ac`. Сборка и UI-проверка ожидаются.
