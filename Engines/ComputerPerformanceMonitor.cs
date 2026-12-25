@@ -65,10 +65,13 @@ namespace ExpertNormCAD.Engines
             catch { }
         }
 
+        private static bool IsHighSystemLoad(double systemCpuPct, double availableRamGb)
+            => systemCpuPct >= 82.0 ||
+               (!double.IsNaN(availableRamGb) && availableRamGb < 3.0);
+
         private static void ApplyAdaptiveLimits(double systemCpuPct, double availableRamGb)
         {
-            bool highLoad = systemCpuPct >= 82.0 ||
-                            (!double.IsNaN(availableRamGb) && availableRamGb < 3.0);
+            bool highLoad = IsHighSystemLoad(systemCpuPct, availableRamGb);
             foreach (var pair in ChildProcesses.ToArray())
                 ApplyChildLimits(pair.Value, highLoad);
         }
@@ -89,11 +92,15 @@ namespace ExpertNormCAD.Engines
             _process = Process.GetCurrentProcess();
             CaptureCounters();
             _timer = new Timer(Sample, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3));
+            bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
             SessionBlackBoxLogger.Log("Ресурсы компьютера",
-                $"Мониторинг нагрузки запущен: {_operation}.",
+                $"Мониторинг нагрузки запущен: {_operation}. Профиль: {Hce600LaptopComputePolicy.GetProfileName(balanced)}.",
                 new System.Collections.Generic.Dictionary<string, string>
                 {
                     ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
+                    ["Профиль_нагрузки"] = Hce600LaptopComputePolicy.GetProfileName(balanced),
+                    ["COLMAP_потоки_максимум"] = Hce600LaptopComputePolicy.ClampColmapThreads(Environment.ProcessorCount, balanced).ToString(CultureInfo.InvariantCulture),
+                    ["Job_Object_CPU_лимит_процент"] = (Hce600LaptopComputePolicy.GetJobCpuRateLimit(Environment.ProcessorCount, balanced) / 100).ToString(CultureInfo.InvariantCulture),
                     ["Интервал_сэмплирования_сек"] = "3"
                 });
         }
@@ -191,8 +198,15 @@ namespace ExpertNormCAD.Engines
                         ram = $"{availableRamGb:F1}/{totalRamGb:F1} ГБ свободно/всего";
                     }
 
+                    bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                    bool highLoad = !double.IsNaN(systemCpuPct) && IsHighSystemLoad(systemCpuPct, availableRamGb);
                     if (!double.IsNaN(systemCpuPct))
                         ApplyAdaptiveLimits(systemCpuPct, availableRamGb);
+                    int allowedChildCpus = Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(
+                        Environment.ProcessorCount, balancedMode ? false : highLoad, balancedMode);
+                    long childAffinityMask = Hce600LaptopComputePolicy.GetAffinityMask(
+                        Environment.ProcessorCount, balancedMode ? false : highLoad, balancedMode);
+                    string childPriority = balancedMode ? "Normal" : highLoad ? "Idle" : "BelowNormal";
 
                     SessionBlackBoxLogger.Log("Ресурсы компьютера",
                         $"Снимок нагрузки: {_operation}.",
@@ -207,7 +221,15 @@ namespace ExpertNormCAD.Engines
                             ["ОЗУ_процесса_private_МБ"] = (_process.PrivateMemorySize64 / 1048576.0).ToString("F0", CultureInfo.InvariantCulture),
                             ["Потоки_процесса"] = _process.Threads.Count.ToString(CultureInfo.InvariantCulture),
                             ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
-                            ["Адаптивное_ограничение_дочерних_процессов"] = "Laptop Safe: максимум 2 логических CPU; при загрузке >=82% или свободной RAM <3 ГБ — 1 CPU и Idle priority"
+                            ["Профиль_нагрузки"] = Hce600LaptopComputePolicy.GetProfileName(balancedMode),
+                            ["Сбалансированный_режим_включён"] = balancedMode.ToString(),
+                            ["Системная_нагрузка_высокая"] = highLoad.ToString(),
+                            ["Дочерние_CPU_affinity_лимит"] = allowedChildCpus.ToString(CultureInfo.InvariantCulture),
+                            ["Дочерние_CPU_affinity_mask"] = "0x" + childAffinityMask.ToString("X", CultureInfo.InvariantCulture),
+                            ["Дочерние_процессы_priority"] = childPriority,
+                            ["Job_Object_CPU_лимит_процент"] = (Hce600LaptopComputePolicy.GetJobCpuRateLimit(Environment.ProcessorCount, balancedMode) / 100).ToString(CultureInfo.InvariantCulture),
+                            ["Адаптивное_ограничение_дочерних_процессов"] =
+                                Hce600LaptopComputePolicy.DescribeAdaptiveLimits(Environment.ProcessorCount, highLoad, balancedMode)
                         });
 
                     _snapshotCallback?.Invoke($"CPU системы {systemCpu}; CPU ExpertNormCAD {processCpuPct:F1}%; RAM {ram}; память процесса {_process.WorkingSet64 / 1048576.0:F0} МБ; COLMAP/OpenMVS CPU-only.");
