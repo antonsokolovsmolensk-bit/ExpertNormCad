@@ -13,6 +13,8 @@ namespace ExpertNormCAD.Core
         private static readonly object Sync = new();
         private static SoundPlayer? _player;
         private static MemoryStream? _stream;
+        private static SoundPlayer? _errorPlayer;
+        private static MemoryStream? _errorStream;
 
         /// <summary>Можно отключить (по умолчанию включено).</summary>
         public static bool Enabled { get; set; } = true;
@@ -38,6 +40,60 @@ namespace ExpertNormCAD.Core
             {
                 // звук не критичен для работы
             }
+        }
+
+        /// <summary>Ненавязчивый сигнал о новой версии или контрольной сборке.</summary>
+        public static void PlayNotice() => PlayDone();
+
+        /// <summary>Мягкий низкий двухимпульсный сигнал ошибки.</summary>
+        public static void PlayError()
+        {
+            if (!Enabled) return;
+            try
+            {
+                lock (Sync)
+                {
+                    if (_errorPlayer == null)
+                    {
+                        _errorStream = BuildErrorStream();
+                        _errorPlayer = new SoundPlayer(_errorStream);
+                        _errorPlayer.Load();
+                    }
+                    _errorPlayer.Play();
+                }
+            }
+            catch { }
+        }
+
+        private static MemoryStream BuildErrorStream()
+        {
+            const int sampleRate = 22050;
+            const double duration = 0.42;
+            int samples = (int)(sampleRate * duration);
+            var data = new short[samples];
+            for (int i = 0; i < samples; i++)
+            {
+                double t = (double)i / sampleRate;
+                bool active = (t >= 0.02 && t < 0.15) || (t >= 0.23 && t < 0.36);
+                if (!active) continue;
+                double local = t < 0.15 ? t - 0.02 : t - 0.23;
+                double envelope = Math.Min(1.0, local / 0.012) * Math.Exp(-5.0 * local / 0.13);
+                data[i] = (short)(Math.Sin(2 * Math.PI * 440.0 * local) * envelope * short.MaxValue * 0.16);
+            }
+            var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                int bytes = data.Length * 2;
+                w.Write(new[] { 'R', 'I', 'F', 'F' }); w.Write(36 + bytes);
+                w.Write(new[] { 'W', 'A', 'V', 'E' });
+                w.Write(new[] { 'f', 'm', 't', ' ' }); w.Write(16);
+                w.Write((short)1); w.Write((short)1); w.Write(sampleRate);
+                w.Write(sampleRate * 2); w.Write((short)2); w.Write((short)16);
+                w.Write(new[] { 'd', 'a', 't', 'a' }); w.Write(bytes);
+                foreach (short sample in data) w.Write(sample);
+            }
+            ms.Position = 0;
+            return ms;
         }
 
         /// <summary>Две ноты: соль первой октавы → до второй, с плавным затуханием.</summary>
