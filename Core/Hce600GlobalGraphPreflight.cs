@@ -53,6 +53,7 @@ public static class Hce600GlobalGraphPreflight
         int maxFeatures, int threads, CancellationToken token,
         IProgress<string>? progress = null)
     {
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "Global Graph: вход в RunAsync", metrics: new Dictionary<string,string> { ["Output_Root"] = outputRoot ?? string.Empty, ["COLMAP"] = colmap ?? string.Empty, ["Source_Frames"] = allFrameRecords?.Count.ToString(CultureInfo.InvariantCulture) ?? "null", ["Valid_Frames"] = validFrames?.Count.ToString(CultureInfo.InvariantCulture) ?? "null" });
         ArgumentNullException.ThrowIfNull(allFrameRecords);
         ArgumentNullException.ThrowIfNull(validFrames);
         threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads, AppSettingsManager.Current.Hce600BalancedModeEnabled);
@@ -139,7 +140,9 @@ public static class Hce600GlobalGraphPreflight
             candidates = Hce600GlobalGraphCandidateBuilder.Build(graphFrames, visualCandidates, turningEvents, candidateOptions);
         }
         candidates = CanonicalizeCandidateRecords(candidates);
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "CandidateEdges: запись начата", metrics: new Dictionary<string,string> { ["Database"] = databasePath, ["Candidates"] = candidates.Count.ToString(CultureInfo.InvariantCulture) });
         int insertedCandidates = store.InsertCandidateEdges(candidates);
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "CandidateEdges: запись завершена", metrics: new Dictionary<string,string> { ["Database"] = databasePath, ["Persisted"] = insertedCandidates.ToString(CultureInfo.InvariantCulture), ["Expected"] = candidates.Count.ToString(CultureInfo.InvariantCulture) });
         if (insertedCandidates != candidates.Count)
             throw new InvalidDataException($"Global graph candidate persistence mismatch: persisted={insertedCandidates}; canonical_unique={candidates.Count}.");
 
@@ -150,6 +153,7 @@ public static class Hce600GlobalGraphPreflight
         if (reusable is not null)
         {
             commonDatabasePath = Path.Combine(runRoot, "_IMAGE_TASK_GRAPH", "database.db");
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "Top-Up: переход к копированию SIFT базы", metrics: new Dictionary<string,string> { ["Source_DB"] = reusable.CommonDatabasePath, ["Destination_DB"] = commonDatabasePath, ["Run_Root"] = runRoot });
             await RunIncrementalCandidateTopUpAsync(colmap, reusable.CommonDatabasePath,
                 commonDatabasePath, runRoot, candidates, frameIdByVirtual, threads, token, progress)
                 .ConfigureAwait(false);
@@ -1033,108 +1037,45 @@ public static class Hce600GlobalGraphPreflight
     }
 
     /// <summary>
-    /// Creates a new SQLite snapshot using the Backup API. The source is opened
-    /// read-only so committed WAL content is included without checkpointing or
-    /// modifying the source database, WAL, or SHM files.
+    /// Copies a quiescent COLMAP database file set without opening or mutating the source.
+    /// The caller must ensure all source SQLite connections/processes are closed. The
+    /// database and optional WAL are copied; SHM is transient and is recreated by SQLite.
     /// </summary>
     public static void CreateConsistentColmapSnapshot(string sourceDatabasePath, string destinationDatabasePath)
     {
-        string sourceFullPath = sourceDatabasePath ?? string.Empty;
-        string destinationFullPath = destinationDatabasePath ?? string.Empty;
-        string? destinationDirectory = null;
-        string sourceWalPath = string.Empty;
-        string sourceShmPath = string.Empty;
-        string backupStage = "validate-input";
+        string source = sourceDatabasePath ?? string.Empty, destination = destinationDatabasePath ?? string.Empty;
+        string? directory = null; string stage = "validate-input";
+        string wal = string.Empty, shm = string.Empty;
         try
         {
-            if (string.IsNullOrWhiteSpace(sourceDatabasePath))
-                throw new ArgumentException("Source database path is required.", nameof(sourceDatabasePath));
-            if (string.IsNullOrWhiteSpace(destinationDatabasePath))
-                throw new ArgumentException("Destination database path is required.", nameof(destinationDatabasePath));
-
-            backupStage = "normalize-paths";
-            sourceFullPath = Path.GetFullPath(sourceDatabasePath);
-            destinationFullPath = Path.GetFullPath(destinationDatabasePath);
-            backupStage = "validate-source";
-            if (!File.Exists(sourceFullPath))
-                throw new FileNotFoundException("COLMAP source database does not exist.", sourceFullPath);
-            backupStage = "validate-destination";
-            if (File.Exists(destinationFullPath))
-                throw new IOException("Refusing to overwrite an existing SQLite snapshot: " + destinationFullPath);
-
-            // Always create the complete destination chain before touching SQLite. Use
-            // ordinary filesystem paths in DataSource; do not convert them to file:// URIs.
-            backupStage = "create-destination-directory";
-            destinationDirectory = Path.GetDirectoryName(destinationFullPath);
-            if (string.IsNullOrWhiteSpace(destinationDirectory))
-                throw new InvalidDataException("SQLite snapshot destination has no parent directory: " + destinationFullPath);
-            Directory.CreateDirectory(destinationDirectory);
-
-            sourceWalPath = sourceFullPath + "-wal";
-            sourceShmPath = sourceFullPath + "-shm";
-            var sourceBuilder = new SqliteConnectionStringBuilder
-            {
-                DataSource = sourceFullPath,
-                Mode = SqliteOpenMode.ReadOnly,
-                Cache = SqliteCacheMode.Private,
-                Pooling = false
-            };
-            var destinationBuilder = new SqliteConnectionStringBuilder
-            {
-                DataSource = destinationFullPath,
-                Mode = SqliteOpenMode.ReadWriteCreate,
-                Cache = SqliteCacheMode.Private,
-                Pooling = false
-            };
-
-            backupStage = "open-source";
-            using var source = new SqliteConnection(sourceBuilder.ToString());
-            source.Open();
-            // The destination is newly created by SQLite itself. This avoids a
-            // pre-created zero-byte file and keeps path handling identical to source.
-            backupStage = "open-destination";
-            using var destination = new SqliteConnection(destinationBuilder.ToString());
-            destination.Open();
-            backupStage = "backup-database";
-            source.BackupDatabase(destination);
-            backupStage = "complete";
+            if (string.IsNullOrWhiteSpace(sourceDatabasePath)) throw new ArgumentException("Source database path is required.", nameof(sourceDatabasePath));
+            if (string.IsNullOrWhiteSpace(destinationDatabasePath)) throw new ArgumentException("Destination database path is required.", nameof(destinationDatabasePath));
+            stage = "normalize-paths"; source = Path.GetFullPath(sourceDatabasePath); destination = Path.GetFullPath(destinationDatabasePath);
+            wal = source + "-wal"; shm = source + "-shm"; directory = Path.GetDirectoryName(destination);
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: пути источника и назначения", metrics: new Dictionary<string,string> { ["Source_DB"] = source, ["Destination_DB"] = destination, ["Source_WAL"] = File.Exists(wal).ToString(), ["Source_SHM"] = File.Exists(shm).ToString() });
+            stage = "validate-source"; if (!File.Exists(source)) throw new FileNotFoundException("COLMAP source database does not exist.", source);
+            stage = "validate-destination"; if (File.Exists(destination) || File.Exists(destination + "-wal")) throw new IOException("Refusing to overwrite an existing snapshot: " + destination);
+            if (string.IsNullOrWhiteSpace(directory)) throw new InvalidDataException("Snapshot destination has no parent directory: " + destination);
+            stage = "create-destination-directory"; Directory.CreateDirectory(directory);
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: целевая директория создана", metrics: new Dictionary<string,string> { ["Directory"] = directory, ["Exists"] = Directory.Exists(directory).ToString() });
+            stage = "copy-database"; var dbBefore = new FileInfo(source); long dbLength = dbBefore.Length; DateTime dbWrite = dbBefore.LastWriteTimeUtc;
+            using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read)) using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output);
+            var dbAfter = new FileInfo(source); if (dbAfter.Length != dbLength || dbAfter.LastWriteTimeUtc != dbWrite) throw new IOException("Source database changed during closed-file copy: " + source);
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: database.db скопирован", metrics: new Dictionary<string,string> { ["Source_DB"] = source, ["Destination_DB"] = destination, ["Bytes"] = dbLength.ToString(CultureInfo.InvariantCulture) });
+            stage = "copy-wal"; if (File.Exists(wal)) { var before = new FileInfo(wal); long length = before.Length; DateTime write = before.LastWriteTimeUtc; using (var input = new FileStream(wal, FileMode.Open, FileAccess.Read, FileShare.Read)) using (var output = new FileStream(destination + "-wal", FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output); var after = new FileInfo(wal); if (after.Length != length || after.LastWriteTimeUtc != write) throw new IOException("Source WAL changed during closed-file copy: " + wal); }
+            // SHM is a transient WAL index and lock file; do not clone it.
+            stage = "verify-copy"; if (!File.Exists(destination) || new FileInfo(destination).Length != dbLength) throw new IOException("Copied database size mismatch.");
+            if (File.Exists(wal) != File.Exists(destination + "-wal")) throw new IOException("Copied WAL presence differs from source.");
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: копирование завершено", metrics: new Dictionary<string,string> { ["Source_DB"] = source, ["Destination_DB"] = destination, ["WAL_Copied"] = File.Exists(destination + "-wal").ToString(), ["SHM_Copied"] = "false; SQLite recreates it" });
         }
         catch (Exception ex)
         {
-            var metrics = new Dictionary<string, string>
-            {
-                ["Source_DB"] = sourceFullPath,
-                ["Source_Exists"] = File.Exists(sourceFullPath).ToString(),
-                ["Source_WAL"] = !string.IsNullOrEmpty(sourceWalPath) && File.Exists(sourceWalPath) ? "present" : "absent",
-                ["Source_SHM"] = !string.IsNullOrEmpty(sourceShmPath) && File.Exists(sourceShmPath) ? "present" : "absent",
-                ["Destination_DB"] = destinationFullPath,
-                ["Destination_Directory"] = destinationDirectory ?? string.Empty,
-                ["Destination_Directory_Exists"] = !string.IsNullOrEmpty(destinationDirectory) && Directory.Exists(destinationDirectory) ? "true" : "false",
-                ["Source_Mode"] = "ReadOnly",
-                ["Destination_Mode"] = "ReadWriteCreate",
-                ["SQLite_Backup_Stage"] = backupStage,
-                ["Source_DataSource_Kind"] = "ordinary filesystem path",
-                ["Destination_DataSource_Kind"] = "ordinary filesystem path",
-                ["Destination_Parent_Created_Before_Open"] = !string.IsNullOrEmpty(destinationDirectory) && Directory.Exists(destinationDirectory) ? "true" : "false"
-            };
-            SessionBlackBoxLogger.LogError(
-                "HCE600 / SQLite Backup",
-                "Не удалось создать безопасный SQLite Backup-снимок COLMAP database.db; Top-Up остановлен.",
-                ex,
-                metrics);
-
-            if (ex is SqliteException)
-                throw new IOException(
-                    "SQLite Backup API snapshot failed. " +
-                    $"Source='{sourceFullPath}' (exists={File.Exists(sourceFullPath)}, " +
-                    $"wal={metrics["Source_WAL"]}, shm={metrics["Source_SHM"]}); " +
-                    $"destination='{destinationFullPath}' (directoryExists={metrics["Destination_Directory_Exists"]}). " +
-                    "Both connections use SqliteConnectionStringBuilder with ordinary filesystem DataSource paths.",
-                    ex);
-            throw;
+            var metrics = new Dictionary<string,string> { ["Source_DB"] = source, ["Destination_DB"] = destination, ["Destination_Directory"] = directory ?? string.Empty, ["Source_WAL"] = !string.IsNullOrEmpty(wal) && File.Exists(wal) ? "present" : "absent", ["Source_SHM"] = !string.IsNullOrEmpty(shm) && File.Exists(shm) ? "present" : "absent", ["Snapshot_Stage"] = stage, ["Full_Exception"] = ex.ToString() };
+            SessionBlackBoxLogger.LogError("HCE600 / SQLite file snapshot", "Closed-file COLMAP snapshot failed; source files were not intentionally modified.", ex, metrics);
+            try { if (File.Exists(destination)) File.Delete(destination); } catch { } try { if (File.Exists(destination + "-wal")) File.Delete(destination + "-wal"); } catch { }
+            throw new IOException($"COLMAP closed-file snapshot failed at stage '{stage}'. Source='{source}', destination='{destination}', directory='{directory}'. {ex}", ex);
         }
     }
-
     public sealed record BlockDatabaseSnapshotResult(int ImageCount,
         int ExistingVerifiedPairs, int ExistingRawMatchPairs);
 
@@ -1157,7 +1098,9 @@ public static class Hce600GlobalGraphPreflight
             throw new ArgumentException("A pooled block requires at least two mapped images.", nameof(virtualToStagedNames));
         if (virtualToStagedNames.Values.Distinct(StringComparer.Ordinal).Count() != virtualToStagedNames.Count)
             throw new InvalidDataException("Pooled block staging image names are not unique.");
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: директория назначения готова", metrics: new Dictionary<string,string> { ["Source_DB"] = sourceDatabasePath, ["Destination_DB"] = destinationDatabasePath, ["Workspace"] = workspace });
         CreateConsistentColmapSnapshot(sourceDatabasePath, destinationDatabasePath);
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: копия COLMAP базы готова", metrics: new Dictionary<string,string> { ["Source_DB"] = sourceDatabasePath, ["Destination_DB"] = destinationDatabasePath });
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = Path.GetFullPath(destinationDatabasePath),
@@ -1460,6 +1403,7 @@ public static class Hce600GlobalGraphPreflight
         IReadOnlyDictionary<string, string> frameIdByVirtual,
         int threads, CancellationToken token, IProgress<string>? progress)
     {
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: вход в метод", metrics: new Dictionary<string,string> { ["Source_DB"] = sourceDatabasePath ?? string.Empty, ["Destination_DB"] = destinationDatabasePath ?? string.Empty, ["Run_Root"] = runRoot, ["Candidates"] = candidates.Count.ToString(CultureInfo.InvariantCulture) });
         if (!File.Exists(sourceDatabasePath))
             throw new FileNotFoundException("Previous COLMAP database for incremental Top-Up was not found.", sourceDatabasePath);
         string workspace = Path.GetDirectoryName(destinationDatabasePath)!;
@@ -1631,10 +1575,9 @@ public static class Hce600GlobalGraphPreflight
             psi.ArgumentList.Add(colmap);
         }
         foreach (string argument in arguments) psi.ArgumentList.Add(argument);
-        await PhotogrammetryProcessDiagnostics.RunAsync(
-            psi, "COLMAP", "matches_importer-" + matchType, logPath,
-            "pipeline=HCE600-GlobalGraph-IncrementalCandidateTopUp", token,
-            activityFilePath: databasePath).ConfigureAwait(false);
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "matches_importer: запуск", metrics: new Dictionary<string,string> { ["Database"] = databasePath, ["Match_List"] = matchListPath, ["Match_Type"] = matchType, ["Log"] = logPath });
+        try { await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", "matches_importer-" + matchType, logPath, "pipeline=HCE600-GlobalGraph-IncrementalCandidateTopUp", token, activityFilePath: databasePath).ConfigureAwait(false); SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "matches_importer: завершён успешно", metrics: new Dictionary<string,string> { ["Database"] = databasePath, ["Match_List"] = matchListPath, ["Match_Type"] = matchType, ["Log"] = logPath }); }
+        catch (Exception ex) { SessionBlackBoxLogger.LogError("HCE600 / Global Graph Top-Up", "matches_importer: исключение", ex, new Dictionary<string,string> { ["Database"] = databasePath, ["Match_List"] = matchListPath, ["Match_Type"] = matchType, ["Log"] = logPath, ["Full_Exception"] = ex.ToString() }); throw; }
     }
 
     private static void WriteRawMatchImporterList(

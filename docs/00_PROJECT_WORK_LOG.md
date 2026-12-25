@@ -2181,3 +2181,12 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 ## 2026-12-25 — Build 3329 verification and packaging gate
 
 Windows control build 3329 (`51742237801`) passed on exact source commit `1afb6ee43b3286a8b39b54803174a553040ddd93`. Passed stages include CPU-only COLMAP/OpenMVS runtime smoke tests, application build/publish, preservation regression, HCE600 filter/georeference regression, and isolated traffic-identity/SQLite regression. Feature prerelease 392 (`51742237802`) was skipped because the workflow requires `[package]` in the head commit message; it did not fail application tests. A documentation-only package-trigger commit is therefore required, followed by another exact-HEAD Windows CI gate. No ZIP is considered published until release metadata and both ZIP/SHA-256 assets are verified. This CI result is not field confirmation of SQLite Error 14.
+
+
+## Global Graph Top-Up: closed-file COLMAP snapshot and stage logging (2026-12-25)
+
+- The build 393 field retry again ended with SQLite Error 14 after the candidate union (353,972 pairs) had been persisted. The latest diagnostic confirms Balanced was active (8-CPU affinity 0xFF, Normal priority, Job Object 60%); this is not a CPU-profile failure.
+- Replaced SQLite Backup API with a closed-file copy. Caller must ensure all source SQLite connections/processes are closed. The source database and sidecars are never opened, checkpointed, renamed, deleted, or written. Copy the main database and, when present, its WAL as a quiescent file set; do not copy SHM because it is a transient WAL index/locking artifact recreated by SQLite. Source length/mtime is checked around copying. Only incomplete destination artifacts created by this invocation are cleaned up.
+- Added persistent blackbox step logs for Global Graph entry, CandidateEdges persistence, Top-Up source/destination paths, destination directory creation, DB/WAL copy, matches_importer start/success/failure, and full Exception.ToString() with stack and paths. This codebase's persistent application journal is SessionBlackBoxLogger (there is no AppLogger class).
+- Regression creates a database under a Cyrillic path containing spaces, closes it, copies into a missing nested destination, verifies copied contents, and confirms source DB bytes are unchanged.
+- Source change only: require green exact-HEAD Windows CI before a control prerelease. Preserve main, stable v1.10.56, original Bagration SIFT database and its WAL/SHM, old queues and prior result folders. Do not rerun SIFT.

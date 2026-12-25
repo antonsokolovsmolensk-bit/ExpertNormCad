@@ -1223,3 +1223,12 @@ Code commits: 7efb789ff52ee88298bcc63b90d723d569759f7f and f25866cda9b69b1baa278
 - Control prerelease run `51742237802` / control 392 was **skipped**, not failed: `.github/workflows/feature-control-prerelease.yml` only runs its publish job when the head commit message contains `[package]`.
 - To avoid another source-only change, packaging is triggered by a documentation-only `[package]` commit recording this CI result. The prerelease workflow will independently require green Windows CI for that exact new SHA. Until the resulting release and ZIP/SHA-256 assets are verified, no download is available.
 - Automated SQLite regression does not close the field issue. SQLite Error 14 remains unresolved until a fresh Bagration Top-Up succeeds or its new blackbox identifies and verifies the corrected failure stage. Do not modify the source SIFT database/WAL/SHM, old queues, `main`, or stable `v1.10.56`.
+
+
+## Global Graph Top-Up: closed-file COLMAP snapshot and stage logging (2026-12-25)
+
+- The build 393 field retry again ended with SQLite Error 14 after the candidate union (353,972 pairs) had been persisted. The latest diagnostic confirms Balanced was active (8-CPU affinity 0xFF, Normal priority, Job Object 60%); this is not a CPU-profile failure.
+- Replaced SQLite Backup API with a closed-file copy. Caller must ensure all source SQLite connections/processes are closed. The source database and sidecars are never opened, checkpointed, renamed, deleted, or written. Copy the main database and, when present, its WAL as a quiescent file set; do not copy SHM because it is a transient WAL index/locking artifact recreated by SQLite. Source length/mtime is checked around copying. Only incomplete destination artifacts created by this invocation are cleaned up.
+- Added persistent blackbox step logs for Global Graph entry, CandidateEdges persistence, Top-Up source/destination paths, destination directory creation, DB/WAL copy, matches_importer start/success/failure, and full Exception.ToString() with stack and paths. This codebase's persistent application journal is SessionBlackBoxLogger (there is no AppLogger class).
+- Regression creates a database under a Cyrillic path containing spaces, closes it, copies into a missing nested destination, verifies copied contents, and confirms source DB bytes are unchanged.
+- Source change only: require green exact-HEAD Windows CI before a control prerelease. Preserve main, stable v1.10.56, original Bagration SIFT database and its WAL/SHM, old queues and prior result folders. Do not rerun SIFT.
