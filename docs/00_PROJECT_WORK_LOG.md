@@ -1995,3 +1995,18 @@ Top-Up must use a consistent SQLite Backup API snapshot into a new isolated data
 - Реализация Top-Up, CPU workload UI/profile и pooled Level 1 wiring по-прежнему не заявляются как выполненные; OpenMVS striping остаётся NOT FIXED / NOT DEMONSTRATED.
 
 Эта запись фиксирует документационную нормализацию; последующие изменения спецификации должны обновлять нормативные разделы, а не только добавлять ещё одну заметку в конец файла.
+
+
+## 2026-12-25 — Incremental COLMAP Candidate Top-Up implementation
+
+Committed on feature branch (implementation commits `0423e4c6`, `73b1a023`, `8db3e2ad`, `41cb1869`, `7b996be3`, `edb0138e`; current code head at this entry is tracked by the repository branch):
+
+- Reusable COLMAP DB validation now checks exact frame hashes, virtual image names, keypoints and SIFT descriptors. Missing `two_view_geometries` rows no longer force a full SIFT re-extraction; they enter the delta Top-Up path.
+- Fresh deterministic visual retrieval and all candidate channels are rebuilt and unioned with persisted candidates. Existing candidate provenance/verified links are retained.
+- Source `database.db` is opened read-only and snapshotted into a new timestamped run with `Microsoft.Data.Sqlite` Backup API. The old DB/WAL/SHM are not modified.
+- Candidate pairs are deduplicated by unordered image pair. Existing `two_view_geometries` rows are skipped. Existing raw matches without geometry are exported from the copied DB to COLMAP raw-import format and sent to `matches_importer --match_type raw`; pairs without raw matches use `matches_importer --match_type pairs` against existing SIFT descriptors. No `feature_extractor` or `sequential_matcher` is invoked in this path.
+- Post-import accounting hard-fails if any raw-match pair remains without geometry or if new matches are written without a geometry row. Candidate pairs with no descriptor matches remain in the graph and are counted, not silently removed.
+- Also removed the obsolete `MinIndependentIndexGap` Gate option and the old ImageTask/CaptureIndex-derived `Is3DEligible` flag. Edge eligibility is no longer inferred from task/capture provenance; per-frame independence is solely the plan-view bearing metric.
+- **Not yet claimed:** Windows CI for the exact latest HEAD, raw-match fixture regression, a real 6,229-frame Top-Up run, a fresh Gate PASS, mapper/OpenMVS run, balanced profile UI, pooled Level 1 UI wiring. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+
+COLMAP importer semantics were checked against maintainer clarification in issue #1837 and the official database schema: `matches` stores raw correspondences; `two_view_geometries` stores geometric verification. This distinction is explicitly implemented rather than assuming that a missing geometry row means no matches existed.

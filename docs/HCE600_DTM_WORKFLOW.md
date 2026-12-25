@@ -879,10 +879,10 @@ A prior run can be reused only when all checks pass:
 1. Prior hce600_global_graph.sqlite frame inventory matches the current input exactly by FrameId and FileHash.
 2. Every expected virtual image exists in the common database.db.
 3. Every expected image has a keypoints row.
-4. Every persisted CandidateEdge maps to a two_view_geometries row in that same database.
+4. Every expected image has both keypoints and SIFT descriptors. Candidate pairs may lack two_view_geometries; those pairs are retained for the isolated incremental Top-Up. Existing geometry rows are reused unchanged.
 5. The graph and COLMAP databases are opened read-only; no old file, queue, pointer, or source image is rewritten.
 
-The current run creates a fresh timestamped Global Graph workspace and SQLite store, restores CandidateEdges from the matching prior graph DB, reads the prior COLMAP geometry, then runs the normal Gate Check and Primary/Context partition. It does not rerun SIFT or RANSAC when the checks pass. If validation fails, the old run is left untouched and is not considered reusable. This recovery scope does not claim that pooled mapping/OpenMVS has resumed.
+The current run creates a fresh timestamped Global Graph workspace and SQLite store, restores prior CandidateEdges, rebuilds the current candidate channels, and creates a consistent SQLite Backup API snapshot of the prior COLMAP database. Existing two_view_geometries rows are retained. Delta pairs with raw matches use matches_importer --match_type raw; pairs with no raw matches use matches_importer --match_type pairs. SIFT descriptors are reused and feature_extractor is not rerun. The source database and its WAL/SHM files remain untouched. Unresolved raw matches cause a hard failure; no-match candidates remain in the graph for Gate accounting. If inventory/descriptor validation fails, the old run is left untouched and is not reused. This recovery scope does not claim that pooled mapping/OpenMVS has resumed.
 
 ### Visual retrieval and laptop profile
 
@@ -972,18 +972,20 @@ Evidence:
 
 The current code already counts same-ImageTask edges when `abs(CaptureIndexA-CaptureIndexB) > 20`, in addition to cross-ImageTask edges. It does not currently compare the geometric directions of two baselines incident to a frame. A new metric should compute the undirected bearing of each qualifying camera-to-camera baseline in local E/N and count two supports only when their directions are sufficiently distinct. Collinear links, including links from different tasks, must not be double-counted as independent. Add deterministic regressions for collinear, opposite-direction-on-the-same-line, and crossing-branch cases. The initial 25° separation is a calibration candidate, not yet an accepted field threshold.
 
-### Incremental Candidate Top-Up design — pending implementation
+### Incremental Candidate Top-Up — implementation committed; CI/field validation pending
 
-The existing strict resume mechanism reuses persisted CandidateEdges only when every stored candidate has geometry. It cannot replace the stale VISUAL_RETRIEVAL plan with a corrected plan. The required top-up mode must:
-1. Validate exact FrameId/FileHash inventory and image-name mapping against the protected source database.
-2. Create a transactionally consistent SQLite backup into a new timestamped run; open source read-only and never mutate source DB/WAL/SHM.
-3. Generate fresh candidates using the corrected VISUAL_RETRIEVAL PriorityQueue plus SPATIAL and RETURN_LOOP (and preserve all other required channels).
-4. Convert candidate FrameIds to existing COLMAP image names/IDs; deduplicate unordered pairs; identify only pairs without a `two_view_geometries` row in the copied database.
-5. Run CPU-only `matches_importer --match_type pairs` only for that missing-pair list. Do not run feature_extractor, sequential_matcher or full matching. Retain the established laptop-safe thread/priority/supervisor/watchdog profile.
-6. Re-read merged geometry, recompute angles, Gate and partition in the new run. If snapshot integrity, frame inventory, image mapping or delta accounting fails, abort before import.
-7. Keep all old runs, queues, DBs and products untouched.
+The current implementation:
+1. Validates exact FrameId/FileHash inventory, virtual image names, and keypoints/descriptors for every expected image.
+2. Opens the source COLMAP database read-only and creates a new timestamped working copy using SQLite Backup API. Source database/WAL/SHM are not checkpointed or mutated.
+3. Rebuilds the current VISUAL_RETRIEVAL candidate list with deterministic tie-breaks and rebuilds the full candidate channels (SEQUENTIAL, SPATIAL, RETURN_LOOP, TURNING, VISUAL_RETRIEVAL), then unions them with prior persisted candidates.
+4. Deduplicates unordered image pairs and checks both `matches` and `two_view_geometries` in the copied DB. Existing geometry rows are not reprocessed.
+5. For delta pairs with raw `matches` rows, exports their uint32 correspondences in COLMAP raw-list format and runs `matches_importer --match_type raw` (geometric verification without a new descriptor match pass). For delta pairs without raw matches, runs `matches_importer --match_type pairs` (matching from existing SIFT descriptors plus geometric verification). No `feature_extractor` or `sequential_matcher` is run.
+6. Verifies that every raw-match delta pair still has matches and now has a `two_view_geometries` row. Any unresolved raw matches or newly matched pair without geometry aborts. Pairs with no descriptor matches remain candidate records and are explicitly counted, not dropped.
+7. Re-reads merged geometry, recomputes triangulation angles, Gate and partition in the new run. Mapper/OpenMVS remain blocked on Gate FAIL.
 
-This is a design/acceptance contract, not a claim that the top-up implementation or a successful Gate has already been delivered.
+COLMAP documents that `pairs` performs feature matching plus geometric verification, while `raw` verifies supplied correspondences; the official database schema separates raw `matches` from `two_view_geometries`. References: https://github.com/colmap/colmap/issues/1837 and https://colmap.github.io/database.html.
+
+This is an implementation claim only. Exact-HEAD Windows CI, fixture-level regression for raw-match export/import, and a real post-Top-Up Gate are still pending. All old runs, queues, DBs and products remain protected.
 
 
 ## 2026-12-25 — Stage 5/6 density and orthophoto audit
@@ -1042,4 +1044,4 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 - Bearings are undirected modulo 180 degrees; the configurable initial threshold is 5 degrees. Missing/non-finite coordinates and near-zero horizontal baselines are excluded from the direction test.
 - The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
 - Added regression coverage for distant collinear links across tasks, reverse-collinear links, crossing branches, invalid coordinates, and degenerate baselines. Windows CI passed on implementation commit 1daa8986ac1c7cbba28beada73b04d1b95c72661 (run 51692115314); calibration against an exact same-run 183619 FRAMES.csv and a fresh post-Top-Up Gate remain pending.
-- SQLite incremental candidate top-up, workload profile UI/policy, and pooled Level 1 wiring are not yet implemented in this phase. OpenMVS striping remains unconfirmed fixed.
+- Incremental SQLite Candidate Top-Up code is committed; exact-HEAD Windows CI and a real post-Top-Up Gate run are pending. Balanced workload UI/policy and pooled Level 1 wiring remain unimplemented. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
