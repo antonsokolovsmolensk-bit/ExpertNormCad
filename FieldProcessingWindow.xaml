@@ -38,7 +38,7 @@
                 <CheckBox x:Name="ChkHce600BalancedMode" IsChecked="False" Margin="0,8,0,0"
                           Content="⚡ Сбалансированный режим (до 8 логических CPU, Normal priority, Job Object 60%)"
                           Foreground="#FDE68A" FontWeight="SemiBold"
-                          ToolTip="Не включён по умолчанию. Увеличивает параллелизм COLMAP до 8 логических CPU, устанавливает Normal priority и ограничивает дерево процессов 60% общей мощности CPU через Windows Job Object. Температурная защита не гарантируется."
+                          ToolTip="Не включён по умолчанию. Увеличивает параллелизм COLMAP до 8 логических CPU, устанавливает Normal priority и ограничивает дерево процессов 60% общей мощности CPU через Windows Job Object. Если Job Object не удаётся назначить всему дереву процессов, операция останавливается. Температурная защита не гарантируется."
                           Checked="ChkHce600BalancedMode_Changed" Unchecked="ChkHce600BalancedMode_Changed"/>
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
                     <TextBlock Text="Плотное облако OpenMVS:" VerticalAlignment="Center" Foreground="#CBD5E1" Margin="0,0,8,0"/>
