@@ -2339,3 +2339,17 @@ The Windows control workflow now retains in-flight validation runs rather than c
 - CI artifact `ExpertNormCAD-win-x64-3399`: 139,556,580 bytes; expires 2026-12-28 10:42 UTC.
 - Run #460 ранее упал при создании release с 403. Причина не доказана как постоянная проблема прав. Для предотвращения отмен exact-SHA запусков commit `d56bf8e92ccc09f5e30ee57de118f14fc9d62dd2` установил `cancel-in-progress: false` в concurrency обоих workflows; после этого #3399 и #462 прошли.
 - Статус исправления: автоматическая проверка и упаковка пройдены; field Top-Up ещё не подтверждён. Error 14 не объявлять закрытым до успешного полевого Top-Up с blackbox. Исходные данные и очереди не трогать; повторный SIFT не запускать.
+
+
+## 25.12.2026 — исправление передачи connection string вместо database path
+
+Blackbox 21:07:56.052 доказал двойную обёртку: caller передал `Data Source=...;Mode=ReadWriteCreate;...` как аргумент `databasePath`, а reader повторно поместил эту строку в `SqliteConnectionStringBuilder.DataSource`. Итоговый `Data Source="Data Source=..."` заставлял SQLite искать файл с именем всей connection string.
+
+Изменения:
+- `RunIncrementalCandidateTopUpCoreAsync`: `ReadColmapPairStates` до и после importer получает чистый `destinationDatabasePath`.
+- `ExportRawMatchesForColmapVerification` также получает чистый путь, исправляя соседний аналогичный вызов.
+- `matches_importer --database_path` в обоих raw/pairs сценариях уже получал чистый путь; подтверждено аудитом.
+- Добавлены `NormalizeColmapDatabasePath` и `BuildColmapConnectionStringBuilder`. Вход с префиксом `Data Source=` разбирается штатным builder и извлекает .DataSource до повторной сборки. Защита подключена к `ReadColmapPairStates`, raw exporter и `ReadVerifiedGeometry`.
+- Регрессия: вызов production reader сначала с обычным 205-char Cyrillic path, затем с ошибочной legacy connection string; дополнительно raw export проверяется с connection string вместо пути.
+
+Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ecdb001217d7ad67bd0a0535b664581990b6b2`. CI/prerelease pending; полевая приёмка pending.
