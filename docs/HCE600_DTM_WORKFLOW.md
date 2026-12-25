@@ -1053,12 +1053,24 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 
 **Current gap found in source:** `Hce600GlobalGraphCandidateBuilder` currently defaults to SpatialSearchRadiusMeters=30, MaxVisualHeightDifferenceMeters=5 and MaxSpatialNeighborsPerFrame=18. Its spatial distance includes H. This is bounded 3D-neighbour selection, not exhaustive cross-task plan-view matching. It can miss A/B/C/D repeat passes at similar E/N but different elevations, and pHash top-8 cannot guarantee their discovery.
 
-**Required implementation before field Top-Up:**
-1. Add separate `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE` channel. For every unordered pair from different ImageTask IDs, include it when horizontal `sqrt(ΔE²+ΔN²)` is within a configurable radius; initial candidate interval 45–60 m.
-2. Do not apply ΔH/3D distance, yaw, pHash score, or per-frame degree/top-k caps to this channel. Keep those values as diagnostics. COLMAP geometric verification—not the candidate generator—decides whether the pair has usable geometry.
-3. Preserve exact unordered-pair deduplication and multi-channel provenance. Preflight pair counts, task-pair counts, and estimated matcher workload; execute the complete generated set in cancellable bounded batches. Batching must not mean truncating the set.
+**Implementation committed; exact-HEAD CI and field validation pending:**
+1. Added `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`. Every unordered pair from different ImageTask IDs is included when horizontal `sqrt(ΔE²+ΔN²)` is within the configurable radius (default 55 m; allowed calibration range 45–60 m).
+2. The new channel has no ΔH, yaw, pHash-score, or per-frame degree/top-k veto. The only spatial bound is E/N plan radius. COLMAP geometric verification—not the candidate generator—decides whether the pair has usable geometry.
+3. Unordered-pair deduplication and channel provenance are preserved. Global Top-Up raw and new-pair imports run in cancellable 4,000-pair batches. Gate report records cross-task counts by task pair and E/N distance band; batching does not truncate the generated set.
 4. Report E/N distance, ΔH, config/inliers, triangulation-angle distributions and newly bridged graph components by ImageTask pair. Do not equate candidate inclusion with a verified bridge or wide parallax.
-5. After Gate PASS, generate dense all-to-all matching coverage inside each Primary+Context block (≤475 total images), reusing existing verified geometry and processing only missing pairs. Context remains registration-only and never owns surface points.
+5. Implemented after Gate PASS: each Primary+Context block (≤475) receives a fresh SQLite Backup API snapshot of the common COLMAP DB. Selected SIFT rows and existing verified geometry are retained; image names are remapped to the block namespace. All unordered intra-block pairs are enumerated, existing `two_view_geometries` are reused, and only missing pairs are sent to `matches_importer --match_type pairs` in cancellable 4,000-pair batches. Context remains registration-only and never owns surface points.
 6. Measure registration success per block against the 173-frame reference: registered/total, mean reprojection error, matcher/mapper duration, pair/component counts, and mapper initialization failures. 98–100% registration and <1 px are target metrics, not guarantees or permission to bypass Gate.
 
-**Scaling constraint:** unordered all-to-all pair counts are 14,878 for 173, 112,575 for 475, and 19,397,106 for 6,229. Therefore the global exhaustive candidate channel is spatially scoped (45–60 m initial test range); only the post-Gate local block stage is all-to-all. CPU-safe execution and workload preflight remain mandatory.
+**Scaling constraint:** unordered all-to-all pair counts are 14,878 for 173, 112,575 for 475, and 19,397,106 for 6,229. Therefore the global exhaustive candidate channel is spatially scoped (55 m default; 45–60 m calibration range); only the post-Gate local block stage is all-to-all. Both stages are batched and cancellable. The exact-HEAD CI and a real Top-Up/Gate run are still pending.
+
+
+### Implementation detail — shared COLMAP database and CPU profile
+
+- The Global Graph result now exposes both its graph SQLite path and the common COLMAP `database.db` path. The pooled queue pointer persists both; an old pointer without the common DB reference fails closed instead of silently re-extracting SIFT.
+- A block database is a new SQLite Backup API snapshot of the common DB, filtered to Primary+Context image IDs, with keypoints/descriptors and pair tables retained only for selected images. Staged image names are remapped inside the copy; source DB/WAL/SHM remain unchanged.
+- The block pair generator creates the full unordered set and subtracts existing `two_view_geometries`. Only missing pairs are matched, in batches of 4,000. If any requested pair has raw matches but still lacks verified geometry after matching, Mapper is blocked.
+- The old per-block feature extraction and bounded Spatial+Sequence matcher are removed from the Global Graph pooled route. OpenCL preprocessing is explicitly rejected on this shared-descriptor route because modifying pixels would invalidate feature-index identity.
+- Added `⚡ Сбалансированный режим` UI toggle, persisted and OFF by default. Safe: up to 6 COLMAP threads, adaptive 6/3 affinity, BelowNormal/Idle priority, 55% Job Object cap. Balanced: up to 8 threads/CPUs, Normal priority, 60% Job Object cap. OpenMVS remains at two threads. The Job Object cap is CPU scheduling control, not a temperature guarantee.
+- Pooled and high-level engine defaults now use OpenMVS Level 1; the existing UI choice (Level 0/Level 1) is passed through the pooled call. Regression tests assert the Level 1 argument and both CPU profiles.
+
+**Status:** source changes and regression fixtures committed; exact-HEAD Windows CI is pending. No field Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. The 173-frame registration metrics remain owner-reported reference targets, not guarantees.

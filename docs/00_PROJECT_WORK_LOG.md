@@ -2024,8 +2024,21 @@ COLMAP importer semantics were checked against maintainer clarification in issue
 ## 2026-12-25 — Owner benchmark: exhaustive spatial cross-task matching
 
 - Owner supplied a local reference run: 173/173 registered (100%), mean reprojection error 0.587 px, matcher 16.15 min, mapper 3.08 min. Owner attributes the result to exhaustive all-to-all matching inside the local zone rather than pHash top-k alone. These are reported benchmark values; original artifacts have not yet been independently re-audited.
-- Source comparison confirmed a material coverage gap: current `Hce600GlobalGraphCandidateBuilder` spatial candidates use 3D distance including H, ΔH cutoff (default 5 m), and symmetric per-frame cap (default 18); visual retrieval is top-8. This is not exhaustive cross-ImageTask E/N matching and may omit A/B/C/D repeated passes at the same plan location on bridges/portals.
+- Source comparison confirmed a material coverage gap: correction to the first audit — `PositionDistance` already calculates horizontal E/N only, not 3D Euclidean distance. The actual bounded SPATIAL restrictions were plan radius 30 m, separate ΔH cutoff 5 m (visual retrieval additionally required above 2.5 m), and symmetric per-frame cap 18; visual retrieval was top-8. Together these restrictions could omit A/B/C/D repeat passes on bridges/portals.
 - New requirement recorded: add `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`, all unordered cross-ImageTask pairs inside configurable E/N radius (initial calibration 45–60 m), with no height/yaw/pHash/degree veto. Candidate pairs still require COLMAP verification; do not promise config=2 or wide parallax from proximity alone.
 - After Gate PASS, each Primary+Context block (≤475 images) must receive all-to-all intra-block pair coverage, reusing verified geometry and processing only missing pairs. Context remains registration-only.
 - Resource guard: 173→14,878 pairs; 475→112,575; 6,229 global all-to-all→19,397,106. Global exhaustive must be spatially scoped, preflighted and run in cancellable batches without truncation. Per-block registration/reprojection/time metrics are targets to measure, not guarantees.
-- No implementation or field result is claimed by this documentation entry. Mapper/OpenMVS remain blocked until Gate PASS.
+- At the time of this initial requirement entry no implementation was claimed. The subsequent implementation status is recorded below; field results remain unclaimed and Mapper/OpenMVS remain blocked until Gate PASS.
+
+
+## 2026-12-25 — Two-level HCE600 matching, CPU profile and pooled Level 1 implementation
+
+Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
+- `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`: all cross-ImageTask unordered pairs inside E/N radius 55 m (configurable only within 45–60 m), no ΔH/yaw/pHash/degree cap. Correction: the previous SPATIAL radius was already E/N=30 m; the actual exclusions were separate ΔH and top-18 neighbor limits, not a 3D Euclidean radius.
+- Incremental Top-Up uses a read-only source DB and SQLite Backup API snapshot; raw-match and new-pair routes remain distinct, both run in 4,000-pair cancellable batches, and SIFT is not repeated.
+- Global Graph result/pointer now carries the common COLMAP DB path. Each Primary+Context block snapshots that DB through SQLite Backup API, retains selected keypoints/descriptors/matches/two_view_geometries, remaps image names to the block namespace, and does not run per-block feature extraction.
+- Every unordered intra-block pair (≤475 images) is checked against existing two_view_geometries. Only missing pairs are matched in 4,000-pair batches; unresolved raw matches without geometry block Mapper.
+- Added persisted `⚡ Сбалансированный режим` toggle (OFF by default): Safe 6 logical CPUs / BelowNormal-Idle / Job Object 55%; Balanced up to 8 logical CPUs / Normal / Job Object 60%. OpenMVS remains max 2 threads. No thermal protection is claimed.
+- Pooled methods default to Level 1 and the UI-selected Level 0/1 is passed through to OpenMVS. Geometric Gate remains modulo-180° bearings with 5° experimental threshold.
+- Regression fixtures cover candidate coverage, block snapshot/verified-pair reuse/missing pairs, Safe/Balanced thread and Job Object limits, and Level 1 argument propagation.
+- Exact-HEAD Windows CI is pending. No Bagration field Top-Up, Gate PASS, Mapper/OpenMVS run or prerelease ZIP has been produced.

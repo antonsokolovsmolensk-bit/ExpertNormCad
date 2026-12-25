@@ -9776,7 +9776,7 @@ This entry records the diagnostic evidence and implementation contract only. It 
 
 - Pooled Stage 5 calls GroundOpenMvsCpuDenseEngine with DenseAlgorithm.CpuPatchMatch. The engine imports the COLMAP scene and runs DensifyPointCloud.exe; this feature branch does not invoke ReconstructMesh.exe or TextureMesh.exe in the HCE600 pooled path. Therefore there is no integrated Densify → ReconstructMesh → TextureMesh chain whose striping fix can be claimed.
 - BuildCpuDensifyArguments currently passes only --max-threads and --resolution-level for CPU PatchMatch. OpenMVS density/fusion quality parameters are otherwise left at runtime defaults. CPU thread count is max(1, min(2, Environment.ProcessorCount / 4)); on a 12-logical-processor Ryzen 5 5000U this resolves to 2 threads.
-- RunPooledAsync and the higher-level RunAsync API default denseResolutionLevel to 0. Level 1 is supported by the dense engine and is passed through when explicitly selected; do not assume the pooled caller uses Level 1 unless its call site supplies 1. The preceding COLMAP image_undistorter currently caps image size at 2400 px.
+Historical source audit: RunPooledAsync and RunAsync then defaulted denseResolutionLevel to 0. This was superseded by the 2026-12-25 pooled Level 1 wiring; current pooled defaults are Level 1 and the UI passes the persisted selection explicitly. The preceding COLMAP image_undistorter currently caps image size at 2400 px.
 - Pooled Stage 6 georeferences the dense PLY into local E/N/H and then applies camera-residual WORKING/OVERVIEW zoning. It does not create an orthophoto TIFF/TFW in that stage.
 - Hce600OrthophotoEngine is a separate rasterizer. BuildFromTexturedMeshPly defaults to 0.5 coordinate units/pixel and 4,000 maximum dimension; it rasterizes visible mesh triangles and inherits mesh gaps. BuildFromColoredPointCloudPly defaults to 0.02 coordinate units/pixel and 12,000 maximum dimension, has a 16-million-pixel cap, and fills only isolated one-pixel holes with at least five covered neighbours. Neither method fills broad multi-pixel gaps such as ~25 cm strips. Both write a TFW using the effective pixel size; the effective size can be increased by dimension/pixel-count caps.
 - No integrated pooled call from the HCE600 DTM workflow to this orthophoto engine was found in the audited path. The current source therefore does not demonstrate that a georeferenced PLY automatically produces a dense, gap-filled TIFF/TFW.
@@ -9789,7 +9789,7 @@ This entry records the diagnostic evidence and implementation contract only. It 
 A follow-up call-site audit refines the resolution-level note above:
 - GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace and BuildCpuDensifyArguments default to resolutionLevel=1.
 - Hce600SelectedBlockRunner.RunOpenMvs explicitly passes resolutionLevel: 1. This selected-block path is confirmed to use Level 1 (half-resolution).
-- In contrast, Hce600BlockStitchEngine.RunAsync and RunPooledAsync expose denseResolutionLevel=0 as their method default and pass that value into pooled DensifyPointCloud. The Global Graph pooled path therefore defaults to Level 0 unless its caller explicitly supplies 1. Do not conflate selected-block Level 1 with pooled Global Graph defaults.
+Historical finding at the time of that audit: pooled methods defaulted to Level 0. Superseded by the 2026-12-25 implementation: both pooled and high-level defaults are now Level 1; the FieldProcessing UI still allows explicit Level 0 or Level 1 and passes the selected value through to DensifyPointCloud.
 - Hce600OrthophotoOptionsWindow defaults to ColoredPointCloudMode and pixel size 0.02 m/px (2 cm/px). The user can choose textured mesh mode. The rasterizer may increase the effective GSD to respect its 12,000 dimension and 16-million-pixel safety limits.
 
 
@@ -9835,7 +9835,7 @@ The user confirmed the design distinction:
 - Delta = candidate pairs without a `two_view_geometries` row in the copied DB. Existing geometry rows are retained and not rerun.
 - Delta pairs with existing `matches.rows > 0` are exported in COLMAP raw match-list format and processed with `matches_importer --match_type raw` (verification only). Delta pairs without raw matches use `matches_importer --match_type pairs` (matching from existing SIFT descriptors + geometric verification). No `feature_extractor` is called in Top-Up.
 - After import, every pre-existing raw-match pair must still have matches and a geometry row; any raw-match pair without geometry causes a hard abort. New pairs that acquire matches but lack geometry also cause hard abort. Pairs with no descriptor matches remain candidate records and are reported as no-match/NO_INLIERS, not silently deleted.
-- Candidate Top-Up code and regression fixtures are committed. The fixtures cover a WAL-consistent SQLite Backup API snapshot, source immutability/no-overwrite, and raw uint32 match export ordering. Exact-HEAD Windows CI is pending; no real 6,229-frame Top-Up or post-Top-Up Gate has run. Mapper/OpenMVS remain blocked until the revised Gate passes.
+- Candidate Top-Up and two-level matching code plus regression fixtures are committed. Fixtures cover WAL-consistent Backup API snapshots, source immutability/no-overwrite, raw uint32 match export ordering, exhaustive cross-task E/N candidates beyond the 18-neighbor cap and across large ΔH, block DB filtering/name remapping, reuse of verified pairs, missing-pair enumeration, balanced CPU limits, and Level 1 argument propagation. Exact-HEAD Windows CI is pending; no real 6,229-frame Top-Up or post-Top-Up Gate has run. Mapper/OpenMVS remain blocked until the revised Gate passes.
 
 
 ## 2026-12-25 — Exhaustive spatial cross-task matching requirement (owner benchmark comparison)
@@ -9844,11 +9844,11 @@ The user confirmed the design distinction:
 The owner reports a successful local-zone reference run with 173/173 registered images (100%), mean reprojection error 0.587 px, matcher duration 16.15 min, and mapper duration 3.08 min. The reported explanation is that this local zone used dense exhaustive all-to-all matching within the zone, rather than only sparse pHash top-k retrieval. Treat these numbers and the causal interpretation as owner-provided benchmark evidence pending original logs/database/QA artifacts; do not present them as independently re-measured by CI.
 
 ### Required change to Global Graph candidate coverage
-The current bounded SPATIAL generator is not equivalent to exhaustive cross-task matching: it uses a 3D distance including H, a height-difference gate, and a symmetric per-frame neighbor cap (currently 18). Therefore it can omit repeated observations of the same E/N location across ImageTask A/B/C/D, especially at bridges, portals and other vertically separated surfaces. pHash top-k is not a substitute for this coverage.
+The current bounded SPATIAL generator is not equivalent to exhaustive cross-task matching: it uses a 30 m plan-view E/N radius, a separate height-difference gate (default 5 m; pairs above 2.5 m additionally require visual retrieval), and a symmetric per-frame neighbor cap (currently 18). This is not a 3D Euclidean-distance calculation; the combined height veto is the vertical-coverage limitation. Therefore it can omit repeated observations of the same E/N location across ImageTask A/B/C/D, especially at bridges, portals and other vertically separated surfaces. pHash top-k is not a substitute for this coverage.
 
 Add a distinct **CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE** candidate channel:
 - Generate all unordered cross-ImageTask frame pairs whose horizontal E/N distance is within a configurable plan radius. Initial calibration range: 45–60 m; do not hard-code this as field-proven until pair-count and geometry diagnostics are reviewed.
-- Search in E/N only. Do not apply a height-difference cutoff, 3D distance cutoff, yaw veto, pHash threshold, or per-frame top-k/degree cap to this channel. Height difference, baseline, yaw and retrieval score remain recorded diagnostics/ranking signals, not exclusion gates.
+- Search in E/N only. Do not apply a height-difference cutoff, yaw veto, pHash threshold, or per-frame top-k/degree cap to this channel. Its only spatial bound is the configured E/N plan radius. Height difference, baseline, yaw and retrieval score remain recorded diagnostics/ranking signals, not exclusion gates.
 - Deduplicate unordered pairs across channels, preserve channel provenance, and send candidates to COLMAP geometric verification. A spatial candidate is not a verified edge; config=2 and inlier evidence must come from COLMAP.
 - Report candidate counts by task-pair (A↔B, A↔C, etc.), E/N distance bands, ΔH bands, verified config/inliers, triangulation-angle bands, and new component bridges. Estimate/record the candidate count and expected matcher workload before starting; use bounded batches and cancellation without silently truncating the exhaustive set.
 - Missing/invalid E/N coordinates are not spatially exhaustive candidates; report their count separately and retain other candidate channels.
@@ -9860,3 +9860,30 @@ The 173-frame result is a benchmark target, not a guarantee: 100% registration a
 
 ### Pair-count / resource warning
 Exhaustive all-to-all pair counts grow quadratically: 173 images = 14,878 unordered pairs; 475 images = 112,575; 6,229 images globally = 19,397,106. The global stage must therefore remain spatially scoped and preflight its pair count; the post-Gate exhaustive stage is per block and must reuse existing pairs and honor the CPU-safe profile. The 45–60 m E/N radius is an initial test interval, not an approved universal radius.
+
+
+## 2026-12-25 — Two-level exhaustive matching and balanced CPU implementation
+
+### Source-audit correction
+The earlier description of the old SPATIAL candidate distance as a 3D Euclidean distance was inaccurate. In `Hce600GlobalGraphCandidateBuilder.PositionDistance`, distance is horizontal E/N only. The actual old restrictions were: plan radius 30 m, separate ΔH cutoff 5 m (with visual retrieval additionally required above 2.5 m), and symmetric degree cap 18. These restrictions together could omit vertically separated repeat passes; they were not a 3D Euclidean-radius calculation.
+
+### Implemented before Gate
+- Added `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE` to `Hce600GlobalGraphCandidateBuilder`. It enumerates every unordered pair across different ImageTask IDs inside a configurable E/N-only radius (default 55 m, validated range 45–60 m). It has no ΔH, yaw, pHash, or degree/top-k veto. Height difference remains metadata. COLMAP verification remains the only source of verified geometry.
+- Global candidate Top-Up still uses an immutable source database and SQLite Backup API snapshot. Existing raw matches without geometry are routed to `--match_type raw`; pairs without raw matches use `--match_type pairs`; SIFT is not re-extracted. Both importer routes now execute in cancellable batches of 4,000 pairs, with post-import accounting.
+- Gate reports now include Cross-ImageTask candidate counts by ImageTask pair and E/N distance band. Candidate inclusion is not a geometry or wide-parallax guarantee.
+
+### Implemented after Gate, before block Mapper
+- The successful Global Graph pointer now stores both graph SQLite and the common COLMAP `database.db` paths.
+- Each Primary + Context block (hard limit ≤475) receives a fresh SQLite Backup API snapshot of the common COLMAP DB. The snapshot is reduced to block images, keypoints/descriptors, raw matches and existing `two_view_geometries`; image names are remapped to the block's collision-free staging namespace. The shared source DB is not modified.
+- Per-block `feature_extractor` is no longer run on this shared-SIFT route. All unordered intra-block pairs are enumerated; pairs already in `two_view_geometries` are reused, and only missing geometry pairs are passed to `matches_importer --match_type pairs` in cancellable batches of 4,000. Matched pairs left without geometry cause a hard stop before Mapper.
+- If an old resume pointer lacks the common COLMAP DB reference, resume stops explicitly; it does not silently re-extract per-block SIFT or migrate the pointer.
+
+### CPU and resolution controls
+- Added persisted UI checkbox `⚡ Сбалансированный режим`, OFF by default. Laptop Safe remains default: up to 6 COLMAP threads, adaptive 6/3 logical-CPU affinity, BelowNormal/Idle priority and 55% Job Object hard cap. Balanced: up to 8 COLMAP threads, 8 logical CPUs, Normal priority and separate 60% Job Object hard cap. OpenMVS densification remains limited to 2 threads. Job Object availability is reported; no thermal-protection guarantee is made.
+- `RunAsync` and `RunPooledAsync` defaults now select Level 1; the existing UI selection (Level 0/Level 1) is explicitly forwarded through the pooled call to OpenMVS. Regression checks cover the CPU profile and Level 1 command argument.
+- Geometric `EvaluateGate` continues to use plan-view bearings modulo 180°. Its 5° default remains experimental pending field calibration.
+
+### Validation status
+- Regression fixtures are committed for the exhaustive cross-task generator, block DB snapshot/pruning/name remap, existing-geometry reuse, missing-pair enumeration, matched-without-geometry detection, Safe/Balanced CPU profiles, and Level 1 argument propagation.
+- Exact-HEAD Windows CI is pending. No real Bagration 6,229-frame Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. Release packaging remains blocked until all Windows CI checks pass.
+- OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
