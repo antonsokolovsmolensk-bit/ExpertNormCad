@@ -190,11 +190,6 @@ public static class Hce600GlobalGraphPreflight
             double ratio = matches > 0 ? inliers / (double)matches : 0;
             bool angleOk = config == 2 && angle.HasValue && double.IsFinite(angle.Value) && angle.Value >= 3.0;
             bool baselineOk = baseline.HasValue && baseline.Value >= 2.0 && baseline.Value <= 15.0;
-            var fa = frameById[canonical.FrameIdA];
-            var fb = frameById[canonical.FrameIdB];
-            bool independent = !fa.TaskName.Equals(fb.TaskName, StringComparison.OrdinalIgnoreCase) ||
-                Math.Abs((long)sourceIndexByFrame[canonical.FrameIdA] -
-                         sourceIndexByFrame[canonical.FrameIdB]) > 20;
             string geometryStatus = inliers <= 0 ? "NO_INLIERS" :
                 config switch
                 {
@@ -212,7 +207,7 @@ public static class Hce600GlobalGraphPreflight
             verifiedRecords.Add(new Hce600GlobalGraphStore.VerifiedEdgeRecord(
                 candidateId, verificationRunId, config, inliers, matches, ratio,
                 baseline, angle, null, geometryStatus, angleOk,
-                angleOk && baselineOk && independent, angleOk && baselineOk, DateTime.UtcNow));
+                angleOk && baselineOk, angleOk && baselineOk, DateTime.UtcNow));
 
             foreach (var edge in group)
             {
