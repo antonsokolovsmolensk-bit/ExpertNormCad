@@ -1232,3 +1232,8 @@ Code commits: 7efb789ff52ee88298bcc63b90d723d569759f7f and f25866cda9b69b1baa278
 - Added persistent blackbox step logs for Global Graph entry, CandidateEdges persistence, Top-Up source/destination paths, destination directory creation, DB/WAL copy, matches_importer start/success/failure, and full Exception.ToString() with stack and paths. This codebase's persistent application journal is SessionBlackBoxLogger (there is no AppLogger class).
 - Regression creates a database under a Cyrillic path containing spaces, closes it, copies into a missing nested destination, verifies copied contents, and confirms source DB bytes are unchanged.
 - Source change only: require green exact-HEAD Windows CI before a control prerelease. Preserve main, stable v1.10.56, original Bagration SIFT database and its WAL/SHM, old queues and prior result folders. Do not rerun SIFT.
+
+
+## Top-Up snapshot regression — Windows file lifetime clarification (2026-12-25)
+
+The Windows CI 3342 failure comes from the regression's own resource lifetime: `TestConsistentColmapSnapshot` invoked the closed-file copy while its SQLite writer connection was still inside the `using` scope. Windows correctly refused the copy. The test is corrected to dispose the writer before copying and to verify the closed database contents and source-byte preservation. This is not field confirmation of WAL sidecar copying or of the production Top-Up process-quiescence boundary. Do not copy a live COLMAP database; preserve source DB/WAL/SHM and old queues.
