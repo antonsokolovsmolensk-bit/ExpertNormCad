@@ -46,7 +46,6 @@ public static class Hce600GlobalGraphPartitioner
         double MinTriangulationAngleDegrees = 3.0,
         double MinInterpassBaselineMeters = 2.5,
         double MaxInterpassBaselineMeters = 15.0,
-        int MinIndependentIndexGap = 20,
         double MinIndependentDirectionAngleDegrees = 5.0);
 
     public sealed record IsolatedFrame(string FrameId, string Reason);
