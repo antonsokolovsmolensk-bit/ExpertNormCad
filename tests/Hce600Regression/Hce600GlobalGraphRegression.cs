@@ -20,6 +20,13 @@ public static class Hce600GlobalGraphRegression
         Require(Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: false) == 63 &&
             Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: true) == 7,
             "Laptop Safe affinity masks must match the six/three logical CPU budget.");
+        Require(Hce600LaptopComputePolicy.ClampColmapThreads(8, balancedMode: true) == 8 &&
+            Hce600LaptopComputePolicy.ClampColmapThreads(12, balancedMode: true) == 8 &&
+            Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(12, highLoad: false, balancedMode: true) == 8 &&
+            Hce600LaptopComputePolicy.GetAffinityMask(12, highLoad: false, balancedMode: true) == 255,
+            "Balanced mode must allow up to eight logical CPUs while the default Safe profile remains capped at six.");
+        Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12, balancedMode: true) == 6000,
+            "Balanced mode must use a separate 60% Job Object CPU cap.");
         Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12) == 5500 &&
             Hce600LaptopComputePolicy.GetJobCpuRateLimit(8) == 5500 &&
             Hce600LaptopComputePolicy.GetJobCpuRateLimit(1) == 5500,

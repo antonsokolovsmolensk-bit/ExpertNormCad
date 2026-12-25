@@ -20,7 +20,7 @@ public static partial class Hce600BlockStitchEngine
             throw new ArgumentException("Pooled feature extraction paths must be non-empty.");
         if (threads < 1 || maxFeatures < 500)
             throw new ArgumentOutOfRangeException(nameof(threads));
-        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads, AppSettingsManager.Current.Hce600BalancedModeEnabled);
         return new[]
         {
             "feature_extractor", "--database_path", databasePath, "--image_path", imagePath,
@@ -59,7 +59,7 @@ public static partial class Hce600BlockStitchEngine
         Func<bool>? stopAfterCurrentBlock = null,
         bool resumeOnly = false,
         Hce600PooledBlockPlanner.Options? pooledOptions = null,
-        int denseResolutionLevel = 0,
+        int denseResolutionLevel = 1,
         IReadOnlyCollection<string>? selectedBlockKeys = null,
         bool useOpenClPreprocessing = false,
         bool explicitReplan = false,

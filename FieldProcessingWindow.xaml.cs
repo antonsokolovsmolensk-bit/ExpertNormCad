@@ -47,6 +47,7 @@ namespace ExpertNormCAD
             Closing += OnFieldProcessingWindowClosing;
             _project = project;
             _projectUpdated = projectUpdated;
+            ChkHce600BalancedMode.IsChecked = AppSettingsManager.Current.Hce600BalancedModeEnabled;
             int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
             CmbHce600DenseResolution.SelectedIndex = savedResolution;
             ChkHce600SpatialSequenceMatching.IsChecked = AppSettingsManager.Current.Hce600UseSpatialSequenceMatching;
@@ -78,6 +79,13 @@ namespace ExpertNormCAD
                     "Пересборка pooled-сетки ещё выполняется. Дождитесь завершения операции; окно HCE600 останется открытым.",
                     "HCE600 — пересборка сетки", MessageBoxButton.OK, MessageBoxImage.Information);
             }
+        }
+
+        private void ChkHce600BalancedMode_Changed(object sender, RoutedEventArgs e)
+        {
+            if (ChkHce600BalancedMode == null) return;
+            AppSettingsManager.Current.Hce600BalancedModeEnabled = ChkHce600BalancedMode.IsChecked == true;
+            AppSettingsManager.Save();
         }
 
         private void ChkHce600SpatialSequenceMatching_Changed(object sender, RoutedEventArgs e)
@@ -1078,7 +1086,8 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
+                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
                 if (_resumeIsPooled)
                 {
                     string sourceRoot = _selectedRoot ??

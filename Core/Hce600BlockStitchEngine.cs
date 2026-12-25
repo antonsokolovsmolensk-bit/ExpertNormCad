@@ -42,7 +42,7 @@ namespace ExpertNormCAD.Core
             int overlap, int matcherOverlap, int maxFeatures, int threads, CancellationToken token, IProgress<string>? progress = null,
             Func<bool>? stopAfterCurrentBlock = null, bool resumeOnly = false,
             bool pooledMode = false, Hce600PooledBlockPlanner.Options? pooledOptions = null,
-            int denseResolutionLevel = 0, bool useSpatialSequenceMatching = false,
+            int denseResolutionLevel = 1, bool useSpatialSequenceMatching = false,
             IReadOnlyCollection<string>? selectedPooledBlockKeys = null,
             bool useOpenClPreprocessing = false,
             Action<int>? stageChanged = null, Action<int>? stageSkipped = null,
