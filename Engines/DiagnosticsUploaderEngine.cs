@@ -60,23 +60,44 @@ namespace ExpertNormCAD.Engines
                     logManifest.AppendLine("- Лимит одного файла: 8 MiB; общий лимит: 48 MiB.");
                     string targetLogs = Path.Combine(workDir, "SessionLogs");
                     Directory.CreateDirectory(targetLogs);
-                    foreach (string file in Directory.GetFiles(logsDir, "*.log", SearchOption.AllDirectories)
-                        .OrderByDescending(File.GetLastWriteTimeUtc))
+                    // The blackbox is the primary application-level failure record. Copy it first,
+                    // before verbose child-process logs can consume the shared SessionLogs budget.
+                    string[] blackboxFiles = Directory.GetFiles(logsDir, "blackbox_*.log", SearchOption.AllDirectories)
+                        .OrderByDescending(File.GetLastWriteTimeUtc).ToArray();
+                    var prioritizedFiles = blackboxFiles.Concat(
+                        Directory.GetFiles(logsDir, "*.log", SearchOption.AllDirectories)
+                            .Where(f => !Path.GetFileName(f).StartsWith("blackbox_", StringComparison.OrdinalIgnoreCase))
+                            .OrderByDescending(File.GetLastWriteTimeUtc)).ToArray();
+
+                    foreach (string file in prioritizedFiles)
                     {
                         try
                         {
                             var info = new FileInfo(file);
                             string relative = Path.GetRelativePath(logsDir, file);
-                            if (info.Length > processLogLimit) { logManifest.AppendLine("- SKIPPED " + relative + ": больше 4 MiB"); continue; }
-                            if (copiedLogBytes + info.Length > processLogBudget) { logManifest.AppendLine("- SKIPPED " + relative + ": общий лимит 48 MiB"); continue; }
+                            if (info.Length > processLogLimit)
+                            {
+                                logManifest.AppendLine("- SKIPPED " + relative + ": exceeds per-file limit 8 MiB");
+                                continue;
+                            }
+                            if (copiedLogBytes + info.Length > processLogBudget)
+                            {
+                                logManifest.AppendLine("- SKIPPED " + relative + ": shared SessionLogs budget 48 MiB reached");
+                                continue;
+                            }
                             string target = Path.Combine(targetLogs, relative);
                             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                            string content = SanitizeText(File.ReadAllText(file, Encoding.UTF8));
-                            File.WriteAllText(target, content, new UTF8Encoding(true));
+                            string logContent = SanitizeText(File.ReadAllText(file, Encoding.UTF8));
+                            File.WriteAllText(target, logContent, new UTF8Encoding(true));
                             copiedLogBytes += info.Length;
-                            logManifest.AppendLine("- INCLUDED " + relative + " (" + info.Length + " bytes)");
+                            logManifest.AppendLine("- INCLUDED " + relative + " (" + info.Length + " bytes)" +
+                                (Path.GetFileName(file).StartsWith("blackbox_", StringComparison.OrdinalIgnoreCase)
+                                    ? " [PRIORITY BLACKBOX]" : string.Empty));
                         }
-                        catch (Exception ex) { logManifest.AppendLine("- ERROR " + Path.GetFileName(file) + ": " + ex.Message); }
+                        catch (Exception ex)
+                        {
+                            logManifest.AppendLine("- ERROR " + Path.GetRelativePath(logsDir, file) + ": " + ex);
+                        }
                     }
                     logManifest.AppendLine("- Copied bytes: " + copiedLogBytes);
                     File.WriteAllText(Path.Combine(workDir, "SessionLogs", "collection-manifest.md"), logManifest.ToString(), new UTF8Encoding(true));
