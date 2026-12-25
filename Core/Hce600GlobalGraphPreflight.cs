@@ -18,7 +18,7 @@ namespace ExpertNormCAD.Core;
 
 /// <summary>
 /// Runs the global graph preflight before any per-block mapper. It persists every
-/// source frame, generates five candidate channels, performs COLMAP matching and
+/// source frame, generates six candidate channels, performs COLMAP matching and
 /// two-view verification, computes triangulation angles, evaluates the graph gate,
 /// and creates the Primary/Context compute plan.
 /// </summary>
@@ -1635,8 +1635,9 @@ public static class Hce600GlobalGraphPreflight
         "TURNING" => 0,
         "VISUAL_RETRIEVAL" => 1,
         "RETURN_LOOP" => 2,
-        "SPATIAL" => 3,
-        _ => 4
+        "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE" => 3,
+        "SPATIAL" => 4,
+        _ => 5
     };
 
     private static double? PositionDistance(Hce600PooledBlockPlanner.Frame a,
