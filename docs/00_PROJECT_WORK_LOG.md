@@ -2205,3 +2205,13 @@ Windows control build 3329 (`51742237801`) passed on exact source commit `1afb6e
 - New-gate creation now immediately enters two-click line placement. Existing gates retain a distinct “Перерисовать линию” action.
 - Added preview play/pause, frame seeking, and elapsed/duration display using a dedicated OpenCV decoder. This does not share or cancel the decoder used by the analysis pipeline.
 - Status: code committed to the feature branch; exact-HEAD Windows CI and on-device playback with the user's video/codec are not yet confirmed. Do not mark the UI as field-verified until that test succeeds.
+
+
+## 25.12.2026 — Windows CI 3353: Traffic polish + HCE600 regression
+
+- HEAD: `a3c473fd932b7fba5e6835ebb4a265a0c6465361`.
+- Unified Windows control build #3353 / run `51751432758`: success. Compile and all three regression suites passed (raster guide preservation; HCE600 filter/georeference; isolated Traffic identity/SQLite). CPU-only COLMAP/OpenMVS smoke checks passed.
+- Feature control prerelease #416 / run `51751432625`: skipped because commit message lacked required `[package]`; no ZIP/release was published by that run.
+- Traffic: simplified gate creation/editing labels and flow; guard against drawing before source video is selected; playback controls (play/pause, seek slider, elapsed/duration) use a dedicated OpenCV capture separate from analysis capture. Existing information window retained. Real-file codec, playback smoothness, and field behavior remain unverified; no audio playback.
+- HCE600: regression fixture now closes SQLite writer before snapshot copy; checks source bytes unchanged and copied DB readable. No live-WAL-writer simulation. Production quiescence must be confirmed before treating closed-file copy as field-safe.
+- Next: trigger the approved feature prerelease packaging path after this green CI, verify release metadata and exact ZIP/SHA-256 asset, then test on actual Traffic video and a safe copied HCE600 workspace.
