@@ -63,14 +63,14 @@ Require(legacyDiagnosticsStart >= 0 && legacyDiagnosticsEnd > legacyDiagnosticsS
         mainWindowSource.Substring(legacyDiagnosticsStart, legacyDiagnosticsEnd - legacyDiagnosticsStart)
             .Contains("await UploadDiagnosticsFromSettingsAsync();", StringComparison.Ordinal),
     "Legacy diagnostics entry point no longer delegates to the media-aware upload flow.");
-Require(diagnosticsUploadSource.Contains("Отправить автоматический диагностический пакет ExpertNormCAD", StringComparison.Ordinal) &&
-        diagnosticsUploadSource.Contains("Выбирать файлы, фотографии или видео не нужно.", StringComparison.Ordinal) &&
-        diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.CreatePackage(", StringComparison.Ordinal) &&
+Require(diagnosticsUploadSource.Contains("Все файлы (*.*)|*.*", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("Multiselect = true", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("picker.FileNames", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.CreatePackage(attachments, Array.Empty<string>())", StringComparison.Ordinal) &&
         diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.UploadAsync(", StringComparison.Ordinal) &&
-        diagnosticsUploadSource.Contains("Array.Empty<string>()", StringComparison.Ordinal) &&
-        !diagnosticsUploadSource.Contains("Отдельно выберите оригинальные фото и видео", StringComparison.Ordinal) &&
+        diagnosticsUploadSource.Contains("zipPath, Array.Empty<string>(), token", StringComparison.Ordinal) &&
         !diagnosticsUploadSource.Contains("DiagnosticsUploaderEngine.UploadAsync(zipPath, mediaFiles, token)", StringComparison.Ordinal),
-    "Diagnostics upload must send the automatic package without separate export or original-media selection.");
+    "Diagnostics upload must package arbitrary user-selected attachments together with the automatic diagnostics in one upload.");
 
 string fieldMediaSource = File.ReadAllText(Path.Combine(repoRoot, "Engines", "FieldMediaEngine.cs"));
 int importMethodStart = mainWindowSource.IndexOf("private async Task RunImportWithProgressAsync", StringComparison.Ordinal);
