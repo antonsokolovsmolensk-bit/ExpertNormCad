@@ -9995,3 +9995,9 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Требуется Windows CI и новый контрольный prerelease для точного кода. Контроль 379 `control-feature-379` уже опубликован как prerelease, но содержит только commits до упрощения UI; он не включает commit `321d855...`. Не устанавливать его как проверку новой схемы отправки.
 - После CI собрать следующий контрольный prerelease с новым UI. При полевой проверке использовать кнопку «Отправить диагностику» без ручных вложений; проверить в новом архиве `selected_export_count=0`, `media_file_count=0`, наличие свежего `blackbox_*.log`, метку `[PRIORITY BLACKBOX]` и событие `HCE600 / SQLite Backup`, если ошибка повторится.
 - Не изменять `main`, стабильный `v1.10.56`, исходную SIFT database.db/WAL/SHM, старые очереди и результаты; повторное извлечение SIFT не запускать.
+
+
+## CI follow-up for the diagnostics UI change
+
+- First workflow attempt for UI commit `321d8555306a68479639096bac8f2d41145876cc`: Windows control run `51727033087` / build 3317 was cancelled during COLMAP runtime smoke-test; feature prerelease run `51727033108` / control 380 correctly failed its guard because the exact-SHA Windows CI was not green. No release 380 was published.
+- The cancellation is not a code/test failure and does not establish a successful build. Re-trigger a fresh package commit only after documentation updates are complete; publish no prerelease until the full Windows CI succeeds for that exact SHA.
