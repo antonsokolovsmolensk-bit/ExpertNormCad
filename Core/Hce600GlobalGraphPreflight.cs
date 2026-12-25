@@ -1018,6 +1018,199 @@ public static class Hce600GlobalGraphPreflight
         source.BackupDatabase(destination);
     }
 
+    public sealed record BlockDatabaseSnapshotResult(int ImageCount,
+        int ExistingVerifiedPairs, int ExistingRawMatchPairs);
+
+    public sealed record MissingBlockPairsResult(int ImageCount, int TotalPossiblePairs,
+        int ExistingVerifiedPairs, IReadOnlyList<long> MissingPairIds);
+
+    /// <summary>
+    /// Reuses the global Top-Up database for one pooled block. A new SQLite Backup API
+    /// snapshot is made first; the copy is reduced to the requested images, their SIFT
+    /// rows, and already verified/raw pair rows, then image names are mapped to the
+    /// block's collision-free staging names. The global source remains read-only.
+    /// </summary>
+    public static BlockDatabaseSnapshotResult CreateBlockDatabaseFromGlobalGraphSnapshot(
+        string sourceDatabasePath, string destinationDatabasePath,
+        IReadOnlyDictionary<string, string> virtualToStagedNames)
+    {
+        ArgumentNullException.ThrowIfNull(virtualToStagedNames);
+        if (virtualToStagedNames.Count < 2)
+            throw new ArgumentException("A pooled block requires at least two mapped images.", nameof(virtualToStagedNames));
+        if (virtualToStagedNames.Values.Distinct(StringComparer.Ordinal).Count() != virtualToStagedNames.Count)
+            throw new InvalidDataException("Pooled block staging image names are not unique.");
+        CreateConsistentColmapSnapshot(sourceDatabasePath, destinationDatabasePath);
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(destinationDatabasePath),
+            Mode = SqliteOpenMode.ReadWrite, Cache = SqliteCacheMode.Private, Pooling = false
+        };
+        using var connection = new SqliteConnection(builder.ToString());
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "CREATE TEMP TABLE KeepBlockImages(source_name TEXT PRIMARY KEY,target_name TEXT NOT NULL UNIQUE);";
+            command.ExecuteNonQuery();
+            command.CommandText = "INSERT INTO KeepBlockImages(source_name,target_name) VALUES($source,$target);";
+            var source = command.Parameters.Add("$source", SqliteType.Text);
+            var target = command.Parameters.Add("$target", SqliteType.Text);
+            command.Prepare();
+            foreach (var item in virtualToStagedNames.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                source.Value = item.Key.Replace('\\\\', '/');
+                target.Value = item.Value.Replace('\\\\', '/');
+                command.ExecuteNonQuery();
+            }
+        }
+        var selectedIds = new List<long>();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = @"SELECT i.image_id,i.name FROM images AS i
+ INNER JOIN KeepBlockImages AS k ON k.source_name=i.name ORDER BY i.image_id;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) selectedIds.Add(reader.GetInt64(0));
+        }
+        if (selectedIds.Count != virtualToStagedNames.Count)
+            throw new InvalidDataException($"Global COLMAP snapshot contains only {selectedIds.Count}/{virtualToStagedNames.Count} requested block images. Refusing to rebuild local SIFT or silently lose verified geometry.");
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "CREATE TEMP TABLE KeepBlockImageIds(image_id INTEGER PRIMARY KEY);";
+            command.ExecuteNonQuery();
+            command.CommandText = "INSERT INTO KeepBlockImageIds(image_id) VALUES($id);";
+            var id = command.Parameters.Add("$id", SqliteType.Integer);
+            command.Prepare();
+            foreach (long imageId in selectedIds) { id.Value = imageId; command.ExecuteNonQuery(); }
+            const string outsidePair = "(pair_id / 2147483647) NOT IN (SELECT image_id FROM KeepBlockImageIds) OR (pair_id % 2147483647) NOT IN (SELECT image_id FROM KeepBlockImageIds)";
+            command.CommandText = "DELETE FROM matches WHERE " + outsidePair + ";";
+            command.ExecuteNonQuery();
+            command.CommandText = "DELETE FROM two_view_geometries WHERE " + outsidePair + ";";
+            command.ExecuteNonQuery();
+            command.CommandText = "DELETE FROM keypoints WHERE image_id NOT IN (SELECT image_id FROM KeepBlockImageIds);";
+            command.ExecuteNonQuery();
+            command.CommandText = "DELETE FROM descriptors WHERE image_id NOT IN (SELECT image_id FROM KeepBlockImageIds);";
+            command.ExecuteNonQuery();
+            command.CommandText = "DELETE FROM images WHERE image_id NOT IN (SELECT image_id FROM KeepBlockImageIds);";
+            command.ExecuteNonQuery();
+            command.CommandText = @"UPDATE images SET name=(SELECT target_name FROM KeepBlockImages k
+ WHERE k.source_name=images.name);";
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        int verified, raw;
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT COUNT(*) FROM two_view_geometries;";
+            verified = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            command.CommandText = "SELECT COUNT(*) FROM matches WHERE rows>0;";
+            raw = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+        return new BlockDatabaseSnapshotResult(selectedIds.Count, verified, raw);
+    }
+
+    /// <summary>
+    /// Writes every missing unordered pair inside a block. Existing two_view_geometries
+    /// are reused verbatim; only absent verified pairs are sent to matches_importer.
+    /// </summary>
+    public static MissingBlockPairsResult WriteMissingBlockPairsList(
+        string databasePath, string outputPath, CancellationToken token = default)
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadOnly, Cache = SqliteCacheMode.Private, Pooling = false
+        };
+        using var connection = new SqliteConnection(builder.ToString());
+        connection.Open();
+        var images = new List<(long Id, string Name)>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT image_id,name FROM images ORDER BY name;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) images.Add((reader.GetInt64(0), reader.GetString(1)));
+        }
+        var verified = new HashSet<long>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT pair_id FROM two_view_geometries;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) verified.Add(reader.GetInt64(0));
+        }
+        long total = (long)images.Count * (images.Count - 1) / 2;
+        var missing = new List<long>();
+        string? directory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+        if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+        using (var output = new StreamWriter(outputPath, false, new UTF8Encoding(false)))
+        {
+            for (int i = 0; i < images.Count; i++)
+            for (int j = i + 1; j < images.Count; j++)
+            {
+                if (((long)i * images.Count + j) & 4095L is 0) token.ThrowIfCancellationRequested();
+                long low = Math.Min(images[i].Id, images[j].Id);
+                long high = Math.Max(images[i].Id, images[j].Id);
+                long pairId = 2147483647L * low + high;
+                if (verified.Contains(pairId)) continue;
+                missing.Add(pairId);
+                output.Write(images[i].Name);
+                output.Write(' ');
+                output.WriteLine(images[j].Name);
+            }
+        }
+        return new MissingBlockPairsResult(images.Count, checked((int)Math.Min(int.MaxValue, total)),
+            verified.Count, missing);
+    }
+
+    /// <summary>Counts missing verified geometry for pairs that already have raw matches.</summary>
+    public static int CountMatchedBlockPairsWithoutGeometry(
+        string databasePath, IReadOnlyCollection<long> pairIds)
+    {
+        if (pairIds.Count == 0) return 0;
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath), Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private, Pooling = false
+        };
+        using var connection = new SqliteConnection(builder.ToString());
+        connection.Open();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "CREATE TEMP TABLE RequestedBlockPairs(pair_id INTEGER PRIMARY KEY);";
+            command.ExecuteNonQuery();
+        }
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "INSERT OR IGNORE INTO RequestedBlockPairs(pair_id) VALUES($id);";
+            var id = command.Parameters.Add("$id", SqliteType.Integer);
+            command.Prepare();
+            foreach (long pairId in pairIds) { id.Value = pairId; command.ExecuteNonQuery(); }
+            transaction.Commit();
+        }
+        using var query = connection.CreateCommand();
+        query.CommandText = @"SELECT COUNT(*) FROM matches m
+ INNER JOIN RequestedBlockPairs r ON r.pair_id=m.pair_id
+ LEFT JOIN two_view_geometries g ON g.pair_id=m.pair_id
+ WHERE m.rows>0 AND g.pair_id IS NULL;";
+        return Convert.ToInt32(query.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Maps a source task-relative path to the stable Global Graph COLMAP name.</summary>
+    public static string BuildVirtualImageName(string taskName, string relativePath,
+        IEnumerable<string> allTaskNames)
+    {
+        string[] names = allTaskNames.Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+        int index = Array.FindIndex(names, x => string.Equals(x, taskName, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) throw new InvalidDataException("ImageTask is absent from the Global Graph task namespace: " + taskName);
+        string safe = string.Join("/", relativePath.Replace('\\\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.EscapeDataString));
+        return "task_" + (index + 1).ToString("D2", CultureInfo.InvariantCulture) + "/" + safe;
+    }
+
     /// <summary>
     /// Exports existing COLMAP raw uint32 feature correspondences in the text format
     /// accepted by matches_importer --match_type raw. Pair image order must match
