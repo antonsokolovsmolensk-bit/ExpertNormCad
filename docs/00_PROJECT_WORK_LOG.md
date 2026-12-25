@@ -2245,3 +2245,13 @@ Field evidence from prerelease 435: snapshot copy completed with `WAL_Copied=Tru
 - Windows CI #3378 / run `51764379803` completed successfully on the WAL checkpoint change. Restore/build, CPU-only COLMAP/OpenMVS smoke tests, raster preservation regression, HCE600 filter/georeference regression, and isolated Traffic identity/SQLite regression all passed. This includes the new WAL-without-SHM snapshot followed by the production `ReadColmapPairStates` reader.
 - The packaging steps were skipped because the commit message did not contain the required `[package]` marker. A documentation-only package-trigger commit is required; its exact-HEAD Windows CI must pass before the updater-compatible control prerelease is accepted.
 - This is regression/CI evidence only. A successful field Top-Up on the user's Bagration workspace is still required to confirm the SQLite Error 14 is resolved in practice. Source project DB/WAL/SHM and existing result folders remain untouched.
+
+
+## 2026-12-25 — Control prerelease 442 published
+
+- Exact code commit: `da7fcacb82c07599bdfd7c53853ad4c71a960100`.
+- Windows CI #3379 / run `51765101070`: success. All three regression suites passed; COLMAP/OpenMVS CPU-only smoke tests and application package assembly passed.
+- Feature prerelease #442 / run `51765101071`: success. Release id `497173838`, tag `control-feature-442`, `draft=false`, `prerelease=true`, `make_latest=false`. ZIP asset size 140,286,375 bytes plus SHA-256 sidecar.
+- ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-442/ExpertNormCAD-Standard-win-x64.zip
+- SHA-256 asset: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-442/ExpertNormCAD-Standard-win-x64.zip.sha256
+- CI/regression and package publication are confirmed. Field Top-Up on the Bagration workspace is still pending; do not claim the SQLite Error 14 is field-resolved until a successful live run. Original source DB/WAL/SHM and result folders were not touched.
