@@ -9808,7 +9808,7 @@ The user confirmed the design distinction:
 - Replaced the ImageTask/CaptureIndex independence proxy in `EvaluateGate` with plan-view E/N bearing diversity. Task and capture metadata remain available for provenance but no longer qualify a link as independent.
 - Bearings are undirected modulo 180 degrees; the configurable initial threshold is 5 degrees. Missing/non-finite coordinates and near-zero horizontal baselines are excluded from the direction test.
 - The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
-- Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage; Windows CI and calibration against the exact 183619 FRAMES.csv remain pending.
+- Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage. Windows CI passed on implementation commit 1daa8986ac1c7cbba28beada73b04d1b95c72661 (run 51692115314); calibration against an exact same-run 183619 FRAMES.csv and a fresh post-Top-Up Gate remain pending.
 - SQLite incremental candidate top-up, workload profile UI/policy, and pooled Level 1 wiring are not yet implemented in this phase. OpenMVS striping remains unconfirmed fixed.
 
 
