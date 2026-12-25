@@ -1125,3 +1125,19 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 - The SQLite CandidateEdges channel CHECK now explicitly admits CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE. The previous INSERT OR IGNORE masked CHECK violations as well as duplicate keys; it is replaced by a targeted unique-key conflict clause so data/schema errors are visible.
 - Default HCE600 graph density: 48 m E/N, 32-neighbor quota per frame, round-robin by ImageTask and eight sectors. The optional «Максимальный граф межзадачных связей» checkbox restores full 55 m cross-task exhaustive generation. ΔH is never a veto.
 - Code commit: 7a5bd7d73fe45d78b1281fe5b307c31d3d7deb42. Exact-HEAD Windows CI run is pending; no new prerelease ZIP or field Top-Up result is claimed.
+
+## SQLite Backup snapshot — Cyrillic paths and destination creation (2026-12-25)
+
+The balanced graph/persistence field run on `Багратиона_2412` completed candidate generation and persistence successfully: 310,396 fresh candidates, 353,972 union candidates, and 353,972 rows persisted. The subsequent SQLite Backup API snapshot failed with SQLite Error 14 (`unable to open database file`). This failure is after candidate persistence and must be diagnosed independently.
+
+The resume path logs `Global Graph: reuse SIFT базы...` and then calls `RunIncrementalCandidateTopUpAsync`, which creates the new `_IMAGE_TASK_GRAPH/database.db` through `CreateConsistentColmapSnapshot`. Snapshot creation now:
+
+1. Resolves both database paths with `Path.GetFullPath` and uses ordinary paths directly in `SqliteConnectionStringBuilder.DataSource`; do not use `file://` URI strings.
+2. Creates the complete destination parent directory chain before opening either database.
+3. Opens the existing source in read-only mode, preserving the original COLMAP database and its `-wal`/`-shm` sidecars; records sidecar presence for actionable failure diagnostics.
+4. Opens the destination with `ReadWriteCreate` and lets SQLite create it (no pre-created zero-byte file), then executes `BackupDatabase`.
+5. On SQLite failure, reports full source/destination paths, destination-directory existence, and whether source WAL/SHM sidecars existed at the start of the operation.
+
+Regression coverage exercises the actual SQLite Backup API with a Cyrillic path containing spaces, an active WAL database with `-wal`/`-shm`, committed data, and a previously nonexistent nested destination directory. It verifies snapshot contents and source sidecar retention.
+
+Do not treat successful candidate persistence as successful Top-Up. The field process remains blocked at the snapshot stage until a green exact-commit Windows build is installed and the Bagration Top-Up is rerun. Gate PASS remains a separate requirement before Mapper/OpenMVS.
