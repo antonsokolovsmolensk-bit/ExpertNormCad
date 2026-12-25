@@ -1386,7 +1386,9 @@ public static class Hce600GlobalGraphPreflight
         var rawDeltaSet = rawDeltaIds.ToHashSet();
         long[] pairDeltaIds = delta.Where(x => !rawDeltaSet.Contains(x.Key)).Select(x => x.Key).ToArray();
         int alreadyVerified = pairIds.Count - delta.Length;
-        progress?.Report($"Global Graph Top-Up: snapshot готов; pairs={pairIds.Count:N0}; уже имеют two_view_geometries={alreadyVerified:N0}; delta={delta.Length:N0}; raw matches без geometry={rawDeltaIds.Length:N0}; без raw matches={pairDeltaIds.Length:N0}.");
+        int rawBatchCount = (rawDeltaIds.Length + CandidateTopUpBatchSize - 1) / CandidateTopUpBatchSize;
+        int pairBatchCount = (pairDeltaIds.Length + CandidateTopUpBatchSize - 1) / CandidateTopUpBatchSize;
+        progress?.Report($"Global Graph Top-Up: snapshot готов; pairs={pairIds.Count:N0}; уже имеют two_view_geometries={alreadyVerified:N0}; delta={delta.Length:N0}; raw matches без geometry={rawDeltaIds.Length:N0} ({rawBatchCount} batches); без raw matches={pairDeltaIds.Length:N0} ({pairBatchCount} batches); batch size={CandidateTopUpBatchSize:N0}.");
 
         if (delta.Length > 0)
         {
