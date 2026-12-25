@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -13,6 +14,41 @@ namespace ExpertNormCAD.Core;
 
 public static partial class Hce600BlockStitchEngine
 {
+    public sealed record SparseModelReprojectionQuality(int PointCount, double? MeanReprojectionErrorPx);
+
+    /// <summary>Reads COLMAP points3D.bin and computes the mean stored reprojection error in pixels.</summary>
+    public static SparseModelReprojectionQuality ReadSparseModelReprojectionQuality(string modelDirectory)
+    {
+        string path = Path.Combine(Path.GetFullPath(modelDirectory), "points3D.bin");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+        ulong pointCount = reader.ReadUInt64();
+        if (pointCount > int.MaxValue)
+            throw new InvalidDataException("COLMAP points3D.bin contains an unsupported point count.");
+        double errorSum = 0;
+        long validErrors = 0;
+        for (ulong i = 0; i < pointCount; i++)
+        {
+            _ = reader.ReadUInt64(); // point3D_id
+            _ = reader.ReadDouble(); _ = reader.ReadDouble(); _ = reader.ReadDouble(); // XYZ
+            if (reader.ReadBytes(3).Length != 3)
+                throw new EndOfStreamException("Truncated RGB value in COLMAP points3D.bin.");
+            double error = reader.ReadDouble();
+            ulong trackLength = reader.ReadUInt64();
+            long remaining = stream.Length - stream.Position;
+            if (trackLength > (ulong)Math.Max(0, remaining / 8))
+                throw new InvalidDataException("COLMAP points3D.bin has an invalid track length.");
+            if (double.IsFinite(error))
+            {
+                errorSum += error;
+                validErrors++;
+            }
+            stream.Seek(checked((long)trackLength * 8L), SeekOrigin.Current);
+        }
+        return new SparseModelReprojectionQuality((int)pointCount,
+            validErrors > 0 ? errorSum / validErrors : null);
+    }
+
     public static IReadOnlyList<string> BuildPooledFeatureExtractionArguments(
         string databasePath, string imagePath, int threads, int maxFeatures)
     {
@@ -871,6 +907,7 @@ public static partial class Hce600BlockStitchEngine
                 // Dense all-to-all within Primary + Context. Existing verified pairs from
                 // the Global Graph snapshot are retained; only missing geometry pairs are
                 // sent to COLMAP, which reuses the already stored SIFT descriptors.
+                var matcherStopwatch = Stopwatch.StartNew();
                 string pooledMatchList = Path.Combine(workspace, "pooled_exhaustive_missing_pairs.txt");
                 var pooledPairList = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
                     database, pooledMatchList, token);
@@ -910,10 +947,12 @@ public static partial class Hce600BlockStitchEngine
                 {
                     report.Add("  Exhaustive block matching skipped: all intra-block pairs already have verified geometry.");
                 }
+                matcherStopwatch.Stop();
 
                 StartStage(4);
                 var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads,
                     captureProfile: captureProfile);
+                var mapperStopwatch = Stopwatch.StartNew();
                 try
                 {
                     progress?.Report($"POOLED {blockNumber}: запускаю COLMAP pose_prior_mapper с локальными E/N/H priors.");
@@ -936,6 +975,7 @@ public static partial class Hce600BlockStitchEngine
                         usePosePriors: false, captureProfile: captureProfile);
                     await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);
                 }
+                mapperStopwatch.Stop();
                 string? model = Directory.Exists(sparse)
                     ? Directory.GetDirectories(sparse)
                         .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
@@ -978,6 +1018,10 @@ public static partial class Hce600BlockStitchEngine
                 int registeredImages = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
                 int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
                 bool sparseRegistrationAccepted = Hce600BlockStitchEngine.IsPooledSparseModelUsable(registeredImages, keys.Length);
+                SparseModelReprojectionQuality? reprojectionQuality = null;
+                string? reprojectionQualityWarning = null;
+                try { reprojectionQuality = Hce600BlockStitchEngine.ReadSparseModelReprojectionQuality(selectedModel); }
+                catch (Exception ex) { reprojectionQualityWarning = ex.Message; }
                 string sparseQaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
                 File.WriteAllText(sparseQaPath, System.Text.Json.JsonSerializer.Serialize(new
                 {
@@ -987,6 +1031,11 @@ public static partial class Hce600BlockStitchEngine
                     registeredRatio = registeredImages / (double)Math.Max(1, keys.Length),
                     minimumRegisteredImages,
                     accepted = sparseRegistrationAccepted,
+                    matcherDurationMs = matcherStopwatch.Elapsed.TotalMilliseconds,
+                    mapperDurationMs = mapperStopwatch.Elapsed.TotalMilliseconds,
+                    sparsePointCount = reprojectionQuality?.PointCount,
+                    meanReprojectionErrorPx = reprojectionQuality?.MeanReprojectionErrorPx,
+                    reprojectionQualityWarning,
                     mapperCommand = "pose_prior_mapper",
                     selectedModel
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
@@ -1003,7 +1052,9 @@ public static partial class Hce600BlockStitchEngine
                     continue;
                 }
 
-                report.Add($"  Sparse registration QA: {registeredImages}/{keys.Length} ({registeredImages / (double)keys.Length:P1}); minimum={minimumRegisteredImages}; {sparseQaPath}");
+                report.Add($"  Sparse registration QA: {registeredImages}/{keys.Length} ({registeredImages / (double)keys.Length:P1}); mean reprojection error={(reprojectionQuality?.MeanReprojectionErrorPx is double meanError ? meanError.ToString("F3", CultureInfo.InvariantCulture) + " px" : "n/a")}; matcher={matcherStopwatch.Elapsed}; mapper={mapperStopwatch.Elapsed}; minimum={minimumRegisteredImages}; {sparseQaPath}");
+                if (reprojectionQualityWarning is not null)
+                    report.Add("  Sparse reprojection QA warning: " + reprojectionQualityWarning);
                 await Run(colmap, new[]
                 {
                     "model_converter", "--input_path", selectedModel,
