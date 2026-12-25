@@ -2176,3 +2176,8 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - The first regression alignment run compiled cleanly but the preservation test failed because it matched a multi-line C# call using LF-only text while the Windows checkout uses CRLF. This was a test-fixture line-ending assumption, not an application behavior or compiler failure.
 - Relaxed the assertion to verify the automatic package creation/upload calls and empty-list arguments independently of whitespace and line endings, while continuing to reject the legacy manual-media picker and media-list upload call.
 - Re-run exact-HEAD Windows CI; do not publish until the complete workflow is green.
+
+
+## 2026-12-25 — Build 3329 verification and packaging gate
+
+Windows control build 3329 (`51742237801`) passed on exact source commit `1afb6ee43b3286a8b39b54803174a553040ddd93`. Passed stages include CPU-only COLMAP/OpenMVS runtime smoke tests, application build/publish, preservation regression, HCE600 filter/georeference regression, and isolated traffic-identity/SQLite regression. Feature prerelease 392 (`51742237802`) was skipped because the workflow requires `[package]` in the head commit message; it did not fail application tests. A documentation-only package-trigger commit is therefore required, followed by another exact-HEAD Windows CI gate. No ZIP is considered published until release metadata and both ZIP/SHA-256 assets are verified. This CI result is not field confirmation of SQLite Error 14.

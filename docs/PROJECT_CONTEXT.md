@@ -10037,3 +10037,10 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - The first regression alignment run compiled cleanly but the preservation test failed because it matched a multi-line C# call using LF-only text while the Windows checkout uses CRLF. This was a test-fixture line-ending assumption, not an application behavior or compiler failure.
 - Relaxed the assertion to verify the automatic package creation/upload calls and empty-list arguments independently of whitespace and line endings, while continuing to reject the legacy manual-media picker and media-list upload call.
 - Re-run exact-HEAD Windows CI; do not publish until the complete workflow is green.
+
+
+## 2026-12-25 — Exact-HEAD Windows CI verification and control packaging
+
+- Windows control build 3329, run `51742237801`, completed successfully for source commit `1afb6ee43b3286a8b39b54803174a553040ddd93`. The full build job passed runtime smoke tests for CPU-only COLMAP 4.1.1 and OpenMVS, application publish/build, raster-guide preservation, HCE600 filter/georeference regression, and isolated traffic-identity/SQLite regression. The preservation regression also passed after removing its CRLF/LF-sensitive assertion.
+- The prerelease workflow run `51742237802` (control 392) was skipped because its publish job is gated on a `[package]` commit message. This is a workflow trigger condition, not a failed build. A documentation-only `[package]` trigger commit is used to request the control ZIP while keeping application source unchanged; its own exact-HEAD Windows CI must pass before publication.
+- Build 3329 proves automated checks only. It does not prove that the field SQLite Backup succeeds on the existing Bagration project. Require a fresh field Top-Up and its automatically collected blackbox `SQLite_Backup_Stage` before marking Error 14 resolved. `main`, stable `v1.10.56`, source SIFT DB/WAL/SHM, and old queues remain untouched.

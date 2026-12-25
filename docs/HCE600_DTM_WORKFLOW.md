@@ -1215,3 +1215,11 @@ Code commits: 7efb789ff52ee88298bcc63b90d723d569759f7f and f25866cda9b69b1baa278
 - The first regression alignment run compiled cleanly but the preservation test failed because it matched a multi-line C# call using LF-only text while the Windows checkout uses CRLF. This was a test-fixture line-ending assumption, not an application behavior or compiler failure.
 - Relaxed the assertion to verify the automatic package creation/upload calls and empty-list arguments independently of whitespace and line endings, while continuing to reject the legacy manual-media picker and media-list upload call.
 - Re-run exact-HEAD Windows CI; do not publish until the complete workflow is green.
+
+
+## 2026-12-25 — Build 3329 CI result
+
+- Exact source SHA `1afb6ee43b3286a8b39b54803174a553040ddd93`: Windows run `51742237801`, build 3329, **success**. CPU-only COLMAP/OpenMVS smoke tests and all application/regression steps passed, including isolated SQLite regression.
+- Control prerelease run `51742237802` / control 392 was **skipped**, not failed: `.github/workflows/feature-control-prerelease.yml` only runs its publish job when the head commit message contains `[package]`.
+- To avoid another source-only change, packaging is triggered by a documentation-only `[package]` commit recording this CI result. The prerelease workflow will independently require green Windows CI for that exact new SHA. Until the resulting release and ZIP/SHA-256 assets are verified, no download is available.
+- Automated SQLite regression does not close the field issue. SQLite Error 14 remains unresolved until a fresh Bagration Top-Up succeeds or its new blackbox identifies and verifies the corrected failure stage. Do not modify the source SIFT database/WAL/SHM, old queues, `main`, or stable `v1.10.56`.
