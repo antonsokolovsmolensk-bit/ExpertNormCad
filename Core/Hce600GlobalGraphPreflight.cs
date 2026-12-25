@@ -1643,13 +1643,26 @@ public static class Hce600GlobalGraphPreflight
         IReadOnlyDictionary<long, (string ImageA, string ImageB)> imageNames,
         string outputPath, CancellationToken token)
     {
-        var connectionString = new SqliteConnectionStringBuilder
+        // Keep this deliberately identical in shape to the successful destination
+        // checkpoint connection: plain filesystem DataSource, ReadWrite, no pooling,
+        // and no URI/cache overrides. The isolated snapshot is writable by this process.
+        var connectionBuilder = new SqliteConnectionStringBuilder
         {
-            DataSource = Path.GetFullPath(databasePath),
-            Mode = SqliteOpenMode.ReadOnly,
-            Cache = SqliteCacheMode.Private,
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWrite,
             Pooling = false
-        }.ToString();
+        };
+        string connectionString = connectionBuilder.ToString();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
+            "SQLite pair-state reader: открытие destination-копии",
+            metrics: new Dictionary<string, string>
+            {
+                ["DatabasePath"] = databasePath,
+                ["DatabasePathLength"] = databasePath.Length.ToString(CultureInfo.InvariantCulture),
+                ["ConnectionString"] = connectionString,
+                ["Mode"] = connectionBuilder.Mode.ToString(),
+                ["Pooling"] = connectionBuilder.Pooling.ToString()
+            });
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
         using (var command = connection.CreateCommand())
