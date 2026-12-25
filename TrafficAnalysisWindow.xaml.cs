@@ -303,7 +303,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             if (!_playbackCapture.IsOpened())
                 throw new InvalidOperationException("Не удалось открыть видеопоток. Проверьте контейнер и доступный видеокодек FFmpeg/OpenCV.");
             long targetFrame = (long)Math.Clamp(SldVideoPosition.Value, 0, Math.Max(0, SldVideoPosition.Maximum));
-            if (targetFrame >= SldVideoPosition.Maximum - 1) targetFrame = 0;
+            if (targetFrame >= SldVideoPosition.Maximum) targetFrame = 0;
             _playbackCapture.Set(VideoCaptureProperties.PosFrames, targetFrame);
             using var frame = new Mat();
             if (!_playbackCapture.Read(frame) || frame.Empty())
