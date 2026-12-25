@@ -1094,3 +1094,27 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 - SHA sidecar: `ExpertNormCAD-Standard-win-x64.zip.sha256`.
 - Packaging verified the full ExpertNormCAD package only; COLMAP/OpenMVS remain external and were not bundled/repackaged.
 - This is a control prerelease, not a field validation result. The 6,229-frame Bagration Top-Up, revised Gate PASS and Mapper/OpenMVS field run are still pending. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+
+
+## 2026-12-25 — Build 367 field failure: candidate persistence and density control
+
+### Field observation
+- Build 367 was started on `Багратиона_2412` with `⚡ Сбалансированный режим`. Resume reused the existing SIFT database without repeating feature extraction.
+- Candidate generation reported old candidates=155,282; fresh/updated=2,689,603; union=2,733,179. Persistence then threw `Global graph candidate persistence mismatch: 1823222/2733179` before COLMAP Top-Up matching.
+- This is a candidate persistence/schema failure, not evidence of SIFT corruption or a failed SQLite Backup API snapshot. No new Top-Up geometry, revised Gate result, Mapper or OpenMVS result was produced by this attempt.
+
+### Persistence correction
+- Canonical persistence identity is `(min(FrameIdA,FrameIdB), max(FrameIdA,FrameIdB), Channel, AlgorithmVersion)`. Reverse endpoint order is normalized; exact duplicate records collapse; the same frame pair in different channels remains distinct provenance.
+- Source audit found `CandidateEdges.channel CHECK` did not list `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`, while inserts used `INSERT OR IGNORE`. SQLite can silently ignore CHECK violations under OR IGNORE, not only duplicate unique keys. Therefore the mismatch must not be attributed to duplicates alone. The channel is now admitted explicitly and inserts use `ON CONFLICT(frame_id_a,frame_id_b,channel,algorithm_version) DO NOTHING`, so CHECK/FK/data errors surface instead of being hidden.
+- The preflight canonicalizes before persistence and compares the inserted count with the canonical unique-record count. The store independently deduplicates normalized keys. Regression coverage overlaps SPATIAL and CROSS channel records, reverses endpoints, and verifies that two channels survive while exact same-channel duplicates collapse.
+
+### Cross-task graph density control
+- Added persisted HCE600 checkbox: **«Максимальный граф межзадачных связей (все пары без прореживания — для мощных ПК)»**, OFF by default.
+- Default laptop profile is balanced: plan radius 48 m (configurable validation interval 45–50 m), up to 32 cross-ImageTask neighbors per frame, chosen deterministically by round-robin across ImageTask and eight E/N bearing sectors. It does not apply ΔH, yaw or pHash veto. With 6,229 valid frames, the theoretical selected-edge upper bound is 199,328 unordered pairs before duplicate overlap; actual count is data-dependent and must be reported. The design target is roughly 150k–200k pairs, not a guaranteed count or fixed 20–30 minute runtime.
+- When the checkbox is ON, the builder emits the complete cross-ImageTask E/N-only set within 55 m, without neighbor quota or pruning. This can again create millions of pairs and is explicitly intended for powerful workstations/servers; the UI warns about this workload. ΔH never filters either mode.
+- Both modes still require COLMAP geometric verification. Candidate selection does not imply config=2, parallax, connectivity or Gate PASS.
+
+### Regression and validation status
+- Regression tests cover persistence across overlapping channels, reversed endpoint normalization, the new SQLite channel constraint, default balanced radius/quota and multi-ImageTask distribution, large ΔH retention, and full unpruned mode.
+- Source changes and documentation are committed on the feature branch. Windows CI must pass on the exact final commit before a control prerelease ZIP is published.
+- The failed field attempt did not modify the source SIFT database; all future Top-Up continues to use a new SQLite Backup API snapshot. Do not retry the full 55 m graph on the laptop by default. Mapper/OpenMVS remain blocked until a fresh revised Gate PASS.
