@@ -15,11 +15,11 @@ namespace ExpertNormCAD
             // The normal diagnostics path is fully automatic: no project exports,
             // photos, videos, or other user-selected attachments are required.
             var confirmation = MessageBox.Show(this,
-                "Отправить автоматический диагностический пакет ExpertNormCAD в приватный репозиторий?\\n\\n" +
+                "Отправить автоматический диагностический пакет ExpertNormCAD в приватный репозиторий?\n\n" +
                 "Программа сама соберёт журналы текущего сеанса (включая blackbox), сведения о версии и системе, " +
-                "состояние интерфейса и доступные диагностические материалы HCE600/COLMAP/OpenMVS.\\n\\n" +
+                "состояние интерфейса и доступные диагностические материалы HCE600/COLMAP/OpenMVS.\n\n" +
                 "Выбирать файлы, фотографии или видео не нужно. Исходные фотографии и видео не отправляются. " +
-                "Журналы могут содержать пути к рабочим папкам, имена файлов и координаты.\\n\\n" +
+                "Журналы могут содержать пути к рабочим папкам, имена файлов и координаты.\n\n" +
                 "Продолжить?",
                 "Отправка диагностики", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (confirmation != MessageBoxResult.Yes) return;
@@ -85,7 +85,7 @@ namespace ExpertNormCAD
                     zipPath, Array.Empty<string>(), token);
 
                 MessageBox.Show(this,
-                    "Диагностический пакет успешно отправлен в приватный репозиторий.\\n\\n" + link,
+                    "Диагностический пакет успешно отправлен в приватный репозиторий.\n\n" + link,
                     "Диагностика отправлена", MessageBoxButton.OK, MessageBoxImage.Information);
                 SessionBlackBoxLogger.Log("Диагностика",
                     "Автоматический диагностический пакет отправлен в приватный GitHub-репозиторий",
@@ -100,7 +100,7 @@ namespace ExpertNormCAD
                 SessionBlackBoxLogger.LogError("Диагностика",
                     "Не удалось отправить автоматический диагностический пакет", ex);
                 MessageBox.Show(this,
-                    "Не удалось отправить диагностику.\\n\\n" + ex.Message,
+                    "Не удалось отправить диагностику.\n\n" + ex.Message,
                     "Ошибка выгрузки", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
