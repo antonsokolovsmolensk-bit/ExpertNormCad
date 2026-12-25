@@ -670,8 +670,9 @@ public static class Hce600GlobalGraphPreflight
     /// <summary>
     /// Finds a prior interrupted Global Graph run for the exact same frame inventory.
     /// Both databases are opened read-only; the previous run is never modified.
-    /// Reuse is accepted only when every expected image has keypoints and every
-    /// persisted candidate pair has a two_view_geometries row.
+    /// Reuse is accepted only when every expected image has keypoints and SIFT
+    /// descriptors. Missing two_view_geometries rows are intentionally eligible
+    /// for incremental Top-Up on a new SQLite snapshot.
     /// </summary>
     private static ReusableRun? TryLoadReusableRun(
         string outputRoot,
@@ -1048,7 +1049,8 @@ public static class Hce600GlobalGraphPreflight
         long[] rawDeltaIds = delta.Where(x =>
             before.TryGetValue(x.Key, out ColmapPairState? state) && state.HasMatches)
             .Select(x => x.Key).ToArray();
-        long[] pairDeltaIds = delta.Where(x => !rawDeltaIds.Contains(x.Key)).Select(x => x.Key).ToArray();
+        var rawDeltaSet = rawDeltaIds.ToHashSet();
+        long[] pairDeltaIds = delta.Where(x => !rawDeltaSet.Contains(x.Key)).Select(x => x.Key).ToArray();
         int alreadyVerified = pairIds.Count - delta.Length;
         progress?.Report($"Global Graph Top-Up: snapshot готов; pairs={pairIds.Count:N0}; уже имеют two_view_geometries={alreadyVerified:N0}; delta={delta.Length:N0}; raw matches без geometry={rawDeltaIds.Length:N0}; без raw matches={pairDeltaIds.Length:N0}.");
 
@@ -1238,7 +1240,7 @@ public static class Hce600GlobalGraphPreflight
             int count = 0;
             foreach (long id in ids)
             {
-                if ((++count & 4095) == 0) { }
+                if ((++count & 4095) == 0) { /* bounded batch loop; no source mutation */ }
                 parameter.Value = id;
                 command.ExecuteNonQuery();
             }
