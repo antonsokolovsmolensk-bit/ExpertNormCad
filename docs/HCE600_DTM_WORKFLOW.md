@@ -759,6 +759,21 @@ For the two-level street/channel crossing, height difference 2.5–5.0 m is not 
 - A pair with many inliers but config=1/3/6, or with angle <3 degrees, cannot count as 3D-eligible.
 - No arbitrary higher inlier/angle threshold is frozen until several characteristic Bagration blocks have been measured.
 
+### Gate acceptance logic — current implementation
+
+The independent-frame share is based on **geometric direction diversity**, not ImageTask/capture provenance:
+
+- Candidate support edges must be verified COLMAP config=2, inliers > 0, with finite triangulation angle ≥3° (or the configured MinTriangulationAngleDegrees).
+- At each frame, compute the E/N bearing from that camera centre to each linked camera centre.
+- Count the frame as having at least two independent supports only if at least two bearings differ by at least MinIndependentDirectionAngleDegrees, compared modulo 180°. Thus opposite directions along the same straight line are collinear and count as one direction.
+- Missing/non-finite E/N coordinates and horizontal baselines shorter than 0.0001 m do not contribute a bearing.
+- ImageTask identity and CaptureIndex distance (including gap >20) are diagnostic provenance only; they must never qualify links as independent.
+- Current code default is 5°. This is an experimental implementation default, **not an approved field threshold**. Recalibrate after incremental Candidate Top-Up; do not lower it simply to pass Gate.
+
+Topology is deliberately separate: every verified config=2 edge with inliers > 0 joins graph components regardless of triangulation angle. The ≥3° threshold is a quality/support filter, not a topology veto.
+
+The interpass pair count is a separate edge counter: verified config=2, angle ≥3°, baseline 2.5–15 m. It does not replace the per-frame direction-diversity calculation.
+
 ### Gate report and hard stop
 
 HCE600_GLOBAL_GRAPH_GATE.txt shows:
@@ -1000,7 +1015,7 @@ The exact 183619 edge export was joined to the available 6,229-frame coordinate 
 
 Unique config=2 edge task graph has four components: {7..15,26..28}, {16..25}, {30..32}, and isolated {29}. Using only config=2 edges with angle >=3 degrees yields eight components: {7,8,9,10}, {11,12,13,14,15,28}, {16}, {17,18,19}, {20,21,22,23,24,25}, {26,27}, {29}, {30,31,32}.
 
-For qualifying config=2 edges with inliers>0 and triangulation angle >=3 degrees, the existing provenance rule (cross-ImageTask OR same-task CaptureIndex gap >20) yields 119 frames with at least two links. Plan bearings from each frame to its linked camera, compared modulo 180 degrees, give 117 frames before angular separation; then 67 at 3°, 52 at 5°, 34 at 10°, 28 at 15°, 23 at 20°, 18 at 25°, and 16 at 30°. The 25° proposal is too strict for this graph. 5° is a test candidate only; do not lock a production threshold until after Top-Up and regression tests.
+The following is a historical audit of run 183619 using the then-current provenance proxy; it is not the current Gate algorithm. That old proxy reported 119 frames with at least two links. Coordinate-based bearings yielded 117 before angular separation (two degenerate/near-zero plan baselines excluded), then 67 at 3°, 52 at 5°, 34 at 10°, 28 at 15°, 23 at 20°, 18 at 25°, and 16 at 30°. The 25° proposal was too strict for that graph. These counts are calibration evidence only; current code replaces the provenance proxy with direction diversity. 5° remains an experimental default, not a production-approved threshold.
 
 
 ### Resolution-level and orthophoto UI correction

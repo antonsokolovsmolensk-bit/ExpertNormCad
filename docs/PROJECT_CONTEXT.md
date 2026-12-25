@@ -9462,7 +9462,7 @@ Yaw/Pitch/Roll остаются nullable. Yaw и TrackAzimuth — ранжиру
 Для 3D-пригодности требуется config=2 и угол ≥3°. Для стартовой и межпроходной опоры дополнительно требуется базис 2–15 м. Для gate-метрики количества межпроходных пар используется более узкий контрольный диапазон 2,5–15 м. Число inliers само по себе не доказывает параллакс; config=2 само по себе также не гарантирует пригодную триангуляцию.
 
 Начальные эксплуатационные gate thresholds:
-- не менее 50% кадров имеют ≥2 независимых геометрически пригодных связей (другой ImageTask или |Δidx| >20);
+- не менее 50% кадров имеют ≥2 независимых геометрически пригодных связей: обе опоры должны быть verified config=2, inliers > 0, с углом триангуляции ≥3°; их горизонтальные E/N направления от проверяемого кадра должны различаться не менее чем на MinIndependentDirectionAngleDegrees (сравнение без направления, modulo 180°). ImageTask и CaptureIndex не участвуют в решении о независимости; они остаются только provenance/diagnostics.
 - config=2 — не менее 55% среди верифицированных пар с inliers >0;
 - не менее 50 межпроходных config=2 пар с базисом 2,5–15 м и углом ≥3°;
 - одна основная компонента содержит ≥98% кадров.
@@ -9810,3 +9810,18 @@ The user confirmed the design distinction:
 - The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
 - Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage; Windows CI and calibration against the exact 183619 FRAMES.csv remain pending.
 - SQLite incremental candidate top-up, workload profile UI/policy, and pooled Level 1 wiring are not yet implemented in this phase. OpenMVS striping remains unconfirmed fixed.
+
+
+## Актуальная спецификация Gate — состояние на 25.12.2026
+
+Этот раздел имеет приоритет над более ранними описаниями Gate в исторических записях. Если старый текст расходится с ним, применять этот раздел и текущую реализацию EvaluateGate.
+
+- **Топология:** все verified COLMAP config=2 рёбра с inliers > 0 объединяют компоненты и участвуют в graph partition независимо от угла триангуляции. Угол ≥3° не является фильтром связности.
+- **Сильная геометрия:** для independent-frame support используются config=2, inliers > 0 и конечный угол триангуляции не ниже MinTriangulationAngleDegrees (текущее значение по умолчанию — 3°).
+- **Независимость опор:** для каждого кадра вычисляются горизонтальные E/N bearings от его камеры к соседним камерам. Два ребра считаются независимыми только при угловом разделении не меньше MinIndependentDirectionAngleDegrees; bearings сравниваются modulo 180°, поэтому прямое и обратное направления одной линии коллинеарны. Некорректные координаты и горизонтальный baseline короче 0,0001 м исключаются из bearing-теста.
+- **Начальная настройка:** MinIndependentDirectionAngleDegrees сейчас по умолчанию 5°. Это временное программное значение для регрессий/первой реализации, а не утверждённый полевой порог Gate. Его требуется откалибровать на новом Top-Up; не менять порог молча ради прохождения Gate.
+- **Не использовать как критерий независимости:** разность ImageTask, CaptureIndex и |ΔCaptureIndex| >20. Эти атрибуты допустимы только для provenance, анализа и объяснения найденных рёбер.
+- **Interpass count:** считается отдельно по verified config=2 рёбрам с углом ≥3° и базисом в заданном интервале (текущий Gate interval 2,5–15 м). Это счётчик рёбер, не доказательство того, что каждое такое ребро даёт независимое направление в frame-support метрике.
+- **Gate hard stop:** при любом FAIL mapper/OpenMVS не запускается. Не ослаблять доли/пороги и не запускать плотную реконструкцию до нового PASS.
+
+Реализация plan-view bearing diversity внесена в Core/Hce600GlobalGraphPartitioner.cs; regression cases включают cross-task collinear, reverse-collinear, crossing, invalid-coordinate и degenerate-baseline варианты. На HEAD 1daa8986ac1c7cbba28beada73b04d1b95c72661 Windows workflow Unified Windows control build завершился success (run 51692115314); feature prerelease workflow был skipped, релиз не создавался. Это подтверждает CI сборку/регрессии на данном commit, но не полевую калибровку Gate и не успешный Gate на данных Багратиона.

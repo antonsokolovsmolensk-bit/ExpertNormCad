@@ -1980,3 +1980,18 @@ Top-Up must use a consistent SQLite Backup API snapshot into a new isolated data
 - The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
 - Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage; Windows CI and calibration against the exact 183619 FRAMES.csv remain pending.
 - SQLite incremental candidate top-up, workload profile UI/policy, and pooled Level 1 wiring are not yet implemented in this phase. OpenMVS striping remains unconfirmed fixed.
+
+
+## 2026-12-25 — Сверка и нормализация трёх проектных документов
+
+Проведена адресная сверка текущих нормативных разделов docs/PROJECT_CONTEXT.md, docs/00_PROJECT_WORK_LOG.md и docs/HCE600_DTM_WORKFLOW.md с реализацией EvaluateGate и историей Gate 183619.
+
+- Удалено из актуального нормативного Gate-правила утверждение, что разные ImageTask или CaptureIndex gap >20 сами по себе делают две связи независимыми. Это было старое proxy-правило и теперь считается superseded.
+- В PROJECT_CONTEXT.md зафиксировано действующее решение: verified config=2 edges с inliers>0 формируют топологию независимо от угла; strong support для independent-frame share требует угол ≥3° и различия undirected E/N bearings не меньше конфигурируемого порога.
+- Зафиксировано, что текущий default MinIndependentDirectionAngleDegrees=5° — экспериментальная настройка реализации, а не принятый полевой acceptance threshold. Полевую калибровку выполнять после Candidate Top-Up; не подменять её снижением Gate.
+- Разведены independent-frame direction metric и отдельный interpass edge count (config=2, angle ≥3°, baseline 2.5–15 m).
+- Исторические результаты 183619 и прежнее правило сохранены как исторические наблюдения; они не описывают текущий алгоритм.
+- На commit 1daa8986ac1c7cbba28beada73b04d1b95c72661 Windows workflow Unified Windows control build (run 51692115314) завершился success; prerelease workflow 51692115309 был skipped. Никакой новый prerelease/ZIP не опубликован. CI не является полевой проверкой и не заменяет свежий Gate run.
+- Реализация Top-Up, CPU workload UI/profile и pooled Level 1 wiring по-прежнему не заявляются как выполненные; OpenMVS striping остаётся NOT FIXED / NOT DEMONSTRATED.
+
+Эта запись фиксирует документационную нормализацию; последующие изменения спецификации должны обновлять нормативные разделы, а не только добавлять ещё одну заметку в конец файла.
