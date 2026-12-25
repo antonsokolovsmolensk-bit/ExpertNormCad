@@ -1482,7 +1482,8 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 2));
+                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
                 // Run the complete HCE600 pipeline away from the WPF dispatcher.
                 // Progress callbacks still return to the UI through Progress<string>.
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(taskDirectory, output,
