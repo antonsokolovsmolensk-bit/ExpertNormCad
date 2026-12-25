@@ -1038,7 +1038,7 @@ public static class Hce600GlobalGraphPreflight
             rawNamesByPairId[pairId] = (imageNameById[low], imageNameById[high]);
         }
 
-        Dictionary<long, ColmapPairState> before = ReadColmapPairStates(destinationBuilder.ToString(), pairIds.Keys);
+        Dictionary<long, ColmapPairState> before = ReadColmapPairStates(destinationBuilder.ToString(), pairIds.Keys, token);
         var delta = pairIds.Where(x => !before.TryGetValue(x.Key, out ColmapPairState? state) || !state.HasGeometry)
             .ToArray();
         long[] rawDeltaIds = delta.Where(x =>
@@ -1088,12 +1088,17 @@ public static class Hce600GlobalGraphPreflight
                     threads, token).ConfigureAwait(false);
             }
 
-            Dictionary<long, ColmapPairState> after = ReadColmapPairStates(destinationBuilder.ToString(), delta.Select(x => x.Key));
-            var unresolved = delta.Where(x =>
-                after.TryGetValue(x.Key, out ColmapPairState? state) && state.HasMatches && !state.HasGeometry)
+            Dictionary<long, ColmapPairState> after = ReadColmapPairStates(destinationBuilder.ToString(), delta.Select(x => x.Key), token);
+            var unresolvedRaw = rawDeltaIds.Where(id =>
+                !after.TryGetValue(id, out ColmapPairState? state) || !state.HasMatches || !state.HasGeometry)
+                .ToArray();
+            if (unresolvedRaw.Length > 0)
+                throw new InvalidDataException($"COLMAP Top-Up failed to preserve and geometrically verify {unresolvedRaw.Length} pre-existing raw-match pairs. Refusing to silently drop correspondences; inspect the raw-verification log.");
+            var unresolved = pairDeltaIds.Where(id =>
+                after.TryGetValue(id, out ColmapPairState? state) && state.HasMatches && !state.HasGeometry)
                 .ToArray();
             if (unresolved.Length > 0)
-                throw new InvalidDataException($"COLMAP Top-Up left {unresolved.Length} pairs with raw matches but no two_view_geometries row. Refusing to silently drop correspondences; inspect the candidate-top-up logs.");
+                throw new InvalidDataException($"COLMAP Top-Up produced raw matches for {unresolved.Length} new pairs but no two_view_geometries row. Geometric verification is incomplete; inspect the pair-matching log.");
             int verifiedGeometry = delta.Count(x =>
                 after.TryGetValue(x.Key, out ColmapPairState? state) && state.HasGeometry);
             int noDescriptorMatches = delta.Count(x =>
@@ -1206,7 +1211,7 @@ public static class Hce600GlobalGraphPreflight
     }
 
     private static Dictionary<long, ColmapPairState> ReadColmapPairStates(
-        string databasePath, IEnumerable<long> requestedPairIds)
+        string databasePath, IEnumerable<long> requestedPairIds, CancellationToken token)
     {
         long[] ids = requestedPairIds.Distinct().ToArray();
         var result = new Dictionary<long, ColmapPairState>();
@@ -1235,7 +1240,7 @@ public static class Hce600GlobalGraphPreflight
             int count = 0;
             foreach (long id in ids)
             {
-                if ((++count & 4095) == 0) { /* bounded batch loop; no source mutation */ }
+                if ((++count & 4095) == 0) token.ThrowIfCancellationRequested();
                 parameter.Value = id;
                 command.ExecuteNonQuery();
             }
