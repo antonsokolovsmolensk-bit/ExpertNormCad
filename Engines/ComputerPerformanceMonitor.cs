@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using ExpertNormCAD.Core;
 
 namespace ExpertNormCAD.Engines
 {
@@ -24,7 +25,8 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (process.HasExited) return;
-                process.PriorityClass = ProcessPriorityClass.BelowNormal;
+                process.PriorityClass = AppSettingsManager.Current.Hce600BalancedModeEnabled
+                    ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal;
                 ChildProcesses[process.Id] = process;
                 ApplyChildLimits(process, highLoad: false);
             }
@@ -46,8 +48,11 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (process.HasExited) { ChildProcesses.TryRemove(process.Id, out _); return; }
-                long mask = Hce600LaptopComputePolicy.GetAffinityMask(Environment.ProcessorCount, highLoad);
-                ProcessPriorityClass priority = highLoad ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
+                bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                long mask = Hce600LaptopComputePolicy.GetAffinityMask(Environment.ProcessorCount,
+                    balanced ? false : highLoad, balanced);
+                ProcessPriorityClass priority = balanced ? ProcessPriorityClass.Normal
+                    : highLoad ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
                 // The tracked process can be cmd.exe; COLMAP itself may be its descendant.
                 // Re-apply limits to every current descendant, not only the launcher wrapper.
                 int applied = ProcessTreeResourceLimiter.Apply(process, mask, priority);
@@ -112,8 +117,11 @@ namespace ExpertNormCAD.Engines
             catch { }
 
             int logical = Math.Max(1, Environment.ProcessorCount);
-            int threads = Hce600LaptopComputePolicy.ClampColmapThreads(logical);
-            return $"CPU {logical} логических потоков; профиль Laptop Safe: COLMAP/OpenMVS до {threads} рабочих потоков, максимум {threads} логических CPU; {ram}; {disk}; GPU backend: CPU-only, CUDA отключён.";
+            bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+            int threads = Hce600LaptopComputePolicy.ClampColmapThreads(logical, balanced);
+            string profile = balanced ? "Balanced: до 8 логических CPU, Normal priority, Job Object 60%"
+                : "Laptop Safe: до 6 логических CPU, BelowNormal/Idle priority, Job Object 55%";
+            return $"CPU {logical} логических потоков; профиль {profile}; COLMAP до {threads} рабочих потоков; OpenMVS до {Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads}; {ram}; {disk}; GPU backend: CPU-only, CUDA отключён.";
         }
 
         public static ComputerPerformanceMonitor Start(string operation, Action<string>? snapshotCallback = null)

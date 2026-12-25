@@ -14,6 +14,8 @@ namespace ExpertNormCAD.Core
         public string OpenMvsBinDirectory { get; set; } = string.Empty;
         /// <summary>HCE600 OpenMVS dense resolution: 0 = full quality, 1 = half resolution (OpenMVS 2.4.0 default; preserves legacy behavior).</summary>
         public int Hce600DenseResolutionLevel { get; set; } = 1;
+        /// <summary>Opt-in HCE600 Balanced CPU profile: up to eight logical CPUs, Normal priority and a 60% Job Object cap.</summary>
+        public bool Hce600BalancedModeEnabled { get; set; } = false;
         /// <summary>Use custom COLMAP image pairs from ±15 pass neighbors and local E/N/H spatial neighbors.</summary>
         public bool Hce600UseSpatialSequenceMatching { get; set; } = false;
         /// <summary>Enable conservative HCE600 pooled pre-filtering before COLMAP.</summary>

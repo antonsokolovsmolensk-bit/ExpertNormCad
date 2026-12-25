@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using ExpertNormCAD.Core;
 
 namespace ExpertNormCAD.Engines;
 
@@ -43,7 +44,8 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
 
         try
         {
-            int rate = Hce600LaptopComputePolicy.GetJobCpuRateLimit(Environment.ProcessorCount);
+            bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+            int rate = Hce600LaptopComputePolicy.GetJobCpuRateLimit(Environment.ProcessorCount, balanced);
             var information = new JobObjectCpuRateControlInformation
             {
                 ControlFlags = JobObjectCpuRateControlEnable | JobObjectCpuRateControlHardCap,
@@ -90,7 +92,8 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
                 }
             }
 
-            status = $"Windows Job Object hard CPU cap active: {rate / 100.0:F2}% of total machine capacity; existing descendants assigned={assignedDescendants}, assignment failures={failedDescendants}; future descendants inherit job membership.";
+            string profileName = balanced ? "Balanced" : "Laptop Safe";
+            status = $"Windows Job Object hard CPU cap active: {rate / 100.0:F2}% of total machine capacity ({profileName}); existing descendants assigned={assignedDescendants}, assignment failures={failedDescendants}; future descendants inherit job membership.";
             return new PhotogrammetryJobCpuLimiter(job, assignedDescendants, failedDescendants);
         }
         catch (Exception ex)

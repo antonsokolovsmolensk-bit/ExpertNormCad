@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ExpertNormCAD.Core;
 
 namespace ExpertNormCAD.Engines
 {
@@ -52,8 +53,10 @@ namespace ExpertNormCAD.Engines
             startInfo.Environment["OPENCV_OPENCL_RUNTIME"] = "disabled";
             startInfo.Environment["QT_QPA_PLATFORM"] = "offscreen";
             // Keep nested native math runtimes from silently creating wider worker pools.
-            startInfo.Environment["OMP_NUM_THREADS"] = Hce600LaptopComputePolicy.MaxColmapWorkerThreads.ToString(CultureInfo.InvariantCulture);
-            startInfo.Environment["OMP_THREAD_LIMIT"] = Hce600LaptopComputePolicy.MaxColmapWorkerThreads.ToString(CultureInfo.InvariantCulture);
+            int nativeThreadLimit = Hce600LaptopComputePolicy.ClampColmapThreads(
+                Environment.ProcessorCount, AppSettingsManager.Current.Hce600BalancedModeEnabled);
+            startInfo.Environment["OMP_NUM_THREADS"] = nativeThreadLimit.ToString(CultureInfo.InvariantCulture);
+            startInfo.Environment["OMP_THREAD_LIMIT"] = nativeThreadLimit.ToString(CultureInfo.InvariantCulture);
             startInfo.Environment["OPENBLAS_NUM_THREADS"] = "1";
             startInfo.Environment["MKL_NUM_THREADS"] = "1";
             Directory.CreateDirectory(Path.GetDirectoryName(logPath) ?? AppDomain.CurrentDomain.BaseDirectory);
