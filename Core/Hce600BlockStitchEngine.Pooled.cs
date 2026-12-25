@@ -304,7 +304,7 @@ public static partial class Hce600BlockStitchEngine
                 colmap, outputRoot, registryRecords, intake.Frames, preflightTasks,
                 validSourceMap, trackInputs, Math.Min(maxFeatures, 6000), threads,
                 token, progress).ConfigureAwait(false);
-            globalGraphDatabasePath = globalGraph.DatabasePath;
+            globalGraphDatabasePath = globalGraph.ColmapDatabasePath;
             if (!globalGraph.Gate.Passed)
                 throw new InvalidDataException(
                     "HCE600 Global Graph gate не пройден; mapper не запускался. " +
@@ -329,7 +329,12 @@ public static partial class Hce600BlockStitchEngine
             string savedDb = Path.GetFullPath(Path.Combine(outputRoot, relativeDb));
             if (!File.Exists(savedDb))
                 throw new FileNotFoundException("Saved Global Graph SQLite is missing; pooled resume is stopped.", savedDb);
-            globalGraphDatabasePath = savedDb;
+            if (!pointerDoc.RootElement.TryGetProperty("colmapDatabasePath", out var colmapDbValue))
+                throw new InvalidDataException("Saved pooled pointer predates the shared COLMAP database reference. Resume is stopped rather than re-extracting per-block SIFT; run a fresh Global Graph in an isolated output root.");
+            string relativeColmapDb = colmapDbValue.GetString() ?? "";
+            globalGraphDatabasePath = Path.GetFullPath(Path.Combine(outputRoot, relativeColmapDb));
+            if (!File.Exists(globalGraphDatabasePath))
+                throw new FileNotFoundException("Saved shared COLMAP database is missing; pooled resume is stopped.", globalGraphDatabasePath);
         }
         var frameMap = intake.Frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey,
             StringComparer.OrdinalIgnoreCase);
@@ -379,6 +384,7 @@ public static partial class Hce600BlockStitchEngine
                 {
                     runId = globalGraph.RunId,
                     databasePath = Path.GetRelativePath(outputRoot, globalGraph.DatabasePath),
+                    colmapDatabasePath = Path.GetRelativePath(outputRoot, globalGraph.ColmapDatabasePath),
                     reportPath = Path.GetRelativePath(outputRoot, globalGraph.ReportPath),
                     gatePassed = globalGraph.Gate.Passed,
                     createdUtc = DateTime.UtcNow
