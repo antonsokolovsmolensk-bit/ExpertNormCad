@@ -84,7 +84,7 @@ public static class Hce600InterTaskGraphPipeline
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord>? frameCandidates = null,
         IReadOnlyDictionary<string, (string TaskName, string RelativePath)>? frameSourceMap = null)
     {
-        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads, AppSettingsManager.Current.Hce600BalancedModeEnabled);
         // Keep the user profile in the established 01_РЕЗУЛЬТАТЫ location while
         // allowing the QA workspace itself to live at the top level of the run folder.
         string workspace = Path.Combine(workspaceRoot ?? resultsRoot, "_IMAGE_TASK_GRAPH");
