@@ -971,33 +971,10 @@ The existing strict resume mechanism reuses persisted CandidateEdges only when e
 This is a design/acceptance contract, not a claim that the top-up implementation or a successful Gate has already been delivered.
 
 
-## 2026-12-25 — Stage 5/6 density and orthophoto audit
+### Resolution-level and orthophoto UI correction
 
-### Current implementation facts
+The dense engine's own defaults are Level 1, and Hce600SelectedBlockRunner explicitly passes resolutionLevel: 1. Therefore the selected-block execution path is confirmed to use half-resolution.
 
-The current HCE600 pooled flow is not a full mesh/texture pipeline:
-- Stage 5 uses GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, imports the COLMAP scene, then executes DensifyPointCloud.exe.
-- The pooled path contains no ReconstructMesh.exe or TextureMesh.exe invocation. Thus the requested DensifyPointCloud → ReconstructMesh → TextureMesh sequence is not currently implemented in this path, and no striping correction can be attributed to it.
-- DensifyPointCloud receives only --max-threads and --resolution-level for PatchMatch. Worker count is capped at 2 using max(1,min(2,Environment.ProcessorCount/4)); on a 12-thread Ryzen 5 5000U it is 2. The preceding COLMAP undistorter caps input images at 2400 px.
-- Both pooled and high-level engine APIs default denseResolutionLevel=0. Level 1 (half resolution) is supported, but must be explicitly passed by the caller. Confirm the UI/call site before stating that the current user run uses Level 1.
-- Stage 6 georeferences dense PLY into local E/N/H and splits points into WORKING/OVERVIEW by camera residuals. It does not emit TIFF/TFW in the pooled path.
+The pooled engine is different: Hce600BlockStitchEngine.RunAsync and RunPooledAsync default denseResolutionLevel to 0 and forward it to OpenMVS. The pooled Global Graph path is Level 0 unless the caller explicitly passes 1. Do not infer the pooled setting from the selected-block runner.
 
-### Separate orthophoto rasterizer and gap behavior
-
-Hce600OrthophotoEngine exists separately:
-- Textured mesh route: default 0.5 coordinate units/pixel; max dimension 4,000; highest visible triangle wins per pixel; holes in the mesh remain holes.
-- Colored point-cloud route: default 0.02 coordinate units/pixel; max dimension 12,000; maximum 16,000,000 pixels; only isolated single-pixel gaps with at least five covered neighbours are filled. Multi-pixel strips/gaps, including ~25 cm spacing, are not interpolated.
-- Both routes write TIFF and TFW, but are separate from the pooled Stage 5/6 call chain. Effective raster cell size can be increased by maximum-dimension and 16M-pixel caps.
-- No explicit OpenMVS RAM limit was found in the DensifyPointCloud argument builder. The thread cap is not a RAM guarantee. Do not add ReconstructMesh/TextureMesh to the 16 GB laptop route without measured peak RAM, bounded mesh/texture parameters, and a representative block test.
-
-### Striping disposition
-
-Status: not demonstrated fixed. The current source cannot guarantee a continuous dense surface or fill broad 25 cm strips. Investigate dense-cloud sampling/overlap, mesh topology and raster cell size against actual point spacing. Preserve NoData/coverage QA; do not silently interpolate broad missing areas and present them as measured surface.
-
-### Frame/task topology and bearing-angle calibration
-
-The exact 183619 edge export was joined to the available 6,229-frame coordinate CSV by FrameId. The available frame CSV upload 20261225_030746_f4e9fc0b is accompanied by an older Gate report (run 20261224_161119_253_5e08bef9), not a same-run 183619 report. All 6,229 FrameIds match the 183619 edge export exactly, with no missing/extra IDs; keep this provenance caveat in mind if sidecar coordinates changed.
-
-Unique config=2 edge task graph has four components: {7..15,26..28}, {16..25}, {30..32}, and isolated {29}. Using only config=2 edges with angle >=3 degrees yields eight components: {7,8,9,10}, {11,12,13,14,15,28}, {16}, {17,18,19}, {20,21,22,23,24,25}, {26,27}, {29}, {30,31,32}.
-
-For qualifying config=2 edges with inliers>0 and triangulation angle >=3 degrees, the existing provenance rule (cross-ImageTask OR same-task CaptureIndex gap >20) yields 119 frames with at least two links. Plan bearings from each frame to its linked camera, compared modulo 180 degrees, give 117 frames before angular separation; then 67 at 3°, 52 at 5°, 34 at 10°, 28 at 15°, 23 at 20°, 18 at 25°, and 16 at 30°. The 25° proposal is too strict for this graph. 5° is a test candidate only; do not lock a production threshold until after Top-Up and regression tests.
+The HCE600 orthophoto options window defaults to colored point-cloud source and 0.02 m/pixel (2 cm GSD), with textured-mesh mode available. The rasterizer can increase actual GSD to meet its 12,000-pixel dimension and 16-million-pixel limits.
