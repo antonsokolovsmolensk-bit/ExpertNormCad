@@ -1992,7 +1992,7 @@ Top-Up must use a consistent SQLite Backup API snapshot into a new isolated data
 - Разведены independent-frame direction metric и отдельный interpass edge count (config=2, angle ≥3°, baseline 2.5–15 m).
 - Исторические результаты 183619 и прежнее правило сохранены как исторические наблюдения; они не описывают текущий алгоритм.
 - На commit 1daa8986ac1c7cbba28beada73b04d1b95c72661 Windows workflow Unified Windows control build (run 51692115314) завершился success; prerelease workflow 51692115309 был skipped. Никакой новый prerelease/ZIP не опубликован. CI не является полевой проверкой и не заменяет свежий Gate run.
-- Реализация Top-Up, CPU workload UI/profile и pooled Level 1 wiring по-прежнему не заявляются как выполненные; OpenMVS striping остаётся NOT FIXED / NOT DEMONSTRATED.
+- Исторический статус на момент записи: Top-Up, CPU workload UI/profile и pooled Level 1 ещё не были завершены. Последующая реализация и CI зафиксированы ниже; OpenMVS striping остаётся NOT FIXED / NOT DEMONSTRATED.
 
 Эта запись фиксирует документационную нормализацию; последующие изменения спецификации должны обновлять нормативные разделы, а не только добавлять ещё одну заметку в конец файла.
 
@@ -2008,7 +2008,7 @@ Committed on feature branch (implementation commits `0423e4c6`, `73b1a023`, `8db
 - Post-import accounting hard-fails if any raw-match pair remains without geometry or if new matches are written without a geometry row. Candidate pairs with no descriptor matches remain in the graph and are counted, not silently removed.
 - Also removed the obsolete `MinIndependentIndexGap` Gate option and the old ImageTask/CaptureIndex-derived `Is3DEligible` flag. Edge eligibility is no longer inferred from task/capture provenance; per-frame independence is solely the plan-view bearing metric.
 - **Regression fixtures added:** WAL-consistent Backup API snapshot, source immutability/no-overwrite, and exact raw uint32 correspondence export/order. The first Windows CI on `9ce560f` caught CS1012 (an over-escaped backslash character literal) in the new image-name normalization; corrected in commit `78283030`, then snapshot creation was hardened with exclusive CreateNew and raw export changed to streaming, descriptor rows now validate 128-byte SIFT layout. Latest code HEAD at this entry: `8b4633c8a368e3add94bfacc1a0e683c80ac183a`; exact-HEAD Windows CI is pending.
-- **Not yet claimed:** a real 6,229-frame Top-Up run, a fresh Gate PASS, mapper/OpenMVS run, balanced profile UI, pooled Level 1 UI wiring. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+- **Not yet claimed:** a real 6,229-frame Top-Up run, a fresh Gate PASS, or a Bagration Mapper/OpenMVS run. Balanced profile UI and pooled Level 1 wiring are now implemented and covered by CI. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
 
 COLMAP importer semantics were checked against maintainer clarification in issue #1837 and the official database schema: `matches` stores raw correspondences; `two_view_geometries` stores geometric verification. This distinction is explicitly implemented rather than assuming that a missing geometry row means no matches existed.
 
@@ -2042,3 +2042,14 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - Pooled methods default to Level 1 and the UI-selected Level 0/1 is passed through to OpenMVS. Geometric Gate remains modulo-180° bearings with 5° experimental threshold.
 - Regression fixtures cover candidate coverage, block snapshot/verified-pair reuse/missing pairs, Safe/Balanced thread and Job Object limits, and Level 1 argument propagation.
 - Exact-HEAD Windows CI is pending. No Bagration field Top-Up, Gate PASS, Mapper/OpenMVS run or prerelease ZIP has been produced.
+
+
+## 2026-12-25 — Two-level HCE600 matching implementation and Windows CI
+
+- Implemented `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`: cross-ImageTask unordered pairs inside 55 m E/N plan radius (configurable 45–60 m), no elevation/yaw/pHash/degree veto. Correction to earlier audit: the old SPATIAL radius was E/N=30 m, not 3D; the actual extra restrictions were ΔH≤5 m, pHash required above 2.5 m, and max 18 neighbors.
+- Global incremental Top-Up: SQLite Backup API snapshot of the reusable common COLMAP DB, no SIFT re-extraction, separate raw-match and new-pair importers, valid-geometry accounting (`rows>0 AND config>1`), cancellable batches of 4,000, no silent drops.
+- Per-block exhaustive stage after Gate: common COLMAP DB snapshot filtered to Primary+Context ≤475; preserves selected features/matches/verified geometry; remaps staged image names; prunes COLMAP 4.1.1 `frame_data`, `frames`, `rig_sensors`, `rigs`; clears global priors before block-local priors. All missing unordered intra-block pairs are matched in 4,000-pair batches; already verified pairs are reused; unresolved matched pairs block Mapper.
+- Per-block QA now reports registration ratio, mean reprojection error from `points3D.bin`, matcher/mapper durations and target flags (≥98%, <1 px).
+- Added `⚡ Сбалансированный режим`: OFF by default; Safe 6 threads / BelowNormal-Idle / Job Object 55%; Balanced up to 8 threads / Normal / Job Object 60%, fail-closed if Job Object cannot cover the full process tree. OpenMVS stays at two threads. Pooled default and UI propagation use Level 1.
+- Windows CI run `51699755326` passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf`: build, COLMAP/OpenMVS CPU-only smoke tests, raster regression, HCE600 regression, and traffic identity/SQLite regression.
+- No field Top-Up/Gate PASS/Mapper/OpenMVS or prerelease ZIP is claimed. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.

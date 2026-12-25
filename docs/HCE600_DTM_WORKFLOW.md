@@ -1044,7 +1044,7 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 - Bearings are undirected modulo 180 degrees; the configurable initial threshold is 5 degrees. Missing/non-finite coordinates and near-zero horizontal baselines are excluded from the direction test.
 - The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
 - Added regression coverage for distant collinear links across tasks, reverse-collinear links, crossing branches, invalid coordinates, and degenerate baselines. Windows CI passed on implementation commit 1daa8986ac1c7cbba28beada73b04d1b95c72661 (run 51692115314); calibration against an exact same-run 183619 FRAMES.csv and a fresh post-Top-Up Gate remain pending.
-- Incremental SQLite Candidate Top-Up code is committed; exact-HEAD Windows CI and a real post-Top-Up Gate run are pending. Balanced workload UI/policy and pooled Level 1 wiring remain unimplemented. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+- Incremental Candidate Top-Up, Cross-ImageTask Spatial Exhaustive, shared-DB block exhaustive matching, Balanced CPU UI/policy and pooled Level 1 wiring are implemented. Windows CI passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf` (run `51699755326`); real field Top-Up and Gate validation remain pending. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
 
 
 ### Required candidate-coverage correction — Cross-ImageTask Spatial Exhaustive
@@ -1073,4 +1073,12 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 - Added `⚡ Сбалансированный режим` UI toggle, persisted and OFF by default. Safe: up to 6 COLMAP threads, adaptive 6/3 affinity, BelowNormal/Idle priority, 55% Job Object cap. Balanced: up to 8 threads/CPUs, Normal priority, 60% Job Object cap. OpenMVS remains at two threads. The Job Object cap is CPU scheduling control, not a temperature guarantee.
 - Pooled and high-level engine defaults now use OpenMVS Level 1; the existing UI choice (Level 0/Level 1) is passed through the pooled call. Regression tests assert the Level 1 argument and both CPU profiles.
 
-**Status:** source changes and regression fixtures committed; exact-HEAD Windows CI is pending. No field Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. The 173-frame registration metrics remain owner-reported reference targets, not guarantees.
+**Status:** source changes and regression fixtures committed; Windows CI run `51699755326` passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf`. No field Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. The 173-frame registration metrics remain owner-reported reference targets, not guarantees.
+
+### Per-block registration QA, CPU profile and green CI
+
+- Per-block `HCE600_SPARSE_MODEL_QA.json` records registered/total, registration ratio, sparse point count, mean reprojection error read from COLMAP `points3D.bin`, matcher/mapper durations, selected mapper path and flags for the 173-frame reference targets (≥98% registration and <1 px). These are diagnostic targets, not a new hard gate.
+- The Balanced toggle is persisted and opt-in. Safe default: 6 threads, adaptive 6/3 affinity, BelowNormal/Idle priority, 55% Job Object cap. Balanced: up to 8 threads/CPUs, Normal priority, 60% Job Object cap; the process is stopped if the complete Job Object cannot be assigned. OpenMVS remains max 2 threads. No RAM cap or temperature guarantee is claimed.
+- Pooled defaults and UI selection forward OpenMVS Level 1 (half resolution); Level 0 remains an explicit UI selection.
+- Windows CI run `51699755326` passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf`, including HCE600 regressions for exhaustive cross-task coverage, COLMAP 4.1.1 block rig/frame pruning, verified geometry reuse, missing-pair enumeration, and reprojection QA.
+- Field validation remains pending: no 6,229-frame Bagration Top-Up, revised Gate PASS, or Mapper/OpenMVS result. No prerelease ZIP has been published yet. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.

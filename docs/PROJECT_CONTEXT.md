@@ -9554,7 +9554,7 @@ For a fresh pooled run or an explicit Global Graph Replan, the order is now:
 1. Build the full source-frame registry, retaining excluded/invalid frames and their reasons.
 2. Keep only technically valid frames with finite non-zero E/N/H in the geometric candidate graph.
 3. Calculate nullable track azimuths from ordered E/N positions where displacement exceeds 0.3 m.
-4. Generate the five candidate channels: SEQUENTIAL, SPATIAL, RETURN_LOOP, TURNING, VISUAL_RETRIEVAL.
+4. Generate six candidate channels: SEQUENTIAL, SPATIAL, CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE, RETURN_LOOP, TURNING, VISUAL_RETRIEVAL.
 5. Run bounded dual perceptual-hash retrieval (grayscale and edge hashes; top 8 neighbors per image). Retrieval scores only propose candidates; they never count as geometric verification.
 6. Run CPU COLMAP feature extraction per ImageTask, merge task databases, and run custom-pair matches_importer with COLMAP two-view geometric verification.
 7. Read candidate matches and verified two-view geometry. For calibrated pairs, calculate a median triangulation angle from the essential matrix, inlier keypoints and camera intrinsics using pose recovery. Unsupported camera models or failed pose recovery produce no angle and cannot pass the 3D gate.
@@ -9809,7 +9809,7 @@ The user confirmed the design distinction:
 - Bearings are undirected modulo 180 degrees; the configurable initial threshold is 5 degrees. Missing/non-finite coordinates and near-zero horizontal baselines are excluded from the direction test.
 - The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
 - Added regression coverage for distant collinear links across tasks, crossing branches, invalid coordinates, and degenerate baselines. This is implementation-level regression coverage. Windows CI passed on implementation commit 1daa8986ac1c7cbba28beada73b04d1b95c72661 (run 51692115314); calibration against an exact same-run 183619 FRAMES.csv and a fresh post-Top-Up Gate remain pending.
-- Incremental SQLite Candidate Top-Up implementation is now committed (Backup API snapshot, fresh candidate union, separate raw/pairs import paths, strict post-import accounting); exact-HEAD Windows CI and a real post-Top-Up Gate run are pending. Balanced workload UI/policy and pooled Level 1 wiring remain unimplemented. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+- Incremental Candidate Top-Up, Cross-ImageTask Spatial Exhaustive, shared-DB Primary/Context exhaustive matching, Balanced CPU UI/policy and pooled Level 1 propagation are implemented. Windows CI passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf` (run `51699755326`); real field Top-Up and revised Gate validation remain pending. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
 
 
 ## Актуальная спецификация Gate — состояние на 25.12.2026
@@ -9886,4 +9886,31 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 ### Validation status
 - Regression fixtures are committed for the exhaustive cross-task generator, block DB snapshot/pruning/name remap, existing-geometry reuse, missing-pair enumeration, matched-without-geometry detection, Safe/Balanced CPU profiles, and Level 1 argument propagation.
 - Exact-HEAD Windows CI is pending. No real Bagration 6,229-frame Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. Release packaging remains blocked until all Windows CI checks pass.
+- OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+
+
+## 2026-12-25 — Two-level exhaustive matching: implementation and green Windows CI
+
+### Candidate coverage and Top-Up before Gate
+- Added `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`: all unordered pairs from different ImageTask IDs within a configurable E/N-only radius (default 55 m; allowed calibration range 45–60 m). It has no ΔH, yaw, pHash, or per-frame degree/top-k veto. COLMAP verification remains mandatory.
+- Source-audit correction: the old `SPATIAL` channel already measured plan-view E/N distance, not 3D Euclidean distance. Its restrictions were a 30 m E/N radius, separate ΔH ≤5 m veto (above 2.5 m it additionally required visual retrieval), and symmetric cap of 18 neighbors per frame. The new channel bypasses those restrictions.
+- The Top-Up snapshots the reusable `database.db` through SQLite Backup API; source DB/WAL/SHM remain read-only. Existing raw matches without valid geometry go through `matches_importer --match_type raw`; pairs without raw matches go through `--match_type pairs`. No SIFT extraction is repeated. Both routes run in cancellable batches of 4,000.
+- Only valid `two_view_geometries` rows (`rows>0 AND config>1`) count as reusable verified geometry. COLMAP UNDEFINED/DEGENERATE rows are rechecked rather than silently treated as verified.
+- Gate diagnostics include cross-ImageTask pair counts by task pair, E/N distance bands, ΔH bands, aggregate verified/config=2/angle≥3° counts, and frames missing valid E/N coordinates.
+
+### Exhaustive matching after Gate, before each block Mapper
+- The Global Graph pointer now stores both graph SQLite and common COLMAP `database.db` paths. Old pointers lacking the common DB path fail closed rather than silently re-extracting SIFT.
+- Each Primary + Context block (≤475 images) gets a new SQLite Backup API snapshot of the common COLMAP database. The snapshot keeps only selected images, keypoints/descriptors, matches and two-view geometry; image names are remapped to the block staging namespace.
+- COLMAP 4.1.1 rig/frame metadata is filtered with the block: `frame_data`, `frames`, `rig_sensors` and `rigs` are pruned to selected images/frames. Every selected image must map to a camera frame or the block stops. Global `pose_priors` are cleared and block-local priors are applied afterward.
+- All unordered Primary+Context image pairs are enumerated. Existing valid verified geometry (`rows>0 AND config>1`) is reused; missing/degenerate pairs are processed in cancellable 4,000-pair batches. Matched pairs left without valid geometry cause a hard stop before Mapper. The shared source DB is never mutated and per-block SIFT extraction is not run.
+- Per-block QA records registered/total, registration ratio, sparse point count, mean reprojection error from COLMAP `points3D.bin`, matcher/mapper duration, mapper fallback path, and explicit benchmark flags for ≥98% registration and <1 px mean error. These are measured targets, not guaranteed acceptance thresholds.
+
+### CPU and resolution controls
+- Persisted `⚡ Сбалансированный режим` toggle is OFF by default. Safe profile: up to 6 COLMAP threads, adaptive 6/3 logical-CPU affinity, BelowNormal/Idle priority and 55% Job Object cap. Balanced profile: up to 8 threads/CPUs, Normal priority and 60% Job Object cap. If the complete Job Object cannot be applied, Balanced operation stops rather than running without its agreed cap. OpenMVS remains limited to 2 threads; no thermal-protection or RAM-cap guarantee is made.
+- `RunAsync` and `RunPooledAsync` default to Level 1; the UI selection (Level 0/Level 1) is forwarded to pooled OpenMVS. CPU-only processing remains in force.
+- Geometric `EvaluateGate` uses undirected E/N bearings modulo 180°. The 5° threshold remains experimental pending field calibration.
+
+### CI and field status
+- Windows CI run `51699755326` passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf`: restore/build, COLMAP 4.1.1 CPU-only smoke test, OpenMVS CPU-only smoke test, raster guide preservation regression, HCE600 filter/georeference regression (including new exhaustive, block DB/rig-frame and reprojection tests), and traffic identity/SQLite regression.
+- This is build/regression success, not a real Bagration photogrammetry result. No 6,229-frame Top-Up, revised Gate PASS, Mapper/OpenMVS field run or prerelease ZIP has yet been produced.
 - OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
