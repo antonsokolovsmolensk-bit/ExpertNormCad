@@ -1045,3 +1045,20 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 - The inter-pass baseline count is now based on verified config=2 edges meeting the baseline interval, not task/capture identity.
 - Added regression coverage for distant collinear links across tasks, reverse-collinear links, crossing branches, invalid coordinates, and degenerate baselines. Windows CI passed on implementation commit 1daa8986ac1c7cbba28beada73b04d1b95c72661 (run 51692115314); calibration against an exact same-run 183619 FRAMES.csv and a fresh post-Top-Up Gate remain pending.
 - Incremental SQLite Candidate Top-Up code is committed; exact-HEAD Windows CI and a real post-Top-Up Gate run are pending. Balanced workload UI/policy and pooled Level 1 wiring remain unimplemented. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+
+
+### Required candidate-coverage correction — Cross-ImageTask Spatial Exhaustive
+
+**Owner-reported reference:** local zone of 173 images, 173/173 registered, mean reprojection error 0.587 px, matcher 16.15 min, mapper 3.08 min. Reported matching strategy was exhaustive all-to-all within the local zone. Original run artifacts have not yet been independently audited here; treat metrics as a reference supplied by the owner, not a CI result.
+
+**Current gap found in source:** `Hce600GlobalGraphCandidateBuilder` currently defaults to SpatialSearchRadiusMeters=30, MaxVisualHeightDifferenceMeters=5 and MaxSpatialNeighborsPerFrame=18. Its spatial distance includes H. This is bounded 3D-neighbour selection, not exhaustive cross-task plan-view matching. It can miss A/B/C/D repeat passes at similar E/N but different elevations, and pHash top-8 cannot guarantee their discovery.
+
+**Required implementation before field Top-Up:**
+1. Add separate `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE` channel. For every unordered pair from different ImageTask IDs, include it when horizontal `sqrt(ΔE²+ΔN²)` is within a configurable radius; initial candidate interval 45–60 m.
+2. Do not apply ΔH/3D distance, yaw, pHash score, or per-frame degree/top-k caps to this channel. Keep those values as diagnostics. COLMAP geometric verification—not the candidate generator—decides whether the pair has usable geometry.
+3. Preserve exact unordered-pair deduplication and multi-channel provenance. Preflight pair counts, task-pair counts, and estimated matcher workload; execute the complete generated set in cancellable bounded batches. Batching must not mean truncating the set.
+4. Report E/N distance, ΔH, config/inliers, triangulation-angle distributions and newly bridged graph components by ImageTask pair. Do not equate candidate inclusion with a verified bridge or wide parallax.
+5. After Gate PASS, generate dense all-to-all matching coverage inside each Primary+Context block (≤475 total images), reusing existing verified geometry and processing only missing pairs. Context remains registration-only and never owns surface points.
+6. Measure registration success per block against the 173-frame reference: registered/total, mean reprojection error, matcher/mapper duration, pair/component counts, and mapper initialization failures. 98–100% registration and <1 px are target metrics, not guarantees or permission to bypass Gate.
+
+**Scaling constraint:** unordered all-to-all pair counts are 14,878 for 173, 112,575 for 475, and 19,397,106 for 6,229. Therefore the global exhaustive candidate channel is spatially scoped (45–60 m initial test range); only the post-Gate local block stage is all-to-all. CPU-safe execution and workload preflight remain mandatory.

@@ -2019,3 +2019,13 @@ COLMAP importer semantics were checked against maintainer clarification in issue
 - Further hardening in commit `8b4633c8a368e3add94bfacc1a0e683c80ac183a`: raw-match export streams to disk rather than buffering the full correspondence list in memory; SIFT descriptor rows must align with keypoints and 128-byte descriptor layout; snapshot destination is created exclusively to prevent overwrite races; WAL fixture SQL is executed in explicit statements.
 - Added regression coverage for consistent SQLite Backup API snapshot with a live WAL writer, unchanged source content, destination no-overwrite, and raw uint32 pair export/image ordering.
 - Exact-HEAD Windows CI for `8b4633c8a368e3add94bfacc1a0e683c80ac183a` is pending at this entry. No prerelease or ZIP is published. No field Top-Up/Gate, mapper or OpenMVS run has been started.
+
+
+## 2026-12-25 — Owner benchmark: exhaustive spatial cross-task matching
+
+- Owner supplied a local reference run: 173/173 registered (100%), mean reprojection error 0.587 px, matcher 16.15 min, mapper 3.08 min. Owner attributes the result to exhaustive all-to-all matching inside the local zone rather than pHash top-k alone. These are reported benchmark values; original artifacts have not yet been independently re-audited.
+- Source comparison confirmed a material coverage gap: current `Hce600GlobalGraphCandidateBuilder` spatial candidates use 3D distance including H, ΔH cutoff (default 5 m), and symmetric per-frame cap (default 18); visual retrieval is top-8. This is not exhaustive cross-ImageTask E/N matching and may omit A/B/C/D repeated passes at the same plan location on bridges/portals.
+- New requirement recorded: add `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`, all unordered cross-ImageTask pairs inside configurable E/N radius (initial calibration 45–60 m), with no height/yaw/pHash/degree veto. Candidate pairs still require COLMAP verification; do not promise config=2 or wide parallax from proximity alone.
+- After Gate PASS, each Primary+Context block (≤475 images) must receive all-to-all intra-block pair coverage, reusing verified geometry and processing only missing pairs. Context remains registration-only.
+- Resource guard: 173→14,878 pairs; 475→112,575; 6,229 global all-to-all→19,397,106. Global exhaustive must be spatially scoped, preflighted and run in cancellable batches without truncation. Per-block registration/reprojection/time metrics are targets to measure, not guarantees.
+- No implementation or field result is claimed by this documentation entry. Mapper/OpenMVS remain blocked until Gate PASS.

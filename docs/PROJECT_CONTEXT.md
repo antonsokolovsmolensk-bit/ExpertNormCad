@@ -9836,3 +9836,27 @@ The user confirmed the design distinction:
 - Delta pairs with existing `matches.rows > 0` are exported in COLMAP raw match-list format and processed with `matches_importer --match_type raw` (verification only). Delta pairs without raw matches use `matches_importer --match_type pairs` (matching from existing SIFT descriptors + geometric verification). No `feature_extractor` is called in Top-Up.
 - After import, every pre-existing raw-match pair must still have matches and a geometry row; any raw-match pair without geometry causes a hard abort. New pairs that acquire matches but lack geometry also cause hard abort. Pairs with no descriptor matches remain candidate records and are reported as no-match/NO_INLIERS, not silently deleted.
 - Candidate Top-Up code and regression fixtures are committed. The fixtures cover a WAL-consistent SQLite Backup API snapshot, source immutability/no-overwrite, and raw uint32 match export ordering. Exact-HEAD Windows CI is pending; no real 6,229-frame Top-Up or post-Top-Up Gate has run. Mapper/OpenMVS remain blocked until the revised Gate passes.
+
+
+## 2026-12-25 — Exhaustive spatial cross-task matching requirement (owner benchmark comparison)
+
+### Reported 173-frame reference
+The owner reports a successful local-zone reference run with 173/173 registered images (100%), mean reprojection error 0.587 px, matcher duration 16.15 min, and mapper duration 3.08 min. The reported explanation is that this local zone used dense exhaustive all-to-all matching within the zone, rather than only sparse pHash top-k retrieval. Treat these numbers and the causal interpretation as owner-provided benchmark evidence pending original logs/database/QA artifacts; do not present them as independently re-measured by CI.
+
+### Required change to Global Graph candidate coverage
+The current bounded SPATIAL generator is not equivalent to exhaustive cross-task matching: it uses a 3D distance including H, a height-difference gate, and a symmetric per-frame neighbor cap (currently 18). Therefore it can omit repeated observations of the same E/N location across ImageTask A/B/C/D, especially at bridges, portals and other vertically separated surfaces. pHash top-k is not a substitute for this coverage.
+
+Add a distinct **CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE** candidate channel:
+- Generate all unordered cross-ImageTask frame pairs whose horizontal E/N distance is within a configurable plan radius. Initial calibration range: 45–60 m; do not hard-code this as field-proven until pair-count and geometry diagnostics are reviewed.
+- Search in E/N only. Do not apply a height-difference cutoff, 3D distance cutoff, yaw veto, pHash threshold, or per-frame top-k/degree cap to this channel. Height difference, baseline, yaw and retrieval score remain recorded diagnostics/ranking signals, not exclusion gates.
+- Deduplicate unordered pairs across channels, preserve channel provenance, and send candidates to COLMAP geometric verification. A spatial candidate is not a verified edge; config=2 and inlier evidence must come from COLMAP.
+- Report candidate counts by task-pair (A↔B, A↔C, etc.), E/N distance bands, ΔH bands, verified config/inliers, triangulation-angle bands, and new component bridges. Estimate/record the candidate count and expected matcher workload before starting; use bounded batches and cancellation without silently truncating the exhaustive set.
+- Missing/invalid E/N coordinates are not spatially exhaustive candidates; report their count separately and retain other candidate channels.
+
+### Dense matching inside Primary + Context blocks
+After the revised Gate passes and the graph is partitioned, each block must receive dense intra-block matching coverage across **all** Primary + Context images (not only adjacent frames, top-k, or a bounded neighbor list). The hard input budget remains Primary + Context ≤475. Preserve/reuse existing verified geometry and process only missing unordered pairs in the block's matching workspace. Context images support registration only and never gain surface ownership.
+
+The 173-frame result is a benchmark target, not a guarantee: 100% registration and <1 px mean reprojection error must be measured per block and reported with registered/total, reprojection error, matcher/mapper durations, verified pair count, component count, and failed/partial initialization reason. Do not claim that exhaustive matching alone guarantees 98–100% registration; image quality, overlap, calibration, parallax, and mapper initialization still matter. Do not launch Mapper/OpenMVS before Gate PASS.
+
+### Pair-count / resource warning
+Exhaustive all-to-all pair counts grow quadratically: 173 images = 14,878 unordered pairs; 475 images = 112,575; 6,229 images globally = 19,397,106. The global stage must therefore remain spatially scoped and preflight its pair count; the post-Gate exhaustive stage is per block and must reuse existing pairs and honor the CPU-safe profile. The 45–60 m E/N radius is an initial test interval, not an approved universal radius.
