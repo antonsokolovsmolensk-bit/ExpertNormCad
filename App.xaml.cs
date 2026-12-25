@@ -108,6 +108,7 @@ namespace ExpertNormCAD
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
             WriteCrashReport("UI DispatcherUnhandledException", e.Exception);
+            UiSound.PlayError();
             try
             {
                 MessageBox.Show(
@@ -124,12 +125,16 @@ namespace ExpertNormCAD
         private static void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
             if (e.ExceptionObject is Exception ex)
+            {
                 WriteCrashReport("AppDomain UnhandledException", ex);
+                UiSound.PlayError();
+            }
         }
 
         private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
         {
             WriteCrashReport("TaskScheduler UnobservedTaskException", e.Exception);
+            UiSound.PlayError();
             e.SetObserved();
         }
 
