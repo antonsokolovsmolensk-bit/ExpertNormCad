@@ -48,6 +48,7 @@ namespace ExpertNormCAD
             _project = project;
             _projectUpdated = projectUpdated;
             ChkHce600BalancedMode.IsChecked = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+            ChkHce600MaximumCrossImageTaskGraph.IsChecked = AppSettingsManager.Current.Hce600MaximumCrossImageTaskGraphEnabled;
             int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
             CmbHce600DenseResolution.SelectedIndex = savedResolution;
             ChkHce600SpatialSequenceMatching.IsChecked = AppSettingsManager.Current.Hce600UseSpatialSequenceMatching;
@@ -85,6 +86,14 @@ namespace ExpertNormCAD
         {
             if (ChkHce600BalancedMode == null) return;
             AppSettingsManager.Current.Hce600BalancedModeEnabled = ChkHce600BalancedMode.IsChecked == true;
+            AppSettingsManager.Save();
+        }
+
+        private void ChkHce600MaximumCrossImageTaskGraph_Changed(object sender, RoutedEventArgs e)
+        {
+            if (ChkHce600MaximumCrossImageTaskGraph == null) return;
+            AppSettingsManager.Current.Hce600MaximumCrossImageTaskGraphEnabled =
+                ChkHce600MaximumCrossImageTaskGraph.IsChecked == true;
             AppSettingsManager.Save();
         }
 

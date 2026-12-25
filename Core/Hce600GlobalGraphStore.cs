@@ -232,16 +232,19 @@ ON CONFLICT(frame_id) DO UPDATE SET
         ArgumentNullException.ThrowIfNull(edges);
         using var tx = _connection.BeginTransaction();
         int count = 0;
+        var seen = new HashSet<(string A, string B, string Channel, string Version)>();
         foreach (CandidateEdgeRecord original in edges)
         {
             CandidateEdgeRecord e = Normalize(original);
+            if (!seen.Add((e.FrameIdA, e.FrameIdB, e.Channel, e.AlgorithmVersion))) continue;
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = @"
-INSERT OR IGNORE INTO CandidateEdges(frame_id_a,frame_id_b,channel,algorithm_version,
+INSERT INTO CandidateEdges(frame_id_a,frame_id_b,channel,algorithm_version,
  spatial_distance_m,height_difference_m,yaw_difference_deg,track_azimuth_difference_deg,
  retrieval_score,candidate_score,protection_group_id,is_protected,candidate_status,rejection_reason,created_utc)
-VALUES(@a,@b,@channel,@version,@distance,@height,@yaw,@track,@retrieval,@score,@group,@protected,@status,@reason,@created);";
+VALUES(@a,@b,@channel,@version,@distance,@height,@yaw,@track,@retrieval,@score,@group,@protected,@status,@reason,@created)
+ON CONFLICT(frame_id_a,frame_id_b,channel,algorithm_version) DO NOTHING;";
             Add(cmd, "@a", e.FrameIdA); Add(cmd, "@b", e.FrameIdB);
             Add(cmd, "@channel", e.Channel); Add(cmd, "@version", e.AlgorithmVersion);
             Add(cmd, "@distance", e.SpatialDistanceM); Add(cmd, "@height", e.HeightDifferenceM);
@@ -478,7 +481,7 @@ CREATE TABLE IF NOT EXISTS CandidateEdges(
  candidate_edge_id INTEGER PRIMARY KEY AUTOINCREMENT,
  frame_id_a TEXT NOT NULL REFERENCES Frames(frame_id),
  frame_id_b TEXT NOT NULL REFERENCES Frames(frame_id),
- channel TEXT NOT NULL CHECK(channel IN ('SEQUENTIAL','SPATIAL','TURNING','RETURN_LOOP','VISUAL_RETRIEVAL')),
+ channel TEXT NOT NULL CHECK(channel IN ('SEQUENTIAL','SPATIAL','TURNING','RETURN_LOOP','VISUAL_RETRIEVAL','CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE')),
  algorithm_version TEXT NOT NULL,
  spatial_distance_m REAL NULL,
  height_difference_m REAL NULL,

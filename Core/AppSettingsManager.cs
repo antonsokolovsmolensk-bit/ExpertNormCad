@@ -16,6 +16,8 @@ namespace ExpertNormCAD.Core
         public int Hce600DenseResolutionLevel { get; set; } = 1;
         /// <summary>Opt-in HCE600 Balanced CPU profile: up to eight logical CPUs, Normal priority and a 60% Job Object cap.</summary>
         public bool Hce600BalancedModeEnabled { get; set; } = false;
+        /// <summary>Opt-in unpruned cross-ImageTask graph; default is 48 m plan radius and a stratified quota of 32 neighbors per frame.</summary>
+        public bool Hce600MaximumCrossImageTaskGraphEnabled { get; set; } = false;
         /// <summary>Use custom COLMAP image pairs from ±15 pass neighbors and local E/N/H spatial neighbors.</summary>
         public bool Hce600UseSpatialSequenceMatching { get; set; } = false;
         /// <summary>Enable conservative HCE600 pooled pre-filtering before COLMAP.</summary>

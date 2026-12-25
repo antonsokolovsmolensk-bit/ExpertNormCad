@@ -40,6 +40,11 @@
                           Foreground="#FDE68A" FontWeight="SemiBold"
                           ToolTip="Не включён по умолчанию. Увеличивает параллелизм COLMAP до 8 логических CPU, устанавливает Normal priority и ограничивает дерево процессов 60% общей мощности CPU через Windows Job Object. Если Job Object не удаётся назначить всему дереву процессов, операция останавливается. Температурная защита не гарантируется."
                           Checked="ChkHce600BalancedMode_Changed" Unchecked="ChkHce600BalancedMode_Changed"/>
+                <CheckBox x:Name="ChkHce600MaximumCrossImageTaskGraph" IsChecked="False" Margin="0,8,0,0"
+                          Content="Максимальный граф межзадачных связей (все пары без прореживания — для мощных ПК)"
+                          Foreground="#FCA5A5" FontWeight="SemiBold"
+                          ToolTip="По умолчанию выключено: сбалансированный граф E/N радиусом 48 м, до 32 соседей на кадр с равномерным выбором по ImageTask и восьми секторам. Включение создаёт все межзадачные пары в радиусе 55 м без прореживания; для мощных ПК/серверов. Высота ΔH не отсекает пары ни в одном режиме."
+                          Checked="ChkHce600MaximumCrossImageTaskGraph_Changed" Unchecked="ChkHce600MaximumCrossImageTaskGraph_Changed"/>
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
                     <TextBlock Text="Плотное облако OpenMVS:" VerticalAlignment="Center" Foreground="#CBD5E1" Margin="0,0,8,0"/>
                     <ComboBox x:Name="CmbHce600DenseResolution" Width="310" SelectedIndex="1"

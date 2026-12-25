@@ -85,6 +85,17 @@ public static class Hce600GlobalGraphRegression
             b, a, "SPATIAL", "test-v1", 3.16, 0.2, null, null, 0.9, 0.9);
         Require(store.InsertCandidateEdges(new[] { candidate }) == 1,
             "Candidate edge insert failed.");
+        var crossChannel = candidate with { Channel = "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE" };
+        var reversedDuplicate = crossChannel with { FrameIdA = a, FrameIdB = b };
+        var canonicalOverlap = Hce600GlobalGraphPreflight.CanonicalizeCandidateRecords(
+            new[] { candidate, crossChannel, reversedDuplicate });
+        Require(canonicalOverlap.Count == 2 &&
+            canonicalOverlap.Select(x => x.Channel).Distinct().Count() == 2,
+            "Persistence canonicalization must collapse reversed same-channel duplicates but retain channel provenance.");
+        Require(store.InsertCandidateEdges(new[] { crossChannel, reversedDuplicate }) == 1 &&
+            store.CountRows("CandidateEdges") == 2,
+            "SQLite must accept CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE and ignore only exact unique-key duplicates.");
+
         Require(store.InsertCandidateEdges(new[] { candidate }) == 0,
             "Candidate edge uniqueness was not enforced.");
         long edgeId = store.FindCandidateEdgeId(a, b, "SPATIAL", "test-v1")
@@ -387,7 +398,8 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
         }
         exhaustiveFrames.Add(new Hce600GlobalGraphCandidateBuilder.Frame(
             "task-c-outside", "ImageTask_C", 0, 1056, 2000, 10, null, null));
-        var exhaustive = Hce600GlobalGraphCandidateBuilder.Build(exhaustiveFrames);
+        var exhaustive = Hce600GlobalGraphCandidateBuilder.Build(exhaustiveFrames,
+            options: new Hce600GlobalGraphCandidateBuilder.Options(MaximumCrossImageTaskGraph: true));
         var exhaustiveAnchorPairs = exhaustive.Where(x =>
             x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE" &&
             x.FrameIdA == "task-a-anchor").ToArray();
@@ -399,6 +411,35 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
         Require(!exhaustive.Any(x => x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE" &&
             (x.FrameIdA == "task-a-anchor" && x.FrameIdB == "task-c-outside")),
             "Cross-ImageTask exhaustive spatial channel must enforce its configured plan radius.");
+
+        var balancedFrames = new List<Hce600GlobalGraphCandidateBuilder.Frame>();
+        for (int task = 0; task < 4; task++)
+        for (int i = 0; i < 40; i++)
+        {
+            double angle = i * (Math.PI * 2.0 / 40.0);
+            balancedFrames.Add(new Hce600GlobalGraphCandidateBuilder.Frame(
+                $"balanced-{task}-{i:D2}", $"ImageTask_{(char)('A' + task)}", i,
+                Math.Cos(angle) * 18.0, Math.Sin(angle) * 18.0,
+                task * 1000.0 + i, null, null));
+        }
+        var balanced = Hce600GlobalGraphCandidateBuilder.Build(balancedFrames);
+        var balancedCross = balanced.Where(x =>
+            x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE").ToArray();
+        Require(balancedCross.Length > 0 && balancedCross.Length <= balancedFrames.Count * 32,
+            "Default cross-task graph must use a bounded per-frame quota rather than full all-pairs expansion.");
+        Require(balancedCross.All(x => x.SpatialDistanceM <= 48.0 &&
+            x.HeightDifferenceM.HasValue && x.HeightDifferenceM.Value >= 900.0),
+            "Balanced cross-task graph must use 48 m E/N radius and must not apply a height veto.");
+        var anchorEdges = balancedCross.Where(x =>
+            x.FrameIdA == "balanced-0-00" || x.FrameIdB == "balanced-0-00").ToArray();
+        Require(anchorEdges.Select(x => x.FrameIdA == "balanced-0-00" ? x.FrameIdB : x.FrameIdA)
+                .Select(id => id.Split('-')[1]).Distinct().Count() >= 3,
+            "Balanced quota must distribute selected bridges across neighboring ImageTasks.");
+        var defaultOptions = new Hce600GlobalGraphCandidateBuilder.Options();
+        Require(!defaultOptions.MaximumCrossImageTaskGraph &&
+            defaultOptions.BalancedCrossImageTaskNeighborQuota == 32 &&
+            Math.Abs(defaultOptions.BalancedCrossImageTaskSpatialRadiusMeters - 48.0) < 1e-9,
+            "Default candidate density must be the laptop-safe balanced 48 m / 32-neighbor profile.");
 
         var turnFrames = new[]
         {

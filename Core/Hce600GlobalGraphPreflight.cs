@@ -112,6 +112,8 @@ public static class Hce600GlobalGraphPreflight
         progress?.Report($"Global Graph: визуальный поиск для {graphFrames.Length:N0} пригодных кадров.");
         var frameIdByVirtual = BuildVirtualImageMap(featureTasks, frameSourceMap);
         var reusable = TryLoadReusableRun(outputRoot, runRoot, allFrameRecords, frameIdByVirtual, progress);
+        var candidateOptions = new Hce600GlobalGraphCandidateBuilder.Options(
+            MaximumCrossImageTaskGraph: AppSettingsManager.Current.Hce600MaximumCrossImageTaskGraphEnabled);
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates;
         IReadOnlyList<Hce600GlobalGraphCandidateBuilder.VisualCandidate> visualCandidates;
         if (reusable is not null)
@@ -124,9 +126,9 @@ public static class Hce600GlobalGraphPreflight
                     Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath),
                     frame.FullPath, frame.H)), neighborsPerImage: 8);
             var freshCandidates = Hce600GlobalGraphCandidateBuilder.Build(
-                graphFrames, visualCandidates, turningEvents);
+                graphFrames, visualCandidates, turningEvents, candidateOptions);
             candidates = MergeCandidateRecords(reusable.Candidates, freshCandidates);
-            progress?.Report($"Global Graph: reuse SIFT базы; старых candidates={reusable.Candidates.Count:N0}; новых/обновлённых={freshCandidates.Count:N0}; union={candidates.Count:N0}.");
+            progress?.Report($"Global Graph: reuse SIFT базы; старых candidates={reusable.Candidates.Count:N0}; новых/обновлённых={freshCandidates.Count:N0}; union={candidates.Count:N0}; межзадачный граф={(candidateOptions.MaximumCrossImageTaskGraph ? "МАКСИМАЛЬНЫЙ exhaustive 55 м" : $"сбалансированный 48 м / квота {candidateOptions.BalancedCrossImageTaskNeighborQuota}")}.");
         }
         else
         {
@@ -134,11 +136,12 @@ public static class Hce600GlobalGraphPreflight
                 validFrames.Select(frame => new Hce600GlobalVisualRetrieval.ImageInput(
                     Hce600GlobalGraphStore.CreateStableFrameId(frame.TaskName, frame.RelativePath),
                     frame.FullPath, frame.H)), neighborsPerImage: 8);
-            candidates = Hce600GlobalGraphCandidateBuilder.Build(graphFrames, visualCandidates, turningEvents);
+            candidates = Hce600GlobalGraphCandidateBuilder.Build(graphFrames, visualCandidates, turningEvents, candidateOptions);
         }
+        candidates = CanonicalizeCandidateRecords(candidates);
         int insertedCandidates = store.InsertCandidateEdges(candidates);
         if (insertedCandidates != candidates.Count)
-            throw new InvalidDataException($"Global graph candidate persistence mismatch: {insertedCandidates}/{candidates.Count}.");
+            throw new InvalidDataException($"Global graph candidate persistence mismatch: persisted={insertedCandidates}; canonical_unique={candidates.Count}.");
 
         var frameById = validFrames.ToDictionary(
             x => Hce600GlobalGraphStore.CreateStableFrameId(x.TaskName, x.RelativePath),
@@ -1353,16 +1356,30 @@ public static class Hce600GlobalGraphPreflight
 
     private static IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> MergeCandidateRecords(
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> existing,
-        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> additions)
+        IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> additions) =>
+        CanonicalizeCandidateRecords(existing.Concat(additions));
+
+    public static IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> CanonicalizeCandidateRecords(
+        IEnumerable<Hce600GlobalGraphStore.CandidateEdgeRecord> source)
     {
-        var seen = new HashSet<(string FrameIdA, string FrameIdB, string Channel, string AlgorithmVersion)>();
-        var merged = new List<Hce600GlobalGraphStore.CandidateEdgeRecord>(existing.Count + additions.Count);
-        foreach (var edge in existing.Concat(additions))
+        ArgumentNullException.ThrowIfNull(source);
+        var unique = new Dictionary<
+            (string FrameIdA, string FrameIdB, string Channel, string AlgorithmVersion),
+            Hce600GlobalGraphStore.CandidateEdgeRecord>();
+        foreach (var edge in source)
         {
             var key = CandidateLookupKey(edge.FrameIdA, edge.FrameIdB, edge.Channel, edge.AlgorithmVersion);
-            if (seen.Add(key)) merged.Add(edge);
+            var normalized = edge with { FrameIdA = key.FrameIdA, FrameIdB = key.FrameIdB };
+            if (!unique.TryGetValue(key, out var existing) ||
+                (normalized.IsProtected && !existing.IsProtected) ||
+                (!string.IsNullOrWhiteSpace(normalized.ProtectionGroupId) &&
+                 string.IsNullOrWhiteSpace(existing.ProtectionGroupId)))
+                unique[key] = normalized;
         }
-        return merged;
+        return unique.Values.OrderBy(x => x.Channel, StringComparer.Ordinal)
+            .ThenBy(x => x.FrameIdA, StringComparer.Ordinal)
+            .ThenBy(x => x.FrameIdB, StringComparer.Ordinal)
+            .ThenBy(x => x.AlgorithmVersion, StringComparer.Ordinal).ToArray();
     }
 
     private sealed record ColmapPairState(bool HasMatches, bool HasGeometry);

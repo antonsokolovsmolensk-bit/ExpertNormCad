@@ -29,7 +29,10 @@ public static class Hce600GlobalGraphCandidateBuilder
         double PriorityHeightDifferenceMeters = 2.5,
         double MaxVisualHeightDifferenceMeters = 5.0,
         int MaxSpatialNeighborsPerFrame = 18,
-        double CrossImageTaskSpatialExhaustiveRadiusMeters = 55.0);
+        double CrossImageTaskSpatialExhaustiveRadiusMeters = 55.0,
+        bool MaximumCrossImageTaskGraph = false,
+        double BalancedCrossImageTaskSpatialRadiusMeters = 48.0,
+        int BalancedCrossImageTaskNeighborQuota = 32);
 
     private sealed record SpatialPair(Frame A, Frame B, double Distance,
         double HeightDifference, double YawDifference);
@@ -52,7 +55,12 @@ public static class Hce600GlobalGraphCandidateBuilder
             o.MaxSpatialNeighborsPerFrame < 1 ||
             !double.IsFinite(o.CrossImageTaskSpatialExhaustiveRadiusMeters) ||
             o.CrossImageTaskSpatialExhaustiveRadiusMeters < 45.0 ||
-            o.CrossImageTaskSpatialExhaustiveRadiusMeters > 60.0)
+            o.CrossImageTaskSpatialExhaustiveRadiusMeters > 60.0 ||
+            !double.IsFinite(o.BalancedCrossImageTaskSpatialRadiusMeters) ||
+            o.BalancedCrossImageTaskSpatialRadiusMeters < 45.0 ||
+            o.BalancedCrossImageTaskSpatialRadiusMeters > 50.0 ||
+            o.BalancedCrossImageTaskNeighborQuota < 24 ||
+            o.BalancedCrossImageTaskNeighborQuota > 32)
             throw new ArgumentOutOfRangeException(nameof(options));
 
         Frame[] frames = sourceFrames.ToArray();
@@ -102,35 +110,108 @@ public static class Hce600GlobalGraphCandidateBuilder
                     PositionDistance(ordered[i], ordered[j]), HeightDifference(ordered[i], ordered[j]));
         }
 
-        // Exhaustive cross-ImageTask spatial coverage is a separate candidate channel.
-        // It uses plan-view E/N only: elevation, yaw, visual score and degree caps must
-        // never veto a nearby cross-pass pair (bridges/portals may be vertically offset).
-        // A spatial proposal is still only a candidate; COLMAP must verify its geometry.
-        double exhaustiveCellSize = o.CrossImageTaskSpatialExhaustiveRadiusMeters;
-        var exhaustiveGrid = new Dictionary<(long E, long N), List<Frame>>();
-        foreach (Frame current in frames.OrderBy(x => x.FrameId, StringComparer.Ordinal))
+        // Cross-ImageTask bridges use plan-view E/N only; elevation, yaw and
+        // visual retrieval never veto a nearby pair. Default mode selects a deterministic
+        // quota across ImageTasks and eight bearing sectors. Maximum mode keeps every pair.
+        if (o.MaximumCrossImageTaskGraph)
         {
-            if (!ValidPosition(current)) continue;
-            long ce = checked((long)Math.Floor(current.Easting!.Value / exhaustiveCellSize));
-            long cn = checked((long)Math.Floor(current.Northing!.Value / exhaustiveCellSize));
-            for (long de = -1; de <= 1; de++)
-            for (long dn = -1; dn <= 1; dn++)
+            double radius = o.CrossImageTaskSpatialExhaustiveRadiusMeters;
+            var exhaustiveGrid = new Dictionary<(long E, long N), List<Frame>>();
+            foreach (Frame current in frames.OrderBy(x => x.FrameId, StringComparer.Ordinal))
             {
-                if (!exhaustiveGrid.TryGetValue((ce + de, cn + dn), out List<Frame>? bucket)) continue;
-                foreach (Frame prior in bucket)
+                if (!ValidPosition(current)) continue;
+                long ce = checked((long)Math.Floor(current.Easting!.Value / radius));
+                long cn = checked((long)Math.Floor(current.Northing!.Value / radius));
+                for (long de = -1; de <= 1; de++)
+                for (long dn = -1; dn <= 1; dn++)
                 {
-                    if (string.Equals(prior.ImageTaskId, current.ImageTaskId,
-                        StringComparison.OrdinalIgnoreCase)) continue;
-                    double planDistance = PositionDistance(prior, current);
-                    if (planDistance > exhaustiveCellSize) continue;
-                    Add(prior, current, "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE",
-                        planDistance, HeightDifference(prior, current));
+                    if (!exhaustiveGrid.TryGetValue((ce + de, cn + dn), out List<Frame>? bucket)) continue;
+                    foreach (Frame prior in bucket)
+                    {
+                        if (string.Equals(prior.ImageTaskId, current.ImageTaskId,
+                            StringComparison.OrdinalIgnoreCase)) continue;
+                        double planDistance = PositionDistance(prior, current);
+                        if (planDistance > radius) continue;
+                        Add(prior, current, "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE",
+                            planDistance, HeightDifference(prior, current));
+                    }
+                }
+                var cell = (ce, cn);
+                if (!exhaustiveGrid.TryGetValue(cell, out List<Frame>? currentBucket))
+                    exhaustiveGrid[cell] = currentBucket = new List<Frame>();
+                currentBucket.Add(current);
+            }
+        }
+        else
+        {
+            double radius = o.BalancedCrossImageTaskSpatialRadiusMeters;
+            var balancedGrid = new Dictionary<(long E, long N), List<Frame>>();
+            foreach (Frame frame in frames)
+            {
+                if (!ValidPosition(frame)) continue;
+                long e = checked((long)Math.Floor(frame.Easting!.Value / radius));
+                long n = checked((long)Math.Floor(frame.Northing!.Value / radius));
+                var cell = (e, n);
+                if (!balancedGrid.TryGetValue(cell, out List<Frame>? bucket))
+                    balancedGrid[cell] = bucket = new List<Frame>();
+                bucket.Add(frame);
+            }
+
+            foreach (Frame current in frames.OrderBy(x => x.FrameId, StringComparer.Ordinal))
+            {
+                if (!ValidPosition(current)) continue;
+                long ce = checked((long)Math.Floor(current.Easting!.Value / radius));
+                long cn = checked((long)Math.Floor(current.Northing!.Value / radius));
+                var groups = new Dictionary<(string Task, int Sector),
+                    List<(Frame Frame, double Distance, double Height)>>();
+                for (long de = -1; de <= 1; de++)
+                for (long dn = -1; dn <= 1; dn++)
+                {
+                    if (!balancedGrid.TryGetValue((ce + de, cn + dn), out List<Frame>? bucket)) continue;
+                    foreach (Frame neighbor in bucket)
+                    {
+                        if (neighbor.FrameId == current.FrameId ||
+                            string.Equals(neighbor.ImageTaskId, current.ImageTaskId,
+                                StringComparison.OrdinalIgnoreCase)) continue;
+                        double distance = PositionDistance(current, neighbor);
+                        if (distance > radius) continue;
+                        double bearing = Math.Atan2(
+                            neighbor.Northing!.Value - current.Northing!.Value,
+                            neighbor.Easting!.Value - current.Easting!.Value) * 180.0 / Math.PI;
+                        if (bearing < 0) bearing += 360.0;
+                        int sector = (int)Math.Floor(((bearing + 22.5) % 360.0) / 45.0);
+                        var key = (neighbor.ImageTaskId, sector);
+                        if (!groups.TryGetValue(key, out var group))
+                            groups[key] = group = new List<(Frame, double, double)>();
+                        group.Add((neighbor, distance, HeightDifference(current, neighbor)));
+                    }
+                }
+
+                var orderedGroups = groups.OrderBy(x => x.Key.Task, StringComparer.Ordinal)
+                    .ThenBy(x => x.Key.Sector)
+                    .Select(x => x.Value.OrderBy(y => y.Distance)
+                        .ThenBy(y => y.Frame.FrameId, StringComparer.Ordinal).ToArray())
+                    .ToArray();
+                var offsets = new int[orderedGroups.Length];
+                int selected = 0;
+                while (selected < o.BalancedCrossImageTaskNeighborQuota)
+                {
+                    bool advanced = false;
+                    for (int groupIndex = 0; groupIndex < orderedGroups.Length &&
+                         selected < o.BalancedCrossImageTaskNeighborQuota; groupIndex++)
+                    {
+                        int offset = offsets[groupIndex];
+                        if (offset >= orderedGroups[groupIndex].Length) continue;
+                        var candidate = orderedGroups[groupIndex][offset];
+                        offsets[groupIndex]++;
+                        Add(current, candidate.Frame, "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE",
+                            candidate.Distance, candidate.Height);
+                        selected++;
+                        advanced = true;
+                    }
+                    if (!advanced) break;
                 }
             }
-            var cell = (ce, cn);
-            if (!exhaustiveGrid.TryGetValue(cell, out List<Frame>? currentBucket))
-                exhaustiveGrid[cell] = currentBucket = new List<Frame>();
-            currentBucket.Add(current);
         }
 
         // Spatial candidates are built through a grid and a symmetric degree cap.
