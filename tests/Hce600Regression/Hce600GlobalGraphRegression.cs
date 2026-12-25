@@ -230,8 +230,8 @@ public static class Hce600GlobalGraphRegression
             x.FrameIdA == "task-a-anchor").ToArray();
         Require(exhaustiveAnchorPairs.Length == 24,
             "Cross-ImageTask exhaustive spatial channel must retain every in-radius pair beyond the legacy 18-neighbor cap.");
-        Require(exhaustiveAnchorPairs.All(x => x.SpatialDistanceMeters <= 55.0 &&
-            x.HeightDifferenceMeters.HasValue && x.HeightDifferenceMeters.Value >= 7.5),
+        Require(exhaustiveAnchorPairs.All(x => x.SpatialDistanceM <= 55.0 &&
+            x.HeightDifferenceM.HasValue && x.HeightDifferenceM.Value >= 90.0),
             "Cross-ImageTask exhaustive spatial channel must use E/N radius only and must not veto large elevation differences.");
         Require(!exhaustive.Any(x => x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE" &&
             (x.FrameIdA == "task-a-anchor" && x.FrameIdB == "task-c-outside")),
