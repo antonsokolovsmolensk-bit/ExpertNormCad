@@ -2052,4 +2052,16 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - Per-block QA now reports registration ratio, mean reprojection error from `points3D.bin`, matcher/mapper durations and target flags (≥98%, <1 px).
 - Added `⚡ Сбалансированный режим`: OFF by default; Safe 6 threads / BelowNormal-Idle / Job Object 55%; Balanced up to 8 threads / Normal / Job Object 60%, fail-closed if Job Object cannot cover the full process tree. OpenMVS stays at two threads. Pooled default and UI propagation use Level 1.
 - Windows CI run `51699755326` passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf`: build, COLMAP/OpenMVS CPU-only smoke tests, raster regression, HCE600 regression, and traffic identity/SQLite regression.
-- No field Top-Up/Gate PASS/Mapper/OpenMVS or prerelease ZIP is claimed. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+- No field Top-Up/Gate PASS/Mapper/OpenMVS result is claimed. Control prerelease `control-feature-367` was published after green Windows CI; see release record below. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+
+
+## 2026-12-25 — Control prerelease published
+
+- Full Windows CI run: `51700695237` — success on package commit `0a585840b524f38777d76b0d3c66f8c16a1e0e77`. Restore/build, COLMAP 4.1.1 CPU-only smoke test, OpenMVS CPU-only smoke test, raster guide preservation regression, HCE600 filter/georeference regression, and traffic identity/SQLite regression all passed.
+- Feature prerelease workflow run: `51700695241` — success. It waited for the exact-commit Windows CI success before publishing.
+- Published release: `control-feature-367`, **ExpertNormCAD feature control build 367**. `prerelease=true`, `draft=false`, `make_latest=false`.
+- Artifact: `ExpertNormCAD-Standard-win-x64.zip`, 140,267,099 bytes.
+- ZIP SHA-256: `4191a99dcf598ed48bb7e5e4f42dbb317559ae8cef400d43d30ce896d8eb0c61`.
+- SHA sidecar: `ExpertNormCAD-Standard-win-x64.zip.sha256`.
+- Packaging verified the full ExpertNormCAD package only; COLMAP/OpenMVS remain external and were not bundled/repackaged.
+- This is a control prerelease, not a field validation result. The 6,229-frame Bagration Top-Up, revised Gate PASS and Mapper/OpenMVS field run are still pending. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.

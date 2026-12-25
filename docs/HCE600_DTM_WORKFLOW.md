@@ -1081,4 +1081,16 @@ Top-Up safety contract: source database.db is immutable; make a consistent worki
 - The Balanced toggle is persisted and opt-in. Safe default: 6 threads, adaptive 6/3 affinity, BelowNormal/Idle priority, 55% Job Object cap. Balanced: up to 8 threads/CPUs, Normal priority, 60% Job Object cap; the process is stopped if the complete Job Object cannot be assigned. OpenMVS remains max 2 threads. No RAM cap or temperature guarantee is claimed.
 - Pooled defaults and UI selection forward OpenMVS Level 1 (half resolution); Level 0 remains an explicit UI selection.
 - Windows CI run `51699755326` passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf`, including HCE600 regressions for exhaustive cross-task coverage, COLMAP 4.1.1 block rig/frame pruning, verified geometry reuse, missing-pair enumeration, and reprojection QA.
-- Field validation remains pending: no 6,229-frame Bagration Top-Up, revised Gate PASS, or Mapper/OpenMVS result. No prerelease ZIP has been published yet. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+- Field validation remains pending: no 6,229-frame Bagration Top-Up, revised Gate PASS, or Mapper/OpenMVS result. Control prerelease `control-feature-367` has been published after exact-commit green Windows CI. No Bagration field Top-Up/Gate PASS/Mapper/OpenMVS result is claimed. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+
+
+## 2026-12-25 — Control prerelease published
+
+- Full Windows CI run: `51700695237` — success on package commit `0a585840b524f38777d76b0d3c66f8c16a1e0e77`. Restore/build, COLMAP 4.1.1 CPU-only smoke test, OpenMVS CPU-only smoke test, raster guide preservation regression, HCE600 filter/georeference regression, and traffic identity/SQLite regression all passed.
+- Feature prerelease workflow run: `51700695241` — success. It waited for the exact-commit Windows CI success before publishing.
+- Published release: `control-feature-367`, **ExpertNormCAD feature control build 367**. `prerelease=true`, `draft=false`, `make_latest=false`.
+- Artifact: `ExpertNormCAD-Standard-win-x64.zip`, 140,267,099 bytes.
+- ZIP SHA-256: `4191a99dcf598ed48bb7e5e4f42dbb317559ae8cef400d43d30ce896d8eb0c61`.
+- SHA sidecar: `ExpertNormCAD-Standard-win-x64.zip.sha256`.
+- Packaging verified the full ExpertNormCAD package only; COLMAP/OpenMVS remain external and were not bundled/repackaged.
+- This is a control prerelease, not a field validation result. The 6,229-frame Bagration Top-Up, revised Gate PASS and Mapper/OpenMVS field run are still pending. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.

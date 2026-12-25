@@ -9885,7 +9885,7 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 
 ### Validation status
 - Regression fixtures are committed for the exhaustive cross-task generator, block DB snapshot/pruning/name remap, existing-geometry reuse, missing-pair enumeration, matched-without-geometry detection, Safe/Balanced CPU profiles, and Level 1 argument propagation.
-- Windows CI passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf` (run `51699755326`); the current docs-only HEAD is undergoing its own exact-HEAD CI. No real Bagration 6,229-frame Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. Release packaging remains blocked until docs-head CI also passes.
+- Windows CI passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf` (run `51699755326`); the current docs-only HEAD is undergoing its own exact-HEAD CI. No real Bagration 6,229-frame Top-Up, revised Gate PASS, or Mapper/OpenMVS field run is claimed. Control prerelease `control-feature-367` was published after full Windows CI passed; see release record below.
 - OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
 
 
@@ -9914,3 +9914,15 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Windows CI run `51699755326` passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf`: restore/build, COLMAP 4.1.1 CPU-only smoke test, OpenMVS CPU-only smoke test, raster guide preservation regression, HCE600 filter/georeference regression (including new exhaustive, block DB/rig-frame and reprojection tests), and traffic identity/SQLite regression.
 - This is build/regression success, not a real Bagration photogrammetry result. No 6,229-frame Top-Up, revised Gate PASS, Mapper/OpenMVS field run or prerelease ZIP has yet been produced.
 - OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
+
+
+## 2026-12-25 — Control prerelease published
+
+- Full Windows CI run: `51700695237` — success on package commit `0a585840b524f38777d76b0d3c66f8c16a1e0e77`. Restore/build, COLMAP 4.1.1 CPU-only smoke test, OpenMVS CPU-only smoke test, raster guide preservation regression, HCE600 filter/georeference regression, and traffic identity/SQLite regression all passed.
+- Feature prerelease workflow run: `51700695241` — success. It waited for the exact-commit Windows CI success before publishing.
+- Published release: `control-feature-367`, **ExpertNormCAD feature control build 367**. `prerelease=true`, `draft=false`, `make_latest=false`.
+- Artifact: `ExpertNormCAD-Standard-win-x64.zip`, 140,267,099 bytes.
+- ZIP SHA-256: `4191a99dcf598ed48bb7e5e4f42dbb317559ae8cef400d43d30ce896d8eb0c61`.
+- SHA sidecar: `ExpertNormCAD-Standard-win-x64.zip.sha256`.
+- Packaging verified the full ExpertNormCAD package only; COLMAP/OpenMVS remain external and were not bundled/repackaged.
+- This is a control prerelease, not a field validation result. The 6,229-frame Bagration Top-Up, revised Gate PASS and Mapper/OpenMVS field run are still pending. OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
