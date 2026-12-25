@@ -2323,3 +2323,7 @@ The prior unified Windows run for the package candidate was cancelled before pro
 - Test assertion: `207148767b54356e663ab8dbd555619595af3463`.
 - Следующий commit с обновлением всех трёх документов и `[package]` должен запустить Windows CI и control prerelease workflow.
 - До завершения exact-SHA Windows CI и публикации ZIP код не считать проверенным/пакетированным; до успешного живого Top-Up не считать Error 14 устранённым в поле.
+
+## Final package trigger — non-cancelling exact-SHA Windows CI
+
+The Windows control workflow now retains in-flight validation runs rather than cancelling them on the next push. This commit requests the definitive exact-HEAD CI and gated control prerelease for the simplified SQLite pair-state reader.
