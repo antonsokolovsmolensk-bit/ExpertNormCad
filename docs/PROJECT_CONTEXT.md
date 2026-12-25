@@ -9752,6 +9752,38 @@ Owner-provided run data was cross-checked against the private diagnostics reposi
 This entry records the diagnostic evidence and implementation contract only. It does not claim that top-up, the revised independence metric, a new Gate result, or a new prerelease has been implemented or tested.
 
 
+## 2026-12-25 — Planar baseline diversity and OpenMVS density audit
+
+### Frame-coordinate provenance and task connectivity
+
+- The exact-run edge export for 20261224_183619_795_9080b5b5 contains all 6,229 FrameIds. The available frame-coordinate CSV in diagnostics upload 20261225_030746_f4e9fc0b is accompanied by a Gate report naming the earlier run 20261224_161119_253_5e08bef9, not 183619. Its 6,229 FrameIds nevertheless match the 183619 edge export exactly (zero missing/extra IDs), so it can be joined by FrameId for exploratory geometry analysis. Do not mislabel that CSV as a same-run export; exact same-run frame metadata remains preferable if source coordinates/sidecars changed between runs.
+- Recomputed task-level graph from unique unordered config=2 edges of run 183619:
+  1. {7..15, 26..28} (12 ImageTasks)
+  2. {16..25} (10 ImageTasks)
+  3. {30..32} (3 ImageTasks)
+  4. {29} (isolated)
+- Restricting the task graph to config=2 edges with triangulation angle >=3 degrees gives eight groups: {7,8,9,10}, {11,12,13,14,15,28}, {16}, {17,18,19}, {20,21,22,23,24,25}, {26,27}, {29}, {30,31,32}. This is the stricter strong-geometry view; it is not the same as the config=2 topology used by Gate.
+- Current strong inter-task links are concentrated in adjacent/return task pairs; no strong bridge currently joins the four config=2 task components. Top-Up must measure new links that join these disconnected components, not merely increase candidate count.
+
+### Calibration of plan-view baseline directions
+
+- For each frame, strong support edges were filtered to config=2, inliers>0 and triangulation angle >=3 degrees. The existing provenance rule was reproduced: cross-ImageTask OR same-ImageTask CaptureIndex gap >20. Bearings were calculated from the frame's E/N position to the linked camera's E/N position; opposite directions on the same line are treated as collinear (bearing modulo 180 degrees).
+- The old metric reports 119 frames with >=2 independent links. The coordinate join yields 117 frames with at least two eligible links before applying a positive angular separation; the two-frame difference is associated with degenerate/near-zero horizontal baselines excluded from bearing calculation.
+- Frames with at least two eligible links remaining after direction-separation tests: 3°: 67; 5°: 52; 10°: 34; 15°: 28; 20°: 23; 25°: 18; 30°: 16.
+- Conclusion: the previously floated 25° threshold is too strict for this observed graph and must not be hard-coded as the production default. A 5° threshold is only a conservative experiment candidate for regression and post-Top-Up comparison, not an accepted Gate threshold. Keep the angular threshold configurable; re-evaluate after fresh candidate Top-Up, and report per-task/per-frame support distribution. Same-line and opposite-direction-on-the-same-line links must count once; genuinely crossing branches may count separately.
+
+### OpenMVS / georeferencing / orthophoto source audit
+
+- Pooled Stage 5 calls GroundOpenMvsCpuDenseEngine with DenseAlgorithm.CpuPatchMatch. The engine imports the COLMAP scene and runs DensifyPointCloud.exe; this feature branch does not invoke ReconstructMesh.exe or TextureMesh.exe in the HCE600 pooled path. Therefore there is no integrated Densify → ReconstructMesh → TextureMesh chain whose striping fix can be claimed.
+- BuildCpuDensifyArguments currently passes only --max-threads and --resolution-level for CPU PatchMatch. OpenMVS density/fusion quality parameters are otherwise left at runtime defaults. CPU thread count is max(1, min(2, Environment.ProcessorCount / 4)); on a 12-logical-processor Ryzen 5 5000U this resolves to 2 threads.
+- RunPooledAsync and the higher-level RunAsync API default denseResolutionLevel to 0. Level 1 is supported by the dense engine and is passed through when explicitly selected; do not assume the pooled caller uses Level 1 unless its call site supplies 1. The preceding COLMAP image_undistorter currently caps image size at 2400 px.
+- Pooled Stage 6 georeferences the dense PLY into local E/N/H and then applies camera-residual WORKING/OVERVIEW zoning. It does not create an orthophoto TIFF/TFW in that stage.
+- Hce600OrthophotoEngine is a separate rasterizer. BuildFromTexturedMeshPly defaults to 0.5 coordinate units/pixel and 4,000 maximum dimension; it rasterizes visible mesh triangles and inherits mesh gaps. BuildFromColoredPointCloudPly defaults to 0.02 coordinate units/pixel and 12,000 maximum dimension, has a 16-million-pixel cap, and fills only isolated one-pixel holes with at least five covered neighbours. Neither method fills broad multi-pixel gaps such as ~25 cm strips. Both write a TFW using the effective pixel size; the effective size can be increased by dimension/pixel-count caps.
+- No integrated pooled call from the HCE600 DTM workflow to this orthophoto engine was found in the audited path. The current source therefore does not demonstrate that a georeferenced PLY automatically produces a dense, gap-filled TIFF/TFW.
+- The branch has no explicit OpenMVS RAM ceiling in the Densify argument builder. Existing CPU/thread supervision is not a proof of a 16 GB memory cap. Do not add mesh reconstruction/texture atlas stages to the 16 GB laptop path until memory-bounded settings and a representative block test exist.
+- The ~25 cm striping is not confirmed fixed. Likely failure modes to investigate separately are sparse dense-cloud sampling, weak/one-sided image overlap, mesh holes, or raster cell size finer than actual sample spacing. Do not hide broad gaps by indiscriminate interpolation; retain a coverage/NoData QA report and keep synthetic fill distinct from measured surface.
+
+
 ### Correction — explicit Level 1 call sites and orthophoto UI defaults
 
 A follow-up call-site audit refines the resolution-level note above:
