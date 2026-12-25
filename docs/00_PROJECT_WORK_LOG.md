@@ -2255,3 +2255,36 @@ Field evidence from prerelease 435: snapshot copy completed with `WAL_Copied=Tru
 - ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-442/ExpertNormCAD-Standard-win-x64.zip
 - SHA-256 asset: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-442/ExpertNormCAD-Standard-win-x64.zip.sha256
 - CI/regression and package publication are confirmed. Field Top-Up on the Bagration workspace is still pending; do not claim the SQLite Error 14 is field-resolved until a successful live run. Original source DB/WAL/SHM and result folders were not touched.
+
+
+## 25.12.2026 — Сводная хронология контрольных сборок HCE600 Top-Up (372–442)
+
+Ниже сведены не только опубликованные ZIP, но и полевые прогоны, CI и пропущенные публикации. Номер control build не путать с внутренним номером Windows CI.
+
+| Сборка / запуск | Фактический результат | Неудача / что не подтверждено |
+|---|---|---|
+| **372 — поле, Багратиона_2412** | 310 396 новых кандидатов; union 353 972; все записи CandidateEdges сохранены. Плотность 48 м / quota 32 отработала. | SQLite Backup API snapshot завершился Error 14. Top-Up не завершён. |
+| **377 — CI 3314 / run 51720569533** | Windows build и регрессии успешны; prerelease 377 опубликован. | Полевые диагностические пакеты не содержали blackbox аварийного Top-Up/SQLite Backup. Установленная 377 не позволила локализовать причину. |
+| **379 — control-feature-379** | Prerelease опубликован. | Диагностика, приписанная 379, фактически была от 377. В 379 ещё не было упрощённого сценария отправки диагностики (321d855...). |
+| **380 — run 51727033087 / prerelease 51727033108** | — | Windows CI отменён на COLMAP smoke-test; prerelease guard остановил публикацию из-за отсутствия зелёного exact-SHA CI. Release 380 отсутствует. |
+| **392 — CI 3329 / run 51742237801** | Полный Windows CI успешен: build, COLMAP/OpenMVS CPU smoke, регрессии. | Run prerelease 51742237802 пропущен из-за отсутствия [package]; ZIP 392 не опубликован. |
+| **393 — поле** | Все 353 972 пары снова сохранены; Balanced подтверждён (8 CPU, Normal, Job Object 60%). | SQLite Error 14 повторился на snapshot. Это не CPU-профиль и не ошибка сохранения графа. |
+| **435 — поле** | DB+WAL destination snapshot скопирован (WAL_Copied=True, SHM отсутствует намеренно). | ReadColmapPairStates открыл WAL-копию ReadOnly и завершился Error 14. File-sharing этап пройден; проблема осталась в режиме чтения копии без SHM. |
+| **442 — CI #3379 / prerelease #442** | На exact commit da7fcacb82c07599bdfd7c53853ad4c71a960100 CI успешен. Регрессия: непустой WAL без SHM → checkpoint destination → вызов production ReadColmapPairStates. Release control-feature-442 опубликован, ZIP 140 286 375 bytes + SHA-256 sidecar. | Полевая повторная попытка ещё не получена. Error 14 считается не полевым образом подтверждённым до успешного Top-Up. |
+
+### Отдельные CI-номера, чтобы не путать с control build
+- **3314** — Windows CI для control 377: success.
+- **3317** — Windows CI попытки control 380: cancelled на COLMAP runtime smoke-test; не считать успешной сборкой.
+- **3329** — Windows CI для source SHA 1afb6ee...: success; prerelease 392 skipped только из-за package marker.
+- **3342** — CI выявил ошибку времени жизни SQLite writer в самом regression fixture; исправлен тест, а не production-код. Не является полевой ошибкой COLMAP.
+- **3353** — Windows CI success: application build, preservation/HCE600/Traffic regressions, CPU-only COLMAP/OpenMVS smoke tests. Prerelease run #416 был skipped из-за отсутствия [package].
+- **3378** — Windows CI success для WAL checkpoint regression; публикация пропущена из-за отсутствия [package].
+- **3379** — exact-SHA Windows CI success для package-trigger commit; вслед за ним prerelease #442 опубликован.
+
+### Что сейчас считать доказанным
+- **Доказано в поле:** граф 48 м / quota 32 и запись 353 972 CandidateEdges; DB+WAL копирование на build 435.
+- **Доказано автоматическими тестами/CI:** закрытие pooled handles, WAL copy fixture, checkpoint только destination-копии без SHM и вызов production pair-state reader; точный пакет 442 собран и опубликован.
+- **Не доказано в поле:** что build 442 завершает Top-Up на исходном объекте без SQLite Error 14; что Gate PASS/Mapper/OpenMVS после Top-Up достигаются.
+- **Не делать:** повторный SIFT, запись в исходную COLMAP DB/WAL/SHM, изменение старых очередей или архивов результатов.
+
+Следующий контрольный шаг — установить control-feature-442, повторить только Top-Up на защищённом рабочем наборе и сохранить свежий blackbox. При успехе отдельно зафиксировать завершение Top-Up; Gate PASS, Mapper и OpenMVS отмечать только по фактическим результатам соответствующих стадий.
