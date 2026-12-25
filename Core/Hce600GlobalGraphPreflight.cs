@@ -28,7 +28,7 @@ public static class Hce600GlobalGraphPreflight
         string BaseId, string CoordinateShiftId);
 
     public sealed record Result(
-        string RunId, string Workspace, string DatabasePath, string ReportPath,
+        string RunId, string Workspace, string DatabasePath, string ColmapDatabasePath, string ReportPath,
         string FramesCsv, string EdgesCsv, string IsolatedCsv,
         int SourceFrameCount, int ValidFrameCount, int ExcludedFrameCount,
         int CandidatePairCount, int CandidateRecordCount, int VerifiedPairCount,
@@ -53,9 +53,9 @@ public static class Hce600GlobalGraphPreflight
     {
         ArgumentNullException.ThrowIfNull(allFrameRecords);
         ArgumentNullException.ThrowIfNull(validFrames);
-        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads, AppSettingsManager.Current.Hce600BalancedModeEnabled);
         // pHash/edge retrieval runs in-process, so constrain OpenCV's own worker pool too.
-        Cv2.SetNumThreads(Hce600LaptopComputePolicy.MaxColmapWorkerThreads);
+        Cv2.SetNumThreads(threads);
         ArgumentNullException.ThrowIfNull(taskInputs);
         ArgumentNullException.ThrowIfNull(frameSourceMap);
         if (allFrameRecords.Count == 0 || validFrames.Count == 0)
@@ -322,7 +322,7 @@ public static class Hce600GlobalGraphPreflight
             $"config2={gate.Config2PairCount:N0}; interpass={gate.InterpassConfig2Pairs:N0}; " +
             $"main component={gate.LargestComponentShare:P1}; report={reportPath}");
 
-        return new Result(runId, runRoot, databasePath, reportPath, framesCsv, edgesCsv,
+        return new Result(runId, runRoot, databasePath, commonDatabasePath, reportPath, framesCsv, edgesCsv,
             isolatedCsv, allFrameRecords.Count, gate.FrameCount,
             allFrameRecords.Count - gate.FrameCount, candidateGroups.Length, candidates.Count,
             gate.VerifiedPairCount, gate, plan);
