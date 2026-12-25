@@ -10156,3 +10156,15 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 - Кодовая гипотеза теперь адресно проверяется упрощённой строкой подключения и точным blackbox-логом. Причину считать окончательно установленной можно только после зелёной регрессии и, особенно, нового полевого Top-Up.
 - Требуется зелёный Windows CI на точном package commit и затем отдельный control prerelease ZIP. Не объявлять новый пакет опубликованным до проверки статуса workflow и наличия release assets.
 - Исходную COLMAP DB, WAL/SHM, очереди и архивы результатов не изменять; повторный SIFT не запускать.
+
+## Уточнение по SQLite reader после полевого запуска 25.12.2026 20:22
+
+Чёрный ящик показал: `CreateConsistentColmapSnapshot` успешно открыл destination-копию, выполнил `wal_checkpoint(TRUNCATE)` и закрыл её (`Destination_WAL_Remains=False`), но через 3 секунды `ReadColmapPairStates` получил SQLite Error 14 на `SqliteConnection.Open()` для того же `Destination_DB`.
+
+Повторная проверка исходника выявила расхождение, которое предыдущая сводка build 442 описывала неверно: checkpoint использовал `DataSource=destination; Mode=ReadWrite; Pooling=false` (плюс `Cache=Private`), тогда как `ReadColmapPairStates` фактически оставался `Mode=ReadOnly` и также задавал `Cache=Private`. Следовательно, утверждение в предыдущей записи, что production reader уже был переведён в ReadWrite в build 442, было преждевременным/ошибочным. Исправление reader теперь приводит его builder к минимальному набору checkpoint: `DataSource=databasePath; Mode=ReadWrite; Pooling=false`, без URI-переписывания и дополнительных Cache flags.
+
+Перед `Open()` reader теперь пишет в blackbox точную сформированную `ConnectionString`, исходный `DatabasePath`, длину пути, Mode и Pooling. Путь может содержать локальный путь пользователя; это диагностическая запись для данного локального blackbox.
+
+Регрессия уже строит destination-путь длиной ровно 205 символов с кириллицей и пробелами и вызывает production `ReadColmapPairStates` после копирования DB+WAL и checkpoint без SHM. Тест дополнительно фиксирует требование exact length 205 непосредственно перед reflection-вызовом. Это будет выполнено в Windows CI после package-trigger commit.
+
+**Статус:** код reader исправлен в commit `72e803290ba07e997e833cbf2b56bb2af31d3bec`; усиление точного 205-символьного теста — `207148767b54356e663ab8dbd555619595af3463`. Полевой запуск, давший Error 14, остаётся неуспешным. Новый код ещё не прошёл CI и не упакован; не считать проблему закрытой до зелёного exact-SHA Windows CI, prerelease ZIP и повторного полевого Top-Up.
