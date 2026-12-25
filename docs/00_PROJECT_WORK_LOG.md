@@ -2140,3 +2140,25 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 
 - First workflow attempt for UI commit `321d8555306a68479639096bac8f2d41145876cc`: Windows control run `51727033087` / build 3317 was cancelled during COLMAP runtime smoke-test; feature prerelease run `51727033108` / control 380 correctly failed its guard because the exact-SHA Windows CI was not green. No release 380 was published.
 - The cancellation is not a code/test failure and does not establish a successful build. Re-trigger a fresh package commit only after documentation updates are complete; publish no prerelease until the full Windows CI succeeds for that exact SHA.
+
+
+## 2026-12-25 — Диагностика 14:38/14:45: SQLite Backup и профиль CPU
+
+### Разбор диагностических выгрузок
+- В `ExpertNormCAD-Diagnostics/reports/latest-diagnostics.md` последняя извлечённая выгрузка — `ExpertNormCAD_Diagnostics_20261225_144446_395da867.zip` (архив создан 2026-12-25 04:44:52 UTC; media manifest подтверждает одну дополнительную CSV). Более ранняя выгрузка — `uploads/20261225_142809_8b3f2cd4` (04:28:19 UTC; три дополнительных отчёта).
+- В архиве 14:45 `ui-state.md` подтверждает приложение `1.10.15+feature.377.18bf2a9f4fdbc20aa9a696b9ac5015d668f9d66a`. Включённый blackbox — `SessionLogs/blackbox_20261225_141012.log`; в нём мониторинг HCE600 pooled block processing с 14:12:16 по 14:21:30, но нет `Global Graph: reuse SIFT базы`, `CandidateEdges`, `SQLite Error 14` или `HCE600 / SQLite Backup`. Следовательно, эта выгрузка не содержит сам аварийный запуск Global Graph/Top-Up и не позволяет установить, на каком SQLite этапе возник Error 14. Не приписывать отсутствие события успешному Backup.
+- Включённый blackbox зафиксировал строку `Laptop Safe: максимум 2 логических CPU` в каждом ресурсном снимке. В исходнике `Engines/ComputerPerformanceMonitor.cs` обнаружен безусловно захардкоженный текст метрики `Адаптивное_ограничение_дочерних_процессов`; это заведомо неверная диагностика профиля. При этом `ApplyChildLimits` уже читает `AppSettingsManager.Current.Hce600BalancedModeEnabled` и для Balanced применяет affinity до 8 CPU и Normal priority. Сам журнал старой сборки не записывает состояние переключателя и поэтому не доказывает, что в том прогоне настройка была включена или выключена.
+- Оба пакета содержат дополнительные ручные отчёты, но это не заменяет свежий blackbox конкретного Global Graph прогона. Последняя извлечённая диагностика не подтверждает полевой SQLite исход.
+
+### Проверка SQLite Backup кода
+- В актуальном исходнике `Core/Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot` уже выполняются `Path.GetFullPath`, `Directory.CreateDirectory(Path.GetDirectoryName(destinationFullPath))` до открытия destination и передача обычных абсолютных путей через `SqliteConnectionStringBuilder.DataSource`; `file://` URI не формируется.
+- Регрессионный тест `TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory` уже проверяет кириллические имена, пробелы, отсутствующую вложенную папку назначения, активные WAL/SHM и содержимое снимка. Не менять source DB/WAL/SHM и не запускать повторный SIFT.
+- Усилена диагностика метода: `SQLite_Backup_Stage` теперь содержит конкретный этап (`validate-input`, `normalize-paths`, `validate-source`, `validate-destination`, `create-destination-directory`, `open-source`, `open-destination`, `backup-database`, `complete`), отдельно фиксируются обычный filesystem DataSource и факт существования destination parent. Это позволит отличить ошибку открытия source от destination и собственно BackupDatabase в следующем полевом пакете.
+
+### Исправление профиля CPU и регрессии
+- `Engines/Hce600LaptopComputePolicy.cs`: добавлено единое описание активного профиля и адаптивных ограничений. Safe должен логироваться как 6 CPU штатно / 3 CPU при высокой нагрузке, BelowNormal/Idle, Job Object 55%; Balanced — до 8 CPU, Normal, Job Object 60%, без adaptive downgrade.
+- `Engines/ComputerPerformanceMonitor.cs`: вместо захардкоженного Laptop Safe теперь в событии старта и каждом сэмпле записываются активный профиль, флаг Balanced, high-load, лимит CPU affinity, affinity mask, priority, Job Object CPU cap и человекочитаемое описание фактической политики.
+- `tests/Hce600Regression/Hce600GlobalGraphRegression.cs`: добавлены проверки корректного описания Safe normal/high-load и Balanced профиля, включая отсутствие Safe wording в Balanced.
+- Контрольные commits исходников: `bd8252e2d78d521ade206bcc31d4f7072845fe37`, `1217342869c0180d56f77b17941c1581da291c04`, `bdb9f9839a64d67f1698a54cc56cf166c9a01981`, `232f109bc3c6eef59fff86568136782b218b6e27`, `27aa1a50a8b47322aa7fc1d0ea893e649d340d97`, `9b90ef44fca12fd818e4a7397fe1ed7609fec332`.
+- Следующий шаг — Windows CI на точном актуальном feature SHA; затем только control prerelease с `prerelease=true`, `draft=false`, `make_latest=false`, ZIP `ExpertNormCAD-Standard-win-x64.zip`. Не трогать `main` и stable `v1.10.56`.
+- Полевой SQLite Error 14 не считается исправленным до свежей диагностики с точным `SQLite_Backup_Stage` и успешного повторного Top-Up. При ошибке новый blackbox должен быть собран автоматически при отправке диагностики; ручной поиск логов не требуется.
