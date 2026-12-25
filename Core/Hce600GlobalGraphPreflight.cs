@@ -74,8 +74,7 @@ public static class Hce600GlobalGraphPreflight
         {
             string warning = $"HCE600: путь к рабочей БД/COLMAP для нативного процесса имеет {nativePathLength} символов (>220); возможен риск Windows MAX_PATH. Рекомендуется более короткий корневой каталог результатов.";
             progress?.Report(warning);
-            SessionBlackBoxLogger.LogError("HCE600 / Global Graph", warning, null,
-                new Dictionary<string,string> { ["COLMAP_Path_Length"] = Path.GetFullPath(colmap).Length.ToString(CultureInfo.InvariantCulture), ["Database_Path_Length"] = databasePath.Length.ToString(CultureInfo.InvariantCulture), ["Database_Path"] = databasePath, ["COLMAP_Path"] = Path.GetFullPath(colmap) });
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "Предупреждение о длине нативного пути", metrics: new Dictionary<string,string> { ["Warning"] = warning, ["COLMAP_Path_Length"] = Path.GetFullPath(colmap).Length.ToString(CultureInfo.InvariantCulture), ["Database_Path_Length"] = databasePath.Length.ToString(CultureInfo.InvariantCulture), ["Database_Path"] = databasePath, ["COLMAP_Path"] = Path.GetFullPath(colmap) });
         }
         string reportPath = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_GATE.txt");
         string framesCsv = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_FRAMES.csv");
