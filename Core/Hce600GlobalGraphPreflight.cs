@@ -24,6 +24,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600GlobalGraphPreflight
 {
+    private const int CandidateTopUpBatchSize = 4000;
     public sealed record TaskInput(string Name, string Directory, IReadOnlyList<string> Images,
         string BaseId, string CoordinateShiftId);
 
@@ -1327,33 +1328,50 @@ public static class Hce600GlobalGraphPreflight
             // without replacing them with a fresh descriptor-matching pass.
             if (rawDeltaIds.Length > 0)
             {
-                string rawMatchListPath = Path.Combine(workspace, "candidate-top-up-raw-matches.txt");
-                ExportRawMatchesForColmapVerification(destinationBuilder.ToString(), rawDeltaIds,
-                    rawNamesByPairId, rawMatchListPath, token);
-                await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
-                    rawMatchListPath, "raw", workspace,
-                    Path.Combine(logsRoot, "candidate-top-up-raw-verification.log"),
-                    threads, token).ConfigureAwait(false);
+                int batchNumber = 0;
+                foreach (long[] batch in rawDeltaIds.Chunk(CandidateTopUpBatchSize))
+                {
+                    token.ThrowIfCancellationRequested();
+                    batchNumber++;
+                    string rawMatchListPath = Path.Combine(workspace,
+                        $"candidate-top-up-raw-matches_{batchNumber:D4}.txt");
+                    ExportRawMatchesForColmapVerification(destinationBuilder.ToString(), batch,
+                        rawNamesByPairId, rawMatchListPath, token);
+                    await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
+                        rawMatchListPath, "raw", workspace,
+                        Path.Combine(logsRoot, $"candidate-top-up-raw-verification_{batchNumber:D4}.log"),
+                        threads, token).ConfigureAwait(false);
+                    progress?.Report($"Global Graph Top-Up: raw verification batch {batchNumber}; pairs={batch.Length:N0}/{rawDeltaIds.Length:N0}.");
+                }
             }
 
             // Pairs with no raw correspondences use existing SIFT descriptors to
             // compute matches and verify geometry; no SIFT extraction is repeated.
             if (pairDeltaIds.Length > 0)
             {
-                string matchListPath = Path.Combine(workspace, "candidate-top-up-pairs.txt");
-                var lines = new List<string>(pairDeltaIds.Length);
-                foreach (long pairId in pairDeltaIds)
+                int batchNumber = 0;
+                foreach (long[] batch in pairDeltaIds.Chunk(CandidateTopUpBatchSize))
                 {
-                    string framePair = pairIds[pairId];
-                    var edge = candidateByPair[framePair];
-                    lines.Add(virtualByFrame[edge.FrameIdA] + " " + virtualByFrame[edge.FrameIdB]);
+                    token.ThrowIfCancellationRequested();
+                    batchNumber++;
+                    string matchListPath = Path.Combine(workspace,
+                        $"candidate-top-up-pairs_{batchNumber:D4}.txt");
+                    var lines = new List<string>(batch.Length);
+                    foreach (long pairId in batch)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string framePair = pairIds[pairId];
+                        var edge = candidateByPair[framePair];
+                        lines.Add(virtualByFrame[edge.FrameIdA] + " " + virtualByFrame[edge.FrameIdB]);
+                    }
+                    File.WriteAllLines(matchListPath, lines.OrderBy(x => x, StringComparer.Ordinal),
+                        new UTF8Encoding(false));
+                    await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
+                        matchListPath, "pairs", workspace,
+                        Path.Combine(logsRoot, $"candidate-top-up-pairs-matching_{batchNumber:D4}.log"),
+                        threads, token).ConfigureAwait(false);
+                    progress?.Report($"Global Graph Top-Up: new-pair matching batch {batchNumber}; pairs={batch.Length:N0}/{pairDeltaIds.Length:N0}.");
                 }
-                File.WriteAllLines(matchListPath, lines.Distinct(StringComparer.Ordinal)
-                    .OrderBy(x => x, StringComparer.Ordinal), new UTF8Encoding(false));
-                await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
-                    matchListPath, "pairs", workspace,
-                    Path.Combine(logsRoot, "candidate-top-up-pairs-matching.log"),
-                    threads, token).ConfigureAwait(false);
             }
 
             Dictionary<long, ColmapPairState> after = ReadColmapPairStates(destinationBuilder.ToString(), delta.Select(x => x.Key), token);
