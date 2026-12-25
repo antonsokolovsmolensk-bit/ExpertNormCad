@@ -176,10 +176,10 @@ namespace ExpertNormCAD.Engines
                     $"ExpertNormCAD_Diagnostics_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.zip");
                 ZipFile.CreateFromDirectory(workDir, zipPath, CompressionLevel.Optimal, false);
                 var zipInfo = new FileInfo(zipPath);
-                if (zipInfo.Length > 24 * 1024 * 1024)
+                if (zipInfo.Length > 80 * 1024 * 1024)
                 {
                     File.Delete(zipPath);
-                    throw new InvalidOperationException("Пакет больше 24 МБ. Уберите часть крупных экспортов и повторите выгрузку.");
+                    throw new InvalidOperationException("Пакет больше 80 МБ — это предел единого диагностического запроса к GitHub. Разделите крупные вложения на несколько отправок.");
                 }
                 return zipPath;
             }
