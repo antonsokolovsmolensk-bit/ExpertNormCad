@@ -224,6 +224,7 @@ public static partial class Hce600BlockStitchEngine
 
         var intake = Hce600PooledFrameIntake.Build(taskInputs, pooledOptions);
         Hce600GlobalGraphPreflight.Result? globalGraph = null;
+        string globalGraphDatabasePath = string.Empty;
         Hce600PooledBlockPlanner.Plan selectedPlan = intake.Plan;
         if (!resumeOnly)
         {
@@ -303,6 +304,7 @@ public static partial class Hce600BlockStitchEngine
                 colmap, outputRoot, registryRecords, intake.Frames, preflightTasks,
                 validSourceMap, trackInputs, Math.Min(maxFeatures, 6000), threads,
                 token, progress).ConfigureAwait(false);
+            globalGraphDatabasePath = globalGraph.DatabasePath;
             if (!globalGraph.Gate.Passed)
                 throw new InvalidDataException(
                     "HCE600 Global Graph gate не пройден; mapper не запускался. " +
@@ -327,6 +329,7 @@ public static partial class Hce600BlockStitchEngine
             string savedDb = Path.GetFullPath(Path.Combine(outputRoot, relativeDb));
             if (!File.Exists(savedDb))
                 throw new FileNotFoundException("Saved Global Graph SQLite is missing; pooled resume is stopped.", savedDb);
+            globalGraphDatabasePath = savedDb;
         }
         var frameMap = intake.Frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey,
             StringComparer.OrdinalIgnoreCase);
@@ -833,25 +836,22 @@ public static partial class Hce600BlockStitchEngine
                     report.Add($"  OpenCV UMat preprocessing: processed={prep.Processed}; OpenCL path={prep.OpenClPath}; CPU fallback={prep.CpuFallback}; failed={prep.Failed}.");
                 }
 
-                var firstBinding = blockNamespace.Bindings.First();
-                string cameraPath = Path.Combine(taskDirectories[firstBinding.TaskName], "camera.txt");
-                var calibration = Hce600CameraCalibration.Read(cameraPath);
-                var featureArgs = BuildPooledFeatureExtractionArguments(database, imageDir, threads, maxFeatures).ToList();
-                if (calibration.IsUsable)
-                {
-                    featureArgs.Add("--ImageReader.camera_model");
-                    featureArgs.Add(calibration.ColmapCameraModel);
-                    featureArgs.Add("--ImageReader.camera_params");
-                    featureArgs.Add(calibration.ToColmapParameters());
-                }
+                if (useOpenClPreprocessing)
+                    throw new InvalidOperationException("OpenCL image preprocessing cannot be combined with reusing Global Graph SIFT descriptors and verified geometry. Disable preprocessing to preserve feature-index identity.");
 
                 StartStage(2);
-                progress?.Report($"POOLED {blockNumber}/{executionBlocks.Count}: COLMAP feature extraction ({keys.Length} frames).");
-                await Run(colmap, featureArgs, workspace, token, "POOLED", blockNumber, "pooled_feature_extractor", progress);
+                var allValidTaskNames = intake.Frames.Select(x => x.TaskName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var virtualToStagedNames = blockNamespace.Bindings.ToDictionary(
+                    binding => Hce600GlobalGraphPreflight.BuildVirtualImageName(
+                        binding.TaskName, binding.RelativePath, allValidTaskNames),
+                    binding => binding.ColmapImageName, StringComparer.Ordinal);
+                var blockDatabaseSnapshot = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
+                    globalGraphDatabasePath, database, virtualToStagedNames);
+                report.Add($"  Block DB snapshot: reused global SIFT for {blockDatabaseSnapshot.ImageCount} images; existing two_view_geometries={blockDatabaseSnapshot.ExistingVerifiedPairs:N0}; raw matches={blockDatabaseSnapshot.ExistingRawMatchPairs:N0}. No per-block feature extraction.");
+                progress?.Report($"POOLED {blockNumber}: SQLite Backup API snapshot reused {blockDatabaseSnapshot.ExistingVerifiedPairs:N0} verified global pairs for this block.");
 
-                // Apply the pooled namespace's staged E/N/H sidecar as COLMAP local
-                // Cartesian pose priors. Names are collision-free staged basenames, so
-                // equal source basenames in different ImageTasks cannot cross-match.
+                // Apply the block-local E/N/H priors to the isolated database snapshot.
                 var stagedPoseImages = blockNamespace.GetStagedImagePaths(imageDir);
                 var posePriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
                     database, imageDir, stagedPoseImages,
@@ -862,47 +862,38 @@ public static partial class Hce600BlockStitchEngine
                 if (!posePriors.Usable)
                     throw new InvalidDataException("Pooled pose-prior mapper requires at least three unambiguous E/N/H priors from posFile_NE.txt. " + posePriors.Summary);
 
-                string pooledMatchList = Path.Combine(workspace, "spatial_sequence_match_list.txt");
-                var stagedBindings = blockNamespace.Bindings;
-                var stagedImagePaths = blockNamespace.GetStagedImagePaths(imageDir);
-                var sequenceGroups = stagedBindings.Select(x => x.TaskName).ToArray();
-                var pooledPairList = Hce600SpatialSequenceMatcher.WriteMatchList(imageDir,
-                    stagedImagePaths, pooledMatchList, sequenceGroups,
-                    sidecarFilePath: posePriorSidecarPath);
-                if (pooledPairList.Success)
+                // Dense all-to-all within Primary + Context. Existing verified pairs from
+                // the Global Graph snapshot are retained; only missing geometry pairs are
+                // sent to COLMAP, which reuses the already stored SIFT descriptors.
+                string pooledMatchList = Path.Combine(workspace, "pooled_exhaustive_missing_pairs.txt");
+                var pooledPairList = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
+                    database, pooledMatchList, token);
+                report.Add($"  Exhaustive block matching: images={pooledPairList.ImageCount}; possiblePairs={pooledPairList.TotalPossiblePairs:N0}; reusedVerified={pooledPairList.ExistingVerifiedPairs:N0}; missingPairs={pooledPairList.MissingPairIds.Count:N0}.");
+                progress?.Report($"POOLED {blockNumber}: exhaustive intra-block matching; existing geometry reused={pooledPairList.ExistingVerifiedPairs:N0}; missing pairs={pooledPairList.MissingPairIds.Count:N0}.");
+                if (pooledPairList.MissingPairIds.Count > 0)
                 {
-                    var matchListInfo = new FileInfo(pooledMatchList);
-                    if (!matchListInfo.Exists || matchListInfo.Length == 0)
-                        throw new InvalidDataException("Spatial/sequence matcher reported success but the current run workspace has no usable spatial_sequence_match_list.txt.");
-                    report.Add($"  Match list: {pooledMatchList}; bytes={matchListInfo.Length}; images={pooledPairList.ImageCount}; sequencePairs={pooledPairList.SequencePairs}; spatialPairs={pooledPairList.SpatialPairs}.");
                     StartStage(3);
-                    progress?.Report($"POOLED {blockNumber}: Spatial + Sequence matching ({pooledPairList.TotalPairs} пар; ±8 последовательных + до 18 пространственных (не более 26 соседей/кадр), R=30 м, |ΔH|≤4 м).");
-                    // This list already includes temporal and spatial pairs. Never launch
-                    // sequential_matcher after importer was attempted: it would repeat SIFT work
-                    // and can hide a partial database after importer timeout/failure.
                     await Run(colmap, new[]
                     {
                         "matches_importer", "--database_path", database,
                         "--match_list_path", pooledMatchList, "--match_type", "pairs",
                         "--FeatureMatching.use_gpu", "0",
                         "--FeatureMatching.max_num_matches", "8192",
-                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
-                    }, workspace, token, "POOLED", blockNumber, "pooled_spatial_sequence_matches_importer", progress);
-                    report.Add($"  {pooledPairList.Message} Match list: {pooledMatchList}");
-                    progress?.Report($"POOLED {blockNumber}: Spatial + Sequence importer завершён; перехожу непосредственно к Mapper без повторного sequential_matcher.");
+                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                        "--TwoViewGeometry.max_error", "4",
+                        "--TwoViewGeometry.min_num_inliers", "15",
+                        "--TwoViewGeometry.min_inlier_ratio", "0.25",
+                        "--TwoViewGeometry.confidence", "0.999",
+                        "--TwoViewGeometry.max_num_trials", "10000"
+                    }, workspace, token, "POOLED", blockNumber, "pooled_exhaustive_missing_pairs_importer", progress);
+                    int unresolvedMatched = Hce600GlobalGraphPreflight.CountMatchedBlockPairsWithoutGeometry(
+                        database, pooledPairList.MissingPairIds);
+                    if (unresolvedMatched > 0)
+                        throw new InvalidDataException($"Exhaustive block matcher left {unresolvedMatched} pairs with raw matches but no verified two_view_geometries row. Mapper is blocked.");
                 }
                 else
                 {
-                    StartStage(3);
-                    report.Add("  Pooled Spatial + Sequence match list unavailable; using sequential_matcher fallback: " + pooledPairList.Message);
-                    await Run(colmap, new[]
-                    {
-                        "sequential_matcher", "--database_path", database,
-                        "--SequentialMatching.overlap", matcherOverlap.ToString(CultureInfo.InvariantCulture),
-                        "--FeatureMatching.use_gpu", "0",
-                        "--FeatureMatching.max_num_matches", "8192",
-                        "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture)
-                    }, workspace, token, "POOLED", blockNumber, "pooled_sequential_matcher", progress);
+                    report.Add("  Exhaustive block matching skipped: all intra-block pairs already have verified geometry.");
                 }
 
                 StartStage(4);
