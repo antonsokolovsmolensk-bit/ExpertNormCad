@@ -1058,6 +1058,7 @@ public static class Hce600GlobalGraphPreflight
             backupStage = "validate-source";
             if (!File.Exists(sourceFullPath))
                 throw new FileNotFoundException("COLMAP source database does not exist.", sourceFullPath);
+            backupStage = "validate-destination";
             if (File.Exists(destinationFullPath))
                 throw new IOException("Refusing to overwrite an existing SQLite snapshot: " + destinationFullPath);
 
