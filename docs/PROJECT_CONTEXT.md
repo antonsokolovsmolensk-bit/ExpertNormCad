@@ -10060,3 +10060,10 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Windows CI run 3342 (`51750261974`) compiled ExpertNormCAD and passed the preservation regression, but failed in `Hce600GlobalGraphRegression.TestConsistentColmapSnapshot` at the closed-file copy stage. The stack trace identifies the test's own still-open `SqliteConnection` (`Pooling=false`) as the file handle preventing the Windows copy; this is a test-lifetime error, not evidence that an external COLMAP process held the file.
 - Correct the regression to close/dispose the writer before invoking `CreateConsistentColmapSnapshot`, then verify source bytes remain unchanged, the nested destination is created, and committed rows are readable from the copy. Use a Unicode source path with spaces. The test must not claim to validate copying a live WAL while the source is open.
 - The production copy contract remains unchanged: only copy a quiescent, closed COLMAP database and its stable WAL sidecar if present; never mutate source DB/WAL/SHM. This test correction does not prove that the real Top-Up caller has quiesced every COLMAP/SIFT writer; verify that process boundary separately before field acceptance.
+
+
+## Traffic preview usability correction (2026-12-25)
+
+- The existing Traffic analysis window and first-frame preview are retained. The UI now starts drawing immediately after creating a new gate; the separate line action is explicitly named “Перерисовать линию” for editing an existing gate.
+- Added source-video playback controls to the existing preview: play/pause, frame-position slider, and elapsed/duration display. Playback uses a dedicated OpenCV VideoCapture and dispatcher timer; the analysis pipeline keeps its own decoder and continues independently of preview pause/seek.
+- This is source-level work only. Windows CI compilation and regression checks are pending; actual playback against the owner's video and its specific codec/container remain to be confirmed on the target machine.
