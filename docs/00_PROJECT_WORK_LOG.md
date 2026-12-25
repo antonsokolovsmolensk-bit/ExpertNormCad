@@ -2327,3 +2327,15 @@ The prior unified Windows run for the package candidate was cancelled before pro
 ## Final package trigger — non-cancelling exact-SHA Windows CI
 
 The Windows control workflow now retains in-flight validation runs rather than cancelling them on the next push. This commit requests the definitive exact-HEAD CI and gated control prerelease for the simplified SQLite pair-state reader.
+
+
+## 25.12.2026 — Windows CI #3399 и опубликованный control prerelease #462
+
+- Exact branch HEAD / release target: `a8452669219b710a531818e1ae4ca80dfc74941f`.
+- Windows CI run `51771550502` (#3399) завершился success: build, HCE600Regression, TrafficRegression, COLMAP 4.1.1 CPU-only и OpenMVS 2.4.0 CPU-only smoke checks, package assembly и artifact upload прошли.
+- Отдельный Feature control prerelease run `51771550520` (#462) завершился success после проверки Windows CI на том же SHA.
+- Release опубликован: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-462 (draft=false, prerelease=true, make_latest=false).
+- ZIP: 140,291,081 bytes; SHA-256 `c3d5c0d7831a75ad29695a81099c710cd3c7df4cb6f1a5d6eb3eecfdc29f4dfa`. Отдельный .sha256 sidecar приложен.
+- CI artifact `ExpertNormCAD-win-x64-3399`: 139,556,580 bytes; expires 2026-12-28 10:42 UTC.
+- Run #460 ранее упал при создании release с 403. Причина не доказана как постоянная проблема прав. Для предотвращения отмен exact-SHA запусков commit `d56bf8e92ccc09f5e30ee57de118f14fc9d62dd2` установил `cancel-in-progress: false` в concurrency обоих workflows; после этого #3399 и #462 прошли.
+- Статус исправления: автоматическая проверка и упаковка пройдены; field Top-Up ещё не подтверждён. Error 14 не объявлять закрытым до успешного полевого Top-Up с blackbox. Исходные данные и очереди не трогать; повторный SIFT не запускать.
