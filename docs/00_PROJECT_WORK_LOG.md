@@ -2018,7 +2018,7 @@ COLMAP importer semantics were checked against maintainer clarification in issue
 - Exact Windows CI run `51693912230` on `9ce560f269854f8aac6d60279a100a736d5ad07c` reached C# compilation and failed only at `Hce600GlobalGraphPreflight.cs(1090,59)` with CS1012 (too many characters in a character literal). The issue was an over-escaped backslash in virtual image path normalization; corrected in commit `782830301c8ef3b2b1d903a5d58da0927691b230`.
 - Further hardening in commit `8b4633c8a368e3add94bfacc1a0e683c80ac183a`: raw-match export streams to disk rather than buffering the full correspondence list in memory; SIFT descriptor rows must align with keypoints and 128-byte descriptor layout; snapshot destination is created exclusively to prevent overwrite races; WAL fixture SQL is executed in explicit statements.
 - Added regression coverage for consistent SQLite Backup API snapshot with a live WAL writer, unchanged source content, destination no-overwrite, and raw uint32 pair export/image ordering.
-- Exact-HEAD Windows CI for `8b4633c8a368e3add94bfacc1a0e683c80ac183a` is pending at this entry. No prerelease or ZIP is published. No field Top-Up/Gate, mapper or OpenMVS run has been started.
+- At the time of this historical entry, exact-HEAD Windows CI for `8b4633c8a368e3add94bfacc1a0e683c80ac183a` was pending. The later implementation and green CI are recorded in the 2026-12-25 sections below. No prerelease or ZIP was published at that stage.
 
 
 ## 2026-12-25 — Owner benchmark: exhaustive spatial cross-task matching

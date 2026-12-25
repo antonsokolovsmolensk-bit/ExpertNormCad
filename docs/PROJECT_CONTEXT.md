@@ -9874,7 +9874,7 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 
 ### Implemented after Gate, before block Mapper
 - The successful Global Graph pointer now stores both graph SQLite and the common COLMAP `database.db` paths.
-- Each Primary + Context block (hard limit ≤475) receives a fresh SQLite Backup API snapshot of the common COLMAP DB. The snapshot is reduced to block images, keypoints/descriptors, raw matches and existing `two_view_geometries`; image names are remapped to the block's collision-free staging namespace. The shared source DB is not modified.
+- Each Primary + Context block (hard limit ≤475) receives a fresh SQLite Backup API snapshot of the common COLMAP DB. The snapshot is reduced to block images, keypoints/descriptors, raw matches and valid verified `two_view_geometries` (`rows>0 AND config>1`); COLMAP 4.1.1 `frame_data`/`frames`/`rig_sensors`/`rigs` are pruned to selected images, and global pose priors are cleared before block-local priors are applied. Image names are remapped to the block staging namespace. The shared source DB is not modified.
 - Per-block `feature_extractor` is no longer run on this shared-SIFT route. All unordered intra-block pairs are enumerated; pairs already in `two_view_geometries` are reused, and only missing geometry pairs are passed to `matches_importer --match_type pairs` in cancellable batches of 4,000. Matched pairs left without geometry cause a hard stop before Mapper.
 - If an old resume pointer lacks the common COLMAP DB reference, resume stops explicitly; it does not silently re-extract per-block SIFT or migrate the pointer.
 
@@ -9885,7 +9885,7 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 
 ### Validation status
 - Regression fixtures are committed for the exhaustive cross-task generator, block DB snapshot/pruning/name remap, existing-geometry reuse, missing-pair enumeration, matched-without-geometry detection, Safe/Balanced CPU profiles, and Level 1 argument propagation.
-- Exact-HEAD Windows CI is pending. No real Bagration 6,229-frame Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. Release packaging remains blocked until all Windows CI checks pass.
+- Windows CI passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf` (run `51699755326`); the current docs-only HEAD is undergoing its own exact-HEAD CI. No real Bagration 6,229-frame Top-Up, revised Gate PASS, Mapper/OpenMVS run, or prerelease ZIP is claimed. Release packaging remains blocked until docs-head CI also passes.
 - OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
 
 
