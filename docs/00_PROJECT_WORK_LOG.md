@@ -2041,7 +2041,7 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - Added persisted `⚡ Сбалансированный режим` toggle (OFF by default): Safe 6 logical CPUs / BelowNormal-Idle / Job Object 55%; Balanced up to 8 logical CPUs / Normal / Job Object 60%. OpenMVS remains max 2 threads. No thermal protection is claimed.
 - Pooled methods default to Level 1 and the UI-selected Level 0/1 is passed through to OpenMVS. Geometric Gate remains modulo-180° bearings with 5° experimental threshold.
 - Regression fixtures cover candidate coverage, block snapshot/verified-pair reuse/missing pairs, Safe/Balanced thread and Job Object limits, and Level 1 argument propagation.
-- Exact-HEAD Windows CI is pending. No Bagration field Top-Up, Gate PASS, Mapper/OpenMVS run or prerelease ZIP has been produced.
+- Historical status at this entry: exact-HEAD Windows CI pending. Superseded by the green code-head Windows CI run `51699755326` recorded in the following implementation entry. No Bagration field Top-Up, Gate PASS, Mapper/OpenMVS run or prerelease ZIP has been produced.
 
 
 ## 2026-12-25 — Two-level HCE600 matching implementation and Windows CI
