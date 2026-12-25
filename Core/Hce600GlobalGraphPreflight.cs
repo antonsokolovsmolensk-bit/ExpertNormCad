@@ -349,7 +349,8 @@ public static class Hce600GlobalGraphPreflight
         {
             DataSource = Path.GetFullPath(databasePath),
             Mode = SqliteOpenMode.ReadOnly,
-            Cache = SqliteCacheMode.Private
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
         }.ToString();
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
@@ -701,7 +702,8 @@ public static class Hce600GlobalGraphPreflight
                 return Directory.Exists(runs) ? Directory.GetDirectories(runs) : Array.Empty<string>();
             })
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .OrderBy(run => File.Exists(Path.Combine(run, "_IMAGE_TASK_GRAPH", "database.db-wal")) ? 1 : 0)
+            .ThenByDescending(Directory.GetLastWriteTimeUtc)
             .ToArray();
         if (runDirectories.Length == 0) return null;
         string currentRunFullPath = Path.GetFullPath(currentRunRoot);
@@ -721,7 +723,7 @@ public static class Hce600GlobalGraphPreflight
                 var graphConnectionString = new SqliteConnectionStringBuilder
                 {
                     DataSource = Path.GetFullPath(graphPath), Mode = SqliteOpenMode.ReadOnly,
-                    Cache = SqliteCacheMode.Private
+                    Cache = SqliteCacheMode.Private, Pooling = false
                 }.ToString();
                 using var graph = new SqliteConnection(graphConnectionString);
                 graph.Open();
@@ -782,7 +784,7 @@ public static class Hce600GlobalGraphPreflight
                 var dbConnectionString = new SqliteConnectionStringBuilder
                 {
                     DataSource = Path.GetFullPath(commonPath), Mode = SqliteOpenMode.ReadOnly,
-                    Cache = SqliteCacheMode.Private
+                    Cache = SqliteCacheMode.Private, Pooling = false
                 }.ToString();
                 using var db = new SqliteConnection(dbConnectionString);
                 db.Open();
@@ -1058,11 +1060,14 @@ public static class Hce600GlobalGraphPreflight
             if (string.IsNullOrWhiteSpace(directory)) throw new InvalidDataException("Snapshot destination has no parent directory: " + destination);
             stage = "create-destination-directory"; Directory.CreateDirectory(directory);
             SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: целевая директория создана", metrics: new Dictionary<string,string> { ["Directory"] = directory, ["Exists"] = Directory.Exists(directory).ToString() });
+            // Inspection connections use Pooling=false, but clear any provider pools left by
+            // earlier code paths before touching the source file set on Windows.
+            SqliteConnection.ClearAllPools();
             stage = "copy-database"; var dbBefore = new FileInfo(source); long dbLength = dbBefore.Length; DateTime dbWrite = dbBefore.LastWriteTimeUtc;
-            using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read)) using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output);
+            using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output);
             var dbAfter = new FileInfo(source); if (dbAfter.Length != dbLength || dbAfter.LastWriteTimeUtc != dbWrite) throw new IOException("Source database changed during closed-file copy: " + source);
             SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: database.db скопирован", metrics: new Dictionary<string,string> { ["Source_DB"] = source, ["Destination_DB"] = destination, ["Bytes"] = dbLength.ToString(CultureInfo.InvariantCulture) });
-            stage = "copy-wal"; if (File.Exists(wal)) { var before = new FileInfo(wal); long length = before.Length; DateTime write = before.LastWriteTimeUtc; using (var input = new FileStream(wal, FileMode.Open, FileAccess.Read, FileShare.Read)) using (var output = new FileStream(destination + "-wal", FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output); var after = new FileInfo(wal); if (after.Length != length || after.LastWriteTimeUtc != write) throw new IOException("Source WAL changed during closed-file copy: " + wal); }
+            stage = "copy-wal"; if (File.Exists(wal)) { var before = new FileInfo(wal); long length = before.Length; DateTime write = before.LastWriteTimeUtc; using (var input = new FileStream(wal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var output = new FileStream(destination + "-wal", FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output); var after = new FileInfo(wal); if (after.Length != length || after.LastWriteTimeUtc != write) throw new IOException("Source WAL changed during closed-file copy: " + wal); }
             // SHM is a transient WAL index and lock file; do not clone it.
             stage = "verify-copy"; if (!File.Exists(destination) || new FileInfo(destination).Length != dbLength) throw new IOException("Copied database size mismatch.");
             if (File.Exists(wal) != File.Exists(destination + "-wal")) throw new IOException("Copied WAL presence differs from source.");
