@@ -10168,3 +10168,18 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 Регрессия уже строит destination-путь длиной ровно 205 символов с кириллицей и пробелами и вызывает production `ReadColmapPairStates` после копирования DB+WAL и checkpoint без SHM. Тест дополнительно фиксирует требование exact length 205 непосредственно перед reflection-вызовом. Это будет выполнено в Windows CI после package-trigger commit.
 
 **Статус:** код reader исправлен в commit `72e803290ba07e997e833cbf2b56bb2af31d3bec`; усиление точного 205-символьного теста — `207148767b54356e663ab8dbd555619595af3463`. Полевой запуск, давший Error 14, остаётся неуспешным. Новый код ещё не прошёл CI и не упакован; не считать проблему закрытой до зелёного exact-SHA Windows CI, prerelease ZIP и повторного полевого Top-Up.
+
+## Итог автоматической проверки и prerelease build 462 — 25.12.2026
+
+Исправление SQLite reader прошло точный Windows CI и опубликовано отдельным control prerelease:
+- Feature branch HEAD и release target: `a8452669219b710a531818e1ae4ca80dfc74941f`.
+- Production reader fix: `72e803290ba07e997e833cbf2b56bb2af31d3bec`; exact-path regression assertion: `207148767b54356e663ab8dbd555619595af3463`.
+- Windows CI #3399, run `51771550502`: success; сборка, HCE600 regression, Traffic regression, CPU-only COLMAP/OpenMVS smoke tests и упаковка завершились успешно. В частности, HCE600Regression запускается как отдельный проект в этом CI.
+- Feature prerelease #462, run `51771550520`: success; exact-SHA CI gate пройден, ZIP и SHA-256 опубликованы.
+- Release: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/tag/control-feature-462
+- ZIP SHA-256: `c3d5c0d7831a75ad29695a81099c710cd3c7df4cb6f1a5d6eb3eecfdc29f4dfa`; размер 140,291,081 байт. Sidecar SHA-256 также приложен к релизу.
+- Windows CI artifact `ExpertNormCAD-win-x64-3399`, размер 139,556,580 байт, доступен до 28.12.2026 10:42 UTC.
+
+Причина прежнего 403 на run #460 не была установлена как постоянная блокировка прав. В следующем commit `d56bf8e92ccc09f5e30ee57de118f14fc9d62dd2` concurrency для обоих workflows переведён в `cancel-in-progress: false`, чтобы exact-SHA CI не отменялся соседними push. После этого Windows CI #3399 и prerelease #462 прошли.
+
+**Ограничение статуса:** build 462 прошёл автоматические проверки и опубликован, но это ещё не полевая приёмка. Ошибка Error 14 считается не устранённой в реальной среде до повторного Top-Up на этом ZIP с blackbox, подтверждающим успешный reader Open и завершение Top-Up. Не запускать повторный SIFT и не менять исходные DB/WAL/SHM, очереди или архивы результатов.
