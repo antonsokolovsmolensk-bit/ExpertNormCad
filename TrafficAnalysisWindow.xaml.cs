@@ -389,6 +389,12 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private void AddGate_Click(object sender, RoutedEventArgs e)
     {
+        if (string.IsNullOrWhiteSpace(_videoPath))
+        {
+            MessageBox.Show(this, "Сначала выберите видео — новый створ сразу перейдёт к рисованию линии.", "Создание створа",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         string name = TxtGateName.Text.Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -436,7 +442,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         }
         if (_activeGate == null)
         {
-            MessageBox.Show(this, "Сначала нажмите «+ Добавить створ» и выберите подход.", "Створ",
+            MessageBox.Show(this, "Сначала создайте новый створ или выберите существующий в списке.", "Створ",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
