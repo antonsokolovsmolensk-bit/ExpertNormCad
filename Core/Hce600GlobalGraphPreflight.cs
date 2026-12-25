@@ -1106,8 +1106,8 @@ public static class Hce600GlobalGraphPreflight
             command.Prepare();
             foreach (var item in virtualToStagedNames.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
-                source.Value = item.Key.Replace('\\\\', '/');
-                target.Value = item.Value.Replace('\\\\', '/');
+                source.Value = item.Key.Replace('\\', '/');
+                target.Value = item.Value.Replace('\\', '/');
                 command.ExecuteNonQuery();
             }
         }
@@ -1277,7 +1277,7 @@ public static class Hce600GlobalGraphPreflight
             .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
         int index = Array.FindIndex(names, x => string.Equals(x, taskName, StringComparison.OrdinalIgnoreCase));
         if (index < 0) throw new InvalidDataException("ImageTask is absent from the Global Graph task namespace: " + taskName);
-        string safe = string.Join("/", relativePath.Replace('\\\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
+        string safe = string.Join("/", relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Select(Uri.EscapeDataString));
         return "task_" + (index + 1).ToString("D2", CultureInfo.InvariantCulture) + "/" + safe;
     }
