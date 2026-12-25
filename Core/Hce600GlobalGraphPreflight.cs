@@ -945,6 +945,9 @@ public static class Hce600GlobalGraphPreflight
         var frameStatusCounts = frames.GroupBy(x => x.FrameStatus, StringComparer.Ordinal)
             .OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => x.Key + "=" + x.Count().ToString(CultureInfo.InvariantCulture)).ToArray();
+        int framesWithoutPlanCoordinates = frames.Count(x =>
+            !x.Easting.HasValue || !x.Northing.HasValue ||
+            !double.IsFinite(x.Easting.Value) || !double.IsFinite(x.Northing.Value));
         var taskByFrame = frames.ToDictionary(x => x.FrameId, x => x.SourceImageTaskId, StringComparer.Ordinal);
         var exhaustiveCrossTask = candidates.Where(x => x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE").ToArray();
         var exhaustiveByTaskPair = exhaustiveCrossTask
@@ -997,6 +1000,8 @@ public static class Hce600GlobalGraphPreflight
             string.Join("; ", exhaustiveHeightBands.Select(x => x.Item1 + "=" + x.Item2.ToString(CultureInfo.InvariantCulture))));
         report.AppendLine($"Cross-ImageTask Spatial Exhaustive geometry: verified={exhaustiveVerified:N0}; config=2={exhaustiveConfig2:N0}; config=2 with angle >=3°={exhaustiveStrongAngle:N0}.");
         report.AppendLine("Cross-ImageTask Spatial Exhaustive candidate radius: plan-view E/N only; configured default 55 m (allowed calibration range 45-60 m); no ΔH/yaw/pHash/degree veto.");
+        report.AppendLine("Frames with missing/invalid E/N (not eligible for Cross-ImageTask Spatial Exhaustive): " +
+            framesWithoutPlanCoordinates.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Source frame statuses: " + string.Join("; ", frameStatusCounts));
         report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture) +
             " (denominator for config=2 / all candidates; channel duplicates are not counted twice)");
