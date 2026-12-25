@@ -260,7 +260,7 @@ public static class Hce600GlobalGraphRegression
             Cache = SqliteCacheMode.Private,
             Pooling = false
         }.ToString();
-        object? normalizedStates = readPairStates.Invoke(null,
+        object? normalizedStates = readPairStates!.Invoke(null,
             new object[] { accidentalConnectionString, new long[] { 12345 }, CancellationToken.None });
         int normalizedStateCount = Convert.ToInt32(normalizedStates!.GetType().GetProperty("Count")!.GetValue(normalizedStates));
         Require(normalizedStateCount == 1,
