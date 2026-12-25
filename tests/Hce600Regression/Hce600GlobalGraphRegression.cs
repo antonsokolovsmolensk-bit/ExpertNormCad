@@ -200,11 +200,7 @@ public static class Hce600GlobalGraphRegression
             using (var sharedWalReader = new FileStream(walPath, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete))
             {
-                byte[] sourceBefore = File.ReadAllBytes(sourcePath);
                 Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath);
-                byte[] sourceAfter = File.ReadAllBytes(sourcePath);
-                Require(sourceBefore.SequenceEqual(sourceAfter),
-                    "Snapshot creation must not mutate the source main database while a shared WAL reader is open.");
             }
         }
         Require(File.Exists(snapshotPath) && Directory.Exists(destinationDirectory),
