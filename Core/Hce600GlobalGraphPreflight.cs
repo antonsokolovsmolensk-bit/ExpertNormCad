@@ -352,15 +352,9 @@ public static class Hce600GlobalGraphPreflight
         CancellationToken token)
     {
         var result = new Dictionary<string, Geometry>(StringComparer.Ordinal);
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = Path.GetFullPath(databasePath),
-            // This is the isolated, checkpointed Top-Up copy; SQLite may need
-            // read/write access for its WAL index and temporary requested-pair table.
-            Mode = SqliteOpenMode.ReadWrite,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false
-        }.ToString();
+        // Also tolerate callers that accidentally pass a connection string.
+        var connectionString = BuildColmapConnectionStringBuilder(databasePath,
+            SqliteOpenMode.ReadWrite, includePrivateCache: true).ToString();
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
 
@@ -1515,7 +1509,7 @@ public static class Hce600GlobalGraphPreflight
             rawNamesByPairId[pairId] = (imageNameById[low], imageNameById[high]);
         }
 
-        Dictionary<long, ColmapPairState> before = ReadColmapPairStates(destinationBuilder.ToString(), pairIds.Keys, token);
+        Dictionary<long, ColmapPairState> before = ReadColmapPairStates(destinationDatabasePath, pairIds.Keys, token);
         var delta = pairIds.Where(x => !before.TryGetValue(x.Key, out ColmapPairState? state) || !state.HasGeometry)
             .ToArray();
         long[] rawDeltaIds = delta.Where(x =>
@@ -1545,7 +1539,7 @@ public static class Hce600GlobalGraphPreflight
                     batchNumber++;
                     string rawMatchListPath = Path.Combine(workspace,
                         $"candidate-top-up-raw-matches_{batchNumber:D4}.txt");
-                    ExportRawMatchesForColmapVerification(destinationBuilder.ToString(), batch,
+                    ExportRawMatchesForColmapVerification(destinationDatabasePath, batch,
                         rawNamesByPairId, rawMatchListPath, token);
                     await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
                         rawMatchListPath, "raw", workspace,
@@ -1584,7 +1578,7 @@ public static class Hce600GlobalGraphPreflight
                 }
             }
 
-            Dictionary<long, ColmapPairState> after = ReadColmapPairStates(destinationBuilder.ToString(), delta.Select(x => x.Key), token);
+            Dictionary<long, ColmapPairState> after = ReadColmapPairStates(destinationDatabasePath, delta.Select(x => x.Key), token);
             var unresolvedRaw = rawDeltaIds.Where(id =>
                 !after.TryGetValue(id, out ColmapPairState? state) || !state.HasMatches || !state.HasGeometry)
                 .ToArray();
@@ -1646,12 +1640,8 @@ public static class Hce600GlobalGraphPreflight
         // Keep this deliberately identical in shape to the successful destination
         // checkpoint connection: plain filesystem DataSource, ReadWrite, no pooling,
         // and no URI/cache overrides. The isolated snapshot is writable by this process.
-        var connectionBuilder = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWrite,
-            Pooling = false
-        };
+        var connectionBuilder = BuildColmapConnectionStringBuilder(databasePath,
+            SqliteOpenMode.ReadWrite);
         string connectionString = connectionBuilder.ToString();
         SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
             "SQLite pair-state reader: открытие destination-копии",
@@ -1720,20 +1710,47 @@ public static class Hce600GlobalGraphPreflight
         }
     }
 
+    // Accept either a filesystem path or a legacy SQLite connection string. This
+    // boundary prevents a connection string from ever being nested as Data Source.
+    private static string NormalizeColmapDatabasePath(string databasePathOrConnectionString)
+    {
+        if (string.IsNullOrWhiteSpace(databasePathOrConnectionString))
+            throw new ArgumentException("COLMAP database path must not be empty.", nameof(databasePathOrConnectionString));
+
+        string input = databasePathOrConnectionString.Trim();
+        if (input.StartsWith("Data Source=", StringComparison.OrdinalIgnoreCase))
+        {
+            string dataSource = new SqliteConnectionStringBuilder(input).DataSource;
+            if (string.IsNullOrWhiteSpace(dataSource))
+                throw new ArgumentException("SQLite connection string does not contain a database Data Source.", nameof(databasePathOrConnectionString));
+            return dataSource;
+        }
+        return input;
+    }
+
+    private static SqliteConnectionStringBuilder BuildColmapConnectionStringBuilder(
+        string databasePathOrConnectionString, SqliteOpenMode mode, bool includePrivateCache = false)
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = NormalizeColmapDatabasePath(databasePathOrConnectionString),
+            Mode = mode,
+            Pooling = false
+        };
+        if (includePrivateCache) builder.Cache = SqliteCacheMode.Private;
+        return builder;
+    }
+
     private static Dictionary<long, ColmapPairState> ReadColmapPairStates(
         string databasePath, IEnumerable<long> requestedPairIds, CancellationToken token)
     {
         long[] ids = requestedPairIds.Distinct().ToArray();
         var result = new Dictionary<long, ColmapPairState>();
         if (ids.Length == 0) return result;
-        // Keep this identical to the minimal destination-checkpoint connection:
-        // no URI rewriting, Cache override, or extra provider flags.
-        var connectionBuilder = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWrite,
-            Pooling = false
-        };
+        // Accept a file path and defensively unwrap any legacy connection string.
+        // Keep the resulting reader connection minimal, matching the checkpoint.
+        var connectionBuilder = BuildColmapConnectionStringBuilder(databasePath,
+            SqliteOpenMode.ReadWrite);
         string connectionString = connectionBuilder.ToString();
         SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
             "SQLite pair-state reader: connection string перед Open",
