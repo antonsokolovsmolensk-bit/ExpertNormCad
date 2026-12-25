@@ -176,9 +176,12 @@ namespace ExpertNormCAD
             var attribute = (System.Reflection.AssemblyInformationalVersionAttribute?)
                 Attribute.GetCustomAttribute(assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
             string version = attribute?.InformationalVersion ?? assembly.GetName().Version?.ToString(3) ?? "unknown";
+            int featureMarker = version.IndexOf("+feature.", StringComparison.OrdinalIgnoreCase);
+            if (featureMarker >= 0)
+                return $"v{version.Substring(0, featureMarker)} · контрольная сборка №{version.Substring(featureMarker + 9)}";
             int buildMarker = version.IndexOf("+build.", StringComparison.OrdinalIgnoreCase);
             if (buildMarker >= 0)
-                return $"v{version.Substring(0, buildMarker)} · сборка {version.Substring(buildMarker + 7)}";
+                return $"v{version.Substring(0, buildMarker)} · сборка №{version.Substring(buildMarker + 7)}";
             return $"v{version}";
         }
 
@@ -4137,6 +4140,38 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var sp = new StackPanel { Margin = new Thickness(16) };
+
+            // Показываем версию именно запущенного экземпляра, не требуя предварительной проверки обновлений.
+            var installedBuildPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 14),
+                Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(25, 48, 65))
+            };
+            installedBuildPanel.Children.Add(new TextBlock
+            {
+                Text = "ТЕКУЩАЯ УСТАНОВЛЕННАЯ СБОРКА",
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Foreground = System.Windows.Media.Brushes.LightSkyBlue,
+                Margin = new Thickness(10, 9, 10, 4)
+            });
+            installedBuildPanel.Children.Add(new TextBlock
+            {
+                Text = GetBuildVersionDisplay(),
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = System.Windows.Media.Brushes.White,
+                Margin = new Thickness(10, 0, 10, 4)
+            });
+            installedBuildPanel.Children.Add(new TextBlock
+            {
+                Text = "Это версия, которая сейчас запущена. Она не зависит от того, проверяли ли вы наличие новой сборки и устанавливали ли её.",
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = System.Windows.Media.Brushes.LightGray,
+                Margin = new Thickness(10, 0, 10, 9)
+            });
+            sp.Children.Add(installedBuildPanel);
 
             // Лицензия должна быть доступна пользователю непосредственно из общих настроек.
             var licensePanel = new StackPanel
