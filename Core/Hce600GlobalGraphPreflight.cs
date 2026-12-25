@@ -1040,8 +1040,10 @@ public static class Hce600GlobalGraphPreflight
 
     /// <summary>
     /// Copies a quiescent COLMAP database file set without opening or mutating the source.
-    /// The caller must ensure all source SQLite connections/processes are closed. The
-    /// database and optional WAL are copied; SHM is transient and is recreated by SQLite.
+    /// Microsoft.Data.Sqlite inspection readers use Pooling=false and all provider pools
+    /// are cleared before copy; source streams allow existing read/write/delete sharing.
+    /// The caller must still ensure no COLMAP writer is mutating the source. The database
+    /// and optional WAL are copied as a pair; SHM is transient and is recreated by SQLite.
     /// </summary>
     public static void CreateConsistentColmapSnapshot(string sourceDatabasePath, string destinationDatabasePath)
     {
