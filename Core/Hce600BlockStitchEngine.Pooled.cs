@@ -952,6 +952,7 @@ public static partial class Hce600BlockStitchEngine
                 StartStage(4);
                 var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads,
                     captureProfile: captureProfile);
+                string mapperCommand = "pose_prior_mapper";
                 var mapperStopwatch = Stopwatch.StartNew();
                 try
                 {
@@ -961,6 +962,7 @@ public static partial class Hce600BlockStitchEngine
                 catch (OperationCanceledException) { throw; }
                 catch (Exception priorMapperError)
                 {
+                    mapperCommand = "mapper_fallback";
                     // Retry with ordinary mapper only when the dedicated prior mapper itself
                     // fails. Use a clean sparse directory so a partial prior run cannot leak
                     // model files into the fallback result.
@@ -1031,12 +1033,14 @@ public static partial class Hce600BlockStitchEngine
                     registeredRatio = registeredImages / (double)Math.Max(1, keys.Length),
                     minimumRegisteredImages,
                     accepted = sparseRegistrationAccepted,
+                    benchmarkRegistrationTargetMet = registeredImages / (double)Math.Max(1, keys.Length) >= 0.98,
+                    benchmarkReprojectionTargetMet = reprojectionQuality?.MeanReprojectionErrorPx is double reprojectionError && reprojectionError < 1.0,
                     matcherDurationMs = matcherStopwatch.Elapsed.TotalMilliseconds,
                     mapperDurationMs = mapperStopwatch.Elapsed.TotalMilliseconds,
                     sparsePointCount = reprojectionQuality?.PointCount,
                     meanReprojectionErrorPx = reprojectionQuality?.MeanReprojectionErrorPx,
                     reprojectionQualityWarning,
-                    mapperCommand = "pose_prior_mapper",
+                    mapperCommand,
                     selectedModel
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
                 if (!sparseRegistrationAccepted)
@@ -1052,7 +1056,9 @@ public static partial class Hce600BlockStitchEngine
                     continue;
                 }
 
-                report.Add($"  Sparse registration QA: {registeredImages}/{keys.Length} ({registeredImages / (double)keys.Length:P1}); mean reprojection error={(reprojectionQuality?.MeanReprojectionErrorPx is double meanError ? meanError.ToString("F3", CultureInfo.InvariantCulture) + " px" : "n/a")}; matcher={matcherStopwatch.Elapsed}; mapper={mapperStopwatch.Elapsed}; minimum={minimumRegisteredImages}; {sparseQaPath}");
+                bool benchmarkRegistrationTargetMet = registeredImages / (double)Math.Max(1, keys.Length) >= 0.98;
+                bool benchmarkReprojectionTargetMet = reprojectionQuality?.MeanReprojectionErrorPx is double meanErrorTarget && meanErrorTarget < 1.0;
+                report.Add($"  Sparse registration QA: {registeredImages}/{keys.Length} ({registeredImages / (double)keys.Length:P1}); benchmark targets: registration >=98%={(benchmarkRegistrationTargetMet ? "PASS" : "NOT MET")}, mean reprojection <1 px={(benchmarkReprojectionTargetMet ? "PASS" : "NOT MET")}; mean error={(reprojectionQuality?.MeanReprojectionErrorPx is double meanError ? meanError.ToString("F3", CultureInfo.InvariantCulture) + " px" : "n/a")}; matcher={matcherStopwatch.Elapsed}; mapper={mapperStopwatch.Elapsed} ({mapperCommand}); minimum={minimumRegisteredImages}; {sparseQaPath}");
                 if (reprojectionQualityWarning is not null)
                     report.Add("  Sparse reprojection QA warning: " + reprojectionQualityWarning);
                 await Run(colmap, new[]
