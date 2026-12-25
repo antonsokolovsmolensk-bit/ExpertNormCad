@@ -426,12 +426,14 @@ public static class Hce600GlobalGraphRegression
         {
             new Hce600GlobalGraphPartitioner.GateFrame("C", "task-a", 0, 0, 0),
             new Hce600GlobalGraphPartitioner.GateFrame("E1", "task-b", 100, 10, 0),
-            new Hce600GlobalGraphPartitioner.GateFrame("E2", "task-c", 200, 20, 0)
+            new Hce600GlobalGraphPartitioner.GateFrame("E2", "task-c", 200, 20, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("W1", "task-d", 300, -10, 0)
         };
         var collinearEdges = new[]
         {
             new Hce600GlobalGraphPartitioner.GateEdge("C", "E1", 40, 2, 10, 4),
-            new Hce600GlobalGraphPartitioner.GateEdge("C", "E2", 40, 2, 20, 4)
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "E2", 40, 2, 20, 4),
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "W1", 40, 2, 10, 4)
         };
         var collinear = Hce600GlobalGraphPartitioner.EvaluateGate(
             collinearFrames, collinearEdges, 2,
