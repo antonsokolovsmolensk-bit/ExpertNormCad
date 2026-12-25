@@ -383,7 +383,7 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
             exhaustiveFrames.Add(new Hce600GlobalGraphCandidateBuilder.Frame(
                 "task-b-" + i.ToString("D2", System.Globalization.CultureInfo.InvariantCulture),
                 "ImageTask_B", i, 1000 + Math.Cos(angle) * 54.0,
-                2000 + Math.Sin(angle) * 54.0, 10 + i * 7.5, null, null));
+                2000 + Math.Sin(angle) * 54.0, 100 + i * 7.5, null, null));
         }
         exhaustiveFrames.Add(new Hce600GlobalGraphCandidateBuilder.Frame(
             "task-c-outside", "ImageTask_C", 0, 1056, 2000, 10, null, null));
