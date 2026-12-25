@@ -1313,3 +1313,23 @@ Windows CI #3379 passed on exact source commit `da7fcacb82c07599bdfd7c53853ad4c7
 4. До полевого успеха статус: **исправление внесено, автоматическая проверка ожидается, полевая приёмка не пройдена**.
 
 Исходные DB/WAL/SHM, старые очереди и архивы результатов не изменять; повторный SIFT не запускать.
+
+## SQLite Error 14 после успешного destination checkpoint — уточнение 25.12.2026
+
+### Фактическое наблюдение
+В blackbox последнего полевого запуска `CreateConsistentColmapSnapshot` завершил checkpoint destination-копии успешно и записал `Destination_WAL_Remains=False`. Через 3 секунды `ReadColmapPairStates` упал на `SqliteConnection.Open()` с SQLite Error 14, указав тот же путь `Destination_DB`. Это локализует следующий разбор на различии параметров открытия в двух production-методах; сам успешный checkpoint не доказывает, что последующий reader использует те же параметры.
+
+### Исправление
+- `ReadColmapPairStates` использует минимальный builder, совпадающий с checkpoint по существенным параметрам: `DataSource=databasePath`, `Mode=ReadWrite`, `Pooling=false`.
+- Убраны `Mode=ReadOnly`, `Cache=Private` и нормализация через `Path.GetFullPath` из builder reader. `file://` URI не формируется.
+- До `SqliteConnection.Open()` blackbox фиксирует точную строку `ConnectionString`, путь и его длину, Mode и Pooling.
+
+### Регрессия
+Тест `TestConsistentColmapSnapshot` создаёт destination-путь ровно 205 символов, с кириллицей и пробелами; создаёт committed SQLite WAL; копирует DB и WAL без SHM; checkpoint-ит destination; затем вызывает production `ReadColmapPairStates` через reflection. Проверка длины 205 символов теперь стоит непосредственно перед этим вызовом. Таким образом проверяется именно production reader, а не только отдельный тестовый `SqliteConnection`.
+
+### Текущий статус и критерии закрытия
+- Код reader: изменён в `72e803290ba07e997e833cbf2b56bb2af31d3bec`.
+- Тест: усилен в `207148767b54356e663ab8dbd555619595af3463`.
+- Документация: данное уточнение синхронизирует прежнюю запись build 442; прежнее утверждение, что ReadColmapPairStates уже был ReadWrite в 442, было неверным для исходника на момент расследования.
+- Следом должны пройти Windows CI на exact SHA и публикация control prerelease ZIP.
+- Полевая приёмка остаётся отдельной: после установки нового prerelease повторить только Top-Up, сохранить blackbox и проверить успешное чтение пары, importer и конечный статус. Повторный SIFT не запускать; исходные DB/WAL/SHM, старые очереди и архивы результатов не менять.
