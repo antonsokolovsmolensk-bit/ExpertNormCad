@@ -171,10 +171,21 @@ public static class Hce600GlobalGraphRegression
     private static void TestConsistentColmapSnapshot(string root)
     {
         string sourceDirectory = Path.Combine(root, "исходная база с пробелами");
-        string destinationDirectory = Path.Combine(root, "каталог снимка", "вложенная папка");
+        string destinationRoot = Path.Combine(Path.GetTempPath(), "Экспертнормкад база с пробелами");
+        const string snapshotFileName = "colmap-snapshot-copy.db";
+        const int expectedSnapshotPathLength = 205;
+        int paddingLength = expectedSnapshotPathLength - destinationRoot.Length -
+            snapshotFileName.Length - 2;
+        Require(paddingLength > 0 && paddingLength < 240,
+            "The 205-character SQLite reader fixture path must fit in one Windows directory component.");
+        string destinationDirectory = Path.Combine(destinationRoot, new string('я', paddingLength));
         Directory.CreateDirectory(sourceDirectory);
         string sourcePath = Path.Combine(sourceDirectory, "colmap-snapshot-source.db");
-        string snapshotPath = Path.Combine(destinationDirectory, "colmap-snapshot-copy.db");
+        string snapshotPath = Path.Combine(destinationDirectory, snapshotFileName);
+        Require(Path.GetFullPath(snapshotPath).Length == expectedSnapshotPathLength &&
+            snapshotPath.Contains("Экспертнормкад база с пробелами", StringComparison.Ordinal) &&
+            snapshotPath.Contains('я'),
+            "Production reader regression must use an exact 205-character Cyrillic path containing spaces.");
 
         // Keep a real WAL-mode SQLite writer/reader handle open with Windows
         // read/write sharing while the snapshot is copied. This reproduces the
