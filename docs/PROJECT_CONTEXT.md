@@ -10023,3 +10023,10 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Контрольные commits исходников: `bd8252e2d78d521ade206bcc31d4f7072845fe37`, `1217342869c0180d56f77b17941c1581da291c04`, `bdb9f9839a64d67f1698a54cc56cf166c9a01981`, `232f109bc3c6eef59fff86568136782b218b6e27`, `27aa1a50a8b47322aa7fc1d0ea893e649d340d97`, `9b90ef44fca12fd818e4a7397fe1ed7609fec332`.
 - Следующий шаг — Windows CI на точном актуальном feature SHA; затем только control prerelease с `prerelease=true`, `draft=false`, `make_latest=false`, ZIP `ExpertNormCAD-Standard-win-x64.zip`. Не трогать `main` и stable `v1.10.56`.
 - Полевой SQLite Error 14 не считается исправленным до свежей диагностики с точным `SQLite_Backup_Stage` и успешного повторного Top-Up. При ошибке новый blackbox должен быть собран автоматически при отправке диагностики; ручной поиск логов не требуется.
+
+
+## 2026-12-25 — Regression alignment for automatic diagnostics upload
+
+- Windows CI run 3327 compiled the application successfully but failed in `tests/PreservationRegression/Program.cs` because its legacy assertion still required the removed original-photo/video picker and the old `UploadAsync(zipPath, mediaFiles, token)` call.
+- Updated the preservation regression to require the current automatic diagnostics flow: one automatic package, no manual file/photo/video selection, empty export/media lists, and upload without original-media attachments. The production UI behavior is unchanged by this test-only correction.
+- This is a CI test-maintenance fix, not evidence of a successful field SQLite Backup. The SQLite snapshot stage and CPU profile changes remain subject to exact-HEAD Windows CI and subsequent field Top-Up verification. Publish no control prerelease until Windows CI is green for the exact source SHA.
