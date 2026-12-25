@@ -633,6 +633,7 @@ namespace ExpertNormCAD
             }
             catch (Exception ex)
             {
+                ExpertNormCAD.Core.UiSound.PlayError();
                 SessionBlackBoxLogger.LogError("Полевая обработка / HCE600 MTP",
                     "Не удалось прочитать структуру контроллера на этапе ReadContentTree", ex,
                     new System.Collections.Generic.Dictionary<string, string>
