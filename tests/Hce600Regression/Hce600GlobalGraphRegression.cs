@@ -28,6 +28,16 @@ public static class Hce600GlobalGraphRegression
             "Balanced mode must allow up to eight logical CPUs while the default Safe profile remains capped at six.");
         Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12, balancedMode: true) == 6000,
             "Balanced mode must use a separate 60% Job Object CPU cap.");
+        Require(Hce600LaptopComputePolicy.DescribeAdaptiveLimits(12, highLoad: false, balancedMode: true)
+                .Contains("Balanced: максимум 8 логических CPU; Normal priority; Job Object 60%", StringComparison.Ordinal) &&
+            Hce600LaptopComputePolicy.DescribeAdaptiveLimits(12, highLoad: true, balancedMode: true)
+                .Contains("адаптивное понижение не применяется", StringComparison.Ordinal),
+            "Balanced resource diagnostics must report the actual eight-CPU/Normal/60% profile without Laptop Safe wording.");
+        Require(Hce600LaptopComputePolicy.DescribeAdaptiveLimits(12, highLoad: false, balancedMode: false)
+                .Contains("Laptop Safe: максимум 6 логических CPU; BelowNormal priority; Job Object 55%", StringComparison.Ordinal) &&
+            Hce600LaptopComputePolicy.DescribeAdaptiveLimits(12, highLoad: true, balancedMode: false)
+                .Contains("Laptop Safe: максимум 3 логических CPU; Idle priority; Job Object 55%", StringComparison.Ordinal),
+            "Laptop Safe diagnostics must report its normal and high-load CPU limits accurately.");
         bool priorBalancedSetting = AppSettingsManager.Current.Hce600BalancedModeEnabled;
         try
         {
