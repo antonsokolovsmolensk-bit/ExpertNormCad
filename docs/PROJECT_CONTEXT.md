@@ -10134,3 +10134,25 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 3. Build 442 — первый пакет, содержащий checkpoint изолированной копии и production reader в ReadWrite с регрессией на WAL-without-SHM. Это сильное автоматическое подтверждение исправления, но не полевая приёмка.
 4. Ни один из перечисленных прогонов не даёт основания повторно запускать SIFT или менять исходные DB/WAL/SHM, старые очереди и архивы результатов. Следующий контроль — повтор Top-Up на установленной 442 с сохранением blackbox.
 5. Состояния фиксировать раздельно: **КОД**, **CI/РЕГРЕССИЯ**, **ZIP**, **ПОЛЕ**, **ПРИНЯТО**. Успех одного уровня не подменяет следующий.
+
+## 25.12.2026 20:29 — Повторный полевой SQLite Error 14 после успешного checkpoint (диагностика 202908)
+
+Проверен новый приватный пакет `ExpertNormCAD_Diagnostics_20261225_202908_d7f32d4f.zip` (environment: app `1.10.15.0`, Windows 10, .NET 10.0.16). Последовательность 20:22:00–20:22:03:
+- `20:22:00.377`: скопирован destination `database.db`, размер 4,019,462,144 байта.
+- `20:22:00.438`: checkpoint изолированной destination-копии успешно завершён; `Destination_WAL_Remains=False`, `Source_DB_Touched=false`.
+- `20:22:00.445`: snapshot copy завершено; destination WAL отсутствует.
+- `20:22:03.888`: SQLite Error 14 в `SqliteConnection.Open()` внутри `ReadColmapPairStates` на том же destination path. Путь пользователя — около 205 символов, содержит кириллицу и пробелы.
+- Ресурсный профиль Balanced, 8 CPU affinity / Normal / Job Object 60%; нагрузка системы низкая. Эти параметры не объясняют ошибку открытия.
+
+### Аудит фактического кода и исправление
+- Повторная проверка `Core/Hce600GlobalGraphPreflight.cs` выявила расхождение: несмотря на прежнюю запись в документации о ReadWrite, фактический `ReadColmapPairStates` всё ещё задавал `DataSource = Path.GetFullPath(databasePath)`, `Mode=ReadOnly`, `Cache=Private`, `Pooling=false`. Значит, build 442 нельзя считать полевым доказательством успешного ReadWrite reader; прежняя запись была преждевременной.
+- Метод изменён: `SqliteConnectionStringBuilder` теперь задаёт только `DataSource = databasePath`, `Mode = ReadWrite`, `Pooling = false`. Убраны явные `Path.GetFullPath` и `Cache=Private`; строка подключения формируется в простом виде, как у успешного checkpoint destination.
+- Перед `Open()` добавлен blackbox Step с точной `ConnectionString`, исходным `DatabasePath`, длиной пути, Mode и Pooling. Это позволит отличить ошибку конфигурации подключения от последующих SQL/табличных ошибок.
+- Регрессия `TestConsistentColmapSnapshot` теперь вызывает production `ReadColmapPairStates` на destination-копии по точному пути длиной 205 символов: каталог содержит кириллицу и пробелы. В фикстуре присутствует checkpointed SQLite DB и запись `matches` для чтения production reader.
+- Изменения кода: `39900285270b205449ae9b8ec5b6570bbc91e499`; регрессии: `fe69485be12cb48c032c55c538b51d749618b1ab`. Эти коммиты сами по себе не подтверждают прохождение Windows CI.
+
+### Текущий статус
+- Полевой факт: checkpoint и закрытие destination WAL прошли; затем reader Open упал. Ошибка локализована уже не в копировании и не в checkpoint, а в открытии DB методом `ReadColmapPairStates`.
+- Кодовая гипотеза теперь адресно проверяется упрощённой строкой подключения и точным blackbox-логом. Причину считать окончательно установленной можно только после зелёной регрессии и, особенно, нового полевого Top-Up.
+- Требуется зелёный Windows CI на точном package commit и затем отдельный control prerelease ZIP. Не объявлять новый пакет опубликованным до проверки статуса workflow и наличия release assets.
+- Исходную COLMAP DB, WAL/SHM, очереди и архивы результатов не изменять; повторный SIFT не запускать.
