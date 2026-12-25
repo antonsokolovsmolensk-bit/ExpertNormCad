@@ -1152,3 +1152,13 @@ The readable report does not contain the `Global Graph: reuse SIFT базы...` 
 GitHub verification for code/package commit `18bf2a9f4fdbc20aa9a696b9ac5015d668f9d66a`: Windows CI run `51720569533` (build `3314`) and Feature control prerelease run `51720569537` (control `377`) both succeeded. Automated regression success is not a substitute for a successful field Top-Up.
 
 Before Gate/Mapper/OpenMVS, obtain the dedicated current `blackbox_20261225_*.log` with the full exception and inner exception. Do not rerun SIFT, mutate the source COLMAP database or its WAL/SHM, touch old queues, or modify `main` / stable `v1.10.56`.
+
+## Diagnostic blackbox capture for SQLite snapshot failures (2026-12-25)
+
+The build 377 diagnostic package confirmed the installed version but did not contain the 2026-12-25 blackbox entry or the SQLite Error 14 stack trace. Source inspection identified the gap: the general uploader enumerated *.log recursively under SessionLogs, but CreateConsistentColmapSnapshot caught SqliteException and rethrew an IOException without sending the exception to SessionBlackBoxLogger. Thus the failure was not represented in the central blackbox.
+
+The snapshot helper now logs every exception across path validation, destination-directory creation, source open, destination open, and BackupDatabase. The blackbox event includes the full exception/stack, source and destination paths, source existence, WAL/SHM presence, destination-directory state, and SQLite open modes. The exception is then rethrown; SQLite exceptions retain the contextual IOException wrapper.
+
+The manual diagnostic package collector now copies blackbox_*.log before other SessionLogs process logs and labels those files [PRIORITY BLACKBOX] in the collection manifest. Copy errors and budget skips are explicit. Existing limits remain 8 MiB per file and 48 MiB for SessionLogs as a whole.
+
+Code commits: 7efb789ff52ee88298bcc63b90d723d569759f7f and f25866cda9b69b1baa27865b31e1a5334d93fa0e. This is source-level remediation only; exact-HEAD Windows CI, a new control prerelease, and field confirmation are still required. Build 377 does not contain this fix. Preserve the source SIFT database, WAL/SHM, old queues, and existing results; do not rerun SIFT.
