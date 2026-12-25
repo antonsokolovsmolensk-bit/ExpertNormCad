@@ -107,7 +107,6 @@ namespace ExpertNormCAD
                 if (check.HasUpdate && check.Manifest != null)
                 {
                     ShowUpdateSettingsIndicator("Доступна новая версия ExpertNormCAD");
-                    UiSound.PlayNotice();
                 }
             }
             catch (Exception ex)
@@ -130,7 +129,6 @@ namespace ExpertNormCAD
                 if (build == null || build.BuildNumber <= AppUpdaterEngine.GetCurrentBuildNumber()) return;
 
                 ShowUpdateSettingsIndicator($"Доступна контрольная сборка {build.BuildNumber}");
-                UiSound.PlayNotice();
             }
             catch (Exception ex)
             {
@@ -139,10 +137,13 @@ namespace ExpertNormCAD
         }
 
         private System.Windows.Threading.DispatcherTimer? _updateSettingsIndicatorTimer;
+        private bool _updateSettingsIndicatorActive;
 
         private void ShowUpdateSettingsIndicator(string tooltip)
         {
             if (BtnAppSettings == null) return;
+            if (!_updateSettingsIndicatorActive) UiSound.PlayNotice();
+            _updateSettingsIndicatorActive = true;
             _updateSettingsIndicatorTimer?.Stop();
             BtnAppSettings.Content = "🔴 Настройка";
             BtnAppSettings.Background = new System.Windows.Media.SolidColorBrush(
@@ -164,6 +165,7 @@ namespace ExpertNormCAD
                 BtnAppSettings.Foreground = System.Windows.Media.Brushes.White;
                 BtnAppSettings.ToolTip = "Настройки";
                 _updateSettingsIndicatorTimer = null;
+                _updateSettingsIndicatorActive = false;
             };
             timer.Start();
         }
