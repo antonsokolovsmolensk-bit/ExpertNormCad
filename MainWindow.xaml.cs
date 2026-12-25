@@ -101,44 +101,25 @@ namespace ExpertNormCAD
         {
             try
             {
-                // Даём окну полностью открыться, чтобы запрос обновления не задерживал запуск.
+                // Проверка не прерывает работу и не предлагает скачивание.
                 await Task.Delay(1800);
                 var check = await AppUpdaterEngine.CheckForGitHubUpdatesAsync();
-                if (!check.HasUpdate || check.Manifest == null) return;
-
-                string notes = string.IsNullOrWhiteSpace(check.Manifest.Notes)
-                    ? "Исправления и улучшения программы."
-                    : check.Manifest.Notes;
-                if (notes.Length > 1200) notes = notes.Substring(0, 1200) + "…";
-
-                var prompt = new UpdatePromptWindow(check.Manifest.Version, notes) { Owner = this };
-                if (prompt.ShowDialog() != true || !prompt.InstallRequested) return;
-
-                var updateWindow = new UpdateProgressWindow(check.Manifest.Version) { Owner = this };
-                updateWindow.Show();
-                var updateProgress = new Progress<UpdateProgress>(updateWindow.SetProgress);
-                var installed = await AppUpdaterEngine.InstallUpdateAndRestartAsync(
-                    AppUpdaterEngine.ResolveUpdatesFolder(), check.Manifest, updateProgress);
-                updateWindow.Close();
-                if (!installed.Ok)
-                    MessageBox.Show(installed.Message, "Не удалось установить обновление",
-                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (check.HasUpdate && check.Manifest != null)
+                {
+                    ShowUpdateSettingsIndicator("Доступна новая версия ExpertNormCAD");
+                    UiSound.PlayNotice();
+                }
             }
             catch (Exception ex)
             {
-                // Недоступность GitHub не должна мешать обычной работе программы.
                 System.Diagnostics.Debug.WriteLine($"Проверка обновлений: {ex.Message}");
             }
             finally
             {
-                // Проверяем тестовый канал после завершения стабильного диалога, не смешивая окна.
                 await CheckForControlBuildNotificationOnStartupAsync();
             }
         }
 
-        // Test channel is checked independently from stable GitHub Releases.
-        // This startup path only notifies and can open Settings; installation stays behind
-        // the explicit action in the dedicated "Контрольные сборки" settings section.
         private async Task CheckForControlBuildNotificationOnStartupAsync()
         {
             try
@@ -146,34 +127,45 @@ namespace ExpertNormCAD
                 await Task.Delay(2600);
                 var result = await AppUpdaterEngine.GetLatestControlBuildAsync();
                 var build = result.Build;
-                if (build == null || build.BuildNumber <= 0) return;
+                if (build == null || build.BuildNumber <= AppUpdaterEngine.GetCurrentBuildNumber()) return;
 
-                int installedBuildNumber = AppUpdaterEngine.GetCurrentBuildNumber();
-                if (build.BuildNumber <= installedBuildNumber) return;
-
-                string notes = string.IsNullOrWhiteSpace(build.Notes)
-                    ? "Контрольная сборка прошла публикацию после успешного CI."
-                    : build.Notes;
-                if (notes.Length > 900) notes = notes.Substring(0, 900) + "…";
-
-                var answer = MessageBox.Show(
-                    $"Доступна новая контрольная сборка ExpertNormCAD.\n\n" +
-                    $"{build.Name}\nТег: {build.Tag}\nУстановленная сборка: {installedBuildNumber}\n" +
-                    $"Новая сборка: {build.BuildNumber}\n\n{notes}\n\n" +
-                    "Это отдельный тестовый канал. Стабильная версия не изменяется. " +
-                    "Открыть настройки и перейти к блоку «Контрольные сборки»?",
-                    "Доступна контрольная сборка ExpertNormCAD",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Information);
-
-                if (answer == MessageBoxResult.Yes)
-                    BtnAppSettings_Click(this, new RoutedEventArgs());
+                ShowUpdateSettingsIndicator($"Доступна контрольная сборка {build.BuildNumber}");
+                UiSound.PlayNotice();
             }
             catch (Exception ex)
             {
-                // A failed test-channel check must never interfere with the stable updater.
                 System.Diagnostics.Debug.WriteLine($"Проверка контрольных сборок: {ex.Message}");
             }
+        }
+
+        private System.Windows.Threading.DispatcherTimer? _updateSettingsIndicatorTimer;
+
+        private void ShowUpdateSettingsIndicator(string tooltip)
+        {
+            if (BtnAppSettings == null) return;
+            _updateSettingsIndicatorTimer?.Stop();
+            BtnAppSettings.Content = "🔴 Настройка";
+            BtnAppSettings.Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(127, 29, 29));
+            BtnAppSettings.Foreground = System.Windows.Media.Brushes.White;
+            BtnAppSettings.ToolTip = tooltip + ". Индикатор исчезнет автоматически примерно через две минуты.";
+            var timer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMinutes(2)
+            };
+            _updateSettingsIndicatorTimer = timer;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (BtnAppSettings == null) return;
+                BtnAppSettings.Content = "⚙️";
+                BtnAppSettings.Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(37, 43, 54));
+                BtnAppSettings.Foreground = System.Windows.Media.Brushes.White;
+                BtnAppSettings.ToolTip = "Настройки";
+                _updateSettingsIndicatorTimer = null;
+            };
+            timer.Start();
         }
 
         private static string GetBuildVersionDisplay()
