@@ -1010,15 +1010,23 @@ public static class Hce600GlobalGraphPreflight
         var candidateByPair = candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var imageIdByName = new Dictionary<string, long>(StringComparer.Ordinal);
+        var imageNameById = new Dictionary<long, string>();
         using (var connection = new SqliteConnection(destinationBuilder.ToString()))
         {
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText = "SELECT image_id,name FROM images;";
             using var reader = command.ExecuteReader();
-            while (reader.Read()) imageIdByName[reader.GetString(1).Replace('\\\\', '/')] = reader.GetInt64(0);
+            while (reader.Read())
+            {
+                string name = reader.GetString(1).Replace('\\\\', '/');
+                long id = reader.GetInt64(0);
+                imageIdByName[name] = id;
+                imageNameById[id] = name;
+            }
         }
 
+        var rawNamesByPairId = new Dictionary<long, (string ImageA, string ImageB)>();
         foreach (var group in candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal))
         {
             var edge = group.First();
@@ -1031,77 +1039,173 @@ public static class Hce600GlobalGraphPreflight
             long low = Math.Min(imageA, imageB), high = Math.Max(imageA, imageB);
             long pairId = checked(2147483647L * low + high);
             pairIds[pairId] = group.Key;
+            rawNamesByPairId[pairId] = (imageNameById[low], imageNameById[high]);
         }
 
         Dictionary<long, ColmapPairState> before = ReadColmapPairStates(destinationBuilder.ToString(), pairIds.Keys);
         var delta = pairIds.Where(x => !before.TryGetValue(x.Key, out ColmapPairState? state) || !state.HasGeometry)
             .ToArray();
-        int rawMatchesAwaitingVerification = delta.Count(x =>
-            before.TryGetValue(x.Key, out ColmapPairState? state) && state.HasMatches);
+        long[] rawDeltaIds = delta.Where(x =>
+            before.TryGetValue(x.Key, out ColmapPairState? state) && state.HasMatches)
+            .Select(x => x.Key).ToArray();
+        long[] pairDeltaIds = delta.Where(x => !rawDeltaIds.Contains(x.Key)).Select(x => x.Key).ToArray();
         int alreadyVerified = pairIds.Count - delta.Length;
-        progress?.Report($"Global Graph Top-Up: snapshot готов; pairs={pairIds.Count:N0}; уже имеют two_view_geometries={alreadyVerified:N0}; delta={delta.Length:N0}; raw matches без geometry={rawMatchesAwaitingVerification:N0}.");
+        progress?.Report($"Global Graph Top-Up: snapshot готов; pairs={pairIds.Count:N0}; уже имеют two_view_geometries={alreadyVerified:N0}; delta={delta.Length:N0}; raw matches без geometry={rawDeltaIds.Length:N0}; без raw matches={pairDeltaIds.Length:N0}.");
 
         if (delta.Length > 0)
         {
-            string matchListPath = Path.Combine(workspace, "candidate-top-up-pairs.txt");
-            var lines = new List<string>(delta.Length);
-            foreach (var item in delta)
-            {
-                string framePair = item.Value;
-                var edge = candidateByPair[framePair];
-                lines.Add(virtualByFrame[edge.FrameIdA] + " " + virtualByFrame[edge.FrameIdB]);
-            }
-            File.WriteAllLines(matchListPath, lines.Distinct(StringComparer.Ordinal)
-                .OrderBy(x => x, StringComparer.Ordinal), new UTF8Encoding(false));
-
             string logsRoot = Path.Combine(workspace, "logs");
             Directory.CreateDirectory(logsRoot);
-            string logPath = Path.Combine(logsRoot, "candidate-top-up-matches-importer.log");
-            string[] arguments =
+
+            // Existing raw correspondences are exported from the copied DB and fed
+            // through COLMAP's raw importer, which performs geometric verification
+            // without replacing them with a fresh descriptor-matching pass.
+            if (rawDeltaIds.Length > 0)
             {
-                "matches_importer", "--database_path", destinationDatabasePath,
-                "--match_list_path", matchListPath, "--match_type", "pairs",
-                "--FeatureMatching.use_gpu", "0",
-                "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                "--TwoViewGeometry.max_error", "4",
-                "--TwoViewGeometry.min_num_inliers", "15",
-                "--TwoViewGeometry.min_inlier_ratio", "0.25",
-                "--TwoViewGeometry.confidence", "0.999",
-                "--TwoViewGeometry.max_num_trials", "10000"
-            };
-            bool batch = colmap.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
-            var psi = new ProcessStartInfo
-            {
-                FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : colmap,
-                WorkingDirectory = workspace, UseShellExecute = false,
-                RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
-            };
-            if (batch)
-            {
-                psi.ArgumentList.Add("/d");
-                psi.ArgumentList.Add("/c");
-                psi.ArgumentList.Add(colmap);
+                string rawMatchListPath = Path.Combine(workspace, "candidate-top-up-raw-matches.txt");
+                WriteRawMatchImporterList(destinationBuilder.ToString(), rawDeltaIds,
+                    rawNamesByPairId, rawMatchListPath, token);
+                await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
+                    rawMatchListPath, "raw", workspace,
+                    Path.Combine(logsRoot, "candidate-top-up-raw-verification.log"),
+                    threads, token).ConfigureAwait(false);
             }
-            foreach (string argument in arguments) psi.ArgumentList.Add(argument);
-            await PhotogrammetryProcessDiagnostics.RunAsync(
-                psi, "COLMAP", "matches_importer", logPath,
-                "pipeline=HCE600-GlobalGraph-IncrementalCandidateTopUp", token,
-                activityFilePath: destinationDatabasePath).ConfigureAwait(false);
+
+            // Pairs with no raw correspondences use existing SIFT descriptors to
+            // compute matches and verify geometry; no SIFT extraction is repeated.
+            if (pairDeltaIds.Length > 0)
+            {
+                string matchListPath = Path.Combine(workspace, "candidate-top-up-pairs.txt");
+                var lines = new List<string>(pairDeltaIds.Length);
+                foreach (long pairId in pairDeltaIds)
+                {
+                    string framePair = pairIds[pairId];
+                    var edge = candidateByPair[framePair];
+                    lines.Add(virtualByFrame[edge.FrameIdA] + " " + virtualByFrame[edge.FrameIdB]);
+                }
+                File.WriteAllLines(matchListPath, lines.Distinct(StringComparer.Ordinal)
+                    .OrderBy(x => x, StringComparer.Ordinal), new UTF8Encoding(false));
+                await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
+                    matchListPath, "pairs", workspace,
+                    Path.Combine(logsRoot, "candidate-top-up-pairs-matching.log"),
+                    threads, token).ConfigureAwait(false);
+            }
 
             Dictionary<long, ColmapPairState> after = ReadColmapPairStates(destinationBuilder.ToString(), delta.Select(x => x.Key));
-            var unresolvedRaw = delta.Where(x =>
-                before.TryGetValue(x.Key, out ColmapPairState? oldState) && oldState.HasMatches &&
-                (!after.TryGetValue(x.Key, out ColmapPairState? newState) || !newState.HasGeometry)).ToArray();
-            if (unresolvedRaw.Length > 0)
-                throw new InvalidDataException($"COLMAP Top-Up left {unresolvedRaw.Length} pairs with pre-existing raw matches but no two_view_geometries row. Refusing to silently discard raw correspondences; inspect {logPath}.");
-            int matchedWithoutGeometry = delta.Count(x =>
-                after.TryGetValue(x.Key, out ColmapPairState? state) && state.HasMatches && !state.HasGeometry);
-            if (matchedWithoutGeometry > 0)
-                throw new InvalidDataException($"COLMAP Top-Up produced raw matches for {matchedWithoutGeometry} pairs but no two_view_geometries row. Geometric verification is incomplete; inspect {logPath}.");
+            var unresolved = delta.Where(x =>
+                after.TryGetValue(x.Key, out ColmapPairState? state) && state.HasMatches && !state.HasGeometry)
+                .ToArray();
+            if (unresolved.Length > 0)
+                throw new InvalidDataException($"COLMAP Top-Up left {unresolved.Length} pairs with raw matches but no two_view_geometries row. Refusing to silently drop correspondences; inspect the candidate-top-up logs.");
+            int verifiedGeometry = delta.Count(x =>
+                after.TryGetValue(x.Key, out ColmapPairState? state) && state.HasGeometry);
             int noDescriptorMatches = delta.Count(x =>
                 !after.TryGetValue(x.Key, out ColmapPairState? state) || !state.HasMatches);
-            progress?.Report($"Global Graph Top-Up: geometric verification завершена; new geometry rows={delta.Length - noDescriptorMatches:N0}; без descriptor matches={noDescriptorMatches:N0}; unresolved raw matches=0.");
+            progress?.Report($"Global Graph Top-Up: verification complete; geometry rows added={verifiedGeometry:N0}; no descriptor matches={noDescriptorMatches:N0}; unresolved matched pairs=0.");
         }
+    }
+
+    private static async Task RunTopUpMatchesImporterAsync(
+        string colmap, string databasePath, string matchListPath, string matchType,
+        string workspace, string logPath, int threads, CancellationToken token)
+    {
+        string[] arguments =
+        {
+            "matches_importer", "--database_path", databasePath,
+            "--match_list_path", matchListPath, "--match_type", matchType,
+            "--FeatureMatching.use_gpu", "0",
+            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+            "--TwoViewGeometry.max_error", "4",
+            "--TwoViewGeometry.min_num_inliers", "15",
+            "--TwoViewGeometry.min_inlier_ratio", "0.25",
+            "--TwoViewGeometry.confidence", "0.999",
+            "--TwoViewGeometry.max_num_trials", "10000"
+        };
+        bool batch = colmap.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+        var psi = new ProcessStartInfo
+        {
+            FileName = batch ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe") : colmap,
+            WorkingDirectory = workspace, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+        };
+        if (batch)
+        {
+            psi.ArgumentList.Add("/d");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(colmap);
+        }
+        foreach (string argument in arguments) psi.ArgumentList.Add(argument);
+        await PhotogrammetryProcessDiagnostics.RunAsync(
+            psi, "COLMAP", "matches_importer-" + matchType, logPath,
+            "pipeline=HCE600-GlobalGraph-IncrementalCandidateTopUp", token,
+            activityFilePath: databasePath).ConfigureAwait(false);
+    }
+
+    private static void WriteRawMatchImporterList(
+        string databasePath, IReadOnlyCollection<long> pairIds,
+        IReadOnlyDictionary<long, (string ImageA, string ImageB)> imageNames,
+        string outputPath, CancellationToken token)
+    {
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
+        }.ToString();
+        using var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "CREATE TEMP TABLE RequestedRawPairs(pair_id INTEGER PRIMARY KEY);";
+            command.ExecuteNonQuery();
+        }
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "INSERT OR IGNORE INTO RequestedRawPairs(pair_id) VALUES($id);";
+            var parameter = command.Parameters.Add("$id", SqliteType.Integer);
+            command.Prepare();
+            int count = 0;
+            foreach (long id in pairIds)
+            {
+                if ((++count & 4095) == 0) token.ThrowIfCancellationRequested();
+                parameter.Value = id;
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+        var output = new StringBuilder();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = @"SELECT m.pair_id,m.rows,m.cols,m.data FROM matches AS m
+ WHERE m.pair_id IN (SELECT pair_id FROM RequestedRawPairs) ORDER BY m.pair_id;";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                long pairId = reader.GetInt64(0);
+                int rows = reader.GetInt32(1);
+                int cols = reader.GetInt32(2);
+                byte[] data = ReadNullableBlob(reader, 3);
+                if (rows <= 0) continue;
+                if (cols != 2 || data.Length != checked(rows * 2 * sizeof(uint)))
+                    throw new InvalidDataException($"COLMAP raw matches BLOB is malformed for pair_id={pairId}: rows={rows}, cols={cols}, bytes={data.Length}.");
+                if (!imageNames.TryGetValue(pairId, out var names))
+                    throw new InvalidDataException("Missing image-name mapping for raw COLMAP pair_id=" + pairId);
+                output.Append(names.ImageA).Append(' ').AppendLine(names.ImageB);
+                for (int i = 0; i < rows; i++)
+                {
+                    uint indexA = BitConverter.ToUInt32(data, i * 2 * sizeof(uint));
+                    uint indexB = BitConverter.ToUInt32(data, (i * 2 + 1) * sizeof(uint));
+                    output.Append(indexA.ToString(CultureInfo.InvariantCulture)).Append(' ')
+                        .AppendLine(indexB.ToString(CultureInfo.InvariantCulture));
+                }
+                output.AppendLine();
+            }
+        }
+        File.WriteAllText(outputPath, output.ToString(), new UTF8Encoding(false));
     }
 
     private static Dictionary<long, ColmapPairState> ReadColmapPairStates(
@@ -1131,19 +1235,21 @@ public static class Hce600GlobalGraphPreflight
             command.CommandText = "INSERT OR IGNORE INTO RequestedTopUpPairs(pair_id) VALUES($id);";
             var parameter = command.Parameters.Add("$id", SqliteType.Integer);
             command.Prepare();
+            int count = 0;
             foreach (long id in ids)
             {
+                if ((++count & 4095) == 0) { }
                 parameter.Value = id;
                 command.ExecuteNonQuery();
             }
             transaction.Commit();
         }
-        var matches = new HashSet<long>();
+        var matches = new Dictionary<long, int>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT pair_id FROM matches WHERE pair_id IN (SELECT pair_id FROM RequestedTopUpPairs);";
+            command.CommandText = "SELECT pair_id,rows FROM matches WHERE pair_id IN (SELECT pair_id FROM RequestedTopUpPairs);";
             using var reader = command.ExecuteReader();
-            while (reader.Read()) matches.Add(reader.GetInt64(0));
+            while (reader.Read()) matches[reader.GetInt64(0)] = reader.GetInt32(1);
         }
         var geometry = new HashSet<long>();
         using (var command = connection.CreateCommand())
@@ -1152,9 +1258,10 @@ public static class Hce600GlobalGraphPreflight
             using var reader = command.ExecuteReader();
             while (reader.Read()) geometry.Add(reader.GetInt64(0));
         }
-        foreach (long id in ids) result[id] = new ColmapPairState(matches.Contains(id), geometry.Contains(id));
+        foreach (long id in ids) result[id] = new ColmapPairState(matches.TryGetValue(id, out int rows) && rows > 0, geometry.Contains(id));
         return result;
     }
+
 
     private static int ChannelPriority(string channel) => channel switch
     {
