@@ -25,6 +25,7 @@ namespace ExpertNormCAD.Core;
 public static class Hce600GlobalGraphPreflight
 {
     private const int CandidateTopUpBatchSize = 4000;
+    private const int BlockExhaustivePairBatchSize = 4000;
     public sealed record TaskInput(string Name, string Directory, IReadOnlyList<string> Images,
         string BaseId, string CoordinateShiftId);
 
@@ -1023,7 +1024,8 @@ public static class Hce600GlobalGraphPreflight
         int ExistingVerifiedPairs, int ExistingRawMatchPairs);
 
     public sealed record MissingBlockPairsResult(int ImageCount, int TotalPossiblePairs,
-        int ExistingVerifiedPairs, IReadOnlyList<long> MissingPairIds);
+        int ExistingVerifiedPairs, IReadOnlyList<long> MissingPairIds,
+        IReadOnlyList<string> BatchFiles);
 
     /// <summary>
     /// Reuses the global Top-Up database for one pooled block. A new SQLite Backup API
@@ -1142,9 +1144,24 @@ public static class Hce600GlobalGraphPreflight
         }
         long total = (long)images.Count * (images.Count - 1) / 2;
         var missing = new List<long>();
-        string? directory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+        var batchFiles = new List<string>();
+        string fullOutputPath = Path.GetFullPath(outputPath);
+        string? directory = Path.GetDirectoryName(fullOutputPath);
         if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
-        using (var output = new StreamWriter(outputPath, false, new UTF8Encoding(false)))
+        string stem = Path.GetFileNameWithoutExtension(fullOutputPath);
+        string extension = Path.GetExtension(fullOutputPath);
+        StreamWriter? output = null;
+        int batchNumber = 0, pairsInBatch = 0;
+        void OpenNextBatch()
+        {
+            batchNumber++;
+            string batchPath = batchNumber == 1 ? fullOutputPath :
+                Path.Combine(directory ?? "", $"{stem}_{batchNumber:D4}{extension}");
+            output = new StreamWriter(new FileStream(batchPath, FileMode.CreateNew,
+                FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+            batchFiles.Add(batchPath);
+        }
+        try
         {
             for (int i = 0; i < images.Count; i++)
             for (int j = i + 1; j < images.Count; j++)
@@ -1154,14 +1171,23 @@ public static class Hce600GlobalGraphPreflight
                 long high = Math.Max(images[i].Id, images[j].Id);
                 long pairId = 2147483647L * low + high;
                 if (verified.Contains(pairId)) continue;
+                if (output is null) OpenNextBatch();
                 missing.Add(pairId);
-                output.Write(images[i].Name);
+                output!.Write(images[i].Name);
                 output.Write(' ');
                 output.WriteLine(images[j].Name);
+                pairsInBatch++;
+                if (pairsInBatch >= BlockExhaustivePairBatchSize)
+                {
+                    output.Dispose();
+                    output = null;
+                    pairsInBatch = 0;
+                }
             }
         }
+        finally { output?.Dispose(); }
         return new MissingBlockPairsResult(images.Count, checked((int)Math.Min(int.MaxValue, total)),
-            verified.Count, missing);
+            verified.Count, missing, batchFiles);
     }
 
     /// <summary>Counts missing verified geometry for pairs that already have raw matches.</summary>
