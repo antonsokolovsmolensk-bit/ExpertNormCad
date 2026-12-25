@@ -901,7 +901,7 @@ Resume discovery also scans timestamped sibling output roots sharing the selecte
 
 На commit e68f8db1ad9feff98e5a3a12d07eef000900f53d Windows build #3219 (run 51611133570) упал на CS0103 для трёх локальных переменных preflight; feature prerelease #282 (run 51611133571) остановлен зависимым gate. После восстановления построения turningEvents, featureTasks, pipelineSourceMap создан commit dc189fa939003c07e2de7fc82760b7ad23ee1b19. Новая проверка exact HEAD ещё не подтверждена. Не публиковать ZIP до зелёного Windows CI и проверки asset/SHA-256.
 
-Resume scope: повторно использовать только совпадающие frame inventory/FileHash, virtual images, keypoints и все сохранённые two_view_geometries для persisted CandidateEdges. Старые SQLite открываются read-only; создаётся новый timestamped run. Это повторное использование Global Graph SIFT/RANSAC, не обещание автоматического resume pooled mapper/OpenMVS.
+Resume/Top-Up scope: повторно использовать только совпадающие frame inventory/FileHash, virtual images, keypoints и корректные SIFT descriptors. Существующие two_view_geometries сохраняются; пары без geometry проходят delta Top-Up с отдельными raw/pairs importer режимами в согласованной копии DB. Старые SQLite открываются read-only; создаётся новый timestamped run. Это повторное использование Global Graph SIFT и дозаполнение candidate geometry, не обещание автоматического resume pooled mapper/OpenMVS.
 
 
 ## 2026-12-25 — исправление Gate topology и COLMAP geometry read
@@ -985,7 +985,7 @@ The current implementation:
 
 COLMAP documents that `pairs` performs feature matching plus geometric verification, while `raw` verifies supplied correspondences; the official database schema separates raw `matches` from `two_view_geometries`. References: https://github.com/colmap/colmap/issues/1837 and https://colmap.github.io/database.html.
 
-This is an implementation claim only. Exact-HEAD Windows CI, fixture-level regression for raw-match export/import, and a real post-Top-Up Gate are still pending. All old runs, queues, DBs and products remain protected.
+Regression fixtures now cover WAL-consistent snapshot creation, source immutability/no-overwrite, and exact raw-match export ordering. The first exact build found a source character-literal typo; fixed in `78283030`. The current code HEAD is `8b4633c8a368e3add94bfacc1a0e683c80ac183a`; exact-HEAD Windows CI and a real post-Top-Up Gate are still pending. All old runs, queues, DBs and products remain protected.
 
 
 ## 2026-12-25 — Stage 5/6 density and orthophoto audit
