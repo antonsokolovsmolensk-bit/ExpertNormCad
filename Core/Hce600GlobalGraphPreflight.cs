@@ -69,6 +69,14 @@ public static class Hce600GlobalGraphPreflight
         string runRoot = Path.Combine(outputRoot, "_GLOBAL_GRAPH_RUNS", runId);
         Directory.CreateDirectory(runRoot);
         string databasePath = Path.Combine(runRoot, "hce600_global_graph.sqlite");
+        int nativePathLength = Math.Max(databasePath.Length, Path.GetFullPath(colmap).Length);
+        if (nativePathLength > 220)
+        {
+            string warning = $"HCE600: путь к рабочей БД/COLMAP для нативного процесса имеет {nativePathLength} символов (>220); возможен риск Windows MAX_PATH. Рекомендуется более короткий корневой каталог результатов.";
+            progress?.Report(warning);
+            SessionBlackBoxLogger.LogError("HCE600 / Global Graph", warning, null,
+                new Dictionary<string,string> { ["COLMAP_Path_Length"] = Path.GetFullPath(colmap).Length.ToString(CultureInfo.InvariantCulture), ["Database_Path_Length"] = databasePath.Length.ToString(CultureInfo.InvariantCulture), ["Database_Path"] = databasePath, ["COLMAP_Path"] = Path.GetFullPath(colmap) });
+        }
         string reportPath = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_GATE.txt");
         string framesCsv = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_FRAMES.csv");
         string edgesCsv = Path.Combine(runRoot, "HCE600_GLOBAL_GRAPH_EDGES.csv");
@@ -348,7 +356,9 @@ public static class Hce600GlobalGraphPreflight
         var connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = Path.GetFullPath(databasePath),
-            Mode = SqliteOpenMode.ReadOnly,
+            // This is the isolated, checkpointed Top-Up copy; SQLite may need
+            // read/write access for its WAL index and temporary requested-pair table.
+            Mode = SqliteOpenMode.ReadWrite,
             Cache = SqliteCacheMode.Private,
             Pooling = false
         }.ToString();
@@ -1073,7 +1083,25 @@ public static class Hce600GlobalGraphPreflight
             // SHM is a transient WAL index and lock file; do not clone it.
             stage = "verify-copy"; if (!File.Exists(destination) || new FileInfo(destination).Length != dbLength) throw new IOException("Copied database size mismatch.");
             if (File.Exists(wal) != File.Exists(destination + "-wal")) throw new IOException("Copied WAL presence differs from source.");
-            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: копирование завершено", metrics: new Dictionary<string,string> { ["Source_DB"] = source, ["Destination_DB"] = destination, ["WAL_Copied"] = File.Exists(destination + "-wal").ToString(), ["SHM_Copied"] = "false; SQLite recreates it" });
+            // The snapshot is isolated from COLMAP. Open only this copy read/write so
+            // SQLite can create its own SHM index and checkpoint the copied WAL into DB.
+            stage = "checkpoint-destination-wal";
+            var checkpointBuilder = new SqliteConnectionStringBuilder
+            {
+                DataSource = destination, Mode = SqliteOpenMode.ReadWrite,
+                Cache = SqliteCacheMode.Private, Pooling = false
+            };
+            using (var checkpointConnection = new SqliteConnection(checkpointBuilder.ToString()))
+            {
+                checkpointConnection.Open();
+                using var checkpoint = checkpointConnection.CreateCommand();
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                using var reader = checkpoint.ExecuteReader();
+                if (reader.Read() && reader.GetInt64(0) != 0)
+                    throw new IOException("SQLite could not checkpoint the copied WAL because the destination remained busy.");
+            }
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: WAL скопии checkpoint выполнен", metrics: new Dictionary<string,string> { ["Destination_DB"] = destination, ["Destination_WAL_Remains"] = File.Exists(destination + "-wal").ToString(), ["Source_DB_Touched"] = "false" });
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "SQLite snapshot: копирование завершено", metrics: new Dictionary<string,string> { ["Source_DB"] = source, ["Destination_DB"] = destination, ["WAL_Copied"] = File.Exists(destination + "-wal").ToString(), ["SHM_Copied"] = "false; SQLite creates it on isolated copy" });
         }
         catch (Exception ex)
         {
