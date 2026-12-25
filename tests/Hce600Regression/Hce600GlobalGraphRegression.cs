@@ -27,6 +27,29 @@ public static class Hce600GlobalGraphRegression
             "Balanced mode must allow up to eight logical CPUs while the default Safe profile remains capped at six.");
         Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12, balancedMode: true) == 6000,
             "Balanced mode must use a separate 60% Job Object CPU cap.");
+        bool priorBalancedSetting = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+        try
+        {
+            AppSettingsManager.Current.Hce600BalancedModeEnabled = false;
+            var safeFeatureArgs = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
+                "database.db", "images", 12, 2500);
+            Require(safeFeatureArgs[safeFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads") + 1] == "6",
+                "Pooled feature extraction must use the six-thread Safe profile by default.");
+            AppSettingsManager.Current.Hce600BalancedModeEnabled = true;
+            var balancedFeatureArgs = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
+                "database.db", "images", 12, 2500);
+            Require(balancedFeatureArgs[balancedFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads") + 1] == "8",
+                "Pooled feature extraction must propagate the opt-in eight-thread Balanced profile.");
+        }
+        finally { AppSettingsManager.Current.Hce600BalancedModeEnabled = priorBalancedSetting; }
+
+        Require(Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads == 2,
+            "HCE600 OpenMVS CPU densification must remain limited to two threads.");
+        var levelOneDenseArgs = GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
+            "scene.mvs", 2, GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, resolutionLevel: 1);
+        int levelArgIndex = levelOneDenseArgs.ToList().IndexOf("--resolution-level");
+        Require(levelArgIndex >= 0 && levelOneDenseArgs[levelArgIndex + 1] == "1",
+            "OpenMVS pooled dense arguments must preserve the selected Level 1 resolution.");
         Require(Hce600LaptopComputePolicy.GetJobCpuRateLimit(12) == 5500 &&
             Hce600LaptopComputePolicy.GetJobCpuRateLimit(8) == 5500 &&
             Hce600LaptopComputePolicy.GetJobCpuRateLimit(1) == 5500,
