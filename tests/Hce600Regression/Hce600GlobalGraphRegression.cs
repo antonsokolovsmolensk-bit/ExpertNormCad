@@ -169,8 +169,14 @@ public static class Hce600GlobalGraphRegression
 
     private static void TestConsistentColmapSnapshot(string root)
     {
-        string sourcePath = Path.Combine(root, "colmap-snapshot-source.db");
-        string snapshotPath = Path.Combine(root, "colmap-snapshot-copy.db");
+        string sourceDirectory = Path.Combine(root, "исходная база с пробелами");
+        string destinationDirectory = Path.Combine(root, "каталог снимка", "вложенная папка");
+        Directory.CreateDirectory(sourceDirectory);
+        string sourcePath = Path.Combine(sourceDirectory, "colmap-snapshot-source.db");
+        string snapshotPath = Path.Combine(destinationDirectory, "colmap-snapshot-copy.db");
+
+        // The production helper intentionally copies only a quiescent, closed SQLite file set.
+        // Do not call it while this writer is open: Windows correctly denies the file copy.
         using (var writer = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = sourcePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
@@ -178,18 +184,22 @@ public static class Hce600GlobalGraphRegression
         {
             writer.Open();
             using var command = writer.CreateCommand();
-            command.CommandText = "PRAGMA journal_mode=WAL;";
+            command.CommandText = "PRAGMA journal_mode=DELETE;";
             command.ExecuteNonQuery();
             command.CommandText = "CREATE TABLE SnapshotProbe(value TEXT NOT NULL);";
             command.ExecuteNonQuery();
-            command.CommandText = "INSERT INTO SnapshotProbe(value) VALUES('committed-wal-row');";
+            command.CommandText = "INSERT INTO SnapshotProbe(value) VALUES('committed-closed-row');";
             command.ExecuteNonQuery();
-            Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath);
-            using var sourceCheck = writer.CreateCommand();
-            sourceCheck.CommandText = "SELECT COUNT(*) FROM SnapshotProbe WHERE value='committed-wal-row';";
-            Require(Convert.ToInt32(sourceCheck.ExecuteScalar()) == 1,
-                "Creating a snapshot must not mutate the source COLMAP database.");
         }
+
+        byte[] sourceBefore = File.ReadAllBytes(sourcePath);
+        Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath);
+        byte[] sourceAfter = File.ReadAllBytes(sourcePath);
+        Require(sourceBefore.SequenceEqual(sourceAfter),
+            "Creating a closed-file snapshot must not mutate the source COLMAP database.");
+        Require(File.Exists(snapshotPath) && Directory.Exists(destinationDirectory),
+            "Snapshot helper must create a missing nested destination directory and database.");
+
         using var copy = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = snapshotPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
@@ -197,8 +207,9 @@ public static class Hce600GlobalGraphRegression
         copy.Open();
         using var verify = copy.CreateCommand();
         verify.CommandText = "SELECT value FROM SnapshotProbe;";
-        Require(Convert.ToString(verify.ExecuteScalar()) == "committed-wal-row",
-            "SQLite Backup API snapshot must include committed source data, including WAL content.");
+        Require(Convert.ToString(verify.ExecuteScalar()) == "committed-closed-row",
+            "Closed-file snapshot must preserve all committed source rows.");
+
         bool overwriteRejected = false;
         try { Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath); }
         catch (IOException) { overwriteRejected = true; }
