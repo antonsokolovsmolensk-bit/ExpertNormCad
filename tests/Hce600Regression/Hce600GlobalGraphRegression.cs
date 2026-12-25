@@ -235,8 +235,12 @@ public static class Hce600GlobalGraphRegression
             "Closed-file snapshot must preserve all committed source rows.");
 
         // Exercise the production reader against the checkpointed destination copy,
-        // not against the original DB. The source fixture had a non-empty WAL and no
-        // SHM was copied; snapshot creation must checkpoint it before this call.
+        // not against the original DB. This is deliberately an exact 205-character
+        // Cyrillic path containing spaces, and the fixture began with a non-empty WAL
+        // but no copied SHM. The production reader must open this path using the same
+        // minimal ReadWrite connection settings as the destination checkpoint.
+        Require(snapshotPath.Length == 205,
+            "ReadColmapPairStates regression must exercise the exact 205-character path.");
         var readPairStates = typeof(Hce600GlobalGraphPreflight).GetMethod(
             "ReadColmapPairStates", BindingFlags.NonPublic | BindingFlags.Static);
         Require(readPairStates is not null, "Production ReadColmapPairStates method must be discoverable for regression.");
