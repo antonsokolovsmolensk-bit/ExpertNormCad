@@ -101,6 +101,8 @@ public static class Hce600GlobalGraphRegression
         TestCandidateBuilder();
         TestVisualRetrieval(root);
         TestNullableColmapGeometryBlobs();
+        TestConsistentColmapSnapshot(root);
+        TestRawMatchImporterExport(root);
         TestFullOpenCvTriangulation();
         TestRealColmap411Fixture();
         TestPrimarySurfaceOwnership(root);
@@ -108,6 +110,69 @@ public static class Hce600GlobalGraphRegression
         TestGateMetrics();
         TestGeometricIndependentDirections();
         TestConfig2ConnectivityWithoutAngle();
+    }
+
+    private static void TestConsistentColmapSnapshot(string root)
+    {
+        string sourcePath = Path.Combine(root, "colmap-snapshot-source.db");
+        string snapshotPath = Path.Combine(root, "colmap-snapshot-copy.db");
+        using (var writer = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = sourcePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
+        }.ToString()))
+        {
+            writer.Open();
+            using var command = writer.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE SnapshotProbe(value TEXT NOT NULL); INSERT INTO SnapshotProbe(value) VALUES('committed-wal-row');";
+            command.ExecuteNonQuery();
+            Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath);
+            using var sourceCheck = writer.CreateCommand();
+            sourceCheck.CommandText = "SELECT COUNT(*) FROM SnapshotProbe WHERE value='committed-wal-row';";
+            Require(Convert.ToInt32(sourceCheck.ExecuteScalar()) == 1,
+                "Creating a snapshot must not mutate the source COLMAP database.");
+        }
+        using var copy = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = snapshotPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        copy.Open();
+        using var verify = copy.CreateCommand();
+        verify.CommandText = "SELECT value FROM SnapshotProbe;";
+        Require(Convert.ToString(verify.ExecuteScalar()) == "committed-wal-row",
+            "SQLite Backup API snapshot must include committed source data, including WAL content.");
+        bool overwriteRejected = false;
+        try { Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath); }
+        catch (IOException) { overwriteRejected = true; }
+        Require(overwriteRejected, "Snapshot helper must never overwrite an existing destination.");
+    }
+
+    private static void TestRawMatchImporterExport(string root)
+    {
+        string databasePath = Path.Combine(root, "colmap-raw-matches.db");
+        string outputPath = Path.Combine(root, "colmap-raw-matches.txt");
+        long pairId = 2147483647L * 3 + 9;
+        byte[] raw = new byte[4 * sizeof(uint)];
+        Buffer.BlockCopy(new uint[] { 2, 7, 11, 13 }, 0, raw, 0, raw.Length);
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, cols INTEGER NOT NULL, data BLOB NOT NULL); INSERT INTO matches(pair_id,rows,cols,data) VALUES($pair,2,2,$data);";
+            command.Parameters.AddWithValue("$pair", pairId);
+            command.Parameters.AddWithValue("$data", raw);
+            command.ExecuteNonQuery();
+        }
+        Hce600GlobalGraphPreflight.ExportRawMatchesForColmapVerification(
+            databasePath, new[] { pairId },
+            new Dictionary<long, (string ImageA, string ImageB)> { [pairId] = ("task_01/a.jpg", "task_02/b.jpg") },
+            outputPath);
+        string[] lines = File.ReadAllLines(outputPath);
+        Require(lines.Length >= 4 && lines[0] == "task_01/a.jpg task_02/b.jpg" &&
+            lines[1] == "2 7" && lines[2] == "11 13",
+            "Raw COLMAP matches must be exported with stable image order and exact uint32 feature indices.");
     }
 
     private static void TestCandidateBuilder()

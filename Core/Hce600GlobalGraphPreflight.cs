@@ -976,6 +976,58 @@ public static class Hce600GlobalGraphPreflight
         File.WriteAllText(reportPath, report.ToString(), new UTF8Encoding(false));
     }
 
+    /// <summary>
+    /// Creates a new SQLite snapshot using the Backup API. The source is opened
+    /// read-only so committed WAL content is included without checkpointing or
+    /// modifying the source database, WAL, or SHM files.
+    /// </summary>
+    public static void CreateConsistentColmapSnapshot(string sourceDatabasePath, string destinationDatabasePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDatabasePath))
+            throw new ArgumentException("Source database path is required.", nameof(sourceDatabasePath));
+        if (string.IsNullOrWhiteSpace(destinationDatabasePath))
+            throw new ArgumentException("Destination database path is required.", nameof(destinationDatabasePath));
+        if (!File.Exists(sourceDatabasePath))
+            throw new FileNotFoundException("COLMAP source database does not exist.", sourceDatabasePath);
+        if (File.Exists(destinationDatabasePath))
+            throw new IOException("Refusing to overwrite an existing SQLite snapshot: " + destinationDatabasePath);
+        string? destinationDirectory = Path.GetDirectoryName(Path.GetFullPath(destinationDatabasePath));
+        if (!string.IsNullOrWhiteSpace(destinationDirectory))
+            Directory.CreateDirectory(destinationDirectory);
+        var sourceBuilder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(sourceDatabasePath),
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
+        };
+        var destinationBuilder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(destinationDatabasePath),
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
+        };
+        using var source = new SqliteConnection(sourceBuilder.ToString());
+        using var destination = new SqliteConnection(destinationBuilder.ToString());
+        source.Open();
+        destination.Open();
+        source.BackupDatabase(destination);
+    }
+
+    /// <summary>
+    /// Exports existing COLMAP raw uint32 feature correspondences in the text format
+    /// accepted by matches_importer --match_type raw. Pair image order must match
+    /// the lower/higher COLMAP image IDs used by the database pair_id.
+    /// </summary>
+    public static void ExportRawMatchesForColmapVerification(
+        string databasePath, IReadOnlyCollection<long> pairIds,
+        IReadOnlyDictionary<long, (string ImageA, string ImageB)> imageNames,
+        string outputPath, CancellationToken token = default)
+    {
+        WriteRawMatchImporterList(databasePath, pairIds, imageNames, outputPath, token);
+    }
+
     private static IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> MergeCandidateRecords(
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> existing,
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> additions)
@@ -1012,13 +1064,7 @@ public static class Hce600GlobalGraphPreflight
         if (File.Exists(destinationDatabasePath))
             throw new IOException("Refusing to overwrite an existing Top-Up database: " + destinationDatabasePath);
 
-        var sourceBuilder = new SqliteConnectionStringBuilder
-        {
-            DataSource = Path.GetFullPath(sourceDatabasePath),
-            Mode = SqliteOpenMode.ReadOnly,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false
-        };
+        CreateConsistentColmapSnapshot(sourceDatabasePath, destinationDatabasePath);
         var destinationBuilder = new SqliteConnectionStringBuilder
         {
             DataSource = Path.GetFullPath(destinationDatabasePath),
@@ -1026,15 +1072,6 @@ public static class Hce600GlobalGraphPreflight
             Cache = SqliteCacheMode.Private,
             Pooling = false
         };
-        using (var source = new SqliteConnection(sourceBuilder.ToString()))
-        using (var destination = new SqliteConnection(destinationBuilder.ToString()))
-        {
-            source.Open();
-            destination.Open();
-            // Microsoft.Data.Sqlite BackupDatabase reads a consistent SQLite snapshot,
-            // including committed WAL content, without touching the source WAL.
-            source.BackupDatabase(destination);
-        }
 
         var virtualByFrame = frameIdByVirtual.ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
         var pairIds = new Dictionary<long, string>();
@@ -1095,7 +1132,7 @@ public static class Hce600GlobalGraphPreflight
             if (rawDeltaIds.Length > 0)
             {
                 string rawMatchListPath = Path.Combine(workspace, "candidate-top-up-raw-matches.txt");
-                WriteRawMatchImporterList(destinationBuilder.ToString(), rawDeltaIds,
+                ExportRawMatchesForColmapVerification(destinationBuilder.ToString(), rawDeltaIds,
                     rawNamesByPairId, rawMatchListPath, token);
                 await RunTopUpMatchesImporterAsync(colmap, destinationDatabasePath,
                     rawMatchListPath, "raw", workspace,
