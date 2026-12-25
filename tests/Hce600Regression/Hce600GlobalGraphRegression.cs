@@ -175,26 +175,38 @@ public static class Hce600GlobalGraphRegression
         string sourcePath = Path.Combine(sourceDirectory, "colmap-snapshot-source.db");
         string snapshotPath = Path.Combine(destinationDirectory, "colmap-snapshot-copy.db");
 
-        // The production helper intentionally copies only a quiescent, closed SQLite file set.
-        // Do not call it while this writer is open: Windows correctly denies the file copy.
+        // Keep a real WAL-mode SQLite writer/reader handle open with Windows
+        // read/write sharing while the snapshot is copied. This reproduces the
+        // pooled-reader handle that previously made File.Copy fail on database.db-wal.
         using (var writer = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = sourcePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
         }.ToString()))
         {
             writer.Open();
-            using var command = writer.CreateCommand();
-            command.CommandText = "PRAGMA journal_mode=DELETE;";
-            command.ExecuteNonQuery();
-            command.CommandText = "CREATE TABLE SnapshotProbe(value TEXT NOT NULL);";
-            command.ExecuteNonQuery();
-            command.CommandText = "INSERT INTO SnapshotProbe(value) VALUES('committed-closed-row');";
-            command.ExecuteNonQuery();
-        }
+            using (var command = writer.CreateCommand())
+            {
+                command.CommandText = "PRAGMA journal_mode=WAL;";
+                Require(Convert.ToString(command.ExecuteScalar())?.Equals("wal", StringComparison.OrdinalIgnoreCase) == true,
+                    "Snapshot fixture must use WAL journal mode.");
+                command.CommandText = "CREATE TABLE SnapshotProbe(value TEXT NOT NULL);";
+                command.ExecuteNonQuery();
+                command.CommandText = "INSERT INTO SnapshotProbe(value) VALUES('committed-wal-row');";
+                command.ExecuteNonQuery();
+            }
 
-        byte[] sourceBefore = File.ReadAllBytes(sourcePath);
-        Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath);
-        byte[] sourceAfter = File.ReadAllBytes(sourcePath);
+            string walPath = sourcePath + "-wal";
+            Require(File.Exists(walPath), "WAL-mode fixture must create database.db-wal.");
+            using (var sharedWalReader = new FileStream(walPath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete))
+            {
+                byte[] sourceBefore = File.ReadAllBytes(sourcePath);
+                Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath);
+                byte[] sourceAfter = File.ReadAllBytes(sourcePath);
+                Require(sourceBefore.SequenceEqual(sourceAfter),
+                    "Snapshot creation must not mutate the source main database while a shared WAL reader is open.");
+            }
+        }
         Require(sourceBefore.SequenceEqual(sourceAfter),
             "Creating a closed-file snapshot must not mutate the source COLMAP database.");
         Require(File.Exists(snapshotPath) && Directory.Exists(destinationDirectory),
@@ -207,7 +219,7 @@ public static class Hce600GlobalGraphRegression
         copy.Open();
         using var verify = copy.CreateCommand();
         verify.CommandText = "SELECT value FROM SnapshotProbe;";
-        Require(Convert.ToString(verify.ExecuteScalar()) == "committed-closed-row",
+        Require(Convert.ToString(verify.ExecuteScalar()) == "committed-wal-row",
             "Closed-file snapshot must preserve all committed source rows.");
 
         bool overwriteRejected = false;
