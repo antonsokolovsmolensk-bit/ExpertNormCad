@@ -1098,7 +1098,7 @@ public static class Hce600GlobalGraphPreflight
             throw new ArgumentException("A pooled block requires at least two mapped images.", nameof(virtualToStagedNames));
         if (virtualToStagedNames.Values.Distinct(StringComparer.Ordinal).Count() != virtualToStagedNames.Count)
             throw new InvalidDataException("Pooled block staging image names are not unique.");
-        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: директория назначения готова", metrics: new Dictionary<string,string> { ["Source_DB"] = sourceDatabasePath, ["Destination_DB"] = destinationDatabasePath, ["Workspace"] = workspace });
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: директория назначения готова", metrics: new Dictionary<string,string> { ["Source_DB"] = sourceDatabasePath, ["Destination_DB"] = destinationDatabasePath, ["Destination_Directory"] = Path.GetDirectoryName(Path.GetFullPath(destinationDatabasePath)) ?? string.Empty });
         CreateConsistentColmapSnapshot(sourceDatabasePath, destinationDatabasePath);
         SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up", "Top-Up: копия COLMAP базы готова", metrics: new Dictionary<string,string> { ["Source_DB"] = sourceDatabasePath, ["Destination_DB"] = destinationDatabasePath });
         var builder = new SqliteConnectionStringBuilder
