@@ -2302,3 +2302,8 @@ Field evidence from prerelease 435: snapshot copy completed with `WAL_Copied=Tru
 ## Package trigger — SQLite pair-state reader exact-path regression
 
 The source, regression fixture and all three required HCE600 documents are now aligned. This documentation-only marker requests the control ZIP workflow; release remains gated on exact-HEAD Windows CI success.
+
+
+## Windows CI retry trigger — exact-path SQLite reader
+
+The prior unified Windows run for the package candidate was cancelled before producing a test result. This marker requests a fresh exact-HEAD Windows validation; no package publication is accepted until its guard observes a green run.
