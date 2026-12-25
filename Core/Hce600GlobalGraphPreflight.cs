@@ -1043,33 +1043,59 @@ public static class Hce600GlobalGraphPreflight
             throw new ArgumentException("Source database path is required.", nameof(sourceDatabasePath));
         if (string.IsNullOrWhiteSpace(destinationDatabasePath))
             throw new ArgumentException("Destination database path is required.", nameof(destinationDatabasePath));
-        if (!File.Exists(sourceDatabasePath))
-            throw new FileNotFoundException("COLMAP source database does not exist.", sourceDatabasePath);
-        if (File.Exists(destinationDatabasePath))
-            throw new IOException("Refusing to overwrite an existing SQLite snapshot: " + destinationDatabasePath);
-        string? destinationDirectory = Path.GetDirectoryName(Path.GetFullPath(destinationDatabasePath));
-        if (!string.IsNullOrWhiteSpace(destinationDirectory))
-            Directory.CreateDirectory(destinationDirectory);
+        string sourceFullPath = Path.GetFullPath(sourceDatabasePath);
+        string destinationFullPath = Path.GetFullPath(destinationDatabasePath);
+        if (!File.Exists(sourceFullPath))
+            throw new FileNotFoundException("COLMAP source database does not exist.", sourceFullPath);
+        if (File.Exists(destinationFullPath))
+            throw new IOException("Refusing to overwrite an existing SQLite snapshot: " + destinationFullPath);
+
+        // Always create the complete destination chain before touching SQLite. Use
+        // ordinary filesystem paths in DataSource; do not convert them to file:// URIs.
+        string? destinationDirectory = Path.GetDirectoryName(destinationFullPath);
+        if (string.IsNullOrWhiteSpace(destinationDirectory))
+            throw new InvalidDataException("SQLite snapshot destination has no parent directory: " + destinationFullPath);
+        Directory.CreateDirectory(destinationDirectory);
+
+        string sourceWalPath = sourceFullPath + "-wal";
+        string sourceShmPath = sourceFullPath + "-shm";
+        bool sourceWalPresent = File.Exists(sourceWalPath);
+        bool sourceShmPresent = File.Exists(sourceShmPath);
         var sourceBuilder = new SqliteConnectionStringBuilder
         {
-            DataSource = Path.GetFullPath(sourceDatabasePath),
+            DataSource = sourceFullPath,
             Mode = SqliteOpenMode.ReadOnly,
             Cache = SqliteCacheMode.Private,
             Pooling = false
         };
-        using (new FileStream(destinationDatabasePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)) { }
         var destinationBuilder = new SqliteConnectionStringBuilder
         {
-            DataSource = Path.GetFullPath(destinationDatabasePath),
-            Mode = SqliteOpenMode.ReadWrite,
+            DataSource = destinationFullPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Private,
             Pooling = false
         };
-        using var source = new SqliteConnection(sourceBuilder.ToString());
-        using var destination = new SqliteConnection(destinationBuilder.ToString());
-        source.Open();
-        destination.Open();
-        source.BackupDatabase(destination);
+
+        try
+        {
+            using var source = new SqliteConnection(sourceBuilder.ToString());
+            source.Open();
+            // The destination is newly created by SQLite itself. This avoids a
+            // pre-created zero-byte file and keeps path handling identical to source.
+            using var destination = new SqliteConnection(destinationBuilder.ToString());
+            destination.Open();
+            source.BackupDatabase(destination);
+        }
+        catch (SqliteException ex)
+        {
+            throw new IOException(
+                "SQLite Backup API snapshot failed. " +
+                $"Source='{sourceFullPath}' (exists={File.Exists(sourceFullPath)}, " +
+                $"wal={sourceWalPresent}, shm={sourceShmPresent}); " +
+                $"destination='{destinationFullPath}' (directoryExists={Directory.Exists(destinationDirectory)}). " +
+                "Both connections use SqliteConnectionStringBuilder with ordinary filesystem DataSource paths.",
+                ex);
+        }
     }
 
     public sealed record BlockDatabaseSnapshotResult(int ImageCount,
