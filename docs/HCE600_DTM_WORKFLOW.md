@@ -1350,3 +1350,23 @@ Windows CI #3379 passed on exact source commit `da7fcacb82c07599bdfd7c53853ad4c7
 4. Сохранить blackbox и подтвердить итог. Только после этого считать полевую проблему закрытой.
 
 Автоматический CI и публикация ZIP — пройдены. Полевой Top-Up — **ожидает подтверждения пользователя**; успешная регрессия не заменяет проверку реального COLMAP проекта.
+
+
+## SQLite Top-Up: защита от передачи connection string вместо пути (25.12.2026)
+
+### Диагноз по blackbox 21:07:56.052
+В `ReadColmapPairStates` пришло значение `Data Source=E:\\...\\database.db;Mode=ReadWriteCreate;Cache=Private;Pooling=False` вместо чистого пути. Повторное присвоение этого значения в `SqliteConnectionStringBuilder.DataSource` породило `Data Source="Data Source=E:\\...;Mode=..."`. Это точная причина ошибки открытия, а не длина пути, кириллица или checkpoint.
+
+### Исправления и аудит аргументов
+- `ReadColmapPairStates` до/после importer вызывается с `destinationDatabasePath`.
+- `ExportRawMatchesForColmapVerification` также получает `destinationDatabasePath`; ранее сюда ошибочно передавался `destinationBuilder.ToString()`.
+- Raw и pairs `matches_importer` уже получают чистый `destinationDatabasePath` как `--database_path`; исправление не потребовалось.
+- Добавлена нормализация `NormalizeColmapDatabasePath`: если аргумент начинается с `Data Source=`, извлекается `new SqliteConnectionStringBuilder(input).DataSource`.
+- Общий `BuildColmapConnectionStringBuilder` применяет нормализацию перед установкой DataSource; его используют `ReadColmapPairStates`, raw-match exporter и `ReadVerifiedGeometry`.
+
+### Регрессионное покрытие
+- Существующий fixture сохраняет путь ровно 205 символов, кириллицу/пробелы, копию DB+WAL без SHM и вызывает production reader.
+- Новый вариант вызывает тот же production reader, но передаёт ошибочную connection string целиком — точное воспроизведение инцидента. Reader обязан извлечь путь и прочитать пару.
+- Raw-match exporter дополнительно проверяется с connection string вместо file path.
+
+Production commit: `e1b4109fcc1f088f9775eae85327d52ae58faca3`; test commit: `75ecdb001217d7ad67bd0a0535b664581990b6b2`. Следом обязателен зелёный exact-SHA Windows CI и опубликованный control prerelease ZIP. После установки повторить только Top-Up, не SIFT; сохранить blackbox и проверить, что ConnectionString содержит ровно один `Data Source=` с чистым путём, затем reader открывается и Top-Up завершается. Полевую проблему считать закрытой только после этого.
