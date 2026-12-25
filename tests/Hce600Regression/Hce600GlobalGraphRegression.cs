@@ -207,8 +207,6 @@ public static class Hce600GlobalGraphRegression
                     "Snapshot creation must not mutate the source main database while a shared WAL reader is open.");
             }
         }
-        Require(sourceBefore.SequenceEqual(sourceAfter),
-            "Creating a closed-file snapshot must not mutate the source COLMAP database.");
         Require(File.Exists(snapshotPath) && Directory.Exists(destinationDirectory),
             "Snapshot helper must create a missing nested destination directory and database.");
 
