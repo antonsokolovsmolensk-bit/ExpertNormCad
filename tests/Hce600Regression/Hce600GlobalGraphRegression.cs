@@ -250,6 +250,22 @@ public static class Hce600GlobalGraphRegression
         Require(stateCount == 1,
             "ReadColmapPairStates must read the checkpointed DB+WAL snapshot successfully in ReadWrite mode.");
 
+        // Reproduce the field failure exactly: an upstream caller accidentally
+        // supplies a complete SQLite connection string to a method expecting a path.
+        // The production reader must unwrap Data Source rather than nest it again.
+        string accidentalConnectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = snapshotPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
+        }.ToString();
+        object? normalizedStates = readPairStates.Invoke(null,
+            new object[] { accidentalConnectionString, new long[] { 12345 }, CancellationToken.None });
+        int normalizedStateCount = Convert.ToInt32(normalizedStates!.GetType().GetProperty("Count")!.GetValue(normalizedStates));
+        Require(normalizedStateCount == 1,
+            "ReadColmapPairStates must unwrap a legacy Data Source=... connection string and never double-wrap it.");
+
         bool overwriteRejected = false;
         try { Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath); }
         catch (IOException) { overwriteRejected = true; }
@@ -414,6 +430,18 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
         Require(lines.Length >= 4 && lines[0] == "task_01/a.jpg task_02/b.jpg" &&
             lines[1] == "2 7" && lines[2] == "11 13",
             "Raw COLMAP matches must be exported with stable image order and exact uint32 feature indices.");
+
+        string connectionStringInput = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Private, Pooling = false
+        }.ToString();
+        Hce600GlobalGraphPreflight.ExportRawMatchesForColmapVerification(
+            connectionStringInput, new[] { pairId },
+            new Dictionary<long, (string ImageA, string ImageB)> { [pairId] = ("task_01/a.jpg", "task_02/b.jpg") },
+            outputPath);
+        Require(File.ReadAllLines(outputPath)[0] == "task_01/a.jpg task_02/b.jpg",
+            "Raw-match export must defensively unwrap a legacy SQLite connection string to its database file path.");
     }
 
     private static void TestCandidateBuilder()
