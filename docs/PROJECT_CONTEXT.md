@@ -1,6 +1,6 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 32
-Последнее обновление: 24.12.2026
+Версия документа: 33
+Последнее обновление: 25.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
 > Это основной документ проекта DOCS. Здесь ведутся требования владельца, архитектурные решения, состояние веток, изменения, проверки, открытые задачи и точка продолжения. Перед работой прочитать документ и сверить актуальную голову ветки на GitHub. Не создавать параллельный `docs/PROJECT_WORKLOG.md` или другие дублирующие документы.
@@ -10067,3 +10067,15 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - The existing Traffic analysis window and first-frame preview are retained. The UI now starts drawing immediately after creating a new gate; the separate line action is explicitly named “Перерисовать линию” for editing an existing gate.
 - Added source-video playback controls to the existing preview: play/pause, frame-position slider, and elapsed/duration display. Playback uses a dedicated OpenCV VideoCapture and dispatcher timer; the analysis pipeline keeps its own decoder and continues independently of preview pause/seek.
 - This is source-level work only. Windows CI compilation and regression checks are pending; actual playback against the owner's video and its specific codec/container remain to be confirmed on the target machine.
+
+
+## Состояние на 25.12.2026 — Windows CI 3353 и Traffic polish
+
+- Текущий проверенный HEAD: `a3c473fd932b7fba5e6835ebb4a265a0c6465361` (`Guard gate drawing until source video is selected`). Рабочая ветка остаётся `feature/3d-cloud-pooled-recovery-20261223`; `main` не затрагивалась.
+- Unified Windows control build #3353, run `51751432758`: **success**. Подтверждены restore/build ExpertNormCAD, raster guide preservation regression, HCE600 filter/georeference regression, isolated Traffic identity/SQLite regression. CPU-only OpenMVS и COLMAP smoke checks также прошли.
+- Feature control prerelease run #416, run `51751432625`, был **skipped**: workflow публикует пакет только если commit message содержит `[package]`. Это не ошибка компиляции и не публикация; release ещё не создан.
+- Traffic polish в исходниках: разделены «+ Новый створ» и «Перерисовать линию»; новый створ сразу переходит в режим задания двух точек; до выбора видео рисование блокируется. В существующий просмотр добавлены play/pause, позиция, перемотка и время. Воспроизведение использует отдельный OpenCV VideoCapture, не общий с анализом. Поддержка конкретного контейнера/кодека и плавность на реальном пользовательском видео ещё не подтверждены; аудио не добавлялось.
+- Существующее информационное окно Traffic сохранено, не дублировалось. Алгоритмы детекции, Spawn interval и оценка осности не менялись.
+- HCE600 snapshot regression исправлена: SQLite writer закрывается до копирования; тест проверяет неизменность исходного файла и читаемость копии. Этот тест не моделирует активный WAL writer; гарантия quiescence production-процесса перед копированием остаётся отдельным условием полевой проверки.
+- Следующий шаг: запустить упаковку контрольного prerelease только после полного зелёного CI на этом же SHA; проверить release flags, точные имена ZIP/SHA sidecar, размер и SHA-256. После получения пакета проверить Traffic на реальном видео и HCE600 Top-Up на копии рабочего набора, не затрагивая неприкосновенные данные объекта.
+- Статусы: **СДЕЛАНО В КОДЕ** — Traffic UI/playback и HCE600 snapshot; **СОБРАНО** — Windows CI build; **ПРОВЕРЕНО НА РЕАЛЬНОМ ПРОЕКТЕ** — пока нет; **ПРИНЯТО ВЛАДЕЛЬЦЕМ** — направление Traffic polish согласовано; **ПЛАН** — пакет и полевая проверка.
