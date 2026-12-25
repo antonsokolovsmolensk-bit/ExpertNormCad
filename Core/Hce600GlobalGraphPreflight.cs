@@ -796,7 +796,19 @@ public static class Hce600GlobalGraphPreflight
                     long low = Math.Min(ia, ib), high = Math.Max(ia, ib);
                     pairIds.Add(2147483647L * low + high);
                 }
+                int descriptorImageCount;
+                using (var command = db.CreateCommand())
+                {
+                    command.CommandText = "SELECT COUNT(*) FROM descriptors WHERE image_id IN (" +
+                        string.Join(",", imageIds.Select((_, i) => "$d" + i)) + ")";
+                    for (int i = 0; i < imageIds.Length; i++)
+                        command.Parameters.AddWithValue("$d" + i, imageIds[i]);
+                    descriptorImageCount = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
+                if (descriptorImageCount != expectedVirtual.Count) continue;
+
                 int geometryCount = 0;
+                int rawMatchCount = 0;
                 foreach (var chunk in pairIds.Chunk(350))
                 {
                     using var command = db.CreateCommand();
@@ -807,12 +819,14 @@ public static class Hce600GlobalGraphPreflight
                         names.Add(parameter);
                         command.Parameters.AddWithValue(parameter, chunk[i]);
                     }
-                    command.CommandText = "SELECT COUNT(*) FROM two_view_geometries WHERE pair_id IN (" +
-                        string.Join(",", names) + ")";
+                    string inClause = string.Join(",", names);
+                    command.CommandText = "SELECT COUNT(*) FROM two_view_geometries WHERE pair_id IN (" + inClause + ")";
                     geometryCount += Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+                    command.CommandText = "SELECT COUNT(*) FROM matches WHERE pair_id IN (" + inClause + ")";
+                    rawMatchCount += Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
-                if (geometryCount != pairIds.Count) continue;
-                progress?.Report($"Global Graph: найден безопасный resume-кандидат {Path.GetFileName(runDirectory)}; frames={storedHashes.Count:N0}; verified rows={geometryCount:N0}.");
+                if (geometryCount > pairIds.Count || rawMatchCount > pairIds.Count) continue;
+                progress?.Report($"Global Graph: найден безопасный resume-кандидат {Path.GetFileName(runDirectory)}; frames={storedHashes.Count:N0}; SIFT descriptors={descriptorImageCount:N0}; geometry={geometryCount:N0}/{pairIds.Count:N0}; raw matches={rawMatchCount:N0}. Missing geometry will be handled by incremental Top-Up.");
                 return new ReusableRun(commonPath, persistedCandidates);
             }
             catch (Exception ex) when (ex is SqliteException || ex is IOException ||
@@ -993,7 +1007,8 @@ public static class Hce600GlobalGraphPreflight
 
         var virtualByFrame = frameIdByVirtual.ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
         var pairIds = new Dictionary<long, string>();
-        var pairLines = new Dictionary<string, long>(StringComparer.Ordinal);
+        var candidateByPair = candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var imageIdByName = new Dictionary<string, long>(StringComparer.Ordinal);
         using (var connection = new SqliteConnection(destinationBuilder.ToString()))
         {
@@ -1016,7 +1031,6 @@ public static class Hce600GlobalGraphPreflight
             long low = Math.Min(imageA, imageB), high = Math.Max(imageA, imageB);
             long pairId = checked(2147483647L * low + high);
             pairIds[pairId] = group.Key;
-            pairLines[group.Key] = pairId;
         }
 
         Dictionary<long, ColmapPairState> before = ReadColmapPairStates(destinationBuilder.ToString(), pairIds.Keys);
@@ -1034,7 +1048,7 @@ public static class Hce600GlobalGraphPreflight
             foreach (var item in delta)
             {
                 string framePair = item.Value;
-                var edge = candidates.First(x => PairKey(x.FrameIdA, x.FrameIdB) == framePair);
+                var edge = candidateByPair[framePair];
                 lines.Add(virtualByFrame[edge.FrameIdA] + " " + virtualByFrame[edge.FrameIdB]);
             }
             File.WriteAllLines(matchListPath, lines.Distinct(StringComparer.Ordinal)
@@ -1117,10 +1131,8 @@ public static class Hce600GlobalGraphPreflight
             command.CommandText = "INSERT OR IGNORE INTO RequestedTopUpPairs(pair_id) VALUES($id);";
             var parameter = command.Parameters.Add("$id", SqliteType.Integer);
             command.Prepare();
-            int count = 0;
             foreach (long id in ids)
             {
-                if ((++count & 4095) == 0) { }
                 parameter.Value = id;
                 command.ExecuteNonQuery();
             }
