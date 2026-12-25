@@ -1265,3 +1265,27 @@ A field run on control build 435 showed the DB+WAL snapshot itself completed, bu
 ## Control build 442 — WAL checkpoint regression and package (2026-12-25)
 
 Windows CI #3379 passed on exact source commit `da7fcacb82c07599bdfd7c53853ad4c71a960100`, including the regression that copies a non-empty WAL without SHM, checkpoints only the isolated destination, then calls production `ReadColmapPairStates`. Control prerelease #442 is published as `control-feature-442` with ZIP `ExpertNormCAD-Standard-win-x64.zip` (140,286,375 bytes) and its `.sha256` sidecar. This is not field validation: repeat Top-Up on the user's Bagration workspace and inspect the resulting black-box log before declaring SQLite Error 14 resolved. Never alter original project DB/WAL/SHM or prior results.
+
+
+## Сводная таблица полевых и контрольных сборок HCE600 Top-Up — 25.12.2026
+
+| Сборка | Этап / результат | Что осталось проблемой | Оценка |
+|---|---|---|---|
+| **372** | Межзадачный граф 48 м / quota 32; 310 396 новых кандидатов, union 353 972; все записи сохранены. | SQLite Backup API snapshot — Error 14. | Граф и persistence успешны; Top-Up остановлен на snapshot. |
+| **377** | CI 3314 и prerelease успешны. | Диагностика на машине не содержала blackbox аварийного запуска и события SQLite Backup. | Пакет есть, полевая причина не локализована. |
+| **393** | Повторно сохранены 353 972 пары; Balanced 8 CPU / Normal / Job Object 60% подтверждён. | Error 14 повторился на snapshot. | Не CPU и не CandidateEdges; snapshot ещё сломан. |
+| **435** | DB+WAL копирование завершилось (WAL_Copied=True), SHM не копировали. | Чтение destination через ReadColmapPairStates в ReadOnly завершилось Error 14. | Копирование исправлено; чтение WAL-копии — нет. |
+| **442** | Destination-only wal_checkpoint(TRUNCATE) в ReadWrite; production reader ReadWrite; регрессия вызывает reader после копирования непустого WAL без SHM. Windows CI #3379 и prerelease #442 успешны. | Повторный полевой Top-Up не представлен. Предупреждение >220 символов есть, пути автоматически не сокращаются. | Автоматически подтверждено; полевая приёмка ожидается. |
+
+### Разбор ошибок по этапам (не смешивать)
+1. **CandidateEdges / плотность:** на полевом build 372 проблема уже не воспроизводилась — 353 972 записи сохранены. На build 393 результат повторён.
+2. **SQLite Backup API / открытие snapshot:** Error 14 на 372 и 393. Впоследствии Backup API заменён закрытофайловым копированием согласованной пары DB+WAL; источник должен быть quiescent, все писатели/процессы закрыты.
+3. **Доступ к исходному WAL:** на живом запуске обнаружено удержание database.db-wal дескриптором читателя/пула. Исправление Pooling=false, ClearAllPools() и shared FileStream прошло полевую границу на build 435 — копирование DB+WAL завершилось.
+4. **ReadOnly destination без SHM:** на build 435 SQLite Error 14 возник уже после копирования, потому что ReadColmapPairStates открывал WAL-копию ReadOnly. В build 442 destination-копия checkpoint-ится в ReadWrite, затем reader также работает ReadWrite; production-путь включён в регрессию.
+5. **Длинные пути:** build 442 логирует предупреждение при длине DB path или colmap.exe path более 220 символов. Это диагностика риска, а не автоматическое решение MAX_PATH; сокращение структуры каталогов пока не реализовано.
+
+### Условия безопасной полевой проверки
+- Проверять build 442 повторным Top-Up; не запускать повторный SIFT.
+- Не открывать на запись и не менять исходные database.db, database.db-wal, database.db-shm, старые HCE600_Stitch_Current, HCE600_Stitch_Pooled, queue-state.json и архивы результатов.
+- Сохранить полный новый blackbox, особенно шаги snapshot copy, destination checkpoint, ReadColmapPairStates, matches_importer и итоговый статус Top-Up.
+- До успешного живого Top-Up статус SQLite Error 14 — **исправлено в коде и регрессии, полевая проверка ожидается**, а не «решено на объекте».
