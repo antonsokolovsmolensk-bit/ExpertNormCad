@@ -1370,3 +1370,8 @@ Windows CI #3379 passed on exact source commit `da7fcacb82c07599bdfd7c53853ad4c7
 - Raw-match exporter дополнительно проверяется с connection string вместо file path.
 
 Production commit: `e1b4109fcc1f088f9775eae85327d52ae58faca3`; test commit: `75ecdb001217d7ad67bd0a0535b664581990b6b2`. Следом обязателен зелёный exact-SHA Windows CI и опубликованный control prerelease ZIP. После установки повторить только Top-Up, не SIFT; сохранить blackbox и проверить, что ConnectionString содержит ровно один `Data Source=` с чистым путём, затем reader открывается и Top-Up завершается. Полевую проблему считать закрытой только после этого.
+
+
+## Windows CI / контрольная упаковка — запрос от 25.12.2026 [package]
+
+Этот commit marker запускает exact-HEAD Windows CI и gated Feature control prerelease для исправления двойного `Data Source`. Публикация разрешена только после зелёного Windows CI на том же SHA. До получения ZIP и его SHA-256 не устанавливать промежуточные артефакты и не считать исправление проверенным.
