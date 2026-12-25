@@ -103,6 +103,7 @@ public static class Hce600GlobalGraphRegression
         TestVisualRetrieval(root);
         TestNullableColmapGeometryBlobs();
         TestConsistentColmapSnapshot(root);
+        TestBlockDatabaseSnapshotAndExhaustivePairList(root);
         TestRawMatchImporterExport(root);
         TestFullOpenCvTriangulation();
         TestRealColmap411Fixture();
@@ -149,6 +150,86 @@ public static class Hce600GlobalGraphRegression
         try { Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath); }
         catch (IOException) { overwriteRejected = true; }
         Require(overwriteRejected, "Snapshot helper must never overwrite an existing destination.");
+    }
+
+    private static void TestBlockDatabaseSnapshotAndExhaustivePairList(string root)
+    {
+        string source = Path.Combine(root, "global-block-snapshot-source.db");
+        string verifiedCopy = Path.Combine(root, "global-block-snapshot-verified.db");
+        string missingCopy = Path.Combine(root, "global-block-snapshot-missing.db");
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = source, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+CREATE TABLE images(image_id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,camera_id INTEGER NOT NULL);
+CREATE TABLE keypoints(image_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL);
+CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL);
+CREATE TABLE matches(pair_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL);
+CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY,rows INTEGER NOT NULL,cols INTEGER NOT NULL,data BLOB NOT NULL,config INTEGER NOT NULL);
+INSERT INTO images VALUES(1,'task_01/a.jpg',1),(2,'task_02/b.jpg',2),(3,'task_03/c.jpg',3);
+INSERT INTO keypoints VALUES(1,1,6,X'000000000000'),(2,1,6,X'000000000000'),(3,1,6,X'000000000000');
+INSERT INTO descriptors VALUES(1,1,128,zeroblob(128)),(2,1,128,zeroblob(128)),(3,1,128,zeroblob(128));
+INSERT INTO matches VALUES(2147483650,2,2,X'00000000000000000000000000000000');
+INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'00000000000000000000000000000000',2);";
+            command.ExecuteNonQuery();
+        }
+        var verifiedMap = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["task_01/a.jpg"] = "__hce600_pooled/a.jpg",
+            ["task_02/b.jpg"] = "__hce600_pooled/b.jpg"
+        };
+        var verified = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
+            source, verifiedCopy, verifiedMap);
+        Require(verified.ImageCount == 2 && verified.ExistingVerifiedPairs == 1,
+            "Block snapshot must retain the already verified two_view_geometries pair for its selected images.");
+        using (var block = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = verifiedCopy, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString()))
+        {
+            block.Open();
+            using var command = block.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM images WHERE name LIKE '__hce600_pooled/%';";
+            Require(Convert.ToInt32(command.ExecuteScalar()) == 2,
+                "Block snapshot must rename selected global images to the staged block namespace.");
+            command.CommandText = "SELECT COUNT(*) FROM keypoints;";
+            Require(Convert.ToInt32(command.ExecuteScalar()) == 2,
+                "Block snapshot must preserve keypoints only for the selected block images.");
+        }
+        var completePairs = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
+            verifiedCopy, Path.Combine(root, "block-verified-pairs.txt"));
+        Require(completePairs.ImageCount == 2 && completePairs.TotalPossiblePairs == 1 &&
+            completePairs.ExistingVerifiedPairs == 1 && completePairs.MissingPairIds.Count == 0,
+            "Exhaustive block matcher must reuse the existing verified pair and schedule no duplicate work.");
+
+        var missingMap = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["task_01/a.jpg"] = "__hce600_pooled/a.jpg",
+            ["task_03/c.jpg"] = "__hce600_pooled/c.jpg"
+        };
+        var missing = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
+            source, missingCopy, missingMap);
+        var pairList = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
+            missingCopy, Path.Combine(root, "block-missing-pairs.txt"));
+        Require(missing.ImageCount == 2 && pairList.MissingPairIds.Count == 1 &&
+            pairList.ExistingVerifiedPairs == 0,
+            "Exhaustive block matcher must schedule a missing intra-block pair when no verified geometry exists.");
+        Require(Hce600GlobalGraphPreflight.CountMatchedBlockPairsWithoutGeometry(
+            missingCopy, pairList.MissingPairIds) == 1,
+            "Block QA must detect raw matches that still lack verified geometry.");
+        using var sourceCheck = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = source, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        sourceCheck.Open();
+        using var sourceQuery = sourceCheck.CreateCommand();
+        sourceQuery.CommandText = "SELECT COUNT(*) FROM images;";
+        Require(Convert.ToInt32(sourceQuery.ExecuteScalar()) == 3,
+            "Block snapshot creation must never prune or rename the source Global Graph database.");
     }
 
     private static void TestRawMatchImporterExport(string root)
