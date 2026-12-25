@@ -2307,3 +2307,19 @@ The source, regression fixture and all three required HCE600 documents are now a
 ## Windows CI retry trigger — exact-path SQLite reader
 
 The prior unified Windows run for the package candidate was cancelled before producing a test result. This marker requests a fresh exact-HEAD Windows validation; no package publication is accepted until its guard observes a green run.
+
+
+## 25.12.2026 — Повторная локализация SQLite Error 14 в ReadColmapPairStates
+
+Полевой blackbox (20:22:00.438 → 20:22:03.888) зафиксировал успешный checkpoint изолированной `Destination_DB` и `Destination_WAL_Remains=False`, затем SQLite Error 14 на `SqliteConnection.Open()` внутри `ReadColmapPairStates` для того же файла.
+
+Проверка кода выявила конкретное несоответствие: checkpoint использовал минимальный `DataSource=destination`, `Mode=ReadWrite`, `Pooling=false`; reader же фактически строил строку с `DataSource=Path.GetFullPath(databasePath)`, `Mode=ReadOnly`, `Cache=Private`, `Pooling=false`. Ранее в журнале было ошибочно записано, что reader уже переведён в ReadWrite в build 442; исходник на момент этой проверки это не подтверждал. Исправление: reader теперь использует только `DataSource=databasePath`, `Mode=ReadWrite`, `Pooling=false`, как checkpoint, без Cache override и URI-схем.
+
+Добавлено blackbox-логирование точной итоговой ConnectionString до `Open()`, DatabasePath и длины пути, Mode и Pooling. Логирование позволит проверить фактическую строку на машине пользователя, а не предполагать её по исходнику.
+
+Регрессионный сценарий `TestConsistentColmapSnapshot` уже создаёт кириллический путь с пробелами длиной ровно 205 символов, WAL-mode source с непустым WAL, копирует DB+WAL без SHM, checkpoint-ит destination и вызывает production `ReadColmapPairStates`. Добавлена явная проверка `snapshotPath.Length == 205` непосредственно перед вызовом метода.
+
+- Production fix: `72e803290ba07e997e833cbf2b56bb2af31d3bec`.
+- Test assertion: `207148767b54356e663ab8dbd555619595af3463`.
+- Следующий commit с обновлением всех трёх документов и `[package]` должен запустить Windows CI и control prerelease workflow.
+- До завершения exact-SHA Windows CI и публикации ZIP код не считать проверенным/пакетированным; до успешного живого Top-Up не считать Error 14 устранённым в поле.
