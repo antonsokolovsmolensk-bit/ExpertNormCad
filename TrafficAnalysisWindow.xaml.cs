@@ -62,10 +62,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     public TrafficAnalysisWindow(string objectId, string projectName = "")
     {
         InitializeComponent();
-        _playbackTimer = new System.Windows.Threading.DispatcherTimer
+        _playbackTimer = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(33),
-            Priority = System.Windows.Threading.DispatcherPriority.Background
+            Interval = TimeSpan.FromMilliseconds(33)
         };
         _playbackTimer.Tick += PlaybackTimer_Tick;
         Closed += (_, _) => StopPlayback(disposeCapture: true);
