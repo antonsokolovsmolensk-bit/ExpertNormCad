@@ -2197,3 +2197,11 @@ Windows control build 3329 (`51742237801`) passed on exact source commit `1afb6e
 - Run `51750261974` / Windows build 3342: compile and preservation regression PASS; HCE600 regression FAIL in `TestConsistentColmapSnapshot` at `FileStream` access to the source DB. The stack trace shows the writer `SqliteConnection` was still open inside the test when the copy helper ran. This is a test-lifetime error, not a new field SQLite Error 14.
 - Correct the test scenario: create and commit data, fully dispose the writer (`Pooling=false`), then copy the closed database; verify source bytes, nested destination and snapshot rows. Do not claim this test covers an active WAL.
 - Keep the strict production contract for a closed/quiescent source; separately verify all COLMAP/SIFT writers have exited before the Top-Up snapshot. Release 3342 was not published.
+
+
+## 2026-12-25 — Traffic preview and gate workflow polish
+
+- Owner reported that the existing Traffic window showed only a still frame and that “Добавить створ” followed by “Рисовать створ” felt like duplicate actions.
+- New-gate creation now immediately enters two-click line placement. Existing gates retain a distinct “Перерисовать линию” action.
+- Added preview play/pause, frame seeking, and elapsed/duration display using a dedicated OpenCV decoder. This does not share or cancel the decoder used by the analysis pipeline.
+- Status: code committed to the feature branch; exact-HEAD Windows CI and on-device playback with the user's video/codec are not yet confirmed. Do not mark the UI as field-verified until that test succeeds.
