@@ -1039,45 +1039,49 @@ public static class Hce600GlobalGraphPreflight
     /// </summary>
     public static void CreateConsistentColmapSnapshot(string sourceDatabasePath, string destinationDatabasePath)
     {
-        if (string.IsNullOrWhiteSpace(sourceDatabasePath))
-            throw new ArgumentException("Source database path is required.", nameof(sourceDatabasePath));
-        if (string.IsNullOrWhiteSpace(destinationDatabasePath))
-            throw new ArgumentException("Destination database path is required.", nameof(destinationDatabasePath));
-        string sourceFullPath = Path.GetFullPath(sourceDatabasePath);
-        string destinationFullPath = Path.GetFullPath(destinationDatabasePath);
-        if (!File.Exists(sourceFullPath))
-            throw new FileNotFoundException("COLMAP source database does not exist.", sourceFullPath);
-        if (File.Exists(destinationFullPath))
-            throw new IOException("Refusing to overwrite an existing SQLite snapshot: " + destinationFullPath);
-
-        // Always create the complete destination chain before touching SQLite. Use
-        // ordinary filesystem paths in DataSource; do not convert them to file:// URIs.
-        string? destinationDirectory = Path.GetDirectoryName(destinationFullPath);
-        if (string.IsNullOrWhiteSpace(destinationDirectory))
-            throw new InvalidDataException("SQLite snapshot destination has no parent directory: " + destinationFullPath);
-        Directory.CreateDirectory(destinationDirectory);
-
-        string sourceWalPath = sourceFullPath + "-wal";
-        string sourceShmPath = sourceFullPath + "-shm";
-        bool sourceWalPresent = File.Exists(sourceWalPath);
-        bool sourceShmPresent = File.Exists(sourceShmPath);
-        var sourceBuilder = new SqliteConnectionStringBuilder
-        {
-            DataSource = sourceFullPath,
-            Mode = SqliteOpenMode.ReadOnly,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false
-        };
-        var destinationBuilder = new SqliteConnectionStringBuilder
-        {
-            DataSource = destinationFullPath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false
-        };
-
+        string sourceFullPath = sourceDatabasePath ?? string.Empty;
+        string destinationFullPath = destinationDatabasePath ?? string.Empty;
+        string? destinationDirectory = null;
+        string sourceWalPath = string.Empty;
+        string sourceShmPath = string.Empty;
         try
         {
+            if (string.IsNullOrWhiteSpace(sourceDatabasePath))
+                throw new ArgumentException("Source database path is required.", nameof(sourceDatabasePath));
+            if (string.IsNullOrWhiteSpace(destinationDatabasePath))
+                throw new ArgumentException("Destination database path is required.", nameof(destinationDatabasePath));
+
+            sourceFullPath = Path.GetFullPath(sourceDatabasePath);
+            destinationFullPath = Path.GetFullPath(destinationDatabasePath);
+            if (!File.Exists(sourceFullPath))
+                throw new FileNotFoundException("COLMAP source database does not exist.", sourceFullPath);
+            if (File.Exists(destinationFullPath))
+                throw new IOException("Refusing to overwrite an existing SQLite snapshot: " + destinationFullPath);
+
+            // Always create the complete destination chain before touching SQLite. Use
+            // ordinary filesystem paths in DataSource; do not convert them to file:// URIs.
+            destinationDirectory = Path.GetDirectoryName(destinationFullPath);
+            if (string.IsNullOrWhiteSpace(destinationDirectory))
+                throw new InvalidDataException("SQLite snapshot destination has no parent directory: " + destinationFullPath);
+            Directory.CreateDirectory(destinationDirectory);
+
+            sourceWalPath = sourceFullPath + "-wal";
+            sourceShmPath = sourceFullPath + "-shm";
+            var sourceBuilder = new SqliteConnectionStringBuilder
+            {
+                DataSource = sourceFullPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Cache = SqliteCacheMode.Private,
+                Pooling = false
+            };
+            var destinationBuilder = new SqliteConnectionStringBuilder
+            {
+                DataSource = destinationFullPath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Cache = SqliteCacheMode.Private,
+                Pooling = false
+            };
+
             using var source = new SqliteConnection(sourceBuilder.ToString());
             source.Open();
             // The destination is newly created by SQLite itself. This avoids a
@@ -1086,15 +1090,36 @@ public static class Hce600GlobalGraphPreflight
             destination.Open();
             source.BackupDatabase(destination);
         }
-        catch (SqliteException ex)
+        catch (Exception ex)
         {
-            throw new IOException(
-                "SQLite Backup API snapshot failed. " +
-                $"Source='{sourceFullPath}' (exists={File.Exists(sourceFullPath)}, " +
-                $"wal={sourceWalPresent}, shm={sourceShmPresent}); " +
-                $"destination='{destinationFullPath}' (directoryExists={Directory.Exists(destinationDirectory)}). " +
-                "Both connections use SqliteConnectionStringBuilder with ordinary filesystem DataSource paths.",
-                ex);
+            var metrics = new Dictionary<string, string>
+            {
+                ["Source_DB"] = sourceFullPath,
+                ["Source_Exists"] = File.Exists(sourceFullPath).ToString(),
+                ["Source_WAL"] = !string.IsNullOrEmpty(sourceWalPath) && File.Exists(sourceWalPath) ? "present" : "absent",
+                ["Source_SHM"] = !string.IsNullOrEmpty(sourceShmPath) && File.Exists(sourceShmPath) ? "present" : "absent",
+                ["Destination_DB"] = destinationFullPath,
+                ["Destination_Directory"] = destinationDirectory ?? string.Empty,
+                ["Destination_Directory_Exists"] = !string.IsNullOrEmpty(destinationDirectory) && Directory.Exists(destinationDirectory) ? "true" : "false",
+                ["Source_Mode"] = "ReadOnly",
+                ["Destination_Mode"] = "ReadWriteCreate",
+                ["SQLite_Backup_Stage"] = "source-open / destination-open / BackupDatabase"
+            };
+            SessionBlackBoxLogger.LogError(
+                "HCE600 / SQLite Backup",
+                "Не удалось создать безопасный SQLite Backup-снимок COLMAP database.db; Top-Up остановлен.",
+                ex,
+                metrics);
+
+            if (ex is SqliteException)
+                throw new IOException(
+                    "SQLite Backup API snapshot failed. " +
+                    $"Source='{sourceFullPath}' (exists={File.Exists(sourceFullPath)}, " +
+                    $"wal={metrics["Source_WAL"]}, shm={metrics["Source_SHM"]}); " +
+                    $"destination='{destinationFullPath}' (directoryExists={metrics["Destination_Directory_Exists"]}). " +
+                    "Both connections use SqliteConnectionStringBuilder with ordinary filesystem DataSource paths.",
+                    ex);
+            throw;
         }
     }
 
