@@ -1087,7 +1087,7 @@ public static class Hce600GlobalGraphPreflight
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
-                string name = reader.GetString(1).Replace('\\\\', '/');
+                string name = reader.GetString(1).Replace('\\', '/');
                 long id = reader.GetInt64(0);
                 imageIdByName[name] = id;
                 imageNameById[id] = name;
