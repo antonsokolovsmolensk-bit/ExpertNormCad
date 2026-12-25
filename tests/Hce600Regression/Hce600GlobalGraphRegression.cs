@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using ExpertNormCAD.Core;
 using ExpertNormCAD.Engines;
 using Microsoft.Data.Sqlite;
@@ -193,6 +194,12 @@ public static class Hce600GlobalGraphRegression
                 command.ExecuteNonQuery();
                 command.CommandText = "INSERT INTO SnapshotProbe(value) VALUES('committed-wal-row');";
                 command.ExecuteNonQuery();
+                command.CommandText = "CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
+                command.ExecuteNonQuery();
+                command.CommandText = "CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, config INTEGER NOT NULL);";
+                command.ExecuteNonQuery();
+                command.CommandText = "INSERT INTO matches(pair_id, rows) VALUES(12345, 7);";
+                command.ExecuteNonQuery();
             }
 
             string walPath = sourcePath + "-wal";
@@ -215,6 +222,18 @@ public static class Hce600GlobalGraphRegression
         verify.CommandText = "SELECT value FROM SnapshotProbe;";
         Require(Convert.ToString(verify.ExecuteScalar()) == "committed-wal-row",
             "Closed-file snapshot must preserve all committed source rows.");
+
+        // Exercise the production reader against the checkpointed destination copy,
+        // not against the original DB. The source fixture had a non-empty WAL and no
+        // SHM was copied; snapshot creation must checkpoint it before this call.
+        var readPairStates = typeof(Hce600GlobalGraphPreflight).GetMethod(
+            "ReadColmapPairStates", BindingFlags.NonPublic | BindingFlags.Static);
+        Require(readPairStates is not null, "Production ReadColmapPairStates method must be discoverable for regression.");
+        object? states = readPairStates!.Invoke(null,
+            new object[] { snapshotPath, new long[] { 12345 }, CancellationToken.None });
+        int stateCount = Convert.ToInt32(states!.GetType().GetProperty("Count")!.GetValue(states));
+        Require(stateCount == 1,
+            "ReadColmapPairStates must read the checkpointed DB+WAL snapshot successfully in ReadWrite mode.");
 
         bool overwriteRejected = false;
         try { Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath); }
