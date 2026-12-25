@@ -10087,3 +10087,14 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Парсер AssemblyInformationalVersion теперь распознаёт оба формата метаданных: `+feature.N` (контрольный prerelease) и `+build.N`. Для feature-ветки отображается понятная подпись «vX.Y.Z · контрольная сборка №N», и та же подпись используется в заголовке главного окна.
 - Это отделяет установленную версию от последней опубликованной/доступной сборки. Номер доступной сборки по-прежнему появляется в блоке проверки после запроса; он не подменяет установленную.
 - Изменение в коде: `MainWindow.xaml.cs`, commit `569c03ada7ac2fd49a735b66f7f74b6faf9a17ac`. Ожидается отдельный Windows CI и контрольный prerelease для точного итогового HEAD.
+
+
+## 2026-12-25 — COLMAP SQLite WAL snapshot: pooled handles and shared reads
+
+The live 18:36 run isolated the Windows failure to the source `database.db-wal` handle: `CreateConsistentColmapSnapshot` attempted a read-only FileStream with `FileShare.Read`, while a reader in the ExpertNormCAD process still held the WAL with broader sharing requirements. Resume inspection used Microsoft.Data.Sqlite's default connection pooling, allowing the provider to retain file handles after the logical connection was disposed.
+
+The recovery path now sets `Pooling=false` for the resume inventory readers (global-graph registry and COLMAP database) and for the final verified-geometry reader. Snapshot creation calls `SqliteConnection.ClearAllPools()` immediately before file access. Both `database.db` and optional `database.db-wal` are opened with `FileShare.ReadWrite | FileShare.Delete`; destination files remain exclusive and are never overwritten. Existing length/last-write-time stability checks remain in place, and `-shm` is not copied. Resume candidates without a sidecar WAL are preferred before recency, while WAL-backed candidates remain eligible and are copied as a DB+WAL set.
+
+Regression coverage now creates a real WAL-mode SQLite database, holds a separate WAL reader open with Windows-compatible read/write sharing, copies the DB+WAL snapshot, then reopens the copied database and verifies the committed WAL row. This specifically covers the prior file-sharing failure. It does not permit copying while COLMAP is actively mutating the database: the source DB/WAL must be quiescent; metadata stability checks reject observed concurrent changes.
+
+Validation status: source and regression changes committed to `feature/3d-cloud-pooled-recovery-20261223`; Windows CI and the resulting control prerelease must pass before the ZIP is considered available. Do not treat this code-level regression as proof of a successful field Top-Up; confirm with a new live run.
