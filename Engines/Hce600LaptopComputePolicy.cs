@@ -9,6 +9,23 @@ public static class Hce600LaptopComputePolicy
     public const int MaxBalancedColmapWorkerThreads = 8;
     public const int MaxOpenMvsWorkerThreads = 2;
 
+    public static string GetProfileName(bool balancedMode)
+        => balancedMode ? "Balanced" : "Laptop Safe";
+
+    public static string DescribeAdaptiveLimits(int logicalProcessors, bool highLoad, bool balancedMode)
+    {
+        int allowed = GetAllowedLogicalProcessors(logicalProcessors, balancedMode ? false : highLoad, balancedMode);
+        string priority = balancedMode ? "Normal" : highLoad ? "Idle" : "BelowNormal";
+        int jobLimit = GetJobCpuRateLimit(logicalProcessors, balancedMode);
+        string adaptation = balancedMode
+            ? "адаптивное понижение не применяется"
+            : highLoad
+                ? "высокая нагрузка: affinity снижена до 3 CPU и Idle priority"
+                : "штатный режим: до 6 CPU и BelowNormal priority";
+        return $"{GetProfileName(balancedMode)}: максимум {allowed} логических CPU; {priority} priority; " +
+            $"Job Object {jobLimit / 100}% ; {adaptation}";
+    }
+
     public static int ClampColmapThreads(int requested, bool balancedMode = false)
         => Math.Clamp(requested, 1, balancedMode ? MaxBalancedColmapWorkerThreads : MaxColmapWorkerThreads);
 
