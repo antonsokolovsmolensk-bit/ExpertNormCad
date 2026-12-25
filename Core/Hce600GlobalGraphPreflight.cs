@@ -1044,6 +1044,7 @@ public static class Hce600GlobalGraphPreflight
         string? destinationDirectory = null;
         string sourceWalPath = string.Empty;
         string sourceShmPath = string.Empty;
+        string backupStage = "validate-input";
         try
         {
             if (string.IsNullOrWhiteSpace(sourceDatabasePath))
@@ -1051,8 +1052,10 @@ public static class Hce600GlobalGraphPreflight
             if (string.IsNullOrWhiteSpace(destinationDatabasePath))
                 throw new ArgumentException("Destination database path is required.", nameof(destinationDatabasePath));
 
+            backupStage = "normalize-paths";
             sourceFullPath = Path.GetFullPath(sourceDatabasePath);
             destinationFullPath = Path.GetFullPath(destinationDatabasePath);
+            backupStage = "validate-source";
             if (!File.Exists(sourceFullPath))
                 throw new FileNotFoundException("COLMAP source database does not exist.", sourceFullPath);
             if (File.Exists(destinationFullPath))
@@ -1060,6 +1063,7 @@ public static class Hce600GlobalGraphPreflight
 
             // Always create the complete destination chain before touching SQLite. Use
             // ordinary filesystem paths in DataSource; do not convert them to file:// URIs.
+            backupStage = "create-destination-directory";
             destinationDirectory = Path.GetDirectoryName(destinationFullPath);
             if (string.IsNullOrWhiteSpace(destinationDirectory))
                 throw new InvalidDataException("SQLite snapshot destination has no parent directory: " + destinationFullPath);
@@ -1082,13 +1086,17 @@ public static class Hce600GlobalGraphPreflight
                 Pooling = false
             };
 
+            backupStage = "open-source";
             using var source = new SqliteConnection(sourceBuilder.ToString());
             source.Open();
             // The destination is newly created by SQLite itself. This avoids a
             // pre-created zero-byte file and keeps path handling identical to source.
+            backupStage = "open-destination";
             using var destination = new SqliteConnection(destinationBuilder.ToString());
             destination.Open();
+            backupStage = "backup-database";
             source.BackupDatabase(destination);
+            backupStage = "complete";
         }
         catch (Exception ex)
         {
@@ -1103,7 +1111,10 @@ public static class Hce600GlobalGraphPreflight
                 ["Destination_Directory_Exists"] = !string.IsNullOrEmpty(destinationDirectory) && Directory.Exists(destinationDirectory) ? "true" : "false",
                 ["Source_Mode"] = "ReadOnly",
                 ["Destination_Mode"] = "ReadWriteCreate",
-                ["SQLite_Backup_Stage"] = "source-open / destination-open / BackupDatabase"
+                ["SQLite_Backup_Stage"] = backupStage,
+                ["Source_DataSource_Kind"] = "ordinary filesystem path",
+                ["Destination_DataSource_Kind"] = "ordinary filesystem path",
+                ["Destination_Parent_Created_Before_Open"] = !string.IsNullOrEmpty(destinationDirectory) && Directory.Exists(destinationDirectory) ? "true" : "false"
             };
             SessionBlackBoxLogger.LogError(
                 "HCE600 / SQLite Backup",
