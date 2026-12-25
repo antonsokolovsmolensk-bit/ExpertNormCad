@@ -1333,3 +1333,20 @@ Windows CI #3379 passed on exact source commit `da7fcacb82c07599bdfd7c53853ad4c7
 - Документация: данное уточнение синхронизирует прежнюю запись build 442; прежнее утверждение, что ReadColmapPairStates уже был ReadWrite в 442, было неверным для исходника на момент расследования.
 - Следом должны пройти Windows CI на exact SHA и публикация control prerelease ZIP.
 - Полевая приёмка остаётся отдельной: после установки нового prerelease повторить только Top-Up, сохранить blackbox и проверить успешное чтение пары, importer и конечный статус. Повторный SIFT не запускать; исходные DB/WAL/SHM, старые очереди и архивы результатов не менять.
+
+## Приёмочный пакет для исправления SQLite reader — build 462 (25.12.2026)
+
+Исправление `ReadColmapPairStates` собрано и прошло автоматический Windows CI:
+- Release target / exact SHA: `a8452669219b710a531818e1ae4ca80dfc74941f`.
+- Windows CI #3399, run `51771550502`: success. В job выполнен `dotnet run --project tests/Hce600Regression/Hce600Regression.csproj --configuration Release -p:EnablePaddleOcr=false`; также успешно завершились HCE600 photo/georeference/stereo regression, Traffic regression, COLMAP CPU-only smoke и OpenMVS CPU-only smoke.
+- Feature prerelease #462, run `51771550520`: success, gated exact-SHA publication.
+- Установочный ZIP: https://github.com/antonsokolovsmolensk-bit/ExpertNormCad/releases/download/control-feature-462/ExpertNormCAD-Standard-win-x64.zip
+- SHA-256: `c3d5c0d7831a75ad29695a81099c710cd3c7df4cb6f1a5d6eb3eecfdc29f4dfa`.
+
+### Что делать на поле
+1. Установить именно prerelease build 462.
+2. Повторить только Top-Up на существующей рабочей базе/результатах. Не запускать повторный SIFT, не копировать и не изменять вручную исходные DB/WAL/SHM, очереди и архивы.
+3. Проверить blackbox: сообщение `SQLite pair-state reader: connection string перед Open` содержит исходный путь, `DatabasePathLength`, точную ConnectionString, `Mode=ReadWrite`, `Pooling=False`; затем отсутствует Error 14 на Open, чтение pair states завершается, Top-Up доходит до конечного успешного статуса.
+4. Сохранить blackbox и подтвердить итог. Только после этого считать полевую проблему закрытой.
+
+Автоматический CI и публикация ZIP — пройдены. Полевой Top-Up — **ожидает подтверждения пользователя**; успешная регрессия не заменяет проверку реального COLMAP проекта.
