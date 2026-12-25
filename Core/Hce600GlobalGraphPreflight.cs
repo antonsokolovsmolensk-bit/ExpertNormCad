@@ -1726,13 +1726,25 @@ public static class Hce600GlobalGraphPreflight
         long[] ids = requestedPairIds.Distinct().ToArray();
         var result = new Dictionary<long, ColmapPairState>();
         if (ids.Length == 0) return result;
-        var connectionString = new SqliteConnectionStringBuilder
+        // Keep this identical to the minimal destination-checkpoint connection:
+        // no URI rewriting, Cache override, or extra provider flags.
+        var connectionBuilder = new SqliteConnectionStringBuilder
         {
-            DataSource = Path.GetFullPath(databasePath),
-            Mode = SqliteOpenMode.ReadOnly,
-            Cache = SqliteCacheMode.Private,
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWrite,
             Pooling = false
-        }.ToString();
+        };
+        string connectionString = connectionBuilder.ToString();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
+            "SQLite pair-state reader: connection string перед Open",
+            metrics: new Dictionary<string, string>
+            {
+                ["DatabasePath"] = databasePath,
+                ["DatabasePathLength"] = databasePath.Length.ToString(CultureInfo.InvariantCulture),
+                ["ConnectionString"] = connectionString,
+                ["Mode"] = connectionBuilder.Mode.ToString(),
+                ["Pooling"] = connectionBuilder.Pooling.ToString()
+            });
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
         using (var command = connection.CreateCommand())
