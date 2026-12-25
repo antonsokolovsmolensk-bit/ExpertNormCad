@@ -963,6 +963,24 @@ public static class Hce600GlobalGraphPreflight
             ("30-45m", exhaustiveCrossTask.Count(x => x.SpatialDistanceM is >= 30 and < 45)),
             ("45-60m", exhaustiveCrossTask.Count(x => x.SpatialDistanceM is >= 45 and <= 60))
         };
+        var exhaustiveHeightBands = new[]
+        {
+            ("0-2.5m", exhaustiveCrossTask.Count(x => x.HeightDifferenceM is >= 0 and < 2.5)),
+            ("2.5-5m", exhaustiveCrossTask.Count(x => x.HeightDifferenceM is >= 2.5 and < 5)),
+            ("5-10m", exhaustiveCrossTask.Count(x => x.HeightDifferenceM is >= 5 and < 10)),
+            ("10m+", exhaustiveCrossTask.Count(x => x.HeightDifferenceM is >= 10)),
+            ("unknown", exhaustiveCrossTask.Count(x => !x.HeightDifferenceM.HasValue || !double.IsFinite(x.HeightDifferenceM.Value)))
+        };
+        var edgeByPair = edges.ToDictionary(x => PairKey(x.FrameA, x.FrameB), StringComparer.Ordinal);
+        int exhaustiveVerified = exhaustiveCrossTask.Count(x =>
+            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) && edge.InlierCount > 0);
+        int exhaustiveConfig2 = exhaustiveCrossTask.Count(x =>
+            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
+            edge.InlierCount > 0 && edge.ColmapConfig == 2);
+        int exhaustiveStrongAngle = exhaustiveCrossTask.Count(x =>
+            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
+            edge.InlierCount > 0 && edge.ColmapConfig == 2 &&
+            edge.TriangulationAngleDeg is double angle && double.IsFinite(angle) && angle >= 3.0);
         var report = new StringBuilder();
         report.AppendLine("HCE600 GLOBAL GRAPH PREFLIGHT");
         report.AppendLine("Run: " + runId);
@@ -975,6 +993,9 @@ public static class Hce600GlobalGraphPreflight
             (exhaustiveByTaskPair.Length == 0 ? "none" : string.Join("; ", exhaustiveByTaskPair)));
         report.AppendLine("Cross-ImageTask Spatial Exhaustive pairs by E/N distance band: " +
             string.Join("; ", exhaustiveDistanceBands.Select(x => x.Item1 + "=" + x.Item2.ToString(CultureInfo.InvariantCulture))));
+        report.AppendLine("Cross-ImageTask Spatial Exhaustive pairs by ΔH band: " +
+            string.Join("; ", exhaustiveHeightBands.Select(x => x.Item1 + "=" + x.Item2.ToString(CultureInfo.InvariantCulture))));
+        report.AppendLine($"Cross-ImageTask Spatial Exhaustive geometry: verified={exhaustiveVerified:N0}; config=2={exhaustiveConfig2:N0}; config=2 with angle >=3°={exhaustiveStrongAngle:N0}.");
         report.AppendLine("Cross-ImageTask Spatial Exhaustive candidate radius: plan-view E/N only; configured default 55 m (allowed calibration range 45-60 m); no ΔH/yaw/pHash/degree veto.");
         report.AppendLine("Source frame statuses: " + string.Join("; ", frameStatusCounts));
         report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture) +
