@@ -210,6 +210,33 @@ public static class Hce600GlobalGraphRegression
             Math.Abs(wrap.YawDifferenceDeg.Value - 2.0) < 1e-6,
             "Yaw wrap at +179/-179 degrees must produce a 2-degree circular difference.");
 
+        var exhaustiveFrames = new List<Hce600GlobalGraphCandidateBuilder.Frame>
+        {
+            new("task-a-anchor", "ImageTask_A", 0, 1000, 2000, 10, 0, null)
+        };
+        for (int i = 0; i < 24; i++)
+        {
+            double angle = i * (Math.PI * 2.0 / 24.0);
+            exhaustiveFrames.Add(new Hce600GlobalGraphCandidateBuilder.Frame(
+                "task-b-" + i.ToString("D2", System.Globalization.CultureInfo.InvariantCulture),
+                "ImageTask_B", i, 1000 + Math.Cos(angle) * 54.0,
+                2000 + Math.Sin(angle) * 54.0, 10 + i * 7.5, null, null));
+        }
+        exhaustiveFrames.Add(new Hce600GlobalGraphCandidateBuilder.Frame(
+            "task-c-outside", "ImageTask_C", 0, 1056, 2000, 10, null, null));
+        var exhaustive = Hce600GlobalGraphCandidateBuilder.Build(exhaustiveFrames);
+        var exhaustiveAnchorPairs = exhaustive.Where(x =>
+            x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE" &&
+            x.FrameIdA == "task-a-anchor").ToArray();
+        Require(exhaustiveAnchorPairs.Length == 24,
+            "Cross-ImageTask exhaustive spatial channel must retain every in-radius pair beyond the legacy 18-neighbor cap.");
+        Require(exhaustiveAnchorPairs.All(x => x.SpatialDistanceMeters <= 55.0 &&
+            x.HeightDifferenceMeters.HasValue && x.HeightDifferenceMeters.Value >= 7.5),
+            "Cross-ImageTask exhaustive spatial channel must use E/N radius only and must not veto large elevation differences.");
+        Require(!exhaustive.Any(x => x.Channel == "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE" &&
+            (x.FrameIdA == "task-a-anchor" && x.FrameIdB == "task-c-outside")),
+            "Cross-ImageTask exhaustive spatial channel must enforce its configured plan radius.");
+
         var turnFrames = new[]
         {
             new Hce600GlobalGraphCandidateBuilder.Frame("turn-0", "turn-task", 0, 10, 10, 5, 0, null),

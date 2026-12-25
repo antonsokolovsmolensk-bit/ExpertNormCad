@@ -28,7 +28,8 @@ public static class Hce600GlobalGraphCandidateBuilder
         double ClosePlanRadiusMeters = 15.0,
         double PriorityHeightDifferenceMeters = 2.5,
         double MaxVisualHeightDifferenceMeters = 5.0,
-        int MaxSpatialNeighborsPerFrame = 18);
+        int MaxSpatialNeighborsPerFrame = 18,
+        double CrossImageTaskSpatialExhaustiveRadiusMeters = 55.0);
 
     private sealed record SpatialPair(Frame A, Frame B, double Distance,
         double HeightDifference, double YawDifference);
@@ -48,7 +49,10 @@ public static class Hce600GlobalGraphCandidateBuilder
             o.ClosePlanRadiusMeters <= 0 || o.ClosePlanRadiusMeters > o.SpatialSearchRadiusMeters ||
             o.PriorityHeightDifferenceMeters <= 0 ||
             o.MaxVisualHeightDifferenceMeters < o.PriorityHeightDifferenceMeters ||
-            o.MaxSpatialNeighborsPerFrame < 1)
+            o.MaxSpatialNeighborsPerFrame < 1 ||
+            !double.IsFinite(o.CrossImageTaskSpatialExhaustiveRadiusMeters) ||
+            o.CrossImageTaskSpatialExhaustiveRadiusMeters < 45.0 ||
+            o.CrossImageTaskSpatialExhaustiveRadiusMeters > 60.0)
             throw new ArgumentOutOfRangeException(nameof(options));
 
         Frame[] frames = sourceFrames.ToArray();
@@ -96,6 +100,37 @@ public static class Hce600GlobalGraphCandidateBuilder
             for (int j = i + 1; j < ordered.Length && j <= i + o.SequenceWindow; j++)
                 Add(ordered[i], ordered[j], "SEQUENTIAL",
                     PositionDistance(ordered[i], ordered[j]), HeightDifference(ordered[i], ordered[j]));
+        }
+
+        // Exhaustive cross-ImageTask spatial coverage is a separate candidate channel.
+        // It uses plan-view E/N only: elevation, yaw, visual score and degree caps must
+        // never veto a nearby cross-pass pair (bridges/portals may be vertically offset).
+        // A spatial proposal is still only a candidate; COLMAP must verify its geometry.
+        double exhaustiveCellSize = o.CrossImageTaskSpatialExhaustiveRadiusMeters;
+        var exhaustiveGrid = new Dictionary<(long E, long N), List<Frame>>();
+        foreach (Frame current in frames.OrderBy(x => x.FrameId, StringComparer.Ordinal))
+        {
+            if (!ValidPosition(current)) continue;
+            long ce = checked((long)Math.Floor(current.Easting!.Value / exhaustiveCellSize));
+            long cn = checked((long)Math.Floor(current.Northing!.Value / exhaustiveCellSize));
+            for (long de = -1; de <= 1; de++)
+            for (long dn = -1; dn <= 1; dn++)
+            {
+                if (!exhaustiveGrid.TryGetValue((ce + de, cn + dn), out List<Frame>? bucket)) continue;
+                foreach (Frame prior in bucket)
+                {
+                    if (string.Equals(prior.ImageTaskId, current.ImageTaskId,
+                        StringComparison.OrdinalIgnoreCase)) continue;
+                    double planDistance = PositionDistance(prior, current);
+                    if (planDistance > exhaustiveCellSize) continue;
+                    Add(prior, current, "CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE",
+                        planDistance, HeightDifference(prior, current));
+                }
+            }
+            var cell = (ce, cn);
+            if (!exhaustiveGrid.TryGetValue(cell, out List<Frame>? currentBucket))
+                exhaustiveGrid[cell] = currentBucket = new List<Frame>();
+            currentBucket.Add(current);
         }
 
         // Spatial candidates are built through a grid and a symmetric degree cap.
