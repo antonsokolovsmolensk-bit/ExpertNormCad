@@ -976,7 +976,7 @@ public static class Hce600GlobalGraphPreflight
         };
         var edgeByPair = edges.ToDictionary(x => PairKey(x.FrameA, x.FrameB), StringComparer.Ordinal);
         int exhaustiveVerified = exhaustiveCrossTask.Count(x =>
-            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) && edge.InlierCount > 0);
+            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) && edge.InlierCount > 0 && edge.ColmapConfig is int config && config > 1);
         int exhaustiveConfig2 = exhaustiveCrossTask.Count(x =>
             edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
             edge.InlierCount > 0 && edge.ColmapConfig == 2);
