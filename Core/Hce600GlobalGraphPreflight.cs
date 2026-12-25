@@ -1132,7 +1132,9 @@ public static class Hce600GlobalGraphPreflight
             command.Transaction = transaction;
             bool hasFrames = SqliteTableExists(connection, transaction, "frames");
             bool hasFrameData = SqliteTableExists(connection, transaction, "frame_data");
-            if (hasFrames != hasFrameData)
+            bool hasRigs = SqliteTableExists(connection, transaction, "rigs");
+            bool hasRigSensors = SqliteTableExists(connection, transaction, "rig_sensors");
+            if (hasFrames != hasFrameData || (hasFrames && (!hasRigs || !hasRigSensors)))
                 throw new InvalidDataException("COLMAP 4.1.1 rig/frame schema is incomplete; refusing to create a pooled block database.");
             command.CommandText = "CREATE TEMP TABLE KeepBlockImageIds(image_id INTEGER PRIMARY KEY);";
             command.ExecuteNonQuery();
