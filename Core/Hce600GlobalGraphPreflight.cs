@@ -822,8 +822,10 @@ public static class Hce600GlobalGraphPreflight
                 int descriptorImageCount;
                 using (var command = db.CreateCommand())
                 {
-                    command.CommandText = "SELECT COUNT(*) FROM descriptors WHERE image_id IN (" +
-                        string.Join(",", imageIds.Select((_, i) => "$d" + i)) + ")";
+                    command.CommandText = @"SELECT COUNT(*) FROM descriptors AS d
+ JOIN keypoints AS k ON k.image_id=d.image_id
+ WHERE d.image_id IN (" + string.Join(",", imageIds.Select((_, i) => "$d" + i)) + @")
+ AND d.rows=k.rows AND d.cols=128 AND length(d.data)=d.rows*d.cols;";
                     for (int i = 0; i < imageIds.Length; i++)
                         command.Parameters.AddWithValue("$d" + i, imageIds[i]);
                     descriptorImageCount = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -1001,10 +1003,11 @@ public static class Hce600GlobalGraphPreflight
             Cache = SqliteCacheMode.Private,
             Pooling = false
         };
+        using (new FileStream(destinationDatabasePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)) { }
         var destinationBuilder = new SqliteConnectionStringBuilder
         {
             DataSource = Path.GetFullPath(destinationDatabasePath),
-            Mode = SqliteOpenMode.ReadWriteCreate,
+            Mode = SqliteOpenMode.ReadWrite,
             Cache = SqliteCacheMode.Private,
             Pooling = false
         };
@@ -1250,7 +1253,7 @@ public static class Hce600GlobalGraphPreflight
             }
             transaction.Commit();
         }
-        var output = new StringBuilder();
+        using var output = new StreamWriter(outputPath, false, new UTF8Encoding(false));
         using (var command = connection.CreateCommand())
         {
             command.CommandText = @"SELECT m.pair_id,m.rows,m.cols,m.data FROM matches AS m
@@ -1268,18 +1271,20 @@ public static class Hce600GlobalGraphPreflight
                     throw new InvalidDataException($"COLMAP raw matches BLOB is malformed for pair_id={pairId}: rows={rows}, cols={cols}, bytes={data.Length}.");
                 if (!imageNames.TryGetValue(pairId, out var names))
                     throw new InvalidDataException("Missing image-name mapping for raw COLMAP pair_id=" + pairId);
-                output.Append(names.ImageA).Append(' ').AppendLine(names.ImageB);
+                output.Write(names.ImageA);
+                output.Write(' ');
+                output.WriteLine(names.ImageB);
                 for (int i = 0; i < rows; i++)
                 {
                     uint indexA = BitConverter.ToUInt32(data, i * 2 * sizeof(uint));
                     uint indexB = BitConverter.ToUInt32(data, (i * 2 + 1) * sizeof(uint));
-                    output.Append(indexA.ToString(CultureInfo.InvariantCulture)).Append(' ')
-                        .AppendLine(indexB.ToString(CultureInfo.InvariantCulture));
+                    output.Write(indexA.ToString(CultureInfo.InvariantCulture));
+                    output.Write(' ');
+                    output.WriteLine(indexB.ToString(CultureInfo.InvariantCulture));
                 }
-                output.AppendLine();
+                output.WriteLine();
             }
         }
-        File.WriteAllText(outputPath, output.ToString(), new UTF8Encoding(false));
     }
 
     private static Dictionary<long, ColmapPairState> ReadColmapPairStates(

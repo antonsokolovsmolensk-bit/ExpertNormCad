@@ -124,7 +124,11 @@ public static class Hce600GlobalGraphRegression
         {
             writer.Open();
             using var command = writer.CreateCommand();
-            command.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE SnapshotProbe(value TEXT NOT NULL); INSERT INTO SnapshotProbe(value) VALUES('committed-wal-row');";
+            command.CommandText = "PRAGMA journal_mode=WAL;";
+            command.ExecuteNonQuery();
+            command.CommandText = "CREATE TABLE SnapshotProbe(value TEXT NOT NULL);";
+            command.ExecuteNonQuery();
+            command.CommandText = "INSERT INTO SnapshotProbe(value) VALUES('committed-wal-row');";
             command.ExecuteNonQuery();
             Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, snapshotPath);
             using var sourceCheck = writer.CreateCommand();
