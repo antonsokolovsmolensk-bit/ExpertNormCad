@@ -1010,3 +1010,12 @@ The dense engine's own defaults are Level 1, and Hce600SelectedBlockRunner expli
 The pooled engine is different: Hce600BlockStitchEngine.RunAsync and RunPooledAsync default denseResolutionLevel to 0 and forward it to OpenMVS. The pooled Global Graph path is Level 0 unless the caller explicitly passes 1. Do not infer the pooled setting from the selected-block runner.
 
 The HCE600 orthophoto options window defaults to colored point-cloud source and 0.02 m/pixel (2 cm GSD), with textured-mesh mode available. The rasterizer can increase actual GSD to meet its 12,000-pixel dimension and 16-million-pixel limits.
+
+
+## Acceptance clarification — geometric independence replaces task/capture proxy
+
+The old EvaluateGate condition (cross-ImageTask OR same-task CaptureIndex gap >20) is not geometric independence. It must be removed from the independent-frame acceptance calculation, not retained as an OR condition or merely supplemented with an angular metric. ImageTask and CaptureIndex remain diagnostic provenance fields only.
+
+The replacement counts two or more verified 3D supports only when their undirected plan-view E/N baseline bearings differ by at least the configured angle. Compare modulo 180 degrees so reverse directions on one straight line remain collinear. The coordinate audit's 5-degree value is an experiment candidate only; keep it configurable and recalibrate after Top-Up.
+
+Top-Up safety contract: source database.db is immutable; make a consistent working snapshot with SQLite Backup API; do not rerun SIFT; inspect both matches and two_view_geometries; handle existing raw matches without verified geometry explicitly; import only the missing delta pairs. Do not start Mapper/OpenMVS until the revised Gate passes.

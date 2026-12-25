@@ -9791,3 +9791,13 @@ A follow-up call-site audit refines the resolution-level note above:
 - Hce600SelectedBlockRunner.RunOpenMvs explicitly passes resolutionLevel: 1. This selected-block path is confirmed to use Level 1 (half-resolution).
 - In contrast, Hce600BlockStitchEngine.RunAsync and RunPooledAsync expose denseResolutionLevel=0 as their method default and pass that value into pooled DensifyPointCloud. The Global Graph pooled path therefore defaults to Level 0 unless its caller explicitly supplies 1. Do not conflate selected-block Level 1 with pooled Global Graph defaults.
 - Hce600OrthophotoOptionsWindow defaults to ColoredPointCloudMode and pixel size 0.02 m/px (2 cm/px). The user can choose textured mesh mode. The rasterizer may increase the effective GSD to respect its 12,000 dimension and 16-million-pixel safety limits.
+
+
+## 2026-12-25 — Acceptance clarification: geometric independence replaces provenance proxy
+
+The user confirmed the design distinction:
+- EvaluateGate currently calls links independent when they are cross-ImageTask OR same-ImageTask with CaptureIndex gap >20. This is a provenance/distance proxy, not geometric independence.
+- The new plan-view baseline-direction criterion must REPLACE that independence decision, not merely add a second counter. ImageTask identity and CaptureIndex gap remain useful diagnostics/provenance only; they must not make two collinear links independent.
+- For each frame, eligible verified 3D links are evaluated by their undirected E/N baseline bearings. Bearings are compared modulo 180 degrees; two supports count independently only when their angular separation meets the configured threshold. Same-line and opposite-direction-on-the-same-line links count as one direction.
+- The current coordinate audit shows 5 degrees as an experimental threshold only; it is not approved as the final Gate default. Keep it configurable and calibrate after Incremental Candidate Top-Up.
+- Incremental Candidate Top-Up contract: preserve the original database.db untouched; create a consistent isolated snapshot via SQLite Backup API; never repeat SIFT extraction; inspect both matches and two_view_geometries before importing delta pairs; process only missing candidate pairs and safely handle existing raw matches without verified geometry. No mapper/OpenMVS unless the revised Gate passes.

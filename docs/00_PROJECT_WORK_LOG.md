@@ -1964,3 +1964,10 @@ A further call-site check confirms:
 - The selected-block runner explicitly passes resolutionLevel: 1, so that path is confirmed half-resolution.
 - The pooled HCE600 engine API defaults denseResolutionLevel to 0 and forwards it to DensifyPointCloud. The pooled Global Graph path is therefore Level 0 by default unless the UI/API caller explicitly passes 1. Do not report pooled Level 1 as confirmed without tracing that caller.
 - The orthophoto options window defaults to colored point cloud at 0.02 m/px; the effective pixel size can be automatically coarsened by raster dimension/pixel-count caps.
+
+
+## 2026-12-25 — Acceptance clarification: direction diversity is the independence test
+
+The user confirmed that the geometric direction test replaces the existing EvaluateGate provenance proxy. The old rule (cross-ImageTask OR same-task CaptureIndex gap >20) must no longer contribute to the independent-frame count. Keep ImageTask and CaptureIndex relationships only as diagnostic provenance. Count independent support by distinct undirected E/N baseline directions, comparing bearings modulo 180 degrees; collinear and reverse-collinear baselines are one direction. The angular threshold remains configurable; 5 degrees is an experiment candidate, not an accepted production threshold.
+
+Top-Up must use a consistent SQLite Backup API snapshot into a new isolated database, leaving source database.db untouched. Do not re-extract SIFT. Before delta import, inspect both matches and two_view_geometries; account for raw matches without verified geometry. Import only missing candidate pairs, then rerun geometry ingestion and Gate. Mapper/OpenMVS remains blocked until revised Gate PASS.
