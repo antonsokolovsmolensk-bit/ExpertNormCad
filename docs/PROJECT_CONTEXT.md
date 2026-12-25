@@ -10103,3 +10103,11 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 ### 2026-12-25 — Top-Up WAL snapshot: checkpoint изолированной копии и режим ReadWrite
 
 Полевой прогон prerelease 435 подтвердил, что DB+непустой WAL копируются успешно, но последующее открытие новой копии через `ReadColmapPairStates` в `Mode=ReadOnly` завершается SQLite Error 14: для WAL-базы SQLite требуется создать/обновить SHM index. Исправление выполняет `PRAGMA wal_checkpoint(TRUNCATE)` сразу после копирования исключительно на `Destination_DB`, открытой через `Microsoft.Data.Sqlite` с `Mode=ReadWrite; Pooling=false`. Исходная COLMAP база и её WAL не открываются на запись и не checkpoint-ятся. `ReadColmapPairStates` теперь открывает только изолированную рабочую копию в `Mode=ReadWrite; Pooling=false`. Регрессия формирует WAL-mode DB с подтверждённой записью и таблицами `matches`/`two_view_geometries`, копирует DB+непустой WAL без SHM, проверяет checkpoint и вызывает production `ReadColmapPairStates` для пары. Дополнительно при длине полного пути рабочей DB или `colmap.exe` более 220 символов чёрный ящик и прогресс выводят предупреждение о риске Windows MAX_PATH; автоматическое сокращение каталогов пока не выполняется.
+
+
+## 2026-12-25 — WAL checkpoint control build 442 published
+
+- Exact source commit: `da7fcacb82c07599bdfd7c53853ad4c71a960100` on `feature/3d-cloud-pooled-recovery-20261223`.
+- Windows CI #3379 / run `51765101070`: success. CPU-only COLMAP/OpenMVS smoke tests, application build/publish, raster preservation, HCE600 filter/georeference, and isolated Traffic identity/SQLite regressions all passed.
+- Feature prerelease #442 / run `51765101071`: success. Release `control-feature-442`, id `497173838`, `draft=false`, `prerelease=true`, `make_latest=false`. Assets: `ExpertNormCAD-Standard-win-x64.zip` (140,286,375 bytes) and `ExpertNormCAD-Standard-win-x64.zip.sha256`.
+- This confirms CI/package publication only. Field Top-Up on the Bagration project remains required to validate the SQLite Error 14 fix. Original source DB/WAL/SHM and result folders were not modified.
