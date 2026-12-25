@@ -2089,3 +2089,10 @@ Code changes on `feature/3d-cloud-pooled-recovery-20261223`:
 - Regression tests cover persistence across overlapping channels, reversed endpoint normalization, the new SQLite channel constraint, default balanced radius/quota and multi-ImageTask distribution, large ΔH retention, and full unpruned mode.
 - Source changes and documentation are committed on the feature branch. Windows CI must pass on the exact final commit before a control prerelease ZIP is published.
 - The failed field attempt did not modify the source SIFT database; all future Top-Up continues to use a new SQLite Backup API snapshot. Do not retry the full 55 m graph on the laptop by default. Mapper/OpenMVS remain blocked until a fresh revised Gate PASS.
+
+
+### Current density and persistence policy (supersedes the initial exhaustive-default implementation)
+- Candidate persistence uses canonical unordered frame-pair + channel + algorithm-version identity. Exact reversed duplicates collapse; different channels for the same pair are retained.
+- The SQLite CandidateEdges channel CHECK now explicitly admits CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE. The previous INSERT OR IGNORE masked CHECK violations as well as duplicate keys; it is replaced by a targeted unique-key conflict clause so data/schema errors are visible.
+- Default HCE600 graph density: 48 m E/N, 32-neighbor quota per frame, round-robin by ImageTask and eight sectors. The optional «Максимальный граф межзадачных связей» checkbox restores full 55 m cross-task exhaustive generation. ΔH is never a veto.
+- Code commit: 7a5bd7d73fe45d78b1281fe5b307c31d3d7deb42. Exact-HEAD Windows CI run is pending; no new prerelease ZIP or field Top-Up result is claimed.

@@ -9884,7 +9884,7 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Geometric `EvaluateGate` continues to use plan-view bearings modulo 180°. Its 5° default remains experimental pending field calibration.
 
 ### Validation status
-- Regression fixtures are committed for the exhaustive cross-task generator, block DB snapshot/pruning/name remap, existing-geometry reuse, missing-pair enumeration, matched-without-geometry detection, Safe/Balanced CPU profiles, and Level 1 argument propagation.
+- Regression fixtures cover both balanced and maximum cross-task generators, cross-channel persistence overlap/reversed endpoints, block DB snapshot/pruning/name remap, existing-geometry reuse, missing-pair enumeration, matched-without-geometry detection, Safe/Balanced CPU profiles, and Level 1 argument propagation.
 - Windows CI passed on code HEAD `d6ea047c423515a10df48d9bea7b0852980d0cbf` (run `51699755326`); the current docs-only HEAD is undergoing its own exact-HEAD CI. No real Bagration 6,229-frame Top-Up, revised Gate PASS, or Mapper/OpenMVS field run is claimed. Control prerelease `control-feature-367` was published after full Windows CI passed; see release record below.
 - OpenMVS striping remains NOT FIXED / NOT DEMONSTRATED.
 
@@ -9892,9 +9892,9 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 ## 2026-12-25 — Two-level exhaustive matching: implementation and green Windows CI
 
 ### Candidate coverage and Top-Up before Gate
-- Added `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE`: all unordered pairs from different ImageTask IDs within a configurable E/N-only radius (default 55 m; allowed calibration range 45–60 m). It has no ΔH, yaw, pHash, or per-frame degree/top-k veto. COLMAP verification remains mandatory.
+- Added `CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE` with two density modes. Current default: balanced 48 m E/N, quota 32/frame distributed across ImageTask and eight sectors. Optional maximum mode: all cross-ImageTask pairs inside 55 m, no pruning. Neither mode applies a ΔH, yaw or pHash veto; COLMAP verification remains mandatory.
 - Source-audit correction: the old `SPATIAL` channel already measured plan-view E/N distance, not 3D Euclidean distance. Its restrictions were a 30 m E/N radius, separate ΔH ≤5 m veto (above 2.5 m it additionally required visual retrieval), and symmetric cap of 18 neighbors per frame. The new channel bypasses those restrictions.
-- The Top-Up snapshots the reusable `database.db` through SQLite Backup API; source DB/WAL/SHM remain read-only. Existing raw matches without valid geometry go through `matches_importer --match_type raw`; pairs without raw matches go through `--match_type pairs`. No SIFT extraction is repeated. Both routes run in cancellable batches of 4,000.
+- The Top-Up snapshots the reusable `database.db` through SQLite Backup API; source DB/WAL/SHM remain read-only. Candidate persistence now uses canonical (FrameA, FrameB, Channel, AlgorithmVersion) keys, admits the new channel in the SQLite CHECK constraint, and no longer masks CHECK failures with INSERT OR IGNORE. Existing raw matches without valid geometry go through `matches_importer --match_type raw`; pairs without raw matches go through `--match_type pairs`. No SIFT extraction is repeated. Both routes run in cancellable batches of 4,000.
 - Only valid `two_view_geometries` rows (`rows>0 AND config>1`) count as reusable verified geometry. COLMAP UNDEFINED/DEGENERATE rows are rechecked rather than silently treated as verified.
 - Gate diagnostics include cross-ImageTask pair counts by task pair, E/N distance bands, ΔH bands, aggregate verified/config=2/angle≥3° counts, and frames missing valid E/N coordinates.
 
@@ -9950,3 +9950,10 @@ The earlier description of the old SPATIAL candidate distance as a 3D Euclidean 
 - Regression tests cover persistence across overlapping channels, reversed endpoint normalization, the new SQLite channel constraint, default balanced radius/quota and multi-ImageTask distribution, large ΔH retention, and full unpruned mode.
 - Source changes and documentation are committed on the feature branch. Windows CI must pass on the exact final commit before a control prerelease ZIP is published.
 - The failed field attempt did not modify the source SIFT database; all future Top-Up continues to use a new SQLite Backup API snapshot. Do not retry the full 55 m graph on the laptop by default. Mapper/OpenMVS remain blocked until a fresh revised Gate PASS.
+
+
+### Current density and persistence policy (supersedes the initial exhaustive-default implementation)
+- Candidate persistence uses canonical unordered frame-pair + channel + algorithm-version identity. Exact reversed duplicates collapse; different channels for the same pair are retained.
+- The SQLite CandidateEdges channel CHECK now explicitly admits CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE. The previous INSERT OR IGNORE masked CHECK violations as well as duplicate keys; it is replaced by a targeted unique-key conflict clause so data/schema errors are visible.
+- Default HCE600 graph density: 48 m E/N, 32-neighbor quota per frame, round-robin by ImageTask and eight sectors. The optional «Максимальный граф межзадачных связей» checkbox restores full 55 m cross-task exhaustive generation. ΔH is never a veto.
+- Code commit: 7a5bd7d73fe45d78b1281fe5b307c31d3d7deb42. Exact-HEAD Windows CI run is pending; no new prerelease ZIP or field Top-Up result is claimed.
