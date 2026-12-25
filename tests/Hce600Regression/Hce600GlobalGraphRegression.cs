@@ -11,6 +11,7 @@ public static class Hce600GlobalGraphRegression
 {
     public static void Run(string root)
     {
+        TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(root);
         Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 6 &&
             Hce600LaptopComputePolicy.ClampColmapThreads(12) == 6,
             "Laptop Safe must cap COLMAP worker threads at six even when callers request more.");
@@ -796,6 +797,56 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
             "Every verified config=2 edge must contribute to graph connectivity without an angle threshold.");
         Require(metrics.Config2WithSufficientAngle == 0,
             "The 3-degree threshold must remain a separate quality metric.");
+    }
+
+    private static void TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(string root)
+    {
+        string unicodeRoot = Path.Combine(root, "кириллица путь with spaces");
+        Directory.CreateDirectory(unicodeRoot);
+        string sourcePath = Path.Combine(unicodeRoot, "исходная база database.db");
+        string destinationPath = Path.Combine(unicodeRoot, "не создано", "вложенная папка", "снимок database.db");
+        var sourceBuilder = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(sourcePath),
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false
+        };
+        using (var source = new SqliteConnection(sourceBuilder.ToString()))
+        {
+            source.Open();
+            using (var command = source.CreateCommand())
+            {
+                command.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE backup_probe(value TEXT NOT NULL); INSERT INTO backup_probe(value) VALUES ('кириллица и пробелы');";
+                command.ExecuteNonQuery();
+            }
+            string walPath = sourcePath + "-wal";
+            string shmPath = sourcePath + "-shm";
+            Require(File.Exists(walPath) && File.Exists(shmPath),
+                "SQLite WAL/SHM sidecars must exist while the source WAL connection is open.");
+
+            Require(!Directory.Exists(Path.GetDirectoryName(destinationPath)!),
+                "The SQLite Backup API regression destination directory must start nonexistent.");
+            Hce600GlobalGraphPreflight.CreateConsistentColmapSnapshot(sourcePath, destinationPath);
+            Require(File.Exists(destinationPath),
+                "SQLite Backup API must create the destination database under a previously missing nested directory.");
+            Require(File.Exists(walPath) && File.Exists(shmPath),
+                "Creating a read-only SQLite Backup API snapshot must not remove the source WAL/SHM sidecars.");
+
+            var destinationBuilder = new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.GetFullPath(destinationPath),
+                Mode = SqliteOpenMode.ReadOnly,
+                Cache = SqliteCacheMode.Private,
+                Pooling = false
+            };
+            using var destination = new SqliteConnection(destinationBuilder.ToString());
+            destination.Open();
+            using var verify = destination.CreateCommand();
+            verify.CommandText = "SELECT value FROM backup_probe;";
+            Require(string.Equals(verify.ExecuteScalar() as string, "кириллица и пробелы", StringComparison.Ordinal),
+                "SQLite Backup API snapshot must preserve committed WAL content on a Cyrillic path containing spaces.");
+        }
     }
 
     private static void Require(bool condition, string message)
