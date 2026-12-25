@@ -159,6 +159,16 @@ namespace ExpertNormCAD.Engines
                 // Assign immediately after Start: all subsequently spawned descendants inherit the Job Object.
                 cpuJobLimiter = PhotogrammetryJobCpuLimiter.TryAssign(process, out string cpuBudgetStatus);
                 WriteLine("resource-policy", cpuBudgetStatus);
+                if (AppSettingsManager.Current.Hce600BalancedModeEnabled &&
+                    (cpuJobLimiter is not PhotogrammetryJobCpuLimiter balancedLimiter ||
+                     balancedLimiter.FailedDescendantAssignments > 0))
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    throw new InvalidOperationException(
+                        "Balanced mode requires a complete Windows Job Object CPU cap (60%). " +
+                        "The job could not be assigned to the full process tree; the operation was stopped rather than running without the agreed CPU limit. " +
+                        cpuBudgetStatus);
+                }
                 SessionBlackBoxLogger.Log("Фотограмметрия / CPU budget", cpuBudgetStatus,
                     new Dictionary<string, string> {
                         ["PID"] = process.Id.ToString(CultureInfo.InvariantCulture),
