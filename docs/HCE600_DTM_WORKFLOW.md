@@ -1237,3 +1237,10 @@ Code commits: 7efb789ff52ee88298bcc63b90d723d569759f7f and f25866cda9b69b1baa278
 ## Top-Up snapshot regression — Windows file lifetime clarification (2026-12-25)
 
 The Windows CI 3342 failure comes from the regression's own resource lifetime: `TestConsistentColmapSnapshot` invoked the closed-file copy while its SQLite writer connection was still inside the `using` scope. Windows correctly refused the copy. The test is corrected to dispose the writer before copying and to verify the closed database contents and source-byte preservation. This is not field confirmation of WAL sidecar copying or of the production Top-Up process-quiescence boundary. Do not copy a live COLMAP database; preserve source DB/WAL/SHM and old queues.
+
+
+## 25.12.2026 — Top-Up snapshot regression status
+
+- Regression fixture now disposes the SQLite writer before calling the closed-file snapshot helper. It uses Unicode/spaced source path and nested destination path, verifies source bytes unchanged, destination DB readable, and overwrite rejection.
+- Windows CI #3353 (run `51751432758`) passed the HCE600 filter/georeference regression and the full application build.
+- Scope limitation: this fixture does not test copying while a live WAL writer is active. The production Top-Up flow must guarantee all COLMAP/SQLite writers have exited before the closed-file copy. Do not claim the SQLite Error 14 field failure is resolved until a safe copied-workspace Top-Up succeeds.
