@@ -55,10 +55,20 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private string? _databasePath;
     private bool _isDownloadingModel;
     private readonly string _projectName;
+    private readonly System.Windows.Threading.DispatcherTimer _playbackTimer;
+    private VideoCapture? _playbackCapture;
+    private bool _isUpdatingPlaybackPosition;
 
     public TrafficAnalysisWindow(string objectId, string projectName = "")
     {
         InitializeComponent();
+        _playbackTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(33),
+            Priority = System.Windows.Threading.DispatcherPriority.Background
+        };
+        _playbackTimer.Tick += PlaybackTimer_Tick;
+        Closed += (_, _) => StopPlayback(disposeCapture: true);
         _projectName = string.IsNullOrWhiteSpace(projectName) ? "Не указано" : projectName.Trim();
         TxtSiteName.Text = _projectName;
         DateShoot.SelectedDate = DateTime.Today;
@@ -218,6 +228,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (dialog.ShowDialog(this) != true) return;
         try
         {
+            StopPlayback(disposeCapture: true);
             _videoPath = Path.GetFullPath(dialog.FileName);
             using var capture = new VideoCapture(_videoPath);
             if (!capture.IsOpened()) throw new InvalidDataException("OpenCV не смог открыть выбранное видео.");
@@ -228,6 +239,13 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             if (!double.IsFinite(_videoFps) || _videoFps <= 0 || _videoWidth <= 0 || _videoHeight <= 0)
                 throw new InvalidDataException("Видео не содержит корректных FPS или размеров кадра.");
             _videoDuration = double.IsFinite(frameCount) && frameCount > 0 ? frameCount / _videoFps : 0;
+            _isUpdatingPlaybackPosition = true;
+            SldVideoPosition.Minimum = 0;
+            SldVideoPosition.Maximum = Math.Max(0, frameCount > 0 ? frameCount - 1 : 0);
+            SldVideoPosition.Value = 0;
+            SldVideoPosition.IsEnabled = frameCount > 1;
+            _isUpdatingPlaybackPosition = false;
+            UpdatePlaybackTime(0);
             if (_videoDuration > 0)
                 TxtEndTime.Text = TimeSpan.FromSeconds(_videoDuration).ToString(@"hh\:mm");
             using var frame = new Mat();
@@ -239,7 +257,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             RefreshGateList();
             RedrawGate();
             TxtVideoInfo.Text = $"{Path.GetFileName(_videoPath)} · {_videoWidth}×{_videoHeight} · {_videoFps:0.###} FPS · {TimeSpan.FromSeconds(_videoDuration):hh\\:mm\\:ss}";
-            TxtTrafficStatus.Text = "Видео загружено. Нажмите «Рисовать створ» и задайте две точки на линии подсчёта.";
+            TxtTrafficStatus.Text = "Видео загружено. Нажмите «Воспроизвести» для просмотра или «Новый створ» — чтобы сразу задать линию.";
         }
         catch (Exception ex)
         {
@@ -266,6 +284,109 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         PreviewImage.Source = bitmap;
     }
 
+    private void VideoPlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (_playbackTimer.IsEnabled)
+        {
+            _playbackTimer.Stop();
+            BtnVideoPlay.Content = "▶ Продолжить";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_videoPath))
+        {
+            TxtTrafficStatus.Text = "Сначала выберите видео.";
+            return;
+        }
+        try
+        {
+            _playbackCapture ??= new VideoCapture(_videoPath, VideoCaptureAPIs.ANY);
+            if (!_playbackCapture.IsOpened())
+                throw new InvalidOperationException("Не удалось открыть видеопоток. Проверьте контейнер и доступный видеокодек FFmpeg/OpenCV.");
+            long targetFrame = (long)Math.Clamp(SldVideoPosition.Value, 0, Math.Max(0, SldVideoPosition.Maximum));
+            if (targetFrame >= SldVideoPosition.Maximum - 1) targetFrame = 0;
+            _playbackCapture.Set(VideoCaptureProperties.PosFrames, targetFrame);
+            using var frame = new Mat();
+            if (!_playbackCapture.Read(frame) || frame.Empty())
+                throw new InvalidDataException("Декодер не смог прочитать кадр для воспроизведения.");
+            ShowFrame(frame);
+            _isUpdatingPlaybackPosition = true;
+            SldVideoPosition.Value = targetFrame;
+            _isUpdatingPlaybackPosition = false;
+            UpdatePlaybackTime(targetFrame);
+            _playbackTimer.Interval = TimeSpan.FromMilliseconds(
+                Math.Clamp(1000.0 / Math.Max(1.0, _videoFps), 15.0, 100.0));
+            _playbackTimer.Start();
+            BtnVideoPlay.Content = "⏸ Пауза";
+            RedrawGate();
+        }
+        catch (Exception ex)
+        {
+            StopPlayback(disposeCapture: true);
+            TxtTrafficStatus.Text = "Не удалось запустить видео: " + ex.Message;
+            MessageBox.Show(this, ex.Message, "Просмотр видео", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void PlaybackTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_playbackCapture == null) { StopPlayback(disposeCapture: false); return; }
+        using var frame = new Mat();
+        if (!_playbackCapture.Read(frame) || frame.Empty())
+        {
+            StopPlayback(disposeCapture: false);
+            return;
+        }
+        ShowFrame(frame);
+        double position = Math.Max(0, _playbackCapture.Get(VideoCaptureProperties.PosFrames) - 1);
+        _isUpdatingPlaybackPosition = true;
+        SldVideoPosition.Value = Math.Clamp(position, SldVideoPosition.Minimum, SldVideoPosition.Maximum);
+        _isUpdatingPlaybackPosition = false;
+        UpdatePlaybackTime(position);
+        RedrawGate();
+    }
+
+    private void VideoPosition_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isUpdatingPlaybackPosition || _playbackTimer.IsEnabled || string.IsNullOrWhiteSpace(_videoPath))
+            return;
+        try
+        {
+            _playbackCapture ??= new VideoCapture(_videoPath, VideoCaptureAPIs.ANY);
+            if (!_playbackCapture.IsOpened()) return;
+            long targetFrame = (long)Math.Clamp(e.NewValue, 0, Math.Max(0, SldVideoPosition.Maximum));
+            _playbackCapture.Set(VideoCaptureProperties.PosFrames, targetFrame);
+            using var frame = new Mat();
+            if (_playbackCapture.Read(frame) && !frame.Empty())
+            {
+                ShowFrame(frame);
+                UpdatePlaybackTime(targetFrame);
+                RedrawGate();
+            }
+        }
+        catch (Exception ex)
+        {
+            TxtTrafficStatus.Text = "Ошибка перемотки видео: " + ex.Message;
+        }
+    }
+
+    private void UpdatePlaybackTime(double frameIndex)
+    {
+        double seconds = frameIndex / Math.Max(1.0, _videoFps);
+        TxtPlaybackTime.Text = $"{TimeSpan.FromSeconds(Math.Max(0, seconds)):hh\\:mm\\:ss} / {TimeSpan.FromSeconds(Math.Max(0, _videoDuration)):hh\\:mm\\:ss}";
+    }
+
+    private void StopPlayback(bool disposeCapture)
+    {
+        _playbackTimer.Stop();
+        BtnVideoPlay.Content = "▶ Воспроизвести";
+        if (disposeCapture && _playbackCapture != null)
+        {
+            _playbackCapture.Release();
+            _playbackCapture.Dispose();
+            _playbackCapture = null;
+        }
+    }
+
     private void AddGate_Click(object sender, RoutedEventArgs e)
     {
         string name = TxtGateName.Text.Trim();
@@ -289,8 +410,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         RefreshGateList();
         LstGates.SelectedItem = definition;
         _gate = null;
+        _drawGate = true;
+        _gateFirst = null;
         TxtGateName.Text = "Луч " + (_gates.Count + 1).ToString(CultureInfo.InvariantCulture);
-        TxtTrafficStatus.Text = $"Добавлен подход «{name}». Нажмите «Рисовать выбранный створ» и задайте линию двумя щелчками.";
+        TxtTrafficStatus.Text = $"Создан подход «{name}». Теперь щёлкните две точки линии на кадре.";
     }
 
     private void GateSelectionChanged(object sender, SelectionChangedEventArgs e)
