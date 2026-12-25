@@ -141,8 +141,9 @@ public static partial class Hce600BlockStitchEngine
         }
         // Enforce profile detection inside the engine too; direct API callers cannot force UAV settings onto HCE600 inputs.
         captureProfile = Hce600CaptureProfileResolver.Resolve(source, captureProfile);
-        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads);
-        progress?.Report($"Профиль Laptop Safe: COLMAP до {threads} рабочих потоков; OpenMVS до {Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads}; геометрия и набор кадров не сокращаются.");
+        bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads, balancedMode);
+        progress?.Report($"Профиль {(balancedMode ? "Balanced" : "Laptop Safe")}: COLMAP до {threads} рабочих потоков; OpenMVS до {Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads}; геометрия и набор кадров не сокращаются.");
         if (explicitReplan)
         {
             for (DirectoryInfo? ancestor = new DirectoryInfo(output); ancestor != null; ancestor = ancestor.Parent)
