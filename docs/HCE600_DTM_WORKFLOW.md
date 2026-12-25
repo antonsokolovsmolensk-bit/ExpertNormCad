@@ -1141,3 +1141,14 @@ The resume path logs `Global Graph: reuse SIFT базы...` and then calls `RunI
 Regression coverage exercises the actual SQLite Backup API with a Cyrillic path containing spaces, an active WAL database with `-wal`/`-shm`, committed data, and a previously nonexistent nested destination directory. It verifies snapshot contents and source sidecar retention.
 
 Do not treat successful candidate persistence as successful Top-Up. The field process remains blocked at the snapshot stage until a green exact-commit Windows build is installed and the Bagration Top-Up is rerun. Gate PASS remains a separate requirement before Mapper/OpenMVS.
+
+
+## Field diagnostic review — build 377 (2026-12-25, upload 14:28)
+
+The private diagnostics repository now contains `ExpertNormCAD_Diagnostics_20261225_142809_8b3f2cd4.zip`; its readable report lists 228 files. The UI snapshot identifies the running package as `1.10.15+feature.377.18bf2a9f4fdbc20aa9a696b9ac5015d668f9d66a`.
+
+The readable report does not contain the `Global Graph: reuse SIFT базы...` event, the SQLite Error 14 exception/stack trace, or the source/destination/WAL/SHM diagnostics emitted by the hardened snapshot helper. The visible process excerpts are pooled-stage logs, while the listed blackbox files are dated through 2026-12-24; the three separately uploaded media files are Smart Frame Filter reports, not the failed Top-Up log. Thus the package verifies the installed build identity but cannot confirm the field outcome or identify the SQLite failure point.
+
+GitHub verification for code/package commit `18bf2a9f4fdbc20aa9a696b9ac5015d668f9d66a`: Windows CI run `51720569533` (build `3314`) and Feature control prerelease run `51720569537` (control `377`) both succeeded. Automated regression success is not a substitute for a successful field Top-Up.
+
+Before Gate/Mapper/OpenMVS, obtain the dedicated current `blackbox_20261225_*.log` with the full exception and inner exception. Do not rerun SIFT, mutate the source COLMAP database or its WAL/SHM, touch old queues, or modify `main` / stable `v1.10.56`.
