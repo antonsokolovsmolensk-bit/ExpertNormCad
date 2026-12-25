@@ -1289,3 +1289,27 @@ Windows CI #3379 passed on exact source commit `da7fcacb82c07599bdfd7c53853ad4c7
 - Не открывать на запись и не менять исходные database.db, database.db-wal, database.db-shm, старые HCE600_Stitch_Current, HCE600_Stitch_Pooled, queue-state.json и архивы результатов.
 - Сохранить полный новый blackbox, особенно шаги snapshot copy, destination checkpoint, ReadColmapPairStates, matches_importer и итоговый статус Top-Up.
 - До успешного живого Top-Up статус SQLite Error 14 — **исправлено в коде и регрессии, полевая проверка ожидается**, а не «решено на объекте».
+
+## Повторный SQLite Error 14 на этапе ReadColmapPairStates — диагностика 20:22 (25.12.2026)
+
+### Факты последнего полевого запуска
+- Destination `database.db` скопирована (4,019,462,144 bytes). В 20:22:00.438 checkpoint успешно завершён, `Destination_WAL_Remains=False`, источник не изменён.
+- Через ~3,45 секунды `ReadColmapPairStates` получил SQLite Error 14 непосредственно на `SqliteConnection.Open()` на том же destination path.
+- Путь содержит кириллицу и пробелы, длина около 205 символов. Системная нагрузка низкая, Balanced profile не указывает на нехватку ресурсов.
+
+### Важная коррекция прежнего статуса build 442
+При повторном аудите выяснилось, что метод `ReadColmapPairStates` в фактическом исходнике всё ещё задавал `Mode=ReadOnly`, `Cache=Private` и `Path.GetFullPath(databasePath)`. Прежняя запись о том, что reader уже переведён в ReadWrite, была ошибочной. Build 442 прошёл регрессию checkpoint/WAL, но не доказывает правильный режим production reader в том состоянии исходника, которое проверено этим аудитом.
+
+### Новое изменение
+- Connection builder в `ReadColmapPairStates`: только `DataSource = databasePath`, `Mode = ReadWrite`, `Pooling = false`. Убраны `Path.GetFullPath` и явный `Cache=Private`.
+- До `SqliteConnection.Open()` пишется blackbox Step с точной строкой подключения, исходным путём и его длиной, режимом и pooling.
+- `TestConsistentColmapSnapshot` теперь проверяет вызов production reader на destination DB по точному пути 205 символов с кириллицей и пробелами; snapshot предварительно checkpoint-ится и не содержит WAL.
+- Код commit `39900285270b205449ae9b8ec5b6570bbc91e499`; regression commit `fe69485be12cb48c032c55c538b51d749618b1ab`.
+
+### Критерии приёмки
+1. Windows CI должен пройти на exact package commit, включая HCE600 regression и CPU-only COLMAP/OpenMVS smoke tests.
+2. Только после этого публикуется новый control prerelease ZIP.
+3. После установки нового ZIP повторяется только Top-Up. В blackbox должны присутствовать точная ConnectionString и DatabasePathLength=205; ожидается успешный Open и чтение pair states.
+4. До полевого успеха статус: **исправление внесено, автоматическая проверка ожидается, полевая приёмка не пройдена**.
+
+Исходные DB/WAL/SHM, старые очереди и архивы результатов не изменять; повторный SIFT не запускать.
