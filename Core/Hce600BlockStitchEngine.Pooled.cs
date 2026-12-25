@@ -890,6 +890,7 @@ public static partial class Hce600BlockStitchEngine
                     binding => binding.ColmapImageName, StringComparer.Ordinal);
                 var blockDatabaseSnapshot = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
                     globalGraphDatabasePath, database, virtualToStagedNames);
+                stageSkipped?.Invoke(2);
                 report.Add($"  Block DB snapshot: reused global SIFT for {blockDatabaseSnapshot.ImageCount} images; existing two_view_geometries={blockDatabaseSnapshot.ExistingVerifiedPairs:N0}; raw matches={blockDatabaseSnapshot.ExistingRawMatchPairs:N0}. No per-block feature extraction.");
                 progress?.Report($"POOLED {blockNumber}: SQLite Backup API snapshot reused {blockDatabaseSnapshot.ExistingVerifiedPairs:N0} verified global pairs for this block.");
 
@@ -946,6 +947,7 @@ public static partial class Hce600BlockStitchEngine
                 else
                 {
                     report.Add("  Exhaustive block matching skipped: all intra-block pairs already have verified geometry.");
+                    stageSkipped?.Invoke(3);
                 }
                 matcherStopwatch.Stop();
 
