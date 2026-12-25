@@ -23,7 +23,7 @@ public static class Hce600LaptopComputePolicy
                 ? "высокая нагрузка: affinity снижена до 3 CPU и Idle priority"
                 : "штатный режим: до 6 CPU и BelowNormal priority";
         return $"{GetProfileName(balancedMode)}: максимум {allowed} логических CPU; {priority} priority; " +
-            $"Job Object {jobLimit / 100}% ; {adaptation}";
+            $"Job Object {jobLimit / 100}%; {adaptation}";
     }
 
     public static int ClampColmapThreads(int requested, bool balancedMode = false)
