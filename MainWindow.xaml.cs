@@ -10,6 +10,7 @@ using System;
 using System.Diagnostics;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -58,6 +59,11 @@ namespace ExpertNormCAD
         private bool _suppressProjectComboChange;
         private bool _hasCustomPivot;
         private bool _isMapFullScreen;
+        private double _leftPanelExpandedWidth = 265;
+        private double _rightPanelExpandedWidth = 320;
+        private bool _sourcesPanelCollapsed;
+        private bool _auditPanelCollapsed;
+        private string WorkspaceLayoutPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExpertNormCAD", "workspace-layout.json");
 
         private CadPolylineEntity? _selectedEntity;
         private (double X, double Y)? _highlightedTargetPoint;
@@ -205,9 +211,11 @@ namespace ExpertNormCAD
         public MainWindow()
         {
             InitializeComponent();
+            LoadWorkspaceLayout();
             PlyPointCloudViewerWindow.SharedOrientationChanged += OnShared3DOrientationChanged;
             Closed += (_, _) => PlyPointCloudViewerWindow.SharedOrientationChanged -= OnShared3DOrientationChanged;
             Closing += OnMainWindowClosing;
+            Closing += (_, _) => SaveWorkspaceLayout();
             SetMainWindowTitle();
             this.MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
             this.MaxWidth = SystemParameters.MaximizedPrimaryScreenWidth;
@@ -527,6 +535,206 @@ namespace ExpertNormCAD
                 TxtStatus.Text = "Не удалось сохранить привязку спутника в файл проекта: " + ex.Message;
                 return false;
             }
+        }
+
+        private void LoadWorkspaceLayout()
+        {
+            try
+            {
+                WorkspaceLayoutState? state = File.Exists(WorkspaceLayoutPath)
+                    ? JsonSerializer.Deserialize<WorkspaceLayoutState>(File.ReadAllText(WorkspaceLayoutPath))
+                    : null;
+                if (state != null)
+                {
+                    if (double.IsFinite(state.LeftPanelWidth) && state.LeftPanelWidth >= 180 && state.LeftPanelWidth <= 700)
+                        _leftPanelExpandedWidth = state.LeftPanelWidth;
+                    if (double.IsFinite(state.RightPanelWidth) && state.RightPanelWidth >= 220 && state.RightPanelWidth <= 700)
+                        _rightPanelExpandedWidth = state.RightPanelWidth;
+                    _sourcesPanelCollapsed = state.SourcesCollapsed;
+                    _auditPanelCollapsed = state.AuditCollapsed;
+                    if (state.PinnedTools is { Count: > 0 })
+                        _pinnedToolIds = state.PinnedTools.Where(IsKnownTool).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Workspace layout load: " + ex.Message);
+            }
+            ApplyWorkspacePanelState();
+            RefreshPinnedTools();
+        }
+
+        private List<string> _pinnedToolIds = new() { "Polyline", "Corridor", "NodeEdit", "BoxSelect", "Undo", "Redo" };
+
+        private void SaveWorkspaceLayout()
+        {
+            try
+            {
+                if (LeftPanelCol.ActualWidth >= 180) _leftPanelExpandedWidth = LeftPanelCol.ActualWidth;
+                if (RightPanelCol.ActualWidth >= 220) _rightPanelExpandedWidth = RightPanelCol.ActualWidth;
+                string? directory = Path.GetDirectoryName(WorkspaceLayoutPath);
+                if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+                var state = new WorkspaceLayoutState
+                {
+                    LeftPanelWidth = _leftPanelExpandedWidth,
+                    RightPanelWidth = _rightPanelExpandedWidth,
+                    SourcesCollapsed = _sourcesPanelCollapsed,
+                    AuditCollapsed = _auditPanelCollapsed,
+                    PinnedTools = _pinnedToolIds.ToList()
+                };
+                File.WriteAllText(WorkspaceLayoutPath, JsonSerializer.Serialize(state));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Workspace layout save: " + ex.Message);
+            }
+        }
+
+        private void ApplyWorkspacePanelState()
+        {
+            LeftPanelCol.Width = _sourcesPanelCollapsed ? new GridLength(0) : new GridLength(_leftPanelExpandedWidth);
+            LeftPanelSplitterCol.Width = _sourcesPanelCollapsed ? new GridLength(0) : new GridLength(5);
+            LeftPanelSplitter.Visibility = _sourcesPanelCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            RightPanelCol.Width = _auditPanelCollapsed ? new GridLength(0) : new GridLength(_rightPanelExpandedWidth);
+            RightPanelSplitterCol.Width = _auditPanelCollapsed ? new GridLength(0) : new GridLength(5);
+            RightPanelSplitter.Visibility = _auditPanelCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            if (BtnToggleSourcesPanel != null)
+                BtnToggleSourcesPanel.Content = _sourcesPanelCollapsed ? "▣ Источники +" : "▣ Источники";
+            if (BtnToggleAuditPanel != null)
+                BtnToggleAuditPanel.Content = _auditPanelCollapsed ? "☷ Рекомендации +" : "☷ Рекомендации";
+        }
+
+        private void BtnToggleSourcesPanel_Click(object sender, RoutedEventArgs e)
+        {
+            _sourcesPanelCollapsed = !_sourcesPanelCollapsed;
+            ApplyWorkspacePanelState();
+            SaveWorkspaceLayout();
+        }
+
+        private void BtnToggleAuditPanel_Click(object sender, RoutedEventArgs e)
+        {
+            _auditPanelCollapsed = !_auditPanelCollapsed;
+            ApplyWorkspacePanelState();
+            SaveWorkspaceLayout();
+        }
+
+        private void WorkspaceSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+        {
+            SaveWorkspaceLayout();
+        }
+
+        private static bool IsKnownTool(string id) => id is "Polyline" or "Corridor" or "Labels" or "Boundary" or
+            "BoxSelect" or "LassoSelect" or "NodeEdit" or "SnapExtend" or "Trim" or "MoveMediaPoint" or
+            "MoveMediaBatch" or "Delete" or "Undo" or "Redo";
+
+        private static string GetToolCaption(string id) => id switch
+        {
+            "Polyline" => "✏ Полилиния",
+            "Corridor" => "🛣 Коридор",
+            "Labels" => "Надписи",
+            "Boundary" => "✂ Граница",
+            "BoxSelect" => "⬚ Рамка",
+            "LassoSelect" => "🖊 Лассо",
+            "NodeEdit" => "🧲 Узлы",
+            "SnapExtend" => "Дотянуть",
+            "Trim" => "Обрезать",
+            "MoveMediaPoint" => "Двигать точку",
+            "MoveMediaBatch" => "Весь трек",
+            "Delete" => "Удалить",
+            "Undo" => "↶",
+            "Redo" => "↷",
+            _ => id
+        };
+
+        private void RefreshPinnedTools()
+        {
+            if (PinnedToolsPanel == null) return;
+            PinnedToolsPanel.Children.Clear();
+            foreach (string id in _pinnedToolIds.Where(IsKnownTool))
+            {
+                var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 5, 0) };
+                var run = new Button
+                {
+                    Content = GetToolCaption(id), Tag = id, Padding = new Thickness(6, 3, 6, 3),
+                    FontSize = 11, Margin = new Thickness(0, 0, 1, 0),
+                    Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(37, 43, 54)),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    ToolTip = "Запустить инструмент " + GetToolCaption(id)
+                };
+                run.Click += PinnedTool_Click;
+                var remove = new Button
+                {
+                    Content = "×", Tag = id, Padding = new Thickness(4, 3, 4, 3),
+                    FontSize = 10, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 35, 40)),
+                    Foreground = System.Windows.Media.Brushes.Salmon, ToolTip = "Убрать с панели; инструмент останется в меню"
+                };
+                remove.Click += RemovePinnedTool_Click;
+                group.Children.Add(run);
+                group.Children.Add(remove);
+                PinnedToolsPanel.Children.Add(group);
+            }
+        }
+
+        private void PinTool_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not MenuItem item || item.Tag is not string id || !IsKnownTool(id)) return;
+            if (!_pinnedToolIds.Contains(id, StringComparer.OrdinalIgnoreCase))
+                _pinnedToolIds.Add(id);
+            RefreshPinnedTools();
+            SaveWorkspaceLayout();
+        }
+
+        private void RemovePinnedTool_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button button && button.Tag is string id)
+            {
+                _pinnedToolIds.RemoveAll(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase));
+                RefreshPinnedTools();
+                SaveWorkspaceLayout();
+            }
+        }
+
+        private void PinnedTool_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button button && button.Tag is string id)
+                ExecuteWorkspaceTool(id);
+        }
+
+        private void ToolMenu_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is MenuItem item && item.Tag is string id)
+                ExecuteWorkspaceTool(id);
+        }
+
+        private void ExecuteWorkspaceTool(string id)
+        {
+            var args = new RoutedEventArgs();
+            switch (id)
+            {
+                case "Polyline": BtnDrawPolyline_Click(this, args); break;
+                case "Corridor": BtnCorridorFromBoundary_Click(this, args); break;
+                case "Labels": ChkShowTextLabels.IsChecked = !(ChkShowTextLabels.IsChecked ?? false); break;
+                case "Boundary": BtnSetBoundary_Click(this, args); break;
+                case "BoxSelect": BtnBoxSelect_Click(this, args); break;
+                case "LassoSelect": BtnLassoSelect_Click(this, args); break;
+                case "NodeEdit": BtnToggleNodeEdit_Click(this, args); break;
+                case "SnapExtend": BtnSnapExtendEndpoint_Click(this, args); break;
+                case "Trim": BtnTrimEntity_Click(this, args); break;
+                case "MoveMediaPoint": BtnMoveMediaPoint_Click(this, args); break;
+                case "MoveMediaBatch": BtnMoveMediaBatch_Click(this, args); break;
+                case "Delete": BtnDeleteSelected_Click(this, args); break;
+                case "Undo": BtnUndo_Click(this, args); break;
+                case "Redo": BtnRedo_Click(this, args); break;
+            }
+        }
+
+        private sealed class WorkspaceLayoutState
+        {
+            public double LeftPanelWidth { get; set; } = 265;
+            public double RightPanelWidth { get; set; } = 320;
+            public bool SourcesCollapsed { get; set; }
+            public bool AuditCollapsed { get; set; }
+            public List<string>? PinnedTools { get; set; }
         }
 
         private void BtnToggleRegionClimate_Click(object sender, RoutedEventArgs e)
@@ -2591,8 +2799,16 @@ namespace ExpertNormCAD
         {
             _isMapFullScreen = !_isMapFullScreen;
             TopHeaderRow.Height = _isMapFullScreen ? new GridLength(0) : new GridLength(54);
-            LeftPanelCol.Width = _isMapFullScreen ? new GridLength(0) : new GridLength(265);
-            RightPanelCol.Width = _isMapFullScreen ? new GridLength(0) : new GridLength(420);
+            if (_isMapFullScreen)
+            {
+                LeftPanelCol.Width = new GridLength(0);
+                LeftPanelSplitterCol.Width = new GridLength(0);
+                RightPanelCol.Width = new GridLength(0);
+                RightPanelSplitterCol.Width = new GridLength(0);
+                LeftPanelSplitter.Visibility = Visibility.Collapsed;
+                RightPanelSplitter.Visibility = Visibility.Collapsed;
+            }
+            else ApplyWorkspacePanelState();
             BtnFullScreenMap.Content = _isMapFullScreen ? "↙" : "⛶";
             CadCanvas.InvalidateVisual();
         }
