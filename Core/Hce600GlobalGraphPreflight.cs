@@ -372,9 +372,12 @@ public static class Hce600GlobalGraphPreflight
         Directory.CreateDirectory(Path.GetDirectoryName(currentPointer)!);
         File.WriteAllText(currentPointer, JsonSerializer.Serialize(new
         {
-            runId, databasePath = Path.GetRelativePath(outputRoot, databasePath),
+            runId,
+            databasePath = Path.GetRelativePath(outputRoot, databasePath),
+            colmapDatabasePath = Path.GetRelativePath(outputRoot, commonDatabasePath),
             reportPath = Path.GetRelativePath(outputRoot, reportPath),
-            gatePassed = gate.Passed, createdUtc = DateTime.UtcNow
+            gatePassed = gate.Passed,
+            createdUtc = DateTime.UtcNow
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
         // Point the diagnostics collector at this exact run, including failed-gate runs.
