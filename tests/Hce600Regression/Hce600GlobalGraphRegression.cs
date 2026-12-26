@@ -159,6 +159,8 @@ public static class Hce600GlobalGraphRegression
         TestBlockDatabaseSnapshotAndExhaustivePairList(root);
         TestSparseReprojectionQualityReader(root);
         TestRawMatchImporterExport(root);
+        TestRawMatchesPreservedWhenRansacRejectsGeometry(root);
+        TestResumePrefersLatestTopUpDatabase(root);
         TestFullOpenCvTriangulation();
         TestRealColmap411Fixture();
         TestPrimarySurfaceOwnership(root);
@@ -442,6 +444,90 @@ INSERT INTO two_view_geometries VALUES(2147483649,2,2,X'000000000000000000000000
             outputPath);
         Require(File.ReadAllLines(outputPath)[0] == "task_01/a.jpg task_02/b.jpg",
             "Raw-match export must defensively unwrap a legacy SQLite connection string to its database file path.");
+    }
+
+    private static void TestRawMatchesPreservedWhenRansacRejectsGeometry(string root)
+    {
+        string databasePath = Path.Combine(root, "colmap-raw-ransac-rejection.db");
+        const long pairId = 2147483647L * 3 + 9;
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);
+CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, config INTEGER NOT NULL);
+INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
+            command.Parameters.AddWithValue("$pair", pairId);
+            command.ExecuteNonQuery();
+        }
+
+        var readPairStates = typeof(Hce600GlobalGraphPreflight).GetMethod(
+            "ReadColmapPairStates", BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("ReadColmapPairStates must be discoverable.");
+        var validate = typeof(Hce600GlobalGraphPreflight).GetMethod(
+            "ValidateRawMatchPreservation", BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("ValidateRawMatchPreservation must be discoverable.");
+
+        object before = readPairStates.Invoke(null,
+            new object[] { databasePath, new long[] { pairId }, CancellationToken.None })!;
+        object after = readPairStates.Invoke(null,
+            new object[] { databasePath, new long[] { pairId }, CancellationToken.None })!;
+        int rejectedGeometry = Convert.ToInt32(validate.Invoke(null,
+            new object[] { new long[] { pairId }, before, after }));
+        Require(rejectedGeometry == 1,
+            "A 14-correspondence matches row must be preserved and counted as a non-fatal RANSAC/geometry rejection when no two_view_geometries row exists.");
+
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM matches WHERE pair_id=$pair;";
+            command.Parameters.AddWithValue("$pair", pairId);
+            command.ExecuteNonQuery();
+        }
+        object missingAfter = readPairStates.Invoke(null,
+            new object[] { databasePath, new long[] { pairId }, CancellationToken.None })!;
+        bool missingMatchRejected = false;
+        try { validate.Invoke(null, new object[] { new long[] { pairId }, before, missingAfter }); }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException)
+        {
+            missingMatchRejected = true;
+        }
+        Require(missingMatchRejected,
+            "The raw-match validator must still fail when the original matches-table row is actually missing.");
+    }
+
+    private static void TestResumePrefersLatestTopUpDatabase(string root)
+    {
+        string olderRun = Path.Combine(root, "resume-old-run");
+        string latestRun = Path.Combine(root, "resume-latest-topup-run");
+        string olderDb = Path.Combine(olderRun, "_IMAGE_TASK_GRAPH", "database.db");
+        string latestDb = Path.Combine(latestRun, "_IMAGE_TASK_GRAPH", "database.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(olderDb)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(latestDb)!);
+        File.WriteAllText(olderDb, "older SIFT base");
+        File.WriteAllText(latestDb, "latest Top-Up base");
+        File.WriteAllText(latestDb + "-wal", "latest durable Top-Up WAL");
+        DateTime olderTime = DateTime.UtcNow.AddHours(-2);
+        DateTime latestTime = DateTime.UtcNow.AddMinutes(-1);
+        File.SetLastWriteTimeUtc(olderDb, olderTime);
+        File.SetLastWriteTimeUtc(latestDb, olderTime);
+        File.SetLastWriteTimeUtc(latestDb + "-wal", latestTime);
+
+        var order = typeof(Hce600GlobalGraphPreflight).GetMethod(
+            "OrderReusableRunDirectories", BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("OrderReusableRunDirectories must be discoverable.");
+        var ordered = ((IEnumerable<string>)order.Invoke(null,
+            new object[] { new[] { olderRun, latestRun } })!).ToArray();
+        Require(ordered.Length == 2 && string.Equals(ordered[0], latestRun, StringComparison.OrdinalIgnoreCase),
+            "Resume must prefer the run with the newest database/WAL write, preserving the completed overnight Top-Up instead of an older SIFT-only base.");
     }
 
     private static void TestCandidateBuilder()

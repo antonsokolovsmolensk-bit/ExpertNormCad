@@ -1,6 +1,6 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 34
-Последнее обновление: 25.12.2026
+Версия документа: 35
+Последнее обновление: 26.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
 > Это основной документ проекта DOCS. Здесь ведутся требования владельца, архитектурные решения, состояние веток, изменения, проверки, открытые задачи и точка продолжения. Перед работой прочитать документ и сверить актуальную голову ветки на GitHub. Не создавать параллельный `docs/PROJECT_WORKLOG.md` или другие дублирующие документы.
@@ -10200,3 +10200,13 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 Регрессии теперь отдельно проверяют production `ReadColmapPairStates` с корректным 205-символьным кириллическим путём и с ошибочно переданной полноценной connection string, а также экспорт raw matches с таким же legacy-входом. Это напрямую воспроизводит обнаруженную ошибку типа аргумента. Код: commit `e1b4109fcc1f088f9775eae85327d52ae58faca3`; тест: `75ecdb001217d7ad67bd0a0535b664581990b6b2`.
 
 Статус: исправление и регрессии внесены; ожидаются Windows CI на package-trigger SHA, контрольный prerelease ZIP и отдельная полевая проверка Top-Up. Не считать Error 14 устранённым в поле до успешного повторного запуска. Исходные COLMAP DB/WAL/SHM, очереди и архивы результатов не изменять; повторный SIFT не запускать.
+
+
+## 2026-12-26 — COLMAP Top-Up: raw-match preservation versus geometric rejection; resume priority
+
+- Night run 20261225_120612_977_c7f3d822 completed all 67 new-pair matching batches (264,911/264,911 pairs). The pairs were imported into that run's _IMAGE_TASK_GRAPH/database.db; the run then stopped only at the final validation of 1,311 pre-existing raw-match pairs.
+- Diagnostic source: ExpertNormCAD-Diagnostics/reports/latest-diagnostics.md. The raw-importer log contains “SKIP: Matches for image pair already exist in database” for existing pairs. This confirms that the importer did not replace those raw rows. The prior post-check incorrectly required both a matches row and a usable two_view_geometries row for every pre-existing raw pair. A pair can retain its raw matches while COLMAP has no accepted geometry (for example, RANSAC yields fewer than min_num_inliers=15); this is not data loss.
+- Production validation now treats the two conditions independently. Every pre-existing raw pair must still have a matches row with the same correspondence-row count as before Top-Up; a missing or changed row remains a hard InvalidDataException. Missing/invalid geometry is counted and logged as a non-fatal geometric rejection. Newly matched pairs likewise report matches-present / geometry-rejected / no-descriptor-match counts rather than failing merely because RANSAC did not create a geometry row.
+- Resume selection now ranks candidate runs by the newest write timestamp across database.db and database.db-wal, then by run-directory timestamp. This prevents an older no-WAL SIFT-only run from outranking the latest interrupted run with the completed 264,911-pair Top-Up. The source run is opened read-only and never modified; the next attempt creates a new destination snapshot.
+- Regression coverage: 14 raw correspondences retained in matches with no two_view_geometries row are accepted as a non-fatal geometry rejection; deleting the matches row still fails. A separate resume-order regression proves a newer Top-Up WAL is preferred over an older SIFT database.
+- Safety: do not modify the field run 20261225_120612_977_c7f3d822, its database.db, WAL/SHM, candidate lists, or logs. No new SIFT extraction is intended when the next run validates and reuses this exact frame inventory. Field confirmation of resume selection remains pending until the next blackbox log identifies this run as Source_DB.

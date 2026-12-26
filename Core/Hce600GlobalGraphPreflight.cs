@@ -675,6 +675,27 @@ public static class Hce600GlobalGraphPreflight
         string CommonDatabasePath,
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> Candidates);
 
+    // Rank resumable runs by the newest durable COLMAP database/WAL write. The
+    // interrupted Top-Up run is normally the most advanced matching database;
+    // preferring an older no-WAL sibling would silently discard hours of matching.
+    private static IOrderedEnumerable<string> OrderReusableRunDirectories(IEnumerable<string> runDirectories) =>
+        runDirectories
+            .OrderByDescending(GetReusableDatabaseLastWriteUtc)
+            .ThenByDescending(Directory.GetLastWriteTimeUtc);
+
+    private static DateTime GetReusableDatabaseLastWriteUtc(string runDirectory)
+    {
+        DateTime latest = DateTime.MinValue;
+        string database = Path.Combine(runDirectory, "_IMAGE_TASK_GRAPH", "database.db");
+        foreach (string path in new[] { database, database + "-wal" })
+        {
+            if (!File.Exists(path)) continue;
+            DateTime timestamp = File.GetLastWriteTimeUtc(path);
+            if (timestamp > latest) latest = timestamp;
+        }
+        return latest;
+    }
+
     /// <summary>
     /// Finds a prior interrupted Global Graph run for the exact same frame inventory.
     /// Both databases are opened read-only; the previous run is never modified.
@@ -698,16 +719,13 @@ public static class Hce600GlobalGraphPreflight
             foreach (string sibling in Directory.GetDirectories(parentDirectory, baseName + "*"))
                 searchRoots.Add(sibling);
         }
-        var runDirectories = searchRoots
+        var runDirectories = OrderReusableRunDirectories(searchRoots
             .Where(Directory.Exists)
             .SelectMany(root => {
                 string runs = Path.Combine(root, "_GLOBAL_GRAPH_RUNS");
                 return Directory.Exists(runs) ? Directory.GetDirectories(runs) : Array.Empty<string>();
             })
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(run => File.Exists(Path.Combine(run, "_IMAGE_TASK_GRAPH", "database.db-wal")) ? 1 : 0)
-            .ThenByDescending(Directory.GetLastWriteTimeUtc)
-            .ToArray();
+            .Distinct(StringComparer.OrdinalIgnoreCase)).ToArray();
         if (runDirectories.Length == 0) return null;
         string currentRunFullPath = Path.GetFullPath(currentRunRoot);
         var exactInventoryRuns = new List<string>();
@@ -1416,7 +1434,10 @@ public static class Hce600GlobalGraphPreflight
             .ThenBy(x => x.AlgorithmVersion, StringComparer.Ordinal).ToArray();
     }
 
-    private sealed record ColmapPairState(bool HasMatches, bool HasGeometry);
+    private sealed record ColmapPairState(int MatchRows, bool HasGeometry)
+    {
+        public bool HasMatches => MatchRows > 0;
+    }
 
     /// <summary>
     /// Creates a transactionally consistent SQLite snapshot of the previous COLMAP
@@ -1579,21 +1600,39 @@ public static class Hce600GlobalGraphPreflight
             }
 
             Dictionary<long, ColmapPairState> after = ReadColmapPairStates(destinationDatabasePath, delta.Select(x => x.Key), token);
-            var unresolvedRaw = rawDeltaIds.Where(id =>
-                !after.TryGetValue(id, out ColmapPairState? state) || !state.HasMatches || !state.HasGeometry)
-                .ToArray();
-            if (unresolvedRaw.Length > 0)
-                throw new InvalidDataException($"COLMAP Top-Up failed to preserve and geometrically verify {unresolvedRaw.Length} pre-existing raw-match pairs. Refusing to silently drop correspondences; inspect the raw-verification log.");
-            var unresolved = pairDeltaIds.Where(id =>
-                after.TryGetValue(id, out ColmapPairState? state) && state.HasMatches && !state.HasGeometry)
-                .ToArray();
-            if (unresolved.Length > 0)
-                throw new InvalidDataException($"COLMAP Top-Up produced raw matches for {unresolved.Length} new pairs but no two_view_geometries row. Geometric verification is incomplete; inspect the pair-matching log.");
+
+            // Preservation and geometric acceptance are separate outcomes. Existing
+            // raw matches must remain in the matches table with the same row count;
+            // absence of a usable two_view_geometries row is a normal geometric
+            // rejection (for example, RANSAC yields fewer than 15 inliers).
+            int preExistingRawWithoutGeometry = ValidateRawMatchPreservation(
+                rawDeltaIds, before, after);
+            int preExistingRawGeometryAccepted = rawDeltaIds.Length - preExistingRawWithoutGeometry;
+            if (preExistingRawWithoutGeometry > 0)
+            {
+                string message = $"Global Graph Top-Up: pre-existing raw matches preserved={rawDeltaIds.Length:N0}/{rawDeltaIds.Length:N0}; geometry accepted={preExistingRawGeometryAccepted:N0}; RANSAC/no-valid-geometry rejections={preExistingRawWithoutGeometry:N0} (non-fatal; min_num_inliers=15).";
+                progress?.Report(message);
+                SessionBlackBoxLogger.LogStep("HCE600 / Global Graph Top-Up",
+                    "Pre-existing raw matches preserved; geometry rejection is non-fatal",
+                    metrics: new Dictionary<string, string>
+                    {
+                        ["Raw_Pairs_Expected"] = rawDeltaIds.Length.ToString(CultureInfo.InvariantCulture),
+                        ["Raw_Matches_Preserved"] = rawDeltaIds.Length.ToString(CultureInfo.InvariantCulture),
+                        ["Geometry_Accepted"] = preExistingRawGeometryAccepted.ToString(CultureInfo.InvariantCulture),
+                        ["RANSAC_Rejected_No_Valid_Geometry"] = preExistingRawWithoutGeometry.ToString(CultureInfo.InvariantCulture),
+                        ["Min_Num_Inliers"] = "15"
+                    });
+            }
+
             int verifiedGeometry = delta.Count(x =>
                 after.TryGetValue(x.Key, out ColmapPairState? state) && state.HasGeometry);
-            int noDescriptorMatches = delta.Count(x =>
-                !after.TryGetValue(x.Key, out ColmapPairState? state) || !state.HasMatches);
-            progress?.Report($"Global Graph Top-Up: verification complete; geometry rows added={verifiedGeometry:N0}; no descriptor matches={noDescriptorMatches:N0}; unresolved matched pairs=0.");
+            int noDescriptorMatches = pairDeltaIds.Count(id =>
+                !after.TryGetValue(id, out ColmapPairState? state) || !state.HasMatches);
+            int newPairGeometryRejected = pairDeltaIds.Count(id =>
+                after.TryGetValue(id, out ColmapPairState? state) && state.HasMatches && !state.HasGeometry);
+            int newPairMatchesPreserved = pairDeltaIds.Count(id =>
+                after.TryGetValue(id, out ColmapPairState? state) && state.HasMatches);
+            progress?.Report($"Global Graph Top-Up: verification complete; geometry rows added={verifiedGeometry:N0}; pre-existing raw matches preserved={rawDeltaIds.Length:N0}/{rawDeltaIds.Length:N0}; pre-existing raw geometry rejected={preExistingRawWithoutGeometry:N0}; new-pair matches={newPairMatchesPreserved:N0}; new-pair geometry rejected={newPairGeometryRejected:N0}; no descriptor matches={noDescriptorMatches:N0}.");
         }
     }
 
@@ -1799,8 +1838,25 @@ public static class Hce600GlobalGraphPreflight
             using var reader = command.ExecuteReader();
             while (reader.Read()) geometry.Add(reader.GetInt64(0));
         }
-        foreach (long id in ids) result[id] = new ColmapPairState(matches.TryGetValue(id, out int rows) && rows > 0, geometry.Contains(id));
+        foreach (long id in ids) result[id] = new ColmapPairState(matches.TryGetValue(id, out int rows) ? rows : 0, geometry.Contains(id));
         return result;
+    }
+
+    private static int ValidateRawMatchPreservation(
+        IEnumerable<long> rawPairIds,
+        IReadOnlyDictionary<long, ColmapPairState> before,
+        IReadOnlyDictionary<long, ColmapPairState> after)
+    {
+        long[] ids = rawPairIds.Distinct().ToArray();
+        long[] missingOrChanged = ids.Where(id =>
+            !before.TryGetValue(id, out ColmapPairState? oldState) || oldState is null ||
+            !oldState.HasMatches ||
+            !after.TryGetValue(id, out ColmapPairState? newState) || newState is null ||
+            !newState.HasMatches || newState.MatchRows != oldState.MatchRows).ToArray();
+        if (missingOrChanged.Length > 0)
+            throw new InvalidDataException(
+                $"COLMAP Top-Up lost or changed matches-table rows for {missingOrChanged.Length} pre-existing raw-match pairs. Refusing to continue; inspect the raw-verification log.");
+        return ids.Count(id => !after[id].HasGeometry);
     }
 
 
