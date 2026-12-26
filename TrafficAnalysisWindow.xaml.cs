@@ -712,9 +712,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 trackSummary.AxleStatus = classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview
                                     ? "NEEDS_REVIEW" : "CONFIRMED";
                             }
-                            double? headwaySeconds = _lastGateCrossingTimes.TryGetValue(crossing.GateId, out double previousCrossing)
+                            string headwayKey = crossing.GateId + "|" + crossing.Direction;
+                            double? headwaySeconds = _lastGateCrossingTimes.TryGetValue(headwayKey, out double previousCrossing)
                                 ? Math.Max(0, crossing.TimestampSeconds - previousCrossing) : null;
-                            _lastGateCrossingTimes[crossing.GateId] = crossing.TimestampSeconds;
+                            _lastGateCrossingTimes[headwayKey] = crossing.TimestampSeconds;
                             var crossingRow = new TrafficCrossingRow(
                                 crossing.TrackId, crossing.GateId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
                                 crossing.VehicleLabel, category.ToString(),
