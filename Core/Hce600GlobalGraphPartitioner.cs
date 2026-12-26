@@ -53,7 +53,7 @@ public static class Hce600GlobalGraphPartitioner
         int MinFundamentalInliersForConnectivity = 15);
 
     public static bool IsConnectivityEligibleEdge(GateEdge edge,
-        double minConnectivityAngleDegrees = 1.0, int minFundamentalInliers = 25)
+        double minConnectivityAngleDegrees = 0.0, int minFundamentalInliers = 15)
     {
         if (edge.InlierCount <= 0) return false;
         // Every geometrically verified calibrated config=2 edge contributes to
