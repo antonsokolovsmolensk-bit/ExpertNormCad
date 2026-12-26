@@ -358,7 +358,7 @@ public static class Hce600GlobalGraphPreflight
         var result = new Dictionary<string, Geometry>(StringComparer.Ordinal);
         // Also tolerate callers that accidentally pass a connection string.
         var connectionString = BuildColmapConnectionStringBuilder(databasePath,
-            SqliteOpenMode.ReadWrite, includePrivateCache: true).ToString();
+            SqliteOpenMode.ReadOnly, includePrivateCache: true).ToString();
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
 
@@ -396,7 +396,7 @@ public static class Hce600GlobalGraphPreflight
             if (!imageIdByName.TryGetValue(virtualA, out long idA) ||
                 !imageIdByName.TryGetValue(virtualB, out long idB)) continue;
             long low = Math.Min(idA, idB), high = Math.Max(idA, idB);
-            long pairId = 2147483647L * low + high;
+            long pairId = BuildColmapPairId(idA, idB);
             pairToIds[pairId] = (group.Key, low, high);
         }
 
@@ -515,6 +515,22 @@ public static class Hce600GlobalGraphPreflight
                 matchCounts.TryGetValue(pair.Key, out int raw) ? raw : 0, angle);
         }
         return result;
+    }
+
+    /// <summary>
+    /// Encodes a COLMAP image pair using its required low-image-ID/high-image-ID order,
+    /// regardless of the order in which the caller discovered the two frames.
+    /// </summary>
+    public static long BuildColmapPairId(long imageIdA, long imageIdB)
+    {
+        const long maxImageId = 2147483647L;
+        if (imageIdA <= 0 || imageIdA >= maxImageId ||
+            imageIdB <= 0 || imageIdB >= maxImageId || imageIdA == imageIdB)
+            throw new ArgumentOutOfRangeException(nameof(imageIdA),
+                "COLMAP pair IDs require two distinct positive image IDs below MAX_IMAGE_ID.");
+        long low = Math.Min(imageIdA, imageIdB);
+        long high = Math.Max(imageIdA, imageIdB);
+        return maxImageId * low + high;
     }
 
     /// <summary>Reads a nullable SQLite BLOB without casting DBNull to byte[].</summary>
