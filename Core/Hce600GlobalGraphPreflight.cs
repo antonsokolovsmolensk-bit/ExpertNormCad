@@ -220,9 +220,11 @@ public static class Hce600GlobalGraphPreflight
             string geometryStatus = inliers <= 0 ? "NO_INLIERS" :
                 config switch
                 {
-                    1 => "UNCALIBRATED",
+                    1 => "DEGENERATE",
                     3 => inliers >= 25 ? "UNCALIBRATED_FUNDAMENTAL" : "FUNDAMENTAL_BELOW_25_INLIERS",
-                    6 => "DEGENERATE",
+                    4 => "PLANAR",
+                    5 => "PANORAMIC",
+                    6 => "PLANAR_OR_PANORAMIC",
                     2 when !angle.HasValue => "CALIBRATED_ANGLE_UNAVAILABLE",
                     2 when angle.Value < 3.0 => "CALIBRATED_LOW_PARALLAX",
                     2 => "GEOMETRY_VALID",
