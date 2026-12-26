@@ -293,12 +293,16 @@ public static class Hce600GlobalGraphPreflight
         var plan = new Hce600PooledBlockPlanner.Plan(pooledBlocks, owners, warnings);
 
         var assignmentRunId = runId + "-PARTITION";
+        // BlockAssignments.boundary_edge_id references VerifiedEdges.verified_edge_id,
+        // not CandidateEdges.candidate_edge_id. Resolve the FK in the correct ID domain.
         var edgeIdByKey = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var group in candidateGroups)
         {
             var c = canonicalByPair[group.Key];
-            var id = store.FindCandidateEdgeId(c.FrameIdA, c.FrameIdB, c.Channel, c.AlgorithmVersion);
-            if (id.HasValue) edgeIdByKey[group.Key] = id.Value;
+            var candidateId = store.FindCandidateEdgeId(c.FrameIdA, c.FrameIdB, c.Channel, c.AlgorithmVersion);
+            if (!candidateId.HasValue) continue;
+            var verifiedId = store.FindVerifiedEdgeId(candidateId.Value, verificationRunId);
+            if (verifiedId.HasValue) edgeIdByKey[group.Key] = verifiedId.Value;
         }
         var assignments = partition.Assignments.Select(a =>
         {
