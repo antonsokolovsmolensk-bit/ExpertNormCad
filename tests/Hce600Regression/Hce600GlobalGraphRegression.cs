@@ -1100,8 +1100,16 @@ INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
         var graphEdges = edges.Take(3).Select(x => new Hce600GlobalGraphPartitioner.GraphEdge(
             x.FrameA, x.FrameB, Math.Max(0.1, x.InlierCount), "TEST", true)).ToArray();
         var plan = Hce600GlobalGraphPartitioner.Build(graphFrames, graphEdges, 10);
-        Require(plan.Blocks.Count == 1 && plan.PrimaryOwners.Count == frames.Length,
-            "BuildBlockAssignments partition topology must retain every eligible edge in the verified chain.");
+        // D-E has only 14 Fundamental inliers and is intentionally excluded.
+        // The eligible A-B-C-D component must stay together; E must remain a
+        // separate singleton rather than being incorrectly pulled in by the
+        // rejected low-inlier edge.
+        Require(plan.Blocks.Count == 2 &&
+            plan.PrimaryOwners.Count == frames.Length &&
+            new[] { "A", "B", "C", "D" }.All(id =>
+                plan.PrimaryOwners["A"] == plan.PrimaryOwners[id]) &&
+            plan.PrimaryOwners["E"] != plan.PrimaryOwners["A"],
+            "BuildBlockAssignments must preserve the eligible A-B-C-D topology and exclude the 14-inlier D-E Fundamental edge.");
     }
 
     private static void TestPartitionerUsesAllVerifiedTopologyEdges()
