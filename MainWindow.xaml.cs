@@ -650,8 +650,10 @@ namespace ExpertNormCAD
         {
             if (PinnedToolsPanel == null) return;
             PinnedToolsPanel.Children.Clear();
-            foreach (string id in _pinnedToolIds.Where(IsKnownTool))
+            for (int index = 0; index < _pinnedToolIds.Count; index++)
             {
+                string id = _pinnedToolIds[index];
+                if (!IsKnownTool(id)) continue;
                 var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 5, 0) };
                 var run = new Button
                 {
@@ -662,6 +664,18 @@ namespace ExpertNormCAD
                     ToolTip = "Запустить инструмент " + GetToolCaption(id)
                 };
                 run.Click += PinnedTool_Click;
+                var up = new Button
+                {
+                    Content = "↑", Tag = id, Padding = new Thickness(3, 2, 3, 2), FontSize = 9,
+                    IsEnabled = index > 0, ToolTip = "Переместить левее"
+                };
+                up.Click += MovePinnedToolUp_Click;
+                var down = new Button
+                {
+                    Content = "↓", Tag = id, Padding = new Thickness(3, 2, 3, 2), FontSize = 9,
+                    IsEnabled = index < _pinnedToolIds.Count - 1, ToolTip = "Переместить правее"
+                };
+                down.Click += MovePinnedToolDown_Click;
                 var remove = new Button
                 {
                     Content = "×", Tag = id, Padding = new Thickness(4, 3, 4, 3),
@@ -670,6 +684,8 @@ namespace ExpertNormCAD
                 };
                 remove.Click += RemovePinnedTool_Click;
                 group.Children.Add(run);
+                group.Children.Add(up);
+                group.Children.Add(down);
                 group.Children.Add(remove);
                 PinnedToolsPanel.Children.Add(group);
             }
@@ -680,6 +696,20 @@ namespace ExpertNormCAD
             if (sender is not MenuItem item || item.Tag is not string id || !IsKnownTool(id)) return;
             if (!_pinnedToolIds.Contains(id, StringComparer.OrdinalIgnoreCase))
                 _pinnedToolIds.Add(id);
+            RefreshPinnedTools();
+            SaveWorkspaceLayout();
+        }
+
+        private void MovePinnedToolUp_Click(object sender, RoutedEventArgs e) => MovePinnedTool(sender, -1);
+        private void MovePinnedToolDown_Click(object sender, RoutedEventArgs e) => MovePinnedTool(sender, 1);
+
+        private void MovePinnedTool(object sender, int offset)
+        {
+            if (sender is not Button button || button.Tag is not string id) return;
+            int index = _pinnedToolIds.FindIndex(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase));
+            int target = index + offset;
+            if (index < 0 || target < 0 || target >= _pinnedToolIds.Count) return;
+            (_pinnedToolIds[index], _pinnedToolIds[target]) = (_pinnedToolIds[target], _pinnedToolIds[index]);
             RefreshPinnedTools();
             SaveWorkspaceLayout();
         }
