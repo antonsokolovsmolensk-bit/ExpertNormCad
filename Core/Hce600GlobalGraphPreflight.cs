@@ -102,9 +102,15 @@ public static class Hce600GlobalGraphPreflight
 
         // Build the deterministic COLMAP task namespace before either fresh processing
         // or resume validation. The same mapping is required to resolve stored geometry.
+        var turningTimer = Stopwatch.StartNew();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "EvaluateTurns: старт", metrics: new Dictionary<string,string> { ["Frames"] = graphFrames.Length.ToString(CultureInfo.InvariantCulture) });
+        progress?.Report($"EvaluateTurns: анализ разворотов для {graphFrames.Length:N0} кадров.");
         var turningEvents = Hce600GlobalGraphCandidateBuilder.DetectInPlaceTurningEvents(
             graphFrames, maxDisplacementMeters: 1.5,
             minimumAccumulatedYawDegrees: 300.0, maxEventFrames: 48);
+        turningTimer.Stop();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "EvaluateTurns: финиш", metrics: new Dictionary<string,string> { ["Turning_Events"] = turningEvents.Count.ToString(CultureInfo.InvariantCulture), ["Elapsed_Seconds"] = turningTimer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) });
+        progress?.Report($"EvaluateTurns: найдено разворотов={turningEvents.Count:N0}; {turningTimer.Elapsed.TotalSeconds:F1} с.");
         var taskMap = taskInputs.ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
         var featureTasks = validFrames.GroupBy(x => x.TaskName, StringComparer.OrdinalIgnoreCase)
             .Select(g =>
