@@ -455,11 +455,13 @@ try
         new TrafficAxleEvidence(2, .30, WheelsOccluded: true, VehicleFullyVisible: true));
     Require(uncertainBus.AxleStatus == TrafficAxleReviewStatus.NeedsReview && uncertainBus.AxleCount is null,
         "A bus with uncertain axle evidence must remain NEEDS_REVIEW.");
-    var confirmedAxles = TrafficVehicleClassifier.Classify(
+    var visibleRoadTrain = TrafficVehicleClassifier.Classify(
         TrafficVehicleCategory.FivePlusAxleRoadTrain, .97,
         new TrafficAxleEvidence(6, .96, WheelsOccluded: false, VehicleFullyVisible: true));
-    Require(confirmedAxles.AxleStatus == TrafficAxleReviewStatus.Confirmed && confirmedAxles.AxleCount == 6,
-        "High-confidence visible axle evidence must be confirmed.");
+    Require(visibleRoadTrain.AxleStatus == TrafficAxleReviewStatus.NeedsReview &&
+            visibleRoadTrain.AxleCount is null &&
+            visibleRoadTrain.ReviewReason == "MANUAL_AXLE_CONFIRMATION_REQUIRED",
+        "Even high-confidence wheel-arch estimates for trucks/road trains must remain preliminary until manually confirmed.");
 
 
     Require(Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.PassengerCar) - 1.0) < 1e-9 &&
