@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using Microsoft.Data.Sqlite;
 using ExpertNormCAD.Engines;
 
@@ -402,12 +403,14 @@ VALUES(@edge,@run,@config,@inliers,@matches,@ratio,@baseline,@angle,@reproj,@sta
             throw new KeyNotFoundException("Candidate edge not found: " + candidateEdgeId);
     }
 
-    public int ReplaceBlockAssignments(string assignmentRunId, IEnumerable<BlockAssignmentRecord> assignments)
+    public int ReplaceBlockAssignments(string assignmentRunId, IEnumerable<BlockAssignmentRecord> assignments,
+        CancellationToken cancellationToken = default, Action<string>? progress = null)
     {
         ThrowIfDisposed();
         if (string.IsNullOrWhiteSpace(assignmentRunId))
             throw new ArgumentException("Assignment run ID is required.", nameof(assignmentRunId));
         ArgumentNullException.ThrowIfNull(assignments);
+        BlockAssignmentRecord[] rows = assignments.ToArray();
         using var tx = _connection.BeginTransaction();
         using (var delete = _connection.CreateCommand())
         {
@@ -418,40 +421,47 @@ VALUES(@edge,@run,@config,@inliers,@matches,@ratio,@baseline,@angle,@reproj,@sta
         }
 
         int count = 0;
-        foreach (BlockAssignmentRecord a in assignments)
+        using (var cmd = _connection.CreateCommand())
         {
-            if (!string.Equals(a.AssignmentRunId, assignmentRunId, StringComparison.Ordinal))
-                throw new InvalidDataException("Assignment run ID mismatch.");
-            using var cmd = _connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = @"
 INSERT INTO BlockAssignments(frame_id,block_id,assignment_role,assignment_reason,anchor_frame_id,
  boundary_edge_id,assignment_run_id,created_utc)
 VALUES(@frame,@block,@role,@reason,@anchor,@edge,@run,@created);";
-            Add(cmd, "@frame", a.FrameId); Add(cmd, "@block", a.BlockId);
-            Add(cmd, "@role", a.AssignmentRole); Add(cmd, "@reason", a.AssignmentReason);
-            Add(cmd, "@anchor", a.AnchorFrameId); Add(cmd, "@edge", a.BoundaryEdgeId);
-            Add(cmd, "@run", a.AssignmentRunId); Add(cmd, "@created", Iso(a.CreatedUtc ?? DateTime.UtcNow));
-            try
+            Add(cmd, "@frame", ""); Add(cmd, "@block", ""); Add(cmd, "@role", "");
+            Add(cmd, "@reason", ""); Add(cmd, "@anchor", null); Add(cmd, "@edge", null);
+            Add(cmd, "@run", assignmentRunId); Add(cmd, "@created", Iso(DateTime.UtcNow));
+            cmd.Prepare();
+            foreach (BlockAssignmentRecord a in rows)
             {
-                count += cmd.ExecuteNonQuery();
-            }
-            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
-            {
-                SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
-                    "SQLite FOREIGN KEY violation while inserting BlockAssignments",
-                    metrics: new Dictionary<string, string>
-                    {
-                        ["Table"] = "BlockAssignments",
-                        ["SQL"] = cmd.CommandText,
-                        ["FrameId"] = a.FrameId,
-                        ["AnchorFrameId"] = a.AnchorFrameId ?? string.Empty,
-                        ["BoundaryVerifiedEdgeId"] = a.BoundaryEdgeId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                        ["AssignmentRunId"] = a.AssignmentRunId,
-                        ["SQLiteErrorCode"] = ex.SqliteErrorCode.ToString(CultureInfo.InvariantCulture),
-                        ["Exception"] = ex.ToString()
-                    });
-                throw;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!string.Equals(a.AssignmentRunId, assignmentRunId, StringComparison.Ordinal))
+                    throw new InvalidDataException("Assignment run ID mismatch.");
+                cmd.Parameters["@frame"].Value = a.FrameId;
+                cmd.Parameters["@block"].Value = a.BlockId;
+                cmd.Parameters["@role"].Value = a.AssignmentRole;
+                cmd.Parameters["@reason"].Value = a.AssignmentReason;
+                cmd.Parameters["@anchor"].Value = a.AnchorFrameId is null ? DBNull.Value : a.AnchorFrameId;
+                cmd.Parameters["@edge"].Value = a.BoundaryEdgeId.HasValue ? a.BoundaryEdgeId.Value : DBNull.Value;
+                cmd.Parameters["@run"].Value = a.AssignmentRunId;
+                cmd.Parameters["@created"].Value = Iso(a.CreatedUtc ?? DateTime.UtcNow);
+                try { count += cmd.ExecuteNonQuery(); }
+                catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+                {
+                    SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
+                        "SQLite FOREIGN KEY violation while inserting BlockAssignments",
+                        metrics: new Dictionary<string, string>
+                        {
+                            ["Table"] = "BlockAssignments", ["SQL"] = cmd.CommandText,
+                            ["FrameId"] = a.FrameId, ["AnchorFrameId"] = a.AnchorFrameId ?? string.Empty,
+                            ["BoundaryVerifiedEdgeId"] = a.BoundaryEdgeId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                            ["AssignmentRunId"] = a.AssignmentRunId,
+                            ["SQLiteErrorCode"] = ex.SqliteErrorCode.ToString(CultureInfo.InvariantCulture),
+                            ["Exception"] = ex.ToString()
+                        });
+                    throw;
+                }
+                if ((count & 511) == 0) progress?.Invoke($"BlockAssignments SQLite: saved {count:N0}/{rows.Length:N0} rows.");
             }
         }
         tx.Commit();
