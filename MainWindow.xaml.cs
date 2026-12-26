@@ -552,7 +552,7 @@ namespace ExpertNormCAD
                         _rightPanelExpandedWidth = state.RightPanelWidth;
                     _sourcesPanelCollapsed = state.SourcesCollapsed;
                     _auditPanelCollapsed = state.AuditCollapsed;
-                    if (state.PinnedTools is { Count: > 0 })
+                    if (state.PinnedTools != null)
                         _pinnedToolIds = state.PinnedTools.Where(IsKnownTool).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 }
             }
