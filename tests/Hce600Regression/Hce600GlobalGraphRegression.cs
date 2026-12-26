@@ -199,6 +199,8 @@ public static class Hce600GlobalGraphRegression
         TestPrimarySurfaceOwnership(root);
         TestGraphPartitioning();
         TestGateMetrics();
+        TestMainComponentGateAllowsEightyPercent();
+        TestPartitionerKeepsSecondaryComponents();
         TestDenseGraphBoundedSearch();
         TestGeometricIndependentDirections();
         TestConfig2ConnectivityWithoutAngle();
@@ -887,6 +889,53 @@ INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
             "Gate must report every frame in a secondary component, not only degree-zero vertices.");
     }
 
+    private static void TestMainComponentGateAllowsEightyPercent()
+    {
+        var frames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("A", "T1", 0, 0, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("B", "T2", 0, 10, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "T3", 0, 0, 10),
+            new Hce600GlobalGraphPartitioner.GateFrame("D", "T4", 0, 10, 10),
+            new Hce600GlobalGraphPartitioner.GateFrame("E", "T5", 0)
+        };
+        var edges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("A", "B", 100, 2, 10.0, 4.0),
+            new Hce600GlobalGraphPartitioner.GateEdge("A", "C", 100, 2, 10.0, 5.0),
+            new Hce600GlobalGraphPartitioner.GateEdge("B", "D", 100, 2, 10.0, 4.5)
+        };
+        var options = new Hce600GlobalGraphPartitioner.GateOptions(
+            MinIndependentFrameShare: 0, MinConfig2VerifiedShare: 0, MinInterpassConfig2Pairs: 0);
+        var accepted = Hce600GlobalGraphPartitioner.EvaluateGate(frames, edges, 3, options);
+        Require(accepted.Passed && Math.Abs(accepted.LargestComponentShare - 0.80) < 1e-9 &&
+            accepted.IsolatedFrames.Count == 1,
+            "An 80% main component must pass the default gate when all scale/independence checks are satisfied.");
+        var sixFrames = frames.Concat(new[] { new Hce600GlobalGraphPartitioner.GateFrame("F", "T6", 0) }).ToArray();
+        var rejected = Hce600GlobalGraphPartitioner.EvaluateGate(sixFrames, edges, 3, options);
+        Require(!rejected.Passed && rejected.FailedRules.Any(x => x.StartsWith("MAIN_COMPONENT_SHARE<80", StringComparison.Ordinal)),
+            "A main component below 80% must remain blocked even when all other gate thresholds are disabled.");
+    }
+
+    private static void TestPartitionerKeepsSecondaryComponents()
+    {
+        var frames = Enumerable.Range(0, 27).Select(i =>
+            new Hce600GlobalGraphPartitioner.GraphFrame("F" + i.ToString("D2"), "T" + (i / 3).ToString("D2"), i)).ToArray();
+        var edges = new List<Hce600GlobalGraphPartitioner.GraphEdge>();
+        void AddChain(int start, int count)
+        {
+            for (int i = start; i < start + count - 1; i++)
+                edges.Add(new Hce600GlobalGraphPartitioner.GraphEdge("F" + i.ToString("D2"),
+                    "F" + (i + 1).ToString("D2"), 10, "TEST", true));
+        }
+        AddChain(0, 4); AddChain(4, 20); AddChain(24, 3);
+        var plan = Hce600GlobalGraphPartitioner.Build(frames, edges, 475);
+        Require(plan.Blocks.Count == 3 && plan.PrimaryOwners.Count == 27,
+            "The main and all secondary components must remain separately assigned for block-level scheduling.");
+        Require(plan.Blocks.Any(x => x.Primary.Count == 20) && plan.Blocks.Any(x => x.Primary.Count == 4) &&
+            plan.Blocks.Any(x => x.Primary.Count == 3),
+            "Secondary components must not be discarded; the pooled runner applies its <6-frame skip.");
+    }
     private static void TestFullOpenCvTriangulation()
     {
         const int count = 16;

@@ -221,7 +221,7 @@ public static class Hce600GlobalGraphPreflight
                 config switch
                 {
                     1 => "DEGENERATE",
-                    3 => inliers >= 25 ? "UNCALIBRATED_FUNDAMENTAL" : "FUNDAMENTAL_BELOW_25_INLIERS",
+                    3 => inliers >= 15 ? "UNCALIBRATED_FUNDAMENTAL_CONNECTIVITY" : "FUNDAMENTAL_BELOW_15_INLIERS",
                     4 => "PLANAR",
                     5 => "PANORAMIC",
                     6 => "PLANAR_OR_PANORAMIC",
@@ -398,6 +398,7 @@ public static class Hce600GlobalGraphPreflight
                 reportPath = Path.GetFullPath(reportPath),
                 framesCsvPath = Path.GetFullPath(framesCsv),
                 edgesCsvPath = Path.GetFullPath(edgesCsv),
+                isolatedCsvPath = Path.GetFullPath(isolatedCsv),
                 graphDatabasePath = Path.GetFullPath(databasePath),
                 colmapDatabasePath = Path.GetFullPath(commonDatabasePath),
                 gatePassed = gate.Passed

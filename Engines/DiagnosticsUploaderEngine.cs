@@ -469,7 +469,7 @@ namespace ExpertNormCAD.Engines
             }
 
             string outputRoot = string.Empty, runRoot = string.Empty, reportPath = string.Empty;
-            string framesCsvPath = string.Empty, edgesCsvPath = string.Empty, runId = string.Empty;
+            string framesCsvPath = string.Empty, edgesCsvPath = string.Empty, isolatedCsvPath = string.Empty, runId = string.Empty;
             try
             {
                 using var json = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
@@ -482,6 +482,7 @@ namespace ExpertNormCAD.Engines
                 reportPath = ReadString("reportPath");
                 framesCsvPath = ReadString("framesCsvPath");
                 edgesCsvPath = ReadString("edgesCsvPath");
+                isolatedCsvPath = ReadString("isolatedCsvPath");
                 runId = ReadString("runId");
             }
             catch (Exception ex)
@@ -517,7 +518,8 @@ namespace ExpertNormCAD.Engines
                 {
                     (Name: "HCE600_GLOBAL_GRAPH_GATE.txt", Path: reportPath),
                     (Name: "HCE600_GLOBAL_GRAPH_FRAMES.csv", Path: framesCsvPath),
-                    (Name: "HCE600_GLOBAL_GRAPH_EDGES.csv", Path: edgesCsvPath)
+                    (Name: "HCE600_GLOBAL_GRAPH_EDGES.csv", Path: edgesCsvPath),
+                    (Name: "HCE600_GLOBAL_GRAPH_ISOLATED_FRAMES.csv", Path: isolatedCsvPath)
                 };
                 foreach (var item in requiredRunFiles)
                 {

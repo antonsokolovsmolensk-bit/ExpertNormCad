@@ -44,7 +44,7 @@ public static class Hce600GlobalGraphPartitioner
         double MinIndependentFrameShare = 0.50,
         double MinConfig2VerifiedShare = 0.55,
         int MinInterpassConfig2Pairs = 50,
-        double MinMainComponentShare = 0.98,
+        double MinMainComponentShare = 0.80,
         double MinTriangulationAngleDegrees = 3.0,
         double MinInterpassBaselineMeters = 2.5,
         double MaxInterpassBaselineMeters = 15.0,

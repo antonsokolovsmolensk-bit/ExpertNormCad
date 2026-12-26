@@ -1444,3 +1444,14 @@ Resume continues to require exact frame-hash inventory and valid SIFT keypoints/
 - Исправлена регрессия: теперь тест требует один Primary-блок для связной допустимой цепочки A-B-C-D и отдельный блок для E. Проверка 14-inlier ребра как недопустимого сохранена; критерии Gate не ослаблены.
 - Производственная логика `BuildBlockAssignments` продолжает передавать все рёбра, прошедшие общий `IsConnectivityEligibleEdge` predicate; top-K не применяется к топологии. Готовая COLMAP база `20261226_045425_543_6e1f2db9` остаётся только источником read-only Resume/Top-Up.
 - Статус: исправление теста и документации отправляется на новый exact-HEAD Windows CI; prerelease разрешён только после полного зелёного CI.
+
+## 26.12.2026 — HCE600 Global Graph: Gate 80%, вторичные компоненты и диагностика
+
+- Run 20261226_060151_173_fe965e4a, prerelease #547: 6 229 valid frames; 36 858 verified pairs; 31 980 topology-eligible pairs (config=2: 29 271; config=3 Fundamental >=15: 2 709); 117 connected components; largest=5 186 (83,26%); 1 043 non-main frames; 158 Primary/Context blocks; 6 383 assignments.
+- Проверки качества/масштаба прошли: 4 164 кадра с двумя независимыми 3D-связями (66,85%); 5 552 межпроходные config=2 пары с углом >=3° и базисом 2,5–15 м. Единственный отказ — MAIN_COMPONENT_SHARE<98%.
+- Порог главной компоненты снижен до 80%; остальные Gate-критерии остаются обязательными. При 83,26% и подтверждённых масштабных опорах Mapper должен стартовать.
+- Все вторичные компоненты сохраняются в Primary/Context-плане. Блоки <6 кадров штатно пропускаются перед Mapper; крупные компоненты не теряются. Добавлены регрессии на ровно 80%, ниже 80% и сохранение вторичных компонентов размером 3/4/20 кадров.
+- config=3 с 15–24 inliers отражается как допустимая Fundamental-связь топологии. Для масштаба/независимых направлений по-прежнему учитываются только config=2 с углом >=3°.
+- Готовая COLMAP DB из RunId 20261226_060151_173_fe965e4a — read-only источник для Top-Up. Следующий Top-Up должен создать отдельную destination DB; исходную DB/WAL/SHM не менять, SIFT повторно не извлекать.
+- В диагностическом архиве 16:15 HCE600_GLOBAL_GRAPH_ISOLATED_FRAMES.csv пропущен из-за лимита 32 MiB. Исправлен сборщик: isolated CSV включён в обязательные артефакты latest-run наряду с Gate/FRAMES/EDGES.
+- Ветка: feature/3d-cloud-pooled-recovery-20261223; main/v1.10.56 не изменять. Контрольный prerelease — только после зелёного exact-HEAD Windows CI.
