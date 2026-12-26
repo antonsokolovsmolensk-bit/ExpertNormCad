@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using ExpertNormCAD.Engines;
 
 namespace ExpertNormCAD.Core;
 
@@ -343,7 +344,25 @@ VALUES(@edge,@run,@config,@inliers,@matches,@ratio,@baseline,@angle,@reproj,@sta
             Add(cmd, "@interpass", e.IsInterpassPairEligible ? 1 : 0);
             Add(cmd, "@initial", e.IsInitialPairEligible ? 1 : 0);
             Add(cmd, "@created", Iso(e.CreatedUtc ?? DateTime.UtcNow));
-            count += cmd.ExecuteNonQuery();
+            try
+            {
+                count += cmd.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            {
+                SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
+                    "SQLite FOREIGN KEY violation while inserting VerifiedEdges",
+                    metrics: new Dictionary<string, string>
+                    {
+                        ["Table"] = "VerifiedEdges",
+                        ["SQL"] = cmd.CommandText,
+                        ["CandidateEdgeId"] = e.CandidateEdgeId.ToString(CultureInfo.InvariantCulture),
+                        ["VerificationRunId"] = e.VerificationRunId,
+                        ["SQLiteErrorCode"] = ex.SqliteErrorCode.ToString(CultureInfo.InvariantCulture),
+                        ["Exception"] = ex.ToString()
+                    });
+                throw;
+            }
         }
         if (statusUpdates.Length > 0)
         {
@@ -413,7 +432,27 @@ VALUES(@frame,@block,@role,@reason,@anchor,@edge,@run,@created);";
             Add(cmd, "@role", a.AssignmentRole); Add(cmd, "@reason", a.AssignmentReason);
             Add(cmd, "@anchor", a.AnchorFrameId); Add(cmd, "@edge", a.BoundaryEdgeId);
             Add(cmd, "@run", a.AssignmentRunId); Add(cmd, "@created", Iso(a.CreatedUtc ?? DateTime.UtcNow));
-            count += cmd.ExecuteNonQuery();
+            try
+            {
+                count += cmd.ExecuteNonQuery();
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            {
+                SessionBlackBoxLogger.LogStep("HCE600 / Global Graph",
+                    "SQLite FOREIGN KEY violation while inserting BlockAssignments",
+                    metrics: new Dictionary<string, string>
+                    {
+                        ["Table"] = "BlockAssignments",
+                        ["SQL"] = cmd.CommandText,
+                        ["FrameId"] = a.FrameId,
+                        ["AnchorFrameId"] = a.AnchorFrameId ?? string.Empty,
+                        ["BoundaryVerifiedEdgeId"] = a.BoundaryEdgeId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                        ["AssignmentRunId"] = a.AssignmentRunId,
+                        ["SQLiteErrorCode"] = ex.SqliteErrorCode.ToString(CultureInfo.InvariantCulture),
+                        ["Exception"] = ex.ToString()
+                    });
+                throw;
+            }
         }
         tx.Commit();
         return count;
