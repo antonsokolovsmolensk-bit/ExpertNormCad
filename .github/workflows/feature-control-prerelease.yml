@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: feature-control-prerelease-hce600
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   publish:
@@ -46,7 +46,11 @@ jobs:
           if ($ci.status -ne 'completed' -or $ci.conclusion -ne 'success') {
             throw "Refusing prerelease: Windows CI status=$($ci.status), conclusion=$($ci.conclusion), run=$($ci.id)."
           }
-          "Verified green Windows CI run $($ci.id) for $env:GITHUB_SHA." | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          $branchState = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/branches/feature/3d-cloud-pooled-recovery-20261223"
+          if ($branchState.commit.sha -ne $env:GITHUB_SHA) {
+            throw "Refusing stale prerelease: branch HEAD=$($branchState.commit.sha), workflow SHA=$env:GITHUB_SHA."
+          }
+          "Verified green Windows CI run $($ci.id) and current branch HEAD for $env:GITHUB_SHA." | Out-File $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4

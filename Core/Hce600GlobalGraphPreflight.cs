@@ -221,7 +221,7 @@ public static class Hce600GlobalGraphPreflight
                 config switch
                 {
                     1 => "UNCALIBRATED",
-                    3 => "PLANAR_ONLY",
+                    3 => inliers >= 25 ? "UNCALIBRATED_FUNDAMENTAL" : "FUNDAMENTAL_BELOW_25_INLIERS",
                     6 => "DEGENERATE",
                     2 when !angle.HasValue => "CALIBRATED_ANGLE_UNAVAILABLE",
                     2 when angle.Value < 3.0 => "CALIBRATED_LOW_PARALLAX",
@@ -271,7 +271,8 @@ public static class Hce600GlobalGraphPreflight
             x.FrameId, x.ImageTaskId, x.CaptureIndex,
             turnGroupByFrame.TryGetValue(x.FrameId, out string? group) ? group : null)).ToArray();
         var partitionEdges = new List<Hce600GlobalGraphPartitioner.GraphEdge>();
-        foreach (var edge in gateEdges.Where(x => x.ColmapConfig == 2 && x.InlierCount > 0))
+        foreach (var edge in gateEdges.Where(x =>
+            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(x)))
         {
             string pair = PairKey(edge.FrameA, edge.FrameB);
             var candidate = canonicalByPair[pair];
@@ -374,9 +375,45 @@ public static class Hce600GlobalGraphPreflight
             gatePassed = gate.Passed, createdUtc = DateTime.UtcNow
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
+        // Point the diagnostics collector at this exact run, including failed-gate runs.
+        // The existing graph DB and COLMAP DB remain immutable inputs to a later Resume/Top-Up.
+        try
+        {
+            string latestManifest = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                "SessionLogs", "HCE600", "latest-run.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(latestManifest)!);
+            string temporaryManifest = latestManifest + ".tmp";
+            var latestRun = new
+            {
+                schema = "HCE600_GLOBAL_GRAPH_RUN_V2",
+                createdUtc = DateTime.UtcNow,
+                outputRoot = Path.GetFullPath(outputRoot),
+                runId,
+                runRoot = Path.GetFullPath(runRoot),
+                reportPath = Path.GetFullPath(reportPath),
+                framesCsvPath = Path.GetFullPath(framesCsv),
+                edgesCsvPath = Path.GetFullPath(edgesCsv),
+                graphDatabasePath = Path.GetFullPath(databasePath),
+                colmapDatabasePath = Path.GetFullPath(commonDatabasePath),
+                gatePassed = gate.Passed
+            };
+            File.WriteAllText(temporaryManifest,
+                JsonSerializer.Serialize(latestRun, new JsonSerializerOptions { WriteIndented = true }),
+                new UTF8Encoding(false));
+            File.Move(temporaryManifest, latestManifest, true);
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "Latest run manifest updated",
+                metrics: new Dictionary<string,string> { ["Manifest"] = latestManifest, ["RunId"] = runId });
+        }
+        catch (Exception ex)
+        {
+            SessionBlackBoxLogger.LogWarning("HCE600 / Global Graph",
+                "Не удалось обновить latest-run.json для диагностического ZIP: " + ex);
+        }
+
         progress?.Report($"Global Graph gate: {(gate.Passed ? "PASS" : "FAIL")}; valid={gate.FrameCount:N0}; " +
             $"candidates={gate.CandidateCount:N0}; verified={gate.VerifiedPairCount:N0}; " +
-            $"config2={gate.Config2PairCount:N0}; interpass={gate.InterpassConfig2Pairs:N0}; " +
+            $"connectivity={gate.ConnectivityPairCount:N0} (config3 Fundamental={gate.FundamentalConnectivityPairCount:N0}); " +
+            $"config2={gate.Config2PairCount:N0}; strict-angle interpass={gate.InterpassConfig2Pairs:N0}; " +
             $"main component={gate.LargestComponentShare:P1}; report={reportPath}");
 
         return new Result(runId, runRoot, databasePath, commonDatabasePath, reportPath, framesCsv, edgesCsv,
@@ -1050,8 +1087,13 @@ public static class Hce600GlobalGraphPreflight
                     e.InlierCount.ToString(CultureInfo.InvariantCulture),
                     e.ColmapConfig?.ToString(CultureInfo.InvariantCulture) ?? "",
                     N(e.BaselineM), N(e.TriangulationAngleDeg),
-                    Q(e.InlierCount <= 0 ? "NO_INLIERS" : e.ColmapConfig == 2 && e.TriangulationAngleDeg >= 3
-                        ? "GEOMETRY_VALID" : "NOT_3D_ELIGIBLE") }));
+                    Q(e.InlierCount <= 0 ? "NO_INLIERS" :
+                        Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(e) && e.ColmapConfig == 3
+                            ? "FUNDAMENTAL_CONNECTIVITY_ONLY" :
+                        e.ColmapConfig == 2 && e.TriangulationAngleDeg is double angle && angle >= 3.0
+                            ? "GEOMETRY_VALID" :
+                        Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(e)
+                            ? "CALIBRATED_CONNECTIVITY_ONLY" : "NOT_CONNECTIVITY_ELIGIBLE") }));
         }
         File.WriteAllText(edgesPath, edgeCsv.ToString(), new UTF8Encoding(false));
         progress?.Report($"WriteReports: EDGES.csv записан ({edgeRows:N0} уникальных пар).");
@@ -1114,6 +1156,9 @@ public static class Hce600GlobalGraphPreflight
         int exhaustiveFundamentalConnectivity = exhaustiveCrossTask.Count(x =>
             edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
             Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edge) && edge.ColmapConfig == 3);
+        int exhaustiveFundamentalConnectivity = exhaustiveCrossTask.Count(x =>
+            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
+            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edge) && edge.ColmapConfig == 3);
         int exhaustiveStrongAngle = exhaustiveCrossTask.Count(x =>
             edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
             edge.InlierCount > 0 && edge.ColmapConfig == 2 &&
@@ -1135,6 +1180,8 @@ public static class Hce600GlobalGraphPreflight
         report.AppendLine($"Cross-ImageTask Spatial Exhaustive geometry: verified={exhaustiveVerified:N0}; config=2={exhaustiveConfig2:N0}; config=2 with angle >=3°={exhaustiveStrongAngle:N0}.");
         report.AppendLine("Cross-ImageTask config=3 Fundamental connectivity pairs (inliers >=25): " +
             exhaustiveFundamentalConnectivity.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Cross-ImageTask config=3 Fundamental connectivity pairs (inliers >=25): " +
+            exhaustiveFundamentalConnectivity.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Cross-ImageTask Spatial Exhaustive candidate radius: plan-view E/N only; configured default 55 m (allowed calibration range 45-60 m); no ΔH/yaw/pHash/degree veto.");
         report.AppendLine("Frames with missing/invalid E/N (not eligible for Cross-ImageTask Spatial Exhaustive): " +
             framesWithoutPlanCoordinates.ToString("N0", CultureInfo.InvariantCulture));
@@ -1142,9 +1189,14 @@ public static class Hce600GlobalGraphPreflight
         report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture) +
             " (denominator for config=2 / all candidates; channel duplicates are not counted twice)");
         report.AppendLine("Verified pairs (inliers > 0): " + gate.VerifiedPairCount.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("Connectivity-eligible pairs (config=2 angle >=1.0 deg or unavailable; config=3 Fundamental with inliers >=25): " +
+            gate.ConnectivityPairCount.ToString("N0", CultureInfo.InvariantCulture));
+        report.AppendLine("config=3 Fundamental connectivity pairs (inliers >=25): " +
+            gate.FundamentalConnectivityPairCount.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 pairs: " + gate.Config2PairCount.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 / all candidate pairs: " + gate.Config2ShareOfAllCandidates.ToString("P2", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 / verified pairs: " + gate.Config2ShareOfVerifiedPairs.ToString("P2", CultureInfo.InvariantCulture));
+        report.AppendLine("Connectivity rule: config=2 angle >=1.0 deg (or unavailable angle retained); config=3 Fundamental uses >=25 inliers without scale claim.");
         report.AppendLine("config=2 with angle >= 3 deg: " + gate.Config2WithSufficientAngle.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Sufficient angle / config=2: " + gate.SufficientAngleShareOfConfig2.ToString("P2", CultureInfo.InvariantCulture));
         report.AppendLine("Interpass config=2 pairs, baseline 2.5-15m, angle >= 3 deg: " + gate.InterpassConfig2Pairs.ToString("N0", CultureInfo.InvariantCulture));
