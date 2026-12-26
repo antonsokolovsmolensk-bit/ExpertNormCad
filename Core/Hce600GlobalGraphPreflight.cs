@@ -952,21 +952,37 @@ public static class Hce600GlobalGraphPreflight
         IReadOnlyDictionary<string, Hce600PooledBlockPlanner.Frame> validById,
         IReadOnlyDictionary<string, string> frameKeyById,
         string framesPath, string edgesPath, string isolatedPath, string reportPath,
-        int visualCandidates, int turningEvents, string colmapDatabase, int blockCount)
+        int visualCandidates, int turningEvents, string colmapDatabase, int blockCount,
+        CancellationToken token = default, IProgress<string>? progress = null)
     {
         var frameCsv = new StringBuilder("FrameId,ImageTask,SourceCaptureIndex,SourceFilename,Northing,Easting,Elevation,Yaw,Pitch,Roll,TrackAzimuth,Status,ExclusionReason\n");
+        int frameRows = 0;
         foreach (var f in frames)
+        {
+            if ((++frameRows & 1023) == 0) token.ThrowIfCancellationRequested();
             frameCsv.AppendLine(string.Join(",", new[] { Q(f.FrameId), Q(f.SourceImageTaskId),
                 f.SourceCaptureIndex.ToString(CultureInfo.InvariantCulture), Q(f.SourceFilename),
                 N(f.Northing), N(f.Easting), N(f.Elevation), N(f.YawDeg), N(f.PitchDeg),
                 N(f.RollDeg), N(f.TrackAzimuthDeg), Q(f.FrameStatus), Q(f.ExclusionReason ?? "") }));
+        }
         File.WriteAllText(framesPath, frameCsv.ToString(), new UTF8Encoding(false));
+        progress?.Report($"WriteReports: FRAMES.csv записан ({frameRows:N0} строк); формируется EDGES.csv.");
 
         var edgeCsv = new StringBuilder("FrameA,FrameB,Channel,Inliers,Config,Baseline_m,TriangulationAngle_deg,GeometryStatus\n");
+        // Pair index makes report construction O(E), not O(E^2). The previous
+        // candidates.Where(...) inside this loop rescanned the full inventory per edge.
+        var candidatesByPair = candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+        int edgeRows = 0;
         foreach (var e in edges)
         {
+            if ((++edgeRows & 1023) == 0)
+            {
+                token.ThrowIfCancellationRequested();
+                progress?.Report($"WriteReports: EDGES.csv {edgeRows:N0}/{edges.Count:N0} unique pairs.");
+            }
             string pair = PairKey(e.FrameA, e.FrameB);
-            var group = candidates.Where(x => PairKey(x.FrameIdA, x.FrameIdB) == pair).ToArray();
+            if (!candidatesByPair.TryGetValue(pair, out var group)) continue;
             foreach (var c in group)
                 edgeCsv.AppendLine(string.Join(",", new[] { Q(e.FrameA), Q(e.FrameB), Q(c.Channel),
                     e.InlierCount.ToString(CultureInfo.InvariantCulture),
@@ -976,6 +992,7 @@ public static class Hce600GlobalGraphPreflight
                         ? "GEOMETRY_VALID" : "NOT_3D_ELIGIBLE") }));
         }
         File.WriteAllText(edgesPath, edgeCsv.ToString(), new UTF8Encoding(false));
+        progress?.Report($"WriteReports: EDGES.csv записан ({edgeRows:N0} уникальных пар).");
 
         var isolatedCsv = new StringBuilder("FrameId,FrameKey,Reason,Decision\n");
         foreach (var isolated in gate.IsolatedFrames)
