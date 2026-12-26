@@ -80,7 +80,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _objectId = objectId;
         LstGates.ItemsSource = _gates;
         GridTrafficCrossings.ItemsSource = _crossings;
-        if (GridTrafficCrossings.Columns[6] is DataGridComboBoxColumn categoryColumn)
+        if (GridTrafficCrossings.Columns[8] is DataGridComboBoxColumn categoryColumn)
             categoryColumn.ItemsSource = Enum.GetNames<TrafficVehicleCategory>();
         string db = TrafficObjectDataRootResolver.InitializeTrafficDatabase(objectId);
         TxtTrafficStatus.Text = "Изолированная база объекта: " + db;
