@@ -10221,3 +10221,6 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 Исправление: добавлен `FindVerifiedEdgeId(candidateEdgeId, verificationRunId)`; перед созданием BlockAssignments теперь выполняется явное разрешение candidate ID -> verified ID в рамках текущего verificationRunId. В регрессионной фикстуре добавлен кандидат без VerifiedEdges, чтобы PK гарантированно различались; тест проверяет, что CandidateEdgeId вызывает FK Error 19, а соответствующий VerifiedEdgeId успешно сохраняется.
 
 Resume: источник COLMAP должен оставаться read-only; для следующего запуска ожидается выбор самой свежей базы 20261226_002230_552_cda0e431 и создание отдельного destination snapshot. Исходная база и её WAL/SHM, старые очереди, архивы и папки объекта не изменять. Windows CI и контрольный prerelease ZIP на новом exact HEAD ожидаются; полевая проверка Gate Check ещё не выполнена.
+
+
+Дополнение к диагностике: при SQLite Error 19 методы вставки теперь пишут в SessionBlackBox точную таблицу (`VerifiedEdges` или `BlockAssignments`), SQL, CandidateEdgeId/VerificationRunId либо FrameId/AnchorFrameId/BoundaryVerifiedEdgeId и полный `Exception.ToString()`. Это позволяет отличить нарушение FK VerifiedEdges от нарушения FK назначений на следующем запуске. Исправление и regression внесены; exact-HEAD Windows CI и контрольный prerelease ожидаются.
