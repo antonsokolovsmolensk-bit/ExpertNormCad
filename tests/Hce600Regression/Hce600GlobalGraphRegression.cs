@@ -93,6 +93,12 @@ public static class Hce600GlobalGraphRegression
         Require(store.UpsertFrames(frames) == 2, "Frame upsert count mismatch.");
         Require(store.CountRows("Frames") == 2, "Frame registry row count mismatch.");
 
+        // Leave an earlier candidate without a verification row so candidate_edge_id
+        // and verified_edge_id cannot accidentally coincide in this fixture.
+        var unverifiedCandidate = new Hce600GlobalGraphStore.CandidateEdgeRecord(
+            a, b, "TURNING", "test-v1", 3.0, 0.1);
+        Require(store.InsertCandidateEdges(new[] { unverifiedCandidate }) == 1,
+            "Unverified candidate seed insert failed.");
         var candidate = new Hce600GlobalGraphStore.CandidateEdgeRecord(
             b, a, "SPATIAL", "test-v1", 3.16, 0.2, null, null, 0.9, 0.9);
         Require(store.InsertCandidateEdges(new[] { candidate }) == 1,
@@ -105,7 +111,7 @@ public static class Hce600GlobalGraphRegression
             canonicalOverlap.Select(x => x.Channel).Distinct().Count() == 2,
             "Persistence canonicalization must collapse reversed same-channel duplicates but retain channel provenance.");
         Require(store.InsertCandidateEdges(new[] { crossChannel, reversedDuplicate }) == 1 &&
-            store.CountRows("CandidateEdges") == 2,
+            store.CountRows("CandidateEdges") == 3,
             "SQLite must accept CROSS_IMAGE_TASK_SPATIAL_EXHAUSTIVE and ignore only exact unique-key duplicates.");
 
         Require(store.InsertCandidateEdges(new[] { candidate }) == 0,
@@ -120,12 +126,32 @@ public static class Hce600GlobalGraphRegression
             "Verified edge insert failed.");
         Require(store.CountRows("VerifiedEdges") == 1, "Verified edge row count mismatch.");
 
+        long verifiedEdgeId = store.FindVerifiedEdgeId(edgeId, "verify-1")
+            ?? throw new InvalidOperationException("Verified edge primary key was not persisted.");
+        Require(verifiedEdgeId != edgeId,
+            "Regression fixture must distinguish CandidateEdges and VerifiedEdges ID domains.");
+        bool candidateIdRejectedAsBoundary = false;
+        try
+        {
+            store.ReplaceBlockAssignments("assign-wrong-id", new[]
+            {
+                new Hce600GlobalGraphStore.BlockAssignmentRecord(b, "block-a", "CONTEXT",
+                    "GRAPH_BOUNDARY_LINK", a, edgeId, "assign-wrong-id")
+            });
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            candidateIdRejectedAsBoundary = true;
+        }
+        Require(candidateIdRejectedAsBoundary,
+            "BlockAssignments must reject a CandidateEdgeId where a VerifiedEdgeId is required.");
+
         var assignments = new[]
         {
             new Hce600GlobalGraphStore.BlockAssignmentRecord(a, "block-a", "PRIMARY",
                 "GRAPH_CLUSTER", null, null, "assign-1"),
             new Hce600GlobalGraphStore.BlockAssignmentRecord(b, "block-a", "CONTEXT",
-                "GRAPH_BOUNDARY_LINK", a, null, "assign-1")
+                "GRAPH_BOUNDARY_LINK", a, verifiedEdgeId, "assign-1")
         };
         Require(store.ReplaceBlockAssignments("assign-1", assignments) == 2,
             "Block assignment insert failed.");
