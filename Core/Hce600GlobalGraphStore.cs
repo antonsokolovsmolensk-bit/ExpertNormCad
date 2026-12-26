@@ -288,6 +288,23 @@ ON CONFLICT(frame_id_a,frame_id_b,channel,algorithm_version) DO NOTHING;";
         return value is null || value is DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Returns the VerifiedEdges primary key for a candidate in one verification run.</summary>
+    public long? FindVerifiedEdgeId(long candidateEdgeId, string verificationRunId)
+    {
+        ThrowIfDisposed();
+        if (candidateEdgeId <= 0) throw new ArgumentOutOfRangeException(nameof(candidateEdgeId));
+        if (string.IsNullOrWhiteSpace(verificationRunId))
+            throw new ArgumentException("Verification run ID is required.", nameof(verificationRunId));
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = @"SELECT verified_edge_id FROM VerifiedEdges
+WHERE candidate_edge_id=@candidate AND verification_run_id=@run;";
+        Add(cmd, "@candidate", candidateEdgeId);
+        Add(cmd, "@run", verificationRunId);
+        object? value = cmd.ExecuteScalar();
+        return value is null || value is DBNull ? null :
+            Convert.ToInt64(value, CultureInfo.InvariantCulture);
+    }
+
     public int InsertVerifiedEdges(IEnumerable<VerifiedEdgeRecord> edges,
         IEnumerable<CandidateEdgeStatusUpdate>? candidateStatuses = null)
     {
