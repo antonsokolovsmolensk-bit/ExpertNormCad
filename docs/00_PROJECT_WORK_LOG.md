@@ -2384,3 +2384,8 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 
 
 Уточнение реализации и тестов: COLMAP pair_id теперь строится через общий `BuildColmapPairId(imageIdA,imageIdB)` с проверкой допустимых ID и явной канонизацией low/high; регрессия проверяет одинаковый pair_id для (31,12) и (12,31). `ReadVerifiedGeometry` открывает COLMAP базу в `ReadOnly`; временные RequestedPairs/RequestedImages остаются TEMP-таблицами соединения и не меняют исходную базу.
+
+
+## Exact-HEAD Windows CI and control prerelease [package]
+
+Запуск на финальном SHA после исправления FK ID-доменов, диагностического логирования Error 19, теста COLMAP pair_id в обратном порядке и read-only открытия геометрической базы. Публикация только после зелёного Windows CI на этом же SHA; prerelease=true, draft=false, make_latest=false, ZIP ExpertNormCAD-Standard-win-x64.zip. Не перепаковывать внешние COLMAP/OpenMVS. Исходная полевая COLMAP DB/WAL/SHM не изменяется.
