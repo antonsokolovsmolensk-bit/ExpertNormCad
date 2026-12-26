@@ -2798,7 +2798,7 @@ namespace ExpertNormCAD
         private void BtnFullScreenMap_Click(object sender, RoutedEventArgs e)
         {
             _isMapFullScreen = !_isMapFullScreen;
-            TopHeaderRow.Height = _isMapFullScreen ? new GridLength(0) : new GridLength(54);
+            TopHeaderRow.Height = _isMapFullScreen ? new GridLength(0) : GridLength.Auto;
             if (_isMapFullScreen)
             {
                 LeftPanelCol.Width = new GridLength(0);
