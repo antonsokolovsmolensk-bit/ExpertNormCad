@@ -70,12 +70,15 @@ public static class TrafficVehicleClassifier
         bool lowCategoryConfidence = categoryConfidence < minimumCategoryConfidence;
         bool uncertainAxleEvidence = axle.WheelsOccluded || !axle.VehicleFullyVisible ||
             axle.Confidence < minimumAxleConfidence || axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12;
-        bool review = axleReviewApplies && (lowCategoryConfidence || uncertainAxleEvidence);
+        // Wheel-arch Hough candidates are only a rough visual hint, not a dependable axle count.
+        // Trucks, road trains, minibuses and buses therefore always require human confirmation.
+        bool review = axleReviewApplies;
         string reason = !review ? string.Empty : lowCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
             axle.WheelsOccluded ? "WHEELS_OCCLUDED" :
             !axle.VehicleFullyVisible ? "VEHICLE_PARTIALLY_VISIBLE" :
             axle.Confidence < minimumAxleConfidence ? "LOW_AXLE_CONFIDENCE" :
-            axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12 ? "AXLE_COUNT_OUT_OF_RANGE" : string.Empty;
+            axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12 ? "AXLE_COUNT_OUT_OF_RANGE" :
+            "MANUAL_AXLE_CONFIRMATION_REQUIRED";
         int? axleCount = defaultTwoAxles ? 2 : review ? null : axle.EstimatedAxleCount;
         return new TrafficVehicleClassification(category, axleCount,
             review ? TrafficAxleReviewStatus.NeedsReview : TrafficAxleReviewStatus.Confirmed,
