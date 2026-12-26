@@ -1156,9 +1156,6 @@ public static class Hce600GlobalGraphPreflight
         int exhaustiveFundamentalConnectivity = exhaustiveCrossTask.Count(x =>
             edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
             Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edge) && edge.ColmapConfig == 3);
-        int exhaustiveFundamentalConnectivity = exhaustiveCrossTask.Count(x =>
-            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
-            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edge) && edge.ColmapConfig == 3);
         int exhaustiveStrongAngle = exhaustiveCrossTask.Count(x =>
             edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
             edge.InlierCount > 0 && edge.ColmapConfig == 2 &&
