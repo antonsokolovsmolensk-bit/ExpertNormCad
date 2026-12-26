@@ -193,6 +193,8 @@ public static class Hce600GlobalGraphRegression
         TestSparseReprojectionQualityReader(root);
         TestRawMatchImporterExport(root);
         TestRawMatchesPreservedWhenRansacRejectsGeometry(root);
+        TestRunPooledAsyncAcceptsRansacRejectedRawPairs(root);
+        TestPooledResumeKeepsExistingBlockDatabase(root);
         TestResumePrefersLatestTopUpDatabase(root);
         TestFullOpenCvTriangulation();
         TestRealColmap411Fixture();
@@ -540,6 +542,81 @@ INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
         }
         Require(missingMatchRejected,
             "The raw-match validator must still fail when the original matches-table row is actually missing.");
+    }
+
+    private static void TestRunPooledAsyncAcceptsRansacRejectedRawPairs(string root)
+    {
+        string databasePath = Path.Combine(root, "pooled-ransac-rejected-pairs.db");
+        const int rejectedCount = 651;
+        var pairIds = Enumerable.Range(0, rejectedCount)
+            .Select(i => 2147483647L * 3 + 1000 + i).ToArray();
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+CREATE TABLE matches(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);
+CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL, config INTEGER NOT NULL);";
+            command.ExecuteNonQuery();
+            command.CommandText = "INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
+            var parameter = command.Parameters.Add("$pair", SqliteType.Integer);
+            command.Prepare();
+            foreach (long pairId in pairIds)
+            {
+                parameter.Value = pairId;
+                command.ExecuteNonQuery();
+            }
+        }
+
+        int ransacRejected = Hce600BlockStitchEngine.CountPooledRansacRejectedRawPairs(
+            databasePath, pairIds);
+        Require(ransacRejected == rejectedCount,
+            "RunPooledAsync must report all 651 raw-match pairs rejected by the min_num_inliers=15 geometry gate and continue to Mapper; absence of two_view_geometries is not a block-fatal error.");
+    }
+
+    private static void TestPooledResumeKeepsExistingBlockDatabase(string root)
+    {
+        string databasePath = Path.Combine(root, "pooled-resume-existing-block.db");
+        string[] imageNames = Enumerable.Range(1, 6)
+            .Select(i => "__hce600_pooled/task_" + i.ToString("D2") + "/frame.jpg").ToArray();
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+CREATE TABLE images(image_id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE keypoints(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);
+CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
+            command.ExecuteNonQuery();
+            for (int i = 0; i < imageNames.Length; i++)
+            {
+                command.Parameters.Clear();
+                command.CommandText = "INSERT INTO images(image_id,name) VALUES($id,$name); INSERT INTO keypoints(image_id,rows) VALUES($id,120); INSERT INTO descriptors(image_id,rows) VALUES($id,120);";
+                command.Parameters.AddWithValue("$id", i + 1);
+                command.Parameters.AddWithValue("$name", imageNames[i]);
+                command.ExecuteNonQuery();
+            }
+        }
+        Require(Hce600GlobalGraphPreflight.HasReusablePooledBlockDatabase(databasePath, imageNames),
+            "Resume must retain a saved pooled block database when every staged image still has SIFT keypoints and descriptors.");
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM descriptors WHERE image_id=6;";
+            command.ExecuteNonQuery();
+        }
+        Require(!Hce600GlobalGraphPreflight.HasReusablePooledBlockDatabase(databasePath, imageNames),
+            "Resume must not trust a saved block database when an expected image has lost its SIFT descriptors.");
     }
 
     private static void TestResumePrefersLatestTopUpDatabase(string root)

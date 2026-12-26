@@ -1506,6 +1506,62 @@ public static class Hce600GlobalGraphPreflight
             verified.Count, missing, batchFiles);
     }
 
+    /// <summary>
+    /// Validates that a saved pooled-block database is safe to resume without replacing it
+    /// with a fresh Global Graph snapshot. Every expected staged image must still have SIFT
+    /// keypoints and descriptors; raw matches and two-view geometry may legitimately be sparse.
+    /// </summary>
+    public static bool HasReusablePooledBlockDatabase(
+        string databasePath, IReadOnlyCollection<string> expectedImageNames)
+    {
+        if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath) ||
+            expectedImageNames is null || expectedImageNames.Count < 2)
+            return false;
+        string[] names = expectedImageNames.Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (names.Length != expectedImageNames.Count) return false;
+        try
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.GetFullPath(databasePath),
+                Mode = SqliteOpenMode.ReadOnly,
+                Cache = SqliteCacheMode.Private,
+                Pooling = false
+            }.ToString());
+            connection.Open();
+            using (var create = connection.CreateCommand())
+            {
+                create.CommandText = "CREATE TEMP TABLE ExpectedPooledImages(name TEXT PRIMARY KEY);";
+                create.ExecuteNonQuery();
+            }
+            using (var transaction = connection.BeginTransaction())
+            using (var insert = connection.CreateCommand())
+            {
+                insert.Transaction = transaction;
+                insert.CommandText = "INSERT OR IGNORE INTO ExpectedPooledImages(name) VALUES($name);";
+                var parameter = insert.Parameters.Add("$name", SqliteType.Text);
+                insert.Prepare();
+                foreach (string name in names)
+                {
+                    parameter.Value = name;
+                    insert.ExecuteNonQuery();
+                }
+                transaction.Commit();
+            }
+            using var query = connection.CreateCommand();
+            query.CommandText = @"SELECT COUNT(DISTINCT e.name)
+FROM ExpectedPooledImages e
+INNER JOIN images i ON i.name=e.name
+INNER JOIN keypoints k ON k.image_id=i.image_id AND k.rows>0
+INNER JOIN descriptors d ON d.image_id=i.image_id AND d.rows>0;";
+            return Convert.ToInt32(query.ExecuteScalar(), CultureInfo.InvariantCulture) == names.Length;
+        }
+        catch (SqliteException) { return false; }
+        catch (IOException) { return false; }
+        catch (InvalidDataException) { return false; }
+    }
+
     /// <summary>Counts missing verified geometry for pairs that already have raw matches.</summary>
     public static int CountMatchedBlockPairsWithoutGeometry(
         string databasePath, IReadOnlyCollection<long> pairIds)

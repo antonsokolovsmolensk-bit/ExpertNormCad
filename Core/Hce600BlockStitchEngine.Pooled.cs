@@ -49,6 +49,15 @@ public static partial class Hce600BlockStitchEngine
             validErrors > 0 ? errorSum / validErrors : null);
     }
 
+    /// <summary>
+    /// Counts raw COLMAP matches that did not pass the configured two-view RANSAC verification.
+    /// These are expected non-fatal rejections (e.g. fewer than 15 inliers), not missing data.
+    /// RunPooledAsync reports the count and proceeds to Mapper.
+    /// </summary>
+    public static int CountPooledRansacRejectedRawPairs(
+        string databasePath, IReadOnlyCollection<long> pairIds) =>
+        Hce600GlobalGraphPreflight.CountMatchedBlockPairsWithoutGeometry(databasePath, pairIds);
+
     public static IReadOnlyList<string> BuildPooledFeatureExtractionArguments(
         string databasePath, string imagePath, int threads, int maxFeatures)
     {
@@ -668,6 +677,7 @@ public static partial class Hce600BlockStitchEngine
                 continue;
             }
             bool selectedSavedResume = deferFilterToSavedBlock && selectedKeys!.Contains(blockPlan.Key);
+            bool reuseExistingBlockDatabase = false;
             if (selectedSavedResume)
             {
                 bool hasDenseArtifact = File.Exists(existingDenseArtifact) && new FileInfo(existingDenseArtifact).Length >= 128;
@@ -676,9 +686,20 @@ public static partial class Hce600BlockStitchEngine
                     File.Exists(Path.Combine(d, "cameras.bin")) &&
                     File.Exists(Path.Combine(d, "points3D.bin")));
                 bool hasOpenMvsScene = File.Exists(Path.Combine(openMvsOutput, "scene.mvs"));
-                // Only a genuinely incomplete COLMAP workspace (no sparse model and no OpenMVS output)
-                // is eligible for a filtered restart. Preserve it in a timestamped backup first.
-                if (Directory.Exists(workspace) && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
+                string[] expectedBlockImageNames = blockNamespace.Bindings
+                    .Select(binding => binding.ColmapImageName).ToArray();
+                bool hasReusableBlockDatabase = Directory.Exists(workspace) &&
+                    Hce600GlobalGraphPreflight.HasReusablePooledBlockDatabase(database, expectedBlockImageNames);
+                // Keep a saved block DB when it still contains the complete image/SIFT inventory.
+                // Replacing it with a fresh Global Graph snapshot would discard exhaustive raw
+                // matches already computed by matches_importer before an interrupted/failed block.
+                if (hasReusableBlockDatabase)
+                {
+                    reuseExistingBlockDatabase = true;
+                    report.Add("  Resume: existing block database.db retained; all staged images have SIFT keypoints/descriptors. Existing raw/verified pairs will be reused.");
+                    progress?.Report($"POOLED {blockNumber}: resume retains the existing block database and its exhaustive raw/verified pairs.");
+                }
+                else if (Directory.Exists(workspace) && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
                 {
                     string backupRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCK_BACKUPS", blockId);
                     string archive = Hce600PooledBlockArchive.CreateAndVerify(
@@ -889,11 +910,20 @@ public static partial class Hce600BlockStitchEngine
                     binding => Hce600GlobalGraphPreflight.BuildVirtualImageName(
                         binding.TaskName, binding.RelativePath, allValidTaskNames),
                     binding => binding.ColmapImageName, StringComparer.Ordinal);
-                var blockDatabaseSnapshot = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
-                    globalGraphDatabasePath, database, virtualToStagedNames);
-                stageSkipped?.Invoke(2);
-                report.Add($"  Block DB snapshot: reused global SIFT for {blockDatabaseSnapshot.ImageCount} images; existing two_view_geometries={blockDatabaseSnapshot.ExistingVerifiedPairs:N0}; raw matches={blockDatabaseSnapshot.ExistingRawMatchPairs:N0}. No per-block feature extraction.");
-                progress?.Report($"POOLED {blockNumber}: SQLite Backup API snapshot reused {blockDatabaseSnapshot.ExistingVerifiedPairs:N0} verified global pairs for this block.");
+                if (reuseExistingBlockDatabase)
+                {
+                    stageSkipped?.Invoke(2);
+                    report.Add("  Block DB resume: existing SQLite database retained; global SIFT descriptors, raw matches and verified geometry are reused without a new snapshot.");
+                    progress?.Report($"POOLED {blockNumber}: reusing saved block database.db; no Global Graph snapshot overwrite.");
+                }
+                else
+                {
+                    var blockDatabaseSnapshot = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
+                        globalGraphDatabasePath, database, virtualToStagedNames);
+                    stageSkipped?.Invoke(2);
+                    report.Add($"  Block DB snapshot: reused global SIFT for {blockDatabaseSnapshot.ImageCount} images; existing two_view_geometries={blockDatabaseSnapshot.ExistingVerifiedPairs:N0}; raw matches={blockDatabaseSnapshot.ExistingRawMatchPairs:N0}. No per-block feature extraction.");
+                    progress?.Report($"POOLED {blockNumber}: SQLite Backup API snapshot reused {blockDatabaseSnapshot.ExistingVerifiedPairs:N0} verified global pairs for this block.");
+                }
 
                 // Apply the block-local E/N/H priors to the isolated database snapshot.
                 var stagedPoseImages = blockNamespace.GetStagedImagePaths(imageDir);
@@ -940,10 +970,11 @@ public static partial class Hce600BlockStitchEngine
                             $"pooled_exhaustive_missing_pairs_importer_{batchIndex + 1:D4}", progress);
                         progress?.Report($"POOLED {blockNumber}: exhaustive matching batch {batchIndex + 1}/{pooledPairList.BatchFiles.Count} completed.");
                     }
-                    int unresolvedMatched = Hce600GlobalGraphPreflight.CountMatchedBlockPairsWithoutGeometry(
+                    int ransacRejectedRawPairs = CountPooledRansacRejectedRawPairs(
                         database, pooledPairList.MissingPairIds);
-                    if (unresolvedMatched > 0)
-                        throw new InvalidDataException($"Exhaustive block matcher left {unresolvedMatched} pairs with raw matches but no verified two_view_geometries row. Mapper is blocked.");
+                    report.Add($"  RANSAC rejected raw pairs={ransacRejectedRawPairs:N0}; raw matches exist but COLMAP did not create an accepted two_view_geometries row at min_num_inliers=15. This is non-fatal and does not block Mapper.");
+                    if (ransacRejectedRawPairs > 0)
+                        progress?.Report($"POOLED {blockNumber}: RANSAC rejected raw pairs={ransacRejectedRawPairs:N0}; continuing to COLMAP Mapper.");
                 }
                 else
                 {
