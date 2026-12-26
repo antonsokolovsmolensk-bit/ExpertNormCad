@@ -16,8 +16,8 @@
                 <Button Content="1. Выбрать видео" Click="SelectVideo_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать исходное видео для анализа транспортного потока."/>
                 <Button x:Name="BtnDownloadModel" Content="Скачать YOLOX-S COCO (Apache-2.0)" Click="DownloadModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Загрузить официальную модель YOLOX-S COCO (Apache-2.0) для локального CPU-распознавания."/>
                 <Button Content="Выбрать ONNX…" Click="SelectModel_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Выбрать локальный детектор в формате ONNX."/>
-                <Button Content="Перерисовать линию" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Изменить линию уже созданного створа; новый створ создаётся и сразу переходит к рисованию."/>
-                <Button Content="Очистить выбранный створ" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Удалить линию створа и задать её заново."/>
+                <Button Content="Изменить линию" Click="DrawGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Изменить геометрию линии выбранного подхода. Сам подход и его направление сохраняются."/>
+                <Button Content="Сбросить линию" Click="ClearGate_Click" Padding="12,7" Margin="0,0,8,0" ToolTip="Сбросить только линию выбранного подхода. Сам подход и его настройки останутся в списке."/>
                 <Button x:Name="BtnRunAnalysis" Content="▶ Запустить анализ" Click="RunAnalysis_Click"
                         Background="#047857" Foreground="White" FontWeight="Bold" Padding="14,7" Margin="0,0,8,0" ToolTip="Запустить обнаружение и сопровождение транспорта, подсчёт пересечений створа и интенсивности."/>
                 <Button Content="Отмена" Click="CancelAnalysis_Click" Padding="12,7" ToolTip="Выполнить действие «Отмена» в камеральном модуле."/>
@@ -32,8 +32,8 @@
                     <ComboBoxItem Content="FORWARD"/>
                     <ComboBoxItem Content="REVERSE"/>
                 </ComboBox>
-                <Button Content="+ Новый створ" Click="AddGate_Click" Padding="10,5" Margin="0,0,8,0"
-                        ToolTip="Создать подход и сразу нарисовать его линию двумя щелчками по кадру."/>
+                <Button Content="+ Новый подход" Click="AddGate_Click" Padding="10,5" Margin="0,0,8,0"
+                        ToolTip="Создать новый подход/створ. После нажатия укажите две точки линии на кадре."/>
                 <ListBox x:Name="LstGates" Width="310" Height="52" SelectionChanged="GateSelectionChanged"
                          Background="#0F172A" Foreground="#F8FAFC"
                          ToolTip="Выберите створ, который будете рисовать или очищать. Поддерживается пять и более подходов."/>
@@ -91,6 +91,7 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Кадр" Binding="{Binding FrameIndex}" IsReadOnly="True" Width="75"/>
                     <DataGridTextColumn Header="Время пересечения" Binding="{Binding TimeDisplay}" IsReadOnly="True" Width="125"/>
+                    <DataGridTextColumn Header="Интервал от предыдущего, с" Binding="{Binding HeadwayDisplay}" IsReadOnly="True" Width="145"/>
                     <DataGridTextColumn Header="Track ID" Binding="{Binding TrackId}" IsReadOnly="True" Width="85"/>
                     <DataGridTextColumn Header="Детектор / класс" Binding="{Binding DetectorDisplay}" IsReadOnly="True" Width="150"/>
                     <DataGridTextColumn Header="Направление" Binding="{Binding DirectionDisplay}" IsReadOnly="True" Width="100"/>
