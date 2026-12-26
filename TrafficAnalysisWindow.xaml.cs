@@ -6,6 +6,7 @@ using Microsoft.Win32;
 using OpenCvSharp;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -34,7 +35,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         .Split(',');
 
     private readonly string _objectId;
-    private readonly List<TrafficCrossingRow> _crossings = new();
+    private readonly ObservableCollection<TrafficCrossingRow> _crossings = new();
+    private TrafficCrossingRow? _selectedCrossing;
     private readonly Dictionary<string, TrafficTrackSummary> _tracks = new(StringComparer.Ordinal);
     private string? _videoPath;
     private string? _modelPath;
@@ -76,7 +78,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             throw new ArgumentException("Для анализа трафика требуется стабильный ObjectId объекта.", nameof(objectId));
         _objectId = objectId;
         LstGates.ItemsSource = _gates;
-        if (GridTrafficCrossings.Columns[2] is DataGridComboBoxColumn categoryColumn)
+        GridTrafficCrossings.ItemsSource = _crossings;
+        if (GridTrafficCrossings.Columns[6] is DataGridComboBoxColumn categoryColumn)
             categoryColumn.ItemsSource = Enum.GetNames<TrafficVehicleCategory>();
         string db = TrafficObjectDataRootResolver.InitializeTrafficDatabase(objectId);
         TxtTrafficStatus.Text = "Изолированная база объекта: " + db;
@@ -549,6 +552,67 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             Canvas.SetLeft(PreviewOverlay.Children[^1], b.X - 4.5);
             Canvas.SetTop(PreviewOverlay.Children[^1], b.Y - 4.5);
         }
+        if (_selectedCrossing != null)
+        {
+            var box = _selectedCrossing.Box;
+            var topLeft = MapVideoToOverlay(box.Left, box.Top);
+            var bottomRight = MapVideoToOverlay(box.Right, box.Bottom);
+            var highlight = new System.Windows.Shapes.Rectangle
+            {
+                Width = Math.Max(1, bottomRight.X - topLeft.X),
+                Height = Math.Max(1, bottomRight.Y - topLeft.Y),
+                Stroke = Brushes.Yellow,
+                StrokeThickness = 3,
+                Fill = new SolidColorBrush(Color.FromArgb(28, 250, 204, 21)),
+                IsHitTestVisible = false
+            };
+            PreviewOverlay.Children.Add(highlight);
+            Canvas.SetLeft(highlight, topLeft.X);
+            Canvas.SetTop(highlight, topLeft.Y);
+            var caption = new TextBlock
+            {
+                Text = $"Track {_selectedCrossing.TrackId} · {_selectedCrossing.DetectorLabel} · {_selectedCrossing.Confidence:P0}",
+                Foreground = Brushes.Black,
+                Background = Brushes.Yellow,
+                FontWeight = FontWeights.Bold,
+                Padding = new Thickness(4, 2, 4, 2),
+                IsHitTestVisible = false
+            };
+            PreviewOverlay.Children.Add(caption);
+            Canvas.SetLeft(caption, topLeft.X);
+            Canvas.SetTop(caption, Math.Max(0, topLeft.Y - 24));
+        }
+    }
+
+    private void GridTrafficCrossings_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (GridTrafficCrossings.SelectedItem is not TrafficCrossingRow row || string.IsNullOrWhiteSpace(_videoPath))
+            return;
+        _selectedCrossing = row;
+        _playbackTimer.Stop();
+        BtnVideoPlay.Content = "▶ Продолжить";
+        try
+        {
+            _playbackCapture ??= new VideoCapture(_videoPath, VideoCaptureAPIs.ANY);
+            if (!_playbackCapture.IsOpened())
+                throw new InvalidOperationException("Не удалось открыть видео для перехода к событию.");
+            long targetFrame = Math.Clamp(row.FrameIndex, 0, (long)Math.Max(0, SldVideoPosition.Maximum));
+            _playbackCapture.Set(VideoCaptureProperties.PosFrames, targetFrame);
+            using var frame = new Mat();
+            if (!_playbackCapture.Read(frame) || frame.Empty())
+                throw new InvalidDataException($"Не удалось декодировать кадр {targetFrame} события.");
+            ShowFrame(frame);
+            _isUpdatingPlaybackPosition = true;
+            SldVideoPosition.Value = targetFrame;
+            _isUpdatingPlaybackPosition = false;
+            UpdatePlaybackTime(targetFrame);
+            RedrawGate();
+            TxtTrafficStatus.Text = $"Событие: кадр {row.FrameIndex:N0}, {row.TimeDisplay}, Track ID {row.TrackId}, {row.DetectorLabel}, уверенность {row.Confidence:P1}. Воспроизведение приостановлено; анализ не останавливался.";
+        }
+        catch (Exception ex)
+        {
+            TxtTrafficStatus.Text = "Не удалось перейти к событию: " + ex.Message;
+        }
     }
 
     private async void RunAnalysis_Click(object sender, RoutedEventArgs e)
@@ -564,7 +628,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _tracks.Clear();
         _movements = Array.Empty<TrafficGateMovement>();
         GridTrafficIntervals.ItemsSource = null;
-        GridTrafficCrossings.ItemsSource = null;
+        _selectedCrossing = null;
         _analysisId = null;
         _databasePath = null;
         _cancellation = new CancellationTokenSource();
@@ -641,9 +705,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 crossing.TrackId, crossing.GateId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
                                 crossing.VehicleLabel, category.ToString(),
                                 classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
-                                crossing.Confidence, classification.AxleCount);
+                                crossing.Confidence, classification.AxleCount, frame.FrameIndex, item.Box,
+                                classification.ReviewReason, classification.AxleConfidence);
                             crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
-                            _crossings.Add(crossingRow);
+                            await Dispatcher.InvokeAsync(() => _crossings.Add(crossingRow));
                         }
                     }
                     if (frame.FrameIndex % 100 == 0)
@@ -663,7 +728,6 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             GridTrafficIntervals.ItemsSource = intervals;
             _movements = BuildGateMovements();
             string dbPath = SaveAnalysisToDatabase(duration);
-            GridTrafficCrossings.ItemsSource = _crossings;
             TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; уникальных ТС, пересёкших створы {IntersectionTrackCount:N0}; пересечений створов {_crossings.Count:N0}; пар «въезд→выезд» {_movements.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
@@ -1098,26 +1162,37 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private sealed class TrafficCrossingRow
     {
         public TrafficCrossingRow(string trackId, string gateId, double timestampSeconds, string direction,
-            string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount)
+            string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount,
+            long frameIndex, TrafficBoundingBox box, string reviewReason, double axleConfidence)
         {
             TrackId = trackId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
             DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus;
-            Confidence = confidence; AxleCount = axleCount;
+            Confidence = confidence; AxleCount = axleCount; FrameIndex = frameIndex; Box = box;
+            ReviewReason = reviewReason; AxleConfidence = axleConfidence;
         }
         public string TrackId { get; }
         public string GateId { get; }
         public double TimestampSeconds { get; }
+        public string TimeDisplay => TimeSpan.FromSeconds(Math.Max(0, TimestampSeconds)).ToString(@"hh\:mm\:ss\.fff");
+        public long FrameIndex { get; }
+        public TrafficBoundingBox Box { get; }
         public string Direction { get; }
         public string DirectionDisplay => TrafficReportingRules.GetDirectionDisplayName(Direction);
         public string DetectorLabel { get; }
+        public string DetectorDisplay => "YOLOX-S / " + DetectorLabel;
         public string Category { get; set; }
         public int? AxleCount { get; set; }
         public bool ManualReviewed { get; set; }
         public string ReviewStatus { get; set; }
-        public string ReviewStatusDisplay => TrafficReportingRules.GetReviewDisplayName(ReviewStatus);
+        public string ReviewStatusDisplay => TrafficReportingRules.GetReviewDisplayName(ReviewStatus) +
+            (string.IsNullOrWhiteSpace(ReviewReason) ? string.Empty : " · " + ReviewReason);
+        public string ReviewReason { get; }
+        public double AxleConfidence { get; }
+        public string AxleConfidenceDisplay => AxleConfidence.ToString("P0", CultureInfo.CurrentCulture);
         public string CategoryDisplay => Enum.TryParse<TrafficVehicleCategory>(Category, true, out var parsed)
             ? TrafficReportingRules.GetCategoryDisplayName(parsed) : Category;
         public double Confidence { get; }
+        public string ConfidenceDisplay => Confidence.ToString("P1", CultureInfo.CurrentCulture);
     }
 
     private sealed record TrafficIntervalRow(string GateId, string Interval, string Direction, string CategoryDisplay, string AxleDisplay, int Count,
