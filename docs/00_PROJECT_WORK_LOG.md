@@ -2406,3 +2406,9 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Timed progress and cancellation wired through geometry reading, turn evaluation, gate, partition, verified-edge FK indexing, BlockAssignments SQLite persistence and report writing.
 - Regression covers a dense 300-frame graph and cancellation. The next Windows CI run is the required compile/regression gate; no runtime claim is made until the object is processed on the target AMD machine.
 - Resume remains exact-inventory/read-only and prefers the newest validated database/WAL candidate, including the two 2026-12-26 completed SIFT/Top-Up run folders. Original databases and WAL/SHM are immutable.
+
+## Final validation trigger — 2026-12-26
+
+- Final source includes the O(E²) EDGES.csv fix, indexed boundary support and VerifiedEdges FK map, bounded top-K graph work, profile-limited parallel independent-direction checks, timed progress and cancellation checks.
+- Added the final cancellation check to isolated-frame report output. Dense 300-frame gate/partition regression is included.
+- Package validation is tied to this exact branch head. Do not treat the target 30–90 second field runtime as achieved until measured on Багратиона_2412 after a successful Windows CI and prerelease.
