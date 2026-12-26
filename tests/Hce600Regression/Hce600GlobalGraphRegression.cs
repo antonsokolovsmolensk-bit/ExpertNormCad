@@ -72,6 +72,12 @@ public static class Hce600GlobalGraphRegression
         double[] decodedEssential = Hce600GlobalGraphPreflight.DecodeEssentialMatrixValues(essentialBlob);
         Require(decodedEssential.SequenceEqual(Enumerable.Range(1, 9).Select(value => (double)value)),
             "COLMAP Essential matrix decoding must copy all nine doubles, not nine bytes.");
+        long forwardPairId = Hce600GlobalGraphPreflight.BuildColmapPairId(31, 12);
+        long reversedPairId = Hce600GlobalGraphPreflight.BuildColmapPairId(12, 31);
+        Require(forwardPairId == reversedPairId &&
+                forwardPairId / 2147483647L == 12 &&
+                forwardPairId % 2147483647L == 31,
+            "COLMAP pair_id must canonicalize image IDs to low/high order even when frame order is reversed.");
 
         string database = Path.Combine(root, "hce600-global-graph.sqlite");
         using var store = new Hce600GlobalGraphStore(database);
