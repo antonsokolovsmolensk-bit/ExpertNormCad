@@ -2376,3 +2376,8 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 
 
 Дополнение к диагностике: при SQLite Error 19 методы вставки теперь пишут в SessionBlackBox точную таблицу (`VerifiedEdges` или `BlockAssignments`), SQL, CandidateEdgeId/VerificationRunId либо FrameId/AnchorFrameId/BoundaryVerifiedEdgeId и полный `Exception.ToString()`. Это позволяет отличить нарушение FK VerifiedEdges от нарушения FK назначений на следующем запуске. Исправление и regression внесены; exact-HEAD Windows CI и контрольный prerelease ожидаются.
+
+
+## Exact-HEAD Windows CI / control prerelease trigger [package]
+
+Этот commit marker запускает полную Windows regression и gated control prerelease для исправления CandidateEdgeId/VerifiedEdgeId при записи BlockAssignments. Публикация разрешена только после зелёного Windows CI на том же SHA; prerelease=true, draft=false, make_latest=false, ZIP ExpertNormCAD-Standard-win-x64.zip. Внешние COLMAP/OpenMVS не перепаковывать. Исходная полевая COLMAP DB/WAL/SHM остаётся read-only.
