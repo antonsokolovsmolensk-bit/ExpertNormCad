@@ -709,6 +709,7 @@ namespace ExpertNormCAD
             int index = _pinnedToolIds.FindIndex(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase));
             int target = index + offset;
             if (index < 0 || target < 0 || target >= _pinnedToolIds.Count) return;
+            // Reordering changes only the user's workspace preference; the command remains available in the Tools menu.
             (_pinnedToolIds[index], _pinnedToolIds[target]) = (_pinnedToolIds[target], _pinnedToolIds[index]);
             RefreshPinnedTools();
             SaveWorkspaceLayout();
