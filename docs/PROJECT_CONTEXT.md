@@ -10210,3 +10210,14 @@ Validation status: source and regression changes committed to `feature/3d-cloud-
 - Resume selection now ranks candidate runs by the newest write timestamp across database.db and database.db-wal, then by run-directory timestamp. This prevents an older no-WAL SIFT-only run from outranking the latest interrupted run with the completed 264,911-pair Top-Up. The source run is opened read-only and never modified; the next attempt creates a new destination snapshot.
 - Regression coverage: 14 raw correspondences retained in matches with no two_view_geometries row are accepted as a non-fatal geometry rejection; deleting the matches row still fails. A separate resume-order regression proves a newer Top-Up WAL is preferred over an older SIFT database.
 - Safety: do not modify the field run 20261225_120612_977_c7f3d822, its database.db, WAL/SHM, candidate lists, or logs. No new SIFT extraction is intended when the next run validates and reuses this exact frame inventory. Field confirmation of resume selection remains pending until the next blackbox log identifies this run as Source_DB.
+
+
+## 2026-12-26 — Исправление FK между CandidateEdges, VerifiedEdges и BlockAssignments
+
+Полевой прогон 20261226_002230_552_cda0e431 завершил Top-Up: 264 911 новых межгрупповых пар и 107 718 старых пар сохранены и проверены. После ReadVerifiedGeometry при записи глобального графа возникла SQLite Error 19 (FOREIGN KEY constraint failed).
+
+Аудит схемы и последовательности записи выявил конкретную ошибку ID-доменов: `BlockAssignments.boundary_edge_id` объявлен как FK на `VerifiedEdges.verified_edge_id`, но preflight строил его через `FindCandidateEdgeId` и передавал `CandidateEdges.candidate_edge_id`. Это разные PK; совпадение значений случайно и не гарантируется. COLMAP pair_id кодируется с `min(image_id), max(image_id)`; чтение геометрии уже строит этот канонический pair_id, поэтому порядок image_id не является основанием менять декодирование.
+
+Исправление: добавлен `FindVerifiedEdgeId(candidateEdgeId, verificationRunId)`; перед созданием BlockAssignments теперь выполняется явное разрешение candidate ID -> verified ID в рамках текущего verificationRunId. В регрессионной фикстуре добавлен кандидат без VerifiedEdges, чтобы PK гарантированно различались; тест проверяет, что CandidateEdgeId вызывает FK Error 19, а соответствующий VerifiedEdgeId успешно сохраняется.
+
+Resume: источник COLMAP должен оставаться read-only; для следующего запуска ожидается выбор самой свежей базы 20261226_002230_552_cda0e431 и создание отдельного destination snapshot. Исходная база и её WAL/SHM, старые очереди, архивы и папки объекта не изменять. Windows CI и контрольный prerelease ZIP на новом exact HEAD ожидаются; полевая проверка Gate Check ещё не выполнена.
