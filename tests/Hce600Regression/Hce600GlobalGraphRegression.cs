@@ -198,6 +198,7 @@ public static class Hce600GlobalGraphRegression
         TestPrimarySurfaceOwnership(root);
         TestGraphPartitioning();
         TestGateMetrics();
+        TestDenseGraphBoundedSearch();
         TestGeometricIndependentDirections();
         TestConfig2ConnectivityWithoutAngle();
     }
@@ -756,6 +757,52 @@ INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
         Require(a.WorkingPoints == 1 && b.WorkingPoints == 1 &&
             a.WorkingPoints + b.WorkingPoints == 2,
             "Global Primary ownership must assign each point to exactly one block.");
+    }
+
+    private static void TestDenseGraphBoundedSearch()
+    {
+        const int frameCount = 300;
+        var frames = Enumerable.Range(0, frameCount).Select(i =>
+        {
+            double angle = 2.0 * Math.PI * i / frameCount;
+            return new Hce600GlobalGraphPartitioner.GateFrame(
+                "D" + i.ToString("D4"), "dense-task", i,
+                Math.Cos(angle) * 100.0, Math.Sin(angle) * 100.0);
+        }).ToArray();
+        var edges = new List<Hce600GlobalGraphPartitioner.GateEdge>();
+        var graphEdges = new List<Hce600GlobalGraphPartitioner.GraphEdge>();
+        for (int i = 0; i < frameCount; i++)
+        for (int j = i + 1; j < frameCount; j++)
+        {
+            string a = frames[i].FrameId, b = frames[j].FrameId;
+            edges.Add(new Hce600GlobalGraphPartitioner.GateEdge(a, b, 120, 2, 4.0, 5.0));
+            graphEdges.Add(new Hce600GlobalGraphPartitioner.GraphEdge(a, b, 8.0, "DENSE", true));
+        }
+
+        var gate = Hce600GlobalGraphPartitioner.EvaluateGate(
+            frames, edges, edges.Count, cancellationToken: CancellationToken.None,
+            maxDegreeOfParallelism: 2);
+        Require(gate.ConnectedComponents == 1 && gate.FramesWithTwoIndependentLinks == frameCount,
+            "Dense graph gate must retain complete verified connectivity and independent direction support.");
+
+        var plan = Hce600GlobalGraphPartitioner.Build(
+            frames.Select(x => new Hce600GlobalGraphPartitioner.GraphFrame(
+                x.FrameId, x.ImageTaskId, x.CaptureIndex)),
+            graphEdges, 80, CancellationToken.None, maxDegreeOfParallelism: 2);
+        Require(plan.PrimaryOwners.Count == frameCount && plan.Blocks.Count > 1,
+            "Dense graph partition must assign every frame while bounding per-node topology and boundary edges.");
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        bool gateCancelled = false, partitionCancelled = false;
+        try { Hce600GlobalGraphPartitioner.EvaluateGate(frames, edges, edges.Count, cancellationToken: cancelled.Token); }
+        catch (OperationCanceledException) { gateCancelled = true; }
+        try { Hce600GlobalGraphPartitioner.Build(
+            frames.Select(x => new Hce600GlobalGraphPartitioner.GraphFrame(x.FrameId, x.ImageTaskId, x.CaptureIndex)),
+            graphEdges, 80, cancelled.Token); }
+        catch (OperationCanceledException) { partitionCancelled = true; }
+        Require(gateCancelled && partitionCancelled,
+            "Dense graph gate and partition must observe cancellation tokens.");
     }
 
     private static void TestGraphPartitioning()
