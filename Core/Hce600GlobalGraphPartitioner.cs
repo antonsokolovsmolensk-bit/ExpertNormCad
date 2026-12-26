@@ -317,9 +317,19 @@ public static class Hce600GlobalGraphPartitioner
             union.Union(edge.FrameA, edge.FrameB);
         }
         var bearingsByFrame = frames.ToDictionary(x => x.FrameId, _ => new List<(double Bearing, int Strength)>());
-        progress?.Invoke($"Gate: frames={frames.Length:N0}; config2={config2.Length:N0}; angle-qualified={sufficientAngle.Length:N0}.");
+        progress?.Invoke($"Gate: frames={frames.Length:N0}; config2={config2.Length:N0}; angle-qualified={sufficientAngle.Length:N0}; evaluating independent bearings.");
+        long lastAngleHeartbeat = DateTime.UtcNow.Ticks;
+        int scannedAngleEdges = 0;
         foreach (GateEdge edge in sufficientAngle)
         {
+            if ((++scannedAngleEdges & 4095) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                long now = DateTime.UtcNow.Ticks, previous = Interlocked.Read(ref lastAngleHeartbeat);
+                if (now - previous >= TimeSpan.FromSeconds(5).Ticks &&
+                    Interlocked.CompareExchange(ref lastAngleHeartbeat, now, previous) == previous)
+                    progress?.Invoke($"Gate: angle-qualified edge scan {scannedAngleEdges:N0}/{sufficientAngle.Length:N0}.");
+            }
             if (!frameById.TryGetValue(edge.FrameA, out GateFrame? a) ||
                 !frameById.TryGetValue(edge.FrameB, out GateFrame? b)) continue;
 
