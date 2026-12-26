@@ -68,8 +68,6 @@ public static class TrafficVehicleClassifier
             TrafficVehicleCategory.Bus or TrafficVehicleCategory.TwoAxleHeavyTruck or
             TrafficVehicleCategory.ThreeOrFourAxleTruck or TrafficVehicleCategory.FivePlusAxleRoadTrain;
         bool lowCategoryConfidence = categoryConfidence < minimumCategoryConfidence;
-        bool uncertainAxleEvidence = axle.WheelsOccluded || !axle.VehicleFullyVisible ||
-            axle.Confidence < minimumAxleConfidence || axle.EstimatedAxleCount < 2 || axle.EstimatedAxleCount > 12;
         // Wheel-arch Hough candidates are only a rough visual hint, not a dependable axle count.
         // Trucks, road trains, minibuses and buses therefore always require human confirmation.
         bool review = axleReviewApplies;
