@@ -2399,3 +2399,10 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Added dense 300-frame regression and cancellation tests. Windows CI must validate compilation and the HCE600 regression suite before a new control prerelease is considered ready.
 - Resume: existing exact-frame-inventory selection and newest database/WAL timestamp ordering are retained. The candidate COLMAP databases 20261226_002230_552_cda0e431 and 20261226_010948_902_b230d299 are not touched; runtime selection will accept the newest one only after frame-hash and SIFT descriptor/keypoint validation. The original source databases and WAL/SHM files remain immutable.
 - 30–90 seconds is the desired field runtime range, not a result claimed by CI; measure it on the target AMD CPU-only workstation.
+
+## Control package trigger — 2026-12-26
+
+- Dense-graph O(E²) report freeze fixed; graph partition and boundary support searches bounded/indexed; gate independent-bearing checks parallelized under the selected HCE600 thread cap.
+- Timed progress and cancellation wired through geometry reading, turn evaluation, gate, partition, verified-edge FK indexing, BlockAssignments SQLite persistence and report writing.
+- Regression covers a dense 300-frame graph and cancellation. The next Windows CI run is the required compile/regression gate; no runtime claim is made until the object is processed on the target AMD machine.
+- Resume remains exact-inventory/read-only and prefers the newest validated database/WAL candidate, including the two 2026-12-26 completed SIFT/Top-Up run folders. Original databases and WAL/SHM are immutable.
