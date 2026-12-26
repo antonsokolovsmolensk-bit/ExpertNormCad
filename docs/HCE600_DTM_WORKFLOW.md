@@ -1385,3 +1385,22 @@ Production commit: `e1b4109fcc1f088f9775eae85327d52ae58faca3`; test commit: `75e
 - Resume selection now ranks candidate runs by the newest write timestamp across database.db and database.db-wal, then by run-directory timestamp. This prevents an older no-WAL SIFT-only run from outranking the latest interrupted run with the completed 264,911-pair Top-Up. The source run is opened read-only and never modified; the next attempt creates a new destination snapshot.
 - Regression coverage: 14 raw correspondences retained in matches with no two_view_geometries row are accepted as a non-fatal geometry rejection; deleting the matches row still fails. A separate resume-order regression proves a newer Top-Up WAL is preferred over an older SIFT database.
 - Safety: do not modify the field run 20261225_120612_977_c7f3d822, its database.db, WAL/SHM, candidate lists, or logs. No new SIFT extraction is intended when the next run validates and reuses this exact frame inventory. Field confirmation of resume selection remains pending until the next blackbox log identifies this run as Source_DB.
+
+
+## 2026-12-26 — Foreign key при сохранении глобального графа после Top-Up
+
+### Причина
+После успешного чтения `two_view_geometries` запись результатов в `hce600_global_graph.sqlite` завершалась SQLite Error 19. Проверка схемы показала: `BlockAssignments.boundary_edge_id` ссылается на `VerifiedEdges.verified_edge_id`, однако прежний mapping передавал туда `CandidateEdges.candidate_edge_id`. Эти идентификаторы принадлежат разным таблицам и не взаимозаменяемы.
+
+### Исправление
+- В store добавлен `FindVerifiedEdgeId(candidateEdgeId, verificationRunId)`.
+- Перед `ReplaceBlockAssignments` граничное ребро теперь разрешается из candidate ID в verified PK для текущего verification run.
+- Канонический COLMAP pair_id продолжает строиться по `low=min(image_id)`, `high=max(image_id)`; этот участок не менялся, так как он уже учитывает обязательный порядок COLMAP.
+
+### Регрессия
+- В fixture создаётся дополнительный кандидат без VerifiedEdges, чтобы candidate_edge_id отличался от verified_edge_id.
+- Попытка записать candidate ID в `boundary_edge_id` обязана завершиться SQLite FK Error 19.
+- Запись соответствующего `verified_edge_id` обязана пройти; далее проверяется успешное сохранение двух назначений.
+
+### Полевая безопасность и статус
+Утренний Top-Up run `20261226_002230_552_cda0e431` уже содержит все 264 911 новых и 107 718 старых пар. Следующий запуск должен read-only выбрать эту базу как источник и сделать отдельный снимок назначения. Запрещено изменять исходную DB/WAL/SHM, старые очереди и архивы результатов; не запускать повторный SIFT/Top-Up. После зелёного exact-SHA Windows CI и prerelease ZIP выполнить только Global Graph / Gate Check. PASS и переход к сборке блоков пока не подтверждены.
