@@ -1404,3 +1404,6 @@ Production commit: `e1b4109fcc1f088f9775eae85327d52ae58faca3`; test commit: `75e
 
 ### Полевая безопасность и статус
 Утренний Top-Up run `20261226_002230_552_cda0e431` уже содержит все 264 911 новых и 107 718 старых пар. Следующий запуск должен read-only выбрать эту базу как источник и сделать отдельный снимок назначения. Запрещено изменять исходную DB/WAL/SHM, старые очереди и архивы результатов; не запускать повторный SIFT/Top-Up. После зелёного exact-SHA Windows CI и prerelease ZIP выполнить только Global Graph / Gate Check. PASS и переход к сборке блоков пока не подтверждены.
+
+
+Дополнение к диагностике: при SQLite Error 19 методы вставки теперь пишут в SessionBlackBox точную таблицу (`VerifiedEdges` или `BlockAssignments`), SQL, CandidateEdgeId/VerificationRunId либо FrameId/AnchorFrameId/BoundaryVerifiedEdgeId и полный `Exception.ToString()`. Это позволяет отличить нарушение FK VerifiedEdges от нарушения FK назначений на следующем запуске. Исправление и regression внесены; exact-HEAD Windows CI и контрольный prerelease ожидаются.
