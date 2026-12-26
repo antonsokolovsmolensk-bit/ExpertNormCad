@@ -115,6 +115,7 @@ public static class Hce600GlobalGraphPartitioner
         progress?.Invoke($"Partition: topology edges bounded to {topologyEdges.Length:N0}/{geometryEdges.Length:N0}; top-K=64, protected retained.");
         foreach (GraphEdge edge in edges)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!frameById.ContainsKey(edge.FrameA) || !frameById.ContainsKey(edge.FrameB) ||
                 string.Equals(edge.FrameA, edge.FrameB, StringComparison.Ordinal))
                 throw new ArgumentException("Graph edge references an unknown or identical frame.");
@@ -127,8 +128,9 @@ public static class Hce600GlobalGraphPartitioner
         foreach (var group in frames.Where(x => !string.IsNullOrWhiteSpace(x.ProtectionGroupId))
                      .GroupBy(x => x.ProtectionGroupId!, StringComparer.Ordinal))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string first = group.First().FrameId;
-            foreach (GraphFrame frame in group.Skip(1)) union.Union(first, frame.FrameId);
+            foreach (GraphFrame frame in group.Skip(1)) { cancellationToken.ThrowIfCancellationRequested(); union.Union(first, frame.FrameId); }
         }
         foreach (GraphEdge edge in geometryEdges.Where(x => x.IsProtected))
         { cancellationToken.ThrowIfCancellationRequested(); union.Union(edge.FrameA, edge.FrameB); }
@@ -144,13 +146,16 @@ public static class Hce600GlobalGraphPartitioner
             .ToList();
 
         foreach (SuperNode group in superNodes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             if (group.FrameIds.Count > maxTotalFrames)
                 throw new InvalidOperationException(
                     $"Protected observation group has {group.FrameIds.Count} frames, exceeding block budget {maxTotalFrames}: {group.SortKey}");
+        }
 
         var superByFrame = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (SuperNode group in superNodes)
-            foreach (string frameId in group.FrameIds) superByFrame[frameId] = group.Id;
+            foreach (string frameId in group.FrameIds) { cancellationToken.ThrowIfCancellationRequested(); superByFrame[frameId] = group.Id; }
 
         var adjacency = superNodes.ToDictionary(x => x.Id, _ => new Dictionary<int, double>());
         foreach (GraphEdge edge in topologyEdges)
@@ -298,6 +303,7 @@ public static class Hce600GlobalGraphPartitioner
         var verifiedLinkedFrames = new HashSet<string>(StringComparer.Ordinal);
         foreach (GateEdge edge in verified)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             verifiedLinkedFrames.Add(edge.FrameA);
             verifiedLinkedFrames.Add(edge.FrameB);
         }
