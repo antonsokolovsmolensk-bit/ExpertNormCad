@@ -2389,3 +2389,13 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 ## Exact-HEAD Windows CI and control prerelease [package]
 
 Запуск на финальном SHA после исправления FK ID-доменов, диагностического логирования Error 19, теста COLMAP pair_id в обратном порядке и read-only открытия геометрической базы. Публикация только после зелёного Windows CI на этом же SHA; prerelease=true, draft=false, make_latest=false, ZIP ExpertNormCAD-Standard-win-x64.zip. Не перепаковывать внешние COLMAP/OpenMVS. Исходная полевая COLMAP DB/WAL/SHM не изменяется.
+
+## 2026-12-26 — Dense graph stall: O(E²) report generation fixed
+
+- User observed Prerelease #473 finishing Top-Up (372,629 candidate pairs; 2,115 raw-match checks passed) and writing HCE600_GLOBAL_GRAPH_FRAMES.csv, then consuming one logical CPU for more than 100 minutes without progress.
+- Root cause located in Hce600GlobalGraphPreflight.WriteReports: each GateEdge performed a full candidates.Where(PairKey == pair) scan. Since the method writes FRAMES.csv before EDGES.csv, the observed freeze point exactly matched the quadratic EDGES.csv loop. Replaced with one GroupBy(...).ToDictionary(...) index and per-pair lookup; asymptotic report work reduced from O(E²) to O(E).
+- Additional hardening: partition topology top-K=64 per frame, boundary candidates top-K=24 per frame (protected edges retained), indexed Context support lookup instead of rescanning all boundary edges, bounded top-64 independent-direction checks, profile-limited Parallel.ForEach, cancellation in graph/report/SQLite loops, and prepared SQLite assignment inserts.
+- Added explicit diagnostics and progress around ReadVerifiedGeometry, EvaluateGate, BuildBlockAssignments, BlockAssignments persistence, and WriteReports. ReadVerifiedGeometry emits timed progress for image, pair, match, geometry, keypoint and angle stages; report writer reports FRAMES/EDGES milestones.
+- Added dense 300-frame regression and cancellation tests. Windows CI must validate compilation and the HCE600 regression suite before a new control prerelease is considered ready.
+- Resume: existing exact-frame-inventory selection and newest database/WAL timestamp ordering are retained. The candidate COLMAP databases 20261226_002230_552_cda0e431 and 20261226_010948_902_b230d299 are not touched; runtime selection will accept the newest one only after frame-hash and SIFT descriptor/keypoint validation. The original source databases and WAL/SHM files remain immutable.
+- 30–90 seconds is the desired field runtime range, not a result claimed by CI; measure it on the target AMD CPU-only workstation.
