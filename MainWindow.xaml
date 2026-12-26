@@ -573,6 +573,9 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                         </MenuItem>
                                     </Menu>
                                     <TextBlock Text="Закреплённые:" Foreground="#9CA3AF" FontSize="10" VerticalAlignment="Center" Margin="8,0,6,0"/>
+                                    <CheckBox x:Name="ChkShowGroundMedia" Content="GoPro / фото / треки" IsChecked="True"
+                                              Foreground="#CBD5E1" FontSize="10.5" VerticalAlignment="Center" Margin="4,0,8,0"
+                                              DockPanel.Dock="Right" Checked="ChkShowGroundMedia_Changed" Unchecked="ChkShowGroundMedia_Changed"/>
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                         <WrapPanel x:Name="PinnedToolsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                                     </ScrollViewer>
