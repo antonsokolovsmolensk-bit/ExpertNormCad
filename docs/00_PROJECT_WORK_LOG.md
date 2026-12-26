@@ -2412,3 +2412,12 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Final source includes the O(E²) EDGES.csv fix, indexed boundary support and VerifiedEdges FK map, bounded top-K graph work, profile-limited parallel independent-direction checks, timed progress and cancellation checks.
 - Added the final cancellation check to isolated-frame report output. Dense 300-frame gate/partition regression is included.
 - Package validation is tied to this exact branch head. Do not treat the target 30–90 second field runtime as achieved until measured on Багратиона_2412 after a successful Windows CI and prerelease.
+
+
+## 2026-12-26 — Settings window compaction
+
+- Reviewed the current Settings dialog implementation in MainWindow.BtnAppSettings_Click. It had one long vertical list mixing language/appearance, photogrammetry engines, XYZ sources, tablet/media paths, organization details, Seafile server login, update/rollback actions, diagnostics and licensing.
+- Compact UI change: moved custom XYZ / Planetary Computer URLs, API key, tablet root and field-media archive root into a collapsed-by-default “Геоданные и внешние источники” section.
+- Moved organization name, signer, drilling rate and Seafile server URL/e-mail login plus connection test into a separate collapsed-by-default “Организация, документы и сервер Seafile” section.
+- The existing Normatives library and NormativeMappingWindow remain dedicated to SP/GOST rules and verified normative mappings. XYZ source templates and server credentials are not normative records and were intentionally not moved there.
+- Existing settings properties, save flow and connection-test handler are retained; this is a UI grouping change only. Verify by Windows build and manually opening/saving both expanded sections before packaging.
