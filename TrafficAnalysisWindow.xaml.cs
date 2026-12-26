@@ -678,9 +678,13 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                             if (crossing == null) continue;
                             var category = TrafficVehicleClassifier.MapCategory(crossing.VehicleLabel);
                             TrafficAxleEvidence evidence;
+                            int? suggestedAxleCount = null;
+                            string detectorAxleReason = string.Empty;
                             if (crossing.VehicleLabel is "truck" or "bus")
                             {
                                 var wheels = TrafficWheelArchDetector.Detect(bgr, item.Box);
+                                suggestedAxleCount = wheels.EstimatedAxleCount > 0 ? wheels.EstimatedAxleCount : null;
+                                detectorAxleReason = wheels.ReviewReason;
                                 bool overlapped = tracked.Any(other => other.TrackId != item.TrackId &&
                                     item.Box.IntersectionOverUnion(other.Box) > 0.08);
                                 evidence = new TrafficAxleEvidence(wheels.EstimatedAxleCount, wheels.Confidence,
@@ -694,6 +698,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 evidence = new TrafficAxleEvidence(2, 0.95, WheelsOccluded: false, VehicleFullyVisible: true);
 
                             var classification = TrafficVehicleClassifier.Classify(category, crossing.Confidence, evidence);
+                            string axleReviewReason = !string.IsNullOrWhiteSpace(detectorAxleReason)
+                                ? detectorAxleReason : classification.ReviewReason;
                             if (_tracks.TryGetValue(crossing.TrackId, out var trackSummary))
                             {
                                 trackSummary.Category = category;
@@ -706,7 +712,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 crossing.VehicleLabel, category.ToString(),
                                 classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
                                 crossing.Confidence, classification.AxleCount, frame.FrameIndex, item.Box,
-                                classification.ReviewReason, classification.AxleConfidence);
+                                axleReviewReason, classification.AxleConfidence, suggestedAxleCount);
                             crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
                             await Dispatcher.InvokeAsync(() => _crossings.Add(crossingRow));
                         }
@@ -1163,12 +1169,12 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     {
         public TrafficCrossingRow(string trackId, string gateId, double timestampSeconds, string direction,
             string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount,
-            long frameIndex, TrafficBoundingBox box, string reviewReason, double axleConfidence)
+            long frameIndex, TrafficBoundingBox box, string reviewReason, double axleConfidence, int? suggestedAxleCount)
         {
             TrackId = trackId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
             DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus;
             Confidence = confidence; AxleCount = axleCount; FrameIndex = frameIndex; Box = box;
-            ReviewReason = reviewReason; AxleConfidence = axleConfidence;
+            ReviewReason = reviewReason; AxleConfidence = axleConfidence; SuggestedAxleCount = suggestedAxleCount;
         }
         public string TrackId { get; }
         public string GateId { get; }
@@ -1185,10 +1191,32 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public bool ManualReviewed { get; set; }
         public string ReviewStatus { get; set; }
         public string ReviewStatusDisplay => TrafficReportingRules.GetReviewDisplayName(ReviewStatus) +
-            (string.IsNullOrWhiteSpace(ReviewReason) ? string.Empty : " · " + ReviewReason);
+            (string.Equals(ReviewStatus, "NEEDS_REVIEW", StringComparison.OrdinalIgnoreCase) &&
+             !string.IsNullOrWhiteSpace(ReviewReasonDisplay) ? " · " + ReviewReasonDisplay : string.Empty);
         public string ReviewReason { get; }
         public double AxleConfidence { get; }
         public string AxleConfidenceDisplay => AxleConfidence.ToString("P0", CultureInfo.CurrentCulture);
+        public int? SuggestedAxleCount { get; }
+        public string AxleSuggestionDisplay => SuggestedAxleCount.HasValue
+            ? $"~{SuggestedAxleCount.Value} (по колёсным аркам; проверить)" : "нет надёжной оценки";
+        public string ReviewReasonDisplay => ReviewReason switch
+        {
+            "INVALID_FRAME_OR_BOX" => "кадр или рамка некорректны",
+            "BBOX_TOO_SMALL" => "рамка ТС слишком мала",
+            "WHEEL_ROI_TOO_SMALL" => "мала область колёс",
+            "NO_CLEAR_WHEEL_ARCS" => "не найдены чёткие колёсные арки",
+            "VEHICLE_BBOX_CLIPPED" => "ТС обрезано границей кадра",
+            "WHEEL_NEAR_BBOX_EDGE" => "колесо у края рамки",
+            "INSUFFICIENT_WHEEL_ARCS" => "недостаточно колёсных арок",
+            "LOW_ARCH_CONTRAST" => "низкий контраст колёсных арок",
+            "LOW_CATEGORY_CONFIDENCE" => "низкая уверенность класса ТС",
+            "WHEELS_OCCLUDED" => "колёса перекрыты",
+            "VEHICLE_PARTIALLY_VISIBLE" => "ТС частично вне кадра",
+            "LOW_AXLE_CONFIDENCE" => "низкая уверенность оценки осей",
+            "AXLE_COUNT_OUT_OF_RANGE" => "оценка осей вне диапазона",
+            "MANUAL_AXLE_CONFIRMATION_REQUIRED" => "эвристика не заменяет ручную проверку",
+            _ => ReviewReason
+        };
         public string CategoryDisplay => Enum.TryParse<TrafficVehicleCategory>(Category, true, out var parsed)
             ? TrafficReportingRules.GetCategoryDisplayName(parsed) : Category;
         public double Confidence { get; }
