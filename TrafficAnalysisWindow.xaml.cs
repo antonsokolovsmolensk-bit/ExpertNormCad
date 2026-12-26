@@ -36,6 +36,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private readonly string _objectId;
     private readonly ObservableCollection<TrafficCrossingRow> _crossings = new();
+    private readonly Dictionary<string, double> _lastGateCrossingTimes = new(StringComparer.Ordinal);
     private TrafficCrossingRow? _selectedCrossing;
     private readonly Dictionary<string, TrafficTrackSummary> _tracks = new(StringComparer.Ordinal);
     private string? _videoPath;
@@ -465,7 +466,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (_activeGate != null) _activeGate.Gate = null;
         RefreshGateList();
         RedrawGate();
-        TxtTrafficStatus.Text = "Линия выбранного створа очищена.";
+        TxtTrafficStatus.Text = "Линия выбранного подхода сброшена. Сам подход и его направление сохранены.";
     }
 
     private void PreviewOverlay_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -628,6 +629,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         }
         BtnRunAnalysis.IsEnabled = false;
         _crossings.Clear();
+        _lastGateCrossingTimes.Clear();
         _tracks.Clear();
         _movements = Array.Empty<TrafficGateMovement>();
         GridTrafficIntervals.ItemsSource = null;
@@ -710,12 +712,15 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 trackSummary.AxleStatus = classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview
                                     ? "NEEDS_REVIEW" : "CONFIRMED";
                             }
+                            double? headwaySeconds = _lastGateCrossingTimes.TryGetValue(crossing.GateId, out double previousCrossing)
+                                ? Math.Max(0, crossing.TimestampSeconds - previousCrossing) : null;
+                            _lastGateCrossingTimes[crossing.GateId] = crossing.TimestampSeconds;
                             var crossingRow = new TrafficCrossingRow(
                                 crossing.TrackId, crossing.GateId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
                                 crossing.VehicleLabel, category.ToString(),
                                 classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
                                 crossing.Confidence, classification.AxleCount, frame.FrameIndex, item.Box,
-                                axleReviewReason, classification.AxleConfidence, suggestedAxleCount);
+                                axleReviewReason, classification.AxleConfidence, suggestedAxleCount, headwaySeconds);
                             crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
                             // Marshal each event to the UI-bound collection immediately; the analysis decoder keeps running independently.
                             await Dispatcher.InvokeAsync(() => _crossings.Add(crossingRow));
@@ -1173,17 +1178,21 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     {
         public TrafficCrossingRow(string trackId, string gateId, double timestampSeconds, string direction,
             string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount,
-            long frameIndex, TrafficBoundingBox box, string reviewReason, double axleConfidence, int? suggestedAxleCount)
+            long frameIndex, TrafficBoundingBox box, string reviewReason, double axleConfidence, int? suggestedAxleCount,
+            double? headwaySeconds)
         {
             TrackId = trackId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
             DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus;
             Confidence = confidence; AxleCount = axleCount; FrameIndex = frameIndex; Box = box;
             ReviewReason = reviewReason; AxleConfidence = axleConfidence; SuggestedAxleCount = suggestedAxleCount;
+            HeadwaySeconds = headwaySeconds;
         }
         public string TrackId { get; }
         public string GateId { get; }
         public double TimestampSeconds { get; }
         public string TimeDisplay => TimeSpan.FromSeconds(Math.Max(0, TimestampSeconds)).ToString(@"hh\:mm\:ss\.fff");
+        public double? HeadwaySeconds { get; }
+        public string HeadwayDisplay => HeadwaySeconds.HasValue ? HeadwaySeconds.Value.ToString("N2", CultureInfo.CurrentCulture) : "—";
         public long FrameIndex { get; }
         public TrafficBoundingBox Box { get; }
         public string Direction { get; }
