@@ -10224,3 +10224,6 @@ Resume: источник COLMAP должен оставаться read-only; д�
 
 
 Дополнение к диагностике: при SQLite Error 19 методы вставки теперь пишут в SessionBlackBox точную таблицу (`VerifiedEdges` или `BlockAssignments`), SQL, CandidateEdgeId/VerificationRunId либо FrameId/AnchorFrameId/BoundaryVerifiedEdgeId и полный `Exception.ToString()`. Это позволяет отличить нарушение FK VerifiedEdges от нарушения FK назначений на следующем запуске. Исправление и regression внесены; exact-HEAD Windows CI и контрольный prerelease ожидаются.
+
+
+Уточнение реализации и тестов: COLMAP pair_id теперь строится через общий `BuildColmapPairId(imageIdA,imageIdB)` с проверкой допустимых ID и явной канонизацией low/high; регрессия проверяет одинаковый pair_id для (31,12) и (12,31). `ReadVerifiedGeometry` открывает COLMAP базу в `ReadOnly`; временные RequestedPairs/RequestedImages остаются TEMP-таблицами соединения и не меняют исходную базу.
