@@ -10238,3 +10238,12 @@ Resume: источник COLMAP должен оставаться read-only; д�
 - ReadVerifiedGeometry, EvaluateGate, BuildBlockAssignments, BlockAssignments SQLite persistence, and WriteReports now have explicit start/finish diagnostics; the geometry reader and long-running substeps emit periodic progress.
 - Resume policy remains exact-inventory only: reusable runs are ranked by newest durable COLMAP database/WAL write, and source graph/COLMAP databases are opened read-only. Candidate runs 20261226_002230_552_cda0e431 and 20261226_010948_902_b230d299 remain eligible only if stored frame hashes match the current inventory and all expected keypoints/descriptors are present. No field DB/WAL/SHM is modified.
 - Dense regression added: 300-frame complete graph exercises Gate and partition top-K paths, checks complete connectivity/ownership, and verifies cancellation. Runtime target 30–90 seconds is a field acceptance target, not yet a measured guarantee; confirm on the user's CPU-only AMD laptop.
+
+
+## 2026-12-26 — Settings window compaction
+
+- The existing application settings dialog was a single long vertical form. The configuration range from custom XYZ / Planetary Computer URLs through the Seafile e-mail login is application infrastructure and data-source configuration, not normative content.
+- Kept normative documents and normative code mappings in their existing dedicated Normatives library / mapping window. Do not move XYZ provider URLs, API keys, tablet/media roots, organization details or Seafile credentials into the normative database: those are per-installation or organization settings, not SP/GOST rules.
+- In the settings dialog, grouped the custom XYZ and Planetary Computer templates, MapTiler/custom API key, administration tablet root and field-media archive root into a collapsed-by-default “Геоданные и внешние источники” Expander.
+- Grouped organization name, signer, drilling rate, Seafile server URL and e-mail login, including the connection-test action, into a separate collapsed-by-default “Организация, документы и сервер Seafile” Expander.
+- Existing controls, persistence to app_settings.json and Save behavior are retained. The change is limited to presentation/grouping; no credentials are migrated and no settings values are rewritten by opening the dialog.
