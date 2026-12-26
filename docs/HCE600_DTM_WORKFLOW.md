@@ -1464,3 +1464,25 @@ Resume continues to require exact frame-hash inventory and valid SIFT keypoints/
 - Исправлен Resume выбранного блока: если сохранённая `database.db` содержит все ожидаемые staged images, keypoints и descriptors, workspace не архивируется в новую папку и база не заменяется новым Global Graph snapshot. Сохраняются уже вычисленные exhaustive raw matches и verified geometry; список недостающих пар строится повторно, а COLMAP пропускает пары с уже существующей записью `matches`. При неполной/повреждённой SIFT-инвентаризации прежний workspace сначала архивируется с SHA-256, затем создаётся чистый workspace.
 - Сохранить без ручного перемещения текущий workspace: `..._PROCESS_QUEUE\POOLED_BLOCKS\9FF06F7FAB5AE9EA` внутри `HCE600_Stitch_Pooled_GLOBAL_20261226_095135_168`. Не удалять `database.db`, `images`, `pooled_exhaustive_missing_pairs*.txt`, WAL/SHM и логи importer. При Resume выбирать только `GLOBAL/HCE600-GRAPH-0001`; проверка пригодности БД выполняется перед повторным использованием.
 - Изменения выполняются только в `feature/3d-cloud-pooled-recovery-20261223`. `main`, стабильная `v1.10.56` и существующая очередь/артефакты полевого запуска не изменяются этим коммитом. Контрольный prerelease — только после зелёного exact-HEAD Windows CI.
+
+
+## 26.12.2026 — Pooled Global Graph: интерактивный список блоков (следующая сборка)
+
+### Текущее состояние
+Полевой запуск `20261226_095619_897_344fdb69` прошёл `EvaluateGate` (`Passed=True`), сформировал 158 блоков и дошёл до `GLOBAL/HCE600-GRAPH-0001`. Workspace: `HCE600_Stitch_Pooled_GLOBAL_20261226_095135_168\_PROCESS_QUEUE\POOLED_BLOCKS\9FF06F7FAB5AE9EA`.
+
+RANSAC-ошибка из исходного лога уже устранена в ветке и контрольной сборке #550: raw `matches` без принятой `two_view_geometries` считаются RANSAC rejection, логируются как счётчик и не блокируют Mapper. Добавлен тест на 651 raw-match пары без geometry. Также исправлен безопасный Resume: пригодная block DB с полным набором SIFT keypoints/descriptors сохраняется и используется повторно.
+
+### Недостающая часть интерфейса
+Существующий `LstPhotoBlocks` в `CameralProcessingWindow.xaml` — список фотограмметрических блоков «день/ночь» для отдельной очереди; он не представляет pooled Global Graph assignments. Нужен отдельный список/таблица pooled-блоков, связанный с результатом `BuildBlockAssignments` и pooled manifest.
+
+### Требования к следующей сборке
+1. После нарезки показать полный список блоков: BlockKey, число Primary, число Context, тип/назначение блока и актуальный статус.
+2. Статусы: «Ожидает», «В работе», «Готово», «Пропущен <6 кадров», «Ошибка». Источник — сохранённое состояние очереди/manifest и runtime updates.
+3. По выбору блока показывать его параметры, состав Primary/Context, workspace, доступные результаты и текст ошибки.
+4. Предусмотреть точечный безопасный запуск/Resume выбранного блока через существующий selected-block runner. Не создавать альтернативную очередь.
+5. Выбор и Resume не должны запускать повторный Global Graph, очищать queue, архивировать пригодную DB или подменять её новым snapshot. Использовать текущую валидацию SIFT inventory и сохранённых артефактов.
+6. Показывать все записи плана, включая вторичные компоненты и bridge/context-only блоки; явно отличать context-only назначения. Блоки менее 6 кадров отображать как пропущенные и не запускать в Mapper.
+7. Добавить regression на отображаемый состав, обновление статусов, выбор BlockKey и Resume выбранного блока без потери пригодной DB.
+
+**Статус этой сессии:** только аудит и документация. Реализация UI, Windows CI и новый prerelease отложены до следующей сборки. Рабочая ветка — `feature/3d-cloud-pooled-recovery-20261223`; `main` и `v1.10.56` не менять.
