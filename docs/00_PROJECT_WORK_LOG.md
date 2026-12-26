@@ -2373,3 +2373,6 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Регрессия усилена: seed-кандидат без verification сдвигает candidate PK относительно verified PK; неправильный candidate ID подтверждённо отвергается FK, правильный verified ID принимается.
 - Количество ID в CandidateEdges / VerifiedEdges не предполагается равным. Канонизация COLMAP pair_id через low/high image_id уже присутствует и не менялась.
 - Следующее действие: зелёный exact-SHA Windows CI, контрольный prerelease ZIP с `[package]`, затем отдельный полевой запуск. Resume должен выбрать базу `20261226_002230_552_cda0e431`; не повторять SIFT/Top-Up и не изменять её файлы. Успешный gate/блоки пока не подтверждены.
+
+
+Дополнение к диагностике: при SQLite Error 19 методы вставки теперь пишут в SessionBlackBox точную таблицу (`VerifiedEdges` или `BlockAssignments`), SQL, CandidateEdgeId/VerificationRunId либо FrameId/AnchorFrameId/BoundaryVerifiedEdgeId и полный `Exception.ToString()`. Это позволяет отличить нарушение FK VerifiedEdges от нарушения FK назначений на следующем запуске. Исправление и regression внесены; exact-HEAD Windows CI и контрольный prerelease ожидаются.
