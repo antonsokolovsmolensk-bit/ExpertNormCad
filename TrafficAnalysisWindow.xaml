@@ -51,7 +51,7 @@
 
         <DockPanel Grid.Row="2" Margin="0,10,0,6" LastChildFill="True">
             <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,5">
-                <TextBlock Text="Ручная проверка: выберите категорию, укажите число осей 2–12 и отметьте подтверждение."
+                <TextBlock Text="Журнал проездов обновляется онлайн. Выбор строки переводит изображение на кадр пересечения, не останавливая анализ. Ручная проверка: категория, оси 2–12, подтверждение."
                            Foreground="#CBD5E1" VerticalAlignment="Center"/>
                 <Button Content="Сохранить проверку" Click="SaveManualReview_Click"
                         Padding="10,4" Margin="10,0,0,0" ToolTip="Сохранить ручную категорию, число осей и отметку проверки выбранного ТС."/>
@@ -59,15 +59,21 @@
             <DataGrid x:Name="GridTrafficCrossings" AutoGenerateColumns="False" IsReadOnly="False"
                       CanUserAddRows="False" Background="#0F172A" Foreground="#F8FAFC"
                       RowBackground="#172033" AlternatingRowBackground="#1E293B"
-                      HeadersVisibility="Column">
+                      HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow"
+                      SelectionChanged="GridTrafficCrossings_SelectionChanged"
+                      ToolTip="Журнал пополняется во время анализа. Выберите строку — просмотр перейдёт к кадру пересечения; фоновый анализ продолжится.">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Идентификатор ТС" Binding="{Binding TrackId}" IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="№" Binding="{Binding EventNumber}" IsReadOnly="True" Width="48"/>
+                    <DataGridTextColumn Header="Кадр" Binding="{Binding FrameIndex}" IsReadOnly="True" Width="75"/>
+                    <DataGridTextColumn Header="Время" Binding="{Binding TimeDisplay}" IsReadOnly="True" Width="105"/>
+                    <DataGridTextColumn Header="Интервал" Binding="{Binding IntervalDisplay}" IsReadOnly="True" Width="105"/>
+                    <DataGridTextColumn Header="Track ID" Binding="{Binding TrackId}" IsReadOnly="True" Width="*"/>
                     <DataGridTextColumn Header="Детектор" Binding="{Binding DetectorLabel}" IsReadOnly="True" Width="*"/>
                     <DataGridComboBoxColumn Header="Категория" SelectedItemBinding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.5*"/>
+                    <DataGridTextColumn Header="Уверенность" Binding="{Binding Confidence, StringFormat=N2}" IsReadOnly="True" Width="90"/>
                     <DataGridTextColumn Header="Осность" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
                     <DataGridCheckBoxColumn Header="Подтверждено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
                     <DataGridTextColumn Header="Статус" Binding="{Binding ReviewStatusDisplay}" IsReadOnly="True" Width="130"/>
-                    <DataGridTextColumn Header="Время, с" Binding="{Binding TimestampSeconds, StringFormat=N2}" IsReadOnly="True" Width="85"/>
                 </DataGrid.Columns>
             </DataGrid>
         </DockPanel>
