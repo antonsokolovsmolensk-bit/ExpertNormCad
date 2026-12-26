@@ -21,19 +21,6 @@ try
 {
     var newObjectCard = new CompanyObjectCard();
     Require(newObjectCard.ObjectId.Length == 32, "New object cards must use a full 128-bit GUID ObjectId.");
-
-    var crossingPlayback = TrafficCrossingPlaybackTarget.Create(
-        12345, 932.4, new TrafficBoundingBox(100, 40, 260, 180));
-    Require(crossingPlayback.FrameIndex == 12345 &&
-            Math.Abs(crossingPlayback.TimestampSeconds - 932.4) < 1e-9 &&
-            crossingPlayback.VehicleBox.IsValid &&
-            crossingPlayback.IntervalDisplay == "00:15–00:30" &&
-            TrafficCrossingPlaybackTarget.FormatInterval(899.9) == "00:00–00:15",
-        "Live crossing playback target must retain the exact source frame, event timestamp, vehicle box and 15-minute reporting interval.");
-    bool invalidPlaybackRejected = false;
-    try { TrafficCrossingPlaybackTarget.Create(-1, 0, new TrafficBoundingBox(0, 0, 0, 0)); }
-    catch (ArgumentOutOfRangeException) { invalidPlaybackRejected = true; }
-    Require(invalidPlaybackRejected, "Live crossing playback target accepted an invalid frame index.");
     var legacyObjectCard = new CompanyObjectCard { ObjectId = "A1B2C3D4" };
     Require(legacyObjectCard.ObjectId == "A1B2C3D4", "Legacy short ObjectId values must remain unchanged.");
 

@@ -8,6 +8,7 @@ on:
       - integration/full-control-build-2026-12
       - pooled/namespaced-georeference
       - feature/hce600-cpu-amd-speedup
+      - feature/traffic-live-crossing-review-20261226
   workflow_dispatch:
 
 permissions:

@@ -6,7 +6,6 @@ using Microsoft.Win32;
 using OpenCvSharp;
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -35,9 +34,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         .Split(',');
 
     private readonly string _objectId;
-    private readonly ObservableCollection<TrafficCrossingRow> _crossings = new();
+    private readonly List<TrafficCrossingRow> _crossings = new();
     private readonly Dictionary<string, TrafficTrackSummary> _tracks = new(StringComparer.Ordinal);
-    private TrafficCrossingRow? _selectedCrossing;
     private string? _videoPath;
     private string? _modelPath;
     private double _videoFps;
@@ -332,76 +330,20 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private void RedrawGate()
     {
         PreviewOverlay.Children.Clear();
-        if (_gate is { } gate)
+        if (_gate is not { } gate) return;
+        var a = MapVideoToOverlay(gate.X1, gate.Y1);
+        var b = MapVideoToOverlay(gate.X2, gate.Y2);
+        PreviewOverlay.Children.Add(new System.Windows.Shapes.Line
         {
-            var a = MapVideoToOverlay(gate.X1, gate.Y1);
-            var b = MapVideoToOverlay(gate.X2, gate.Y2);
-            PreviewOverlay.Children.Add(new System.Windows.Shapes.Line
-            {
-                X1 = a.X, Y1 = a.Y, X2 = b.X, Y2 = b.Y,
-                Stroke = Brushes.OrangeRed, StrokeThickness = 3
-            });
-            PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.LimeGreen });
-            Canvas.SetLeft(PreviewOverlay.Children[^1], a.X - 5);
-            Canvas.SetTop(PreviewOverlay.Children[^1], a.Y - 5);
-            PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.Gold });
-            Canvas.SetLeft(PreviewOverlay.Children[^1], b.X - 5);
-            Canvas.SetTop(PreviewOverlay.Children[^1], b.Y - 5);
-        }
-
-        if (_selectedCrossing is { } selected && selected.VehicleBox.IsValid)
-        {
-            var topLeft = MapVideoToOverlay(selected.VehicleBox.Left, selected.VehicleBox.Top);
-            var bottomRight = MapVideoToOverlay(selected.VehicleBox.Right, selected.VehicleBox.Bottom);
-            PreviewOverlay.Children.Add(new System.Windows.Shapes.Rectangle
-            {
-                Width = Math.Max(1, bottomRight.X - topLeft.X),
-                Height = Math.Max(1, bottomRight.Y - topLeft.Y),
-                Stroke = Brushes.Lime,
-                StrokeThickness = 3,
-                Fill = Brushes.Transparent
-            });
-            Canvas.SetLeft(PreviewOverlay.Children[^1], topLeft.X);
-            Canvas.SetTop(PreviewOverlay.Children[^1], topLeft.Y);
-            var label = new TextBlock
-            {
-                Text = $"Track {selected.TrackId} · {selected.TimeDisplay}",
-                Foreground = Brushes.Lime,
-                Background = new SolidColorBrush(Color.FromArgb(190, 2, 6, 23)),
-                FontWeight = FontWeights.Bold,
-                Padding = new Thickness(3)
-            };
-            PreviewOverlay.Children.Add(label);
-            Canvas.SetLeft(label, topLeft.X);
-            Canvas.SetTop(label, Math.Max(0, topLeft.Y - 24));
-        }
-    }
-
-    private void GridTrafficCrossings_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (GridTrafficCrossings.SelectedItem is not TrafficCrossingRow selected ||
-            string.IsNullOrWhiteSpace(_videoPath))
-            return;
-
-        try
-        {
-            using var capture = new VideoCapture(_videoPath);
-            if (!capture.IsOpened())
-                throw new InvalidDataException("Не удалось повторно открыть видео для перехода к событию.");
-            capture.Set(VideoCaptureProperties.PosFrames, selected.FrameIndex);
-            using var frame = new Mat();
-            if (!capture.Read(frame) || frame.Empty())
-                throw new InvalidDataException($"Не удалось прочитать кадр {selected.FrameIndex} для выбранного события.");
-            _selectedCrossing = selected;
-            ShowFrame(frame);
-            RedrawGate();
-            string analysisState = _cancellation != null ? "Фоновый анализ продолжается." : "Анализ завершён.";
-            TxtTrafficStatus.Text = $"Событие №{selected.EventNumber}: {selected.TimeDisplay}, кадр {selected.FrameIndex}, Track ID {selected.TrackId}. {analysisState}";
-        }
-        catch (Exception ex)
-        {
-            TxtTrafficStatus.Text = "Не удалось перейти к выбранному событию: " + ex.Message;
-        }
+            X1 = a.X, Y1 = a.Y, X2 = b.X, Y2 = b.Y,
+            Stroke = Brushes.OrangeRed, StrokeThickness = 3
+        });
+        PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.LimeGreen });
+        Canvas.SetLeft(PreviewOverlay.Children[^1], a.X - 5);
+        Canvas.SetTop(PreviewOverlay.Children[^1], a.Y - 5);
+        PreviewOverlay.Children.Add(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Brushes.Gold });
+        Canvas.SetLeft(PreviewOverlay.Children[^1], b.X - 5);
+        Canvas.SetTop(PreviewOverlay.Children[^1], b.Y - 5);
     }
 
     private async void RunAnalysis_Click(object sender, RoutedEventArgs e)
@@ -414,9 +356,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         BtnRunAnalysis.IsEnabled = false;
         _crossings.Clear();
         _tracks.Clear();
-        _selectedCrossing = null;
         GridTrafficIntervals.ItemsSource = null;
-        GridTrafficCrossings.ItemsSource = _crossings;
+        GridTrafficCrossings.ItemsSource = null;
         _analysisId = null;
         _databasePath = null;
         _cancellation = new CancellationTokenSource();
@@ -487,15 +428,13 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 trackSummary.AxleStatus = classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview
                                     ? "NEEDS_REVIEW" : "CONFIRMED";
                             }
-                            var playbackTarget = TrafficCrossingPlaybackTarget.Create(
-                                frame.FrameIndex, crossing.TimestampSeconds, item.Box);
                             var crossingRow = new TrafficCrossingRow(
-                                _crossings.Count + 1, crossing.TrackId, crossing.GateId, playbackTarget,
-                                crossing.Direction.ToString().ToUpperInvariant(), crossing.VehicleLabel, category.ToString(),
+                                crossing.TrackId, crossing.GateId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
+                                crossing.VehicleLabel, category.ToString(),
                                 classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
                                 crossing.Confidence, classification.AxleCount);
                             crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
-                            await Dispatcher.InvokeAsync(() => _crossings.Add(crossingRow));
+                            _crossings.Add(crossingRow);
                         }
                     }
                     if (frame.FrameIndex % 100 == 0)
@@ -514,6 +453,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             var intervals = BuildIntervals(duration);
             GridTrafficIntervals.ItemsSource = intervals;
             string dbPath = SaveAnalysisToDatabase(duration);
+            GridTrafficCrossings.ItemsSource = _crossings;
             TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; TrackId { _tracks.Count:N0}; пересечений {_crossings.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
@@ -887,24 +827,16 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private sealed class TrafficCrossingRow
     {
-        public TrafficCrossingRow(int eventNumber, string trackId, string gateId,
-            TrafficCrossingPlaybackTarget playbackTarget, string direction, string detectorLabel,
-            string category, string reviewStatus, double confidence, int? axleCount)
+        public TrafficCrossingRow(string trackId, string gateId, double timestampSeconds, string direction,
+            string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount)
         {
-            EventNumber = eventNumber; TrackId = trackId; GateId = gateId;
-            PlaybackTarget = playbackTarget; Direction = direction;
+            TrackId = trackId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
             DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus;
             Confidence = confidence; AxleCount = axleCount;
         }
-        public int EventNumber { get; }
         public string TrackId { get; }
         public string GateId { get; }
-        public TrafficCrossingPlaybackTarget PlaybackTarget { get; }
-        public long FrameIndex => PlaybackTarget.FrameIndex;
-        public double TimestampSeconds => PlaybackTarget.TimestampSeconds;
-        public string TimeDisplay => TimeSpan.FromSeconds(TimestampSeconds).ToString(@"hh\:mm\:ss\.fff");
-        public string IntervalDisplay => PlaybackTarget.IntervalDisplay;
-        public TrafficBoundingBox VehicleBox => PlaybackTarget.VehicleBox;
+        public double TimestampSeconds { get; }
         public string Direction { get; }
         public string DirectionDisplay => TrafficReportingRules.GetDirectionDisplayName(Direction);
         public string DetectorLabel { get; }
